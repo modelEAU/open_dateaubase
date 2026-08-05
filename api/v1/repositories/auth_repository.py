@@ -81,6 +81,32 @@ class AuthRepository:
             "updated_at": row[7],
         }
 
+    def ensure_person(self, email: str, full_name: str) -> None:
+        """Give the account a Person row if no person already carries its e-mail.
+
+        Records name a Person; accounts name an e-mail. The two are joined on the
+        address, so an account with no Person can never be named as an author.
+        """
+        cursor = self.conn.cursor()
+        cursor.execute(
+            "SELECT TOP 1 [Person_ID] FROM dbo.[Person] WHERE [Email] = ?",
+            email,
+        )
+        if cursor.fetchone() is not None:
+            cursor.close()
+            return
+
+        first, _, last = (full_name or "").strip().partition(" ")
+        cursor.execute(
+            "INSERT INTO dbo.[Person] ([FirstName], [LastName], [Email], [IsActive])"
+            " VALUES (?, ?, ?, 1)",
+            first or email,
+            last or None,
+            email,
+        )
+        self.conn.commit()
+        cursor.close()
+
     def create_user(self, email: str, full_name: str, password_hash: str) -> dict:
         cursor = self.conn.cursor()
         cursor.execute(

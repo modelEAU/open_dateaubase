@@ -25,6 +25,7 @@ class PersonIn(BaseModel):
 class PersonLookupOut(BaseModel):
     person_id: int
     label: str
+    email: str | None = None
     is_active: bool = True
 
 

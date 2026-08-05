@@ -438,10 +438,14 @@ def get_data_provenance_kind_by_id(
 
 
 def get_persons_lookup(conn: pyodbc.Connection) -> list[dict]:
-    """Return all persons as {person_id, label, is_active} for dropdowns."""
+    """Return all persons as {person_id, label, email, is_active} for dropdowns.
+
+    The e-mail rides along so a form can pre-select the signed-in account's own
+    person without fetching every column of every person.
+    """
     cursor = conn.cursor()
     cursor.execute(
-        "SELECT [Person_ID], [FirstName], [LastName], [IsActive]"
+        "SELECT [Person_ID], [FirstName], [LastName], [Email], [IsActive]"
         " FROM [dbo].[Person]"
         " ORDER BY [LastName], [FirstName]"
     )
@@ -450,7 +454,8 @@ def get_persons_lookup(conn: pyodbc.Connection) -> list[dict]:
         {
             "person_id": row[0],
             "label": f"{row[1] or ''} {row[2] or ''}".strip() or f"Person {row[0]}",
-            "is_active": bool(row[3]),
+            "email": row[3],
+            "is_active": bool(row[4]),
         }
         for row in rows
     ]
