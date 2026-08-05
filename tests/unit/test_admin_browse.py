@@ -28,7 +28,7 @@ class _FakeConn:
 
 
 def test_browsable_tables_excludes_blacklist():
-    conn = _FakeConn([("Equipment",), ("UserAccount",), ("Site",)])
+    conn = _FakeConn([("AuditLog",), ("Equipment",), ("UserAccount",), ("Site",)])
     assert _browsable_tables(conn) == ["Equipment", "Site"]
 
 

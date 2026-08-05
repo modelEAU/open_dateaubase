@@ -3,7 +3,7 @@
 Distinct from the curated CRUD endpoints: this exposes raw table *contents* so a
 data steward can inspect what is actually stored, including columns the edit
 forms deliberately hide. Read-only and whitelisted against the DB catalog;
-sensitive tables (credentials) are never exposed.
+sensitive tables (credentials, audit trail) are never exposed.
 """
 
 from __future__ import annotations
@@ -18,8 +18,9 @@ from api.database import get_db
 
 router = APIRouter()
 
-# Tables never exposed by the browser (credentials / secrets).
-_BLACKLIST = {"UserAccount"}
+# Tables never exposed by the browser: credentials, and the audit trail, whose
+# Details column carries other users' e-mail addresses and login times.
+_BLACKLIST = {"UserAccount", "AuditLog"}
 _DEFAULT_LIMIT = 200
 _MAX_LIMIT = 1000
 
