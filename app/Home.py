@@ -261,7 +261,9 @@ if _user:
 else:
     # Same URL paths as the authenticated nav (title/icon-derived), all routed
     # to the login screen, so a browser refresh on any page resolves instead
-    # of hitting Streamlit's native "Page not found" fallback.
+    # of hitting Streamlit's native "Page not found" fallback. Hidden, because
+    # a signed-out visitor offered a full sidebar can click every entry and
+    # keep landing on the login form.
     pg = st.navigation(
         {
             section: [
@@ -269,15 +271,15 @@ else:
                 for p in pages
             ]
             for section, pages in _nav.items()
-        }
+        },
+        position="hidden",
     )
 
 # Persistent sidebar content — added after st.navigation() per Streamlit ≥1.41 requirement
-with st.sidebar:
-    user = get_current_user()
-    if user:
-        st.write(f"Logged in as: **{user['full_name']}**")
-    if st.button("Sign out"):
-        logout()
+if _user:
+    with st.sidebar:
+        st.write(f"Logged in as: **{_user['full_name']}**")
+        if st.button("Sign out"):
+            logout()
 
 pg.run()
