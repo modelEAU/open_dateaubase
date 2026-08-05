@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 import folium
+import pandas as pd
 import streamlit as st
 from streamlit_folium import st_folium
 
@@ -101,16 +102,13 @@ _STEP_PREFIXES: dict[int, list[str]] = {
 
 
 def _init() -> None:
-    defaults: dict = {
-        f"{_WIZ}_step": 0,
-        f"{_WIZ}_pu_ids": [],
-        f"{_WIZ}_pu_next_id": 0,
-        f"{_WIZ}_sl_ids": [],
-        f"{_WIZ}_sl_next_id": 0,
-    }
-    for k, v in defaults.items():
-        if k not in st.session_state:
-            st.session_state[k] = v
+    if f"{_WIZ}_step" not in st.session_state:
+        st.session_state[f"{_WIZ}_step"] = 0
+
+
+def _clean_rows(records: list[dict]) -> list[dict]:
+    """Drop fully-blank rows a data_editor leaves behind (e.g. from a paste)."""
+    return [r for r in records if any(str(v or "").strip() for v in r.values())]
 
 
 def _cancel() -> None:
@@ -245,51 +243,39 @@ def _step_site(lookups: dict) -> None:
     )
 
 
+_PU_COLUMNS = ["Name", "P&ID Tag", "Kind"]
+
+
 def _step_process_units(lookups: dict) -> None:
-    restore_snapshot(_WIZ, 1)
-
     kind_opts = kind_options(lookups["pu_kinds"], "process_unit_kind_id")
-    kind_labels = [NONE_LABEL] + [o["label"] for o in kind_opts]
-    pu_ids: list[int] = st.session_state[f"{_WIZ}_pu_ids"]
+    kind_labels = [o["label"] for o in kind_opts]
 
-    st.info("Add process units at this site (optional — click Next to skip).")
-
-    if st.button("+ Add Process Unit", key=f"{_WIZ}_pu_add_btn"):
-        nid = st.session_state[f"{_WIZ}_pu_next_id"]
-        st.session_state[f"{_WIZ}_pu_ids"].append(nid)
-        st.session_state[f"{_WIZ}_pu_next_id"] = nid + 1
-        st.rerun()
-
-    for pu_id in list(pu_ids):
-        label = st.session_state.get(f"{_WIZ}_pu_{pu_id}_name") or f"Process Unit {pu_id + 1}"
-        with st.expander(label, expanded=True):
-            st.text_input(
-                "Name *",
-                key=f"{_WIZ}_pu_{pu_id}_name",
-                help=describe("ProcessUnit", "name"),
-            )
-            st.text_input(
-                "P&ID Tag",
-                key=f"{_WIZ}_pu_{pu_id}_tag",
-                help=describe("ProcessUnit", "tag"),
-            )
-            if kind_labels:
-                st.selectbox(
-                    "Kind",
-                    kind_labels,
-                    key=f"{_WIZ}_pu_{pu_id}_kind",
-                    help=describe("ProcessUnit", "process_unit_kind_id"),
-                )
-                kind_caption(kind_opts, st.session_state.get(f"{_WIZ}_pu_{pu_id}_kind"))
-            if st.button("Remove", key=f"{_WIZ}_pu_{pu_id}_remove"):
-                st.session_state[f"{_WIZ}_pu_ids"].remove(pu_id)
-                st.rerun()
+    st.info(
+        "Add process units at this site (optional — click Next to skip). "
+        "Paste rows from a spreadsheet, or add/remove them below."
+    )
+    rows = st.session_state.get(f"{_WIZ}_pu_rows") or []
+    base_df = pd.DataFrame(rows, columns=pd.Index(_PU_COLUMNS))
+    edited = st.data_editor(
+        base_df,
+        num_rows="dynamic",
+        use_container_width=True,
+        key=f"{_WIZ}_pu_editor",
+        column_config={
+            "Name": st.column_config.TextColumn("Name *", help=describe("ProcessUnit", "name")),
+            "P&ID Tag": st.column_config.TextColumn("P&ID Tag", help=describe("ProcessUnit", "tag")),
+            "Kind": st.column_config.SelectboxColumn(
+                "Kind", options=kind_labels, help=describe("ProcessUnit", "process_unit_kind_id")
+            ),
+        },
+    )
+    st.session_state[f"{_WIZ}_pu_rows"] = edited.to_dict("records")
 
     def on_next() -> list[str]:
         errors: list[str] = []
-        for pu_id in st.session_state[f"{_WIZ}_pu_ids"]:
-            if not (st.session_state.get(f"{_WIZ}_pu_{pu_id}_name") or "").strip():
-                errors.append(f"Process Unit {pu_id + 1}: name is required.")
+        for i, row in enumerate(_clean_rows(edited.to_dict("records")), start=1):
+            if not str(row.get("Name") or "").strip():
+                errors.append(f"Process Unit row {i}: name is required.")
         return errors
 
     nav(
@@ -302,57 +288,41 @@ def _step_process_units(lookups: dict) -> None:
     )
 
 
-def _step_sampling_locations(lookups: dict) -> None:
-    restore_snapshot(_WIZ, 1)  # Streamlit clears widget keys when not rendered; restore PU names
-    restore_snapshot(_WIZ, 2)
+_SL_COLUMNS = ["Name", "Description", "Process Unit"]
 
-    # Build PU options: only process units created earlier in this wizard —
-    # this site doesn't exist yet, so no other site's process units apply.
-    pu_ids: list[int] = st.session_state.get(f"{_WIZ}_pu_ids", [])
-    wizard_pu_labels = [
-        st.session_state.get(f"{_WIZ}_pu_{pid}_name") or f"Process Unit {pid + 1}"
-        for pid in pu_ids
-    ]
-    pu_label_options = [NONE_LABEL] + wizard_pu_labels
 
-    sl_ids: list[int] = st.session_state[f"{_WIZ}_sl_ids"]
+def _step_sampling_locations(_lookups: dict) -> None:
+    # Only process units created earlier in this wizard — this site doesn't
+    # exist yet, so no other site's process units apply.
+    pu_rows = st.session_state.get(f"{_WIZ}_pu_rows") or []
+    pu_labels = [str(r.get("Name") or "").strip() for r in pu_rows if str(r.get("Name") or "").strip()]
 
-    st.info("Add sampling locations at this site (optional — click Next to skip).")
-
-    if st.button("+ Add Sampling Location", key=f"{_WIZ}_sl_add_btn"):
-        nid = st.session_state[f"{_WIZ}_sl_next_id"]
-        st.session_state[f"{_WIZ}_sl_ids"].append(nid)
-        st.session_state[f"{_WIZ}_sl_next_id"] = nid + 1
-        st.rerun()
-
-    for sl_id in list(sl_ids):
-        label = st.session_state.get(f"{_WIZ}_sl_{sl_id}_name") or f"Sampling Location {sl_id + 1}"
-        with st.expander(label, expanded=True):
-            st.text_input(
-                "Name *",
-                key=f"{_WIZ}_sl_{sl_id}_name",
-                help=describe("SamplingPoint", "sampling_point"),
-            )
-            st.text_area(
-                "Description",
-                key=f"{_WIZ}_sl_{sl_id}_description",
-                help=describe("SamplingPoint", "description"),
-            )
-            st.selectbox(
-                "Process Unit",
-                pu_label_options,
-                key=f"{_WIZ}_sl_{sl_id}_pu",
-                help=describe("SamplingPoint", "process_unit_id"),
-            )
-            if st.button("Remove", key=f"{_WIZ}_sl_{sl_id}_remove"):
-                st.session_state[f"{_WIZ}_sl_ids"].remove(sl_id)
-                st.rerun()
+    st.info(
+        "Add sampling locations at this site (optional — click Next to skip). "
+        "Paste rows from a spreadsheet, or add/remove them below."
+    )
+    rows = st.session_state.get(f"{_WIZ}_sl_rows") or []
+    base_df = pd.DataFrame(rows, columns=pd.Index(_SL_COLUMNS))
+    edited = st.data_editor(
+        base_df,
+        num_rows="dynamic",
+        use_container_width=True,
+        key=f"{_WIZ}_sl_editor",
+        column_config={
+            "Name": st.column_config.TextColumn("Name *", help=describe("SamplingPoint", "sampling_point")),
+            "Description": st.column_config.TextColumn("Description", help=describe("SamplingPoint", "description")),
+            "Process Unit": st.column_config.SelectboxColumn(
+                "Process Unit", options=pu_labels, help=describe("SamplingPoint", "process_unit_id")
+            ),
+        },
+    )
+    st.session_state[f"{_WIZ}_sl_rows"] = edited.to_dict("records")
 
     def on_next() -> list[str]:
         errors: list[str] = []
-        for sl_id in st.session_state[f"{_WIZ}_sl_ids"]:
-            if not (st.session_state.get(f"{_WIZ}_sl_{sl_id}_name") or "").strip():
-                errors.append(f"Sampling Location {sl_id + 1}: name is required.")
+        for i, row in enumerate(_clean_rows(edited.to_dict("records")), start=1):
+            if not str(row.get("Name") or "").strip():
+                errors.append(f"Sampling Location row {i}: name is required.")
         return errors
 
     nav(
@@ -368,8 +338,7 @@ def _step_sampling_locations(lookups: dict) -> None:
 def _step_review(lookups: dict) -> None:
     # Streamlit clears widget-bound session_state keys for widgets not
     # rendered in the current run; restore them before reading.
-    for s in range(3):
-        restore_snapshot(_WIZ, s)
+    restore_snapshot(_WIZ, 0)
 
     site_name = st.session_state.get(f"{_WIZ}_s0_name", "")
     kind_label = st.session_state.get(f"{_WIZ}_s0_kind", NONE_LABEL)
@@ -394,21 +363,21 @@ def _step_review(lookups: dict) -> None:
         ws_name = st.session_state.get(f"{_WIZ}_ws_new_name", "")
         st.write(f"**Watershed:** {ws_name} (new)")
 
-    pu_ids = st.session_state.get(f"{_WIZ}_pu_ids", [])
-    if pu_ids:
+    pu_rows = _clean_rows(st.session_state.get(f"{_WIZ}_pu_rows") or [])
+    if pu_rows:
         st.markdown("### Process Units")
-        for pu_id in pu_ids:
-            name = st.session_state.get(f"{_WIZ}_pu_{pu_id}_name", "")
-            tag = st.session_state.get(f"{_WIZ}_pu_{pu_id}_tag", "")
-            kind = st.session_state.get(f"{_WIZ}_pu_{pu_id}_kind", NONE_LABEL)
+        for row in pu_rows:
+            name = row.get("Name", "")
+            tag = row.get("P&ID Tag", "")
+            kind = row.get("Kind") or NONE_LABEL
             st.write(f"- **{name}** (P&ID Tag: {tag or '—'}, kind: {kind})")
 
-    sl_ids = st.session_state.get(f"{_WIZ}_sl_ids", [])
-    if sl_ids:
+    sl_rows = _clean_rows(st.session_state.get(f"{_WIZ}_sl_rows") or [])
+    if sl_rows:
         st.markdown("### Sampling Locations")
-        for sl_id in sl_ids:
-            name = st.session_state.get(f"{_WIZ}_sl_{sl_id}_name", "")
-            pu_label = st.session_state.get(f"{_WIZ}_sl_{sl_id}_pu", NONE_LABEL)
+        for row in sl_rows:
+            name = row.get("Name", "")
+            pu_label = row.get("Process Unit") or NONE_LABEL
             st.write(f"- **{name}** → process unit: {pu_label}")
 
     def on_next() -> list[str]:
@@ -428,7 +397,7 @@ def _step_review(lookups: dict) -> None:
     )
 
 
-def _step_summary(lookups: dict) -> None:
+def _step_summary(_lookups: dict) -> None:
     render_wizard_result(
         wiz_id=_WIZ,
         title="Site",
@@ -444,12 +413,11 @@ def _step_summary(lookups: dict) -> None:
 
 
 def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
-    for s in range(3):
-        restore_snapshot(_WIZ, s)
+    restore_snapshot(_WIZ, 0)
 
     created: list[dict] = []
     errors: list[str] = []
-    pu_id_map: dict[int, int] = {}  # wiz_pu_id → DB ProcessUnit_ID
+    pu_id_map: dict[str, int] = {}  # PU name → DB ProcessUnit_ID
 
     kind_opts = [{"id": k["id"], "label": k["name"]} for k in lookups["site_kinds"]]
     pu_kind_opts = [
@@ -511,15 +479,12 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
         return created, errors
 
     # 3. Create process units
-    for pu_wiz_id in st.session_state.get(f"{_WIZ}_pu_ids", []):
-        name = (st.session_state.get(f"{_WIZ}_pu_{pu_wiz_id}_name") or "").strip()
-        tag = (st.session_state.get(f"{_WIZ}_pu_{pu_wiz_id}_tag") or "").strip()
-        kind_label = st.session_state.get(f"{_WIZ}_pu_{pu_wiz_id}_kind") or None
-        pu_kind_id = (
-            resolve_id(kind_label, pu_kind_opts)
-            if kind_label and kind_label != NONE_LABEL
-            else None
-        )
+    pu_rows = _clean_rows(st.session_state.get(f"{_WIZ}_pu_rows") or [])
+    for row in pu_rows:
+        name = str(row.get("Name") or "").strip()
+        tag = str(row.get("P&ID Tag") or "").strip()
+        kind_label = row.get("Kind") or None
+        pu_kind_id = resolve_id(kind_label, pu_kind_opts) if kind_label else None
         if not name:
             continue
         try:
@@ -531,7 +496,7 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
                     "process_unit_kind_id": pu_kind_id,
                 }
             )
-            pu_id_map[pu_wiz_id] = pu["id"]
+            pu_id_map[name] = pu["id"]
             created.append({"label": f"Process unit: {name}", "detail": f"id={pu['id']}"})
         except APIError as e:
             errors.append(f"Process unit '{name}': {e.message}")
@@ -539,29 +504,20 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
     if errors:
         return created, errors
 
-    # Build label → DB ID map for PU resolution in SLs
-    pu_label_to_id: dict[str, int] = {}
-    for pu_wiz_id, db_id in pu_id_map.items():
-        wiz_name = (st.session_state.get(f"{_WIZ}_pu_{pu_wiz_id}_name") or "").strip()
-        if wiz_name:
-            pu_label_to_id[wiz_name] = db_id
     # 4. Create sampling locations
-    for sl_wiz_id in st.session_state.get(f"{_WIZ}_sl_ids", []):
-        name = (st.session_state.get(f"{_WIZ}_sl_{sl_wiz_id}_name") or "").strip()
+    sl_rows = _clean_rows(st.session_state.get(f"{_WIZ}_sl_rows") or [])
+    for row in sl_rows:
+        name = str(row.get("Name") or "").strip()
         if not name:
             continue
-        pu_label = st.session_state.get(f"{_WIZ}_sl_{sl_wiz_id}_pu") or None
-        pu_db_id = (
-            pu_label_to_id.get(pu_label)
-            if pu_label and pu_label != NONE_LABEL
-            else None
-        )
+        pu_label = row.get("Process Unit") or None
+        pu_db_id = pu_id_map.get(pu_label) if pu_label else None
         try:
             sl = create_sampling_location(
                 site_id,
                 {
                     "name": name,
-                    "description": st.session_state.get(f"{_WIZ}_sl_{sl_wiz_id}_description") or None,
+                    "description": row.get("Description") or None,
                     "process_unit_id": pu_db_id,
                 },
             )
