@@ -64,6 +64,25 @@ def get_current_user() -> dict | None:
     return st.session_state.get("user")
 
 
+def current_person_id(persons: list[dict]) -> int | None:
+    """The Person in ``persons`` belonging to the signed-in account.
+
+    Matched on e-mail; signup and login guarantee the row exists. Forms use it
+    as the default author, still editable for entry on someone else's behalf.
+    """
+    email = ((get_current_user() or {}).get("email") or "").strip().lower()
+    if not email:
+        return None
+    return next(
+        (
+            p["person_id"]
+            for p in persons
+            if (p.get("email") or "").strip().lower() == email
+        ),
+        None,
+    )
+
+
 def logout() -> None:
     st.session_state["authenticated"] = False
     st.session_state["access_token"] = None

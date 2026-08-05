@@ -61,6 +61,7 @@ def create_form_dialog(
         form_data[field["name"]] = render_form_field(
             field_name=field["name"],
             field_type=field.get("type", "text"),
+            value=field.get("value"),
             required=field.get("required", False),
             options=field.get("options"),
             help_text=field.get("help"),

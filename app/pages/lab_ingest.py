@@ -51,6 +51,7 @@ def _lab_timezone_selector(key: str) -> zoneinfo.ZoneInfo:
     )
     return tz
 
+from app.auth import current_person_id
 from app.components.labels import NONE_LABEL
 from app.components.kind_select import kind_options, kind_select, select_or_none
 from app.components.param_unit import unit_select
@@ -140,16 +141,7 @@ try:
             e.get("identifier", ""): (e.get("equipment_id") or e.get("id"))
             for e in _equipment
         }
-        # Default person from authenticated user email
-        _current_email = (st.session_state.get("user") or {}).get("email") or ""
-        _default_person_id = next(
-            (
-                p["person_id"]
-                for p in _persons_full
-                if (p.get("email") or "").lower() == _current_email.lower()
-            ),
-            None,
-        )
+        _default_person_id = current_person_id(_persons_full)
 except APIError as e:
     st.error(f"Cannot load lookup data: {e.message}")
     st.stop()
@@ -178,12 +170,7 @@ if "lab_session" not in st.session_state:
 
 
 def _reset_form() -> None:
-    # Keep the last-picked "created by" person across a reset — the email-match
-    # default frequently misses (Person.email isn't tied to the login account),
-    # which otherwise forces re-picking it for every single entry.
-    _last_person_id = st.session_state.lab_session.get("created_by_person_id")
     st.session_state.lab_session = dict(_SESSION_DEFAULTS)
-    st.session_state.lab_session["created_by_person_id"] = _last_person_id
     # Every other widget on this page keys into session_state under "lab_" —
     # once a key holds state, Streamlit ignores the widget's `value=` on later
     # reruns, so resetting `lab_session` alone leaves the header fields and the

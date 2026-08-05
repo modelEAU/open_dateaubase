@@ -30,6 +30,7 @@ from app.api_client import (
     list_units_lookup,
     patch_lab_panel,
 )
+from app.auth import current_person_id
 from app.components.form_dialog import create_form_dialog, edit_form_dialog
 from app.components.form_specs import get_form_fields
 from app.components.id_format import humanize_id_columns
@@ -78,9 +79,8 @@ _mk_options = [
     for m in _material_kinds
 ]
 
-_person_options = [
-    {"id": p["person_id"], "label": p["label"]} for p in list_persons_lookup()
-]
+_persons = list_persons_lookup()
+_person_options = [{"id": p["person_id"], "label": p["label"]} for p in _persons]
 
 _series_render_fn = lambda ctx: render_series_picker(
     ctx,
@@ -95,7 +95,11 @@ _series_render_fn = lambda ctx: render_series_picker(
 _PANEL_OVERLAYS = {
     "name": {"label": "Panel name"},
     "description": {"label": "Description"},
-    "created_by_person_id": {"options": _person_options, "label": "Created by"},
+    "created_by_person_id": {
+        "options": _person_options,
+        "label": "Created by",
+        "value": current_person_id(_persons),
+    },
     "default_sample_collection_kind_id": {
         "options": _ck_options,
         "label": "Default collection kind",
