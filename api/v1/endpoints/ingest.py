@@ -41,6 +41,7 @@ from ..schemas.ingestion import (
     SampleCreateResponse,
     SensorChannelResolveRequest,
     SensorIngestRequest,
+    TaglessMatrixSensorIngestRequest,
     TaglessSensorChannelResolveRequest,
     TaglessSensorIngestRequest,
     TaglessVectorSensorIngestRequest,
@@ -1115,6 +1116,54 @@ def ingest_sensor_matrix(data: MatrixSensorIngestRequest, conn=Depends(get_db)):
         data_provenance_id=data.data_provenance_kind_id,
         value_kind_id=3,
         channel_kind_id=channel_kind_id,
+    )
+    ingestion_repository.upsert_channel_axis(
+        conn, channel_id, axis_role=0, binning_axis_id=data.row_axis_id
+    )
+    ingestion_repository.upsert_channel_axis(
+        conn, channel_id, axis_role=1, binning_axis_id=data.col_axis_id
+    )
+    observations = [o.model_dump() for o in data.observations]
+    rows = value_repository.insert_matrix_values(
+        conn, channel_id, data.row_axis_id, data.col_axis_id, observations
+    )
+    return IngestResponse(
+        channel_id=channel_id, rows_written=rows, warnings=ingest_warnings
+    )
+
+
+@router.post("/sensor-matrix-tagless", response_model=IngestResponse, status_code=201)
+def ingest_sensor_matrix_tagless(data: TaglessMatrixSensorIngestRequest, conn=Depends(get_db)):
+    """Ingest matrix sensor data from a direct-connect station (no SCADA tag).
+
+    Uses the same equipment-based channel resolution as /sensor-tagless, but
+    creates a Matrix channel (value_kind_id=3) and stores 2D observations.
+    """
+    (
+        signal_interface_id,
+        tag_name,
+        param_id,
+        unit_id,
+        ingest_warnings,
+    ) = _resolve_tagless_inputs(
+        conn,
+        das_name=data.das_name,
+        equipment_name=data.equipment_name,
+        parameter_name=data.parameter_name,
+        unit_name=data.unit_name,
+        signal_interface_name=data.signal_interface_name,
+        strict=data.strict,
+        wiring_valid_from=_min_timestamp(data.observations),
+    )
+
+    channel_id = ingestion_repository.find_or_create_sensor_metadata(
+        conn,
+        signal_interface_id=signal_interface_id,
+        tag_name=tag_name,
+        parameter_id=param_id,
+        unit_id=unit_id,
+        data_provenance_id=data.data_provenance_kind_id,
+        value_kind_id=3,
     )
     ingestion_repository.upsert_channel_axis(
         conn, channel_id, axis_role=0, binning_axis_id=data.row_axis_id

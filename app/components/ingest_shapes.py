@@ -36,10 +36,14 @@ from app.components.timezone_select import timezone_selector
 
 Context = Literal["sensor", "lab"]
 
+# Mode labels reused across the four ingest blocks.
+_MODE_TAGLESS = "Tagless (equipment + interface)"
+_MODE_TAGGED = "Tagged (SCADA tag)"
+
 # Tooltips reused across the four ingest blocks.
 _HELP_INGEST_MODE = (
-    "Tagless channels connect straight to the instrument; tagged channels are "
-    "read from a SCADA tag."
+    "Tagless channels are named by their Equipment and the signal interface it's "
+    "wired to; tagged channels are named by a SCADA tag."
 )
 _HELP_INPUT_METHOD = (
     "Paste rows into a text box, or upload a .csv file — both are parsed the "
@@ -54,6 +58,7 @@ _HELP_TAG = describe("Channel", "tag_name")
 _HELP_CHANNEL_ROLE = describe("Channel", "channel_kind_id")
 _HELP_PROCESSING = describe("ChannelTrait", "operation_kind_id")
 _HELP_AXIS = describe("ChannelAxis", "value_binning_axis_id")
+_HELP_SIGNAL_INTERFACE = describe("SignalInterface", "name")
 
 
 # ---------------------------------------------------------------------------
@@ -66,6 +71,37 @@ def _ensure_state(key_prefix: str, *suffixes: str) -> None:
         key = f"{key_prefix}_{s}"
         if key not in st.session_state:
             st.session_state[key] = [] if s.endswith(("_rows", "_errors", "parsed")) else ""
+
+
+def _signal_interface_field(
+    key_prefix: str, suffix: str, das_lookup: list[dict], si_lookup: list[dict], das_name: str
+) -> str | None:
+    """The signal interface a tagless channel is wired to, scoped to the chosen DAS.
+
+    It's the config-declared connection point the API resolves the channel by, not
+    something derived from the equipment — so it's picked (or typed) explicitly.
+    """
+    if das_lookup:
+        names = [s["name"] for s in si_lookup if s.get("das_name") == das_name]
+        return select_or_none(
+            "Signal interface",
+            names,
+            key=f"{key_prefix}_signal_interface_{suffix}",
+            help=_HELP_SIGNAL_INTERFACE,
+        )
+    return st.text_input(
+        "Signal interface",
+        value="",
+        placeholder="e.g. pileaute_plc",
+        key=f"{key_prefix}_signal_interface_{suffix}",
+        help=_HELP_SIGNAL_INTERFACE,
+    )
+
+
+def _missing_hint(required: dict[str, Any]) -> str:
+    """'Missing: X, Y.' naming only the empty fields, or '' if none are."""
+    missing = [label for label, value in required.items() if not value]
+    return f"Missing: {', '.join(missing)}." if missing else ""
 
 
 def _describe_option(options: list[dict], label: str | None) -> None:
@@ -179,17 +215,18 @@ def scalar_ingest_block(
 
         scalar_ingest_mode = st.radio(
             "Ingest mode",
-            ["Tagless (direct-connect)", "Tagged (SCADA)"],
+            [_MODE_TAGLESS, _MODE_TAGGED],
             horizontal=True,
             key=f"{key_prefix}_ingest_mode",
             help=_HELP_INGEST_MODE,
         )
 
         _das_lookup = lookups.get("das", [])
+        _si_lookup = lookups.get("signal_interfaces", [])
         _tags_fn = lookups.get("tags_fn")
 
-        if scalar_ingest_mode == "Tagless (direct-connect)":
-            col_das, col_equip = st.columns(2)
+        if scalar_ingest_mode == _MODE_TAGLESS:
+            col_das, col_equip, col_si = st.columns(3)
             with col_das:
                 if _das_lookup:
                     _das_names_tl = [d["name"] for d in _das_lookup]
@@ -218,6 +255,10 @@ def scalar_ingest_block(
                     equipment_labels,
                     key=f"{key_prefix}_equipment_tagless",
                     help="Physical instrument this channel is directly connected to",
+                )
+            with col_si:
+                scalar_signal_interface_name = _signal_interface_field(
+                    key_prefix, "tagless", _das_lookup, _si_lookup, scalar_das_name
                 )
             scalar_equipment_name = selected_equipment_label
             _scalar_model_id = next(
@@ -432,12 +473,23 @@ def scalar_ingest_block(
     st.markdown("---")
 
     scalar_valid_rows = st.session_state.get(parsed_key, [])
-    if scalar_ingest_mode == "Tagless (direct-connect)":
-        has_required = all([scalar_das_name, scalar_equipment_name, scalar_parameter_name, scalar_unit_name])
-        missing_hint = "Please enter DAS name, select Equipment, Parameter, and Unit to enable submission."
+    if scalar_ingest_mode == _MODE_TAGLESS:
+        scalar_required = {
+            "DAS": scalar_das_name,
+            "Equipment": scalar_equipment_name,
+            "Signal interface": scalar_signal_interface_name,
+            "Parameter": scalar_parameter_name,
+            "Unit": scalar_unit_name,
+        }
     else:
-        has_required = all([scalar_das_name, scalar_tag, scalar_parameter_name, scalar_unit_name])
-        missing_hint = "Please enter DAS name, Tag, and select Parameter and Unit to enable submission."
+        scalar_required = {
+            "DAS name": scalar_das_name,
+            "Tag": scalar_tag,
+            "Parameter": scalar_parameter_name,
+            "Unit": scalar_unit_name,
+        }
+    has_required = all(scalar_required.values())
+    missing_hint = _missing_hint(scalar_required)
     submit_disabled = len(scalar_valid_rows) == 0 or not has_required
 
     if not has_required and len(scalar_valid_rows) > 0:
@@ -460,10 +512,11 @@ def scalar_ingest_block(
         try:
             with st.spinner("Submitting..."):
                 _strict = bool(lookups.get("das"))
-                if scalar_ingest_mode == "Tagless (direct-connect)":
+                if scalar_ingest_mode == _MODE_TAGLESS:
                     payload = {
                         "das_name": scalar_das_name,
                         "equipment_name": scalar_equipment_name,
+                        "signal_interface_name": scalar_signal_interface_name,
                         "parameter_name": scalar_parameter_name,
                         "unit_name": scalar_unit_name,
                         "data_provenance_kind_id": scalar_data_provenance_id,
@@ -520,17 +573,18 @@ def vector_ingest_block(
 
         vector_ingest_mode = st.radio(
             "Ingest mode",
-            ["Tagless (direct-connect)", "Tagged (SCADA)"],
+            [_MODE_TAGLESS, _MODE_TAGGED],
             horizontal=True,
             key=f"{key_prefix}_ingest_mode",
             help=_HELP_INGEST_MODE,
         )
 
         _das_lookup = lookups.get("das", [])
+        _si_lookup = lookups.get("signal_interfaces", [])
         _tags_fn = lookups.get("tags_fn")
 
-        if vector_ingest_mode == "Tagless (direct-connect)":
-            col_das, col_equip = st.columns(2)
+        if vector_ingest_mode == _MODE_TAGLESS:
+            col_das, col_equip, col_si = st.columns(3)
             with col_das:
                 if _das_lookup:
                     _das_names_tl = [d["name"] for d in _das_lookup]
@@ -559,6 +613,10 @@ def vector_ingest_block(
                     equipment_labels,
                     key=f"{key_prefix}_equipment_tagless",
                     help="Physical instrument this channel is directly connected to",
+                )
+            with col_si:
+                vector_signal_interface_name = _signal_interface_field(
+                    key_prefix, "tagless", _das_lookup, _si_lookup, vector_das_name
                 )
             vector_equipment_name = selected_equipment_label
             _vector_model_id = next(
@@ -804,21 +862,28 @@ def vector_ingest_block(
     )
 
     vector_valid_obs = st.session_state.get(parsed_key, [])
-    if vector_ingest_mode == "Tagless (direct-connect)":
-        has_required = all(
-            [vector_das_name, vector_equipment_name, vector_parameter_name, vector_unit_name, vector_axis_id]
-        )
+    if vector_ingest_mode == _MODE_TAGLESS:
+        vector_required = {
+            "DAS": vector_das_name,
+            "Equipment": vector_equipment_name,
+            "Signal interface": vector_signal_interface_name,
+            "Parameter": vector_parameter_name,
+            "Unit": vector_unit_name,
+            "Axis": vector_axis_id,
+        }
     else:
-        has_required = all(
-            [vector_das_name, vector_tag, vector_parameter_name, vector_unit_name, vector_axis_id]
-        )
+        vector_required = {
+            "DAS name": vector_das_name,
+            "Tag": vector_tag,
+            "Parameter": vector_parameter_name,
+            "Unit": vector_unit_name,
+            "Axis": vector_axis_id,
+        }
+    has_required = all(vector_required.values())
     submit_disabled = len(vector_valid_obs) == 0 or not has_required
 
     if not has_required and len(vector_valid_obs) > 0:
-        if vector_ingest_mode == "Tagless (direct-connect)":
-            st.info("Please select DAS name, Equipment, Parameter, Unit, and Axis to enable submission.")
-        else:
-            st.info("Please enter DAS name, Tag, select Parameter, Unit, and Axis to enable submission.")
+        st.info(_missing_hint(vector_required))
 
     if st.button(
         "Submit to Database",
@@ -835,10 +900,11 @@ def vector_ingest_block(
             for obs in vector_valid_obs
         ]
         _strict = bool(lookups.get("das"))
-        if vector_ingest_mode == "Tagless (direct-connect)":
+        if vector_ingest_mode == _MODE_TAGLESS:
             payload = {
                 "das_name": vector_das_name,
                 "equipment_name": vector_equipment_name,
+                "signal_interface_name": vector_signal_interface_name,
                 "parameter_name": vector_parameter_name,
                 "unit_name": vector_unit_name,
                 "binning_axis_id": vector_axis_id,
@@ -899,17 +965,18 @@ def matrix_ingest_block(
         st.subheader("Channel Identity")
         matrix_ingest_mode = st.radio(
             "Ingest mode",
-            ["Tagless (direct-connect)", "Tagged (SCADA)"],
+            [_MODE_TAGLESS, _MODE_TAGGED],
             horizontal=True,
             key=f"{key_prefix}_ingest_mode",
             help=_HELP_INGEST_MODE,
         )
 
         _das_lookup = lookups.get("das", [])
+        _si_lookup = lookups.get("signal_interfaces", [])
         _tags_fn = lookups.get("tags_fn")
 
-        if matrix_ingest_mode == "Tagless (direct-connect)":
-            col_das, col_equip = st.columns(2)
+        if matrix_ingest_mode == _MODE_TAGLESS:
+            col_das, col_equip, col_si = st.columns(3)
             with col_das:
                 if _das_lookup:
                     _das_names_tl = [d["name"] for d in _das_lookup]
@@ -938,6 +1005,10 @@ def matrix_ingest_block(
                     equipment_labels,
                     key=f"{key_prefix}_equipment_tagless",
                     help="Physical instrument this channel is directly connected to",
+                )
+            with col_si:
+                matrix_signal_interface_name = _signal_interface_field(
+                    key_prefix, "tagless", _das_lookup, _si_lookup, matrix_das_name
                 )
             matrix_equipment_name = selected_equipment_label
             _matrix_model_id = next(
@@ -1215,39 +1286,30 @@ def matrix_ingest_block(
     )
 
     matrix_valid_obs = st.session_state.get(parsed_key, [])
-    if matrix_ingest_mode == "Tagless (direct-connect)":
-        has_required = all(
-            [
-                matrix_das_name,
-                matrix_equipment_name,
-                matrix_parameter_name,
-                matrix_unit_name,
-                matrix_row_axis_id,
-                matrix_col_axis_id,
-            ]
-        )
+    if matrix_ingest_mode == _MODE_TAGLESS:
+        matrix_required = {
+            "DAS": matrix_das_name,
+            "Equipment": matrix_equipment_name,
+            "Signal interface": matrix_signal_interface_name,
+            "Parameter": matrix_parameter_name,
+            "Unit": matrix_unit_name,
+            "Row Axis": matrix_row_axis_id,
+            "Column Axis": matrix_col_axis_id,
+        }
     else:
-        has_required = all(
-            [
-                matrix_das_name,
-                matrix_tag,
-                matrix_parameter_name,
-                matrix_unit_name,
-                matrix_row_axis_id,
-                matrix_col_axis_id,
-            ]
-        )
+        matrix_required = {
+            "DAS name": matrix_das_name,
+            "Tag": matrix_tag,
+            "Parameter": matrix_parameter_name,
+            "Unit": matrix_unit_name,
+            "Row Axis": matrix_row_axis_id,
+            "Column Axis": matrix_col_axis_id,
+        }
+    has_required = all(matrix_required.values())
     submit_disabled = len(matrix_valid_obs) == 0 or not has_required
 
     if not has_required and len(matrix_valid_obs) > 0:
-        if matrix_ingest_mode == "Tagless (direct-connect)":
-            st.info(
-                "Please select DAS name, Equipment, Parameter, Unit, Row Axis, and Column Axis to enable submission."
-            )
-        else:
-            st.info(
-                "Please enter DAS name, Tag, select Parameter, Unit, Row Axis, and Column Axis to enable submission."
-            )
+        st.info(_missing_hint(matrix_required))
 
     if st.button(
         "Submit to Database",
@@ -1264,10 +1326,11 @@ def matrix_ingest_block(
             for obs in matrix_valid_obs
         ]
         _strict = bool(lookups.get("das"))
-        if matrix_ingest_mode == "Tagless (direct-connect)":
+        if matrix_ingest_mode == _MODE_TAGLESS:
             payload = {
                 "das_name": matrix_das_name,
                 "equipment_name": matrix_equipment_name,
+                "signal_interface_name": matrix_signal_interface_name,
                 "parameter_name": matrix_parameter_name,
                 "unit_name": matrix_unit_name,
                 "row_axis_id": matrix_row_axis_id,
@@ -1328,6 +1391,7 @@ def image_ingest_block(
     parameters_lookup = lookups["parameters"]
     units_lookup = lookups["units"]
     _das_lookup = lookups.get("das", [])
+    _si_lookup = lookups.get("signal_interfaces", [])
     _tags_fn = lookups.get("tags_fn")
 
     with st.container(border=True):
@@ -1335,13 +1399,13 @@ def image_ingest_block(
 
         img_mode = st.radio(
             "Ingest mode",
-            ["Tagged (SCADA)", "Tagless (direct-connect)"],
+            [_MODE_TAGGED, _MODE_TAGLESS],
             horizontal=True,
             key=f"{key_prefix}_ingest_mode",
             help=_HELP_INGEST_MODE,
         )
 
-        col_das, col_id = st.columns(2)
+        col_das, col_id, col_si = st.columns(3)
         with col_das:
             if _das_lookup:
                 _das_names = [d["name"] for d in _das_lookup]
@@ -1366,7 +1430,7 @@ def image_ingest_block(
                 _img_das_id = None
 
         with col_id:
-            if img_mode == "Tagged (SCADA)":
+            if img_mode == _MODE_TAGGED:
                 if _das_lookup and _tags_fn and _img_das_id is not None:
                     _tag_cache_key = f"{key_prefix}_tags_cache_{_img_das_id}"
                     if _tag_cache_key not in st.session_state:
@@ -1391,6 +1455,7 @@ def image_ingest_block(
                         help=_HELP_TAG,
                     )
                 img_equipment_name = None
+                img_signal_interface_name = None
                 _img_model_id = None
             else:
                 equipment_options = [
@@ -1409,6 +1474,12 @@ def image_ingest_block(
                     None,
                 )
                 img_tag = None
+
+        with col_si:
+            if img_mode == _MODE_TAGLESS:
+                img_signal_interface_name = _signal_interface_field(
+                    key_prefix, "img", _das_lookup, _si_lookup, img_das_name
+                )
 
         img_parameter_name, img_unit_name = _parameter_unit_selects(
             key_prefix, parameters_lookup, units_lookup, _img_model_id
@@ -1468,10 +1539,12 @@ def image_ingest_block(
                 help=describe("ValueImage", "quality_code"),
             )
 
-            if img_mode == "Tagged (SCADA)":
+            if img_mode == _MODE_TAGGED:
                 img_has_required = all([img_das_name, img_tag, img_parameter_name, img_unit_name])
             else:
-                img_has_required = all([img_das_name, img_equipment_name, img_parameter_name, img_unit_name])
+                img_has_required = all(
+                    [img_das_name, img_equipment_name, img_signal_interface_name, img_parameter_name, img_unit_name]
+                )
 
             if st.button(
                 "Upload Image",
@@ -1485,6 +1558,7 @@ def image_ingest_block(
                             das_name=img_das_name,
                             tag=img_tag,
                             equipment_name=img_equipment_name,
+                            signal_interface_name=img_signal_interface_name,
                             channel_kind="value",
                             parameter_name=img_parameter_name or "",
                             unit_name=img_unit_name or "",

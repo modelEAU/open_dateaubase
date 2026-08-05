@@ -764,6 +764,7 @@ def ingest_sensor_image(
     das_name: str,
     tag: str | None = None,
     equipment_name: str | None = None,
+    signal_interface_name: str | None = None,
     channel_kind: str = "value",
     parameter_name: str = "",
     unit_name: str = "",
@@ -786,6 +787,8 @@ def ingest_sensor_image(
         form_data["tag"] = tag
     if equipment_name is not None:
         form_data["equipment_name"] = equipment_name
+    if signal_interface_name is not None:
+        form_data["signal_interface_name"] = signal_interface_name
     if quality_code is not None:
         form_data["quality_code"] = quality_code
     return _request("POST", "/ingest/sensor-image", data=form_data, files={"image": (filename, image_bytes)},)
@@ -799,8 +802,16 @@ def ingest_sensor_vector(data: dict) -> dict:
     return _request("POST", "/ingest/sensor-vector", json=data)
 
 
+def ingest_sensor_vector_tagless(data: dict) -> dict:
+    return _request("POST", "/ingest/sensor-vector-tagless", json=data)
+
+
 def ingest_sensor_matrix(data: dict) -> dict:
     return _request("POST", "/ingest/sensor-matrix", json=data)
+
+
+def ingest_sensor_matrix_tagless(data: dict) -> dict:
+    return _request("POST", "/ingest/sensor-matrix-tagless", json=data)
 
 
 def ingest_lab(data: dict) -> dict:

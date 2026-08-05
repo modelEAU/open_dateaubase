@@ -21,14 +21,17 @@ from app.api_client import (
     ingest_sensor,
     ingest_sensor_image,
     ingest_sensor_matrix,
+    ingest_sensor_matrix_tagless,
     ingest_sensor_tagless,
     ingest_sensor_vector,
+    ingest_sensor_vector_tagless,
     list_binning_axes_lookup,
     list_das_lookup,
     list_data_provenance_lookup,
     list_equipment_lookup,
     list_operation_kinds_lookup,
     list_parameters_lookup,
+    list_signal_interfaces_lookup,
     list_tags_lookup,
     list_units_lookup,
 )
@@ -57,6 +60,7 @@ try:
             "binning_axes": list_binning_axes_lookup(),
             "das": list_das_lookup(),
             "tags_fn": list_tags_lookup,
+            "signal_interfaces": list_signal_interfaces_lookup(),
         }
 except APIError as e:
     st.error(f"Cannot load lookup data: {e.message}")
@@ -70,13 +74,14 @@ def _scalar_submit(mode: str, payload: dict) -> dict:
 
 
 def _vector_submit(mode: str, payload: dict) -> dict:
-    # The vector endpoint is the same for both modes; payload shape differs.
-    del mode
+    if mode == "tagless":
+        return ingest_sensor_vector_tagless(payload)
     return ingest_sensor_vector(payload)
 
 
 def _matrix_submit(mode: str, payload: dict) -> dict:
-    del mode
+    if mode == "tagless":
+        return ingest_sensor_matrix_tagless(payload)
     return ingest_sensor_matrix(payload)
 
 

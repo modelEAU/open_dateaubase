@@ -258,6 +258,34 @@ class MatrixSensorIngestRequest(BaseModel):
         return v
 
 
+class TaglessMatrixSensorIngestRequest(BaseModel):
+    das_name: str
+    equipment_name: str
+    parameter_name: str
+    unit_name: str
+    signal_interface_name: str
+    row_axis_id: int
+    col_axis_id: int
+    data_provenance_kind_id: int = 1
+    strict: bool = False
+    observations: list[MatrixObservation]
+
+    @field_validator("observations")
+    @classmethod
+    def obs_not_empty(cls, v):
+        if not v:
+            raise ValueError("observations must not be empty")
+        return v
+
+    @field_validator("col_axis_id")
+    @classmethod
+    def axes_must_differ(cls, v: int, info) -> int:
+        row_axis_id = info.data.get("row_axis_id")
+        if row_axis_id is not None and v == row_axis_id:
+            raise ValueError("row_axis_id and col_axis_id must be different")
+        return v
+
+
 class SensorChannelResolveRequest(BaseModel):
     """Resolve (or create) a tagged sensor channel. Returns channel_id with no data write."""
 
