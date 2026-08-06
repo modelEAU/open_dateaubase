@@ -158,6 +158,15 @@ def test_csv_reads_as_a_single_raw_grid():
     assert grids["CSV"].iloc[0, 0] == "a"
 
 
+def test_csv_falls_back_to_cp1252_when_not_utf8():
+    payload = "site,name\n1,Débit d'eau\n".encode("cp1252")
+    with pytest.raises(UnicodeDecodeError):
+        payload.decode("utf-8")  # confirms the fixture actually exercises the fallback
+
+    grids = read_grids(io.BytesIO(payload), "x.csv")
+    assert grids["CSV"].iloc[1, 1] == "Débit d'eau"
+
+
 # --- the page ---------------------------------------------------------------
 
 

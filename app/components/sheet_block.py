@@ -25,7 +25,15 @@ _NATIVE_DATETIME_SHARE = 0.9
 def read_grids(source, filename: str) -> dict[str, pd.DataFrame]:
     """Return ``{sheet name: raw grid}`` for a CSV or Excel file."""
     if filename.lower().endswith(".csv"):
-        return {"CSV": pd.read_csv(source, header=None, dtype=object)}
+        try:
+            return {"CSV": pd.read_csv(source, header=None, dtype=object)}
+        except UnicodeDecodeError:
+            # ponytail: cp1252 ("ANSI") is what Excel writes on save-as-CSV
+            # outside a UTF-8 locale; utf-8 is tried first since it's the
+            # common case and cp1252 accepts almost any byte, so it can't
+            # itself detect a mis-decoded utf-8 file.
+            source.seek(0)
+            return {"CSV": pd.read_csv(source, header=None, dtype=object, encoding="cp1252")}
     return pd.read_excel(source, sheet_name=None, header=None)
 
 
