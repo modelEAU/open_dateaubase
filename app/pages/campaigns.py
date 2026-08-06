@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from collections import Counter
 from pathlib import Path
 
 _project_root = str(Path(__file__).resolve().parent.parent.parent)
@@ -142,7 +143,18 @@ except APIError as e:
     st.stop()
 
 # Prepare dropdown options
-site_options = [{"id": s["site_id"], "label": s["name"]} for s in sites]
+# ponytail: two sites can share a name; suffix the id so the label stays a
+# unique, selectable key instead of silently colliding in the dropdown.
+_site_name_counts = Counter(s["name"] for s in sites)
+site_options = [
+    {
+        "id": s["site_id"],
+        "label": s["name"]
+        if _site_name_counts[s["name"]] == 1
+        else f"{s['name']} (#{s['site_id']})",
+    }
+    for s in sites
+]
 type_options = [
     {"id": t["campaign_kind_id"], "label": t["name"]} for t in campaign_types
 ]
