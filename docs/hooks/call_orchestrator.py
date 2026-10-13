@@ -20,6 +20,11 @@ from legacy.generate_dictionary_reference import (
     generate_value_sets_markdown,
 )
 
+# The docs only need the OpenAPI spec, never a real token-signing secret.
+import os
+import secrets
+
+os.environ.setdefault("APP_AUTH_SECRET", secrets.token_urlsafe(48))
 from api.main import app as _fastapi_app
 
 

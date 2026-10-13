@@ -7,13 +7,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-# Load .env.local first, fall back to .env
-_env_local = Path(__file__).parent.parent / ".env.local"
-_env = Path(__file__).parent.parent / ".env"
-if _env_local.exists():
-    load_dotenv(_env_local)
-else:
-    load_dotenv(_env)
+load_dotenv(Path(__file__).parent.parent / ".env.local")
 
 
 class Settings:
