@@ -75,7 +75,7 @@ class AuditRepository:
             params.append(to_dt)
 
         where = f"WHERE {' AND '.join(filters)}" if filters else ""
-        params += [limit, offset]
+        params += [offset, limit]
 
         cursor = self.conn.cursor()
         cursor.execute(

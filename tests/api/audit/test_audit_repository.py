@@ -68,6 +68,14 @@ class TestListLogs:
         assert result[0]["action"] == "LOGIN"
         assert result[0]["full_name"] == "Alice"
 
+    def test_binds_offset_before_page_size(self):
+        repo, conn, cursor = _make_repo()
+        cursor.fetchall.return_value = []
+        repo.list_logs(limit=50, offset=0)
+        sql, *params = cursor.execute.call_args[0]
+        assert sql.index("OFFSET ?") < sql.index("FETCH NEXT ?")
+        assert params[-2:] == [0, 50]
+
     def test_applies_user_id_filter(self):
         repo, conn, cursor = _make_repo()
         cursor.fetchall.return_value = []

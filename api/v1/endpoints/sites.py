@@ -136,6 +136,7 @@ def patch_site(site_id: int, body: SitePatch, conn=Depends(get_db)):
     )
     if updated is None:
         raise HTTPException(status_code=404, detail=f"Site {site_id} not found.")
+    return updated
 
 
 @router.get("/{site_id}/sampling-locations", response_model=list[SamplingLocationOut])
