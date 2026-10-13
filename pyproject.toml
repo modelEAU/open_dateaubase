@@ -62,6 +62,7 @@ norecursedirs = ["importer", ".git", ".venv", ".claude", "build", "dist", "site"
 markers = [
     "db: requires running MSSQL Docker container",
     "browser: requires running app+API+seeded DB (tests/e2e, opt-in via -m browser)",
+    "tenancy: row-level security checks against the dev SQL Server container (tests/tenancy)",
 ]
 
 [tool.setuptools]
