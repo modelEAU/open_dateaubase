@@ -9,6 +9,12 @@ so repository code that calls ``conn.cursor()`` / ``conn.commit()`` is unchanged
 Closing a yielded connection returns it to the pool instead of tearing down the
 TCP/auth session, which is what eliminates the ~400ms cold-connect cost that was
 paid on every lookup request.
+
+Each checkout is stamped read-only with the request's organization
+(``SESSION_CONTEXT(N'OrgId')``), which row-level security filters on. Each
+return to the pool runs ``sp_reset_connection`` to clear the stamp, so a reused
+connection never carries another organization's identity. ODBC driver-manager
+pooling is off: it hands back connections without resetting session state.
 """
 
 from __future__ import annotations
@@ -18,12 +24,15 @@ import urllib.parse
 from contextlib import contextmanager
 from typing import Iterator
 
+import pyodbc
 from fastapi import HTTPException, Request
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from .config import settings
+
+pyodbc.pooling = False
 
 # Process-wide engine, created lazily on first use (see get_engine).
 _engine: Engine | None = None
@@ -79,12 +88,27 @@ def get_engine() -> Engine:
             max_overflow=10,
             pool_recycle=1800,  # recycle connections older than 30 min
             pool_timeout=30,
+            pool_reset_on_return=None,  # replaced by _reset_session
         )
+        event.listen(_engine, "reset", _reset_session)
     return _engine
 
 
-def get_connection():
+def _reset_session(dbapi_conn, _record, reset_state) -> None:
+    """Clear session state, including the read-only OrgId stamp, before reuse."""
+    if reset_state.terminate_only:
+        return
+    cursor = dbapi_conn.cursor()
+    cursor.execute("{call sys.sp_reset_connection}")
+    cursor.close()
+    dbapi_conn.rollback()
+
+
+def get_connection(org_id: int | None = None):
     """Return a pooled raw DBAPI (pyodbc-compatible) connection.
+
+    The connection is stamped read-only with ``org_id``; without one it sees no
+    organization-owned rows.
 
     Raises:
         HTTPException(503): If the DB is unconfigured or unreachable.
@@ -93,12 +117,21 @@ def get_connection():
     """
     _assert_configured()
     try:
-        return get_engine().raw_connection()
+        conn = get_engine().raw_connection()
     except SQLAlchemyError as exc:
         raise HTTPException(
             status_code=503,
             detail=f"Cannot connect to database: {exc}",
         ) from exc
+    if org_id is not None:
+        try:
+            cursor = conn.cursor()
+            cursor.execute("EXEC sp_set_session_context N'OrgId', ?, @read_only = 1", org_id)
+            cursor.close()
+        except BaseException:
+            conn.close()
+            raise
+    return conn
 
 
 class _DeferredCommit:
@@ -138,9 +171,12 @@ def get_db(request: Request = None) -> Iterator:
     (``db_connect_ms``) so the request-timing middleware can log it. This is high
     on a genuine cold connect and ~0 when a connection is reused from the pool,
     which is exactly the signal we use to confirm pooling is working.
+
+    The connection is stamped with the active organization the request's token
+    names (``request.state.org_id``).
     """
     start = time.perf_counter()
-    conn = get_connection()
+    conn = get_connection(getattr(request.state, "org_id", None) if request is not None else None)
     connect_ms = round((time.perf_counter() - start) * 1000, 1)
     if request is not None:
         prior = getattr(request.state, "db_connect_ms", 0.0) or 0.0

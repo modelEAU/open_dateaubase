@@ -158,6 +158,7 @@ class TestLogin:
         password = "correct-password"
         user = _make_user(password_hash=svc._hash_password(password))
         svc.repo.get_user_by_email.return_value = user
+        svc.repo.first_org_id.return_value = None
 
         result = svc.login("alice@example.com", password)
 

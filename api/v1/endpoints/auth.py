@@ -11,7 +11,7 @@ from api.config import settings
 from api.database import get_db
 from ..repositories.audit_repository import AuditRepository
 from ..repositories.auth_repository import AuthRepository
-from ..schemas.auth import AuthResponse, LoginRequest, SignupRequest, UserOut
+from ..schemas.auth import AuthResponse, LoginRequest, SignupRequest, SwitchOrgRequest, UserOut
 from ..services.auth_service import AuthService
 
 router = APIRouter()
@@ -104,6 +104,16 @@ def login(
         resource_id=str(result["user"]["user_id"]),
     )
     return result
+
+
+@router.post("/switch-org", response_model=AuthResponse)
+def switch_org(
+    payload: SwitchOrgRequest,
+    current_user=Depends(get_current_user),
+    service: AuthService = Depends(get_auth_service),
+):
+    """Reissue the bearer token with another organization the user belongs to."""
+    return service.switch_org(current_user, payload.org_id)
 
 
 @router.get("/me", response_model=UserOut)

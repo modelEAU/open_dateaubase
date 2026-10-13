@@ -1,0 +1,120 @@
+"""The access token carries the active organization, and the DB session follows it."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import jwt
+import pytest
+from fastapi import HTTPException, Request
+from fastapi.testclient import TestClient
+
+from api import database
+from api.config import settings
+from api.main import app
+from api.v1.endpoints.auth import get_auth_repo
+from api.v1.services.auth_service import AuthService, active_org_id
+
+
+def _user(**kwargs) -> dict:
+    return {
+        "user_id": 1,
+        "email": "alice@example.com",
+        "full_name": "Alice",
+        "password_hash": "",
+        "is_active": True,
+        "is_verified": True,
+        "created_at": "2024-01-01T00:00:00",
+        "updated_at": "2024-01-01T00:00:00",
+        **kwargs,
+    }
+
+
+def _claims(token: str) -> dict:
+    return jwt.decode(token, settings.auth_secret, algorithms=["HS256"])
+
+
+def test_login_token_carries_first_membership_org():
+    repo = MagicMock()
+    svc = AuthService(repo)
+    repo.get_user_by_email.return_value = _user(password_hash=svc._hash_password("pw"))
+    repo.first_org_id.return_value = 7
+
+    token = svc.login("alice@example.com", "pw")["access_token"]
+
+    assert _claims(token)["org"] == 7
+    repo.first_org_id.assert_called_once_with(1)
+
+
+def test_switch_org_refuses_non_member():
+    repo = MagicMock()
+    repo.is_member.return_value = False
+
+    with pytest.raises(HTTPException) as exc:
+        AuthService(repo).switch_org(_user(), 9)
+
+    assert exc.value.status_code == 403
+    repo.is_member.assert_called_once_with(1, 9)
+
+
+def test_switch_org_reissues_token_for_member():
+    repo = MagicMock()
+    repo.is_member.return_value = True
+
+    token = AuthService(repo).switch_org(_user(), 9)["access_token"]
+
+    assert _claims(token)["org"] == 9
+
+
+@pytest.fixture
+def client_with_repo():
+    repo = MagicMock()
+    app.dependency_overrides[get_auth_repo] = lambda: repo
+    with TestClient(app) as c:
+        yield c, repo
+    app.dependency_overrides.pop(get_auth_repo, None)
+
+
+def test_switch_org_endpoint_refuses_non_member(client_with_repo):
+    client, repo = client_with_repo
+    repo.is_member.return_value = False
+
+    resp = client.post("/api/v1/auth/switch-org", json={"org_id": 9})
+
+    assert resp.status_code == 403
+
+
+def test_active_org_id_reads_claim_and_rejects_bad_tokens():
+    token = AuthService(MagicMock())._generate_token(1, "a@b.c", 5)
+    assert active_org_id(f"Bearer {token}") == 5
+    assert active_org_id("Bearer not-a-jwt") is None
+    assert active_org_id(None) is None
+
+
+def test_get_db_stamps_the_request_org():
+    request = SimpleNamespace(state=SimpleNamespace(org_id=5, db_connect_ms=0.0))
+    with patch.object(database, "get_connection") as get_connection:
+        gen = database.get_db(request)
+        next(gen)
+        gen.close()
+
+    get_connection.assert_called_once_with(5)
+
+
+def test_middleware_puts_token_org_on_request_state():
+    seen = {}
+
+    def _capture(request: Request):
+        seen["org"] = request.state.org_id
+        yield MagicMock()
+
+    token = AuthService(MagicMock())._generate_token(1, "a@b.c", 3)
+    app.dependency_overrides[database.get_db] = _capture
+    try:
+        with TestClient(app) as c:
+            c.get("/api/v1/sites", headers={"Authorization": f"Bearer {token}"})
+    finally:
+        app.dependency_overrides.pop(database.get_db, None)
+
+    assert seen["org"] == 3

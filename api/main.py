@@ -14,6 +14,7 @@ from .logging_config import configure_logging
 from .observability import RequestTimingMiddleware
 from .v1.errors import EntityNotFoundError
 from .v1.router import router as v1_router
+from .v1.services.auth_service import active_org_id
 
 configure_logging()
 
@@ -35,6 +36,14 @@ app = FastAPI(
 # Emit one structured JSON timing line per request (consumed by Vector ->
 # OpenObserve performance dashboard).
 app.add_middleware(RequestTimingMiddleware)
+
+
+@app.middleware("http")
+async def _active_org(request: Request, call_next):
+    """Expose the token's active organization to ``get_db``, which stamps the session."""
+    request.state.org_id = active_org_id(request.headers.get("authorization"))
+    return await call_next(request)
+
 
 app.include_router(v1_router, prefix="/api/v1")
 

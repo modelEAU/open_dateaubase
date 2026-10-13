@@ -15,6 +15,28 @@ from fastapi import HTTPException, status
 from ...config import settings
 from ..repositories.auth_repository import AuthRepository
 
+# ponytail: the global service token acts in the first organization; per-org
+# service tokens replace it.
+SERVICE_TOKEN_ORG_ID = 1
+
+
+def active_org_id(authorization: str | None) -> int | None:
+    """Return the active organization named by a bearer token, or None.
+
+    Does not authenticate: an invalid token yields None (an unstamped session
+    sees no organization data) and ``get_current_user`` rejects it anyway.
+    """
+    scheme, _, token = (authorization or "").partition(" ")
+    if scheme.lower() != "bearer" or not token:
+        return None
+    if settings.service_token and hmac.compare_digest(token, settings.service_token):
+        return SERVICE_TOKEN_ORG_ID
+    try:
+        org = jwt.decode(token, settings.auth_secret, algorithms=["HS256"]).get("org")
+    except jwt.InvalidTokenError:
+        return None
+    return int(org) if org is not None else None
+
 
 class AuthService:
     """Business logic for signup, login, and token validation."""
@@ -59,12 +81,26 @@ class AuthService:
 
         # Accounts that predate the signup-time link get their Person here.
         self.repo.ensure_person(user["email"], user["full_name"])
-        token = self._generate_token(user["user_id"], user["email"])
+        org_id = self.repo.first_org_id(user["user_id"])
+        token = self._generate_token(user["user_id"], user["email"], org_id)
 
         return {
             "access_token": token,
             "token_type": "bearer",
             "user": self._public_user(user),
+        }
+
+    def switch_org(self, user: dict, org_id: int) -> dict:
+        """Reissue the user's token with ``org_id`` as the active organization."""
+        if not self.repo.is_member(user["user_id"], org_id):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You are not a member of this organization.",
+            )
+        return {
+            "access_token": self._generate_token(user["user_id"], user["email"], org_id),
+            "token_type": "bearer",
+            "user": user,
         }
 
     def get_current_user_from_token(self, token: str) -> dict:
@@ -133,10 +169,11 @@ class AuthService:
         except Exception:
             return False
 
-    def _generate_token(self, user_id: int, email: str) -> str:
+    def _generate_token(self, user_id: int, email: str, org_id: int | None = None) -> str:
         payload = {
             "sub": str(user_id),
             "email": email,
+            "org": org_id,
             "exp": datetime.now(timezone.utc) + timedelta(hours=self.token_ttl_hours),
         }
         return jwt.encode(payload, self.secret, algorithm="HS256")

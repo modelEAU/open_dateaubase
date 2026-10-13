@@ -18,6 +18,10 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=255)
 
 
+class SwitchOrgRequest(BaseModel):
+    org_id: int
+
+
 class UserOut(BaseModel):
     user_id: int
     email: str

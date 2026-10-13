@@ -145,3 +145,26 @@ class AuthRepository:
             "created_at": row[5],
             "updated_at": row[6],
         }
+
+    def first_org_id(self, user_id: int) -> Optional[int]:
+        """The organization a fresh login lands in: the user's earliest membership."""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            "SELECT TOP 1 [Organization_ID] FROM dbo.[Membership] "
+            "WHERE [UserAccount_ID] = ? ORDER BY [Membership_ID]",
+            user_id,
+        )
+        row = cursor.fetchone()
+        cursor.close()
+        return row[0] if row else None
+
+    def is_member(self, user_id: int, org_id: int) -> bool:
+        cursor = self.conn.cursor()
+        cursor.execute(
+            "SELECT 1 FROM dbo.[Membership] WHERE [UserAccount_ID] = ? AND [Organization_ID] = ?",
+            user_id,
+            org_id,
+        )
+        row = cursor.fetchone()
+        cursor.close()
+        return row is not None
