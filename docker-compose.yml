@@ -18,7 +18,7 @@ services:
       MSSQL_SA_PASSWORD: "${DB_PASSWORD}"
       MSSQL_PID: "Developer"
     ports:
-      - "14330:1433"
+      - "127.0.0.1:14330:1433"
     volumes:
       - mssql_data:/var/opt/mssql
     restart: unless-stopped
@@ -71,7 +71,7 @@ services:
     container_name: open_dateaubase_api
     logging: *default-logging
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     env_file:
       - .env.docker
     volumes:
