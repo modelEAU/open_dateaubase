@@ -125,13 +125,21 @@ def get_connection(org_id: int | None = None):
         ) from exc
     if org_id is not None:
         try:
-            cursor = conn.cursor()
-            cursor.execute("EXEC sp_set_session_context N'OrgId', ?, @read_only = 1", org_id)
-            cursor.close()
+            stamp_org(conn, org_id)
         except BaseException:
             conn.close()
             raise
     return conn
+
+
+def stamp_org(conn, org_id: int) -> None:
+    """Fix the session's organization for the rest of its checkout.
+
+    The stamp is read-only: a second call on the same checkout fails.
+    """
+    cursor = conn.cursor()
+    cursor.execute("EXEC sp_set_session_context N'OrgId', ?, @read_only = 1", org_id)
+    cursor.close()
 
 
 class _DeferredCommit:

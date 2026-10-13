@@ -118,3 +118,55 @@ def test_middleware_puts_token_org_on_request_state():
         app.dependency_overrides.pop(database.get_db, None)
 
     assert seen["org"] == 3
+
+
+def test_login_enters_the_org_before_creating_the_person():
+    repo = MagicMock()
+    svc = AuthService(repo)
+    repo.get_user_by_email.return_value = _user(password_hash=svc._hash_password("pw"))
+    repo.first_org_id.return_value = 7
+
+    svc.login("alice@example.com", "pw")
+
+    calls = [c[0] for c in repo.method_calls]
+    assert calls.index("enter_org") < calls.index("ensure_person")
+    repo.enter_org.assert_called_once_with(7)
+
+
+def test_login_without_membership_creates_no_person():
+    repo = MagicMock()
+    svc = AuthService(repo)
+    repo.get_user_by_email.return_value = _user(password_hash=svc._hash_password("pw"))
+    repo.first_org_id.return_value = None
+
+    svc.login("alice@example.com", "pw")
+
+    repo.ensure_person.assert_not_called()
+    repo.enter_org.assert_not_called()
+
+
+def test_signup_creates_no_person_outside_an_org():
+    repo = MagicMock()
+    repo.get_user_by_email.return_value = None
+    repo.create_user.return_value = _user()
+
+    AuthService(repo).signup("alice@example.com", "Alice", "password123")
+
+    repo.ensure_person.assert_not_called()
+
+
+def test_switch_org_endpoint_ensures_person_in_the_new_org(client_with_repo):
+    client, repo = client_with_repo
+    repo.is_member.return_value = True
+    person_repo = MagicMock()
+
+    with (
+        patch("api.v1.endpoints.auth.get_connection") as get_connection,
+        patch("api.v1.endpoints.auth.AuthRepository", return_value=person_repo),
+    ):
+        resp = client.post("/api/v1/auth/switch-org", json={"org_id": 9})
+
+    assert resp.status_code == 200
+    get_connection.assert_called_once_with(9)
+    person_repo.ensure_person.assert_called_once()
+    get_connection.return_value.close.assert_called_once()

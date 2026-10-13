@@ -6,6 +6,8 @@ from typing import Optional
 
 import pyodbc
 
+from api.database import stamp_org
+
 
 class AuthRepository:
     def __init__(self, conn: pyodbc.Connection):
@@ -81,11 +83,16 @@ class AuthRepository:
             "updated_at": row[7],
         }
 
+    def enter_org(self, org_id: int) -> None:
+        """Stamp this still-unstamped connection with ``org_id``."""
+        stamp_org(self.conn, org_id)
+
     def ensure_person(self, email: str, full_name: str) -> None:
         """Give the account a Person row if no person already carries its e-mail.
 
         Records name a Person; accounts name an e-mail. The two are joined on the
         address, so an account with no Person can never be named as an author.
+        Persons belong to an organization: the connection must be stamped.
         """
         cursor = self.conn.cursor()
         cursor.execute(

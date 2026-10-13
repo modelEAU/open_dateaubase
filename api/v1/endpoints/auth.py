@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 
 from api.config import settings
-from api.database import get_db
+from api.database import get_connection, get_db
 from ..repositories.audit_repository import AuditRepository
 from ..repositories.auth_repository import AuthRepository
 from ..schemas.auth import AuthResponse, LoginRequest, SignupRequest, SwitchOrgRequest, UserOut
@@ -113,7 +113,15 @@ def switch_org(
     service: AuthService = Depends(get_auth_service),
 ):
     """Reissue the bearer token with another organization the user belongs to."""
-    return service.switch_org(current_user, payload.org_id)
+    result = service.switch_org(current_user, payload.org_id)
+    # This request's session is fixed to the old organization; the Person
+    # belongs in the new one.
+    conn = get_connection(payload.org_id)
+    try:
+        AuthRepository(conn).ensure_person(current_user["email"], current_user["full_name"])
+    finally:
+        conn.close()
+    return result
 
 
 @router.get("/me", response_model=UserOut)

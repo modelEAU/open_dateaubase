@@ -56,7 +56,6 @@ class AuthService:
 
         password_hash = self._hash_password(password)
         user = self.repo.create_user(email=email, full_name=full_name, password_hash=password_hash)
-        self.repo.ensure_person(user["email"], user["full_name"])
         token = self._generate_token(user["user_id"], user["email"])
 
         return {
@@ -79,9 +78,10 @@ class AuthService:
                 detail="This account is inactive.",
             )
 
-        # Accounts that predate the signup-time link get their Person here.
-        self.repo.ensure_person(user["email"], user["full_name"])
         org_id = self.repo.first_org_id(user["user_id"])
+        if org_id is not None:
+            self.repo.enter_org(org_id)
+            self.repo.ensure_person(user["email"], user["full_name"])
         token = self._generate_token(user["user_id"], user["email"], org_id)
 
         return {
