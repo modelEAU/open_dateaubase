@@ -79,6 +79,7 @@ nav:
       - "ADR 0003: Exclusive Arc Polymorphism": adr/0003-exclusive-arc-for-sensor-lab-polymorphism.md
       - "ADR 0004: Stream Supertype": adr/0004-stream-supertype-replaces-trace-xor.md
       - "ADR 0005: Processing Kind Split": adr/0005-processing-kind-split.md
+      - "ADR 0008: Org Tenancy via RLS": adr/0008-org-tenancy-row-level-security.md
     - Operations:
       - Deployment: operations/deployment.md
       - Docker Deployment: operations/docker-deployment.md

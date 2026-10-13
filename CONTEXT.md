@@ -161,3 +161,38 @@ per-equipment maintenance sheets are Control Limits.
 [Kind]: #kind
 [Cause/Effect Test]: #causeeffect-test
 [ADR-0007]: docs/adr/0007-kind-level-association.md
+
+## Organization
+
+The tenant: the unit that owns data. Every non-vocabulary row belongs to exactly
+one Organization, and a session works inside one **active organization** at a
+time. Existing data belongs to the `modelEAU` organization.
+
+## Membership
+
+A user's role in an [organization]: `admin`, `member` (reads all of the org's data,
+edits what they created) or `guest` (sees only the campaigns they hold a
+[campaign role] on). A user may hold several memberships.
+_Avoid_: tenant user, account role.
+
+## Campaign Role
+
+A user's role on one Campaign: `admin` (manages collaborators and the campaign's
+channels), `editor` or `viewer`. This is how a [guest] gets access.
+
+## Guest
+
+An outside collaborator admitted to a host [organization] for specific campaigns
+only. Anything a guest adds belongs to the host organization.
+_Avoid_: external member, partner org.
+
+## Dataset Share
+
+A read-only grant of a Dataset, with its fixed channel list and date range, to
+another [organization]. The only way data crosses the organization boundary.
+_Avoid_: campaign share (doesn't exist).
+
+## Platform Admin
+
+The operator who creates organizations and can enter any of them as its admin.
+They never see several organizations at once.
