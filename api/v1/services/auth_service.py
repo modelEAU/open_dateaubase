@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 import jwt
 from fastapi import HTTPException, status
 
+from ...config import settings
 from ..repositories.auth_repository import AuthRepository
 
 
@@ -20,7 +21,7 @@ class AuthService:
 
     def __init__(self, repo: AuthRepository):
         self.repo = repo
-        self.secret = os.getenv("APP_AUTH_SECRET", "dev-only-auth-secret-change-me")
+        self.secret = settings.auth_secret
         self.token_ttl_hours = int(os.getenv("APP_AUTH_TOKEN_TTL_HOURS", "24"))
 
     def signup(self, email: str, full_name: str, password: str) -> dict:

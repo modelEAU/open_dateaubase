@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
@@ -57,7 +58,7 @@ def get_current_user(
             detail="Invalid Authorization header.",
         )
 
-    if settings.service_token and token == settings.service_token:
+    if settings.service_token and hmac.compare_digest(token, settings.service_token):
         return SERVICE_PRINCIPAL
 
     return service.get_current_user_from_token(token)

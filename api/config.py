@@ -29,6 +29,10 @@ class Settings:
     # Empty string disables service-token auth (only user JWTs are accepted).
     service_token: str = os.getenv("API_SERVICE_TOKEN", "")
 
+    # Signs user JWTs. Anyone who knows it can forge a login, so there is no
+    # default: the API refuses to start without one (see require_auth_secret).
+    auth_secret: str = os.getenv("APP_AUTH_SECRET", "")
+
     api_title: str = "open_datEAUbase API"
     api_description: str = (
         "REST API for the open_datEAUbase water quality database. "
@@ -43,6 +47,19 @@ class Settings:
     @property
     def upload_base_dir(self) -> str:
         return str(Path(self.upload_dir).parent)
+
+
+MIN_AUTH_SECRET_LENGTH = 32
+
+
+def require_auth_secret(secret: str) -> None:
+    """Raise if ``secret`` is too weak to sign tokens."""
+    if len(secret) < MIN_AUTH_SECRET_LENGTH:
+        raise RuntimeError(
+            f"APP_AUTH_SECRET must be set to at least {MIN_AUTH_SECRET_LENGTH} "
+            "random characters, e.g. "
+            '`python -c "import secrets; print(secrets.token_urlsafe(48))"`.'
+        )
 
 
 settings = Settings()

@@ -237,3 +237,31 @@ class TestGetCurrentUser:
         with pytest.raises(HTTPException) as exc_info:
             svc.get_current_user_from_token(token)
         assert exc_info.value.status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# Signing secret
+# ---------------------------------------------------------------------------
+
+class TestAuthSecret:
+    @pytest.mark.parametrize("secret", ["", "dev-only-auth-secret-change-me"])
+    def test_weak_secret_is_refused(self, secret):
+        from api.config import require_auth_secret
+
+        with pytest.raises(RuntimeError, match="APP_AUTH_SECRET"):
+            require_auth_secret(secret)
+
+    def test_strong_secret_is_accepted(self):
+        from api.config import require_auth_secret
+
+        require_auth_secret("s" * 48)
+
+    def test_token_signed_with_old_default_is_rejected(self):
+        import jwt
+        from fastapi import HTTPException
+
+        repo = MagicMock()
+        repo.get_user_by_id.return_value = _make_user()
+        forged = jwt.encode({"sub": "1"}, "dev-only-auth-secret-change-me", algorithm="HS256")
+        with pytest.raises(HTTPException):
+            AuthService(repo).get_current_user_from_token(forged)
