@@ -35,6 +35,11 @@ table:
       nullable: false
       default: true
       description: "Whether the e-mail address has been verified"
+    - name: IsPlatformAdmin
+      logical_type: boolean
+      nullable: false
+      default: false
+      description: "Whether the user may create organizations and enter any organization as its admin"
     - name: CreatedAt
       logical_type: timestamp
       precision: 7

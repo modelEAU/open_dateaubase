@@ -132,6 +132,8 @@ groups:
       - SchemaVersion
       - AuditLog
       - UserAccount
+      - Organization
+      - Membership
 
 # Global settings
 settings:

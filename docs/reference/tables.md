@@ -798,6 +798,23 @@ Stores the land use percentages (e.g., commercial, residential, green spaces) wi
 | Agricultural | REAL | - |  | <span id="Agricultural"></span>Percentage [%] of agricultural land use. For example farm land | - |
 | Recreational | REAL | - |  | <span id="Recreational"></span>Percentage [%] of recreational areas. For example parks or sport fields | - |
 
+<span id="Membership"></span>
+
+### Membership
+
+A user's role in one organization. A user may belong to several organizations.
+
+
+#### Fields
+
+| Field | SQL Type | Value Set | Required | Description | Constraints |
+|-------|----------|-----------|----------|-------------|-------------|
+| Membership_ID | INT **(PK)** | - | ✓ | <span id="Membership_ID"></span>Surrogate primary key | - |
+| UserAccount_ID | INT | - | ✓ | <span id="UserAccount_ID"></span>The member | FK → [UserAccount.UserAccount_ID](#UserAccount) |
+| Organization_ID | INT | - | ✓ | <span id="Organization_ID"></span>The organization joined | FK → [Organization.Organization_ID](#Organization) |
+| Role | NVARCHAR(10) | - | ✓ | <span id="Role"></span>admin (manages the organization), member (reads all org data, edits own) or guest (only their campaigns) | - |
+| CreatedAt | DATETIME2(7) | - | ✓ | <span id="CreatedAt"></span>UTC timestamp when the membership was granted | Default: `SYSUTCDATETIME()` |
+
 <span id="Observation"></span>
 
 ### Observation
@@ -835,6 +852,21 @@ Controlled vocabulary of data-transformation operations. It serves two roles: (1
 | OperationKind_ID | INT **(PK)** | - | ✓ | <span id="OperationKind_ID"></span>Surrogate primary key, manually assigned (non-identity) | - |
 | Name | NVARCHAR(50) | - | ✓ | <span id="Name"></span>Operation name (e.g. 'OutlierRemoval', 'Smoothing') | - |
 | Description | NVARCHAR(200) | - |  | <span id="Description"></span>Explanation of what this operation does | - |
+
+<span id="Organization"></span>
+
+### Organization
+
+A tenant: a group that owns its data, isolated from other organizations by row-level security.
+
+
+#### Fields
+
+| Field | SQL Type | Value Set | Required | Description | Constraints |
+|-------|----------|-----------|----------|-------------|-------------|
+| Organization_ID | INT **(PK)** | - | ✓ | <span id="Organization_ID"></span>Surrogate primary key; the value carried as OrgId on owned rows and in the session context | - |
+| Name | NVARCHAR(255) | - | ✓ | <span id="Name"></span>Display name of the organization | - |
+| CreatedAt | DATETIME2(7) | - | ✓ | <span id="CreatedAt"></span>UTC timestamp when the organization was created | Default: `SYSUTCDATETIME()` |
 
 <span id="Parameter"></span>
 
@@ -1224,6 +1256,7 @@ Stores general site information, including address, site type, and a link to the
 | PostCode | NVARCHAR(100) | - |  | <span id="PostCode"></span>Address: postal code | - |
 | Province | NVARCHAR(255) | - |  | <span id="Province"></span>Address: name of the province | - |
 | Country | NVARCHAR(255) | - |  | <span id="Country"></span>Address: name of the country | - |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="SiteKind"></span>
 
@@ -1325,6 +1358,7 @@ Application user accounts for API authentication.
 | PasswordHash | NVARCHAR(255) | - | ✓ | <span id="PasswordHash"></span>PBKDF2-SHA256 password hash (pbkdf2_sha256$iters$salt$digest) | - |
 | IsActive | BIT | - | ✓ | <span id="IsActive"></span>Whether the account is enabled | Default: `True` |
 | IsVerified | BIT | - | ✓ | <span id="IsVerified"></span>Whether the e-mail address has been verified | Default: `True` |
+| IsPlatformAdmin | BIT | - | ✓ | <span id="IsPlatformAdmin"></span>Whether the user may create organizations and enter any organization as its admin | Default: `False` |
 | CreatedAt | DATETIME2(7) | - | ✓ | <span id="CreatedAt"></span>UTC timestamp when the account was created | Default: `SYSUTCDATETIME()` |
 | UpdatedAt | DATETIME2(7) | - | ✓ | <span id="UpdatedAt"></span>UTC timestamp of the last profile update | Default: `SYSUTCDATETIME()` |
 

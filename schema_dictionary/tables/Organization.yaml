@@ -1,0 +1,29 @@
+_format_version: "1.0"
+table:
+  name: Organization
+  schema: dbo
+  description: "A tenant: a group that owns its data, isolated from other organizations by row-level security."
+
+  columns:
+    - name: Organization_ID
+      logical_type: integer
+      nullable: false
+      identity: true
+      description: "Surrogate primary key; the value carried as OrgId on owned rows and in the session context"
+    - name: Name
+      logical_type: string
+      max_length: 255
+      nullable: false
+      description: "Display name of the organization"
+    - name: CreatedAt
+      logical_type: timestamp
+      precision: 7
+      nullable: false
+      default: "SYSUTCDATETIME()"
+      description: "UTC timestamp when the organization was created"
+
+  primary_key: [Organization_ID]
+
+  unique_constraints:
+    - name: UQ_Organization_Name
+      columns: [Name]

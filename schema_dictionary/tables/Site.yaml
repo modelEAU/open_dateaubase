@@ -71,5 +71,17 @@ table:
       max_length: 255
       nullable: true
       description: "Address: name of the country"
+    - name: OrgId
+      logical_type: integer
+      nullable: false
+      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
 
   primary_key: [Site_ID]
+
+  indexes:
+    - name: IX_Site_OrgId
+      columns: [OrgId]

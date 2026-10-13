@@ -8,7 +8,7 @@ USE open_dateaubase;
 GO
 
 -- Full schema — generated from schema_dictionary/tables/*.yaml via `uv run mkdocs build`
-:r /sql_generation_scripts/v2.6.0_create_mssql.sql
+:r /sql_generation_scripts/v2.7.0_create_mssql.sql
 GO
 
 -- Vocabulary seed (auto-generated from YAML seed_data fields):
@@ -18,12 +18,16 @@ GO
 -- ProcessUnitKind, TreatmentStage, SampleKind, SampleMaterialKind,
 -- SampleCollectionKind, EquipmentKind, Unit,
 -- Parameter, ParameterHasUnit.
-:r /sql_generation_scripts/v2.6.0_seed_mssql.sql
+:r /sql_generation_scripts/v2.7.0_seed_mssql.sql
 GO
 
 -- Demo seed: TEST_ site, process units, sampling points, persons, campaigns, analysis
 -- series, and a pre-built LabPanel. Safe for the importer — no Equipment or Channel rows.
 :r /sql/seed_demo.sql
+GO
+
+-- Row-level security last, once the seed has landed.
+:r /sql/row_level_security.sql
 GO
 
 PRINT 'Database initialized with sample data (schema + generated vocabulary seed + fixtures + demo).';

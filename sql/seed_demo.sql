@@ -22,6 +22,12 @@
 
 SET NOCOUNT ON;
 
+-- Demo data belongs to a default organization: stamp the session so every
+-- OrgId column defaults to it.
+INSERT INTO [dbo].[Organization] ([Name]) VALUES (N'modelEAU');
+DECLARE @DemoOrgID INT = SCOPE_IDENTITY();
+EXEC sp_set_session_context N'OrgId', @DemoOrgID;
+
 -- ============================================================
 -- Watershed + hydrological context (TEST_ row)
 -- ============================================================
