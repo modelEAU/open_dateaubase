@@ -99,7 +99,7 @@ def test_get_db_stamps_the_request_org():
         next(gen)
         gen.close()
 
-    get_connection.assert_called_once_with(5)
+    get_connection.assert_called_once_with(5, user_id=None)
 
 
 def test_middleware_puts_token_org_on_request_state():
@@ -167,6 +167,6 @@ def test_switch_org_endpoint_ensures_person_in_the_new_org(client_with_repo):
         resp = client.post("/api/v1/auth/switch-org", json={"org_id": 9})
 
     assert resp.status_code == 200
-    get_connection.assert_called_once_with(9)
+    get_connection.assert_called_once_with(9, user_id=0)
     person_repo.ensure_person.assert_called_once()
     get_connection.return_value.close.assert_called_once()

@@ -20,22 +20,33 @@ from ..repositories.auth_repository import AuthRepository
 SERVICE_TOKEN_ORG_ID = 1
 
 
-def active_org_id(authorization: str | None) -> int | None:
-    """Return the active organization named by a bearer token, or None.
+def _token_claims(authorization: str | None) -> dict:
+    """Claims of a bearer token; empty when it is missing or invalid.
 
-    Does not authenticate: an invalid token yields None (an unstamped session
-    sees no organization data) and ``get_current_user`` rejects it anyway.
+    Does not authenticate: an invalid token yields no claims (an unstamped
+    session sees no organization data) and ``get_current_user`` rejects it anyway.
     """
     scheme, _, token = (authorization or "").partition(" ")
     if scheme.lower() != "bearer" or not token:
-        return None
+        return {}
     if settings.service_token and hmac.compare_digest(token, settings.service_token):
-        return SERVICE_TOKEN_ORG_ID
+        return {"org": SERVICE_TOKEN_ORG_ID}
     try:
-        org = jwt.decode(token, settings.auth_secret, algorithms=["HS256"]).get("org")
+        return jwt.decode(token, settings.auth_secret, algorithms=["HS256"])
     except jwt.InvalidTokenError:
-        return None
+        return {}
+
+
+def active_org_id(authorization: str | None) -> int | None:
+    """The active organization a bearer token names, or None."""
+    org = _token_claims(authorization).get("org")
     return int(org) if org is not None else None
+
+
+def active_user_id(authorization: str | None) -> int | None:
+    """The user account a bearer token names, or None (also for the service token)."""
+    sub = _token_claims(authorization).get("sub")
+    return int(sub) if sub is not None else None
 
 
 class AuthService:
@@ -88,11 +99,17 @@ class AuthService:
             "access_token": token,
             "token_type": "bearer",
             "user": self._public_user(user),
+            "org_id": org_id,
         }
 
     def switch_org(self, user: dict, org_id: int) -> dict:
-        """Reissue the user's token with ``org_id`` as the active organization."""
-        if not self.repo.is_member(user["user_id"], org_id):
+        """Reissue the user's token with ``org_id`` as the active organization.
+
+        A platform admin may enter an organization they are not a member of;
+        ``platform_admin_entry`` tells the caller to record that entry.
+        """
+        member = self.repo.is_member(user["user_id"], org_id)
+        if not member and not user.get("is_platform_admin"):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You are not a member of this organization.",
@@ -101,6 +118,8 @@ class AuthService:
             "access_token": self._generate_token(user["user_id"], user["email"], org_id),
             "token_type": "bearer",
             "user": user,
+            "org_id": org_id,
+            "platform_admin_entry": not member,
         }
 
     def get_current_user_from_token(self, token: str) -> dict:
@@ -126,7 +145,13 @@ class AuthService:
                 detail="This account is inactive.",
             )
 
-        return self._public_user(user)
+        public = self._public_user(user)
+        org = payload.get("org")
+        org_id = int(org) if org is not None else None
+        role = None
+        if org_id is not None:
+            role = "admin" if public["is_platform_admin"] else self.repo.org_role(public["user_id"], org_id)
+        return {**public, "org_id": org_id, "role": role}
 
     def _public_user(self, user: dict) -> dict:
         return {
@@ -135,6 +160,7 @@ class AuthService:
             "full_name": user["full_name"],
             "is_active": user["is_active"],
             "is_verified": user["is_verified"],
+            "is_platform_admin": bool(user.get("is_platform_admin", False)),
             "created_at": user["created_at"],
             "updated_at": user["updated_at"],
         }

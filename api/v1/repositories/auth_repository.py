@@ -25,7 +25,8 @@ class AuthRepository:
                 [IsActive],
                 [IsVerified],
                 [CreatedAt],
-                [UpdatedAt]
+                [UpdatedAt],
+                [IsPlatformAdmin]
             FROM dbo.[UserAccount]
             WHERE [Email] = ?
             """,
@@ -46,6 +47,7 @@ class AuthRepository:
             "is_verified": bool(row[5]),
             "created_at": row[6],
             "updated_at": row[7],
+            "is_platform_admin": bool(row[8]),
         }
 
     def get_user_by_id(self, user_id: int) -> Optional[dict]:
@@ -60,7 +62,8 @@ class AuthRepository:
                 [IsActive],
                 [IsVerified],
                 [CreatedAt],
-                [UpdatedAt]
+                [UpdatedAt],
+                [IsPlatformAdmin]
             FROM dbo.[UserAccount]
             WHERE [UserAccount_ID] = ?
             """,
@@ -81,6 +84,7 @@ class AuthRepository:
             "is_verified": bool(row[5]),
             "created_at": row[6],
             "updated_at": row[7],
+            "is_platform_admin": bool(row[8]),
         }
 
     def enter_org(self, org_id: int) -> None:
@@ -160,6 +164,18 @@ class AuthRepository:
             "SELECT TOP 1 [Organization_ID] FROM dbo.[Membership] "
             "WHERE [UserAccount_ID] = ? ORDER BY [Membership_ID]",
             user_id,
+        )
+        row = cursor.fetchone()
+        cursor.close()
+        return row[0] if row else None
+
+    def org_role(self, user_id: int, org_id: int) -> Optional[str]:
+        """The user's role in ``org_id``, or None when not a member."""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            "SELECT [Role] FROM dbo.[Membership] WHERE [UserAccount_ID] = ? AND [Organization_ID] = ?",
+            user_id,
+            org_id,
         )
         row = cursor.fetchone()
         cursor.close()

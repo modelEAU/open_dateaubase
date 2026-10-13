@@ -1,0 +1,239 @@
+"""Roles inside the active organization: who may read, edit and administer."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+
+from api.database import get_db
+from api.main import app
+from api.v1.dependencies import owner_or_admin, require_org_admin, require_org_member
+from api.v1.endpoints.auth import SERVICE_PRINCIPAL, get_current_user
+from api.v1.repositories.audit_repository import AuditRepository
+from api.v1.services.auth_service import AuthService
+
+
+def _user(**kwargs) -> dict:
+    return {
+        "user_id": 1,
+        "email": "alice@example.com",
+        "full_name": "Alice",
+        "password_hash": "",
+        "is_active": True,
+        "is_verified": True,
+        "is_platform_admin": False,
+        "created_at": "2024-01-01T00:00:00",
+        "updated_at": "2024-01-01T00:00:00",
+        **kwargs,
+    }
+
+
+def _principal(role: str | None, user_id: int = 1) -> dict:
+    return {**_user(user_id=user_id), "org_id": 4, "role": role}
+
+
+# --- role resolution ---------------------------------------------------------
+
+
+def test_token_user_carries_role_in_active_org():
+    repo = MagicMock()
+    svc = AuthService(repo)
+    repo.get_user_by_id.return_value = _user()
+    repo.org_role.return_value = "member"
+
+    user = svc.get_current_user_from_token(svc._generate_token(1, "alice@example.com", 4))
+
+    assert (user["org_id"], user["role"]) == (4, "member")
+    repo.org_role.assert_called_once_with(1, 4)
+
+
+def test_removed_member_keeps_token_but_loses_role():
+    repo = MagicMock()
+    svc = AuthService(repo)
+    repo.get_user_by_id.return_value = _user()
+    repo.org_role.return_value = None
+
+    user = svc.get_current_user_from_token(svc._generate_token(1, "alice@example.com", 4))
+
+    assert user["role"] is None
+
+
+def test_platform_admin_is_admin_of_any_org():
+    repo = MagicMock()
+    svc = AuthService(repo)
+    repo.get_user_by_id.return_value = _user(is_platform_admin=True)
+    repo.org_role.return_value = None
+
+    user = svc.get_current_user_from_token(svc._generate_token(1, "alice@example.com", 4))
+
+    assert user["role"] == "admin"
+
+
+def test_service_principal_is_admin_of_its_org():
+    assert SERVICE_PRINCIPAL["role"] == "admin"
+    assert SERVICE_PRINCIPAL["org_id"] is not None
+
+
+# --- route guards ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("role", ["guest", None])
+def test_only_admins_and_members_pass_the_data_guard(role):
+    with pytest.raises(HTTPException) as exc:
+        require_org_member(_principal(role))
+    assert exc.value.status_code == 403
+
+
+@pytest.mark.parametrize("role", ["admin", "member"])
+def test_admins_and_members_pass_the_data_guard(role):
+    assert require_org_member(_principal(role))["role"] == role
+
+
+def test_member_fails_the_admin_guard():
+    with pytest.raises(HTTPException) as exc:
+        require_org_admin(_principal("member"))
+    assert exc.value.status_code == 403
+
+
+@pytest.fixture
+def as_user():
+    def _as(principal: dict):
+        app.dependency_overrides[get_current_user] = lambda: principal
+        app.dependency_overrides[get_db] = lambda: MagicMock()
+        return TestClient(app)
+
+    yield _as
+    app.dependency_overrides.pop(get_db, None)
+
+
+@pytest.mark.parametrize("path", ["/api/v1/sites", "/api/v1/campaigns", "/api/v1/equipment", "/api/v1/vocab/equipment-kinds"])
+def test_guest_gets_403_on_data_routes(as_user, path):
+    assert as_user(_principal("guest")).get(path).status_code == 403
+
+
+def test_member_cannot_read_audit_log(as_user):
+    assert as_user(_principal("member")).get("/api/v1/audit/logs").status_code == 403
+
+
+# --- owner-or-admin ----------------------------------------------------------
+
+
+def _conn_owning(owner_id):
+    conn = MagicMock()
+    conn.cursor.return_value.execute.return_value.fetchone.return_value = (
+        None if owner_id is ... else (owner_id,)
+    )
+    return conn
+
+
+def _request(site_id: int = 10):
+    return SimpleNamespace(path_params={"site_id": site_id})
+
+
+check_site = owner_or_admin("Site", "Site_ID", "site_id")
+
+
+def test_member_cannot_edit_another_members_row():
+    with pytest.raises(HTTPException) as exc:
+        check_site(_request(), _principal("member", user_id=1), _conn_owning(2))
+    assert exc.value.status_code == 403
+
+
+def test_member_cannot_edit_an_unowned_row():
+    with pytest.raises(HTTPException):
+        check_site(_request(), _principal("member", user_id=1), _conn_owning(None))
+
+
+def test_member_edits_own_row():
+    check_site(_request(), _principal("member", user_id=1), _conn_owning(1))
+
+
+def test_admin_edits_any_row_without_lookup():
+    conn = _conn_owning(2)
+    check_site(_request(), _principal("admin"), conn)
+    conn.cursor.assert_not_called()
+
+
+def test_missing_row_is_left_to_the_endpoint():
+    check_site(_request(), _principal("member"), _conn_owning(...))
+
+
+@pytest.mark.parametrize(
+    "method, path",
+    [
+        ("put", "/api/v1/sites/10"),
+        ("patch", "/api/v1/sites/10"),
+        ("delete", "/api/v1/sites/10"),
+        ("put", "/api/v1/equipment/10"),
+        ("patch", "/api/v1/equipment/10"),
+        ("delete", "/api/v1/equipment/10"),
+        ("put", "/api/v1/channels/10"),
+        ("delete", "/api/v1/channels/10"),
+        ("put", "/api/v1/campaigns/10"),
+        ("patch", "/api/v1/campaigns/10"),
+        ("delete", "/api/v1/campaigns/10"),
+    ],
+)
+def test_edit_routes_refuse_a_non_owner(method, path):
+    principal = _principal("member", user_id=1)
+    app.dependency_overrides[get_current_user] = lambda: principal
+    app.dependency_overrides[get_db] = lambda: _conn_owning(2)
+    try:
+        resp = getattr(TestClient(app), method)(path, **({} if method == "delete" else {"json": {}}))
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+    assert resp.status_code == 403
+
+
+def test_equipment_owner_change_is_admin_only(as_user):
+    resp = as_user(_principal("member")).put("/api/v1/equipment/10/owner", json={"user_id": 2})
+    assert resp.status_code == 403
+
+
+# --- platform admin entry ----------------------------------------------------
+
+
+def test_platform_admin_may_enter_a_non_member_org():
+    repo = MagicMock()
+    repo.is_member.return_value = False
+
+    result = AuthService(repo).switch_org(_user(is_platform_admin=True), 9)
+
+    assert result["org_id"] == 9 and result["platform_admin_entry"] is True
+
+
+def test_member_switch_is_not_a_platform_admin_entry():
+    repo = MagicMock()
+    repo.is_member.return_value = True
+
+    result = AuthService(repo).switch_org(_user(is_platform_admin=True), 9)
+
+    assert result["platform_admin_entry"] is False
+
+
+# --- audit -------------------------------------------------------------------
+
+
+def test_audit_write_failure_propagates():
+    conn = MagicMock()
+    conn.cursor.return_value.execute.side_effect = RuntimeError("db down")
+
+    with pytest.raises(RuntimeError):
+        AuditRepository(conn).log(action="LOGIN", resource_type="UserAccount")
+
+
+# --- membership administration ----------------------------------------------
+
+
+def test_member_cannot_change_roles(as_user):
+    resp = as_user(_principal("member")).patch("/api/v1/org/members/2", json={"role": "admin"})
+    assert resp.status_code == 403
+
+
+def test_role_must_be_known(as_user):
+    resp = as_user(_principal("admin")).patch("/api/v1/org/members/2", json={"role": "owner"})
+    assert resp.status_code == 422

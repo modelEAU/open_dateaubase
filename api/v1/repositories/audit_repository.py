@@ -22,27 +22,27 @@ class AuditRepository:
         resource_id: Optional[str] = None,
         details: Optional[dict[str, Any]] = None,
     ) -> None:
-        """Insert one audit log entry. Silently ignores DB errors so that a
-        logging failure never breaks the main operation."""
+        """Insert one audit log entry in the session's organization.
+
+        Errors propagate: run it in the same ``transaction`` as the action it
+        records, so the action fails when its record cannot be written.
+        """
         details_json = json.dumps(details, default=str) if details else None
-        try:
-            cursor = self.conn.cursor()
-            cursor.execute(
-                """
-                INSERT INTO dbo.[AuditLog]
-                    ([UserAccount_ID], [Action], [ResourceType], [ResourceID], [Details])
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                user_id,
-                action,
-                resource_type,
-                resource_id,
-                details_json,
-            )
-            self.conn.commit()
-            cursor.close()
-        except Exception:
-            pass
+        cursor = self.conn.cursor()
+        cursor.execute(
+            """
+            INSERT INTO dbo.[AuditLog]
+                ([UserAccount_ID], [Action], [ResourceType], [ResourceID], [Details])
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            user_id,
+            action,
+            resource_type,
+            resource_id,
+            details_json,
+        )
+        self.conn.commit()
+        cursor.close()
 
     def list_logs(
         self,

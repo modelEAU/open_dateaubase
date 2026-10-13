@@ -8,11 +8,11 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 
 from api.config import settings
-from api.database import get_connection, get_db
+from api.database import get_connection, get_db, transaction
 from ..repositories.audit_repository import AuditRepository
 from ..repositories.auth_repository import AuthRepository
 from ..schemas.auth import AuthResponse, LoginRequest, SignupRequest, SwitchOrgRequest, UserOut
-from ..services.auth_service import AuthService
+from ..services.auth_service import SERVICE_TOKEN_ORG_ID, AuthService
 
 router = APIRouter()
 
@@ -23,13 +23,12 @@ SERVICE_PRINCIPAL = {
     "full_name": "Service Account",
     "is_active": True,
     "is_verified": True,
+    "is_platform_admin": False,
     "created_at": datetime(1970, 1, 1, tzinfo=timezone.utc),
     "updated_at": datetime(1970, 1, 1, tzinfo=timezone.utc),
+    "org_id": SERVICE_TOKEN_ORG_ID,
+    "role": "admin",
 }
-
-
-def get_audit_repo(conn=Depends(get_db)) -> AuditRepository:
-    return AuditRepository(conn)
 
 
 def get_auth_repo(conn=Depends(get_db)):
@@ -68,41 +67,33 @@ def get_current_user(
 def signup(
     payload: SignupRequest,
     service: AuthService = Depends(get_auth_service),
-    audit_repo: AuditRepository = Depends(get_audit_repo),
 ):
-    """Create a new user account and return a bearer token."""
-    result = service.signup(
+    """Create a new user account and return a bearer token.
+
+    The account belongs to no organization yet, so there is no audit log to
+    record it in.
+    """
+    return service.signup(
         email=payload.email,
         full_name=payload.full_name,
         password=payload.password,
     )
-    audit_repo.log(
-        action="SIGNUP",
-        resource_type="UserAccount",
-        user_id=result["user"]["user_id"],
-        resource_id=str(result["user"]["user_id"]),
-        details={"email": result["user"]["email"], "full_name": result["user"]["full_name"]},
-    )
-    return result
 
 
 @router.post("/login", response_model=AuthResponse)
-def login(
-    payload: LoginRequest,
-    service: AuthService = Depends(get_auth_service),
-    audit_repo: AuditRepository = Depends(get_audit_repo),
-):
-    """Authenticate a user and return a bearer token."""
-    result = service.login(
-        email=payload.email,
-        password=payload.password,
-    )
-    audit_repo.log(
-        action="LOGIN",
-        resource_type="UserAccount",
-        user_id=result["user"]["user_id"],
-        resource_id=str(result["user"]["user_id"]),
-    )
+def login(payload: LoginRequest, conn=Depends(get_db)):
+    """Authenticate a user and return a bearer token for their first organization.
+
+    The login is recorded in that organization's audit log in the same
+    transaction; if the record cannot be written, the login fails.
+    """
+    with transaction(conn) as tx:
+        result = AuthService(AuthRepository(tx)).login(email=payload.email, password=payload.password)
+        if result["org_id"] is not None:
+            user_id = result["user"]["user_id"]
+            AuditRepository(tx).log(
+                action="LOGIN", resource_type="UserAccount", user_id=user_id, resource_id=str(user_id)
+            )
     return result
 
 
@@ -112,13 +103,26 @@ def switch_org(
     current_user=Depends(get_current_user),
     service: AuthService = Depends(get_auth_service),
 ):
-    """Reissue the bearer token with another organization the user belongs to."""
+    """Reissue the bearer token for another organization.
+
+    Members switch into organizations they belong to; a platform admin may enter
+    any organization. Either is recorded in the entered organization's audit
+    log, and the switch fails if that record cannot be written.
+    """
     result = service.switch_org(current_user, payload.org_id)
-    # This request's session is fixed to the old organization; the Person
-    # belongs in the new one.
-    conn = get_connection(payload.org_id)
+    user_id = current_user["user_id"]
+    # This request's session is fixed to the old organization; the Person and
+    # the audit record belong in the new one.
+    conn = get_connection(payload.org_id, user_id=user_id)
     try:
-        AuthRepository(conn).ensure_person(current_user["email"], current_user["full_name"])
+        with transaction(conn) as tx:
+            AuthRepository(tx).ensure_person(current_user["email"], current_user["full_name"])
+            AuditRepository(tx).log(
+                action="PLATFORM_ADMIN_ENTRY" if result.pop("platform_admin_entry") else "ORG_SWITCH",
+                resource_type="Organization",
+                user_id=user_id,
+                resource_id=str(payload.org_id),
+            )
     finally:
         conn.close()
     return result

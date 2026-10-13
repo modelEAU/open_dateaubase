@@ -107,6 +107,24 @@ def delete_equipment(conn: pyodbc.Connection, equipment_id: int) -> bool:
     return cursor.rowcount > 0
 
 
+def set_owner(conn: pyodbc.Connection, equipment_id: int, user_id: int) -> tuple[int | None] | None:
+    """Make ``user_id`` the equipment's owning account.
+
+    Returns a 1-tuple holding the previous owner, or None if there is no such
+    equipment.
+    """
+    cursor = conn.cursor()
+    row = cursor.execute(
+        "UPDATE dbo.[Equipment] SET [OwnerAccount_ID] = ? "
+        "OUTPUT DELETED.[OwnerAccount_ID] WHERE [Equipment_ID] = ?",
+        user_id,
+        equipment_id,
+    ).fetchone()
+    conn.commit()
+    cursor.close()
+    return (row[0],) if row else None
+
+
 def patch_equipment(
     conn: pyodbc.Connection, equipment_id: int, data: dict
 ) -> dict | None:

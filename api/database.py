@@ -104,11 +104,12 @@ def _reset_session(dbapi_conn, _record, reset_state) -> None:
     dbapi_conn.rollback()
 
 
-def get_connection(org_id: int | None = None):
+def get_connection(org_id: int | None = None, user_id: int | None = None):
     """Return a pooled raw DBAPI (pyodbc-compatible) connection.
 
     The connection is stamped read-only with ``org_id``; without one it sees no
-    organization-owned rows.
+    organization-owned rows. ``user_id``, when given, is stamped too and becomes
+    the owner of the rows the session creates.
 
     Raises:
         HTTPException(503): If the DB is unconfigured or unreachable.
@@ -123,12 +124,14 @@ def get_connection(org_id: int | None = None):
             status_code=503,
             detail=f"Cannot connect to database: {exc}",
         ) from exc
-    if org_id is not None:
-        try:
+    try:
+        if org_id is not None:
             stamp_org(conn, org_id)
-        except BaseException:
-            conn.close()
-            raise
+        if user_id is not None:
+            _stamp(conn, "UserId", user_id)
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 
@@ -137,8 +140,12 @@ def stamp_org(conn, org_id: int) -> None:
 
     The stamp is read-only: a second call on the same checkout fails.
     """
+    _stamp(conn, "OrgId", org_id)
+
+
+def _stamp(conn, key: str, value: int) -> None:
     cursor = conn.cursor()
-    cursor.execute("EXEC sp_set_session_context N'OrgId', ?, @read_only = 1", org_id)
+    cursor.execute("EXEC sp_set_session_context ?, ?, @read_only = 1", key, value)
     cursor.close()
 
 
@@ -180,11 +187,12 @@ def get_db(request: Request = None) -> Iterator:
     on a genuine cold connect and ~0 when a connection is reused from the pool,
     which is exactly the signal we use to confirm pooling is working.
 
-    The connection is stamped with the active organization the request's token
-    names (``request.state.org_id``).
+    The connection is stamped with the active organization and the user the
+    request's token names (``request.state.org_id`` / ``request.state.user_id``).
     """
     start = time.perf_counter()
-    conn = get_connection(getattr(request.state, "org_id", None) if request is not None else None)
+    state = request.state if request is not None else None
+    conn = get_connection(getattr(state, "org_id", None), user_id=getattr(state, "user_id", None))
     connect_ms = round((time.perf_counter() - start) * 1000, 1)
     if request is not None:
         prior = getattr(request.state, "db_connect_ms", 0.0) or 0.0

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends
 
-from .endpoints.auth import get_current_user, router as auth_router
+from .dependencies import require_org_admin, require_org_member
+from .endpoints.auth import router as auth_router
 from .endpoints.audit import router as audit_router
 from .endpoints.health import router as health_router
 from .endpoints.data_health import router as data_health_router
@@ -52,6 +53,7 @@ from .endpoints.streams import router as streams_router
 from .endpoints.admin_browse import router as admin_browse_router
 from .endpoints.events import events_router, event_kinds_router
 from .endpoints.maintenance_drift import router as maintenance_drift_router
+from .endpoints.org import router as org_router
 
 router = APIRouter()
 
@@ -61,11 +63,15 @@ public_router = APIRouter()
 public_router.include_router(auth_router, prefix="/auth", tags=["auth"])
 public_router.include_router(health_router, tags=["health"])
 
-# Everything else requires a valid bearer token (user JWT or service token).
+# Everything else requires a valid bearer token (user JWT or service token)
+# from an admin or member of the token's organization; guests are refused.
 # Secure by default: new sub-routers added below are protected unless they are
 # explicitly moved to public_router above.
-protected = APIRouter(dependencies=[Depends(get_current_user)])
-protected.include_router(audit_router, prefix="/audit", tags=["audit"])
+protected = APIRouter(dependencies=[Depends(require_org_member)])
+protected.include_router(
+    audit_router, prefix="/audit", tags=["audit"], dependencies=[Depends(require_org_admin)]
+)
+protected.include_router(org_router, prefix="/org", tags=["organization"])
 protected.include_router(sites_router, prefix="/sites", tags=["sites"])
 protected.include_router(channels_router, prefix="/channels", tags=["channels"])
 protected.include_router(streams_router, prefix="/streams", tags=["streams"])

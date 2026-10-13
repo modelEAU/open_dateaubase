@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse, Response
 
 from api.config import settings
 from api.database import get_db
+from ..dependencies import owner_or_admin
 from ..repositories import site_repository
 from ..schemas.metadata import (
     SamplingLocationIn,
@@ -24,6 +25,8 @@ from ..schemas.metadata import (
 from typing import Optional
 
 router = APIRouter()
+
+_site_owner = owner_or_admin("Site", "Site_ID", "site_id")
 
 
 @router.get("/sampling-locations", response_model=list[SamplingLocationOut])
@@ -111,7 +114,7 @@ def create_site(body: SiteIn, conn=Depends(get_db)):
     return site_repository.insert_site(conn, body.model_dump())
 
 
-@router.put("/{site_id}", response_model=SiteOut)
+@router.put("/{site_id}", response_model=SiteOut, dependencies=[Depends(_site_owner)])
 def update_site(site_id: int, body: SiteIn, conn=Depends(get_db)):
     """Update an existing site."""
     updated = site_repository.update_site(conn, site_id, body.model_dump())
@@ -120,7 +123,7 @@ def update_site(site_id: int, body: SiteIn, conn=Depends(get_db)):
     return updated
 
 
-@router.delete("/{site_id}", status_code=204)
+@router.delete("/{site_id}", status_code=204, dependencies=[Depends(_site_owner)])
 def delete_site(site_id: int, conn=Depends(get_db)):
     """Delete a site by ID."""
     deleted = site_repository.delete_site(conn, site_id)
@@ -128,7 +131,7 @@ def delete_site(site_id: int, conn=Depends(get_db)):
         raise HTTPException(status_code=404, detail=f"Site {site_id} not found.")
 
 
-@router.patch("/{site_id}", response_model=SiteOut)
+@router.patch("/{site_id}", response_model=SiteOut, dependencies=[Depends(_site_owner)])
 def patch_site(site_id: int, body: SitePatch, conn=Depends(get_db)):
     """Partial update of a site."""
     updated = site_repository.patch_site(

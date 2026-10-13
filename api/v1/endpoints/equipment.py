@@ -6,7 +6,11 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from api.database import get_db
+from api.database import get_db, transaction
+from ..dependencies import owner_or_admin, require_org_admin
+from ..repositories import org_repository
+from ..repositories.audit_repository import AuditRepository
+from ..schemas.org import OwnerIn, OwnerOut
 from ..repositories import equipment_repository
 from ..schemas.equipment import (
     EquipmentIn,
@@ -31,6 +35,8 @@ from ..schemas.metadata import EquipmentEventKindIn
 
 router = APIRouter()
 
+_equipment_owner = owner_or_admin("Equipment", "Equipment_ID", "equipment_id")
+
 
 @router.get("", response_model=list[EquipmentOut])
 def list_equipment(conn=Depends(get_db)):
@@ -43,7 +49,7 @@ def create_equipment(body: EquipmentIn, conn=Depends(get_db)):
     return equipment_repository.insert_equipment(conn, body.model_dump())
 
 
-@router.put("/{equipment_id}", response_model=EquipmentOut)
+@router.put("/{equipment_id}", response_model=EquipmentOut, dependencies=[Depends(_equipment_owner)])
 def update_equipment(equipment_id: int, body: EquipmentIn, conn=Depends(get_db)):
     updated = equipment_repository.update_equipment(
         conn, equipment_id, body.model_dump()
@@ -55,7 +61,7 @@ def update_equipment(equipment_id: int, body: EquipmentIn, conn=Depends(get_db))
     return updated
 
 
-@router.delete("/{equipment_id}", status_code=204)
+@router.delete("/{equipment_id}", status_code=204, dependencies=[Depends(_equipment_owner)])
 def delete_equipment(equipment_id: int, conn=Depends(get_db)):
     if not equipment_repository.delete_equipment(conn, equipment_id):
         raise HTTPException(
@@ -63,7 +69,33 @@ def delete_equipment(equipment_id: int, conn=Depends(get_db)):
         )
 
 
-@router.patch("/{equipment_id}", response_model=EquipmentOut)
+@router.put("/{equipment_id}/owner", response_model=OwnerOut)
+def change_equipment_owner(
+    equipment_id: int,
+    body: OwnerIn,
+    admin: dict = Depends(require_org_admin),
+    conn=Depends(get_db),
+):
+    """Hand equipment over to another admin or member. Its history is unchanged."""
+    if org_repository.member_role(conn, admin["org_id"], body.user_id) not in ("admin", "member"):
+        raise HTTPException(
+            status_code=422, detail=f"User {body.user_id} is not an admin or member of this organization."
+        )
+    with transaction(conn) as tx:
+        previous = equipment_repository.set_owner(tx, equipment_id, body.user_id)
+        if previous is None:
+            raise HTTPException(status_code=404, detail=f"Equipment {equipment_id} not found.")
+        AuditRepository(tx).log(
+            action="OWNER_CHANGE",
+            resource_type="Equipment",
+            user_id=admin["user_id"],
+            resource_id=str(equipment_id),
+            details={"from": previous[0], "to": body.user_id},
+        )
+    return {"equipment_id": equipment_id, "owner_user_id": body.user_id}
+
+
+@router.patch("/{equipment_id}", response_model=EquipmentOut, dependencies=[Depends(_equipment_owner)])
 def patch_equipment(equipment_id: int, body: EquipmentPatch, conn=Depends(get_db)):
     """Partial update of equipment."""
     updated = equipment_repository.patch_equipment(

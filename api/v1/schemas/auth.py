@@ -28,11 +28,15 @@ class UserOut(BaseModel):
     full_name: str
     is_active: bool
     is_verified: bool
+    is_platform_admin: bool = False
     created_at: datetime
     updated_at: datetime
+    org_id: int | None = None
+    role: str | None = None
 
 
 class AuthResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     user: UserOut
+    org_id: int | None = None

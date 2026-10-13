@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from api.database import get_db
+from ..dependencies import owner_or_admin
 from ..repositories import campaign_repository
 from ..repositories import lookup_repository
 from ..schemas.campaigns import (
@@ -21,6 +22,8 @@ from ..schemas.campaigns import (
 from ..schemas.metadata import CampaignKindIn
 
 router = APIRouter()
+
+_campaign_owner = owner_or_admin("Campaign", "Campaign_ID", "campaign_id")
 
 
 @router.get("", response_model=list[CampaignOut])
@@ -40,7 +43,7 @@ def create_campaign(body: CampaignIn, conn=Depends(get_db)):
     return campaign_repository.insert_campaign(conn, body.model_dump())
 
 
-@router.put("/{campaign_id}", response_model=CampaignOut)
+@router.put("/{campaign_id}", response_model=CampaignOut, dependencies=[Depends(_campaign_owner)])
 def update_campaign(campaign_id: int, body: CampaignIn, conn=Depends(get_db)):
     updated = campaign_repository.update_campaign(conn, campaign_id, body.model_dump())
     if updated is None:
@@ -50,7 +53,7 @@ def update_campaign(campaign_id: int, body: CampaignIn, conn=Depends(get_db)):
     return updated
 
 
-@router.delete("/{campaign_id}", status_code=204)
+@router.delete("/{campaign_id}", status_code=204, dependencies=[Depends(_campaign_owner)])
 def delete_campaign(campaign_id: int, conn=Depends(get_db)):
     if not campaign_repository.delete_campaign(conn, campaign_id):
         raise HTTPException(
@@ -58,7 +61,7 @@ def delete_campaign(campaign_id: int, conn=Depends(get_db)):
         )
 
 
-@router.patch("/{campaign_id}", response_model=CampaignOut)
+@router.patch("/{campaign_id}", response_model=CampaignOut, dependencies=[Depends(_campaign_owner)])
 def patch_campaign(campaign_id: int, body: CampaignPatch, conn=Depends(get_db)):
     """Partial update of a campaign."""
     updated = campaign_repository.patch_campaign(

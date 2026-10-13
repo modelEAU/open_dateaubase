@@ -40,10 +40,11 @@ class TestLog:
         assert '"name"' in details_arg
         assert '"Site A"' in details_arg
 
-    def test_db_error_is_silenced(self):
+    def test_db_error_propagates(self):
         repo, conn, cursor = _make_repo()
         cursor.execute.side_effect = Exception("DB error")
-        repo.log(action="LOGIN", resource_type="UserAccount")  # must not raise
+        with pytest.raises(Exception, match="DB error"):
+            repo.log(action="LOGIN", resource_type="UserAccount")
 
 
 class TestListLogs:

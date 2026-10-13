@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from api.database import get_db
+from ..dependencies import owner_or_admin
 from ..repositories import (
     channel_repository,
     ingestion_repository,
@@ -30,6 +31,8 @@ from ..repositories.equipment_repository import get_equipment_lookup
 from ..repositories.metadata_repository import get_parameters_lookup
 
 router = APIRouter()
+
+_channel_owner = owner_or_admin("Channel", "Stream_ID", "channel_id")
 
 
 @router.post("/derived", response_model=ChannelDerivedOut, status_code=200)
@@ -110,7 +113,7 @@ def create_channel(body: ChannelIn, conn=Depends(get_db)):
     return channel_repository.insert_channel(conn, body.model_dump())
 
 
-@router.put("/{channel_id}", response_model=ChannelOut)
+@router.put("/{channel_id}", response_model=ChannelOut, dependencies=[Depends(_channel_owner)])
 def update_channel(channel_id: int, body: ChannelIn, conn=Depends(get_db)):
     """Update an existing channel."""
     updated = channel_repository.update_channel(conn, channel_id, body.model_dump())
@@ -119,7 +122,7 @@ def update_channel(channel_id: int, body: ChannelIn, conn=Depends(get_db)):
     return updated
 
 
-@router.delete("/{channel_id}", status_code=204)
+@router.delete("/{channel_id}", status_code=204, dependencies=[Depends(_channel_owner)])
 def delete_channel(channel_id: int, conn=Depends(get_db)):
     """Delete a channel by ID."""
     if not channel_repository.delete_channel(conn, channel_id):
