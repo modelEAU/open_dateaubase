@@ -8,7 +8,8 @@ x-logging: &default-logging
 
 services:
   db:
-    image: mcr.microsoft.com/azure-sql-edge:latest
+    image: mcr.microsoft.com/mssql/server:2025-latest
+    platform: linux/amd64
     container_name: open_dateaubase_db
     logging: *default-logging
     env_file:
@@ -20,7 +21,7 @@ services:
     ports:
       - "127.0.0.1:14330:1433"
     volumes:
-      - mssql_data:/var/opt/mssql
+      - mssql2025_data:/var/opt/mssql
     restart: unless-stopped
 
   db-init:
@@ -133,4 +134,4 @@ services:
     restart: unless-stopped
 
 volumes:
-  mssql_data:
+  mssql2025_data:
