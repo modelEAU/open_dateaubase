@@ -237,3 +237,25 @@ def test_member_cannot_change_roles(as_user):
 def test_role_must_be_known(as_user):
     resp = as_user(_principal("admin")).patch("/api/v1/org/members/2", json={"role": "owner"})
     assert resp.status_code == 422
+
+
+# --- last admin --------------------------------------------------------------
+
+
+@pytest.mark.parametrize("method, kwargs", [("patch", {"json": {"role": "member"}}), ("delete", {})])
+def test_last_admin_cannot_be_demoted_or_removed(method, kwargs):
+    from unittest.mock import patch
+
+    from api.v1.repositories import org_repository
+
+    app.dependency_overrides[get_current_user] = lambda: _principal("admin")
+    app.dependency_overrides[get_db] = lambda: MagicMock()
+    try:
+        with (
+            patch.object(org_repository, "member_role", return_value="admin"),
+            patch.object(org_repository, "admin_count", return_value=1),
+        ):
+            resp = getattr(TestClient(app), method)("/api/v1/org/members/2", **kwargs)
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+    assert resp.status_code == 409

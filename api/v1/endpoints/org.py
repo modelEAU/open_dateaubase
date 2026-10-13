@@ -65,6 +65,18 @@ def _existing_role(conn, admin: dict, user_id: int) -> str:
     return role
 
 
+def _keep_an_admin(conn, org_id: int, old_role: str, new_role: str | None) -> None:
+    """Refuse to leave the organization without an admin membership.
+
+    Platform admins don't count: an organization must be able to run itself.
+    """
+    if old_role == "admin" and new_role != "admin" and org_repository.admin_count(conn, org_id) <= 1:
+        raise HTTPException(
+            status_code=409,
+            detail="This is the organization's last admin; make another member admin first.",
+        )
+
+
 @router.get("/members", response_model=list[MemberOut])
 def list_members(admin: dict = Depends(require_org_admin), conn=Depends(get_db)):
     """Members, guests and admins of the active organization."""
@@ -76,6 +88,7 @@ def change_role(user_id: int, body: RoleIn, admin: dict = Depends(require_org_ad
     """Change a member's role; the change is audited in the same transaction."""
     with transaction(conn) as tx:
         old = _existing_role(tx, admin, user_id)
+        _keep_an_admin(tx, admin["org_id"], old, body.role)
         org_repository.set_role(tx, admin["org_id"], user_id, body.role)
         AuditRepository(tx).log(
             action="ROLE_CHANGE",
@@ -92,6 +105,7 @@ def remove_member(user_id: int, admin: dict = Depends(require_org_admin), conn=D
     """Remove a member from the organization. Their data stays with it."""
     with transaction(conn) as tx:
         old = _existing_role(tx, admin, user_id)
+        _keep_an_admin(tx, admin["org_id"], old, None)
         org_repository.remove_member(tx, admin["org_id"], user_id)
         AuditRepository(tx).log(
             action="MEMBER_REMOVE",

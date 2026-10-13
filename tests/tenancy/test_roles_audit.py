@@ -204,3 +204,22 @@ def test_admin_hands_equipment_over(org):
         assert client.patch(equipment, json={"identifier": "probe-1b"}, headers=_auth(people, "bob", org_id)).status_code == 200
         assert client.patch(equipment, json={"identifier": "probe-1c"}, headers=_auth(people, "alice", org_id)).status_code == 403
     assert ("OWNER_CHANGE", people["admin"][0]) in _audit_actions(org_id)
+
+
+def test_the_last_admin_cannot_be_demoted_or_removed(org):
+    org_id, people = org
+    admin = people["admin"][0]
+    with TestClient(app) as client:
+        for headers in (_auth(people, "admin", org_id), _auth(people, "root", org_id)):
+            demote = client.patch(f"/api/v1/org/members/{admin}", json={"role": "member"}, headers=headers)
+            assert demote.status_code == 409 and "last admin" in demote.json()["detail"]
+            assert client.delete(f"/api/v1/org/members/{admin}", headers=headers).status_code == 409
+
+
+def test_an_admin_with_a_co_admin_can_step_down(org):
+    org_id, people = org
+    admin, alice = people["admin"][0], people["alice"][0]
+    with TestClient(app) as client:
+        headers = _auth(people, "admin", org_id)
+        assert client.patch(f"/api/v1/org/members/{alice}", json={"role": "admin"}, headers=headers).status_code == 200
+        assert client.patch(f"/api/v1/org/members/{admin}", json={"role": "member"}, headers=headers).status_code == 200

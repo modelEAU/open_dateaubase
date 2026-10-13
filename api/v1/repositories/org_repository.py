@@ -61,3 +61,17 @@ def remove_member(conn: pyodbc.Connection, org_id: int, user_id: int) -> None:
     )
     conn.commit()
     cursor.close()
+
+
+def admin_count(conn: pyodbc.Connection, org_id: int) -> int:
+    """Admin memberships of ``org_id``, locked until the transaction ends so two
+    concurrent demotions can't both see a second admin."""
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT COUNT(*) FROM dbo.[Membership] WITH (UPDLOCK, HOLDLOCK) "
+        "WHERE [Organization_ID] = ? AND [Role] = 'admin'",
+        org_id,
+    )
+    count = cursor.fetchone()[0]
+    cursor.close()
+    return count
