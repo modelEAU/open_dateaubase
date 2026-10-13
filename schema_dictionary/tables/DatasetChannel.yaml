@@ -13,7 +13,7 @@ table:
       columns: [Dataset_ID]
       exists: >
         SELECT 1 FROM dbo.[DatasetShare] AS s
-        WHERE s.[Dataset_ID] = @Dataset_ID
+        WHERE s.[Dataset_ID] = @Dataset_ID AND s.[OrgId] = @OrgId
           AND s.[Organization_ID] = CAST(SESSION_CONTEXT(N'OrgId') AS int)
   columns:
     - name: Dataset_ID

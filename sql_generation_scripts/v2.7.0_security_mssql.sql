@@ -16,7 +16,7 @@ WITH SCHEMABINDING
 AS RETURN
     SELECT 1 AS allowed
     WHERE @OrgId = CAST(SESSION_CONTEXT(N'OrgId') AS int)
-       OR EXISTS (SELECT 1 FROM dbo.[DatasetChannel] AS dc JOIN dbo.[DatasetShare] AS s ON s.[Dataset_ID] = dc.[Dataset_ID] WHERE dc.[Channel_ID] = @Stream_ID AND s.[Organization_ID] = CAST(SESSION_CONTEXT(N'OrgId') AS int));
+       OR EXISTS (SELECT 1 FROM dbo.[DatasetChannel] AS dc JOIN dbo.[DatasetShare] AS s ON s.[Dataset_ID] = dc.[Dataset_ID] WHERE dc.[Channel_ID] = @Stream_ID AND dc.[OrgId] = @OrgId AND s.[OrgId] = @OrgId AND s.[Organization_ID] = CAST(SESSION_CONTEXT(N'OrgId') AS int));
 GO
 
 CREATE FUNCTION rls.fn_read_Dataset(@OrgId int, @Dataset_ID INT)
@@ -25,7 +25,7 @@ WITH SCHEMABINDING
 AS RETURN
     SELECT 1 AS allowed
     WHERE @OrgId = CAST(SESSION_CONTEXT(N'OrgId') AS int)
-       OR EXISTS (SELECT 1 FROM dbo.[DatasetShare] AS s WHERE s.[Dataset_ID] = @Dataset_ID AND s.[Organization_ID] = CAST(SESSION_CONTEXT(N'OrgId') AS int));
+       OR EXISTS (SELECT 1 FROM dbo.[DatasetShare] AS s WHERE s.[Dataset_ID] = @Dataset_ID AND s.[OrgId] = @OrgId AND s.[Organization_ID] = CAST(SESSION_CONTEXT(N'OrgId') AS int));
 GO
 
 CREATE FUNCTION rls.fn_read_DatasetChannel(@OrgId int, @Dataset_ID INT)
@@ -34,7 +34,7 @@ WITH SCHEMABINDING
 AS RETURN
     SELECT 1 AS allowed
     WHERE @OrgId = CAST(SESSION_CONTEXT(N'OrgId') AS int)
-       OR EXISTS (SELECT 1 FROM dbo.[DatasetShare] AS s WHERE s.[Dataset_ID] = @Dataset_ID AND s.[Organization_ID] = CAST(SESSION_CONTEXT(N'OrgId') AS int));
+       OR EXISTS (SELECT 1 FROM dbo.[DatasetShare] AS s WHERE s.[Dataset_ID] = @Dataset_ID AND s.[OrgId] = @OrgId AND s.[Organization_ID] = CAST(SESSION_CONTEXT(N'OrgId') AS int));
 GO
 
 CREATE FUNCTION rls.fn_read_DatasetShare(@OrgId int, @Organization_ID INT)
@@ -52,7 +52,7 @@ WITH SCHEMABINDING
 AS RETURN
     SELECT 1 AS allowed
     WHERE @OrgId = CAST(SESSION_CONTEXT(N'OrgId') AS int)
-       OR EXISTS (SELECT 1 FROM dbo.[DatasetChannel] AS dc JOIN dbo.[DatasetShare] AS s ON s.[Dataset_ID] = dc.[Dataset_ID] JOIN dbo.[Dataset] AS d ON d.[Dataset_ID] = dc.[Dataset_ID] WHERE dc.[Channel_ID] = @Channel_ID AND s.[Organization_ID] = CAST(SESSION_CONTEXT(N'OrgId') AS int) AND @Timestamp >= d.[StartDateTime] AND @Timestamp <= d.[EndDateTime]);
+       OR EXISTS (SELECT 1 FROM dbo.[DatasetChannel] AS dc JOIN dbo.[DatasetShare] AS s ON s.[Dataset_ID] = dc.[Dataset_ID] JOIN dbo.[Dataset] AS d ON d.[Dataset_ID] = dc.[Dataset_ID] WHERE dc.[Channel_ID] = @Channel_ID AND dc.[OrgId] = @OrgId AND s.[OrgId] = @OrgId AND d.[OrgId] = @OrgId AND s.[Organization_ID] = CAST(SESSION_CONTEXT(N'OrgId') AS int) AND @Timestamp >= d.[StartDateTime] AND @Timestamp <= d.[EndDateTime]);
 GO
 
 CREATE FUNCTION rls.fn_read_Stream(@OrgId int, @Stream_ID INT)
@@ -61,7 +61,7 @@ WITH SCHEMABINDING
 AS RETURN
     SELECT 1 AS allowed
     WHERE @OrgId = CAST(SESSION_CONTEXT(N'OrgId') AS int)
-       OR EXISTS (SELECT 1 FROM dbo.[DatasetChannel] AS dc JOIN dbo.[DatasetShare] AS s ON s.[Dataset_ID] = dc.[Dataset_ID] WHERE dc.[Channel_ID] = @Stream_ID AND s.[Organization_ID] = CAST(SESSION_CONTEXT(N'OrgId') AS int));
+       OR EXISTS (SELECT 1 FROM dbo.[DatasetChannel] AS dc JOIN dbo.[DatasetShare] AS s ON s.[Dataset_ID] = dc.[Dataset_ID] WHERE dc.[Channel_ID] = @Stream_ID AND dc.[OrgId] = @OrgId AND s.[OrgId] = @OrgId AND s.[Organization_ID] = CAST(SESSION_CONTEXT(N'OrgId') AS int));
 GO
 
 CREATE FUNCTION rls.fn_Observation(@Observation_ID INT)

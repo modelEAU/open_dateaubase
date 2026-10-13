@@ -30,6 +30,7 @@ table:
         SELECT 1 FROM dbo.[DatasetChannel] AS dc
         JOIN dbo.[DatasetShare] AS s ON s.[Dataset_ID] = dc.[Dataset_ID]
         WHERE dc.[Channel_ID] = @Stream_ID
+          AND dc.[OrgId] = @OrgId AND s.[OrgId] = @OrgId
           AND s.[Organization_ID] = CAST(SESSION_CONTEXT(N'OrgId') AS int)
   columns:
     - name: Stream_ID
