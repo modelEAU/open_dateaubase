@@ -1577,8 +1577,10 @@ def remove_parameter_unit(parameter_id: int, unit_id: int) -> None:
 # ---------------------------------------------------------------------------
 
 
-def signup(email: str, full_name: str, password: str) -> dict:
-    return _request("POST", "/auth/signup", json={"email": email, "full_name": full_name, "password": password},)
+def accept_invite(token: str, email: str, password: str, full_name: str | None = None) -> dict:
+    """Join an organization with an invite; ``full_name`` creates a new account."""
+    body = {"token": token, "email": email, "password": password, "full_name": full_name or None}
+    return _request("POST", "/auth/invites/accept", json=body)
 
 
 def login(email: str, password: str) -> dict:

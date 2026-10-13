@@ -17,7 +17,7 @@ from app.api_client import (
     list_operation_kinds,
     list_operation_kinds_lookup,
     login,
-    signup,
+    accept_invite,
 )
 
 
@@ -121,29 +121,28 @@ class TestGetHealth:
 
 
 # ---------------------------------------------------------------------------
-# signup
+# accept_invite
 # ---------------------------------------------------------------------------
 
-class TestSignup:
+class TestAcceptInvite:
     def test_success(self):
         payload = {
             "access_token": "tok",
             "token_type": "bearer",
             "user": {"user_id": 1, "email": "a@b.com"},
         }
-        response = _mock_response(200, payload)
-        client = _FakeClient(response)
+        client = _FakeClient(_mock_response(200, payload))
         with patch("app.api_client._get_client", return_value=client):
-            result = signup("a@b.com", "Alice", "password1")
+            result = accept_invite("code", "a@b.com", "password1", "Alice")
         assert result["access_token"] == "tok"
         assert client.last_method == "POST"
-        assert client.last_url == "/auth/signup"
+        assert client.last_url == "/auth/invites/accept"
 
-    def test_duplicate_email_raises(self):
-        response = _mock_response(400, {"detail": "An account with this email already exists."})
+    def test_used_invite_raises(self):
+        response = _mock_response(400, {"detail": "This invite is invalid, already used or expired."})
         with patch("app.api_client._get_client", return_value=_FakeClient(response)):
             with pytest.raises(APIError) as exc_info:
-                signup("dup@example.com", "Dup", "pass1234")
+                accept_invite("code", "a@b.com", "password1")
         assert exc_info.value.status_code == 400
 
 

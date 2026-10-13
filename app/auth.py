@@ -6,7 +6,7 @@ import os
 
 import streamlit as st
 
-from app.api_client import APIError, get_me, login, signup
+from app.api_client import APIError, accept_invite, get_me, login
 
 def _ensure_auth_state() -> None:
     st.session_state.setdefault("authenticated", False)
@@ -67,7 +67,7 @@ def get_current_user() -> dict | None:
 def current_person_id(persons: list[dict]) -> int | None:
     """The Person in ``persons`` belonging to the signed-in account.
 
-    Matched on e-mail; signup and login guarantee the row exists. Forms use it
+    Matched on e-mail; joining an organization and login guarantee the row exists. Forms use it
     as the default author, still editable for entry on someone else's behalf.
     """
     email = ((get_current_user() or {}).get("email") or "").strip().lower()
@@ -111,7 +111,7 @@ def _show_auth_page() -> None:
     st.title("open_datEAUbase")
     st.caption("Water quality data management")
 
-    tab_login, tab_signup = st.tabs(["Sign in", "Sign up"])
+    tab_login, tab_invite = st.tabs(["Sign in", "Join with an invite"])
 
     with tab_login:
         with st.form("login_form"):
@@ -139,45 +139,40 @@ def _show_auth_page() -> None:
                 except APIError as e:
                     st.error(e.message)
 
-    with tab_signup:
-        with st.form("signup_form"):
+    with tab_invite:
+        with st.form("invite_form"):
+            token = st.text_input(
+                "Invite code",
+                key="invite_token",
+                help="The one-time code from the invite link an organization admin sent you.",
+            )
             full_name = st.text_input(
                 "Full name",
-                key="signup_full_name",
-                help="Shown next to the records you create and in the audit log.",
+                key="invite_full_name",
+                help="Leave empty if you already have an account; then give its email and password.",
             )
             email = st.text_input(
                 "Email",
-                key="signup_email",
+                key="invite_email",
                 help="Identifies your account; you sign in with it.",
             )
             password = st.text_input(
                 "Password",
                 type="password",
-                key="signup_password",
-                help="Must be at least 8 characters.",
+                key="invite_password",
+                help="For a new account: at least 8 characters. Otherwise your current password.",
             )
-            confirm_password = st.text_input(
-                "Confirm password",
-                type="password",
-                key="signup_confirm_password",
-                help="Must match the password above, or the account is not created.",
-            )
-            submitted = st.form_submit_button("Create account")
+            submitted = st.form_submit_button("Join")
 
         if submitted:
-            if not full_name or not email or not password or not confirm_password:
-                st.error("Please fill in all fields.")
-            elif password != confirm_password:
-                st.error("Passwords do not match.")
+            if not token or not email or not password:
+                st.error("Please enter the invite code, your email and a password.")
             elif len(password) < 8:
                 st.error("Password must be at least 8 characters long.")
             else:
                 try:
-                    auth_response = signup(
-                        email=email,
-                        full_name=full_name,
-                        password=password,
+                    auth_response = accept_invite(
+                        token=token.strip(), email=email, password=password, full_name=full_name
                     )
                     _complete_auth(auth_response)
                     st.rerun()
