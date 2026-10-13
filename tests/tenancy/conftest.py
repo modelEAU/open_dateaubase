@@ -57,3 +57,27 @@ def two_orgs(odbc_str):
         conn.close()
         raw.execute("DELETE FROM dbo.Organization WHERE Organization_ID = ?", org_id)
     raw.close()
+
+
+@pytest.fixture
+def demo_org(odbc_str) -> int:
+    """The organization the demo seed lands in."""
+    raw = pyodbc.connect(odbc_str, autocommit=True)
+    row = raw.execute("SELECT Organization_ID FROM dbo.Organization WHERE Name = N'modelEAU'").fetchone()
+    raw.close()
+    if row is None:
+        pytest.skip("demo seed not loaded")
+    return row[0]
+
+
+@pytest.fixture
+def fresh_org(odbc_str):
+    """An organization that owns nothing."""
+    raw = pyodbc.connect(odbc_str, autocommit=True)
+    org_id = raw.execute(
+        "INSERT INTO dbo.Organization (Name) OUTPUT INSERTED.Organization_ID VALUES (?)",
+        f"tenancy-empty-{uuid.uuid4().hex[:8]}",
+    ).fetchone()[0]
+    yield org_id
+    raw.execute("DELETE FROM dbo.Organization WHERE Organization_ID = ?", org_id)
+    raw.close()
