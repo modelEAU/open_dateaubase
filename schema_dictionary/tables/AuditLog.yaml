@@ -21,7 +21,7 @@ table:
       logical_type: string
       max_length: 50
       nullable: false
-      description: "Action verb: CREATE | UPDATE | DELETE | LOGIN | SIGNUP"
+      description: "Action verb: CREATE | UPDATE | DELETE | LOGIN | ORG_SWITCH | PLATFORM_ADMIN_ENTRY | ROLE_CHANGE | MEMBER_REMOVE | OWNER_CHANGE"
     - name: ResourceType
       logical_type: string
       max_length: 100
@@ -42,10 +42,20 @@ table:
       nullable: false
       default: "SYSUTCDATETIME()"
       description: "UTC timestamp when the action occurred"
+    - name: OrgId
+      logical_type: integer
+      nullable: false
+      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      description: "Organization the event happened in; defaults to the session's organization and is enforced by row-level security"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
 
   primary_key: [AuditLog_ID]
 
   indexes:
+    - name: IX_AuditLog_OrgId
+      columns: [OrgId]
     - name: IX_AuditLog_UserAccount_ID
       columns: [UserAccount_ID]
     - name: IX_AuditLog_Timestamp

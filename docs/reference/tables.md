@@ -110,11 +110,12 @@ Immutable log of user-initiated actions on API resources.
 |-------|----------|-----------|----------|-------------|-------------|
 | AuditLog_ID | BIGINT **(PK)** | - | ✓ | <span id="AuditLog_ID"></span>Surrogate primary key | - |
 | UserAccount_ID | INT | - |  | <span id="UserAccount_ID"></span>User who performed the action (NULL for unauthenticated events) | FK → [UserAccount.UserAccount_ID](#UserAccount) |
-| Action | NVARCHAR(50) | - | ✓ | <span id="Action"></span>Action verb: CREATE | UPDATE | DELETE | LOGIN | SIGNUP | - |
+| Action | NVARCHAR(50) | - | ✓ | <span id="Action"></span>Action verb: CREATE | UPDATE | DELETE | LOGIN | ORG_SWITCH | PLATFORM_ADMIN_ENTRY | ROLE_CHANGE | MEMBER_REMOVE | OWNER_CHANGE | - |
 | ResourceType | NVARCHAR(100) | - | ✓ | <span id="ResourceType"></span>Type of resource affected (e.g. UserAccount, Site, Campaign) | - |
 | ResourceID | NVARCHAR(255) | - |  | <span id="ResourceID"></span>Primary key of the affected row, serialised as a string | - |
 | Details | NVARCHAR(MAX) | - |  | <span id="Details"></span>JSON snapshot or diff of the affected record | - |
 | Timestamp | DATETIME2(7) | - | ✓ | <span id="Timestamp"></span>UTC timestamp when the action occurred | Default: `SYSUTCDATETIME()` |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Organization the event happened in; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="BinKind"></span>
 
@@ -151,6 +152,7 @@ A named collection of measurement activities, classified by type (Experiment, Op
 | CampaignEndDateTime | DATETIME2(7) | - |  | <span id="CampaignEndDateTime"></span>Date and time the campaign ended (UTC); NULL if the campaign is ongoing. | - |
 | ResponsiblePerson_ID | INT | - |  | <span id="ResponsiblePerson_ID"></span>Person responsible for running the campaign | FK → [Person.Person_ID](#Person) |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
+| OwnerAccount_ID | INT | - |  | <span id="OwnerAccount_ID"></span>User account that owns the row and may edit it besides org admins; defaults to the creating user, changed only by an org admin | FK → [UserAccount.UserAccount_ID](#UserAccount)<br>Default: `CAST(SESSION_CONTEXT(N'UserId') AS int)` |
 
 <span id="CampaignEquipment"></span>
 
@@ -231,6 +233,7 @@ Raw/ingested channels have SignalInterface_ID NOT NULL and ProducedByStep_ID NUL
 | Unit_ID | INT | - |  | <span id="Unit_ID"></span>Unit of measurement for values stored in this channel (e.g. mg/L, NTU). Set at channel creation via the ingestion pipeline and treated as immutable thereafter — a unit change requires a new Channel row.
  | FK → [Unit.Unit_ID](#Unit) |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
+| OwnerAccount_ID | INT | - |  | <span id="OwnerAccount_ID"></span>User account that owns the row and may edit it besides org admins; defaults to the creating user, changed only by an org admin | FK → [UserAccount.UserAccount_ID](#UserAccount)<br>Default: `CAST(SESSION_CONTEXT(N'UserId') AS int)` |
 
 <span id="ChannelAxis"></span>
 
@@ -526,6 +529,7 @@ Stores information about a specific physical piece of equipment (e.g., serial nu
 | IsActive | BIT | - | ✓ | <span id="IsActive"></span>Whether this equipment is currently in service. Set to false when decommissioned. Decommissioning should also be recorded as an EquipmentEvent for auditability.
  | Default: `True` |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
+| OwnerAccount_ID | INT | - |  | <span id="OwnerAccount_ID"></span>User account that owns the row and may edit it besides org admins; defaults to the creating user, changed only by an org admin | FK → [UserAccount.UserAccount_ID](#UserAccount)<br>Default: `CAST(SESSION_CONTEXT(N'UserId') AS int)` |
 
 <span id="EquipmentKind"></span>
 
@@ -1291,6 +1295,7 @@ Stores general site information, including address, site type, and a link to the
 | Province | NVARCHAR(255) | - |  | <span id="Province"></span>Address: name of the province | - |
 | Country | NVARCHAR(255) | - |  | <span id="Country"></span>Address: name of the country | - |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
+| OwnerAccount_ID | INT | - |  | <span id="OwnerAccount_ID"></span>User account that owns the row and may edit it besides org admins; defaults to the creating user, changed only by an org admin | FK → [UserAccount.UserAccount_ID](#UserAccount)<br>Default: `CAST(SESSION_CONTEXT(N'UserId') AS int)` |
 
 <span id="SiteKind"></span>
 
