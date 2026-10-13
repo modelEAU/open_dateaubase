@@ -1,0 +1,83 @@
+_format_version: "1.0"
+table:
+  name: Invite
+  schema: dbo
+  description: "A one-time link that lets someone join an organization with a given role. Only a hash of the link's token is stored."
+
+  columns:
+    - name: Invite_ID
+      logical_type: integer
+      nullable: false
+      identity: true
+      description: "Surrogate primary key"
+    - name: Organization_ID
+      logical_type: integer
+      nullable: false
+      description: "The organization the invite joins"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
+    - name: Role
+      logical_type: string
+      max_length: 10
+      nullable: false
+      description: "Organization role granted on acceptance: admin, member or guest"
+    - name: Campaign_ID
+      logical_type: integer
+      nullable: true
+      description: "Campaign the invitee is added to, for guest invites"
+      foreign_key:
+        table: Campaign
+        column: Campaign_ID
+    - name: CampaignRole
+      logical_type: string
+      max_length: 10
+      nullable: true
+      description: "Campaign role granted with Campaign_ID: admin, editor or viewer"
+    - name: TokenHash
+      logical_type: string
+      max_length: 64
+      nullable: false
+      description: "SHA-256 hex digest of the invite token"
+    - name: ExpiresAt
+      logical_type: timestamp
+      precision: 7
+      nullable: false
+      description: "UTC time after which the invite can no longer be accepted"
+    - name: CreatedByAccount_ID
+      logical_type: integer
+      nullable: false
+      description: "The user account that created the invite"
+      foreign_key:
+        table: UserAccount
+        column: UserAccount_ID
+    - name: CreatedAt
+      logical_type: timestamp
+      precision: 7
+      nullable: false
+      default: "SYSUTCDATETIME()"
+      description: "UTC timestamp when the invite was created"
+    - name: AcceptedByAccount_ID
+      logical_type: integer
+      nullable: true
+      description: "The user account that accepted the invite; NULL while unused"
+      foreign_key:
+        table: UserAccount
+        column: UserAccount_ID
+    - name: AcceptedAt
+      logical_type: timestamp
+      precision: 7
+      nullable: true
+      description: "UTC timestamp when the invite was accepted; NULL while unused"
+
+  primary_key: [Invite_ID]
+
+  unique_constraints:
+    - name: UQ_Invite_TokenHash
+      columns: [TokenHash]
+
+  check_constraints:
+    - name: CK_Invite_Role
+      expression: "[Role] IN ('admin', 'member', 'guest')"
+    - name: CK_Invite_CampaignRole
+      expression: "[CampaignRole] IS NULL OR [CampaignRole] IN ('admin', 'editor', 'viewer')"

@@ -1,6 +1,6 @@
 schema_version: "2.7.0"
 description: >
-  Organization tenancy: Organization and Membership, UserAccount.IsPlatformAdmin,
+  Organization tenancy: Organization, Membership and Invite, UserAccount.IsPlatformAdmin,
   an OrgId on every organization-owned table isolated by row-level security, and
   an owning user account on Site, Equipment, Channel and Campaign.
 date: "2026-10-13"

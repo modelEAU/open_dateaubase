@@ -134,6 +134,7 @@ groups:
       - UserAccount
       - Organization
       - Membership
+      - Invite
 
 # Global settings
 settings:

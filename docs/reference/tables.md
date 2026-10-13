@@ -702,6 +702,29 @@ Stores the hydrological land use percentages (e.g., forest, wetlands, cropland, 
 | Meadow | REAL | - |  | <span id="Meadow"></span>Percentage [%] of meadow areas | - |
 | Grassland | REAL | - |  | <span id="Grassland"></span>Percentage [%] of grasslands | - |
 
+<span id="Invite"></span>
+
+### Invite
+
+A one-time link that lets someone join an organization with a given role. Only a hash of the link's token is stored.
+
+
+#### Fields
+
+| Field | SQL Type | Value Set | Required | Description | Constraints |
+|-------|----------|-----------|----------|-------------|-------------|
+| Invite_ID | INT **(PK)** | - | ✓ | <span id="Invite_ID"></span>Surrogate primary key | - |
+| Organization_ID | INT | - | ✓ | <span id="Organization_ID"></span>The organization the invite joins | FK → [Organization.Organization_ID](#Organization) |
+| Role | NVARCHAR(10) | - | ✓ | <span id="Role"></span>Organization role granted on acceptance: admin, member or guest | - |
+| Campaign_ID | INT | - |  | <span id="Campaign_ID"></span>Campaign the invitee is added to, for guest invites | FK → [Campaign.Campaign_ID](#Campaign) |
+| CampaignRole | NVARCHAR(10) | - |  | <span id="CampaignRole"></span>Campaign role granted with Campaign_ID: admin, editor or viewer | - |
+| TokenHash | NVARCHAR(64) | - | ✓ | <span id="TokenHash"></span>SHA-256 hex digest of the invite token | - |
+| ExpiresAt | DATETIME2(7) | - | ✓ | <span id="ExpiresAt"></span>UTC time after which the invite can no longer be accepted | - |
+| CreatedByAccount_ID | INT | - | ✓ | <span id="CreatedByAccount_ID"></span>The user account that created the invite | FK → [UserAccount.UserAccount_ID](#UserAccount) |
+| CreatedAt | DATETIME2(7) | - | ✓ | <span id="CreatedAt"></span>UTC timestamp when the invite was created | Default: `SYSUTCDATETIME()` |
+| AcceptedByAccount_ID | INT | - |  | <span id="AcceptedByAccount_ID"></span>The user account that accepted the invite; NULL while unused | FK → [UserAccount.UserAccount_ID](#UserAccount) |
+| AcceptedAt | DATETIME2(7) | - |  | <span id="AcceptedAt"></span>UTC timestamp when the invite was accepted; NULL while unused | - |
+
 <span id="LabAnalysis"></span>
 
 ### LabAnalysis

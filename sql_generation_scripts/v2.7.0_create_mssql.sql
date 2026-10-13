@@ -1,6 +1,6 @@
 -- Baseline CREATE script for schema v2.7.0
 -- Platform: mssql
--- Generated: 2026-10-13 20:50:18 UTC
+-- Generated: 2026-10-13 23:09:40 UTC
 
 CREATE TABLE [dbo].[AnnotationKind] (
     [AnnotationKind_ID] INT NOT NULL,
@@ -505,6 +505,24 @@ CREATE TABLE [dbo].[HydrologicalCharacteristics] (
     CONSTRAINT [PK_HydrologicalCharacteristics] PRIMARY KEY ([Watershed_ID])
 );
 
+CREATE TABLE [dbo].[Invite] (
+    [Invite_ID] INT IDENTITY(1,1) NOT NULL,
+    [Organization_ID] INT NOT NULL,
+    [Role] NVARCHAR(10) NOT NULL,
+    [Campaign_ID] INT,
+    [CampaignRole] NVARCHAR(10),
+    [TokenHash] NVARCHAR(64) NOT NULL,
+    [ExpiresAt] DATETIME2(7) NOT NULL,
+    [CreatedByAccount_ID] INT NOT NULL,
+    [CreatedAt] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
+    [AcceptedByAccount_ID] INT,
+    [AcceptedAt] DATETIME2(7),
+    CONSTRAINT [PK_Invite] PRIMARY KEY ([Invite_ID]),
+    CONSTRAINT [UQ_Invite_TokenHash] UNIQUE ([TokenHash]),
+    CONSTRAINT [CK_Invite_Role] CHECK ([Role] IN ('admin', 'member', 'guest')),
+    CONSTRAINT [CK_Invite_CampaignRole] CHECK ([CampaignRole] IS NULL OR [CampaignRole] IN ('admin', 'editor', 'viewer'))
+);
+
 CREATE TABLE [dbo].[LabAnalysis] (
     [LabAnalysis_ID] INT IDENTITY(1,1) NOT NULL,
     [LabExperiment_ID] INT NOT NULL,
@@ -934,6 +952,7 @@ CREATE INDEX [IX_Event_Start] ON [dbo].[Event] ([EventDateTimeStart]);
 CREATE INDEX [IX_Event_OrgId] ON [dbo].[Event] ([OrgId]);
 
 
+
 CREATE INDEX [IX_LabAnalysis_OrgId] ON [dbo].[LabAnalysis] ([OrgId]);
 
 CREATE INDEX [IX_LabExperiment_OrgId] ON [dbo].[LabExperiment] ([OrgId]);
@@ -1084,6 +1103,10 @@ ALTER TABLE [dbo].[Event] ADD CONSTRAINT [FK_Event_PerformedByPerson_ID] FOREIGN
 ALTER TABLE [dbo].[Event] ADD CONSTRAINT [FK_Event_RecordedByPerson_ID] FOREIGN KEY ([RecordedByPerson_ID]) REFERENCES [dbo].[Person] ([Person_ID]);
 ALTER TABLE [dbo].[Event] ADD CONSTRAINT [FK_Event_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
 ALTER TABLE [dbo].[HydrologicalCharacteristics] ADD CONSTRAINT [FK_HydrologicalCharacteristics_Watershed_ID] FOREIGN KEY ([Watershed_ID]) REFERENCES [dbo].[Watershed] ([Watershed_ID]);
+ALTER TABLE [dbo].[Invite] ADD CONSTRAINT [FK_Invite_Organization_ID] FOREIGN KEY ([Organization_ID]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[Invite] ADD CONSTRAINT [FK_Invite_Campaign_ID] FOREIGN KEY ([Campaign_ID]) REFERENCES [dbo].[Campaign] ([Campaign_ID]);
+ALTER TABLE [dbo].[Invite] ADD CONSTRAINT [FK_Invite_CreatedByAccount_ID] FOREIGN KEY ([CreatedByAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+ALTER TABLE [dbo].[Invite] ADD CONSTRAINT [FK_Invite_AcceptedByAccount_ID] FOREIGN KEY ([AcceptedByAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
 ALTER TABLE [dbo].[LabAnalysis] ADD CONSTRAINT [FK_LabAnalysis_LabExperiment_ID] FOREIGN KEY ([LabExperiment_ID]) REFERENCES [dbo].[LabExperiment] ([LabExperiment_ID]);
 ALTER TABLE [dbo].[LabAnalysis] ADD CONSTRAINT [FK_LabAnalysis_AnalysisSeries_ID] FOREIGN KEY ([AnalysisSeries_ID]) REFERENCES [dbo].[AnalysisSeries] ([Stream_ID]);
 ALTER TABLE [dbo].[LabAnalysis] ADD CONSTRAINT [FK_LabAnalysis_Sample_ID] FOREIGN KEY ([Sample_ID]) REFERENCES [dbo].[Sample] ([Sample_ID]);
@@ -1392,4 +1415,4 @@ LEFT JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = elh.[SamplingPoint
 GO
 -- Schema version stamp (from schema_dictionary/version.yaml)
 INSERT INTO [dbo].[SchemaVersion] ([Version], [Description])
-VALUES (N'2.7.0', N'Organization tenancy: Organization and Membership, UserAccount.IsPlatformAdmin, an OrgId on every organization-owned table isolated by row-level security, and an owning user account on Site, Equipment, Channel and Campaign.');
+VALUES (N'2.7.0', N'Organization tenancy: Organization, Membership and Invite, UserAccount.IsPlatformAdmin, an OrgId on every organization-owned table isolated by row-level security, and an owning user account on Site, Equipment, Channel and Campaign.');
