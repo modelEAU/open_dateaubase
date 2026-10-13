@@ -16,8 +16,10 @@ services:
       - .env.docker
     environment:
       ACCEPT_EULA: "Y"
-      MSSQL_SA_PASSWORD: "${DB_PASSWORD}"
       MSSQL_PID: "Developer"
+    # SA password comes from DB_PASSWORD in env_file (compose-level ${} interpolation
+    # would read a .env file, which does not exist).
+    entrypoint: ["/bin/bash", "-c", "MSSQL_SA_PASSWORD=\"$$DB_PASSWORD\" exec /opt/mssql/bin/launch_sqlservr.sh /opt/mssql/bin/sqlservr"]
     ports:
       - "127.0.0.1:14330:1433"
     volumes:
