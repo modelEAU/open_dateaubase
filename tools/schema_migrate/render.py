@@ -1088,8 +1088,8 @@ def org_scoped_tables(schema: dict[str, dict]) -> tuple[list[str], dict[str, tup
     )
     children: dict[str, tuple[str, str]] = {}
     for name, doc in sorted(schema.items()):
-        rls = doc["table"].get("row_level_security")
-        if not rls:
+        rls = doc["table"].get("row_level_security") or {}
+        if "parent" not in rls:
             continue
         parent = rls["parent"]
         if parent not in owners:
@@ -1108,6 +1108,10 @@ def org_scoped_tables(schema: dict[str, dict]) -> tuple[list[str], dict[str, tup
     return owners, children
 
 
+def _shared_read(schema: dict[str, dict], table: str) -> dict | None:
+    return (schema[table]["table"].get("row_level_security") or {}).get("shared_read")
+
+
 def render_security_policy_script(schema: dict[str, dict]) -> str:
     """Render the MSSQL row-level security policy for organization-scoped tables.
 
@@ -1117,8 +1121,14 @@ def render_security_policy_script(schema: dict[str, dict]) -> str:
     predicate function's lookups are not themselves filtered by row-level
     security. Run after seeding: the policy filters every login, sysadmin
     included.
+
+    A table with ``row_level_security: {shared_read: {columns, exists}}`` is
+    also readable by other sessions when ``exists`` (a subquery over the named
+    columns, passed as ``@<column>``) finds a row. Writes, deletes included,
+    stay with the owning organization.
     """
     owners, children = org_scoped_tables(schema)
+    session_org = f"CAST(SESSION_CONTEXT(N'{ORG_COLUMN}') AS int)"
     lines: list[str] = [
         "-- Row-level security: generated from schema_dictionary/tables/*.yaml",
         "CREATE SCHEMA rls;",
@@ -1129,36 +1139,76 @@ def render_security_policy_script(schema: dict[str, dict]) -> str:
         "WITH SCHEMABINDING",
         "AS RETURN",
         "    SELECT 1 AS allowed",
-        f"    WHERE @OrgId = CAST(SESSION_CONTEXT(N'{ORG_COLUMN}') AS int);",
+        f"    WHERE @OrgId = {session_org};",
         "GO",
         "",
     ]
 
-    for parent in sorted({p for p, _ in children.values()}):
+    read_predicate: dict[str, tuple[str, list[str]]] = {}
+    for table in owners:
+        shared = _shared_read(schema, table)
+        if not shared:
+            continue
+        cols = _column_defs_by_name(schema[table])
+        params = ", ".join(f"@{c} {render_column_type(cols[c], 'mssql')}" for c in shared["columns"])
+        lines += [
+            f"CREATE FUNCTION rls.fn_read_{table}(@{ORG_COLUMN} int, {params})",
+            "RETURNS TABLE",
+            "WITH SCHEMABINDING",
+            "AS RETURN",
+            "    SELECT 1 AS allowed",
+            f"    WHERE @{ORG_COLUMN} = {session_org}",
+            f"       OR EXISTS ({' '.join(shared['exists'].split())});",
+            "GO",
+            "",
+        ]
+        read_predicate[table] = (f"rls.fn_read_{table}", [ORG_COLUMN, *shared["columns"]])
+
+    def lookup(parent: str, name: str, fn: str, args: list[str]) -> list[str]:
         pk = schema[parent]["table"]["primary_key"][0]
         pk_type = render_column_type(_column_defs_by_name(schema[parent])[pk], "mssql")
-        lines += [
-            f"CREATE FUNCTION rls.fn_{parent}(@{pk} {pk_type})",
+        return [
+            f"CREATE FUNCTION rls.{name}(@{pk} {pk_type})",
             "RETURNS TABLE",
             "WITH SCHEMABINDING",
             "AS RETURN",
             "    SELECT 1 AS allowed",
             f"    FROM dbo.[{parent}] AS p",
-            f"    CROSS APPLY rls.fn_org(p.[{ORG_COLUMN}])",
+            f"    CROSS APPLY {fn}({', '.join(f'p.[{a}]' for a in args)})",
             f"    WHERE p.[{pk}] = @{pk};",
             "GO",
             "",
         ]
 
-    targets = [(t, f"rls.fn_org([{ORG_COLUMN}])") for t in owners]
-    targets += [(t, f"rls.fn_{parent}([{fk}])") for t, (parent, fk) in sorted(children.items())]
+    for parent in sorted({p for p, _ in children.values()}):
+        if parent in read_predicate:
+            lines += lookup(parent, f"fn_{parent}", *read_predicate[parent])
+            lines += lookup(parent, f"fn_{parent}_write", "rls.fn_org", [ORG_COLUMN])
+        else:
+            lines += lookup(parent, f"fn_{parent}", "rls.fn_org", [ORG_COLUMN])
+
+    # (table, filter predicate, block predicate)
+    targets: list[tuple[str, str, str]] = []
+    for t in owners:
+        own = f"rls.fn_org([{ORG_COLUMN}])"
+        if t in read_predicate:
+            fn, args = read_predicate[t]
+            targets.append((t, f"{fn}({', '.join(f'[{a}]' for a in args)})", own))
+        else:
+            targets.append((t, own, own))
+    for t, (parent, fk) in sorted(children.items()):
+        read = f"rls.fn_{parent}([{fk}])"
+        targets.append((t, read, f"rls.fn_{parent}_write([{fk}])" if parent in read_predicate else read))
+
     clauses: list[str] = []
-    for table, predicate in targets:
+    for table, read, write in targets:
         clauses += [
-            f"    ADD FILTER PREDICATE {predicate} ON dbo.[{table}]",
-            f"    ADD BLOCK PREDICATE {predicate} ON dbo.[{table}] AFTER INSERT",
-            f"    ADD BLOCK PREDICATE {predicate} ON dbo.[{table}] AFTER UPDATE",
+            f"    ADD FILTER PREDICATE {read} ON dbo.[{table}]",
+            f"    ADD BLOCK PREDICATE {write} ON dbo.[{table}] AFTER INSERT",
+            f"    ADD BLOCK PREDICATE {write} ON dbo.[{table}] AFTER UPDATE",
         ]
+        if read != write:
+            clauses.append(f"    ADD BLOCK PREDICATE {write} ON dbo.[{table}] BEFORE DELETE")
     lines += [
         "CREATE SECURITY POLICY rls.OrgPolicy",
         ",\n".join(clauses),
