@@ -49,5 +49,17 @@ table:
       description: >
         Whether this equipment is currently in service. Set to false when decommissioned.
         Decommissioning should also be recorded as an EquipmentEvent for auditability.
+    - name: OrgId
+      logical_type: integer
+      nullable: false
+      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
 
   primary_key: [Equipment_ID]
+
+  indexes:
+    - name: IX_Equipment_OrgId
+      columns: [OrgId]

@@ -34,6 +34,14 @@ table:
       foreign_key:
         table: OperationKind
         column: OperationKind_ID
+    - name: OrgId
+      logical_type: integer
+      nullable: false
+      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
 
   primary_key: [Stream_ID, OperationKind_ID]
 
@@ -41,3 +49,5 @@ table:
     - name: IX_ChannelTrait_Stream
       columns: [Stream_ID]
       description: "Supports the 'traits of this channel' lookup: given a Stream_ID, find all its traits"
+    - name: IX_ChannelTrait_OrgId
+      columns: [OrgId]

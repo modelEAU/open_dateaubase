@@ -41,11 +41,21 @@ table:
       nullable: false
       default: true
       description: "Whether this port is currently in use"
+    - name: OrgId
+      logical_type: integer
+      nullable: false
+      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
 
   indexes:
     - name: UQ_SignalInterfacePort_Interface_PortId
       columns: [SignalInterface_ID, PortIdentifier]
       unique: true
       description: "One port identifier per interface"
+    - name: IX_SignalInterfacePort_OrgId
+      columns: [OrgId]
 
   primary_key: [SignalInterfacePort_ID]

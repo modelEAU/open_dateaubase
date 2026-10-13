@@ -26,8 +26,8 @@ GO
 :r /sql/seed_demo.sql
 GO
 
--- Row-level security last, once the seed has landed.
-:r /sql/row_level_security.sql
+-- Row-level security last, once the seed has landed (generated with the schema).
+:r /sql_generation_scripts/v2.7.0_security_mssql.sql
 GO
 
 PRINT 'Database initialized with sample data (schema + generated vocabulary seed + fixtures + demo).';

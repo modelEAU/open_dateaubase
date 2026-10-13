@@ -99,6 +99,14 @@ table:
       foreign_key:
         table: Observation
         column: Observation_ID
+    - name: OrgId
+      logical_type: integer
+      nullable: false
+      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
   primary_key: [Annotation_ID]
   indexes:
     - name: IX_Annotation_Stream_Time
@@ -109,3 +117,5 @@ table:
       columns: [AuthorPerson_ID, CreatedDateTime]
       unique: false
       description: "Optimizes 'my annotations' and 'recent annotations' queries"
+    - name: IX_Annotation_OrgId
+      columns: [OrgId]

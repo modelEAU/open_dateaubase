@@ -47,5 +47,17 @@ table:
       logical_type: text
       nullable: true
       description: "Narrative description of the loop, including notes on novel roles"
+    - name: OrgId
+      logical_type: integer
+      nullable: false
+      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
 
   primary_key: [ControlLoop_ID]
+
+  indexes:
+    - name: IX_ControlLoop_OrgId
+      columns: [OrgId]

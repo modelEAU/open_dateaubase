@@ -71,8 +71,12 @@ class TableMeta:
     columns: list[ColumnMeta]
 
     def form_columns(self) -> list[ColumnMeta]:
-        """Columns to include in create/edit forms (excludes PK identity columns)."""
-        return [c for c in self.columns if not (c.is_pk and c.is_identity)]
+        """Columns to include in create/edit forms.
+
+        Excludes PK identity columns and ``OrgId``, which the database fills
+        from the session's organization.
+        """
+        return [c for c in self.columns if not (c.is_pk and c.is_identity) and c.name != "OrgId"]
 
     def build_form_fields(
         self,

@@ -134,6 +134,14 @@ table:
       max_length: max
       nullable: true
       description: "Free-text notes about the event"
+    - name: OrgId
+      logical_type: integer
+      nullable: false
+      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
 
   primary_key: [Event_ID]
 
@@ -166,3 +174,5 @@ table:
       columns: [EventDateTimeStart]
       unique: false
       description: "Supports time-range queries across all events"
+    - name: IX_Event_OrgId
+      columns: [OrgId]

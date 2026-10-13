@@ -102,9 +102,9 @@ class TestStreamDictionary:
         assert fk["column"] == "StreamKind_ID"
 
     def test_stream_is_minimal(self, stream):
-        # Supertype stays minimal — only the surrogate PK and discriminator.
+        # Supertype stays minimal — only the surrogate PK, discriminator and owner.
         names = {c["name"] for c in stream["columns"]}
-        assert names == {"Stream_ID", "StreamKind_ID"}
+        assert names == {"Stream_ID", "StreamKind_ID", "OrgId"}
 
 
 class TestStreamDDL:

@@ -6,6 +6,9 @@ table:
     One row per (observation, row-bin, col-bin) for 2D matrix data. Supports joint
     distributions such as particle size-velocity. Channel and Timestamp are resolved
     via the Observation table.
+  row_level_security:
+    parent: Observation
+
   columns:
     - name: Observation_ID
       logical_type: integer

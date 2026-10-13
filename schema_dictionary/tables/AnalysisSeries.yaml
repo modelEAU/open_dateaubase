@@ -108,8 +108,20 @@ table:
       max_length: max
       nullable: true
       description: "Free-text notes about this analysis series"
+    - name: OrgId
+      logical_type: integer
+      nullable: false
+      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
 
   primary_key: [Stream_ID]
   unique_constraints:
     - name: UQ_AnalysisSeries_Identity
       columns: [Parameter_ID, SamplingPoint_ID, ValueKind_ID, Laboratory_ID]
+
+  indexes:
+    - name: IX_AnalysisSeries_OrgId
+      columns: [OrgId]

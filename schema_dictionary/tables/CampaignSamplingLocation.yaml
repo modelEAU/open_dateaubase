@@ -24,5 +24,17 @@ table:
       max_length: 100
       nullable: true
       description: "Role of this location in the campaign (e.g., 'Inlet', 'Reference')"
+    - name: OrgId
+      logical_type: integer
+      nullable: false
+      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
 
   primary_key: [Campaign_ID, SamplingPoint_ID]
+
+  indexes:
+    - name: IX_CampaignSamplingLocation_OrgId
+      columns: [OrgId]

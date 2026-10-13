@@ -43,4 +43,4 @@ Relationships use standard crow's foot notation:
 The current schema contains:
 - **80** tables
 - **9** views
-- **143** relationships
+- **178** relationships

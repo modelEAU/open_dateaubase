@@ -129,6 +129,14 @@ table:
       foreign_key:
         table: Unit
         column: Unit_ID
+    - name: OrgId
+      logical_type: integer
+      nullable: false
+      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
 
   indexes:
     - name: UQ_Channel_SignalStream
@@ -146,5 +154,7 @@ table:
       columns: [ParentChannel_ID]
       unique: false
       description: "Supports sub-signal lookups (Status/Alarm/Uncertainty for a given value channel)"
+    - name: IX_Channel_OrgId
+      columns: [OrgId]
 
   primary_key: [Stream_ID]

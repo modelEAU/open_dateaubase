@@ -6,6 +6,9 @@ table:
     One row per (observation, bin) for vector (spectral) data. Unifies spectra,
     particle size distributions, and any other 1D distribution over a physical axis.
     Channel and Timestamp are resolved via the Observation table.
+  row_level_security:
+    parent: Observation
+
   columns:
     - name: Observation_ID
       logical_type: integer

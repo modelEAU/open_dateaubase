@@ -32,6 +32,7 @@ Review status is a point-level attribute on LabAnalysis (added in a later slice)
  | FK → [Laboratory.Laboratory_ID](#Laboratory) |
 | Campaign_ID | INT | - |  | <span id="Campaign_ID"></span>Campaign this series belongs to; scopes the series to a specific monitoring campaign | FK → [Campaign.Campaign_ID](#Campaign) |
 | Description | NVARCHAR(MAX) | - |  | <span id="Description"></span>Free-text notes about this analysis series | - |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="AnalysisSeriesAxis"></span>
 
@@ -48,6 +49,7 @@ Junction table linking an AnalysisSeries to its binning axis or axes (analogous 
 | AnalysisSeries_ID | INT **(PK)** | - | ✓ | <span id="AnalysisSeries_ID"></span>References the lab analysis series | FK → [AnalysisSeries.Stream_ID](#AnalysisSeries) |
 | AxisRole | INT **(PK)** | - | ✓ | <span id="AxisRole"></span>Dimension role: 0 = primary/row axis, 1 = secondary/column axis (Matrix only) | - |
 | ValueBinningAxis_ID | INT | - | ✓ | <span id="ValueBinningAxis_ID"></span>References the binning axis for this role | FK → [ValueBinningAxis.ValueBinningAxis_ID](#ValueBinningAxis) |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="Annotation"></span>
 
@@ -76,6 +78,7 @@ Human-authored annotations on time series data. Each annotation anchors to a sin
 | ModifiedDateTime | DATETIME2(7) | - |  | <span id="ModifiedDateTime"></span>When this annotation was last modified | - |
 | Observation_ID | INT | - |  | <span id="Observation_ID"></span>Optional link to a specific Observation for point-level annotations (e.g., 'wrong focal length on this image'). Valid for either anchor: for a sensor annotation it pins one Channel Observation; for a lab annotation it pins one Replicate (the Observation backing a single AnalysisSeries reading). When NULL, the annotation applies to the time range [StartTime, EndTime] on the anchored stream. When set, StartTime should match Observation.Timestamp.
  | FK → [Observation.Observation_ID](#Observation) |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="AnnotationKind"></span>
 
@@ -147,6 +150,7 @@ A named collection of measurement activities, classified by type (Experiment, Op
 | CampaignStartDateTime | DATETIME2(7) | - |  | <span id="CampaignStartDateTime"></span>Date and time the campaign began (UTC). | - |
 | CampaignEndDateTime | DATETIME2(7) | - |  | <span id="CampaignEndDateTime"></span>Date and time the campaign ended (UTC); NULL if the campaign is ongoing. | - |
 | ResponsiblePerson_ID | INT | - |  | <span id="ResponsiblePerson_ID"></span>Person responsible for running the campaign | FK → [Person.Person_ID](#Person) |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="CampaignEquipment"></span>
 
@@ -162,6 +166,7 @@ Junction table: equipment deployed during a campaign.
 | Campaign_ID | INT **(PK)** | - | ✓ | <span id="Campaign_ID"></span>Campaign using this equipment | FK → [Campaign.Campaign_ID](#Campaign) |
 | Equipment_ID | INT **(PK)** | - | ✓ | <span id="Equipment_ID"></span>Equipment deployed during the campaign | FK → [Equipment.Equipment_ID](#Equipment) |
 | Role | NVARCHAR(100) | - |  | <span id="Role"></span>Role of this equipment in the campaign (e.g., 'Primary sensor', 'Auto-sampler') | - |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="CampaignKind"></span>
 
@@ -192,6 +197,7 @@ Junction table: sampling locations actively monitored during a campaign.
 | Campaign_ID | INT **(PK)** | - | ✓ | <span id="Campaign_ID"></span>Campaign using this sampling location | FK → [Campaign.Campaign_ID](#Campaign) |
 | SamplingPoint_ID | INT **(PK)** | - | ✓ | <span id="SamplingPoint_ID"></span>Sampling location used by the campaign | FK → [SamplingPoint.SamplingPoint_ID](#SamplingPoint) |
 | Role | NVARCHAR(100) | - |  | <span id="Role"></span>Role of this location in the campaign (e.g., 'Inlet', 'Reference') | - |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="Channel"></span>
 
@@ -224,6 +230,7 @@ Raw/ingested channels have SignalInterface_ID NOT NULL and ProducedByStep_ID NUL
 | ValueKind_ID | INT | - | ✓ | <span id="ValueKind_ID"></span>Shape of stored values (1=Scalar, 2=Vector, 3=Matrix, 4=Image) | FK → [ValueKind.ValueKind_ID](#ValueKind)<br>Default: `1` |
 | Unit_ID | INT | - |  | <span id="Unit_ID"></span>Unit of measurement for values stored in this channel (e.g. mg/L, NTU). Set at channel creation via the ingestion pipeline and treated as immutable thereafter — a unit change requires a new Channel row.
  | FK → [Unit.Unit_ID](#Unit) |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="ChannelAxis"></span>
 
@@ -239,6 +246,7 @@ Junction table linking a Channel measurement series to its binning axis or axes.
 | Channel_ID | INT **(PK)** | - | ✓ | <span id="Channel_ID"></span>References the measurement channel | FK → [Channel.Stream_ID](#Channel) |
 | AxisRole | INT **(PK)** | - | ✓ | <span id="AxisRole"></span>Dimension role: 0 = primary/row axis, 1 = secondary/column axis (Matrix only) | - |
 | ValueBinningAxis_ID | INT | - | ✓ | <span id="ValueBinningAxis_ID"></span>References the binning axis for this role | FK → [ValueBinningAxis.ValueBinningAxis_ID](#ValueBinningAxis) |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="ChannelKind"></span>
 
@@ -275,6 +283,7 @@ Temporal record of which SignalInterfacePort (if any) a given Channel is gated t
 | ValidTo | DATETIME2(7) | - |  | <span id="ValidTo"></span>UTC datetime when this port gating ended. NULL = currently gated. | - |
 | GatingNote | NVARCHAR(MAX) | - |  | <span id="GatingNote"></span>Free-text description of the gating discipline (e.g. 'TresCON round-robin slot 2', 'selected when DigitalIn3 high').
  | - |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="ChannelTrait"></span>
 
@@ -293,6 +302,7 @@ This is a denormalized fast-filter cache. The lineage DAG is authoritative; the 
 | Stream_ID | INT **(PK)** | - | ✓ | <span id="Stream_ID"></span>The Channel this trait belongs to (a Channel is identified by its Stream_ID; the trait set belongs to the channel).
  | FK → [Stream.Stream_ID](#Stream) |
 | OperationKind_ID | INT **(PK)** | - | ✓ | <span id="OperationKind_ID"></span>An operation that is part of this Channel's accumulated trait set | FK → [OperationKind.OperationKind_ID](#OperationKind) |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="ControlLoop"></span>
 
@@ -312,6 +322,7 @@ Identity record for a control scheme applied to a process. Describes the control
 | FallbackControlLoop_ID | INT | - |  | <span id="FallbackControlLoop_ID"></span>The control loop that takes over if this loop is deactivated. NULL = falls back to manual operation. | FK → [ControlLoop.ControlLoop_ID](#ControlLoop) |
 | AlgorithmReference | NVARCHAR(500) | - |  | <span id="AlgorithmReference"></span>Path or repository URL for custom algorithm implementations | - |
 | Description | NVARCHAR(MAX) | - |  | <span id="Description"></span>Narrative description of the loop, including notes on novel roles | - |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="ControlLoopApplication"></span>
 
@@ -333,6 +344,7 @@ Temporal history of a ControlLoop's active configuration — tuning events and p
  | - |
 | AppliedByPerson_ID | INT | - |  | <span id="AppliedByPerson_ID"></span>Person who activated this configuration | FK → [Person.Person_ID](#Person) |
 | Notes | NVARCHAR(MAX) | - |  | <span id="Notes"></span>Free-text notes about this configuration change | - |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="ControlLoopPort"></span>
 
@@ -350,6 +362,7 @@ Association between a ControlLoop and its participating Streams (any time-series
 | ControlLoop_ID | INT | - | ✓ | <span id="ControlLoop_ID"></span>The control loop this association belongs to | FK → [ControlLoop.ControlLoop_ID](#ControlLoop) |
 | Stream_ID | INT | - | ✓ | <span id="Stream_ID"></span>The Stream (sensor Channel or lab AnalysisSeries) participating in this control loop | FK → [Stream.Stream_ID](#Stream) |
 | ControlLoopPortKind_ID | INT | - | ✓ | <span id="ControlLoopPortKind_ID"></span>The functional kind of this stream within the loop | FK → [ControlLoopPortKind.ControlLoopPortKind_ID](#ControlLoopPortKind) |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="ControlLoopPortKind"></span>
 
@@ -401,6 +414,7 @@ Temporal record of where a Data Acquisition System (DAS) is physically deployed 
 | ValidFrom | DATETIME2(7) | - | ✓ | <span id="ValidFrom"></span>UTC datetime when the DAS was deployed at this site | - |
 | ValidTo | DATETIME2(7) | - |  | <span id="ValidTo"></span>UTC datetime when the DAS left this site. NULL = currently deployed. | - |
 | Notes | NVARCHAR(MAX) | - |  | <span id="Notes"></span>Free-text notes about the deployment or move | - |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="DataAcquisitionSystem"></span>
 
@@ -421,6 +435,7 @@ The computer or device that collects measurements from your field equipment and 
 | Manufacturer | NVARCHAR(100) | - |  | <span id="Manufacturer"></span>Manufacturer or vendor of the system | - |
 | Model | NVARCHAR(100) | - |  | <span id="Model"></span>Model name or version of the system | - |
 | Description | NVARCHAR(MAX) | - |  | <span id="Description"></span>Free-text notes about this DAS | - |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="DataAcquisitionSystemKind"></span>
 
@@ -471,6 +486,7 @@ A named collection of Channels assembled for a processing or analysis purpose. A
  | - |
 | CreatedOn | DATETIME2(7) | - | ✓ | <span id="CreatedOn"></span>UTC timestamp when this dataset was created | Default: `CURRENT_TIMESTAMP` |
 | CreatedByPerson_ID | INT | - |  | <span id="CreatedByPerson_ID"></span>Person who created this dataset. NULL for automated pipelines. | FK → [Person.Person_ID](#Person) |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="DatasetChannel"></span>
 
@@ -486,6 +502,7 @@ Junction table linking Datasets to the Channels they contain. A Dataset groups o
 |-------|----------|-----------|----------|-------------|-------------|
 | Dataset_ID | INT **(PK)** | - | ✓ | <span id="Dataset_ID"></span>The dataset this channel belongs to | FK → [Dataset.Dataset_ID](#Dataset) |
 | Channel_ID | INT **(PK)** | - | ✓ | <span id="Channel_ID"></span>The channel (signal in metEAUdata terms) included in this dataset | FK → [Channel.Stream_ID](#Channel) |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="Equipment"></span>
 
@@ -508,6 +525,7 @@ Stores information about a specific physical piece of equipment (e.g., serial nu
 | PurchaseDate | DATE | - |  | <span id="PurchaseDate"></span>Date when the equipment was bought. | - |
 | IsActive | BIT | - | ✓ | <span id="IsActive"></span>Whether this equipment is currently in service. Set to false when decommissioned. Decommissioning should also be recorded as an EquipmentEvent for auditability.
  | Default: `True` |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="EquipmentKind"></span>
 
@@ -543,6 +561,7 @@ Temporal record of where a piece of Equipment is physically installed (which Sam
 | ValidTo | DATETIME2(7) | - |  | <span id="ValidTo"></span>UTC datetime when the equipment left this location. NULL = currently installed. | - |
 | Campaign_ID | INT | - |  | <span id="Campaign_ID"></span>Campaign under which this deployment occurred. Recommended: permanent baseline sensors reference a standing operational campaign. | FK → [Campaign.Campaign_ID](#Campaign) |
 | Notes | NVARCHAR(MAX) | - |  | <span id="Notes"></span>Free-text notes about the deployment or relocation | - |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="EquipmentModel"></span>
 
@@ -610,6 +629,7 @@ Temporal record of how a piece of Equipment is wired to a SignalInterface (and o
 | ValidFrom | DATETIME2(7) | - | ✓ | <span id="ValidFrom"></span>UTC datetime when this wiring started | - |
 | ValidTo | DATETIME2(7) | - |  | <span id="ValidTo"></span>UTC datetime when this wiring ended. NULL = currently wired. | - |
 | Note | NVARCHAR(MAX) | - |  | <span id="Note"></span>Free-text notes (reason for rewire, calibration context) | - |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="Event"></span>
 
@@ -641,6 +661,7 @@ Records a discrete, time-stamped operational occurrence (calibration, cleaning, 
 | PerformedByPerson_ID | INT | - |  | <span id="PerformedByPerson_ID"></span>Person who physically performed the event (e.g. technician on site) | FK → [Person.Person_ID](#Person) |
 | RecordedByPerson_ID | INT | - |  | <span id="RecordedByPerson_ID"></span>Person who entered this record into the system (may differ from PerformedByPerson_ID) | FK → [Person.Person_ID](#Person) |
 | Notes | NVARCHAR(MAX) | - |  | <span id="Notes"></span>Free-text notes about the event | - |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="EventKind"></span>
 
@@ -704,6 +725,7 @@ One analytical run on a discrete physical sample — the event-record sitting at
 | Procedure_ID | INT | - |  | <span id="Procedure_ID"></span>Standard operating procedure used for this analysis | FK → [Procedures.Procedure_ID](#Procedures) |
 | AnalysisDateTime | DATETIME2(7) | - | ✓ | <span id="AnalysisDateTime"></span>UTC datetime when the analysis was performed. If it's a long analysis, record the beginning. | Default: `SYSUTCDATETIME()` |
 | Notes | NVARCHAR(MAX) | - |  | <span id="Notes"></span>Free-text notes about this analysis run | - |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="LabExperiment"></span>
 
@@ -724,6 +746,7 @@ Session container for lab work — groups heterogeneous LabAnalyses that were pe
 | Description | NVARCHAR(MAX) | - |  | <span id="Description"></span>Free-text notes about this experiment | - |
 | CreatedByPerson_ID | INT | - |  | <span id="CreatedByPerson_ID"></span>Person who recorded this experiment session | FK → [Person.Person_ID](#Person) |
 | LabPanel_ID | INT | - |  | <span id="LabPanel_ID"></span>LabPanel this experiment was derived from, if any. NULL for experiments created from scratch. | FK → [LabPanel.LabPanel_ID](#LabPanel) |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="LabPanel"></span>
 
@@ -746,6 +769,7 @@ Named, reusable bundle of AnalysisSeries to run together in a lab session. Copy-
 | DefaultSampleMaterialKind_ID | INT | - |  | <span id="DefaultSampleMaterialKind_ID"></span>Default sample material/matrix pre-filled when this panel is loaded (e.g. mixed liquor) | FK → [SampleMaterialKind.SampleMaterialKind_ID](#SampleMaterialKind) |
 | DefaultSampleEquipment_ID | INT | - |  | <span id="DefaultSampleEquipment_ID"></span>Default equipment pre-filled when this panel is loaded (e.g. auto-sampler ID) | FK → [Equipment.Equipment_ID](#Equipment) |
 | CreatedAt | DATETIME2(7) | - | ✓ | <span id="CreatedAt"></span>When this panel was created (UTC) | Default: `GETUTCDATE()` |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="LabPanelSeries"></span>
 
@@ -761,6 +785,7 @@ Junction table linking a LabPanel to the AnalysisSeries it prescribes. When a us
 |-------|----------|-----------|----------|-------------|-------------|
 | LabPanel_ID | INT **(PK)** | - | ✓ | <span id="LabPanel_ID"></span>References the panel (FK) | FK → [LabPanel.LabPanel_ID](#LabPanel) |
 | AnalysisSeries_ID | INT **(PK)** | - | ✓ | <span id="AnalysisSeries_ID"></span>References an analysis series to include in the panel | FK → [AnalysisSeries.Stream_ID](#AnalysisSeries) |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="Laboratory"></span>
 
@@ -836,6 +861,7 @@ Shared hub table representing a single measurement event at a timestamp. The sou
  | - |
 | ValueKind_ID | INT | - | ✓ | <span id="ValueKind_ID"></span>Payload kind (1=Scalar, 2=Vector, 3=Matrix, 4=Image). For sensor observations must match the Channel's ValueKind; for lab observations must match the AnalysisSeries's ValueKind.
  | FK → [ValueKind.ValueKind_ID](#ValueKind) |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="OperationKind"></span>
 
@@ -924,6 +950,7 @@ Personal and professional information for people involved in projects (e.g., nam
 | Website | NVARCHAR(60) | - |  | <span id="Website"></span>Personal or organisation website URL | - |
 | IsActive | BIT | - | ✓ | <span id="IsActive"></span>Whether this person is currently active in the group. Pickers offer only active people, but keep showing an already-selected inactive one so historical records do not blank out when someone leaves.
  | Default: `True` |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="ProcedureKind"></span>
 
@@ -978,6 +1005,7 @@ Self-referential, site-scoped hierarchy of functional process locations. Each un
 | TreatmentStage_ID | INT | - |  | <span id="TreatmentStage_ID"></span>Where this unit sits in its plant's treatment train (FK to TreatmentStage). A role held relative to one sequence, not a property of the equipment — which is what lets a single Clarifier kind serve as both a primary and a secondary clarifier. NULL where the unit holds no stage (a pipe, a site area) or where it is simply unrecorded.
  | FK → [TreatmentStage.TreatmentStage_ID](#TreatmentStage) |
 | Parent_ID | INT | - |  | <span id="Parent_ID"></span>Self-reference to the parent ProcessUnit, enabling an unlimited-depth tree | FK → [ProcessUnit.ProcessUnit_ID](#ProcessUnit) |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="ProcessUnitKind"></span>
 
@@ -1019,6 +1047,7 @@ Example: an outlier-removal step consumes Stream 10 (raw TSS) as an input; Chann
  | - |
 | EndTime | DATETIME2(7) | - |  | <span id="EndTime"></span>End of the data slice that was consumed or produced by this step (UTC). NULL means the slice is open-ended (ongoing online processing).
  | - |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="ProcessingStep"></span>
 
@@ -1044,6 +1073,7 @@ Records a single data-transformation step (outlier removal, interpolation, smoot
 | ExecutedByPerson_ID | INT | - |  | <span id="ExecutedByPerson_ID"></span>Person who ran or triggered this processing step. NULL for automated/unattended runs. | FK → [Person.Person_ID](#Person) |
 | Dataset_ID | INT | - |  | <span id="Dataset_ID"></span>The Dataset this processing step belongs to. NULL for steps that operate on a single channel without a named analysis context. Required for multivariate steps that consume or produce multiple channels.
  | FK → [Dataset.Dataset_ID](#Dataset) |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="QualityCode"></span>
 
@@ -1104,6 +1134,7 @@ A discrete physical sample collected at a sampling location or prepared in a lab
 | Replicate | INT | - | ✓ | <span id="Replicate"></span>Field replicate number (1 = the primary sample, 2+ = further samples taken at the same point and time). Distinct from LabAnalysis.Replicate, which counts repeat analyses of one physical sample.
  | Default: `1` |
 | Description | NVARCHAR(500) | - |  | <span id="Description"></span>Additional notes about the sample | - |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="SampleCollectionKind"></span>
 
@@ -1175,6 +1206,7 @@ Stores the identification, specific geographical coordinates (Latitude/Longitude
 | ValidTo | DATETIME2(7) | - |  | <span id="ValidTo"></span>Date until which this sampling point record is valid (UTC). NULL means currently active. | - |
 | ProcessUnit_ID | INT | - |  | <span id="ProcessUnit_ID"></span>Optional process unit this sampling point is located within (e.g. a tank or zone) | FK → [ProcessUnit.ProcessUnit_ID](#ProcessUnit) |
 | CreatedByCampaign_ID | INT | - |  | <span id="CreatedByCampaign_ID"></span>Campaign during which this sampling point was first established (if applicable) | FK → [Campaign.Campaign_ID](#Campaign) |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="SchemaVersion"></span>
 
@@ -1213,6 +1245,7 @@ A software or physical interface connected to the Data Acquisition System where 
 | SerialNumber | NVARCHAR(100) | - |  | <span id="SerialNumber"></span>Serial number if known | - |
 | Description | NVARCHAR(MAX) | - |  | <span id="Description"></span>Free-text notes about this interface | - |
 | IsActive | BIT | - | ✓ | <span id="IsActive"></span>Whether this interface is currently in service | Default: `True` |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="SignalInterfacePort"></span>
 
@@ -1231,6 +1264,7 @@ A specific physical or logical connection point on a Signal Interface — for ex
 | PortIdentifier | NVARCHAR(100) | - | ✓ | <span id="PortIdentifier"></span>Identifier used by the interface (e.g. 'slot6/Ch0', 'COM2', 'ProbeA') | - |
 | Description | NVARCHAR(MAX) | - |  | <span id="Description"></span>Free-text notes about this port | - |
 | IsActive | BIT | - | ✓ | <span id="IsActive"></span>Whether this port is currently in use | Default: `True` |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="Site"></span>
 
@@ -1289,6 +1323,7 @@ The stored supertype for any time-series identity — either a sensor Channel or
  | - |
 | StreamKind_ID | INT | - | ✓ | <span id="StreamKind_ID"></span>Discriminator identifying the stream subtype (Sensor=Channel, Lab=AnalysisSeries). Enables fast "sensor vs lab" filtering without joining to the subtype tables.
  | FK → [StreamKind.StreamKind_ID](#StreamKind) |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="StreamKind"></span>
 

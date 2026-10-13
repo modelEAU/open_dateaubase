@@ -40,11 +40,21 @@ table:
       foreign_key:
         table: ControlLoopPortKind
         column: ControlLoopPortKind_ID
+    - name: OrgId
+      logical_type: integer
+      nullable: false
+      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
 
   indexes:
     - name: UQ_ControlLoopPort_LoopStream
       columns: [ControlLoop_ID, Stream_ID]
       unique: true
       description: "Each stream appears at most once per control loop"
+    - name: IX_ControlLoopPort_OrgId
+      columns: [OrgId]
 
   primary_key: [ControlLoopPort_ID]

@@ -58,6 +58,14 @@ table:
       logical_type: text
       nullable: true
       description: "Free-text notes about this configuration change"
+    - name: OrgId
+      logical_type: integer
+      nullable: false
+      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
 
   indexes:
     - name: UQ_ControlLoopApplication_ActiveRow
@@ -65,5 +73,7 @@ table:
       unique: true
       description: "At most one active (EndTime IS NULL) application per control loop. Filtered index."
       filter: "[EndTime] IS NULL"
+    - name: IX_ControlLoopApplication_OrgId
+      columns: [OrgId]
 
   primary_key: [ControlLoopApplication_ID]

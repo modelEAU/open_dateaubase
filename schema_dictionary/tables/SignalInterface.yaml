@@ -60,11 +60,21 @@ table:
       nullable: false
       default: true
       description: "Whether this interface is currently in service"
+    - name: OrgId
+      logical_type: integer
+      nullable: false
+      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
 
   indexes:
     - name: UQ_SignalInterface_DAS_Name
       columns: [DataAcquisitionSystem_ID, Name]
       unique: true
       description: "One interface per name per DAS"
+    - name: IX_SignalInterface_OrgId
+      columns: [OrgId]
 
   primary_key: [SignalInterface_ID]

@@ -53,6 +53,14 @@ table:
       description: >
         Free-text description of the gating discipline (e.g.
         'TresCON round-robin slot 2', 'selected when DigitalIn3 high').
+    - name: OrgId
+      logical_type: integer
+      nullable: false
+      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
 
   indexes:
     - name: UQ_ChannelPortHistory_ActiveRow
@@ -64,5 +72,7 @@ table:
       columns: [SignalInterfacePort_ID, ValidFrom]
       unique: false
       description: "Supports port-at-time reverse lookups for mux diagnostics"
+    - name: IX_ChannelPortHistory_OrgId
+      columns: [OrgId]
 
   primary_key: [ChannelPortHistory_ID]

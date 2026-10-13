@@ -56,6 +56,14 @@ table:
       foreign_key:
         table: ValueKind
         column: ValueKind_ID
+    - name: OrgId
+      logical_type: integer
+      nullable: false
+      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
   primary_key: [Observation_ID]
   check_constraints:
     - name: CK_Observation_Source
@@ -71,3 +79,5 @@ table:
       unique: true
       filter: "LabAnalysis_ID IS NOT NULL"
       description: "Lab uniqueness: one observation per lab analysis. Filtered so sensor rows (LabAnalysis_ID NULL) are exempt."
+    - name: IX_Observation_OrgId
+      columns: [OrgId]

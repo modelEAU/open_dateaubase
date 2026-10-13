@@ -89,6 +89,14 @@ table:
       max_length: 500
       nullable: true
       description: "Additional notes about the sample"
+    - name: OrgId
+      logical_type: integer
+      nullable: false
+      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
 
   primary_key: [Sample_ID]
   unique_constraints:
@@ -104,3 +112,7 @@ table:
           Replicate,
           ParentSample_ID,
         ]
+
+  indexes:
+    - name: IX_Sample_OrgId
+      columns: [OrgId]

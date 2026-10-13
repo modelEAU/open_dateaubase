@@ -1061,3 +1061,108 @@ def render_seed_script(
             blocks.append(block)
 
     return "\n".join(lines) + "\n".join(blocks) + "\n"
+
+
+ORG_COLUMN = "OrgId"
+
+
+def org_scoped_tables(schema: dict[str, dict]) -> tuple[list[str], dict[str, tuple[str, str]]]:
+    """Split the tables row-level security covers into owners and children.
+
+    Owners carry an ``OrgId`` column. Children have none and declare
+    ``row_level_security: {parent: <owner>}``; they are visible exactly when
+    their parent row is, through the foreign key that references it.
+
+    Returns:
+        ``(owners, children)`` where ``children`` maps each child table to
+        ``(parent_table, fk_column)``.
+
+    Raises:
+        ValueError: If a child names a parent that is not an owner, or has no
+            foreign key to it.
+    """
+    owners = sorted(
+        name
+        for name, doc in schema.items()
+        if any(c["name"] == ORG_COLUMN for c in doc["table"].get("columns", []))
+    )
+    children: dict[str, tuple[str, str]] = {}
+    for name, doc in sorted(schema.items()):
+        rls = doc["table"].get("row_level_security")
+        if not rls:
+            continue
+        parent = rls["parent"]
+        if parent not in owners:
+            raise ValueError(f"{name}: row_level_security parent '{parent}' has no {ORG_COLUMN} column")
+        fk_col = next(
+            (
+                c["name"]
+                for c in doc["table"].get("columns", [])
+                if (c.get("foreign_key") or {}).get("table") == parent
+            ),
+            None,
+        )
+        if fk_col is None:
+            raise ValueError(f"{name}: row_level_security parent '{parent}' is not referenced by a foreign key")
+        children[name] = (parent, fk_col)
+    return owners, children
+
+
+def render_security_policy_script(schema: dict[str, dict]) -> str:
+    """Render the MSSQL row-level security policy for organization-scoped tables.
+
+    A session sees and writes only rows whose ``OrgId`` equals
+    ``SESSION_CONTEXT(N'OrgId')``; an unstamped session sees nothing. Child
+    tables re-apply their parent's predicate inside their own, because a
+    predicate function's lookups are not themselves filtered by row-level
+    security. Run after seeding: the policy filters every login, sysadmin
+    included.
+    """
+    owners, children = org_scoped_tables(schema)
+    lines: list[str] = [
+        "-- Row-level security: generated from schema_dictionary/tables/*.yaml",
+        "CREATE SCHEMA rls;",
+        "GO",
+        "",
+        "CREATE FUNCTION rls.fn_org(@OrgId int)",
+        "RETURNS TABLE",
+        "WITH SCHEMABINDING",
+        "AS RETURN",
+        "    SELECT 1 AS allowed",
+        f"    WHERE @OrgId = CAST(SESSION_CONTEXT(N'{ORG_COLUMN}') AS int);",
+        "GO",
+        "",
+    ]
+
+    for parent in sorted({p for p, _ in children.values()}):
+        pk = schema[parent]["table"]["primary_key"][0]
+        pk_type = render_column_type(_column_defs_by_name(schema[parent])[pk], "mssql")
+        lines += [
+            f"CREATE FUNCTION rls.fn_{parent}(@{pk} {pk_type})",
+            "RETURNS TABLE",
+            "WITH SCHEMABINDING",
+            "AS RETURN",
+            "    SELECT 1 AS allowed",
+            f"    FROM dbo.[{parent}] AS p",
+            f"    CROSS APPLY rls.fn_org(p.[{ORG_COLUMN}])",
+            f"    WHERE p.[{pk}] = @{pk};",
+            "GO",
+            "",
+        ]
+
+    targets = [(t, f"rls.fn_org([{ORG_COLUMN}])") for t in owners]
+    targets += [(t, f"rls.fn_{parent}([{fk}])") for t, (parent, fk) in sorted(children.items())]
+    clauses: list[str] = []
+    for table, predicate in targets:
+        clauses += [
+            f"    ADD FILTER PREDICATE {predicate} ON dbo.[{table}]",
+            f"    ADD BLOCK PREDICATE {predicate} ON dbo.[{table}] AFTER INSERT",
+            f"    ADD BLOCK PREDICATE {predicate} ON dbo.[{table}] AFTER UPDATE",
+        ]
+    lines += [
+        "CREATE SECURITY POLICY rls.OrgPolicy",
+        ",\n".join(clauses),
+        "    WITH (STATE = ON);",
+        "GO",
+    ]
+    return "\n".join(lines) + "\n"

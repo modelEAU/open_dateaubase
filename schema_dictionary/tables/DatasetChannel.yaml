@@ -24,5 +24,17 @@ table:
       foreign_key:
         table: Channel
         column: Stream_ID
+    - name: OrgId
+      logical_type: integer
+      nullable: false
+      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
 
   primary_key: [Dataset_ID, Channel_ID]
+
+  indexes:
+    - name: IX_DatasetChannel_OrgId
+      columns: [OrgId]

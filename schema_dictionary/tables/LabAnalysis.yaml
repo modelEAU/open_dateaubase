@@ -119,8 +119,20 @@ table:
       max_length: max
       nullable: true
       description: "Free-text notes about this analysis run"
+    - name: OrgId
+      logical_type: integer
+      nullable: false
+      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
 
   primary_key: [LabAnalysis_ID]
   unique_constraints:
     - name: UQ_LabAnalysis_Identity
       columns: [LabExperiment_ID, AnalysisSeries_ID, Sample_ID, Replicate]
+
+  indexes:
+    - name: IX_LabAnalysis_OrgId
+      columns: [OrgId]

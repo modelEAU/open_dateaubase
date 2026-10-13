@@ -62,6 +62,14 @@ table:
       foreign_key:
         table: ProcessUnit
         column: ProcessUnit_ID
+    - name: OrgId
+      logical_type: integer
+      nullable: false
+      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
 
   primary_key: [ProcessUnit_ID]
 
@@ -69,3 +77,7 @@ table:
     - type: unique
       columns: [Site_ID, Tag]
       name: UQ_ProcessUnit_SiteTag
+
+  indexes:
+    - name: IX_ProcessUnit_OrgId
+      columns: [OrgId]

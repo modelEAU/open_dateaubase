@@ -62,5 +62,17 @@ table:
         Whether this person is currently active in the group. Pickers offer only
         active people, but keep showing an already-selected inactive one so
         historical records do not blank out when someone leaves.
+    - name: OrgId
+      logical_type: integer
+      nullable: false
+      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
 
   primary_key: [Person_ID]
+
+  indexes:
+    - name: IX_Person_OrgId
+      columns: [OrgId]

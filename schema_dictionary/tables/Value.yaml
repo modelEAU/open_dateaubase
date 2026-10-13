@@ -5,6 +5,9 @@ table:
   description: >
     Scalar payload for a single Observation. One row per Observation of
     DataType='Scalar'. Channel and Timestamp are resolved via the Observation table.
+  row_level_security:
+    parent: Observation
+
   columns:
     - name: Observation_ID
       logical_type: integer

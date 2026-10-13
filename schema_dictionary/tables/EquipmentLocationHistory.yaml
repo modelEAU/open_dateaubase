@@ -56,6 +56,14 @@ table:
       logical_type: text
       nullable: true
       description: "Free-text notes about the deployment or relocation"
+    - name: OrgId
+      logical_type: integer
+      nullable: false
+      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
 
   indexes:
     - name: UQ_EquipmentLocationHistory_ActiveRow
@@ -67,5 +75,7 @@ table:
       columns: [SamplingPoint_ID, ValidFrom]
       unique: false
       description: "Supports 'what equipment was here when' queries"
+    - name: IX_EquipmentLocationHistory_OrgId
+      columns: [OrgId]
 
   primary_key: [EquipmentLocationHistory_ID]

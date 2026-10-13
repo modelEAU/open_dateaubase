@@ -60,6 +60,14 @@ table:
       description: >
         End of the data slice that was consumed or produced by this step (UTC).
         NULL means the slice is open-ended (ongoing online processing).
+    - name: OrgId
+      logical_type: integer
+      nullable: false
+      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
 
   primary_key: [ProcessingLineage_ID]
 
@@ -71,3 +79,5 @@ table:
     - name: IX_Lineage_Step
       columns: [ProcessingStep_ID]
       description: "Supports forward traversal: given a step, find all its input streams efficiently"
+    - name: IX_ProcessingLineage_OrgId
+      columns: [OrgId]

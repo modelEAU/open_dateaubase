@@ -73,5 +73,17 @@ table:
       nullable: false
       description: "When this panel was created (UTC)"
       default: "GETUTCDATE()"
+    - name: OrgId
+      logical_type: integer
+      nullable: false
+      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
 
   primary_key: [LabPanel_ID]
+
+  indexes:
+    - name: IX_LabPanel_OrgId
+      columns: [OrgId]
