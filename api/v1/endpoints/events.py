@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from api.database import get_db
 from api.v1.errors import EntityNotFoundError
+from ..dependencies import PLATFORM_ADMIN_ONLY
 from ..repositories import event_repository, maintenance_drift_repository
 from ..schemas.events import EventIn, EventKindIn, EventKindOut, EventOut, EventPatch
 from ..schemas.maintenance_drift import MaintenanceDriftReadback
@@ -29,14 +30,14 @@ def list_event_kinds(conn=Depends(get_db)):
     return event_repository.get_event_kinds(conn)
 
 
-@event_kinds_router.post("", response_model=EventKindOut, status_code=201)
+@event_kinds_router.post("", response_model=EventKindOut, status_code=201, dependencies=PLATFORM_ADMIN_ONLY)
 def create_event_kind(body: EventKindIn, conn=Depends(get_db)):
     """Create a new EventKind."""
     row = event_repository.insert_event_kind(conn, body.name, body.description)
     return EventKindOut(**row)
 
 
-@event_kinds_router.put("/{event_kind_id}", response_model=EventKindOut)
+@event_kinds_router.put("/{event_kind_id}", response_model=EventKindOut, dependencies=PLATFORM_ADMIN_ONLY)
 def update_event_kind(event_kind_id: int, body: EventKindIn, conn=Depends(get_db)):
     """Replace an EventKind name/description."""
     row = event_repository.update_event_kind(
@@ -49,7 +50,7 @@ def update_event_kind(event_kind_id: int, body: EventKindIn, conn=Depends(get_db
     return EventKindOut(**row)
 
 
-@event_kinds_router.delete("/{event_kind_id}", status_code=204)
+@event_kinds_router.delete("/{event_kind_id}", status_code=204, dependencies=PLATFORM_ADMIN_ONLY)
 def delete_event_kind(event_kind_id: int, conn=Depends(get_db)):
     """Delete an EventKind by ID."""
     deleted = event_repository.delete_event_kind(conn, event_kind_id)

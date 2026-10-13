@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 
 from api.database import get_db
+from ..dependencies import PLATFORM_ADMIN_ONLY
 from ..repositories import lookup_repository, value_binning_repository
 from ..schemas.metadata import BinKindOut
 from ..schemas.value_binning import (
@@ -62,7 +63,7 @@ def resolve_binning_axis(body: ValueBinningAxisResolveRequest, conn=Depends(get_
     return result
 
 
-@router.post("", response_model=ValueBinningAxisOut, status_code=201)
+@router.post("", response_model=ValueBinningAxisOut, status_code=201, dependencies=PLATFORM_ADMIN_ONLY)
 def create_binning_axis(body: ValueBinningAxisIn, conn=Depends(get_db)):
     """Create a new ValueBinningAxis with bins."""
     axis_id = value_binning_repository.insert_binning_axis(conn, body.model_dump())
@@ -74,7 +75,7 @@ def create_binning_axis(body: ValueBinningAxisIn, conn=Depends(get_db)):
     return axis
 
 
-@router.patch("/{axis_id}", response_model=ValueBinningAxisOut)
+@router.patch("/{axis_id}", response_model=ValueBinningAxisOut, dependencies=PLATFORM_ADMIN_ONLY)
 def patch_binning_axis(axis_id: int, body: ValueBinningAxisUpdate, conn=Depends(get_db)):
     """Partial update of a ValueBinningAxis."""
     try:
@@ -91,7 +92,7 @@ def patch_binning_axis(axis_id: int, body: ValueBinningAxisUpdate, conn=Depends(
     return updated
 
 
-@router.delete("/{axis_id}", status_code=204)
+@router.delete("/{axis_id}", status_code=204, dependencies=PLATFORM_ADMIN_ONLY)
 def delete_binning_axis(axis_id: int, conn=Depends(get_db)):
     """Delete a ValueBinningAxis and its bins."""
     try:

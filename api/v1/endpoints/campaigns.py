@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from api.database import get_db
-from ..dependencies import owner_or_admin
+from ..dependencies import PLATFORM_ADMIN_ONLY, owner_or_admin
 from ..repositories import campaign_repository
 from ..repositories import lookup_repository
 from ..schemas.campaigns import (
@@ -88,12 +88,12 @@ def list_campaign_kinds(conn=Depends(get_db)):
     return campaign_repository.get_campaign_kinds(conn)
 
 
-@router.post("/types", response_model=CampaignKindOut, status_code=201)
+@router.post("/types", response_model=CampaignKindOut, status_code=201, dependencies=PLATFORM_ADMIN_ONLY)
 def create_campaign_kind(body: CampaignKindIn, conn=Depends(get_db)):
     return lookup_repository.insert_campaign_kind(conn, body.name)
 
 
-@router.put("/types/{campaign_kind_id}", response_model=CampaignKindOut)
+@router.put("/types/{campaign_kind_id}", response_model=CampaignKindOut, dependencies=PLATFORM_ADMIN_ONLY)
 def update_campaign_kind(campaign_kind_id: int, body: CampaignKindIn, conn=Depends(get_db)):
     updated = lookup_repository.update_campaign_kind(conn, campaign_kind_id, body.name)
     if updated is None:
@@ -101,7 +101,7 @@ def update_campaign_kind(campaign_kind_id: int, body: CampaignKindIn, conn=Depen
     return updated
 
 
-@router.delete("/types/{campaign_kind_id}", status_code=204)
+@router.delete("/types/{campaign_kind_id}", status_code=204, dependencies=PLATFORM_ADMIN_ONLY)
 def delete_campaign_kind(campaign_kind_id: int, conn=Depends(get_db)):
     deleted = lookup_repository.delete_campaign_kind(conn, campaign_kind_id)
     if not deleted:

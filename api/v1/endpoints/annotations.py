@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
 from api.database import get_db
+from ..dependencies import PLATFORM_ADMIN_ONLY
 from ..repositories import annotation_repository
 from ..schemas.annotations import (
     AnnotationCreate,
@@ -196,7 +197,7 @@ def list_annotation_kinds(conn=Depends(get_db)):
     return annotation_service.get_annotation_kinds(conn)
 
 
-@annotation_kinds_router.post("", response_model=AnnotationKindResponse, status_code=201)
+@annotation_kinds_router.post("", response_model=AnnotationKindResponse, status_code=201, dependencies=PLATFORM_ADMIN_ONLY)
 def create_annotation_kind(body: AnnotationKindIn, conn=Depends(get_db)):
     """Create a new AnnotationKind."""
     row = annotation_repository.insert_annotation_kind(
@@ -210,7 +211,7 @@ def create_annotation_kind(body: AnnotationKindIn, conn=Depends(get_db)):
     )
 
 
-@annotation_kinds_router.put("/{annotation_kind_id}", response_model=AnnotationKindResponse)
+@annotation_kinds_router.put("/{annotation_kind_id}", response_model=AnnotationKindResponse, dependencies=PLATFORM_ADMIN_ONLY)
 def update_annotation_kind(
     annotation_kind_id: int, body: AnnotationKindIn, conn=Depends(get_db)
 ):
@@ -230,7 +231,7 @@ def update_annotation_kind(
     )
 
 
-@annotation_kinds_router.delete("/{annotation_kind_id}", status_code=204)
+@annotation_kinds_router.delete("/{annotation_kind_id}", status_code=204, dependencies=PLATFORM_ADMIN_ONLY)
 def delete_annotation_kind(annotation_kind_id: int, conn=Depends(get_db)):
     """Delete an AnnotationKind by ID."""
     deleted = annotation_repository.delete_annotation_kind(conn, annotation_kind_id)

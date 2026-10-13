@@ -27,6 +27,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 
 from api.database import get_db
+from ..dependencies import PLATFORM_ADMIN_ONLY
 from ..repositories import lookup_repository
 from ..schemas.metadata import (
     ControllerKindOut,
@@ -81,12 +82,12 @@ def list_procedure_kinds(conn=Depends(get_db)):
     return lookup_repository.get_procedure_kinds(conn)
 
 
-@router.post("/procedure-kinds", response_model=ProcedureKindOut, status_code=201)
+@router.post("/procedure-kinds", response_model=ProcedureKindOut, status_code=201, dependencies=PLATFORM_ADMIN_ONLY)
 def create_procedure_kind(body: ProcedureKindIn, conn=Depends(get_db)):
     return lookup_repository.insert_procedure_kind(conn, body.name, body.description)
 
 
-@router.put("/procedure-kinds/{procedure_kind_id}", response_model=ProcedureKindOut)
+@router.put("/procedure-kinds/{procedure_kind_id}", response_model=ProcedureKindOut, dependencies=PLATFORM_ADMIN_ONLY)
 def update_procedure_kind(procedure_kind_id: int, body: ProcedureKindIn, conn=Depends(get_db)):
     updated = lookup_repository.update_procedure_kind(conn, procedure_kind_id, body.name, body.description)
     if updated is None:
@@ -94,7 +95,7 @@ def update_procedure_kind(procedure_kind_id: int, body: ProcedureKindIn, conn=De
     return updated
 
 
-@router.delete("/procedure-kinds/{procedure_kind_id}", status_code=204)
+@router.delete("/procedure-kinds/{procedure_kind_id}", status_code=204, dependencies=PLATFORM_ADMIN_ONLY)
 def delete_procedure_kind(procedure_kind_id: int, conn=Depends(get_db)):
     deleted = lookup_repository.delete_procedure_kind(conn, procedure_kind_id)
     if not deleted:
@@ -111,7 +112,7 @@ def list_procedures(conn=Depends(get_db)):
     return lookup_repository.get_procedures(conn)
 
 
-@router.post("/procedures", response_model=ProcedureOut, status_code=201)
+@router.post("/procedures", response_model=ProcedureOut, status_code=201, dependencies=PLATFORM_ADMIN_ONLY)
 def create_procedure(body: ProcedureIn, conn=Depends(get_db)):
     return lookup_repository.insert_procedure(
         conn,
@@ -122,7 +123,7 @@ def create_procedure(body: ProcedureIn, conn=Depends(get_db)):
     )
 
 
-@router.put("/procedures/{procedure_id}", response_model=ProcedureOut)
+@router.put("/procedures/{procedure_id}", response_model=ProcedureOut, dependencies=PLATFORM_ADMIN_ONLY)
 def update_procedure(procedure_id: int, body: ProcedureIn, conn=Depends(get_db)):
     updated = lookup_repository.update_procedure(
         conn,
@@ -137,7 +138,7 @@ def update_procedure(procedure_id: int, body: ProcedureIn, conn=Depends(get_db))
     return updated
 
 
-@router.delete("/procedures/{procedure_id}", status_code=204)
+@router.delete("/procedures/{procedure_id}", status_code=204, dependencies=PLATFORM_ADMIN_ONLY)
 def delete_procedure(procedure_id: int, conn=Depends(get_db)):
     deleted = lookup_repository.delete_procedure(conn, procedure_id)
     if not deleted:
@@ -154,7 +155,7 @@ def list_watersheds(conn=Depends(get_db)):
     return lookup_repository.get_watersheds(conn)
 
 
-@router.post("/watersheds", response_model=WatershedOut, status_code=201)
+@router.post("/watersheds", response_model=WatershedOut, status_code=201, dependencies=PLATFORM_ADMIN_ONLY)
 def create_watershed(body: WatershedIn, conn=Depends(get_db)):
     return lookup_repository.insert_watershed(
         conn,
@@ -168,7 +169,7 @@ def create_watershed(body: WatershedIn, conn=Depends(get_db)):
     )
 
 
-@router.put("/watersheds/{watershed_id}", response_model=WatershedOut)
+@router.put("/watersheds/{watershed_id}", response_model=WatershedOut, dependencies=PLATFORM_ADMIN_ONLY)
 def update_watershed(watershed_id: int, body: WatershedIn, conn=Depends(get_db)):
     updated = lookup_repository.update_watershed(
         conn,
@@ -186,7 +187,7 @@ def update_watershed(watershed_id: int, body: WatershedIn, conn=Depends(get_db))
     return updated
 
 
-@router.delete("/watersheds/{watershed_id}", status_code=204)
+@router.delete("/watersheds/{watershed_id}", status_code=204, dependencies=PLATFORM_ADMIN_ONLY)
 def delete_watershed(watershed_id: int, conn=Depends(get_db)):
     deleted = lookup_repository.delete_watershed(conn, watershed_id)
     if not deleted:
@@ -201,7 +202,7 @@ def get_land_use(watershed_id: int, conn=Depends(get_db)):
     return result
 
 
-@router.put("/watersheds/{watershed_id}/land-use", response_model=LandUseOut)
+@router.put("/watersheds/{watershed_id}/land-use", response_model=LandUseOut, dependencies=PLATFORM_ADMIN_ONLY)
 def upsert_land_use(watershed_id: int, body: LandUseIn, conn=Depends(get_db)):
     return lookup_repository.upsert_land_use(
         conn,

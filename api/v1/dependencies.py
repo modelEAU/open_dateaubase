@@ -41,6 +41,21 @@ def require_org_admin(user: dict = Depends(get_current_user)) -> dict:
     return user
 
 
+def require_platform_admin(user: dict = Depends(get_current_user)) -> dict:
+    """Admit platform admins only: they maintain what every organization shares."""
+    if not user.get("is_platform_admin"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only a platform admin may do this.",
+        )
+    return user
+
+
+# Route dependency for writes to tables every organization shares (vocabulary,
+# equipment models, watersheds, laboratories, ...).
+PLATFORM_ADMIN_ONLY = [Depends(require_platform_admin)]
+
+
 def owner_or_admin(table: str, key_column: str, path_param: str) -> Callable[..., None]:
     """Guard an edit route: only the row's owner or an org admin may change it.
 
@@ -74,6 +89,8 @@ __all__ = [
     "get_audit_repo",
     "get_current_user",
     "owner_or_admin",
+    "PLATFORM_ADMIN_ONLY",
     "require_org_admin",
     "require_org_member",
+    "require_platform_admin",
 ]

@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 
 from api.database import get_db
+from ..dependencies import PLATFORM_ADMIN_ONLY
 from ..repositories import lookup_repository
 from ..schemas.metadata import QualityCodeIn, QualityCodeOut
 
@@ -17,7 +18,7 @@ def list_quality_codes(conn=Depends(get_db)):
     return lookup_repository.get_quality_codes(conn)
 
 
-@router.post("", response_model=QualityCodeOut, status_code=201)
+@router.post("", response_model=QualityCodeOut, status_code=201, dependencies=PLATFORM_ADMIN_ONLY)
 def create_quality_code(body: QualityCodeIn, conn=Depends(get_db)):
     """Create a new QualityCode."""
     return lookup_repository.insert_quality_code(
@@ -25,7 +26,7 @@ def create_quality_code(body: QualityCodeIn, conn=Depends(get_db)):
     )
 
 
-@router.put("/{qc_id}", response_model=QualityCodeOut)
+@router.put("/{qc_id}", response_model=QualityCodeOut, dependencies=PLATFORM_ADMIN_ONLY)
 def update_quality_code(qc_id: int, body: QualityCodeIn, conn=Depends(get_db)):
     """Update an existing QualityCode."""
     updated = lookup_repository.update_quality_code(
@@ -36,7 +37,7 @@ def update_quality_code(qc_id: int, body: QualityCodeIn, conn=Depends(get_db)):
     return updated
 
 
-@router.delete("/{qc_id}", status_code=204)
+@router.delete("/{qc_id}", status_code=204, dependencies=PLATFORM_ADMIN_ONLY)
 def delete_quality_code(qc_id: int, conn=Depends(get_db)):
     """Delete a QualityCode by ID."""
     deleted = lookup_repository.delete_quality_code(conn, qc_id)

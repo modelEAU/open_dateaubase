@@ -7,7 +7,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from api.database import get_db, transaction
-from ..dependencies import owner_or_admin, require_org_admin
+from ..dependencies import PLATFORM_ADMIN_ONLY, owner_or_admin, require_org_admin
 from ..repositories import org_repository
 from ..repositories.audit_repository import AuditRepository
 from ..schemas.org import OwnerIn, OwnerOut
@@ -114,7 +114,7 @@ def list_equipment_models(conn=Depends(get_db)):
     return equipment_repository.list_equipment_models(conn)
 
 
-@router.post("/models", response_model=EquipmentModelOut, status_code=201)
+@router.post("/models", response_model=EquipmentModelOut, status_code=201, dependencies=PLATFORM_ADMIN_ONLY)
 def create_equipment_model(body: EquipmentModelIn, conn=Depends(get_db)):
     return equipment_repository.insert_equipment_model(conn, body.model_dump())
 
@@ -133,7 +133,7 @@ def get_equipment_model(model_id: int, conn=Depends(get_db)):
     return model
 
 
-@router.put("/models/{model_id}", response_model=EquipmentModelOut)
+@router.put("/models/{model_id}", response_model=EquipmentModelOut, dependencies=PLATFORM_ADMIN_ONLY)
 def update_equipment_model(model_id: int, body: EquipmentModelIn, conn=Depends(get_db)):
     updated = equipment_repository.update_equipment_model(conn, model_id, body.model_dump())
     if updated is None:
@@ -141,7 +141,7 @@ def update_equipment_model(model_id: int, body: EquipmentModelIn, conn=Depends(g
     return updated
 
 
-@router.delete("/models/{model_id}", status_code=204)
+@router.delete("/models/{model_id}", status_code=204, dependencies=PLATFORM_ADMIN_ONLY)
 def delete_equipment_model(model_id: int, conn=Depends(get_db)):
     if not equipment_repository.delete_equipment_model(conn, model_id):
         raise HTTPException(status_code=404, detail=f"EquipmentModel {model_id} not found.")
@@ -152,7 +152,7 @@ def list_model_parameters(model_id: int, conn=Depends(get_db)):
     return equipment_repository.list_model_parameters(conn, model_id)
 
 
-@router.post("/models/{model_id}/parameters", response_model=EquipmentModelParameterOut, status_code=201)
+@router.post("/models/{model_id}/parameters", response_model=EquipmentModelParameterOut, status_code=201, dependencies=PLATFORM_ADMIN_ONLY)
 def add_model_parameter(model_id: int, body: EquipmentModelParameterIn, conn=Depends(get_db)):
     try:
         return equipment_repository.add_model_parameter(conn, model_id, body.parameter_id)
@@ -160,7 +160,7 @@ def add_model_parameter(model_id: int, body: EquipmentModelParameterIn, conn=Dep
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-@router.delete("/models/{model_id}/parameters/{parameter_id}", status_code=204)
+@router.delete("/models/{model_id}/parameters/{parameter_id}", status_code=204, dependencies=PLATFORM_ADMIN_ONLY)
 def remove_model_parameter(model_id: int, parameter_id: int, conn=Depends(get_db)):
     if not equipment_repository.remove_model_parameter(conn, model_id, parameter_id):
         raise HTTPException(status_code=404, detail="Association not found.")
@@ -171,7 +171,7 @@ def list_model_procedures(model_id: int, conn=Depends(get_db)):
     return equipment_repository.list_model_procedures(conn, model_id)
 
 
-@router.post("/models/{model_id}/procedures", response_model=EquipmentModelProcedureOut, status_code=201)
+@router.post("/models/{model_id}/procedures", response_model=EquipmentModelProcedureOut, status_code=201, dependencies=PLATFORM_ADMIN_ONLY)
 def add_model_procedure(model_id: int, body: EquipmentModelProcedureIn, conn=Depends(get_db)):
     try:
         return equipment_repository.add_model_procedure(conn, model_id, body.procedure_id)
@@ -179,7 +179,7 @@ def add_model_procedure(model_id: int, body: EquipmentModelProcedureIn, conn=Dep
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-@router.delete("/models/{model_id}/procedures/{procedure_id}", status_code=204)
+@router.delete("/models/{model_id}/procedures/{procedure_id}", status_code=204, dependencies=PLATFORM_ADMIN_ONLY)
 def remove_model_procedure(model_id: int, procedure_id: int, conn=Depends(get_db)):
     if not equipment_repository.remove_model_procedure(conn, model_id, procedure_id):
         raise HTTPException(status_code=404, detail="Association not found.")
@@ -197,12 +197,12 @@ def list_equipment_event_kinds(conn=Depends(get_db)):
     return equipment_repository.get_equipment_event_kinds(conn)
 
 
-@router.post("/event-types", response_model=EquipmentEventKindOut, status_code=201)
+@router.post("/event-types", response_model=EquipmentEventKindOut, status_code=201, dependencies=PLATFORM_ADMIN_ONLY)
 def create_equipment_event_kind(body: EquipmentEventKindIn, conn=Depends(get_db)):
     return equipment_repository.insert_equipment_event_kind(conn, body.name)
 
 
-@router.put("/event-types/{event_type_id}", response_model=EquipmentEventKindOut)
+@router.put("/event-types/{event_type_id}", response_model=EquipmentEventKindOut, dependencies=PLATFORM_ADMIN_ONLY)
 def update_equipment_event_kind(event_type_id: int, body: EquipmentEventKindIn, conn=Depends(get_db)):
     updated = equipment_repository.update_equipment_event_kind(conn, event_type_id, body.name)
     if updated is None:
@@ -210,7 +210,7 @@ def update_equipment_event_kind(event_type_id: int, body: EquipmentEventKindIn, 
     return updated
 
 
-@router.delete("/event-types/{event_type_id}", status_code=204)
+@router.delete("/event-types/{event_type_id}", status_code=204, dependencies=PLATFORM_ADMIN_ONLY)
 def delete_equipment_event_kind(event_type_id: int, conn=Depends(get_db)):
     deleted = equipment_repository.delete_equipment_event_kind(conn, event_type_id)
     if not deleted:

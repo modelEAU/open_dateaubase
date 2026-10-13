@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, Response
 
 from api.config import settings
 from api.database import get_db
-from ..dependencies import owner_or_admin
+from ..dependencies import PLATFORM_ADMIN_ONLY, owner_or_admin
 from ..repositories import site_repository
 from ..schemas.metadata import (
     SamplingLocationIn,
@@ -76,13 +76,13 @@ def list_site_kinds(conn=Depends(get_db)):
     return site_repository.get_all_site_kinds(conn)
 
 
-@router.post("/site-kinds", response_model=SiteKindOut, status_code=201)
+@router.post("/site-kinds", response_model=SiteKindOut, status_code=201, dependencies=PLATFORM_ADMIN_ONLY)
 def create_site_kind(body: SiteKindIn, conn=Depends(get_db)):
     """Create a new SiteKind."""
     return site_repository.insert_site_kind(conn, body.name, body.description)
 
 
-@router.put("/site-kinds/{site_kind_id}", response_model=SiteKindOut)
+@router.put("/site-kinds/{site_kind_id}", response_model=SiteKindOut, dependencies=PLATFORM_ADMIN_ONLY)
 def update_site_kind(site_kind_id: int, body: SiteKindIn, conn=Depends(get_db)):
     """Update an existing SiteKind."""
     updated = site_repository.update_site_kind(conn, site_kind_id, body.name, body.description)
@@ -91,7 +91,7 @@ def update_site_kind(site_kind_id: int, body: SiteKindIn, conn=Depends(get_db)):
     return updated
 
 
-@router.delete("/site-kinds/{site_kind_id}", status_code=204)
+@router.delete("/site-kinds/{site_kind_id}", status_code=204, dependencies=PLATFORM_ADMIN_ONLY)
 def delete_site_kind(site_kind_id: int, conn=Depends(get_db)):
     """Delete a SiteKind by ID."""
     deleted = site_repository.delete_site_kind(conn, site_kind_id)

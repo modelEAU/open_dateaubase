@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from api.database import get_db
+from ..dependencies import PLATFORM_ADMIN_ONLY
 from ..repositories import process_unit_repository
 from ..schemas.process_unit import (
     ProcessUnitIn,
@@ -37,14 +38,14 @@ def list_process_unit_types(conn=Depends(get_db)):
     return process_unit_repository.get_all_process_unit_types(conn)
 
 
-@process_unit_kinds_router.post("", response_model=ProcessUnitKindOut, status_code=201)
+@process_unit_kinds_router.post("", response_model=ProcessUnitKindOut, status_code=201, dependencies=PLATFORM_ADMIN_ONLY)
 def create_process_unit_type(body: ProcessUnitKindIn, conn=Depends(get_db)):
     return process_unit_repository.insert_process_unit_type(
         conn, body.name, body.description, body.category
     )
 
 
-@process_unit_kinds_router.put("/{process_unit_kind_id}", response_model=ProcessUnitKindOut)
+@process_unit_kinds_router.put("/{process_unit_kind_id}", response_model=ProcessUnitKindOut, dependencies=PLATFORM_ADMIN_ONLY)
 def update_process_unit_type(
     process_unit_kind_id: int, body: ProcessUnitKindIn, conn=Depends(get_db)
 ):
@@ -59,7 +60,7 @@ def update_process_unit_type(
     return updated
 
 
-@process_unit_kinds_router.delete("/{process_unit_kind_id}", status_code=204)
+@process_unit_kinds_router.delete("/{process_unit_kind_id}", status_code=204, dependencies=PLATFORM_ADMIN_ONLY)
 def delete_process_unit_type(process_unit_kind_id: int, conn=Depends(get_db)):
     deleted = process_unit_repository.delete_process_unit_type(conn, process_unit_kind_id)
     if not deleted:
