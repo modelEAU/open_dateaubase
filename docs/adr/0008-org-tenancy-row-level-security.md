@@ -29,6 +29,10 @@ API.**
   and the BLOCK predicate rejects writes into another organization.
 - `Value` has no `OrgId`. Its predicate looks up its parent `Observation`. Copying
   `OrgId` onto `Value` happens only if measurements show the lookup is too slow.
+  RLS does not apply to tables read inside a predicate function. The lookup
+  therefore applies the `Observation` predicate itself instead of relying on
+  `Observation`'s policy. The same predicate covers every child of `Observation`
+  (`ValueVector`, `ValueMatrix`, `ValueImage`, …).
 - Temporal history tables get their own predicate, because SQL Server does not
   carry a policy from the current table to its history table.
 - Global (no `OrgId`): vocabulary (Unit, Parameter, `*Kind`, QualityCode,
