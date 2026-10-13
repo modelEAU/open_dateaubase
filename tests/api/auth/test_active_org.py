@@ -146,16 +146,6 @@ def test_login_without_membership_creates_no_person():
     repo.enter_org.assert_not_called()
 
 
-def test_signup_creates_no_person_outside_an_org():
-    repo = MagicMock()
-    repo.get_user_by_email.return_value = None
-    repo.create_user.return_value = _user()
-
-    AuthService(repo).signup("alice@example.com", "Alice", "password123")
-
-    repo.ensure_person.assert_not_called()
-
-
 def test_switch_org_endpoint_ensures_person_in_the_new_org(client_with_repo):
     client, repo = client_with_repo
     repo.is_member.return_value = True

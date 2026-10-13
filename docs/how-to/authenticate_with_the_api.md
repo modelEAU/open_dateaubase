@@ -1,6 +1,6 @@
 # Authenticate with the API
 
-The open_datEAUbase API uses bearer tokens. Most endpoints require authentication; only health checks and login/signup are public.
+The open_datEAUbase API uses bearer tokens. Most endpoints require authentication; only health checks, login and invite acceptance are public.
 
 This guide shows how to obtain a token and use it in API requests.
 
@@ -9,7 +9,7 @@ This guide shows how to obtain a token and use it in API requests.
 ```bash
 curl -X POST http://localhost:8000/api/v1/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"username": "your_user", "password": "your_password"}'
+  -d '{"email": "you@example.org", "password": "your_password"}'
 ```
 
 The response contains an `access_token`:
@@ -17,6 +17,20 @@ The response contains an `access_token`:
 ```json
 {"access_token": "eyJ...", "token_type": "bearer"}
 ```
+
+The token is for your first organization; `POST /api/v1/auth/switch-org` with `{"org_id": ...}` reissues it for another one you belong to.
+
+## Join an organization
+
+Accounts are created from invites. An organization admin creates one with `POST /api/v1/auth/invites` (`{"role": "member"}`; also `admin` or `guest`) and passes you the `token` it returns. The invite works once and expires after 7 days:
+
+```bash
+curl -X POST http://localhost:8000/api/v1/auth/invites/accept \
+  -H "Content-Type: application/json" \
+  -d '{"token": "...", "email": "you@example.org", "full_name": "Your Name", "password": "at-least-8-chars"}'
+```
+
+Leave out `full_name` if you already have an account; the password must then be that account's. Platform admins create organizations with `POST /api/v1/orgs` (`{"name": ...}`), which returns the invite for the organization's first admin.
 
 ## Use the token
 

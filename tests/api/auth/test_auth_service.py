@@ -118,37 +118,6 @@ class TestTokens:
 
 
 # ---------------------------------------------------------------------------
-# Signup
-# ---------------------------------------------------------------------------
-
-class TestSignup:
-    def test_signup_creates_user_and_returns_token(self):
-        repo = MagicMock()
-        repo.get_user_by_email.return_value = None
-        new_user = _make_user()
-        repo.create_user.return_value = {k: v for k, v in new_user.items() if k != "password_hash"}
-        svc = _make_service(repo)
-
-        result = svc.signup("alice@example.com", "Alice", "securepass")
-
-        assert "access_token" in result
-        assert result["token_type"] == "bearer"
-        assert result["user"]["email"] == "alice@example.com"
-        repo.create_user.assert_called_once()
-
-    def test_signup_duplicate_email_raises(self):
-        from fastapi import HTTPException
-
-        repo = MagicMock()
-        repo.get_user_by_email.return_value = _make_user()
-        svc = _make_service(repo)
-
-        with pytest.raises(HTTPException) as exc_info:
-            svc.signup("alice@example.com", "Alice", "securepass")
-        assert exc_info.value.status_code == 400
-
-
-# ---------------------------------------------------------------------------
 # Login
 # ---------------------------------------------------------------------------
 

@@ -11,7 +11,7 @@ from api.config import settings
 from api.database import get_connection, get_db, transaction
 from ..repositories.audit_repository import AuditRepository
 from ..repositories.auth_repository import AuthRepository
-from ..schemas.auth import AuthResponse, LoginRequest, SignupRequest, SwitchOrgRequest, UserOut
+from ..schemas.auth import AcceptInviteRequest, AuthResponse, LoginRequest, SwitchOrgRequest, UserOut
 from ..services.auth_service import SERVICE_TOKEN_ORG_ID, AuthService
 
 router = APIRouter()
@@ -63,21 +63,31 @@ def get_current_user(
     return service.get_current_user_from_token(token)
 
 
-@router.post("/signup", response_model=AuthResponse)
-def signup(
-    payload: SignupRequest,
-    service: AuthService = Depends(get_auth_service),
-):
-    """Create a new user account and return a bearer token.
+@router.post("/invites/accept", response_model=AuthResponse)
+def accept_invite(payload: AcceptInviteRequest):
+    """Join an organization with a one-time invite and return a bearer token for it.
 
-    The account belongs to no organization yet, so there is no audit log to
-    record it in.
+    Creates the account when the e-mail has none; an existing account gives its
+    password. The acceptance is recorded in the organization's audit log in the
+    same transaction.
     """
-    return service.signup(
-        email=payload.email,
-        full_name=payload.full_name,
-        password=payload.password,
-    )
+    # The invite names the organization, so the session is stamped only once
+    # the invite is read.
+    conn = get_connection()
+    try:
+        with transaction(conn) as tx:
+            result = AuthService(AuthRepository(tx)).accept_invite(
+                token=payload.token, email=payload.email, password=payload.password, full_name=payload.full_name
+            )
+            AuditRepository(tx).log(
+                action="INVITE_ACCEPT",
+                resource_type="Invite",
+                user_id=result["user"]["user_id"],
+                resource_id=str(result.pop("invite_id")),
+            )
+    finally:
+        conn.close()
+    return result
 
 
 @router.post("/login", response_model=AuthResponse)

@@ -22,7 +22,7 @@ def _statements(cursor) -> list[str]:
     return [call.args[0] for call in cursor.execute.call_args_list]
 
 
-def test_signup_creates_the_person_the_account_will_record_data_as():
+def test_a_new_account_gets_the_person_it_will_record_data_as():
     repo, cursor = _repo(existing_person_id=None)
 
     repo.ensure_person("ada@example.org", "Ada Lovelace")

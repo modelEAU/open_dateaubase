@@ -6,11 +6,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
-
-class SignupRequest(BaseModel):
-    email: str
-    full_name: str = Field(min_length=1, max_length=255)
-    password: str = Field(min_length=8, max_length=255)
+from .org import OrgRole
 
 
 class LoginRequest(BaseModel):
@@ -40,3 +36,39 @@ class AuthResponse(BaseModel):
     token_type: str = "bearer"
     user: UserOut
     org_id: int | None = None
+
+
+class InviteIn(BaseModel):
+    role: OrgRole = "member"
+
+
+class InviteOut(BaseModel):
+    """A new invite. ``token`` is shown only here; the database keeps its hash."""
+
+    invite_id: int
+    org_id: int
+    role: OrgRole
+    token: str
+    expires_at: datetime
+
+
+class AcceptInviteRequest(BaseModel):
+    """Accept an invite as a new account (give ``full_name``) or as an existing
+    account (its e-mail and password)."""
+
+    token: str
+    email: str
+    password: str = Field(min_length=8, max_length=255)
+    full_name: str | None = Field(default=None, min_length=1, max_length=255)
+
+
+class OrgIn(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+
+
+class OrgOut(BaseModel):
+    """A new organization and the invite for its first admin."""
+
+    org_id: int
+    name: str
+    invite: InviteOut

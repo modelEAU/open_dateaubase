@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Optional
 
 import pyodbc
@@ -191,3 +192,73 @@ class AuthRepository:
         row = cursor.fetchone()
         cursor.close()
         return row is not None
+
+    def add_membership(self, user_id: int, org_id: int, role: str) -> None:
+        cursor = self.conn.cursor()
+        cursor.execute(
+            "INSERT INTO dbo.[Membership] ([UserAccount_ID], [Organization_ID], [Role]) VALUES (?, ?, ?)",
+            user_id,
+            org_id,
+            role,
+        )
+        self.conn.commit()
+        cursor.close()
+
+    def create_org(self, name: str) -> int:
+        cursor = self.conn.cursor()
+        row = cursor.execute(
+            "INSERT INTO dbo.[Organization] ([Name]) OUTPUT INSERTED.[Organization_ID] VALUES (?)",
+            name,
+        ).fetchone()
+        self.conn.commit()
+        cursor.close()
+        return row[0]
+
+    def create_invite(
+        self, org_id: int, role: str, token_hash: str, created_by: int, ttl_days: int
+    ) -> tuple[int, datetime]:
+        """Store an invite; returns its id and UTC expiry."""
+        cursor = self.conn.cursor()
+        row = cursor.execute(
+            """
+            INSERT INTO dbo.[Invite] ([Organization_ID], [Role], [TokenHash], [ExpiresAt], [CreatedByAccount_ID])
+            OUTPUT INSERTED.[Invite_ID], INSERTED.[ExpiresAt]
+            VALUES (?, ?, ?, DATEADD(day, ?, SYSUTCDATETIME()), ?)
+            """,
+            org_id,
+            role,
+            token_hash,
+            ttl_days,
+            created_by,
+        ).fetchone()
+        self.conn.commit()
+        cursor.close()
+        return row[0], row[1]
+
+    def consume_invite(self, token_hash: str) -> Optional[dict]:
+        """Mark an unused, unexpired invite accepted and return it; None otherwise.
+
+        A single UPDATE, so two concurrent accepts can't both succeed.
+        """
+        cursor = self.conn.cursor()
+        row = cursor.execute(
+            """
+            UPDATE dbo.[Invite] SET [AcceptedAt] = SYSUTCDATETIME()
+            OUTPUT INSERTED.[Invite_ID], INSERTED.[Organization_ID], INSERTED.[Role]
+            WHERE [TokenHash] = ? AND [AcceptedAt] IS NULL AND [ExpiresAt] > SYSUTCDATETIME()
+            """,
+            token_hash,
+        ).fetchone()
+        self.conn.commit()
+        cursor.close()
+        return {"invite_id": row[0], "org_id": row[1], "role": row[2]} if row else None
+
+    def set_invite_acceptor(self, invite_id: int, user_id: int) -> None:
+        cursor = self.conn.cursor()
+        cursor.execute(
+            "UPDATE dbo.[Invite] SET [AcceptedByAccount_ID] = ? WHERE [Invite_ID] = ?",
+            user_id,
+            invite_id,
+        )
+        self.conn.commit()
+        cursor.close()

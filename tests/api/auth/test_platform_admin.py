@@ -59,6 +59,7 @@ SHARED_WRITES = [
     *_crud("/vocab/procedures"),
     *_crud("/vocab/watersheds"),
     ("put", "/vocab/watersheds/1/land-use"),
+    ("post", "/orgs"),
 ]
 
 

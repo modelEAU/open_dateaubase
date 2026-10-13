@@ -19,6 +19,13 @@ from ..repositories.auth_repository import AuthRepository
 # service tokens replace it.
 SERVICE_TOKEN_ORG_ID = 1
 
+INVITE_TTL_DAYS = 7
+
+
+def hash_invite_token(token: str) -> str:
+    """What the database stores for an invite token (the token itself is never kept)."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
 
 def _token_claims(authorization: str | None) -> dict:
     """Claims of a bearer token; empty when it is missing or invalid.
@@ -50,30 +57,12 @@ def active_user_id(authorization: str | None) -> int | None:
 
 
 class AuthService:
-    """Business logic for signup, login, and token validation."""
+    """Business logic for invites, login, and token validation."""
 
     def __init__(self, repo: AuthRepository):
         self.repo = repo
         self.secret = settings.auth_secret
         self.token_ttl_hours = int(os.getenv("APP_AUTH_TOKEN_TTL_HOURS", "24"))
-
-    def signup(self, email: str, full_name: str, password: str) -> dict:
-        existing_user = self.repo.get_user_by_email(email)
-        if existing_user is not None:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="An account with this email already exists.",
-            )
-
-        password_hash = self._hash_password(password)
-        user = self.repo.create_user(email=email, full_name=full_name, password_hash=password_hash)
-        token = self._generate_token(user["user_id"], user["email"])
-
-        return {
-            "access_token": token,
-            "token_type": "bearer",
-            "user": user,
-        }
 
     def login(self, email: str, password: str) -> dict:
         user = self.repo.get_user_by_email(email)
@@ -120,6 +109,57 @@ class AuthService:
             "user": user,
             "org_id": org_id,
             "platform_admin_entry": not member,
+        }
+
+    def create_invite(self, org_id: int, role: str, created_by: int) -> dict:
+        token = secrets.token_urlsafe(32)
+        invite_id, expires_at = self.repo.create_invite(
+            org_id, role, hash_invite_token(token), created_by, INVITE_TTL_DAYS
+        )
+        return {"invite_id": invite_id, "org_id": org_id, "role": role, "token": token, "expires_at": expires_at}
+
+    def accept_invite(self, token: str, email: str, password: str, full_name: str | None) -> dict:
+        """Join the invite's organization, creating the account if the e-mail has none.
+
+        An existing account proves itself with its password. Run inside a
+        transaction on an unstamped connection: a refused accept must leave the
+        invite unused. ``invite_id`` in the result names the invite for the audit.
+        """
+        invite = self.repo.consume_invite(hash_invite_token(token))
+        if invite is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="This invite is invalid, already used or expired.",
+            )
+        org_id = invite["org_id"]
+
+        user = self.repo.get_user_by_email(email)
+        if user is None:
+            if not full_name:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="A full name is required to create an account.",
+                )
+            user = self.repo.create_user(email=email, full_name=full_name, password_hash=self._hash_password(password))
+        elif not self._verify_password(password, user["password_hash"]):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
+        elif not user["is_active"]:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This account is inactive.")
+        elif self.repo.is_member(user["user_id"], org_id):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail="You are already a member of this organization."
+            )
+
+        self.repo.add_membership(user["user_id"], org_id, invite["role"])
+        self.repo.set_invite_acceptor(invite["invite_id"], user["user_id"])
+        self.repo.enter_org(org_id)
+        self.repo.ensure_person(user["email"], user["full_name"])
+        return {
+            "access_token": self._generate_token(user["user_id"], user["email"], org_id),
+            "token_type": "bearer",
+            "user": self._public_user(user),
+            "org_id": org_id,
+            "invite_id": invite["invite_id"],
         }
 
     def get_current_user_from_token(self, token: str) -> dict:
