@@ -54,6 +54,7 @@ from .endpoints.admin_browse import router as admin_browse_router
 from .endpoints.events import events_router, event_kinds_router
 from .endpoints.maintenance_drift import router as maintenance_drift_router
 from .endpoints.org import invites_router, orgs_router, router as org_router
+from .endpoints.datasets import router as datasets_router
 
 router = APIRouter()
 
@@ -77,6 +78,7 @@ protected.include_router(org_router, prefix="/org", tags=["organization"])
 protected.include_router(invites_router, prefix="/auth/invites", tags=["auth"])
 protected.include_router(sites_router, prefix="/sites", tags=["sites"])
 protected.include_router(channels_router, prefix="/channels", tags=["channels"])
+protected.include_router(datasets_router, prefix="/datasets", tags=["datasets"])
 protected.include_router(streams_router, prefix="/streams", tags=["streams"])
 protected.include_router(timeseries_router, prefix="/timeseries", tags=["timeseries"])
 protected.include_router(
