@@ -20,6 +20,9 @@ OWNED, CHILDREN = org_scoped_tables(SCHEMA)
 SCOPED = sorted([*OWNED, *CHILDREN])
 GLOBAL = sorted(set(SCHEMA) - set(SCOPED))
 
+SHARED_READ = {t for t in OWNED if (SCHEMA[t]["table"].get("row_level_security") or {}).get("shared_read")}
+SHARED_READ |= {child for child, (parent, _) in CHILDREN.items() if parent in SHARED_READ}
+
 ALL_PREDICATES = {("FILTER", None), ("BLOCK", "AFTER INSERT"), ("BLOCK", "AFTER UPDATE")}
 
 
@@ -49,7 +52,8 @@ def test_dictionary_marks_the_expected_tables():
 def test_scoped_table_has_filter_and_block_predicates(odbc_str, table):
     conn = database.get_connection(None)
     try:
-        assert _predicates(conn, table) == ALL_PREDICATES
+        expected = ALL_PREDICATES | ({("BLOCK", "BEFORE DELETE")} if table in SHARED_READ else set())
+        assert _predicates(conn, table) == expected
     finally:
         conn.close()
 

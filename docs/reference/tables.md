@@ -489,6 +489,9 @@ A named collection of Channels assembled for a processing or analysis purpose. A
  | - |
 | CreatedOn | DATETIME2(7) | - | ✓ | <span id="CreatedOn"></span>UTC timestamp when this dataset was created | Default: `CURRENT_TIMESTAMP` |
 | CreatedByPerson_ID | INT | - |  | <span id="CreatedByPerson_ID"></span>Person who created this dataset. NULL for automated pipelines. | FK → [Person.Person_ID](#Person) |
+| StartDateTime | DATETIME2(7) | - |  | <span id="StartDateTime"></span>UTC start of the period the dataset covers; a dataset can't be shared until both ends are set | - |
+| EndDateTime | DATETIME2(7) | - |  | <span id="EndDateTime"></span>UTC end of the period the dataset covers (inclusive) | - |
+| OwnerAccount_ID | INT | - |  | <span id="OwnerAccount_ID"></span>User account that owns the dataset and may edit or share it besides org admins; defaults to the creating user | FK → [UserAccount.UserAccount_ID](#UserAccount)<br>Default: `CAST(SESSION_CONTEXT(N'UserId') AS int)` |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="DatasetChannel"></span>
@@ -506,6 +509,24 @@ Junction table linking Datasets to the Channels they contain. A Dataset groups o
 | Dataset_ID | INT **(PK)** | - | ✓ | <span id="Dataset_ID"></span>The dataset this channel belongs to | FK → [Dataset.Dataset_ID](#Dataset) |
 | Channel_ID | INT **(PK)** | - | ✓ | <span id="Channel_ID"></span>The channel (signal in metEAUdata terms) included in this dataset | FK → [Channel.Stream_ID](#Channel) |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
+
+<span id="DatasetShare"></span>
+
+### DatasetShare
+
+Read-only grant of a Dataset to another organization. Members of the receiving organization can read the dataset, its channels and their observations inside the dataset's date range; they can't change any of it. A shared dataset's channels and dates are frozen until every share is revoked.
+
+
+
+#### Fields
+
+| Field | SQL Type | Value Set | Required | Description | Constraints |
+|-------|----------|-----------|----------|-------------|-------------|
+| DatasetShare_ID | INT **(PK)** | - | ✓ | <span id="DatasetShare_ID"></span>Surrogate primary key | - |
+| Dataset_ID | INT | - | ✓ | <span id="Dataset_ID"></span>The shared dataset | FK → [Dataset.Dataset_ID](#Dataset) |
+| Organization_ID | INT | - | ✓ | <span id="Organization_ID"></span>The organization the dataset is shared with | FK → [Organization.Organization_ID](#Organization) |
+| CreatedAt | DATETIME2(7) | - | ✓ | <span id="CreatedAt"></span>UTC timestamp when the share was granted | Default: `SYSUTCDATETIME()` |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Sharing organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="Equipment"></span>
 

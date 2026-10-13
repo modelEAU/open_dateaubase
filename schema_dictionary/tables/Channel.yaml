@@ -23,6 +23,14 @@ table:
     to the ProcessingStep that produced them. Accumulated processing operations applied to
     a Channel live in the ChannelTrait junction (to be added in a later slice).
 
+  row_level_security:
+    shared_read:
+      columns: [Stream_ID]
+      exists: >
+        SELECT 1 FROM dbo.[DatasetChannel] AS dc
+        JOIN dbo.[DatasetShare] AS s ON s.[Dataset_ID] = dc.[Dataset_ID]
+        WHERE dc.[Channel_ID] = @Stream_ID
+          AND s.[Organization_ID] = CAST(SESSION_CONTEXT(N'OrgId') AS int)
   columns:
     - name: Stream_ID
       logical_type: integer

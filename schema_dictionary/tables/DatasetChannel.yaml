@@ -8,6 +8,13 @@ table:
     A Channel may appear in multiple Datasets (e.g. a raw TSS channel
     used as input in several independent analysis pipelines).
 
+  row_level_security:
+    shared_read:
+      columns: [Dataset_ID]
+      exists: >
+        SELECT 1 FROM dbo.[DatasetShare] AS s
+        WHERE s.[Dataset_ID] = @Dataset_ID
+          AND s.[Organization_ID] = CAST(SESSION_CONTEXT(N'OrgId') AS int)
   columns:
     - name: Dataset_ID
       logical_type: integer

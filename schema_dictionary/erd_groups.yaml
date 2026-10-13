@@ -53,6 +53,7 @@ groups:
       - AnalysisSeriesAxis
       - Dataset
       - DatasetChannel
+      - DatasetShare
 
   observations:
     name: Observations & Values

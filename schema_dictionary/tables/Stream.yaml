@@ -14,6 +14,14 @@ table:
     Subtype-specific columns stay on the subtype tables; this supertype is
     deliberately minimal.
 
+  row_level_security:
+    shared_read:
+      columns: [Stream_ID]
+      exists: >
+        SELECT 1 FROM dbo.[DatasetChannel] AS dc
+        JOIN dbo.[DatasetShare] AS s ON s.[Dataset_ID] = dc.[Dataset_ID]
+        WHERE dc.[Channel_ID] = @Stream_ID
+          AND s.[Organization_ID] = CAST(SESSION_CONTEXT(N'OrgId') AS int)
   columns:
     - name: Stream_ID
       logical_type: integer

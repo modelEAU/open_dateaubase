@@ -1,6 +1,6 @@
 -- Baseline CREATE script for schema v2.7.0
 -- Platform: mssql
--- Generated: 2026-10-13 23:09:40 UTC
+-- Generated: 2026-10-13 23:25:40 UTC
 
 CREATE TABLE [dbo].[AnnotationKind] (
     [AnnotationKind_ID] INT NOT NULL,
@@ -393,8 +393,12 @@ CREATE TABLE [dbo].[Dataset] (
     [Purpose] NVARCHAR(500),
     [CreatedOn] DATETIME2(7) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     [CreatedByPerson_ID] INT,
+    [StartDateTime] DATETIME2(7),
+    [EndDateTime] DATETIME2(7),
+    [OwnerAccount_ID] INT DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int),
     [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
-    CONSTRAINT [PK_Dataset] PRIMARY KEY ([Dataset_ID])
+    CONSTRAINT [PK_Dataset] PRIMARY KEY ([Dataset_ID]),
+    CONSTRAINT [CK_Dataset_DateRange] CHECK (StartDateTime IS NULL OR EndDateTime IS NULL OR StartDateTime <= EndDateTime)
 );
 
 CREATE TABLE [dbo].[DatasetChannel] (
@@ -402,6 +406,16 @@ CREATE TABLE [dbo].[DatasetChannel] (
     [Channel_ID] INT NOT NULL,
     [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
     CONSTRAINT [PK_DatasetChannel] PRIMARY KEY ([Dataset_ID], [Channel_ID])
+);
+
+CREATE TABLE [dbo].[DatasetShare] (
+    [DatasetShare_ID] INT IDENTITY(1,1) NOT NULL,
+    [Dataset_ID] INT NOT NULL,
+    [Organization_ID] INT NOT NULL,
+    [CreatedAt] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_DatasetShare] PRIMARY KEY ([DatasetShare_ID]),
+    CONSTRAINT [UQ_DatasetShare_Dataset_Org] UNIQUE ([Dataset_ID], [Organization_ID])
 );
 
 CREATE TABLE [dbo].[Equipment] (
@@ -932,6 +946,9 @@ CREATE INDEX [IX_Dataset_OrgId] ON [dbo].[Dataset] ([OrgId]);
 
 CREATE INDEX [IX_DatasetChannel_OrgId] ON [dbo].[DatasetChannel] ([OrgId]);
 
+CREATE INDEX [IX_DatasetShare_Organization_Dataset] ON [dbo].[DatasetShare] ([Organization_ID], [Dataset_ID]);
+CREATE INDEX [IX_DatasetShare_OrgId] ON [dbo].[DatasetShare] ([OrgId]);
+
 CREATE INDEX [IX_Equipment_OrgId] ON [dbo].[Equipment] ([OrgId]);
 
 CREATE UNIQUE INDEX [UQ_EquipmentLocationHistory_ActiveRow] ON [dbo].[EquipmentLocationHistory] ([Equipment_ID]) WHERE [ValidTo] IS NULL;
@@ -1070,10 +1087,14 @@ ALTER TABLE [dbo].[DataAcquisitionSystem] ADD CONSTRAINT [FK_DataAcquisitionSyst
 ALTER TABLE [dbo].[DataAcquisitionSystem] ADD CONSTRAINT [FK_DataAcquisitionSystem_DataAcquisitionSystemKind_ID] FOREIGN KEY ([DataAcquisitionSystemKind_ID]) REFERENCES [dbo].[DataAcquisitionSystemKind] ([DataAcquisitionSystemKind_ID]);
 ALTER TABLE [dbo].[DataAcquisitionSystem] ADD CONSTRAINT [FK_DataAcquisitionSystem_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
 ALTER TABLE [dbo].[Dataset] ADD CONSTRAINT [FK_Dataset_CreatedByPerson_ID] FOREIGN KEY ([CreatedByPerson_ID]) REFERENCES [dbo].[Person] ([Person_ID]);
+ALTER TABLE [dbo].[Dataset] ADD CONSTRAINT [FK_Dataset_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
 ALTER TABLE [dbo].[Dataset] ADD CONSTRAINT [FK_Dataset_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
 ALTER TABLE [dbo].[DatasetChannel] ADD CONSTRAINT [FK_DatasetChannel_Dataset_ID] FOREIGN KEY ([Dataset_ID]) REFERENCES [dbo].[Dataset] ([Dataset_ID]);
 ALTER TABLE [dbo].[DatasetChannel] ADD CONSTRAINT [FK_DatasetChannel_Channel_ID] FOREIGN KEY ([Channel_ID]) REFERENCES [dbo].[Channel] ([Stream_ID]);
 ALTER TABLE [dbo].[DatasetChannel] ADD CONSTRAINT [FK_DatasetChannel_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[DatasetShare] ADD CONSTRAINT [FK_DatasetShare_Dataset_ID] FOREIGN KEY ([Dataset_ID]) REFERENCES [dbo].[Dataset] ([Dataset_ID]);
+ALTER TABLE [dbo].[DatasetShare] ADD CONSTRAINT [FK_DatasetShare_Organization_ID] FOREIGN KEY ([Organization_ID]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[DatasetShare] ADD CONSTRAINT [FK_DatasetShare_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
 ALTER TABLE [dbo].[Equipment] ADD CONSTRAINT [FK_Equipment_EquipmentModel_ID] FOREIGN KEY ([EquipmentModel_ID]) REFERENCES [dbo].[EquipmentModel] ([EquipmentModel_ID]);
 ALTER TABLE [dbo].[Equipment] ADD CONSTRAINT [FK_Equipment_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
 ALTER TABLE [dbo].[Equipment] ADD CONSTRAINT [FK_Equipment_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);

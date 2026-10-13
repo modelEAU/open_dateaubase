@@ -11,6 +11,16 @@ table:
     type-specific data, keyed by Observation_ID. ValueKind_ID mirrors the
     upstream Channel.ValueKind_ID or AnalysisSeries.ValueKind_ID for
     self-description.
+  row_level_security:
+    shared_read:
+      columns: [Channel_ID, Timestamp]
+      exists: >
+        SELECT 1 FROM dbo.[DatasetChannel] AS dc
+        JOIN dbo.[DatasetShare] AS s ON s.[Dataset_ID] = dc.[Dataset_ID]
+        JOIN dbo.[Dataset] AS d ON d.[Dataset_ID] = dc.[Dataset_ID]
+        WHERE dc.[Channel_ID] = @Channel_ID
+          AND s.[Organization_ID] = CAST(SESSION_CONTEXT(N'OrgId') AS int)
+          AND @Timestamp >= d.[StartDateTime] AND @Timestamp <= d.[EndDateTime]
   columns:
     - name: Observation_ID
       logical_type: integer
