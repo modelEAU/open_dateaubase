@@ -278,6 +278,7 @@ def get_lifecycle(
     "/{equipment_id}/commission",
     response_model=EquipmentLifecycleActionResponse,
     status_code=201,
+    dependencies=[Depends(_equipment_owner)],
 )
 def commission_equipment(
     equipment_id: int,
@@ -303,6 +304,7 @@ def commission_equipment(
     "/{equipment_id}/decommission",
     response_model=EquipmentLifecycleActionResponse,
     status_code=201,
+    dependencies=[Depends(_equipment_owner)],
 )
 def decommission_equipment(
     equipment_id: int,

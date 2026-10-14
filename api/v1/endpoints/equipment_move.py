@@ -23,6 +23,7 @@ import pyodbc
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from api.database import get_db
+from ..dependencies import owner_or_admin
 from ..repositories import temporal_history_repository
 from ..schemas.equipment_move import (
     ActiveCampaignDeploymentResponse,
@@ -38,6 +39,8 @@ from ..schemas.equipment_move import (
 
 router = APIRouter()
 
+_equipment_owner = owner_or_admin("Equipment", "Equipment_ID", "equipment_id")
+
 
 # ---------------------------------------------------------------------------
 # Rewire
@@ -48,6 +51,7 @@ router = APIRouter()
     "/{equipment_id}/rewire",
     response_model=EquipmentRewireResponse,
     status_code=201,
+    dependencies=[Depends(_equipment_owner)],
 )
 def rewire_equipment_endpoint(
     equipment_id: int,
@@ -103,6 +107,7 @@ def rewire_equipment_endpoint(
     "/{equipment_id}/register-interface",
     response_model=EquipmentRegisterInterfaceResponse,
     status_code=201,
+    dependencies=[Depends(_equipment_owner)],
 )
 def register_equipment_interface_endpoint(
     equipment_id: int,
@@ -144,6 +149,7 @@ def register_equipment_interface_endpoint(
     "/{equipment_id}/relocate",
     response_model=EquipmentRelocateResponse,
     status_code=201,
+    dependencies=[Depends(_equipment_owner)],
 )
 def relocate_equipment_endpoint(
     equipment_id: int,
