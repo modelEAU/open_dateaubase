@@ -1589,6 +1589,27 @@ def accept_invite(token: str, email: str, password: str, full_name: str | None =
     return _request("POST", "/auth/invites/accept", json=body)
 
 
+def setup_needed() -> bool:
+    """Whether this install still awaits its first-run setup."""
+    try:
+        return _request("GET", "/setup")["needed"]
+    except APIError:
+        return False
+
+
+def complete_setup(code: str, email: str, full_name: str, password: str, org_name: str, load_demo: bool) -> dict:
+    """Create the install's first platform admin and organization; returns their bearer token."""
+    body = {
+        "code": code,
+        "email": email,
+        "full_name": full_name,
+        "password": password,
+        "org_name": org_name,
+        "load_demo": load_demo,
+    }
+    return _request("POST", "/setup", json=body)
+
+
 def login(email: str, password: str) -> dict:
     return _request("POST", "/auth/login", json={"email": email, "password": password},)
 

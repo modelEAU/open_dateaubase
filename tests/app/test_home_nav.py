@@ -17,7 +17,8 @@ def _run_signed_out() -> AppTest:
     at.session_state["access_token"] = None
     # Dev auto-login would hand the run a session it is not meant to have.
     at.session_state["_dev_auto_login_disabled"] = True
-    return at.run()
+    with patch("app.auth.setup_needed", return_value=False):
+        return at.run()
 
 
 def test_signed_out_shows_login_and_no_sign_out():
@@ -37,6 +38,7 @@ def test_signed_in_keeps_the_sidebar_session_controls():
         at.session_state["authenticated"] = True
         at.session_state["user"] = user
         at.session_state["access_token"] = "tok"
+        at.session_state["onboarding_dismissed"] = True  # its data panel would query the API
         at.run()
     assert not at.exception
     assert [b for b in at.button if b.label == "Sign out"]

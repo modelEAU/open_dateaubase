@@ -6,7 +6,16 @@ import os
 
 import streamlit as st
 
-from app.api_client import APIError, accept_invite, clear_lookup_caches, get_me, list_my_orgs, login
+from app.api_client import (
+    APIError,
+    accept_invite,
+    clear_lookup_caches,
+    complete_setup,
+    get_me,
+    list_my_orgs,
+    login,
+    setup_needed,
+)
 from app.api_client import switch_org as api_switch_org
 
 # Session keys that outlive an organization switch; everything else belongs to
@@ -170,6 +179,12 @@ def _complete_auth(auth_response: dict) -> None:
 def _show_auth_page() -> None:
     _ensure_auth_state()
 
+    if not st.session_state.get("_set_up"):
+        if setup_needed():
+            _show_setup_wizard()
+            return
+        st.session_state["_set_up"] = True
+
     st.title("open_datEAUbase")
     st.caption("Water quality data management")
 
@@ -243,6 +258,60 @@ def _show_auth_page() -> None:
                     st.rerun()
                 except APIError as e:
                     st.error(e.message)
+
+
+def _show_setup_wizard() -> None:
+    """First run of a new install: the platform admin account and the first organization."""
+    st.title("Set up open_datEAUbase")
+    st.caption("This install has no organization yet. Setting it up makes you its platform admin.")
+
+    with st.form("setup_form"):
+        st.subheader("1. Setup code")
+        code = st.text_input(
+            "Setup code",
+            key="setup_code",
+            help="Printed in the API logs while the install has no organization; it works once.",
+        )
+        st.subheader("2. Your platform admin account")
+        full_name = st.text_input("Full name", key="setup_full_name", help="Shown on the records you author.")
+        email = st.text_input("Email", key="setup_email", help="You sign in with it.")
+        password = st.text_input(
+            "Password", type="password", key="setup_password", help="At least 8 characters."
+        )
+        st.subheader("3. First organization")
+        org_name = st.text_input(
+            "Organization name",
+            key="setup_org_name",
+            help="You become its admin. Further organizations can be created later.",
+        )
+        st.subheader("4. Demo data")
+        load_demo = st.checkbox(
+            "Load demo data",
+            key="setup_load_demo",
+            help="TEST_-prefixed example site, campaigns and lab panels, in the new organization.",
+        )
+        submitted = st.form_submit_button("Finish setup")
+
+    if submitted:
+        if not all([code.strip(), full_name, email, password, org_name]):
+            st.error("Please fill in every field.")
+        elif len(password) < 8:
+            st.error("Password must be at least 8 characters long.")
+        else:
+            try:
+                auth_response = complete_setup(
+                    code=code.strip(),
+                    email=email,
+                    full_name=full_name,
+                    password=password,
+                    org_name=org_name,
+                    load_demo=load_demo,
+                )
+                st.session_state["_set_up"] = True
+                _complete_auth(auth_response)
+                st.rerun()
+            except APIError as e:
+                st.error(e.message)
 
 
 def refresh_current_user() -> None:

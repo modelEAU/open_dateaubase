@@ -97,7 +97,8 @@ def test_panel_dismissed_hides_panel():
     """Dismiss flag in session_state hides the panel for the rest of the session."""
     at = _run([])
     at.session_state["onboarding_dismissed"] = True
-    at.run()
+    with patch("app.auth.get_current_user", return_value=_FAKE_USER):
+        at.run()
     text = _collect_text(at)
     assert "Get started" not in text
 
