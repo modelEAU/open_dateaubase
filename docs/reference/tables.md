@@ -110,7 +110,7 @@ Immutable log of user-initiated actions on API resources.
 |-------|----------|-----------|----------|-------------|-------------|
 | AuditLog_ID | BIGINT **(PK)** | - | ✓ | <span id="AuditLog_ID"></span>Surrogate primary key | - |
 | UserAccount_ID | INT | - |  | <span id="UserAccount_ID"></span>User who performed the action (NULL for unauthenticated events) | FK → [UserAccount.UserAccount_ID](#UserAccount) |
-| Action | NVARCHAR(50) | - | ✓ | <span id="Action"></span>Action verb: CREATE | UPDATE | DELETE | LOGIN | ORG_SWITCH | PLATFORM_ADMIN_ENTRY | ROLE_CHANGE | MEMBER_REMOVE | OWNER_CHANGE | - |
+| Action | NVARCHAR(50) | - | ✓ | <span id="Action"></span>Action verb: CREATE | UPDATE | DELETE | LOGIN | ORG_CREATE | ORG_SWITCH | PLATFORM_ADMIN_ENTRY | ROLE_CHANGE | MEMBER_REMOVE | OWNER_CHANGE | INVITE_CREATE | INVITE_ACCEPT | SERVICE_TOKEN_CREATE | SERVICE_TOKEN_REVOKE | DATASET_SHARE | DATASET_UNSHARE | CAMPAIGN_ROLE_CHANGE | CAMPAIGN_MEMBER_REMOVE | - |
 | ResourceType | NVARCHAR(100) | - | ✓ | <span id="ResourceType"></span>Type of resource affected (e.g. UserAccount, Site, Campaign) | - |
 | ResourceID | NVARCHAR(255) | - |  | <span id="ResourceID"></span>Primary key of the affected row, serialised as a string | - |
 | Details | NVARCHAR(MAX) | - |  | <span id="Details"></span>JSON snapshot or diff of the affected record | - |

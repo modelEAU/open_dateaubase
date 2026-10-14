@@ -21,7 +21,7 @@ table:
       logical_type: string
       max_length: 50
       nullable: false
-      description: "Action verb: CREATE | UPDATE | DELETE | LOGIN | ORG_SWITCH | PLATFORM_ADMIN_ENTRY | ROLE_CHANGE | MEMBER_REMOVE | OWNER_CHANGE"
+      description: "Action verb: CREATE | UPDATE | DELETE | LOGIN | ORG_CREATE | ORG_SWITCH | PLATFORM_ADMIN_ENTRY | ROLE_CHANGE | MEMBER_REMOVE | OWNER_CHANGE | INVITE_CREATE | INVITE_ACCEPT | SERVICE_TOKEN_CREATE | SERVICE_TOKEN_REVOKE | DATASET_SHARE | DATASET_UNSHARE | CAMPAIGN_ROLE_CHANGE | CAMPAIGN_MEMBER_REMOVE"
     - name: ResourceType
       logical_type: string
       max_length: 100
