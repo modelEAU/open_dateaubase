@@ -79,6 +79,18 @@ def select_or_none(
     return None if picked == NONE_LABEL else picked
 
 
+def pick_id(
+    label: str,
+    labels: dict[int, str],
+    *,
+    key: str,
+    help: str | None = None,
+) -> int | None:
+    """``select_or_none`` over ids shown by their label; returns the picked id or None."""
+    ids = {text: i for i, text in labels.items()}
+    return ids.get(select_or_none(label, list(ids), key=key, help=help))
+
+
 def kind_select(
     label: str,
     options: list[dict],

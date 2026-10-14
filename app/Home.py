@@ -26,7 +26,7 @@ from app.api_client import (
     list_signal_interfaces_lookup,
     list_sites_lookup,
 )
-from app.auth import get_current_user, logout
+from app.auth import get_current_user, logout, render_org_sidebar
 from app.auth import _show_auth_page as _login
 from app.config import settings
 
@@ -70,7 +70,8 @@ def _home() -> None:
             """
         )
 
-    _onboarding_panel()
+    if (get_current_user() or {}).get("role") != "guest":
+        _onboarding_panel()
 
 
 def _onboarding_panel() -> None:
@@ -213,6 +214,11 @@ _nav = {
             st.Page(str(_pages / "laboratories.py"), title="Laboratories", icon="🔬"),
             st.Page(str(_pages / "persons.py"), title="Persons", icon="👤"),
             st.Page(str(_pages / "procedures.py"), title="Procedures", icon="📋"),
+            st.Page(str(_pages / "datasets.py"), title="Datasets", icon="🗂️"),
+        ],
+        "Access": [
+            st.Page(str(_pages / "organization.py"), title="Organization", icon="🏢"),
+            st.Page(str(_pages / "campaign_access.py"), title="Campaign Access", icon="🔑"),
         ],
         "Associations": [
             st.Page(
@@ -256,7 +262,10 @@ _nav = {
         ],
     }
 
-if _user:
+if _user and _user.get("role") == "guest":
+    # Guests reach only the campaigns they were given a role in.
+    pg = st.navigation({"": [_nav[""][0]], "Access": [_nav["Access"][1]]})
+elif _user:
     pg = st.navigation(_nav)
 else:
     # Same URL paths as the authenticated nav (title/icon-derived), all routed
@@ -278,6 +287,7 @@ else:
 # Persistent sidebar content — added after st.navigation() per Streamlit ≥1.41 requirement
 if _user:
     with st.sidebar:
+        render_org_sidebar()
         st.write(f"Logged in as: **{_user['full_name']}**")
         if st.button("Sign out"):
             logout()

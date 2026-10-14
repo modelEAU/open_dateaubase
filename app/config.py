@@ -35,6 +35,10 @@ class Settings:
     APP_TITLE: str = field(
         default_factory=lambda: os.getenv("APP_TITLE", "open_datEAUbase")
     )
+    # Where users open the app; invite links point here.
+    APP_PUBLIC_URL: str = field(
+        default_factory=lambda: os.getenv("APP_PUBLIC_URL", "http://localhost:8501")
+    )
     APP_VERSION: str = field(
         default_factory=lambda: os.getenv("APP_VERSION", "1.0.0")
     )

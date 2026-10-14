@@ -1,0 +1,138 @@
+"""Campaign Access — a campaign's sampling points and channels; its admins manage collaborators."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_project_root = str(Path(__file__).resolve().parent.parent.parent)
+if _project_root not in sys.path:
+    sys.path.insert(0, _project_root)
+
+import pandas as pd
+import streamlit as st
+
+from app.api_client import (
+    APIError,
+    add_campaign_channel,
+    invite_campaign_guest,
+    list_campaign_channels,
+    list_campaign_members,
+    list_campaign_sampling_points,
+    list_campaigns,
+    list_channel_lookup,
+    list_org_members,
+    remove_campaign_channel,
+    remove_campaign_member,
+    set_campaign_member,
+)
+from app.auth import org_role, show_invite
+from app.components.kind_select import pick_id
+
+CAMPAIGN_ROLES = ["viewer", "editor", "admin"]
+
+st.title("Campaign Access")
+
+try:
+    campaigns = list_campaigns()
+    campaigns = campaigns.get("items", []) if isinstance(campaigns, dict) else campaigns
+except APIError as e:
+    st.error(f"Cannot load campaigns: {e.message}")
+    st.stop()
+
+if not campaigns:
+    st.info("No campaigns to show.")
+    st.stop()
+
+names = {c["campaign_id"]: c["name"] for c in campaigns}
+campaign_id = st.selectbox(
+    "Campaign",
+    list(names),
+    format_func=names.get,
+    key="ca_campaign",
+    help="Guests see only the campaigns they were given a role in.",
+)
+campaign = next(c for c in campaigns if c["campaign_id"] == campaign_id)
+st.caption(f"From {campaign.get('start_date') or 'no start date'} to {campaign.get('end_date') or 'ongoing'}")
+
+try:
+    sampling_points = list_campaign_sampling_points(campaign_id)
+    channels = list_campaign_channels(campaign_id)
+except APIError as e:
+    st.error(e.message)
+    st.stop()
+
+st.subheader("Sampling points")
+st.dataframe(pd.DataFrame(sampling_points), use_container_width=True, hide_index=True)
+st.subheader("Channels")
+st.dataframe(pd.DataFrame(channels), use_container_width=True, hide_index=True)
+
+# Collaborators are listed to campaign admins only; anyone else gets a refusal.
+try:
+    collaborators = list_campaign_members(campaign_id)
+except APIError:
+    st.stop()
+
+st.subheader("Collaborators")
+st.dataframe(pd.DataFrame(collaborators), use_container_width=True, hide_index=True)
+
+if org_role() == "admin":
+    people = {m["user_id"]: f"{m['full_name']} <{m['email']}> ({m['role']})" for m in list_org_members()}
+    person = pick_id(
+        "Person",
+        people,
+        key="ca_person",
+        help="Only people already in the organization; invite a new guest below.",
+    )
+else:
+    person = st.number_input(
+        "User ID",
+        min_value=1,
+        step=1,
+        value=None,
+        key="ca_person_id",
+        help="The account's ID from the Organization page; only people already in the organization.",
+    )
+role = st.selectbox(
+    "Campaign role",
+    CAMPAIGN_ROLES,
+    key="ca_role",
+    help="Viewers read the campaign's data within its dates; editors also add to it; admins manage access.",
+)
+col_set, col_remove = st.columns(2)
+try:
+    if col_set.button("Give role", key="ca_set", disabled=person is None):
+        set_campaign_member(campaign_id, int(person), role)
+        st.rerun()
+    if col_remove.button("Remove from campaign", key="ca_remove", type="secondary", disabled=person is None):
+        remove_campaign_member(campaign_id, int(person))
+        st.rerun()
+    if st.button("Invite a guest with this role", key="ca_invite"):
+        show_invite(invite_campaign_guest(campaign_id, role))
+except APIError as e:
+    st.error(e.message)
+
+st.subheader("Channel list")
+in_campaign = {c["channel_id"] for c in channels}
+options = {c["channel_id"]: c["name"] for c in list_channel_lookup()}
+add = pick_id(
+    "Add a channel",
+    {i: name for i, name in options.items() if i not in in_campaign},
+    key="ca_add_channel",
+    help="Only your organization's own channels.",
+)
+drop = pick_id(
+    "Remove a channel",
+    {i: options.get(i, f"#{i}") for i in sorted(in_campaign)},
+    key="ca_drop_channel",
+    help="Collaborators stop seeing its data in this campaign.",
+)
+try:
+    if add is not None and st.button("Add", key="ca_add"):
+        add_campaign_channel(campaign_id, add)
+        st.rerun()
+    if drop is not None and st.button("Remove", key="ca_drop", type="secondary"):
+        remove_campaign_channel(campaign_id, drop)
+        st.rerun()
+except APIError as e:
+    st.error(e.message)

@@ -55,6 +55,28 @@ def _channel_fields() -> list[dict]:
     return fields
 
 
+def _dataset_fields() -> list[dict]:
+    """Dataset form: YAML columns under DatasetIn's names, plus its channel list.
+
+    Creation time and author are set server-side.
+    """
+    fields = load_table("Dataset").build_form_fields(
+        exclude={"created_on", "created_by_person_id"},
+        overrides={"start_date_time": {"name": "start_datetime"}, "end_date_time": {"name": "end_datetime"}},
+    )
+    fields.append(
+        {
+            "name": "channel_ids",
+            "type": "multiselect",
+            "required": False,
+            "label": "Channels",
+            "help": "The channels whose data the dataset covers; only your organization's own.",
+            "options_fn": "list_channel_lookup",
+        }
+    )
+    return fields
+
+
 def _explicit(fields: list[dict]) -> Callable[[], list[dict]]:
     """For entities whose API request schema diverges too far from the YAML to
     derive (renamed date fields, anchor-derived ids, non-column list inputs).
@@ -98,6 +120,7 @@ FORM_FIELD_BUILDERS: dict[str, Callable[[], list[dict]]] = {
     # ChannelIn carries no unit (a channel's unit follows its parameter);
     # produced_by_step_id is included (manual link to a derived channel's step).
     "channel": _channel_fields,
+    "dataset": _dataset_fields,
     # --- explicit: API schema diverges from YAML too far to derive -----------
     # CampaignIn renames the YAML *DateTime columns to start_date/end_date.
     "campaign": _explicit(
@@ -167,6 +190,7 @@ FORM_FIELD_BUILDERS: dict[str, Callable[[], list[dict]]] = {
     # ChannelIn carries no unit (a channel's unit follows its parameter); the
     # port is re-added by _channel_fields (dropped from YAML by F3).
     "channel": _channel_fields,
+    "dataset": _dataset_fields,
     # --- need rename: API name diverges from YAML→snake ---------------------
     # EquipmentIn uses model_id; is_active/storage_location are managed via the
     # commission/decommission lifecycle endpoints, not the edit form.

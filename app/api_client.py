@@ -321,6 +321,12 @@ def list_channels(
     return _request("GET", "/channels", params=params)
 
 
+def list_channel_lookup() -> list[dict]:
+    """The organization's channels for pickers (id + tag name)."""
+    items = list_channels(page_size=1000).get("items", [])
+    return [{"channel_id": c["channel_id"], "name": c["tag_name"]} for c in items]
+
+
 def get_channel(channel_id: int) -> dict:
     return _request("GET", f"/channels/{channel_id}")
 
@@ -1650,6 +1656,10 @@ def list_datasets() -> list[dict]:
 
 def create_dataset(data: dict) -> dict:
     return _request("POST", "/datasets", json=data)
+
+
+def update_dataset(dataset_id: int, data: dict) -> dict:
+    return _request("PATCH", f"/datasets/{dataset_id}", json=data)
 
 
 def share_dataset(dataset_id: int, org_id: int) -> dict:

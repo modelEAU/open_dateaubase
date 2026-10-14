@@ -6,7 +6,7 @@ import os
 
 import streamlit as st
 
-from app.api_client import APIError, accept_invite, clear_lookup_caches, get_me, login
+from app.api_client import APIError, accept_invite, clear_lookup_caches, get_me, list_my_orgs, login
 from app.api_client import switch_org as api_switch_org
 
 # Session keys that outlive an organization switch; everything else belongs to
@@ -103,6 +103,47 @@ def switch_org(org_id: int) -> None:
     st.rerun()
 
 
+def show_invite(invite: dict) -> None:
+    """Show a freshly created invite's link; its code is never shown again."""
+    from app.config import settings
+
+    st.success("Invite created. Copy the link now; it is shown only once.")
+    st.code(f"{settings.APP_PUBLIC_URL}/?invite={invite['token']}", language=None)
+    st.caption(f"Works once, until {invite['expires_at']}.")
+
+
+def render_org_sidebar() -> None:
+    """Badge naming the active organization and role, with a switcher when there is a choice."""
+    user = get_current_user() or {}
+    if "_my_orgs" not in st.session_state:
+        try:
+            st.session_state["_my_orgs"] = list_my_orgs()
+        except APIError:
+            st.session_state["_my_orgs"] = []
+    orgs = st.session_state["_my_orgs"]
+    names = {o["org_id"]: o["name"] for o in orgs}
+    active = user.get("org_id")
+    role = "platform admin" if user.get("is_platform_admin") else user.get("role") or "no role"
+    st.markdown(f"🏢 **{names.get(active, 'No organization')}** · {role}")
+    if len(orgs) < 2:
+        return
+    labels = {o["org_id"]: o["name"] if o["role"] else f"{o['name']} (enter as platform admin)" for o in orgs}
+    ids = list(labels)
+    choice = st.selectbox(
+        "Switch organization",
+        ids,
+        index=ids.index(active) if active in ids else None,
+        format_func=labels.get,
+        key="_org_switch",
+        help="Each organization's data is separate; switching reloads the app in the one you pick.",
+    )
+    if choice is not None and choice != active:
+        try:
+            switch_org(choice)
+        except APIError as e:
+            st.error(e.message)
+
+
 def logout() -> None:
     st.session_state["authenticated"] = False
     st.session_state["access_token"] = None
@@ -132,6 +173,8 @@ def _show_auth_page() -> None:
     st.title("open_datEAUbase")
     st.caption("Water quality data management")
 
+    if st.query_params.get("invite"):
+        st.info("You have an invite: open **Join with an invite** to accept it.")
     tab_login, tab_invite = st.tabs(["Sign in", "Join with an invite"])
 
     with tab_login:
@@ -164,6 +207,7 @@ def _show_auth_page() -> None:
         with st.form("invite_form"):
             token = st.text_input(
                 "Invite code",
+                value=st.query_params.get("invite", ""),
                 key="invite_token",
                 help="The one-time code from the invite link an organization admin sent you.",
             )

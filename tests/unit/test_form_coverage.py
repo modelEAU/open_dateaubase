@@ -30,6 +30,7 @@ from api.v1.endpoints.persons import PersonIn
 from api.v1.schemas.annotations import AnnotationCreate
 from api.v1.schemas.campaigns import CampaignIn
 from api.v1.schemas.channel import ChannelIn, ParameterIn, UnitIn
+from api.v1.schemas.dataset import DatasetIn
 from api.v1.schemas.control_loop import ControlLoopCreateRequest
 from api.v1.schemas.equipment import EquipmentIn, EquipmentModelIn
 from api.v1.schemas.events import EventKindIn
@@ -52,6 +53,7 @@ from api.v1.schemas.signal_interface import DasCreateIn, SignalInterfaceIn
 
 # entity slug -> request schema whose fields the form must cover exactly.
 ENTITY_SCHEMA = {
+    "dataset": DatasetIn,
     "campaign_kind": CampaignKindIn,
     "equipment_event_kind": EquipmentEventKindIn,
     "event_kind": EventKindIn,
