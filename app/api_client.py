@@ -1787,22 +1787,40 @@ def get_event_maintenance_drift(event_id: int) -> dict:
 # pages re-fetch on every Streamlit rerun (i.e. on every keystroke/widget
 # change), hammering the API. Wrap them all in st.cache_data so repeated reads
 # within the TTL are served from memory. Auto-discovery keeps new lookups
-# cached without touching this block. Mutations invalidate via
-# clear_lookup_caches() (called by generic_crud after create/update/delete).
+# cached without touching this block. Entries are keyed by the access token, as
+# the cache is shared by every session and each token sees one organization's
+# rows. Mutations invalidate via clear_lookup_caches() (called by generic_crud
+# after create/update/delete).
+import functools as _functools
 import types as _types
 
 _LOOKUP_TTL_SECONDS = 60
 
-_CACHED_LOOKUP_NAMES = sorted(
-    name
+_UNCACHED_LOOKUPS = {
+    name: obj
     for name, obj in list(globals().items())
     if name.startswith("list_")
     and name.endswith("_lookup")
     and isinstance(obj, _types.FunctionType)
-)
+}
 
-for _name in _CACHED_LOOKUP_NAMES:
-    globals()[_name] = st.cache_data(ttl=_LOOKUP_TTL_SECONDS)(globals()[_name])
+
+@st.cache_data(ttl=_LOOKUP_TTL_SECONDS)
+def _cached_lookup(name: str, token: str | None, args: tuple, kwargs: tuple) -> Any:
+    return _UNCACHED_LOOKUPS[name](*args, **dict(kwargs))
+
+
+def _keyed_by_token(name: str):
+    @_functools.wraps(_UNCACHED_LOOKUPS[name])
+    def lookup(*args, **kwargs):
+        token = st.session_state.get("access_token")
+        return _cached_lookup(name, token, args, tuple(sorted(kwargs.items())))
+
+    return lookup
+
+
+for _name in _UNCACHED_LOOKUPS:
+    globals()[_name] = _keyed_by_token(_name)
 
 
 def clear_lookup_caches() -> None:
@@ -1811,8 +1829,4 @@ def clear_lookup_caches() -> None:
     Call after any create/update/delete so freshly changed reference data is
     visible immediately instead of waiting for the cache TTL to expire.
     """
-    for _name in _CACHED_LOOKUP_NAMES:
-        fn = globals().get(_name)
-        clear = getattr(fn, "clear", None)
-        if callable(clear):
-            clear()
+    _cached_lookup.clear()

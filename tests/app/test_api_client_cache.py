@@ -43,3 +43,16 @@ def test_clear_lookup_caches_forces_refetch():
         api.clear_lookup_caches()
         api.list_sites_lookup()
     assert calls["n"] == 2  # cache cleared between reads -> two API calls
+
+
+def test_lookups_are_cached_per_access_token():
+    """Sessions in different organizations must never share cached lookups."""
+    api.clear_lookup_caches()
+    factory, calls = _counting_get_client()
+    with patch("app.api_client._get_client", side_effect=factory), patch.object(api.st, "session_state", {}) as state:
+        state["access_token"] = "org-a"
+        api.list_sites_lookup()
+        state["access_token"] = "org-b"
+        api.list_sites_lookup()
+        api.list_sites_lookup()
+    assert calls["n"] == 2
