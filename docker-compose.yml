@@ -34,6 +34,8 @@ services:
     restart: "no"
     env_file:
       - .env.docker
+    environment:
+      SEED_DEMO: ${SEED_DEMO:-1}   # SEED_DEMO=0: a new install with no organization, opening on setup
     depends_on:
       - db
     volumes:

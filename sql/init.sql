@@ -23,7 +23,12 @@ GO
 
 -- Demo seed: TEST_ site, process units, sampling points, persons, campaigns, analysis
 -- series, and a pre-built LabPanel. Safe for the importer — no Equipment or Channel rows.
+-- Skipped with SEED_DEMO=0: the install then has no organization and opens on setup.
+IF N'$(SEED_DEMO)' = N'0' SET NOEXEC ON;
+GO
 :r /sql/seed_demo.sql
+GO
+SET NOEXEC OFF;
 GO
 
 -- Row-level security last, once the seed has landed (generated with the schema).
