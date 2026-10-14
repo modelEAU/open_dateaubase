@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from api.database import get_connection, get_db, transaction
 from ..repositories.audit_repository import AuditRepository
 from ..repositories.auth_repository import AuthRepository
-from ..schemas.auth import AcceptInviteRequest, AuthResponse, LoginRequest, SwitchOrgRequest, UserOut
+from ..schemas.auth import AcceptInviteRequest, AuthResponse, LoginRequest, OrgChoice, SwitchOrgRequest, UserOut
 from ..services.auth_service import AuthService, service_principal
 
 router = APIRouter()
@@ -121,6 +121,15 @@ def switch_org(
     finally:
         conn.close()
     return result
+
+
+@router.get("/orgs", response_model=list[OrgChoice])
+def orgs(current_user=Depends(get_current_user), repo: AuthRepository = Depends(get_auth_repo)):
+    """Organizations the caller can switch into; a platform admin may enter any."""
+    if current_user.get("service_token_id") is not None:
+        org_id = current_user["org_id"]
+        return [{"org_id": org_id, "name": repo.org_name(org_id), "role": current_user["role"]}]
+    return repo.list_orgs(current_user["user_id"], every_org=bool(current_user.get("is_platform_admin")))
 
 
 @router.get("/me", response_model=UserOut)

@@ -205,6 +205,29 @@ class AuthRepository:
         self.conn.commit()
         cursor.close()
 
+    def list_orgs(self, user_id: int, every_org: bool = False) -> list[dict]:
+        """Organizations the user can enter, with their role there (None where not a member)."""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            "SELECT o.[Organization_ID], o.[Name], m.[Role] FROM dbo.[Organization] o "
+            "LEFT JOIN dbo.[Membership] m ON m.[Organization_ID] = o.[Organization_ID] "
+            "AND m.[UserAccount_ID] = ? "
+            "WHERE m.[Membership_ID] IS NOT NULL OR ? = 1 ORDER BY o.[Name]",
+            user_id,
+            1 if every_org else 0,
+        )
+        rows = [{"org_id": r[0], "name": r[1], "role": r[2]} for r in cursor.fetchall()]
+        cursor.close()
+        return rows
+
+    def org_name(self, org_id: int) -> Optional[str]:
+        cursor = self.conn.cursor()
+        row = cursor.execute(
+            "SELECT [Name] FROM dbo.[Organization] WHERE [Organization_ID] = ?", org_id
+        ).fetchone()
+        cursor.close()
+        return row[0] if row else None
+
     def create_org(self, name: str) -> int:
         cursor = self.conn.cursor()
         row = cursor.execute(

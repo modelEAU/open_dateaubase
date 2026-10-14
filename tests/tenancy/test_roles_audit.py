@@ -223,3 +223,14 @@ def test_an_admin_with_a_co_admin_can_step_down(org):
         headers = _auth(people, "admin", org_id)
         assert client.patch(f"/api/v1/org/members/{alice}", json={"role": "admin"}, headers=headers).status_code == 200
         assert client.patch(f"/api/v1/org/members/{admin}", json={"role": "member"}, headers=headers).status_code == 200
+
+
+def test_orgs_lists_memberships_and_every_org_for_a_platform_admin(org):
+    org_id, people = org
+    with TestClient(app) as client:
+        mine = client.get("/api/v1/auth/orgs", headers=_auth(people, "alice", org_id)).json()
+        everything = client.get("/api/v1/auth/orgs", headers=_auth(people, "root", org_id)).json()
+
+    assert [(o["org_id"], o["role"]) for o in mine] == [(org_id, "member")]
+    entry = next(o for o in everything if o["org_id"] == org_id)
+    assert entry["role"] is None and len(everything) > 1

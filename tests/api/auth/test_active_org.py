@@ -161,3 +161,38 @@ def test_switch_org_endpoint_ensures_person_in_the_new_org(client_with_repo):
     get_connection.assert_called_once_with(9, user_id=0)
     person_repo.ensure_person.assert_called_once()
     get_connection.return_value.close.assert_called_once()
+
+
+def _orgs_as(client_with_repo, principal):
+    client, repo = client_with_repo
+    repo.list_orgs.return_value = [{"org_id": 1, "name": "modelEAU", "role": "admin"}]
+    repo.org_name.return_value = "modelEAU"
+    app.dependency_overrides[get_current_user] = lambda: principal
+    try:
+        resp = client.get("/api/v1/auth/orgs")
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+    return resp, repo
+
+
+def test_orgs_lists_the_users_memberships(client_with_repo):
+    resp, repo = _orgs_as(client_with_repo, {**_user(), "is_platform_admin": False, "org_id": 1, "role": "admin"})
+
+    assert resp.status_code == 200
+    assert resp.json() == [{"org_id": 1, "name": "modelEAU", "role": "admin"}]
+    repo.list_orgs.assert_called_once_with(1, every_org=False)
+
+
+def test_orgs_lists_every_org_for_a_platform_admin(client_with_repo):
+    _, repo = _orgs_as(client_with_repo, {**_user(), "is_platform_admin": True, "org_id": 1, "role": "admin"})
+
+    repo.list_orgs.assert_called_once_with(1, every_org=True)
+
+
+def test_orgs_for_a_service_token_is_only_its_own(client_with_repo):
+    principal = {**_user(user_id=0), "is_platform_admin": False, "org_id": 1, "role": "member", "service_token_id": 5}
+    resp, repo = _orgs_as(client_with_repo, principal)
+
+    assert [o["org_id"] for o in resp.json()] == [1]
+    repo.list_orgs.assert_not_called()
+    repo.org_name.assert_called_once_with(1)

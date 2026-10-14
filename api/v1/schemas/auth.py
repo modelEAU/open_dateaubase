@@ -32,6 +32,12 @@ class UserOut(BaseModel):
     role: str | None = None
 
 
+class OrgChoice(BaseModel):
+    org_id: int
+    name: str
+    role: str | None = None
+
+
 class AuthResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
