@@ -261,7 +261,7 @@ def test_guest_editor_adds_observations_on_campaign_channels_only(world):
         _with_guests(client, world, campaign)
         start, end = _dates(client, world, campaign)
         url = f"/api/v1/campaigns/{campaign}/channels/{world['channel']}/observations"
-        inside = start + timedelta(microseconds=123)
+        inside = start + timedelta(seconds=7)
         world["written"] = [inside]
 
         assert client.post(url, json=[{"timestamp": inside.isoformat(), "value": 1.5}], headers=_as(world, "gus")).status_code == 403
