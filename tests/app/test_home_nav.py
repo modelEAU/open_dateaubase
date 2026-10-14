@@ -29,7 +29,10 @@ def test_signed_out_shows_login_and_no_sign_out():
 
 def test_signed_in_keeps_the_sidebar_session_controls():
     user = {"user_id": 1, "full_name": "Test User", "email": "t@example.com"}
-    with patch("app.api_client.get_health", return_value={"api_version": "x"}):
+    with (
+        patch("app.api_client.get_health", return_value={"api_version": "x"}),
+        patch("app.auth.list_my_orgs", return_value=[]),
+    ):
         at = AppTest.from_file(HOME)
         at.session_state["authenticated"] = True
         at.session_state["user"] = user
