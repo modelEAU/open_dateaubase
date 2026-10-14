@@ -19,6 +19,7 @@ from app.components.form_specs import get_form_fields
 from app.components.generic_crud import render_crud_page
 
 render_crud_page(
+    shared=True,
     title="Quality Codes",
     pk_field="quality_code_id",
     form_fields=get_form_fields("quality_code"),

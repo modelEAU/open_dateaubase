@@ -22,6 +22,7 @@ import streamlit as st
 
 import app.api_client as _api
 from app.api_client import APIError
+from app.auth import is_platform_admin
 from app.components.form_dialog import create_form_dialog, edit_form_dialog
 from app.components.id_format import humanize_id_columns
 
@@ -37,6 +38,7 @@ def render_crud_page(
     label_field: str = "name",
     embedded: bool = False,
     caption: str | None = None,
+    shared: bool = False,
 ) -> bool | None:
     """Render CRUD list + create/edit/delete.
 
@@ -53,6 +55,8 @@ def render_crud_page(
     delete_fn:   Callable(pk: int) -> None. Omit to hide Delete.
     label_field: Field name in Edit dialog title (default "name").
     caption:     Optional line under the title, e.g. to explain a read-only page.
+    shared:      The table is shared by every organization: read-only unless
+                 the signed-in account is a platform admin.
     embedded:    If True, skip container-level chrome (title, full-width cols)
                  and return True when a mutation (create/update/delete) is
                  performed so the caller can refresh.
@@ -61,6 +65,10 @@ def render_crud_page(
     # callers learn about it through session state rather than a local flag.
     done_key = f"_crud_deleted_{pk_field}"
     _modified = bool(st.session_state.pop(done_key, False))
+
+    if shared and not is_platform_admin():
+        create_fn = update_fn = delete_fn = None
+        caption = "Shared by every organization; only a platform admin can change it."
 
     if not embedded:
         st.title(title)
@@ -125,11 +133,11 @@ def render_crud_page(
                     title=f"Create {title}",
                 )
         with col_edit:
-            btn = st.button(
+            btn = update_fn and st.button(
                 "✏️ Edit", disabled=selected is None, use_container_width=True
             )
         with col_del:
-            btn_del = st.button(
+            btn_del = delete_fn and st.button(
                 "🗑️ Delete",
                 disabled=selected is None,
                 type="secondary",
@@ -146,9 +154,9 @@ def render_crud_page(
                     title=f"Create {title}",
                 )
         with edit_btn_col:
-            btn = st.button("✏️", disabled=selected is None, use_container_width=True)
+            btn = update_fn and st.button("✏️", disabled=selected is None, use_container_width=True)
         with del_btn_col:
-            btn_del = st.button(
+            btn_del = delete_fn and st.button(
                 "🗑️",
                 disabled=selected is None,
                 type="secondary",

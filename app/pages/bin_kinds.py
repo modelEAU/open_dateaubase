@@ -16,6 +16,7 @@ from app.components.generic_crud import render_crud_page
 require_auth()
 
 render_crud_page(
+    shared=True,
     title="Bin Modes",
     pk_field="bin_kind_id",
     form_fields=[

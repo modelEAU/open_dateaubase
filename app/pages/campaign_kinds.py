@@ -22,6 +22,7 @@ from app.components.generic_crud import render_crud_page
 require_auth()
 
 render_crud_page(
+    shared=True,
     title="Campaign Types",
     pk_field="campaign_kind_id",
     form_fields=get_form_fields("campaign_kind"),

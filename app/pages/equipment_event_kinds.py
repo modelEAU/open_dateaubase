@@ -22,6 +22,7 @@ from app.components.generic_crud import render_crud_page
 require_auth()
 
 render_crud_page(
+    shared=True,
     title="Equipment Event Types",
     pk_field="event_type_id",
     form_fields=get_form_fields("equipment_event_kind"),

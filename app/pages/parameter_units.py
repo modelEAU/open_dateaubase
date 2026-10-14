@@ -21,8 +21,12 @@ from app.api_client import (
     list_units_lookup,
     remove_parameter_unit,
 )
+from app.auth import is_platform_admin
 
 st.title("Parameter Units")
+_read_only = not is_platform_admin()
+if _read_only:
+    st.caption("Shared by every organization; only a platform admin can change it.")
 
 try:
     with st.spinner("Loading..."):
@@ -86,7 +90,7 @@ else:
                     key=f"remove_units_{parameter_id}",
                 )
                 remove_rows = remove_sel.get("selection", {}).get("rows", []) if remove_sel else []
-                if st.button("Remove selected", key=f"btn_remove_units_{parameter_id}", disabled=not remove_rows):
+                if st.button("Remove selected", key=f"btn_remove_units_{parameter_id}", disabled=_read_only or not remove_rows):
                     for ri in remove_rows:
                         uid = current_units[ri]["unit_id"]
                         try:
@@ -108,7 +112,7 @@ else:
                     key=f"add_units_select_{parameter_id}",
                     help="The units this parameter may be reported in. These are the only units offered when a series measures this parameter.",
                 )
-                if st.button("Add selected", key=f"btn_add_units_{parameter_id}", disabled=not selected_labels):
+                if st.button("Add selected", key=f"btn_add_units_{parameter_id}", disabled=_read_only or not selected_labels):
                     for label in selected_labels:
                         uid = unit_opts[label]
                         try:

@@ -19,6 +19,7 @@ from app.components.form_specs import get_form_fields
 from app.components.generic_crud import render_crud_page
 
 render_crud_page(
+    shared=True,
     title="Annotation Types",
     pk_field="id",  # AnnotationKindResponse uses "id"
     form_fields=get_form_fields("annotation_kind"),

@@ -19,6 +19,7 @@ from app.components.form_specs import get_form_fields
 from app.components.generic_crud import render_crud_page
 
 render_crud_page(
+    shared=True,
     title="Sample Methods",
     pk_field="sample_collection_kind_id",
     form_fields=get_form_fields("sample_collection_kind"),

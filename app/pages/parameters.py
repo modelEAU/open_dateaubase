@@ -22,10 +22,14 @@ from app.api_client import (
 from app.components.form_dialog import create_form_dialog, edit_form_dialog
 from app.components.form_specs import get_form_fields
 from app.components.id_format import humanize_id_columns
+from app.auth import is_platform_admin
 
 
 
 st.title("Parameters")
+_read_only = not is_platform_admin()
+if _read_only:
+    st.caption("Shared by every organization; only a platform admin can change it.")
 
 # Load parameters
 try:
@@ -73,7 +77,7 @@ _FORM_FIELDS = get_form_fields("parameter")
 # Action buttons
 col1, col2, col3 = st.columns([1, 1, 8])
 with col1:
-    if st.button("➕ New", type="primary"):
+    if st.button("➕ New", type="primary", disabled=_read_only):
         create_form_dialog(
             fields=_FORM_FIELDS,
             on_submit=lambda data: handle_create_parameter(data),
@@ -105,7 +109,7 @@ else:
     selected_item = None
 
 with col2:
-    if st.button("✏️ Edit", disabled=selected_item is None):
+    if st.button("✏️ Edit", disabled=_read_only or selected_item is None):
         if selected_item:
             edit_form_dialog(
                 item_data=selected_item,
@@ -117,6 +121,6 @@ with col2:
             )
 
 with col3:
-    if st.button("🗑️ Delete", disabled=selected_item is None, type="secondary"):
+    if st.button("🗑️ Delete", disabled=_read_only or selected_item is None, type="secondary"):
         if selected_item:
             handle_delete_parameter(selected_item["parameter_id"])

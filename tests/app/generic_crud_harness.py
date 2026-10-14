@@ -49,4 +49,5 @@ render_crud_page(
     label_field="name",
     embedded=cfg.get("embedded", False),
     caption=cfg.get("caption"),
+    shared=cfg.get("shared", False),
 )

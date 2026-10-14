@@ -22,10 +22,14 @@ from app.api_client import (
     update_binning_axis,
 )
 from app.components.schema_registry import describe
+from app.auth import is_platform_admin
 
 
 
 st.title("Measurement Axes (Binning)")
+_read_only = not is_platform_admin()
+if _read_only:
+    st.caption("Shared by every organization; only a platform admin can change it.")
 st.markdown(
     """
     Define the bin structure for spectral or distribution channels.
@@ -135,16 +139,16 @@ else:
 # Action buttons
 col1, col2, col3 = st.columns([1, 1, 1])
 with col1:
-    if st.button("➕ New Axis", type="primary"):
+    if st.button("➕ New Axis", type="primary", disabled=_read_only):
         st.session_state["show_new_axis_dialog"] = True
 with col2:
     edit_disabled = selected_axis_id is None
-    if st.button("✏️ Edit Axis", disabled=edit_disabled):
+    if st.button("✏️ Edit Axis", disabled=_read_only or edit_disabled):
         st.session_state["show_edit_axis_dialog"] = True
         st.session_state["axis_to_edit"] = selected_axis_id
 with col3:
     delete_disabled = selected_axis_id is None
-    if st.button("🗑️ Delete Axis", disabled=delete_disabled, type="secondary"):
+    if st.button("🗑️ Delete Axis", disabled=_read_only or delete_disabled, type="secondary"):
         st.session_state["show_delete_confirm"] = True
         st.session_state["axis_to_delete"] = selected_axis_id
 

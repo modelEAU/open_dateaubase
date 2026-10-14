@@ -22,6 +22,7 @@ from app.components.generic_crud import render_crud_page
 require_auth()
 
 render_crud_page(
+    shared=True,
     title="Process Unit Types",
     pk_field="process_unit_kind_id",
     form_fields=get_form_fields("process_unit_kind"),

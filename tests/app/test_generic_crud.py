@@ -150,3 +150,30 @@ def test_read_only_page_shows_caption():
                "delete": False, "caption": "Read-only vocabulary."})
     assert not at.exception
     assert any("Read-only vocabulary." in c.value for c in at.caption)
+
+
+def _run_as(cfg: dict, platform_admin: bool):
+    at = AppTest.from_file(HARNESS)
+    at.session_state["_crud_cfg"] = cfg
+    at.session_state["user"] = {"user_id": 1, "role": "admin", "is_platform_admin": platform_admin}
+    at.run()
+    return at
+
+
+def test_shared_table_is_read_only_unless_platform_admin():
+    at = _run_as({"list": "ok", "shared": True}, platform_admin=False)
+    assert not at.exception
+    assert len(at.dataframe) == 1
+    assert not at.button
+    assert any("platform admin" in c.value for c in at.caption)
+
+
+def test_platform_admin_edits_shared_table():
+    at = _run_as({"list": "ok", "shared": True}, platform_admin=True)
+    labels = [b.label for b in at.button]
+    assert any("New" in label for label in labels) and any("Edit" in label for label in labels)
+
+
+def test_edit_and_delete_hidden_without_their_functions():
+    at = _run({"list": "ok", "update": False, "delete": False})
+    assert [b.label for b in at.button] == ["➕ New"]

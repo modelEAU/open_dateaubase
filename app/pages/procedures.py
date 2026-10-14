@@ -45,6 +45,7 @@ def _procedure_fields() -> list[dict]:
 
 
 render_crud_page(
+    shared=True,
     title="Procedures",
     pk_field="procedure_id",
     form_fields=_procedure_fields(),

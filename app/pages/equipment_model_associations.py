@@ -24,8 +24,12 @@ from app.api_client import (
     remove_model_parameter,
     remove_model_procedure,
 )
+from app.auth import is_platform_admin
 
 st.title("Equipment Model Associations")
+_read_only = not is_platform_admin()
+if _read_only:
+    st.caption("Shared by every organization; only a platform admin can change it.")
 
 try:
     with st.spinner("Loading..."):
@@ -90,7 +94,7 @@ else:
                         key=f"remove_params_{model_id}",
                     )
                     remove_rows = remove_sel.get("selection", {}).get("rows", []) if remove_sel else []
-                    if st.button("Remove selected", key=f"btn_remove_params_{model_id}", disabled=not remove_rows):
+                    if st.button("Remove selected", key=f"btn_remove_params_{model_id}", disabled=_read_only or not remove_rows):
                         for ri in remove_rows:
                             pid = current_params[ri]["parameter_id"]
                             try:
@@ -111,7 +115,7 @@ else:
                         key=f"add_params_select_{model_id}",
                         help="The parameters this equipment model is able to measure.",
                     )
-                    if st.button("Add selected", key=f"btn_add_params_{model_id}", disabled=not selected_labels):
+                    if st.button("Add selected", key=f"btn_add_params_{model_id}", disabled=_read_only or not selected_labels):
                         for label in selected_labels:
                             pid = param_opts[label]
                             try:
@@ -146,7 +150,7 @@ else:
                         key=f"remove_procs_{model_id}",
                     )
                     remove_rows = remove_sel.get("selection", {}).get("rows", []) if remove_sel else []
-                    if st.button("Remove selected", key=f"btn_remove_procs_{model_id}", disabled=not remove_rows):
+                    if st.button("Remove selected", key=f"btn_remove_procs_{model_id}", disabled=_read_only or not remove_rows):
                         for ri in remove_rows:
                             pid = current_procs[ri]["procedure_id"]
                             try:
@@ -167,7 +171,7 @@ else:
                         key=f"add_procs_select_{model_id}",
                         help="The maintenance or calibration procedures defined for this equipment model.",
                     )
-                    if st.button("Add selected", key=f"btn_add_procs_{model_id}", disabled=not selected_labels):
+                    if st.button("Add selected", key=f"btn_add_procs_{model_id}", disabled=_read_only or not selected_labels):
                         for label in selected_labels:
                             pid = proc_opts[label]
                             try:

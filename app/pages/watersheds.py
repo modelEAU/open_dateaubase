@@ -23,7 +23,7 @@ from app.api_client import (
     update_watershed,
     upsert_land_use,
 )
-from app.auth import require_auth
+from app.auth import is_platform_admin, require_auth
 from app.components.geo_utils import maybe_prefill_area, normalize_geojson_for_folium, validate_geojson
 from app.components.labels import NONE_LABEL
 from app.components.schema_registry import describe
@@ -41,6 +41,9 @@ _LAND_USE_FIELDS = [
 ]
 
 st.title("Watersheds")
+_read_only = not is_platform_admin()
+if _read_only:
+    st.caption("Shared by every organization; only a platform admin can change it.")
 
 
 def _render_map(geojson_data: dict | None, center: tuple[float, float] = (45.5, -73.6)) -> None:
@@ -158,7 +161,7 @@ with st.expander("➕ Create new watershed", expanded=False):
                 help=describe("LandUse", field),
             )
 
-        submitted = st.form_submit_button("Create")
+        submitted = st.form_submit_button("Create", disabled=_read_only)
 
     # GeoJSON upload lives outside the form (file_uploader + form = limitation)
     st.caption("Boundary (optional)")
@@ -318,8 +321,8 @@ with col_form:
                 help=describe("LandUse", field),
             )
 
-        save_btn = st.form_submit_button("Save changes")
-        del_btn = st.form_submit_button("🗑 Delete", type="secondary")
+        save_btn = st.form_submit_button("Save changes", disabled=_read_only)
+        del_btn = st.form_submit_button("🗑 Delete", type="secondary", disabled=_read_only)
 
     # GeoJSON uploader (outside form)
     st.caption("Replace boundary (upload new GeoJSON, or leave blank to keep existing)")
