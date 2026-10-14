@@ -15,6 +15,7 @@ from api.v1.services.auth_service import AuthService
 pytestmark = pytest.mark.no_auth_override
 
 TOKENS = AuthService(None)
+PASSWORD = "correct-horse-battery"
 
 
 @pytest.fixture
@@ -30,9 +31,10 @@ def world(odbc_str, demo_org):
     for name, role in [("admin", "admin"), ("alice", "member"), ("bob", "member"), ("gus", "guest"), ("gil", "guest")]:
         email = f"{name}-{tag}@campaign.test"
         user_id = raw.execute(
-            "INSERT INTO dbo.UserAccount (Email, FullName, PasswordHash) OUTPUT INSERTED.UserAccount_ID VALUES (?, ?, '')",
+            "INSERT INTO dbo.UserAccount (Email, FullName, PasswordHash) OUTPUT INSERTED.UserAccount_ID VALUES (?, ?, ?)",
             email,
             name.title(),
+            TOKENS._hash_password(PASSWORD),
         ).fetchone()[0]
         raw.execute(
             "INSERT INTO dbo.Membership (UserAccount_ID, Organization_ID, Role) VALUES (?, ?, ?)", user_id, demo_org, role
@@ -53,10 +55,10 @@ def world(odbc_str, demo_org):
     point = cur.execute("SELECT TOP 1 SamplingPoint_ID FROM dbo.SamplingPoint ORDER BY SamplingPoint_ID").fetchone()[0]
     conn.close()
 
-    world = {"org": demo_org, "people": people, "emails": emails, "channel": channel_id, "range": (first, last), "point": point}
+    world = {"tag": tag, "extra_users": [], "org": demo_org, "people": people, "emails": emails, "channel": channel_id, "range": (first, last), "point": point}
     yield world
 
-    ids = list(people.values()) + world.get("extra_users", [])
+    ids = list(people.values()) + world["extra_users"]
     marks = ", ".join("?" * len(ids))
     conn = database.get_connection(demo_org)
     cur = conn.cursor()
@@ -90,11 +92,13 @@ def _as(world, name: str) -> dict:
 
 def _campaign(client, world, by: str = "alice", **dates) -> int:
     first, last = world["range"]
+    start = dates.get("start", first + (last - first) / 4)
+    end = dates.get("end", first + (last - first) / 2)
     body = {
         "name": f"campaign-{uuid.uuid4().hex[:6]}",
         "campaign_kind_id": 1,
-        "start_date": dates.get("start", first + (last - first) / 4).isoformat(),
-        "end_date": dates.get("end", first + (last - first) / 2).isoformat(),
+        "start_date": start and start.isoformat(),
+        "end_date": end and end.isoformat(),
     }
     resp = client.post("/api/v1/campaigns", json=body, headers=_as(world, by))
     assert resp.status_code == 201, resp.text
@@ -170,3 +174,47 @@ def test_deleting_a_campaign_drops_its_roles_and_channels(world):
         client.put(f"/api/v1/campaigns/{campaign}/channels/{world['channel']}", headers=_as(world, "alice"))
         assert client.delete(f"/api/v1/campaigns/{campaign}", headers=_as(world, "alice")).status_code == 204
         assert client.get(f"/api/v1/campaigns/{campaign}", headers=_as(world, "alice")).status_code == 404
+
+
+def _accept(client, token: str, email: str, full_name: str | None = None):
+    body = {"token": token, "email": email, "password": PASSWORD, "full_name": full_name}
+    return client.post("/api/v1/auth/invites/accept", json=body)
+
+
+def test_campaign_admin_invites_a_guest_into_the_campaign(world):
+    with TestClient(app) as client:
+        campaign = _campaign(client, world)
+        _campaign(client, world)
+        url = f"/api/v1/campaigns/{campaign}/invites"
+        assert client.post(url, json={"role": "editor"}, headers=_as(world, "bob")).status_code == 403
+        invite = client.post(url, json={"role": "editor"}, headers=_as(world, "alice"))
+        assert invite.status_code == 201
+        assert (invite.json()["role"], invite.json()["campaign_role"]) == ("guest", "editor")
+
+        joined = _accept(client, invite.json()["token"], f"newbie-{world['tag']}@campaign.test", "New Bie")
+        assert joined.status_code == 200, joined.text
+        world["extra_users"].append(joined.json()["user"]["user_id"])
+        headers = {"Authorization": f"Bearer {joined.json()['access_token']}"}
+
+        assert client.get("/api/v1/auth/me", headers=headers).json()["role"] == "guest"
+        assert _ids(client.get("/api/v1/campaigns", headers=headers)) == {campaign}
+        members = client.get(f"/api/v1/campaigns/{campaign}/members", headers=_as(world, "alice")).json()
+        assert {(m["user_id"], m["role"]) for m in members} >= {(joined.json()["user"]["user_id"], "editor")}
+
+
+def test_guest_already_in_the_org_joins_another_campaign(world):
+    with TestClient(app) as client:
+        first = _campaign(client, world)
+        second = _campaign(client, world)
+        client.put(f"/api/v1/campaigns/{first}/members/{world['people']['gus']}", json={"role": "editor"}, headers=_as(world, "alice"))
+        token = client.post(f"/api/v1/campaigns/{second}/invites", json={"role": "viewer"}, headers=_as(world, "alice")).json()["token"]
+
+        assert _accept(client, token, world["emails"]["gus"]).status_code == 200
+        assert _ids(client.get("/api/v1/campaigns", headers=_as(world, "gus"))) == {first, second}
+
+
+def test_guests_are_invited_only_into_dated_campaigns(world):
+    with TestClient(app) as client:
+        campaign = _campaign(client, world, start=None, end=None)
+        resp = client.post(f"/api/v1/campaigns/{campaign}/invites", json={"role": "viewer"}, headers=_as(world, "alice"))
+    assert resp.status_code == 409

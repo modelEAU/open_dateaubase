@@ -8,6 +8,7 @@ from typing import Optional
 import pyodbc
 
 from api.database import stamp_org
+from . import campaign_repository
 
 
 class AuthRepository:
@@ -215,21 +216,31 @@ class AuthRepository:
         return row[0]
 
     def create_invite(
-        self, org_id: int, role: str, token_hash: str, created_by: int, ttl_days: int
+        self,
+        org_id: int,
+        role: str,
+        token_hash: str,
+        created_by: int,
+        ttl_days: int,
+        campaign_id: int | None = None,
+        campaign_role: str | None = None,
     ) -> tuple[int, datetime]:
         """Store an invite; returns its id and UTC expiry."""
         cursor = self.conn.cursor()
         row = cursor.execute(
             """
-            INSERT INTO dbo.[Invite] ([Organization_ID], [Role], [TokenHash], [ExpiresAt], [CreatedByAccount_ID])
+            INSERT INTO dbo.[Invite]
+                ([Organization_ID], [Role], [TokenHash], [ExpiresAt], [CreatedByAccount_ID], [Campaign_ID], [CampaignRole])
             OUTPUT INSERTED.[Invite_ID], INSERTED.[ExpiresAt]
-            VALUES (?, ?, ?, DATEADD(day, ?, SYSUTCDATETIME()), ?)
+            VALUES (?, ?, ?, DATEADD(day, ?, SYSUTCDATETIME()), ?, ?, ?)
             """,
             org_id,
             role,
             token_hash,
             ttl_days,
             created_by,
+            campaign_id,
+            campaign_role,
         ).fetchone()
         self.conn.commit()
         cursor.close()
@@ -244,14 +255,17 @@ class AuthRepository:
         row = cursor.execute(
             """
             UPDATE dbo.[Invite] SET [AcceptedAt] = SYSUTCDATETIME()
-            OUTPUT INSERTED.[Invite_ID], INSERTED.[Organization_ID], INSERTED.[Role]
+            OUTPUT INSERTED.[Invite_ID], INSERTED.[Organization_ID], INSERTED.[Role],
+                   INSERTED.[Campaign_ID], INSERTED.[CampaignRole]
             WHERE [TokenHash] = ? AND [AcceptedAt] IS NULL AND [ExpiresAt] > SYSUTCDATETIME()
             """,
             token_hash,
         ).fetchone()
         self.conn.commit()
         cursor.close()
-        return {"invite_id": row[0], "org_id": row[1], "role": row[2]} if row else None
+        if row is None:
+            return None
+        return {"invite_id": row[0], "org_id": row[1], "role": row[2], "campaign_id": row[3], "campaign_role": row[4]}
 
     def set_invite_acceptor(self, invite_id: int, user_id: int) -> None:
         cursor = self.conn.cursor()
@@ -262,3 +276,7 @@ class AuthRepository:
         )
         self.conn.commit()
         cursor.close()
+
+    def add_campaign_role(self, campaign_id: int, user_id: int, role: str) -> None:
+        """Give the user ``role`` in the campaign; the connection must be stamped."""
+        campaign_repository.set_collaborator(self.conn, campaign_id, user_id, role)

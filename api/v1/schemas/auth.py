@@ -6,6 +6,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
+from .campaigns import CampaignRole
 from .org import OrgRole
 
 
@@ -50,6 +51,8 @@ class InviteOut(BaseModel):
     role: OrgRole
     token: str
     expires_at: datetime
+    campaign_id: int | None = None
+    campaign_role: CampaignRole | None = None
 
 
 class AcceptInviteRequest(BaseModel):

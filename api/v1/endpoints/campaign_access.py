@@ -12,7 +12,10 @@ from api.database import get_db, transaction
 from ..dependencies import campaign_role, require_org_role
 from ..repositories import campaign_repository, dataset_repository, org_repository
 from ..repositories.audit_repository import AuditRepository
+from ..repositories.auth_repository import AuthRepository
+from ..schemas.auth import InviteOut
 from ..schemas.campaigns import CampaignChannelOut, CampaignOut, CampaignRoleIn, CollaboratorOut
+from ..services.auth_service import AuthService
 
 router = APIRouter()
 
@@ -91,6 +94,29 @@ def remove_collaborator(campaign_id: int, user_id: int, admin: dict = Depends(ca
             details={"user_id": user_id},
         )
     return Response(status_code=204)
+
+
+@router.post("/{campaign_id:int}/invites", response_model=InviteOut, status_code=201)
+def invite_guest(campaign_id: int, body: CampaignRoleIn, admin: dict = Depends(campaign_admin), conn=Depends(get_db)):
+    """Create a one-time invite that makes its acceptor a guest of the organization
+    with ``role`` in this campaign (campaign admins). The token is shown only once.
+    """
+    if campaign_repository.get_campaign_by_id(conn, campaign_id)["start_date"] is None:
+        raise HTTPException(
+            status_code=409, detail="Set the campaign's start date before inviting guests; they see only its dates."
+        )
+    with transaction(conn) as tx:
+        invite = AuthService(AuthRepository(tx)).create_invite(
+            admin["org_id"], "guest", admin["user_id"], campaign_id, body.role
+        )
+        AuditRepository(tx).log(
+            action="INVITE_CREATE",
+            resource_type="Invite",
+            user_id=admin["user_id"],
+            resource_id=str(invite["invite_id"]),
+            details={"role": "guest", "campaign_id": campaign_id, "campaign_role": body.role},
+        )
+    return invite
 
 
 # --- channel list ------------------------------------------------------------

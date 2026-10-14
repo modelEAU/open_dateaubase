@@ -111,19 +111,38 @@ class AuthService:
             "platform_admin_entry": not member,
         }
 
-    def create_invite(self, org_id: int, role: str, created_by: int) -> dict:
+    def create_invite(
+        self,
+        org_id: int,
+        role: str,
+        created_by: int,
+        campaign_id: int | None = None,
+        campaign_role: str | None = None,
+    ) -> dict:
+        """A one-time invite into ``org_id``; with ``campaign_id`` it also grants
+        ``campaign_role`` in that campaign."""
         token = secrets.token_urlsafe(32)
         invite_id, expires_at = self.repo.create_invite(
-            org_id, role, hash_invite_token(token), created_by, INVITE_TTL_DAYS
+            org_id, role, hash_invite_token(token), created_by, INVITE_TTL_DAYS, campaign_id, campaign_role
         )
-        return {"invite_id": invite_id, "org_id": org_id, "role": role, "token": token, "expires_at": expires_at}
+        return {
+            "invite_id": invite_id,
+            "org_id": org_id,
+            "role": role,
+            "token": token,
+            "expires_at": expires_at,
+            "campaign_id": campaign_id,
+            "campaign_role": campaign_role,
+        }
 
     def accept_invite(self, token: str, email: str, password: str, full_name: str | None) -> dict:
         """Join the invite's organization, creating the account if the e-mail has none.
 
-        An existing account proves itself with its password. Run inside a
-        transaction on an unstamped connection: a refused accept must leave the
-        invite unused. ``invite_id`` in the result names the invite for the audit.
+        An existing account proves itself with its password. A campaign invite
+        also grants its campaign role; an existing member accepting one keeps
+        their organization role. Run inside a transaction on an unstamped
+        connection: a refused accept must leave the invite unused. ``invite_id``
+        in the result names the invite for the audit.
         """
         invite = self.repo.consume_invite(hash_invite_token(token))
         if invite is None:
@@ -134,6 +153,7 @@ class AuthService:
         org_id = invite["org_id"]
 
         user = self.repo.get_user_by_email(email)
+        member = False
         if user is None:
             if not full_name:
                 raise HTTPException(
@@ -146,14 +166,19 @@ class AuthService:
         elif not user["is_active"]:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This account is inactive.")
         elif self.repo.is_member(user["user_id"], org_id):
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT, detail="You are already a member of this organization."
-            )
+            if invite.get("campaign_id") is None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT, detail="You are already a member of this organization."
+                )
+            member = True
 
-        self.repo.add_membership(user["user_id"], org_id, invite["role"])
+        if not member:
+            self.repo.add_membership(user["user_id"], org_id, invite["role"])
         self.repo.set_invite_acceptor(invite["invite_id"], user["user_id"])
         self.repo.enter_org(org_id)
         self.repo.ensure_person(user["email"], user["full_name"])
+        if invite.get("campaign_id") is not None:
+            self.repo.add_campaign_role(invite["campaign_id"], user["user_id"], invite["campaign_role"])
         return {
             "access_token": self._generate_token(user["user_id"], user["email"], org_id),
             "token_type": "bearer",
