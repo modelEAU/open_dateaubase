@@ -135,6 +135,24 @@ retention knob.
     -Uninstall
 ```
 
+### First run: the setup wizard
+
+A database deployed without seed data has no organization yet. Until one
+exists, the app shows only a setup wizard:
+
+1. Open the app. The API then logs the one-time setup code: search the API's
+   logs (`<LogDir>\api\`) for `Finish setup in the app with the code`.
+2. In the wizard, enter the code, create your account (it becomes the platform
+   admin) and name the first organization (you become its admin). Leave
+   **Load demo data** off for staging and production.
+3. On the **Organization** page, create a service token for the importer and
+   put it in the environment file as `API_SERVICE_TOKEN`, then restart the
+   importer task. The token is shown once.
+
+The code stops working once setup completes, and the wizard never appears on
+a database that already has an organization. Restarting the API before setup
+completes issues a new code.
+
 ---
 
 ## 3. Logging

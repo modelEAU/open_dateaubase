@@ -30,7 +30,7 @@ curl -X POST http://localhost:8000/api/v1/auth/invites/accept \
   -d '{"token": "...", "email": "you@example.org", "full_name": "Your Name", "password": "at-least-8-chars"}'
 ```
 
-Leave out `full_name` if you already have an account; the password must then be that account's. Platform admins create organizations with `POST /api/v1/orgs` (`{"name": ...}`), which returns the invite for the organization's first admin.
+Leave out `full_name` if you already have an account; the password must then be that account's. A new install's first platform admin is created by the app's setup wizard (see the deployment guide). Platform admins create organizations with `POST /api/v1/orgs` (`{"name": ...}`), which returns the invite for the organization's first admin.
 
 ## Use the token
 
@@ -43,7 +43,7 @@ curl http://localhost:8000/api/v1/campaigns \
 
 ## Service tokens for machine clients
 
-For the importer or other unattended scripts, set `API_SERVICE_TOKEN` in the API environment and send it as a bearer token. This is useful for CI pipelines or data-ingestion containers.
+For the importer or other unattended scripts, an organization admin creates a service token on the app's **Organization** page (or with `POST /api/v1/org/service-tokens`) and the client sends it as a bearer token, set as `API_SERVICE_TOKEN` for the importer. A token acts as a member of its organization only; revoke it from the same page.
 
 ## See also
 
