@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timedelta
 
 import pyodbc
 import pytest
@@ -218,3 +219,90 @@ def test_guests_are_invited_only_into_dated_campaigns(world):
         campaign = _campaign(client, world, start=None, end=None)
         resp = client.post(f"/api/v1/campaigns/{campaign}/invites", json={"role": "viewer"}, headers=_as(world, "alice"))
     assert resp.status_code == 409
+
+
+def _with_guests(client, world, campaign: int) -> None:
+    """Put the channel in the campaign, gus as viewer and gil as editor."""
+    alice = _as(world, "alice")
+    client.put(f"/api/v1/campaigns/{campaign}/channels/{world['channel']}", headers=alice)
+    for name, role in (("gus", "viewer"), ("gil", "editor")):
+        client.put(f"/api/v1/campaigns/{campaign}/members/{world['people'][name]}", json={"role": role}, headers=alice)
+
+
+def _dates(client, world, campaign: int) -> tuple[datetime, datetime]:
+    c = client.get(f"/api/v1/campaigns/{campaign}", headers=_as(world, "alice")).json()
+    return datetime.fromisoformat(c["start_date"]), datetime.fromisoformat(c["end_date"])
+
+
+def test_guest_reads_campaign_channels_only_inside_the_campaign_dates(world):
+    first, last = world["range"]
+    with TestClient(app) as client:
+        campaign = _campaign(client, world)
+        _with_guests(client, world, campaign)
+        start, end = _dates(client, world, campaign)
+        url = f"/api/v1/campaigns/{campaign}/channels/{world['channel']}/timeseries"
+
+        series = client.get(url, params={"from": first.isoformat(), "to": last.isoformat()}, headers=_as(world, "gus"))
+        assert series.status_code == 200
+        stamps = [datetime.fromisoformat(r["timestamp"]).replace(tzinfo=None) for r in series.json()["data"]]
+        assert stamps and all(start <= t <= end for t in stamps)
+        full = client.get(f"/api/v1/timeseries/{world['channel']}", headers=_as(world, "bob")).json()["row_count"]
+        assert len(stamps) < full
+
+        assert client.get(f"/api/v1/timeseries/{world['channel']}", headers=_as(world, "gus")).status_code == 403
+        assert client.get(url, headers=_as(world, "bob")).status_code == 200
+        other = _campaign(client, world)
+        assert client.get(f"/api/v1/campaigns/{other}/channels/{world['channel']}/timeseries", headers=_as(world, "alice")).status_code == 404
+
+
+def test_guest_editor_adds_observations_on_campaign_channels_only(world):
+    with TestClient(app) as client:
+        campaign = _campaign(client, world)
+        _with_guests(client, world, campaign)
+        start, end = _dates(client, world, campaign)
+        url = f"/api/v1/campaigns/{campaign}/channels/{world['channel']}/observations"
+        inside = start + timedelta(microseconds=123)
+        world["written"] = [inside]
+
+        assert client.post(url, json=[{"timestamp": inside.isoformat(), "value": 1.5}], headers=_as(world, "gus")).status_code == 403
+        late = end + timedelta(days=1)
+        assert client.post(url, json=[{"timestamp": late.isoformat(), "value": 1.5}], headers=_as(world, "gil")).status_code == 422
+        written = client.post(url, json=[{"timestamp": inside.isoformat(), "value": 1.5}], headers=_as(world, "gil"))
+        assert written.status_code == 201 and written.json()["rows_written"] == 1
+
+        other = _campaign(client, world)
+        client.put(f"/api/v1/campaigns/{other}/members/{world['people']['gil']}", json={"role": "editor"}, headers=_as(world, "alice"))
+        elsewhere = f"/api/v1/campaigns/{other}/channels/{world['channel']}/observations"
+        assert client.post(elsewhere, json=[{"timestamp": inside.isoformat(), "value": 2}], headers=_as(world, "gil")).status_code == 404
+        sensor = {"das_name": "x", "tag": "y", "parameter_name": "pH", "unit_name": "-", "values": [{"timestamp": inside.isoformat(), "value": 1}]}
+        assert client.post("/api/v1/ingest/sensor", json=sensor, headers=_as(world, "gil")).status_code == 403
+
+
+def test_guest_editor_records_and_corrects_the_campaigns_samples(world):
+    with TestClient(app) as client:
+        campaign = _campaign(client, world)
+        _with_guests(client, world, campaign)
+        conn = database.get_connection(world["org"])
+        conn.cursor().execute(
+            "INSERT INTO dbo.CampaignSamplingLocation (Campaign_ID, SamplingPoint_ID) VALUES (?, ?)", campaign, world["point"]
+        )
+        conn.commit()
+        conn.close()
+        start, end = _dates(client, world, campaign)
+        url = f"/api/v1/campaigns/{campaign}/samples"
+        sample = {"sampling_point_id": world["point"], "sample_datetime_start": (start + timedelta(hours=1)).isoformat()}
+
+        points = client.get(f"/api/v1/campaigns/{campaign}/sampling-points", headers=_as(world, "gus")).json()
+        assert [p["sampling_point_id"] for p in points] == [world["point"]]
+        assert client.post(url, json=sample, headers=_as(world, "gus")).status_code == 403
+        assert client.post(url, json={**sample, "sampling_point_id": 2147483000}, headers=_as(world, "gil")).status_code == 422
+        late = {**sample, "sample_datetime_start": (end + timedelta(days=1)).isoformat()}
+        assert client.post(url, json=late, headers=_as(world, "gil")).status_code == 422
+
+        created = client.post(url, json=sample, headers=_as(world, "gil"))
+        assert created.status_code == 201, created.text
+        sample_url = f"{url}/{created.json()['sample_id']}"
+        assert client.patch(sample_url, json={"description": "rinsed"}, headers=_as(world, "gil")).json()["description"] == "rinsed"
+        assert client.patch(sample_url, json={"description": "x"}, headers=_as(world, "gus")).status_code == 403
+        assert client.patch(sample_url, json={"replicate": None}, headers=_as(world, "gil")).status_code == 422
+        assert [s["description"] for s in client.get(url, headers=_as(world, "gus")).json()] == ["rinsed"]

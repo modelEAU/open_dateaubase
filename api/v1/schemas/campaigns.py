@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 
 class CampaignOut(BaseModel):
@@ -125,3 +125,69 @@ class CampaignChannelOut(BaseModel):
     parameter_id: int | None
     unit_id: int | None
     value_kind_id: int
+
+
+class CampaignSamplingPointOut(BaseModel):
+    sampling_point_id: int
+    name: str
+    site_id: int
+    site_name: str | None
+
+
+class CampaignEquipmentOut(BaseModel):
+    equipment_id: int
+    identifier: str | None
+    role: str | None
+
+
+class CampaignSampleIn(BaseModel):
+    """A sample taken for the campaign, at one of its sampling points and inside its dates."""
+
+    sampling_point_id: int
+    sample_datetime_start: datetime
+    sample_datetime_end: datetime | None = None
+    sampled_by_person_id: int | None = None
+    sample_collection_kind_id: int | None = None
+    sample_kind_id: int | None = None
+    sample_material_kind_id: int | None = None
+    sample_equipment_id: int | None = None
+    replicate: int = 1
+    description: str | None = None
+
+
+class CampaignSamplePatch(BaseModel):
+    """Partial update of a campaign's sample; it stays at its sampling point and in its campaign."""
+
+    sample_datetime_start: datetime | None = None
+    sample_datetime_end: datetime | None = None
+    sampled_by_person_id: int | None = None
+    sample_collection_kind_id: int | None = None
+    sample_kind_id: int | None = None
+    sample_material_kind_id: int | None = None
+    replicate: int | None = None
+    description: str | None = None
+
+    @model_validator(mode="after")
+    def _required_fields_stay_set(self) -> "CampaignSamplePatch":
+        for name in ("sample_datetime_start", "replicate"):
+            if name in self.model_fields_set and getattr(self, name) is None:
+                raise ValueError(f"{name} can't be cleared")
+        return self
+
+
+class CampaignSampleOut(BaseModel):
+    sample_id: int
+    sampling_point_id: int
+    sample_datetime_start: datetime
+    sample_datetime_end: datetime | None
+    sampled_by_person_id: int | None
+    sample_collection_kind_id: int | None
+    sample_kind_id: int | None
+    sample_material_kind_id: int | None
+    replicate: int | None
+    description: str | None
+
+
+class ObservationsWrittenOut(BaseModel):
+    channel_id: int
+    rows_written: int

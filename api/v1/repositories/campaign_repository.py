@@ -310,6 +310,84 @@ def remove_campaign_channel(conn: pyodbc.Connection, campaign_id: int, channel_i
     return removed
 
 
+def campaign_has_channel(conn: pyodbc.Connection, campaign_id: int, channel_id: int) -> bool:
+    cursor = conn.cursor()
+    row = cursor.execute(
+        "SELECT 1 FROM [dbo].[CampaignChannel] WHERE [Campaign_ID] = ? AND [Channel_ID] = ?",
+        campaign_id,
+        channel_id,
+    ).fetchone()
+    cursor.close()
+    return row is not None
+
+
+def list_campaign_sampling_points(conn: pyodbc.Connection, campaign_id: int) -> list[dict]:
+    cursor = conn.cursor()
+    rows = cursor.execute(
+        "SELECT sp.[SamplingPoint_ID], sp.[SamplingPoint], sp.[Site_ID], s.[Name]"
+        " FROM [dbo].[CampaignSamplingLocation] csl"
+        " JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = csl.[SamplingPoint_ID]"
+        " LEFT JOIN [dbo].[Site] s ON s.[Site_ID] = sp.[Site_ID]"
+        " WHERE csl.[Campaign_ID] = ? ORDER BY sp.[SamplingPoint_ID]",
+        campaign_id,
+    ).fetchall()
+    cursor.close()
+    return [{"sampling_point_id": r[0], "name": r[1], "site_id": r[2], "site_name": r[3]} for r in rows]
+
+
+def list_campaign_equipment(conn: pyodbc.Connection, campaign_id: int) -> list[dict]:
+    cursor = conn.cursor()
+    rows = cursor.execute(
+        "SELECT e.[Equipment_ID], e.[Identifier], ce.[Role]"
+        " FROM [dbo].[CampaignEquipment] ce"
+        " JOIN [dbo].[Equipment] e ON e.[Equipment_ID] = ce.[Equipment_ID]"
+        " WHERE ce.[Campaign_ID] = ? ORDER BY e.[Equipment_ID]",
+        campaign_id,
+    ).fetchall()
+    cursor.close()
+    return [{"equipment_id": r[0], "identifier": r[1], "role": r[2]} for r in rows]
+
+
+_SAMPLE_COLUMNS = {
+    "sampling_point_id": "SamplingPoint_ID",
+    "sample_datetime_start": "SampleDateTimeStart",
+    "sample_datetime_end": "SampleDateTimeEnd",
+    "sampled_by_person_id": "SampledByPerson_ID",
+    "sample_collection_kind_id": "SampleCollectionKind_ID",
+    "sample_kind_id": "SampleKind_ID",
+    "sample_material_kind_id": "SampleMaterialKind_ID",
+    "replicate": "Replicate",
+    "description": "Description",
+}
+
+
+def list_campaign_samples(conn: pyodbc.Connection, campaign_id: int, sample_id: int | None = None) -> list[dict]:
+    cursor = conn.cursor()
+    rows = cursor.execute(
+        f"SELECT [Sample_ID], {', '.join(f'[{c}]' for c in _SAMPLE_COLUMNS.values())}"
+        " FROM [dbo].[Sample] WHERE [Campaign_ID] = ? AND (? IS NULL OR [Sample_ID] = ?)"
+        " ORDER BY [SampleDateTimeStart], [Sample_ID]",
+        campaign_id,
+        sample_id,
+        sample_id,
+    ).fetchall()
+    cursor.close()
+    return [{"sample_id": r[0], **dict(zip(_SAMPLE_COLUMNS, r[1:]))} for r in rows]
+
+
+def patch_sample(conn: pyodbc.Connection, sample_id: int, data: dict) -> None:
+    if not data:
+        return
+    cursor = conn.cursor()
+    cursor.execute(
+        f"UPDATE [dbo].[Sample] SET {', '.join(f'[{_SAMPLE_COLUMNS[k]}] = ?' for k in data)} WHERE [Sample_ID] = ?",
+        *data.values(),
+        sample_id,
+    )
+    conn.commit()
+    cursor.close()
+
+
 def get_campaign_kinds(conn: pyodbc.Connection) -> list[dict]:
     """Return all campaign kinds for dropdowns."""
     cursor = conn.cursor()

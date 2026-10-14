@@ -6,21 +6,76 @@ they hold a role in (see ``campaign_role``).
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from api.database import get_db, transaction
 from ..dependencies import campaign_role, require_org_role
-from ..repositories import campaign_repository, dataset_repository, org_repository
+from ..repositories import (
+    campaign_repository,
+    channel_repository,
+    dataset_repository,
+    ingestion_repository,
+    org_repository,
+    value_repository,
+)
 from ..repositories.audit_repository import AuditRepository
 from ..repositories.auth_repository import AuthRepository
 from ..schemas.auth import InviteOut
-from ..schemas.campaigns import CampaignChannelOut, CampaignOut, CampaignRoleIn, CollaboratorOut
+from ..schemas.campaigns import (
+    CampaignChannelOut,
+    CampaignEquipmentOut,
+    CampaignOut,
+    CampaignRoleIn,
+    CampaignSampleIn,
+    CampaignSampleOut,
+    CampaignSamplePatch,
+    CampaignSamplingPointOut,
+    CollaboratorOut,
+    ObservationsWrittenOut,
+)
+from ..schemas.ingestion import ValueItem
+from ..schemas.timeseries import TimeseriesOut
+from ..services import timeseries_service
 from ..services.auth_service import AuthService
 
 router = APIRouter()
 
 campaign_viewer = campaign_role("viewer")
+campaign_editor = campaign_role("editor")
 campaign_admin = campaign_role("admin")
+
+SCALAR_VALUE_KIND = 1
+
+
+def _utc(ts: datetime | None) -> datetime | None:
+    return ts.astimezone(timezone.utc).replace(tzinfo=None) if ts and ts.tzinfo else ts
+
+
+def _dates(conn, user: dict, campaign_id: int) -> tuple[datetime | None, datetime | None]:
+    """The campaign's start and end (None: open). Guests need a start date."""
+    campaign = campaign_repository.get_campaign_by_id(conn, campaign_id)
+    if user["role"] == "guest" and campaign["start_date"] is None:
+        raise HTTPException(status_code=409, detail=f"Campaign {campaign_id} has no start date yet.")
+    return _utc(campaign["start_date"]), _utc(campaign["end_date"])
+
+
+def _outside(ts: datetime, start: datetime | None, end: datetime | None) -> bool:
+    ts = _utc(ts)
+    return (start is not None and ts < start) or (end is not None and ts > end)
+
+
+def _campaign_channel(conn, campaign_id: int, channel_id: int) -> None:
+    if not campaign_repository.campaign_has_channel(conn, campaign_id, channel_id):
+        raise HTTPException(status_code=404, detail=f"Channel {channel_id} is not in campaign {campaign_id}.")
+
+
+def _campaign_sample(conn, campaign_id: int, sample_id: int) -> dict:
+    found = campaign_repository.list_campaign_samples(conn, campaign_id, sample_id)
+    if not found:
+        raise HTTPException(status_code=404, detail=f"Sample {sample_id} is not in campaign {campaign_id}.")
+    return found[0]
 
 
 @router.get("", response_model=list[CampaignOut])
@@ -143,3 +198,102 @@ def remove_channel(campaign_id: int, channel_id: int, conn=Depends(get_db)):
     if not campaign_repository.remove_campaign_channel(conn, campaign_id, channel_id):
         raise HTTPException(status_code=404, detail=f"Channel {channel_id} is not in campaign {campaign_id}.")
     return Response(status_code=204)
+
+
+# --- the campaign's data -----------------------------------------------------
+
+
+@router.get(
+    "/{campaign_id:int}/sampling-points",
+    response_model=list[CampaignSamplingPointOut],
+    dependencies=[Depends(campaign_viewer)],
+)
+def list_sampling_points(campaign_id: int, conn=Depends(get_db)):
+    """The campaign's sampling points and their sites."""
+    return campaign_repository.list_campaign_sampling_points(conn, campaign_id)
+
+
+@router.get(
+    "/{campaign_id:int}/equipment", response_model=list[CampaignEquipmentOut], dependencies=[Depends(campaign_viewer)]
+)
+def list_equipment(campaign_id: int, conn=Depends(get_db)):
+    return campaign_repository.list_campaign_equipment(conn, campaign_id)
+
+
+@router.get("/{campaign_id:int}/channels/{channel_id}/timeseries", response_model=TimeseriesOut)
+def get_channel_timeseries(
+    campaign_id: int,
+    channel_id: int,
+    from_dt: datetime | None = Query(None, alias="from", description="Start of time range (ISO 8601)"),
+    to_dt: datetime | None = Query(None, alias="to", description="End of time range (ISO 8601)"),
+    user: dict = Depends(campaign_viewer),
+    conn=Depends(get_db),
+):
+    """A campaign channel's time series, never reaching outside the campaign's dates."""
+    _campaign_channel(conn, campaign_id, channel_id)
+    start, end = _dates(conn, user, campaign_id)
+    from_dt, to_dt = _utc(from_dt), _utc(to_dt)
+    from_dt = max(filter(None, (from_dt, start)), default=None)
+    to_dt = min(filter(None, (to_dt, end)), default=None)
+    return timeseries_service.get_timeseries(conn, channel_id, from_dt, to_dt)
+
+
+@router.post(
+    "/{campaign_id:int}/channels/{channel_id}/observations", response_model=ObservationsWrittenOut, status_code=201
+)
+def add_observations(
+    campaign_id: int,
+    channel_id: int,
+    values: list[ValueItem],
+    user: dict = Depends(campaign_editor),
+    conn=Depends(get_db),
+):
+    """Add scalar observations to a campaign channel, inside the campaign's dates (editors)."""
+    _campaign_channel(conn, campaign_id, channel_id)
+    if channel_repository.get_channel_by_id(conn, channel_id)["value_kind_id"] != SCALAR_VALUE_KIND:
+        raise HTTPException(status_code=422, detail=f"Channel {channel_id} does not hold scalar values.")
+    start, end = _dates(conn, user, campaign_id)
+    outside = [v.timestamp for v in values if _outside(v.timestamp, start, end)]
+    if outside:
+        raise HTTPException(status_code=422, detail=f"Outside the campaign's dates: {outside[:3]}.")
+    rows = value_repository.insert_scalar_values(conn, channel_id, [v.model_dump() for v in values])
+    return {"channel_id": channel_id, "rows_written": rows}
+
+
+@router.get(
+    "/{campaign_id:int}/samples", response_model=list[CampaignSampleOut], dependencies=[Depends(campaign_viewer)]
+)
+def list_samples(campaign_id: int, conn=Depends(get_db)):
+    return campaign_repository.list_campaign_samples(conn, campaign_id)
+
+
+@router.post("/{campaign_id:int}/samples", response_model=CampaignSampleOut, status_code=201)
+def add_sample(campaign_id: int, body: CampaignSampleIn, user: dict = Depends(campaign_editor), conn=Depends(get_db)):
+    """Record a sample taken at one of the campaign's sampling points, inside its dates (editors)."""
+    points = {p["sampling_point_id"] for p in campaign_repository.list_campaign_sampling_points(conn, campaign_id)}
+    if body.sampling_point_id not in points:
+        raise HTTPException(
+            status_code=422, detail=f"Sampling point {body.sampling_point_id} is not in campaign {campaign_id}."
+        )
+    if _outside(body.sample_datetime_start, *_dates(conn, user, campaign_id)):
+        raise HTTPException(status_code=422, detail="The sample was taken outside the campaign's dates.")
+    sample_id = ingestion_repository.insert_sample(conn, campaign_id=campaign_id, **body.model_dump())
+    return _campaign_sample(conn, campaign_id, sample_id)
+
+
+@router.patch("/{campaign_id:int}/samples/{sample_id}", response_model=CampaignSampleOut)
+def patch_sample(
+    campaign_id: int,
+    sample_id: int,
+    body: CampaignSamplePatch,
+    user: dict = Depends(campaign_editor),
+    conn=Depends(get_db),
+):
+    """Correct a campaign's sample (editors); it stays inside the campaign's dates."""
+    _campaign_sample(conn, campaign_id, sample_id)
+    changes = body.model_dump(exclude_unset=True)
+    start = changes.get("sample_datetime_start")
+    if start is not None and _outside(start, *_dates(conn, user, campaign_id)):
+        raise HTTPException(status_code=422, detail="The sample was taken outside the campaign's dates.")
+    campaign_repository.patch_sample(conn, sample_id, changes)
+    return _campaign_sample(conn, campaign_id, sample_id)
