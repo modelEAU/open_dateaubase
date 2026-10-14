@@ -228,6 +228,12 @@ class AuthRepository:
         cursor.close()
         return row[0] if row else None
 
+    def grant_platform_admin(self, user_id: int) -> None:
+        cursor = self.conn.cursor()
+        cursor.execute("UPDATE dbo.[UserAccount] SET [IsPlatformAdmin] = 1 WHERE [UserAccount_ID] = ?", user_id)
+        self.conn.commit()
+        cursor.close()
+
     def create_org(self, name: str) -> int:
         cursor = self.conn.cursor()
         row = cursor.execute(

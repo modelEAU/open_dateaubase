@@ -221,6 +221,25 @@ class AuthService:
             "invite_id": invite["invite_id"],
         }
 
+    def set_up(self, email: str, full_name: str, password: str, org_name: str) -> dict:
+        """Create a new install's first organization and its admin, a platform admin.
+
+        Run inside a transaction on an unstamped connection; the connection ends
+        stamped with the new organization.
+        """
+        org_id = self.repo.create_org(org_name)
+        user = self.repo.create_user(email=email, full_name=full_name, password_hash=self._hash_password(password))
+        self.repo.grant_platform_admin(user["user_id"])
+        self.repo.add_membership(user["user_id"], org_id, "admin")
+        self.repo.enter_org(org_id)
+        self.repo.ensure_person(user["email"], user["full_name"])
+        return {
+            "access_token": self._generate_token(user["user_id"], user["email"], org_id),
+            "token_type": "bearer",
+            "user": self._public_user({**user, "is_platform_admin": True}),
+            "org_id": org_id,
+        }
+
     def get_current_user_from_token(self, token: str) -> dict:
         payload = self._decode_token(token)
 

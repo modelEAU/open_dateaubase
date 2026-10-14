@@ -81,3 +81,18 @@ class OrgOut(BaseModel):
     org_id: int
     name: str
     invite: InviteOut
+
+
+class SetupIn(BaseModel):
+    """A new install's setup code, its first platform admin and first organization."""
+
+    code: str
+    email: str
+    full_name: str = Field(min_length=1, max_length=255)
+    password: str = Field(min_length=8, max_length=255)
+    org_name: str = Field(min_length=1, max_length=255)
+    load_demo: bool = False
+
+
+class SetupStatus(BaseModel):
+    needed: bool

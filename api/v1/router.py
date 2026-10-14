@@ -55,17 +55,19 @@ from .endpoints.admin_browse import router as admin_browse_router
 from .endpoints.events import events_router, event_kinds_router
 from .endpoints.maintenance_drift import router as maintenance_drift_router
 from .endpoints.org import invites_router, orgs_router, router as org_router
+from .endpoints.setup import router as setup_router
 from .endpoints.datasets import router as datasets_router
 
 router = APIRouter()
 
-# Routes outside the org-member guard: login and invite acceptance must be
-# reachable without a token; health is for liveness probes. /auth/me and /orgs
+# Routes outside the org-member guard: login, invite acceptance and first-run
+# setup must be reachable without a token; health is for liveness probes. /auth/me and /orgs
 # carry their own dependencies (organizations are created from outside any).
 public_router = APIRouter()
 public_router.include_router(auth_router, prefix="/auth", tags=["auth"])
 public_router.include_router(health_router, tags=["health"])
 public_router.include_router(orgs_router, prefix="/orgs", tags=["organization"])
+public_router.include_router(setup_router, prefix="/setup", tags=["setup"])
 
 # Everything else requires a valid bearer token (user JWT or service token)
 # from an admin or member of the token's organization; guests are refused.

@@ -34,6 +34,8 @@ RUN uv sync --package open-dateaubase --extra api
 
 # Copy remaining project files
 COPY api/ ./api/
+# Demo data the first-run setup can load
+COPY sql/seed_demo.sql ./sql/seed_demo.sql
 
 ENV PATH="/app/.venv/bin:$PATH"
 
