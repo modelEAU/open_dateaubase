@@ -306,3 +306,17 @@ def test_guest_editor_records_and_corrects_the_campaigns_samples(world):
         assert client.patch(sample_url, json={"description": "x"}, headers=_as(world, "gus")).status_code == 403
         assert client.patch(sample_url, json={"replicate": None}, headers=_as(world, "gil")).status_code == 422
         assert [s["description"] for s in client.get(url, headers=_as(world, "gus")).json()] == ["rinsed"]
+
+
+def test_org_admin_sees_and_removes_any_guest(world):
+    gus = world["people"]["gus"]
+    with TestClient(app) as client:
+        campaign = _campaign(client, world)
+        _with_guests(client, world, campaign)
+        members = client.get("/api/v1/org/members", headers=_as(world, "admin")).json()
+        assert {"user_id": gus, "role": "guest"}.items() <= next(m for m in members if m["user_id"] == gus).items()
+
+        assert client.delete(f"/api/v1/org/members/{gus}", headers=_as(world, "admin")).status_code == 204
+        assert client.get("/api/v1/campaigns", headers=_as(world, "gus")).status_code == 403
+        collaborators = client.get(f"/api/v1/campaigns/{campaign}/members", headers=_as(world, "alice")).json()
+    assert gus not in {c["user_id"] for c in collaborators}

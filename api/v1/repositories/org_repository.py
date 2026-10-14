@@ -53,7 +53,10 @@ def set_role(conn: pyodbc.Connection, org_id: int, user_id: int, role: str) -> N
 
 
 def remove_member(conn: pyodbc.Connection, org_id: int, user_id: int) -> None:
+    """Remove the membership and the user's campaign roles; the connection must
+    be stamped with ``org_id`` (campaign roles are filtered by row-level security)."""
     cursor = conn.cursor()
+    cursor.execute("DELETE FROM dbo.[CampaignMembership] WHERE [UserAccount_ID] = ?", user_id)
     cursor.execute(
         "DELETE FROM dbo.[Membership] WHERE [Organization_ID] = ? AND [UserAccount_ID] = ?",
         org_id,
