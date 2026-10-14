@@ -1,0 +1,55 @@
+_format_version: "1.0"
+table:
+  name: CampaignMembership
+  schema: dbo
+  description: "A user's role in one campaign. Guests of an organization reach only the campaigns they hold a role in; the campaign's creator starts as its admin."
+
+  columns:
+    - name: CampaignMembership_ID
+      logical_type: integer
+      nullable: false
+      identity: true
+      description: "Surrogate primary key"
+    - name: Campaign_ID
+      logical_type: integer
+      nullable: false
+      description: "The campaign"
+      foreign_key:
+        table: Campaign
+        column: Campaign_ID
+    - name: UserAccount_ID
+      logical_type: integer
+      nullable: false
+      description: "The collaborator; must belong to the campaign's organization"
+      foreign_key:
+        table: UserAccount
+        column: UserAccount_ID
+    - name: Role
+      logical_type: string
+      max_length: 10
+      nullable: false
+      description: "admin (manages collaborators and channels), editor (adds samples and observations) or viewer (reads)"
+    - name: OrgId
+      logical_type: integer
+      nullable: false
+      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
+
+  primary_key: [CampaignMembership_ID]
+
+  unique_constraints:
+    - name: UQ_CampaignMembership_Campaign_User
+      columns: [Campaign_ID, UserAccount_ID]
+
+  check_constraints:
+    - name: CK_CampaignMembership_Role
+      expression: "[Role] IN ('admin', 'editor', 'viewer')"
+
+  indexes:
+    - name: IX_CampaignMembership_OrgId
+      columns: [OrgId]
+    - name: IX_CampaignMembership_User
+      columns: [UserAccount_ID]

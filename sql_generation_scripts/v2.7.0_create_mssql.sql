@@ -1,6 +1,6 @@
 -- Baseline CREATE script for schema v2.7.0
 -- Platform: mssql
--- Generated: 2026-10-13 23:25:40 UTC
+-- Generated: 2026-10-14 02:57:10 UTC
 
 CREATE TABLE [dbo].[AnnotationKind] (
     [AnnotationKind_ID] INT NOT NULL,
@@ -271,12 +271,32 @@ CREATE TABLE [dbo].[Campaign] (
     CONSTRAINT [PK_Campaign] PRIMARY KEY ([Campaign_ID])
 );
 
+CREATE TABLE [dbo].[CampaignChannel] (
+    [CampaignChannel_ID] INT IDENTITY(1,1) NOT NULL,
+    [Campaign_ID] INT NOT NULL,
+    [Channel_ID] INT NOT NULL,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_CampaignChannel] PRIMARY KEY ([CampaignChannel_ID]),
+    CONSTRAINT [UQ_CampaignChannel_Campaign_Channel] UNIQUE ([Campaign_ID], [Channel_ID])
+);
+
 CREATE TABLE [dbo].[CampaignEquipment] (
     [Campaign_ID] INT NOT NULL,
     [Equipment_ID] INT NOT NULL,
     [Role] NVARCHAR(100),
     [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
     CONSTRAINT [PK_CampaignEquipment] PRIMARY KEY ([Campaign_ID], [Equipment_ID])
+);
+
+CREATE TABLE [dbo].[CampaignMembership] (
+    [CampaignMembership_ID] INT IDENTITY(1,1) NOT NULL,
+    [Campaign_ID] INT NOT NULL,
+    [UserAccount_ID] INT NOT NULL,
+    [Role] NVARCHAR(10) NOT NULL,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_CampaignMembership] PRIMARY KEY ([CampaignMembership_ID]),
+    CONSTRAINT [UQ_CampaignMembership_Campaign_User] UNIQUE ([Campaign_ID], [UserAccount_ID]),
+    CONSTRAINT [CK_CampaignMembership_Role] CHECK ([Role] IN ('admin', 'editor', 'viewer'))
 );
 
 CREATE TABLE [dbo].[CampaignSamplingLocation] (
@@ -911,7 +931,12 @@ CREATE INDEX [IX_AuditLog_ResourceType] ON [dbo].[AuditLog] ([ResourceType]);
 
 CREATE INDEX [IX_Campaign_OrgId] ON [dbo].[Campaign] ([OrgId]);
 
+CREATE INDEX [IX_CampaignChannel_OrgId] ON [dbo].[CampaignChannel] ([OrgId]);
+
 CREATE INDEX [IX_CampaignEquipment_OrgId] ON [dbo].[CampaignEquipment] ([OrgId]);
+
+CREATE INDEX [IX_CampaignMembership_OrgId] ON [dbo].[CampaignMembership] ([OrgId]);
+CREATE INDEX [IX_CampaignMembership_User] ON [dbo].[CampaignMembership] ([UserAccount_ID]);
 
 CREATE INDEX [IX_CampaignSamplingLocation_OrgId] ON [dbo].[CampaignSamplingLocation] ([OrgId]);
 
@@ -1043,9 +1068,15 @@ ALTER TABLE [dbo].[Campaign] ADD CONSTRAINT [FK_Campaign_CampaignKind_ID] FOREIG
 ALTER TABLE [dbo].[Campaign] ADD CONSTRAINT [FK_Campaign_ResponsiblePerson_ID] FOREIGN KEY ([ResponsiblePerson_ID]) REFERENCES [dbo].[Person] ([Person_ID]);
 ALTER TABLE [dbo].[Campaign] ADD CONSTRAINT [FK_Campaign_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
 ALTER TABLE [dbo].[Campaign] ADD CONSTRAINT [FK_Campaign_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+ALTER TABLE [dbo].[CampaignChannel] ADD CONSTRAINT [FK_CampaignChannel_Campaign_ID] FOREIGN KEY ([Campaign_ID]) REFERENCES [dbo].[Campaign] ([Campaign_ID]);
+ALTER TABLE [dbo].[CampaignChannel] ADD CONSTRAINT [FK_CampaignChannel_Channel_ID] FOREIGN KEY ([Channel_ID]) REFERENCES [dbo].[Channel] ([Stream_ID]);
+ALTER TABLE [dbo].[CampaignChannel] ADD CONSTRAINT [FK_CampaignChannel_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
 ALTER TABLE [dbo].[CampaignEquipment] ADD CONSTRAINT [FK_CampaignEquipment_Campaign_ID] FOREIGN KEY ([Campaign_ID]) REFERENCES [dbo].[Campaign] ([Campaign_ID]);
 ALTER TABLE [dbo].[CampaignEquipment] ADD CONSTRAINT [FK_CampaignEquipment_Equipment_ID] FOREIGN KEY ([Equipment_ID]) REFERENCES [dbo].[Equipment] ([Equipment_ID]);
 ALTER TABLE [dbo].[CampaignEquipment] ADD CONSTRAINT [FK_CampaignEquipment_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[CampaignMembership] ADD CONSTRAINT [FK_CampaignMembership_Campaign_ID] FOREIGN KEY ([Campaign_ID]) REFERENCES [dbo].[Campaign] ([Campaign_ID]);
+ALTER TABLE [dbo].[CampaignMembership] ADD CONSTRAINT [FK_CampaignMembership_UserAccount_ID] FOREIGN KEY ([UserAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+ALTER TABLE [dbo].[CampaignMembership] ADD CONSTRAINT [FK_CampaignMembership_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
 ALTER TABLE [dbo].[CampaignSamplingLocation] ADD CONSTRAINT [FK_CampaignSamplingLocation_Campaign_ID] FOREIGN KEY ([Campaign_ID]) REFERENCES [dbo].[Campaign] ([Campaign_ID]);
 ALTER TABLE [dbo].[CampaignSamplingLocation] ADD CONSTRAINT [FK_CampaignSamplingLocation_SamplingPoint_ID] FOREIGN KEY ([SamplingPoint_ID]) REFERENCES [dbo].[SamplingPoint] ([SamplingPoint_ID]);
 ALTER TABLE [dbo].[CampaignSamplingLocation] ADD CONSTRAINT [FK_CampaignSamplingLocation_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);

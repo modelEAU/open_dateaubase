@@ -43,7 +43,7 @@ def _count(conn, table: str) -> int:
 
 
 def test_dictionary_marks_the_expected_tables():
-    assert {"Site", "Person", "Observation", "Campaign", "Equipment"} <= set(OWNED)
+    assert {"Site", "Person", "Observation", "Campaign", "Equipment", "CampaignMembership", "CampaignChannel"} <= set(OWNED)
     assert set(CHILDREN) == {"Value", "ValueVector", "ValueMatrix", "ValueImage"}
     assert {"Unit", "Parameter", "SiteKind", "EquipmentModel", "Watershed", "Laboratory"} <= set(GLOBAL)
 

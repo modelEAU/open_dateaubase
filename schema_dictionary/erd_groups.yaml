@@ -92,6 +92,8 @@ groups:
       - CampaignKind
       - CampaignEquipment
       - CampaignSamplingLocation
+      - CampaignMembership
+      - CampaignChannel
       - DataProvenanceKind
       - ProcessingStep
       - ProcessingLineage

@@ -154,6 +154,22 @@ A named collection of measurement activities, classified by type (Experiment, Op
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 | OwnerAccount_ID | INT | - |  | <span id="OwnerAccount_ID"></span>User account that owns the row and may edit it besides org admins; defaults to the creating user, changed only by an org admin | FK → [UserAccount.UserAccount_ID](#UserAccount)<br>Default: `CAST(SESSION_CONTEXT(N'UserId') AS int)` |
 
+<span id="CampaignChannel"></span>
+
+### CampaignChannel
+
+A channel chosen for a campaign. The campaign's collaborators read its observations inside the campaign's dates; editors add observations to it.
+
+
+#### Fields
+
+| Field | SQL Type | Value Set | Required | Description | Constraints |
+|-------|----------|-----------|----------|-------------|-------------|
+| CampaignChannel_ID | INT **(PK)** | - | ✓ | <span id="CampaignChannel_ID"></span>Surrogate primary key | - |
+| Campaign_ID | INT | - | ✓ | <span id="Campaign_ID"></span>The campaign | FK → [Campaign.Campaign_ID](#Campaign) |
+| Channel_ID | INT | - | ✓ | <span id="Channel_ID"></span>The channel; must belong to the campaign's organization | FK → [Channel.Stream_ID](#Channel) |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
+
 <span id="CampaignEquipment"></span>
 
 ### CampaignEquipment
@@ -184,6 +200,23 @@ Controlled vocabulary classifying the nature of a Campaign (Experiment, Operatio
 | CampaignKind_ID | INT **(PK)** | - | ✓ | <span id="CampaignKind_ID"></span>Surrogate primary key | - |
 | Name | NVARCHAR(100) | - | ✓ | <span id="Name"></span>Name of the campaign kind | - |
 | Description | NVARCHAR(300) | - |  | <span id="Description"></span>Explanation of this campaign kind | - |
+
+<span id="CampaignMembership"></span>
+
+### CampaignMembership
+
+A user's role in one campaign. Guests of an organization reach only the campaigns they hold a role in; the campaign's creator starts as its admin.
+
+
+#### Fields
+
+| Field | SQL Type | Value Set | Required | Description | Constraints |
+|-------|----------|-----------|----------|-------------|-------------|
+| CampaignMembership_ID | INT **(PK)** | - | ✓ | <span id="CampaignMembership_ID"></span>Surrogate primary key | - |
+| Campaign_ID | INT | - | ✓ | <span id="Campaign_ID"></span>The campaign | FK → [Campaign.Campaign_ID](#Campaign) |
+| UserAccount_ID | INT | - | ✓ | <span id="UserAccount_ID"></span>The collaborator; must belong to the campaign's organization | FK → [UserAccount.UserAccount_ID](#UserAccount) |
+| Role | NVARCHAR(10) | - | ✓ | <span id="Role"></span>admin (manages collaborators and channels), editor (adds samples and observations) or viewer (reads) | - |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="CampaignSamplingLocation"></span>
 
