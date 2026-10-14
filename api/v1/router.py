@@ -21,7 +21,7 @@ from .endpoints.equipment import router as equipment_router
 from .endpoints.equipment_move import router as equipment_move_router
 from .endpoints.das_move import router as das_move_router
 from .endpoints.lineage import router as lineage_router
-from .endpoints.ingest import router as ingest_router
+from .endpoints.ingest import router as ingest_router, shared_lookup_router
 from .endpoints.lab import router as lab_router
 from .endpoints.annotations import (
     timeseries_router as timeseries_annotations_router,
@@ -105,11 +105,7 @@ protected.include_router(lineage_router, prefix="/lineage", tags=["lineage"])
 protected.include_router(ingest_router, prefix="/ingest", tags=["ingestion"])
 protected.include_router(lab_router, prefix="/ingest/lab", tags=["ingestion-lab"])
 protected.include_router(annotations_router, prefix="/annotations", tags=["annotations"])
-protected.include_router(
-    annotation_kinds_router, prefix="/annotation-kinds", tags=["annotation-types"]
-)
 protected.include_router(sensor_status_router, tags=["sensor-status"])
-protected.include_router(parameters_router, prefix="/parameters", tags=["parameters"])
 protected.include_router(
     signal_interfaces_router, prefix="/signal-interfaces", tags=["signal-interfaces"]
 )
@@ -126,27 +122,8 @@ protected.include_router(
 )
 protected.include_router(persons_router, prefix="/persons", tags=["persons"])
 protected.include_router(
-    quality_codes_router, prefix="/quality-codes", tags=["quality-codes"]
-)
-protected.include_router(
-    sample_kinds_router, prefix="/sample-kinds", tags=["sample-types"]
-)
-protected.include_router(
-    sample_material_kinds_router, prefix="/sample-material-kinds", tags=["sample-materials"]
-)
-protected.include_router(
-    sample_collection_kinds_router, prefix="/sample-collection-kinds", tags=["sample-methods"]
-)
-protected.include_router(
-    process_unit_kinds_router, prefix="/process-unit-kinds", tags=["process-units"]
-)
-protected.include_router(
-    treatment_stages_router, prefix="/treatment-stages", tags=["process-units"]
-)
-protected.include_router(
     process_units_router, prefix="/process-units", tags=["process-units"]
 )
-protected.include_router(vocab_router, prefix="/vocab", tags=["vocabulary"])
 protected.include_router(convert_router, tags=["conversion"])
 protected.include_router(
     deployment_traces_router, prefix="/deployment-traces", tags=["deployment-traces"]
@@ -158,8 +135,36 @@ protected.include_router(
     data_health_router, prefix="/data-health", tags=["data-health"]
 )
 protected.include_router(events_router, prefix="/events", tags=["events"])
-protected.include_router(event_kinds_router, prefix="/event-kinds", tags=["event-kinds"])
 protected.include_router(maintenance_drift_router, prefix="/channels", tags=["channels"])
+
+# Vocabulary every organization shares: anyone with a role here reads it
+# (guests fill campaign forms with it); its writes require a platform admin.
+shared_vocab = APIRouter(dependencies=[Depends(require_org_role)])
+shared_vocab.include_router(shared_lookup_router, prefix="/ingest", tags=["ingestion"])
+shared_vocab.include_router(
+    annotation_kinds_router, prefix="/annotation-kinds", tags=["annotation-types"]
+)
+shared_vocab.include_router(parameters_router, prefix="/parameters", tags=["parameters"])
+shared_vocab.include_router(
+    quality_codes_router, prefix="/quality-codes", tags=["quality-codes"]
+)
+shared_vocab.include_router(
+    sample_kinds_router, prefix="/sample-kinds", tags=["sample-types"]
+)
+shared_vocab.include_router(
+    sample_material_kinds_router, prefix="/sample-material-kinds", tags=["sample-materials"]
+)
+shared_vocab.include_router(
+    sample_collection_kinds_router, prefix="/sample-collection-kinds", tags=["sample-methods"]
+)
+shared_vocab.include_router(
+    process_unit_kinds_router, prefix="/process-unit-kinds", tags=["process-units"]
+)
+shared_vocab.include_router(
+    treatment_stages_router, prefix="/treatment-stages", tags=["process-units"]
+)
+shared_vocab.include_router(vocab_router, prefix="/vocab", tags=["vocabulary"])
+shared_vocab.include_router(event_kinds_router, prefix="/event-kinds", tags=["event-kinds"])
 
 # Campaign routes guests reach too; each checks the caller's role in the
 # campaign. Mounted after ``protected`` so its member-only campaign routes
@@ -170,4 +175,5 @@ campaign_scoped.include_router(campaign_access_router, prefix="/campaigns", tags
 # Mount the public, protected and campaign-scoped groups onto the v1 router.
 router.include_router(public_router)
 router.include_router(protected)
+router.include_router(shared_vocab)
 router.include_router(campaign_scoped)

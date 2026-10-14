@@ -64,6 +64,8 @@ except ImportError:
     PILLOW_AVAILABLE = False
 
 router = APIRouter()
+# Units and laboratories every organization shares.
+shared_lookup_router = APIRouter()
 
 
 # ---------------------------------------------------------------------------
@@ -326,13 +328,13 @@ def _resolve_tagless_inputs(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/lookup/units")
+@shared_lookup_router.get("/lookup/units")
 def get_units_lookup(conn=Depends(get_db)):
     """Return units list for dropdowns."""
     return lookup_repository.get_units_lookup(conn)
 
 
-@router.post("/lookup/units", status_code=201, dependencies=PLATFORM_ADMIN_ONLY)
+@shared_lookup_router.post("/lookup/units", status_code=201, dependencies=PLATFORM_ADMIN_ONLY)
 def create_unit(body: UnitIn, conn=Depends(get_db)):
     """Create a new unit."""
     unit_name = (body.unit or "").strip()
@@ -348,7 +350,7 @@ def create_unit(body: UnitIn, conn=Depends(get_db)):
     )
 
 
-@router.put("/lookup/units/{unit_id}", dependencies=PLATFORM_ADMIN_ONLY)
+@shared_lookup_router.put("/lookup/units/{unit_id}", dependencies=PLATFORM_ADMIN_ONLY)
 def update_unit(unit_id: int, body: UnitIn, conn=Depends(get_db)):
     """Update a unit."""
     unit_name = (body.unit or "").strip()
@@ -368,20 +370,20 @@ def update_unit(unit_id: int, body: UnitIn, conn=Depends(get_db)):
     return updated
 
 
-@router.delete("/lookup/units/{unit_id}", status_code=204, dependencies=PLATFORM_ADMIN_ONLY)
+@shared_lookup_router.delete("/lookup/units/{unit_id}", status_code=204, dependencies=PLATFORM_ADMIN_ONLY)
 def delete_unit(unit_id: int, conn=Depends(get_db)):
     """Delete a unit."""
     if not lookup_repository.delete_unit(conn, unit_id):
         raise HTTPException(status_code=404, detail=f"Unit {unit_id} not found.")
 
 
-@router.get("/lookup/laboratories")
+@shared_lookup_router.get("/lookup/laboratories")
 def get_laboratories_lookup(conn=Depends(get_db)):
     """Return laboratories list for dropdowns."""
     return lookup_repository.get_laboratories_lookup(conn)
 
 
-@router.post("/lookup/laboratories", status_code=201, dependencies=PLATFORM_ADMIN_ONLY)
+@shared_lookup_router.post("/lookup/laboratories", status_code=201, dependencies=PLATFORM_ADMIN_ONLY)
 def create_laboratory(body: LaboratoryIn, conn=Depends(get_db)):
     """Create a new laboratory."""
     name = (body.name or "").strip()
@@ -392,7 +394,7 @@ def create_laboratory(body: LaboratoryIn, conn=Depends(get_db)):
     )
 
 
-@router.put("/lookup/laboratories/{laboratory_id}", dependencies=PLATFORM_ADMIN_ONLY)
+@shared_lookup_router.put("/lookup/laboratories/{laboratory_id}", dependencies=PLATFORM_ADMIN_ONLY)
 def update_laboratory(laboratory_id: int, body: LaboratoryIn, conn=Depends(get_db)):
     """Update a laboratory."""
     name = (body.name or "").strip()
@@ -408,7 +410,7 @@ def update_laboratory(laboratory_id: int, body: LaboratoryIn, conn=Depends(get_d
     return updated
 
 
-@router.delete("/lookup/laboratories/{laboratory_id}", status_code=204, dependencies=PLATFORM_ADMIN_ONLY)
+@shared_lookup_router.delete("/lookup/laboratories/{laboratory_id}", status_code=204, dependencies=PLATFORM_ADMIN_ONLY)
 def delete_laboratory(laboratory_id: int, conn=Depends(get_db)):
     """Delete a laboratory."""
     if not lookup_repository.delete_laboratory(conn, laboratory_id):

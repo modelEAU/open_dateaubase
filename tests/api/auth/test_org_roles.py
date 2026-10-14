@@ -112,7 +112,7 @@ def as_user():
     app.dependency_overrides.pop(get_db, None)
 
 
-@pytest.mark.parametrize("path", ["/api/v1/sites", "/api/v1/campaigns/lookup", "/api/v1/equipment", "/api/v1/vocab/equipment-kinds"])
+@pytest.mark.parametrize("path", ["/api/v1/sites", "/api/v1/campaigns/lookup", "/api/v1/equipment", "/api/v1/channels"])
 def test_guest_gets_403_on_data_routes(as_user, path):
     assert as_user(_principal("guest")).get(path).status_code == 403
 
