@@ -1591,6 +1591,112 @@ def get_me() -> dict:
     return _request("GET", "/auth/me")
 
 
+def list_my_orgs() -> list[dict]:
+    """Organizations the signed-in account can switch into (every one for a platform admin)."""
+    return _request("GET", "/auth/orgs")
+
+
+def switch_org(org_id: int) -> dict:
+    return _request("POST", "/auth/switch-org", json={"org_id": org_id})
+
+
+# ---------------------------------------------------------------------------
+# Organization administration
+# ---------------------------------------------------------------------------
+
+
+def create_org(name: str) -> dict:
+    """Create an organization (platform admins); returns it with an invite for its first admin."""
+    return _request("POST", "/orgs", json={"name": name})
+
+
+def list_org_members() -> list[dict]:
+    return _request("GET", "/org/members")
+
+
+def set_member_role(user_id: int, role: str) -> dict:
+    return _request("PATCH", f"/org/members/{user_id}", json={"role": role})
+
+
+def remove_member(user_id: int) -> None:
+    _request("DELETE", f"/org/members/{user_id}")
+
+
+def create_invite(role: str) -> dict:
+    """A one-time invite into the active organization; its token is returned only once."""
+    return _request("POST", "/auth/invites", json={"role": role})
+
+
+def list_service_tokens() -> list[dict]:
+    return _request("GET", "/org/service-tokens")
+
+
+def create_service_token(label: str) -> dict:
+    return _request("POST", "/org/service-tokens", json={"label": label})
+
+
+def revoke_service_token(token_id: int) -> None:
+    _request("DELETE", f"/org/service-tokens/{token_id}")
+
+
+# ---------------------------------------------------------------------------
+# Datasets
+# ---------------------------------------------------------------------------
+
+
+def list_datasets() -> list[dict]:
+    return _request("GET", "/datasets")
+
+
+def create_dataset(data: dict) -> dict:
+    return _request("POST", "/datasets", json=data)
+
+
+def share_dataset(dataset_id: int, org_id: int) -> dict:
+    return _request("PUT", f"/datasets/{dataset_id}/shares/{org_id}")
+
+
+def unshare_dataset(dataset_id: int, org_id: int) -> None:
+    _request("DELETE", f"/datasets/{dataset_id}/shares/{org_id}")
+
+
+# ---------------------------------------------------------------------------
+# Campaign collaborators and channel lists
+# ---------------------------------------------------------------------------
+
+
+def list_campaign_members(campaign_id: int) -> list[dict]:
+    return _request("GET", f"/campaigns/{campaign_id}/members")
+
+
+def set_campaign_member(campaign_id: int, user_id: int, role: str) -> dict:
+    return _request("PUT", f"/campaigns/{campaign_id}/members/{user_id}", json={"role": role})
+
+
+def remove_campaign_member(campaign_id: int, user_id: int) -> None:
+    _request("DELETE", f"/campaigns/{campaign_id}/members/{user_id}")
+
+
+def invite_campaign_guest(campaign_id: int, role: str) -> dict:
+    return _request("POST", f"/campaigns/{campaign_id}/invites", json={"role": role})
+
+
+def list_campaign_channels(campaign_id: int) -> list[dict]:
+    return _request("GET", f"/campaigns/{campaign_id}/channels")
+
+
+def add_campaign_channel(campaign_id: int, channel_id: int) -> None:
+    _request("PUT", f"/campaigns/{campaign_id}/channels/{channel_id}")
+
+
+def remove_campaign_channel(campaign_id: int, channel_id: int) -> None:
+    _request("DELETE", f"/campaigns/{campaign_id}/channels/{channel_id}")
+
+
+def list_campaign_sampling_points(campaign_id: int) -> list[dict]:
+    return _request("GET", f"/campaigns/{campaign_id}/sampling-points")
+
+
 # ---------------------------------------------------------------------------
 # Audit
 # ---------------------------------------------------------------------------

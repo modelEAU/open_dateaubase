@@ -7,6 +7,8 @@ from unittest.mock import MagicMock, patch
 
 from app import auth
 
+ME = {"user_id": 0, "email": "service@open-dateaubase", "full_name": "dev", "org_id": 1, "role": "member", "is_platform_admin": False}
+
 
 @pytest.fixture
 def fake_st(monkeypatch):
@@ -24,14 +26,26 @@ class TestEnsureAuthState:
     def test_dev_auto_login_with_service_token(self, fake_st, monkeypatch):
         monkeypatch.setenv("APP_DEV_AUTO_LOGIN", "1")
         monkeypatch.setenv("API_SERVICE_TOKEN", "dev-service-token")
+        monkeypatch.setattr(auth, "get_me", MagicMock(return_value=ME))
 
         auth._ensure_auth_state()
 
         assert fake_st.session_state["authenticated"] is True
         assert fake_st.session_state["access_token"] == "dev-service-token"
-        assert fake_st.session_state["user"]["email"] == "dev@localhost"
+        assert fake_st.session_state["user"] == ME
         assert fake_st.session_state["_dev_auto_login_attempted"] is True
         assert fake_st.session_state["_dev_auto_login_disabled"] is False
+
+    def test_dev_auto_login_with_a_refused_token_is_disabled(self, fake_st, monkeypatch):
+        monkeypatch.setenv("APP_DEV_AUTO_LOGIN", "1")
+        monkeypatch.setenv("API_SERVICE_TOKEN", "revoked")
+        monkeypatch.setattr(auth, "get_me", MagicMock(side_effect=auth.APIError(401, "nope")))
+
+        auth._ensure_auth_state()
+
+        assert fake_st.session_state["authenticated"] is False
+        assert fake_st.session_state["access_token"] is None
+        assert fake_st.session_state["_dev_auto_login_disabled"] is True
 
     def test_dev_auto_login_without_service_token_is_disabled(self, fake_st, monkeypatch):
         monkeypatch.setenv("APP_DEV_AUTO_LOGIN", "1")
@@ -48,6 +62,7 @@ class TestEnsureAuthState:
     def test_dev_auto_login_does_not_re_login_after_logout(self, fake_st, monkeypatch):
         monkeypatch.setenv("APP_DEV_AUTO_LOGIN", "1")
         monkeypatch.setenv("API_SERVICE_TOKEN", "dev-service-token")
+        monkeypatch.setattr(auth, "get_me", MagicMock(return_value=ME))
 
         auth._ensure_auth_state()
         assert fake_st.session_state["authenticated"] is True
@@ -65,6 +80,27 @@ class TestEnsureAuthState:
         assert fake_st.session_state["authenticated"] is False
 
 
+class TestSwitchOrg:
+    def test_reissues_the_token_and_drops_the_old_orgs_state(self, fake_st, monkeypatch):
+        fake_st.session_state.update(
+            {"authenticated": True, "access_token": "old", "user": ME, "selected_site_id": 4, "_dev_auto_login_disabled": True}
+        )
+        monkeypatch.setattr(auth, "api_switch_org", MagicMock(return_value={"access_token": "new", "org_id": 2}))
+        monkeypatch.setattr(auth, "get_me", MagicMock(return_value={**ME, "org_id": 2}))
+        clear = MagicMock()
+        monkeypatch.setattr(auth, "clear_lookup_caches", clear)
+
+        with pytest.raises(RuntimeError, match="st.rerun"):
+            auth.switch_org(2)
+
+        state = fake_st.session_state
+        assert state["access_token"] == "new"
+        assert state["user"]["org_id"] == 2
+        assert "selected_site_id" not in state
+        assert state["_dev_auto_login_disabled"] is True
+        clear.assert_called_once()
+
+
 class TestIsAuthenticated:
     def test_requires_user_record(self, fake_st):
         fake_st.session_state.update({"authenticated": True, "user": None})
@@ -78,8 +114,9 @@ class TestIsAuthenticated:
 
 
 class TestCompleteAuth:
-    def test_clears_disabled_flag(self, fake_st):
+    def test_clears_disabled_flag(self, fake_st, monkeypatch):
         fake_st.session_state.update({"_dev_auto_login_disabled": True})
+        monkeypatch.setattr(auth, "get_me", MagicMock(return_value={"user_id": 1, "email": "a@b.com", "role": "admin"}))
 
         auth._complete_auth(
             {
@@ -90,7 +127,7 @@ class TestCompleteAuth:
 
         assert fake_st.session_state["authenticated"] is True
         assert fake_st.session_state["access_token"] == "user-jwt"
-        assert fake_st.session_state["user"]["email"] == "a@b.com"
+        assert fake_st.session_state["user"]["role"] == "admin"
         assert fake_st.session_state["_dev_auto_login_disabled"] is False
         assert fake_st.session_state["_dev_auto_login_attempted"] is True
 

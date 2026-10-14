@@ -6,7 +6,12 @@ import os
 
 import streamlit as st
 
-from app.api_client import APIError, accept_invite, get_me, login
+from app.api_client import APIError, accept_invite, clear_lookup_caches, get_me, login
+from app.api_client import switch_org as api_switch_org
+
+# Session keys that outlive an organization switch; everything else belongs to
+# the organization being left.
+_SESSION_KEYS = ("authenticated", "access_token", "user", "_dev_auto_login_attempted", "_dev_auto_login_disabled")
 
 def _ensure_auth_state() -> None:
     st.session_state.setdefault("authenticated", False)
@@ -23,19 +28,14 @@ def _ensure_auth_state() -> None:
     ):
         st.session_state["_dev_auto_login_attempted"] = True
         dev_token = os.getenv("API_SERVICE_TOKEN")
-        if dev_token:
-            st.session_state["authenticated"] = True
+        try:
+            if not dev_token:
+                raise APIError(401, "No service token configured.")
             st.session_state["access_token"] = dev_token
-            st.session_state["user"] = {
-                "user_id": 0,
-                "email": os.getenv("APP_DEV_EMAIL", "dev@localhost"),
-                "full_name": os.getenv("APP_DEV_NAME", "Dev User"),
-                "is_active": True,
-                "is_verified": True,
-                "created_at": None,
-                "updated_at": None,
-            }
-        else:
+            st.session_state["user"] = get_me()
+            st.session_state["authenticated"] = True
+        except APIError:
+            st.session_state["access_token"] = None
             st.session_state["_dev_auto_login_disabled"] = True
 
 
@@ -64,6 +64,15 @@ def get_current_user() -> dict | None:
     return st.session_state.get("user")
 
 
+def is_platform_admin() -> bool:
+    return bool((get_current_user() or {}).get("is_platform_admin"))
+
+
+def org_role() -> str | None:
+    """The signed-in account's role in the active organization: admin, member or guest."""
+    return (get_current_user() or {}).get("role")
+
+
 def current_person_id(persons: list[dict]) -> int | None:
     """The Person in ``persons`` belonging to the signed-in account.
 
@@ -83,6 +92,17 @@ def current_person_id(persons: list[dict]) -> int | None:
     )
 
 
+def switch_org(org_id: int) -> None:
+    """Re-enter the app in another organization, leaving nothing of the old one behind."""
+    token = api_switch_org(org_id)["access_token"]
+    for key in [k for k in st.session_state if k not in _SESSION_KEYS]:
+        del st.session_state[key]
+    clear_lookup_caches()
+    st.session_state["access_token"] = token
+    st.session_state["user"] = get_me()
+    st.rerun()
+
+
 def logout() -> None:
     st.session_state["authenticated"] = False
     st.session_state["access_token"] = None
@@ -95,8 +115,9 @@ def logout() -> None:
 
 def _complete_auth(auth_response: dict) -> None:
     st.session_state["access_token"] = auth_response["access_token"]
+    # /auth/me carries the active organization and role the token grants.
+    st.session_state["user"] = get_me()
     st.session_state["authenticated"] = True
-    st.session_state["user"] = auth_response["user"]
     # Manual login should be able to start a fresh session even if a previous
     # dev auto-login attempt failed or was disabled.
     st.session_state["_dev_auto_login_disabled"] = False
