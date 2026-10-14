@@ -176,6 +176,8 @@ def test_missing_row_is_left_to_the_endpoint():
         ("put", "/api/v1/campaigns/10"),
         ("patch", "/api/v1/campaigns/10"),
         ("delete", "/api/v1/campaigns/10"),
+        ("post", "/api/v1/campaigns/10/deployments"),
+        ("delete", "/api/v1/campaigns/10/deployments/5"),
     ],
 )
 def test_edit_routes_refuse_a_non_owner(method, path):

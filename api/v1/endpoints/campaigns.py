@@ -149,7 +149,10 @@ def list_campaign_deployments(campaign_id: int, conn=Depends(get_db)):
 
 
 @router.post(
-    "/{campaign_id}/deployments", response_model=DeploymentCreateOut, status_code=201
+    "/{campaign_id}/deployments",
+    response_model=DeploymentCreateOut,
+    status_code=201,
+    dependencies=[Depends(_campaign_owner)],
 )
 def create_campaign_deployment(
     campaign_id: int, body: DeploymentCreateIn, conn=Depends(get_db)
@@ -169,7 +172,9 @@ def create_campaign_deployment(
     return DeploymentCreateOut(installation_id=installation_id)
 
 
-@router.delete("/{campaign_id}/deployments/{installation_id}", status_code=204)
+@router.delete(
+    "/{campaign_id}/deployments/{installation_id}", status_code=204, dependencies=[Depends(_campaign_owner)]
+)
 def remove_campaign_deployment(
     campaign_id: int,
     installation_id: int,
