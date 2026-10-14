@@ -11,10 +11,12 @@ Usage
 
 Environment variables (override defaults)
 ------------------------------------------
-    DB_SERVER   e.g. "localhost,14330"  (default: localhost,14330)
-    DB_NAME     e.g. "open_dateaubase" (default: open_dateaubase)
-    DB_USER     e.g. "SA"              (default: SA)
-    DB_PASSWORD e.g. "StrongPwd123!"  (default: StrongPwd123!)
+    DB_SERVER         e.g. "localhost,14330"  (default: localhost,14330)
+    DB_NAME           e.g. "open_dateaubase" (default: open_dateaubase)
+    DB_OWNER_USER     database owner login   (default: SA)
+    DB_OWNER_PASSWORD its password           (required)
+
+The owner login is deliberately separate from the API's DB_USER/DB_PASSWORD.
 """
 
 from __future__ import annotations
@@ -33,8 +35,8 @@ ROOT = Path(__file__).parent.parent
 
 _SERVER = os.getenv("DB_SERVER", "localhost,14330")
 _DB = os.getenv("DB_NAME", "open_dateaubase")
-_USER = os.getenv("DB_USER", "SA")
-_PWD = os.getenv("DB_PASSWORD", "StrongPwd123!")
+_USER = os.getenv("DB_OWNER_USER", "SA")
+_PWD = os.getenv("DB_OWNER_PASSWORD", "")
 
 _MASTER_DSN = (
     f"DRIVER={{ODBC Driver 18 for SQL Server}};"
@@ -106,6 +108,9 @@ def main() -> None:
         import pyodbc  # noqa: F401
     except ImportError:
         print("ERROR: pyodbc not installed. Run: uv sync --extra db", file=sys.stderr)
+        sys.exit(1)
+    if not _PWD:
+        print("ERROR: set DB_OWNER_PASSWORD to the database owner login's password.", file=sys.stderr)
         sys.exit(1)
 
     # ------------------------------------------------------------------
