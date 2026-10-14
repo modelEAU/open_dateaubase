@@ -65,9 +65,17 @@ def list_campaigns(
     *,
     site_id: int | None = None,
     campaign_kind_id: int | None = None,
+    collaborator_id: int | None = None,
 ) -> list[dict]:
+    """Campaigns, optionally only those ``collaborator_id`` holds a role in."""
     where_parts = []
     params = []
+    if collaborator_id is not None:
+        where_parts.append(
+            "EXISTS (SELECT 1 FROM [dbo].[CampaignMembership] cm"
+            " WHERE cm.[Campaign_ID] = c.[Campaign_ID] AND cm.[UserAccount_ID] = ?)"
+        )
+        params.append(collaborator_id)
     if site_id is not None:
         where_parts.append(
             "EXISTS (SELECT 1 FROM [dbo].[CampaignSamplingLocation] csl"
@@ -113,6 +121,13 @@ def insert_campaign(conn: pyodbc.Connection, data: dict) -> dict | None:
     _row = cursor.fetchone()
     assert _row is not None
     new_id = int(_row[0])
+    # The creating user (if any) starts as the campaign's admin.
+    cursor.execute(
+        "INSERT INTO [dbo].[CampaignMembership] ([Campaign_ID], [UserAccount_ID], [Role])"
+        " SELECT ?, CAST(SESSION_CONTEXT(N'UserId') AS int), 'admin'"
+        " WHERE SESSION_CONTEXT(N'UserId') IS NOT NULL",
+        new_id,
+    )
     conn.commit()
     return get_campaign_by_id(conn, new_id)
 
@@ -140,6 +155,8 @@ def update_campaign(
 
 def delete_campaign(conn: pyodbc.Connection, campaign_id: int) -> bool:
     cursor = conn.cursor()
+    cursor.execute("DELETE FROM [dbo].[CampaignMembership] WHERE [Campaign_ID]=?", campaign_id)
+    cursor.execute("DELETE FROM [dbo].[CampaignChannel] WHERE [Campaign_ID]=?", campaign_id)
     cursor.execute("DELETE FROM [dbo].[Campaign] WHERE [Campaign_ID]=?", campaign_id)
     conn.commit()
     return cursor.rowcount > 0
@@ -186,6 +203,111 @@ def patch_campaign(
     )
     conn.commit()
     return get_campaign_by_id(conn, campaign_id)
+
+
+def collaborator_role(conn: pyodbc.Connection, campaign_id: int, user_id: int) -> tuple[str | None] | None:
+    """``(role,)`` of ``user_id`` in the campaign (role None when they hold none);
+    None when the campaign does not exist."""
+    cursor = conn.cursor()
+    row = cursor.execute(
+        "SELECT cm.[Role] FROM [dbo].[Campaign] c"
+        " LEFT JOIN [dbo].[CampaignMembership] cm"
+        "   ON cm.[Campaign_ID] = c.[Campaign_ID] AND cm.[UserAccount_ID] = ?"
+        " WHERE c.[Campaign_ID] = ?",
+        user_id,
+        campaign_id,
+    ).fetchone()
+    cursor.close()
+    return (row[0],) if row else None
+
+
+def list_collaborators(conn: pyodbc.Connection, campaign_id: int) -> list[dict]:
+    cursor = conn.cursor()
+    rows = cursor.execute(
+        "SELECT ua.[UserAccount_ID], ua.[Email], ua.[FullName], cm.[Role]"
+        " FROM [dbo].[CampaignMembership] cm"
+        " JOIN [dbo].[UserAccount] ua ON ua.[UserAccount_ID] = cm.[UserAccount_ID]"
+        " WHERE cm.[Campaign_ID] = ? ORDER BY ua.[FullName]",
+        campaign_id,
+    ).fetchall()
+    cursor.close()
+    return [{"user_id": r[0], "email": r[1], "full_name": r[2], "role": r[3]} for r in rows]
+
+
+def set_collaborator(conn: pyodbc.Connection, campaign_id: int, user_id: int, role: str) -> None:
+    cursor = conn.cursor()
+    cursor.execute(
+        "UPDATE [dbo].[CampaignMembership] SET [Role] = ? WHERE [Campaign_ID] = ? AND [UserAccount_ID] = ?",
+        role,
+        campaign_id,
+        user_id,
+    )
+    if cursor.rowcount == 0:
+        cursor.execute(
+            "INSERT INTO [dbo].[CampaignMembership] ([Campaign_ID], [UserAccount_ID], [Role]) VALUES (?, ?, ?)",
+            campaign_id,
+            user_id,
+            role,
+        )
+    conn.commit()
+    cursor.close()
+
+
+def remove_collaborator(conn: pyodbc.Connection, campaign_id: int, user_id: int) -> bool:
+    cursor = conn.cursor()
+    cursor.execute(
+        "DELETE FROM [dbo].[CampaignMembership] WHERE [Campaign_ID] = ? AND [UserAccount_ID] = ?",
+        campaign_id,
+        user_id,
+    )
+    removed = cursor.rowcount > 0
+    conn.commit()
+    cursor.close()
+    return removed
+
+
+def list_campaign_channels(conn: pyodbc.Connection, campaign_id: int) -> list[dict]:
+    cursor = conn.cursor()
+    rows = cursor.execute(
+        "SELECT ch.[Stream_ID], ch.[TagName], ch.[Parameter_ID], ch.[Unit_ID], ch.[ValueKind_ID]"
+        " FROM [dbo].[CampaignChannel] cc"
+        " JOIN [dbo].[Channel] ch ON ch.[Stream_ID] = cc.[Channel_ID]"
+        " WHERE cc.[Campaign_ID] = ? ORDER BY ch.[Stream_ID]",
+        campaign_id,
+    ).fetchall()
+    cursor.close()
+    return [
+        {"channel_id": r[0], "tag_name": r[1], "parameter_id": r[2], "unit_id": r[3], "value_kind_id": r[4]}
+        for r in rows
+    ]
+
+
+def add_campaign_channel(conn: pyodbc.Connection, campaign_id: int, channel_id: int) -> None:
+    cursor = conn.cursor()
+    cursor.execute(
+        "INSERT INTO [dbo].[CampaignChannel] ([Campaign_ID], [Channel_ID])"
+        " SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM [dbo].[CampaignChannel]"
+        "   WHERE [Campaign_ID] = ? AND [Channel_ID] = ?)",
+        campaign_id,
+        channel_id,
+        campaign_id,
+        channel_id,
+    )
+    conn.commit()
+    cursor.close()
+
+
+def remove_campaign_channel(conn: pyodbc.Connection, campaign_id: int, channel_id: int) -> bool:
+    cursor = conn.cursor()
+    cursor.execute(
+        "DELETE FROM [dbo].[CampaignChannel] WHERE [Campaign_ID] = ? AND [Channel_ID] = ?",
+        campaign_id,
+        channel_id,
+    )
+    removed = cursor.rowcount > 0
+    conn.commit()
+    cursor.close()
+    return removed
 
 
 def get_campaign_kinds(conn: pyodbc.Connection) -> list[dict]:

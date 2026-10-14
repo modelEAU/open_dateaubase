@@ -114,7 +114,7 @@ def test_new_rows_are_owned_by_their_creator(org):
 def test_guest_is_refused_data_routes(org):
     org_id, people = org
     with TestClient(app) as client:
-        for path in ("/api/v1/sites", "/api/v1/campaigns", "/api/v1/equipment"):
+        for path in ("/api/v1/sites", "/api/v1/campaigns/lookup", "/api/v1/equipment"):
             assert client.get(path, headers=_auth(people, "guest", org_id)).status_code == 403
 
 

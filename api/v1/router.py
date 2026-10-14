@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends
 
-from .dependencies import require_org_admin, require_org_member
+from .dependencies import require_org_admin, require_org_member, require_org_role
 from .endpoints.auth import router as auth_router
 from .endpoints.audit import router as audit_router
 from .endpoints.health import router as health_router
@@ -16,6 +16,7 @@ from .endpoints.analysis_series_timeseries import (
     router as analysis_series_timeseries_router,
 )
 from .endpoints.campaigns import router as campaigns_router
+from .endpoints.campaign_access import router as campaign_access_router
 from .endpoints.equipment import router as equipment_router
 from .endpoints.equipment_move import router as equipment_move_router
 from .endpoints.das_move import router as das_move_router
@@ -160,6 +161,13 @@ protected.include_router(events_router, prefix="/events", tags=["events"])
 protected.include_router(event_kinds_router, prefix="/event-kinds", tags=["event-kinds"])
 protected.include_router(maintenance_drift_router, prefix="/channels", tags=["channels"])
 
-# Mount the public and protected groups onto the v1 router.
+# Campaign routes guests reach too; each checks the caller's role in the
+# campaign. Mounted after ``protected`` so its member-only campaign routes
+# (``/campaigns/lookup``, ...) match first.
+campaign_scoped = APIRouter(dependencies=[Depends(require_org_role)])
+campaign_scoped.include_router(campaign_access_router, prefix="/campaigns", tags=["campaigns"])
+
+# Mount the public, protected and campaign-scoped groups onto the v1 router.
 router.include_router(public_router)
 router.include_router(protected)
+router.include_router(campaign_scoped)

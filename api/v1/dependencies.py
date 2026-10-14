@@ -15,7 +15,10 @@ from fastapi import Depends, HTTPException, Request, status
 
 from api.database import get_db
 from .endpoints.auth import get_current_user
+from .repositories import campaign_repository
 from .repositories.audit_repository import AuditRepository
+
+CAMPAIGN_ROLES = ("viewer", "editor", "admin")
 
 
 def get_audit_repo(conn=Depends(get_db)) -> AuditRepository:
@@ -28,6 +31,16 @@ def require_org_member(user: dict = Depends(get_current_user)) -> dict:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This organization's data is open to its admins and members only.",
+        )
+    return user
+
+
+def require_org_role(user: dict = Depends(get_current_user)) -> dict:
+    """Admit anyone with a role in the active organization, guests included."""
+    if user.get("role") not in ("admin", "member", "guest"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You have no role in this organization.",
         )
     return user
 
@@ -85,12 +98,43 @@ def owner_or_admin(table: str, key_column: str, path_param: str) -> Callable[...
     return check
 
 
+def campaign_role(minimum: str) -> Callable[..., dict]:
+    """Guard a campaign route: the user's role in ``campaign_id`` must reach ``minimum``.
+
+    Org admins administer every campaign. Members are at least editors, as they
+    may add data anywhere in the organization. Guests hold only the roles they
+    were given; a campaign they hold none in does not exist for them.
+    Returns the user with ``campaign_role`` set.
+    """
+    rank = CAMPAIGN_ROLES.index
+
+    def check(campaign_id: int, user: dict = Depends(require_org_role), conn=Depends(get_db)) -> dict:
+        found = campaign_repository.collaborator_role(conn, campaign_id, user["user_id"])
+        role = found[0] if found else None
+        if user["role"] == "admin":
+            role = "admin"
+        elif user["role"] == "member":
+            role = max(role or "editor", "editor", key=rank)
+        if found is None or role is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Campaign {campaign_id} not found.")
+        if rank(role) < rank(minimum):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"This needs the {minimum} role in campaign {campaign_id}.",
+            )
+        return {**user, "campaign_role": role}
+
+    return check
+
+
 __all__ = [
+    "campaign_role",
     "get_audit_repo",
     "get_current_user",
     "owner_or_admin",
     "PLATFORM_ADMIN_ONLY",
     "require_org_admin",
     "require_org_member",
+    "require_org_role",
     "require_platform_admin",
 ]

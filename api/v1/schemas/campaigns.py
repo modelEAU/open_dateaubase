@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel
 
@@ -102,3 +103,25 @@ class DeploymentCreateOut(BaseModel):
     installation_id: int
 
 
+
+
+CampaignRole = Literal["admin", "editor", "viewer"]
+
+
+class CollaboratorOut(BaseModel):
+    user_id: int
+    email: str
+    full_name: str
+    role: CampaignRole
+
+
+class CampaignRoleIn(BaseModel):
+    role: CampaignRole
+
+
+class CampaignChannelOut(BaseModel):
+    channel_id: int
+    tag_name: str
+    parameter_id: int | None
+    unit_id: int | None
+    value_kind_id: int
