@@ -138,6 +138,7 @@ groups:
       - Organization
       - Membership
       - Invite
+      - ServiceToken
 
 # Global settings
 settings:

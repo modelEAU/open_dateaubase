@@ -1306,6 +1306,25 @@ Tracks which schema versions have been applied to this database instance
 | Description | NVARCHAR(500) | - |  | <span id="Description"></span>Human-readable description of what this migration does | - |
 | MigrationScript | NVARCHAR(200) | - |  | <span id="MigrationScript"></span>Filename of the migration script that was applied | - |
 
+<span id="ServiceToken"></span>
+
+### ServiceToken
+
+A bearer token that lets a machine client (an importer, a script) act as a member of one organization. Only a hash of the token is stored.
+
+
+#### Fields
+
+| Field | SQL Type | Value Set | Required | Description | Constraints |
+|-------|----------|-----------|----------|-------------|-------------|
+| ServiceToken_ID | INT **(PK)** | - | ✓ | <span id="ServiceToken_ID"></span>Surrogate primary key | - |
+| Organization_ID | INT | - | ✓ | <span id="Organization_ID"></span>The organization the token acts in | FK → [Organization.Organization_ID](#Organization) |
+| Label | NVARCHAR(100) | - | ✓ | <span id="Label"></span>What the token is for, e.g. the importer host it is installed on | - |
+| TokenHash | NVARCHAR(64) | - | ✓ | <span id="TokenHash"></span>SHA-256 hex digest of the token | - |
+| CreatedByAccount_ID | INT | - |  | <span id="CreatedByAccount_ID"></span>The user account that created the token; NULL when provisioned outside the API | FK → [UserAccount.UserAccount_ID](#UserAccount) |
+| CreatedAt | DATETIME2(7) | - | ✓ | <span id="CreatedAt"></span>UTC timestamp when the token was created | Default: `SYSUTCDATETIME()` |
+| RevokedAt | DATETIME2(7) | - |  | <span id="RevokedAt"></span>UTC timestamp when the token was revoked; NULL while it is valid | - |
+
 <span id="SignalInterface"></span>
 
 ### SignalInterface

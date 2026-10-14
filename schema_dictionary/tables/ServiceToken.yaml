@@ -1,0 +1,57 @@
+_format_version: "1.0"
+table:
+  name: ServiceToken
+  schema: dbo
+  description: "A bearer token that lets a machine client (an importer, a script) act as a member of one organization. Only a hash of the token is stored."
+
+  columns:
+    - name: ServiceToken_ID
+      logical_type: integer
+      nullable: false
+      identity: true
+      description: "Surrogate primary key"
+    - name: Organization_ID
+      logical_type: integer
+      nullable: false
+      description: "The organization the token acts in"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
+    - name: Label
+      logical_type: string
+      max_length: 100
+      nullable: false
+      description: "What the token is for, e.g. the importer host it is installed on"
+    - name: TokenHash
+      logical_type: string
+      max_length: 64
+      nullable: false
+      description: "SHA-256 hex digest of the token"
+    - name: CreatedByAccount_ID
+      logical_type: integer
+      nullable: true
+      description: "The user account that created the token; NULL when provisioned outside the API"
+      foreign_key:
+        table: UserAccount
+        column: UserAccount_ID
+    - name: CreatedAt
+      logical_type: timestamp
+      precision: 7
+      nullable: false
+      default: "SYSUTCDATETIME()"
+      description: "UTC timestamp when the token was created"
+    - name: RevokedAt
+      logical_type: timestamp
+      precision: 7
+      nullable: true
+      description: "UTC timestamp when the token was revoked; NULL while it is valid"
+
+  primary_key: [ServiceToken_ID]
+
+  unique_constraints:
+    - name: UQ_ServiceToken_TokenHash
+      columns: [TokenHash]
+
+  indexes:
+    - name: IX_ServiceToken_Organization_ID
+      columns: [Organization_ID]

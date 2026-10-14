@@ -1,6 +1,6 @@
 -- Baseline CREATE script for schema v2.7.0
 -- Platform: mssql
--- Generated: 2026-10-14 02:57:10 UTC
+-- Generated: 2026-10-14 03:22:49 UTC
 
 CREATE TABLE [dbo].[AnnotationKind] (
     [AnnotationKind_ID] INT NOT NULL,
@@ -767,6 +767,18 @@ CREATE TABLE [dbo].[SamplingPoint] (
     CONSTRAINT [PK_SamplingPoint] PRIMARY KEY ([SamplingPoint_ID])
 );
 
+CREATE TABLE [dbo].[ServiceToken] (
+    [ServiceToken_ID] INT IDENTITY(1,1) NOT NULL,
+    [Organization_ID] INT NOT NULL,
+    [Label] NVARCHAR(100) NOT NULL,
+    [TokenHash] NVARCHAR(64) NOT NULL,
+    [CreatedByAccount_ID] INT,
+    [CreatedAt] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
+    [RevokedAt] DATETIME2(7),
+    CONSTRAINT [PK_ServiceToken] PRIMARY KEY ([ServiceToken_ID]),
+    CONSTRAINT [UQ_ServiceToken_TokenHash] UNIQUE ([TokenHash])
+);
+
 CREATE TABLE [dbo].[SignalInterface] (
     [SignalInterface_ID] INT IDENTITY(1,1) NOT NULL,
     [DataAcquisitionSystem_ID] INT NOT NULL,
@@ -1027,6 +1039,8 @@ CREATE INDEX [IX_Sample_OrgId] ON [dbo].[Sample] ([OrgId]);
 
 CREATE INDEX [IX_SamplingPoint_OrgId] ON [dbo].[SamplingPoint] ([OrgId]);
 
+CREATE INDEX [IX_ServiceToken_Organization_ID] ON [dbo].[ServiceToken] ([Organization_ID]);
+
 CREATE UNIQUE INDEX [UQ_SignalInterface_DAS_Name] ON [dbo].[SignalInterface] ([DataAcquisitionSystem_ID], [Name]);
 CREATE INDEX [IX_SignalInterface_OrgId] ON [dbo].[SignalInterface] ([OrgId]);
 
@@ -1220,6 +1234,8 @@ ALTER TABLE [dbo].[SamplingPoint] ADD CONSTRAINT [FK_SamplingPoint_Site_ID] FORE
 ALTER TABLE [dbo].[SamplingPoint] ADD CONSTRAINT [FK_SamplingPoint_ProcessUnit_ID] FOREIGN KEY ([ProcessUnit_ID]) REFERENCES [dbo].[ProcessUnit] ([ProcessUnit_ID]);
 ALTER TABLE [dbo].[SamplingPoint] ADD CONSTRAINT [FK_SamplingPoint_CreatedByCampaign_ID] FOREIGN KEY ([CreatedByCampaign_ID]) REFERENCES [dbo].[Campaign] ([Campaign_ID]);
 ALTER TABLE [dbo].[SamplingPoint] ADD CONSTRAINT [FK_SamplingPoint_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[ServiceToken] ADD CONSTRAINT [FK_ServiceToken_Organization_ID] FOREIGN KEY ([Organization_ID]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[ServiceToken] ADD CONSTRAINT [FK_ServiceToken_CreatedByAccount_ID] FOREIGN KEY ([CreatedByAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
 ALTER TABLE [dbo].[SignalInterface] ADD CONSTRAINT [FK_SignalInterface_DataAcquisitionSystem_ID] FOREIGN KEY ([DataAcquisitionSystem_ID]) REFERENCES [dbo].[DataAcquisitionSystem] ([DataAcquisitionSystem_ID]);
 ALTER TABLE [dbo].[SignalInterface] ADD CONSTRAINT [FK_SignalInterface_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
 ALTER TABLE [dbo].[SignalInterfacePort] ADD CONSTRAINT [FK_SignalInterfacePort_SignalInterface_ID] FOREIGN KEY ([SignalInterface_ID]) REFERENCES [dbo].[SignalInterface] ([SignalInterface_ID]);
@@ -1467,4 +1483,4 @@ LEFT JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = elh.[SamplingPoint
 GO
 -- Schema version stamp (from schema_dictionary/version.yaml)
 INSERT INTO [dbo].[SchemaVersion] ([Version], [Description])
-VALUES (N'2.7.0', N'Organization tenancy: Organization, Membership and Invite, UserAccount.IsPlatformAdmin, an OrgId on every organization-owned table isolated by row-level security, and an owning user account on Site, Equipment, Channel and Campaign.');
+VALUES (N'2.7.0', N'Organization tenancy: Organization, Membership, Invite and ServiceToken, UserAccount.IsPlatformAdmin, an OrgId on every organization-owned table isolated by row-level security, and an owning user account on Site, Equipment, Channel and Campaign.');
