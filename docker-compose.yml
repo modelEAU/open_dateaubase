@@ -64,6 +64,13 @@ services:
 
       echo "Running init.sql..."
       "$$SQLCMD" -S db,1433 -U SA -P "$$DB_PASSWORD" -b -V 11 -r 1 -I -i /sql/init.sql
+
+      # Dev auto-login: register API_SERVICE_TOKEN as a service token of the demo organization.
+      if [ -n "$${API_SERVICE_TOKEN:-}" ]; then
+        TOKEN_HASH=$$(printf "%s" "$$API_SERVICE_TOKEN" | sha256sum | cut -d" " -f1)
+        "$$SQLCMD" -S db,1433 -U SA -P "$$DB_PASSWORD" -d open_dateaubase -b -I -Q \
+          "INSERT INTO dbo.ServiceToken (Organization_ID, Label, TokenHash) SELECT Organization_ID, N'"'"'dev auto-login'"'"', '"'"'$$TOKEN_HASH'"'"' FROM dbo.Organization WHERE Name = N'"'"'modelEAU'"'"';"
+      fi
       echo "Done."
       '
 
@@ -116,7 +123,7 @@ services:
     ports:
       - "8501:8501"
     env_file:
-      - .env.docker          # provides API_SERVICE_TOKEN for dev auto-login
+      - .env.docker          # API_SERVICE_TOKEN: the demo organization's service token, for dev auto-login
     environment:
       - API_BASE_URL=http://api:8000/api/v1
       - APP_DEV_AUTO_LOGIN=1

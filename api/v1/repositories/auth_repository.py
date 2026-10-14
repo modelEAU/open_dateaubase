@@ -267,6 +267,18 @@ class AuthRepository:
             return None
         return {"invite_id": row[0], "org_id": row[1], "role": row[2], "campaign_id": row[3], "campaign_role": row[4]}
 
+    def find_service_token(self, token_hash: str) -> Optional[dict]:
+        cursor = self.conn.cursor()
+        row = cursor.execute(
+            "SELECT [ServiceToken_ID], [Organization_ID], [Label], [CreatedAt] FROM dbo.[ServiceToken] "
+            "WHERE [TokenHash] = ? AND [RevokedAt] IS NULL",
+            token_hash,
+        ).fetchone()
+        cursor.close()
+        if row is None:
+            return None
+        return {"service_token_id": row[0], "org_id": row[1], "label": row[2], "created_at": row[3]}
+
     def set_invite_acceptor(self, invite_id: int, user_id: int) -> None:
         cursor = self.conn.cursor()
         cursor.execute(

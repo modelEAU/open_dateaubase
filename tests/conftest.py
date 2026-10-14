@@ -44,8 +44,8 @@ def _auth_override(request):
 
     All routes except /auth and /health now require a bearer token. Tests that
     exercise endpoints via TestClient predate that and send no token, so we
-    override get_current_user to return a fake principal: the service account
-    with platform-admin rights, so shared-vocabulary writes pass. Mark a test with
+    override get_current_user to return a fake principal: an admin of
+    organization 1 with platform-admin rights, so shared-vocabulary writes pass. Mark a test with
     ``@pytest.mark.no_auth_override`` to test the real auth behavior.
     """
     if request.node.get_closest_marker("no_auth_override"):
@@ -53,11 +53,13 @@ def _auth_override(request):
         return
     try:
         from api.main import app
-        from api.v1.endpoints.auth import get_current_user, SERVICE_PRINCIPAL
+        from api.v1.endpoints.auth import get_current_user
+        from api.v1.services.auth_service import service_principal
     except Exception:
         yield
         return
-    principal = {**SERVICE_PRINCIPAL, "is_platform_admin": True}
+    token = {"service_token_id": 0, "org_id": 1, "label": "Test Admin", "created_at": None}
+    principal = {**service_principal(token), "role": "admin", "is_platform_admin": True}
     app.dependency_overrides[get_current_user] = lambda: principal
     yield
     app.dependency_overrides.pop(get_current_user, None)

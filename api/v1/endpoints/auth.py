@@ -2,33 +2,15 @@
 
 from __future__ import annotations
 
-import hmac
-from datetime import datetime, timezone
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
-
-from api.config import settings
 from api.database import get_connection, get_db, transaction
 from ..repositories.audit_repository import AuditRepository
 from ..repositories.auth_repository import AuthRepository
 from ..schemas.auth import AcceptInviteRequest, AuthResponse, LoginRequest, SwitchOrgRequest, UserOut
-from ..services.auth_service import SERVICE_TOKEN_ORG_ID, AuthService
+from ..services.auth_service import AuthService, service_principal
 
 router = APIRouter()
-
-# Identity returned for machine clients authenticating with the service token.
-SERVICE_PRINCIPAL = {
-    "user_id": 0,
-    "email": "service@open-dateaubase",
-    "full_name": "Service Account",
-    "is_active": True,
-    "is_verified": True,
-    "is_platform_admin": False,
-    "created_at": datetime(1970, 1, 1, tzinfo=timezone.utc),
-    "updated_at": datetime(1970, 1, 1, tzinfo=timezone.utc),
-    "org_id": SERVICE_TOKEN_ORG_ID,
-    "role": "admin",
-}
 
 
 def get_auth_repo(conn=Depends(get_db)):
@@ -40,6 +22,7 @@ def get_auth_service(repo=Depends(get_auth_repo)):
 
 
 def get_current_user(
+    request: Request,
     authorization: str | None = Header(default=None),
     service: AuthService = Depends(get_auth_service),
 ):
@@ -57,8 +40,10 @@ def get_current_user(
             detail="Invalid Authorization header.",
         )
 
-    if settings.service_token and hmac.compare_digest(token, settings.service_token):
-        return SERVICE_PRINCIPAL
+    # Resolved once per request by the middleware, which stamps the session too.
+    service_token = getattr(request.state, "service_token", None)
+    if service_token is not None:
+        return service_principal(service_token)
 
     return service.get_current_user_from_token(token)
 

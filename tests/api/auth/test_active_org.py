@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from api import database
 from api.config import settings
 from api.main import app
-from api.v1.endpoints.auth import SERVICE_PRINCIPAL, get_auth_repo, get_current_user
+from api.v1.endpoints.auth import get_auth_repo, get_current_user
 from api.v1.services.auth_service import AuthService, active_org_id
 
 
@@ -71,7 +71,7 @@ def test_switch_org_reissues_token_for_member():
 def client_with_repo():
     repo = MagicMock()
     app.dependency_overrides[get_auth_repo] = lambda: repo
-    app.dependency_overrides[get_current_user] = lambda: SERVICE_PRINCIPAL
+    app.dependency_overrides[get_current_user] = lambda: {**_user(user_id=0), "org_id": 1, "role": "admin"}
     with TestClient(app) as c:
         yield c, repo
     app.dependency_overrides.pop(get_auth_repo, None)

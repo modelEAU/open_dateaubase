@@ -8,13 +8,14 @@ from pathlib import Path
 import pyodbc
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from .config import require_auth_secret, settings
 from .logging_config import configure_logging
 from .observability import RequestTimingMiddleware
 from .v1.errors import EntityNotFoundError
 from .v1.router import router as v1_router
-from .v1.services.auth_service import active_org_id, active_user_id
+from .v1.services.auth_service import active_org_id, active_user_id, service_token_for
 
 configure_logging()
 
@@ -44,6 +45,9 @@ async def _active_org(request: Request, call_next):
     authorization = request.headers.get("authorization")
     request.state.org_id = active_org_id(authorization)
     request.state.user_id = active_user_id(authorization)
+    request.state.service_token = await run_in_threadpool(service_token_for, authorization)
+    if request.state.service_token is not None:
+        request.state.org_id = request.state.service_token["org_id"]
     return await call_next(request)
 
 

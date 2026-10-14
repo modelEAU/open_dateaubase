@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from api.database import get_db
 from api.main import app
 from api.v1.endpoints.auth import get_current_user
-from api.v1.services.auth_service import hash_invite_token
+from api.v1.services.auth_service import hash_token
 
 
 def _principal(role: str) -> dict:
@@ -49,6 +49,6 @@ def test_member_cannot_create_invites():
 
 
 def test_invite_tokens_are_stored_hashed():
-    digest = hash_invite_token("secret-token")
+    digest = hash_token("secret-token")
     assert digest != "secret-token" and len(digest) == 64
-    assert digest == hash_invite_token("secret-token")
+    assert digest == hash_token("secret-token")

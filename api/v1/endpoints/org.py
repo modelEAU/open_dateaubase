@@ -1,6 +1,8 @@
-"""Organizations, their invites and their memberships."""
+"""Organizations, their invites, memberships and service tokens."""
 
 from __future__ import annotations
+
+import secrets
 
 import pyodbc
 from fastapi import APIRouter, Depends, HTTPException
@@ -11,8 +13,8 @@ from ..repositories import org_repository
 from ..repositories.audit_repository import AuditRepository
 from ..repositories.auth_repository import AuthRepository
 from ..schemas.auth import InviteIn, InviteOut, OrgIn, OrgOut
-from ..schemas.org import MemberOut, RoleIn
-from ..services.auth_service import AuthService
+from ..schemas.org import MemberOut, RoleIn, ServiceTokenCreated, ServiceTokenIn, ServiceTokenOut
+from ..services.auth_service import AuthService, hash_token
 
 router = APIRouter()
 invites_router = APIRouter()
@@ -113,4 +115,40 @@ def remove_member(user_id: int, admin: dict = Depends(require_org_admin), conn=D
             user_id=admin["user_id"],
             resource_id=str(user_id),
             details={"role": old},
+        )
+
+
+@router.get("/service-tokens", response_model=list[ServiceTokenOut])
+def list_service_tokens(admin: dict = Depends(require_org_admin), conn=Depends(get_db)):
+    """The active organization's service tokens, revoked ones included."""
+    return org_repository.list_service_tokens(conn, admin["org_id"])
+
+
+@router.post("/service-tokens", response_model=ServiceTokenCreated, status_code=201)
+def create_service_token(body: ServiceTokenIn, admin: dict = Depends(require_org_admin), conn=Depends(get_db)):
+    """Create a token that acts as a member of the active organization; it is shown only once."""
+    token = secrets.token_urlsafe(32)
+    with transaction(conn) as tx:
+        created = org_repository.create_service_token(tx, admin["org_id"], body.label, hash_token(token), admin["user_id"])
+        AuditRepository(tx).log(
+            action="SERVICE_TOKEN_CREATE",
+            resource_type="ServiceToken",
+            user_id=admin["user_id"],
+            resource_id=str(created["service_token_id"]),
+            details={"label": body.label},
+        )
+    return {**created, "token": token}
+
+
+@router.delete("/service-tokens/{token_id}", status_code=204)
+def revoke_service_token(token_id: int, admin: dict = Depends(require_org_admin), conn=Depends(get_db)):
+    """Revoke a token; requests carrying it are refused from then on."""
+    with transaction(conn) as tx:
+        if not org_repository.revoke_service_token(tx, admin["org_id"], token_id):
+            raise HTTPException(status_code=404, detail=f"No active service token {token_id} in this organization.")
+        AuditRepository(tx).log(
+            action="SERVICE_TOKEN_REVOKE",
+            resource_type="ServiceToken",
+            user_id=admin["user_id"],
+            resource_id=str(token_id),
         )

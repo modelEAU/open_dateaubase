@@ -13,35 +13,69 @@ import jwt
 from fastapi import HTTPException, status
 
 from ...config import settings
+from ...database import get_connection
 from ..repositories.auth_repository import AuthRepository
-
-# ponytail: the global service token acts in the first organization; per-org
-# service tokens replace it.
-SERVICE_TOKEN_ORG_ID = 1
 
 INVITE_TTL_DAYS = 7
 
 
-def hash_invite_token(token: str) -> str:
-    """What the database stores for an invite token (the token itself is never kept)."""
+def hash_token(token: str) -> str:
+    """What the database stores for an invite or service token (the token itself is never kept)."""
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def _bearer(authorization: str | None) -> str | None:
+    scheme, _, token = (authorization or "").partition(" ")
+    return token if scheme.lower() == "bearer" and token else None
+
+
 def _token_claims(authorization: str | None) -> dict:
-    """Claims of a bearer token; empty when it is missing or invalid.
+    """Claims of a user's bearer token; empty when it is missing or invalid.
 
     Does not authenticate: an invalid token yields no claims (an unstamped
     session sees no organization data) and ``get_current_user`` rejects it anyway.
     """
-    scheme, _, token = (authorization or "").partition(" ")
-    if scheme.lower() != "bearer" or not token:
+    token = _bearer(authorization)
+    if token is None:
         return {}
-    if settings.service_token and hmac.compare_digest(token, settings.service_token):
-        return {"org": SERVICE_TOKEN_ORG_ID}
     try:
         return jwt.decode(token, settings.auth_secret, algorithms=["HS256"])
     except jwt.InvalidTokenError:
         return {}
+
+
+def find_service_token(token: str) -> dict | None:
+    """The unrevoked service token ``token`` names, read on an unstamped connection."""
+    conn = get_connection()
+    try:
+        return AuthRepository(conn).find_service_token(hash_token(token))
+    finally:
+        conn.close()
+
+
+def service_token_for(authorization: str | None) -> dict | None:
+    """The service token a bearer header carries; None for user tokens and unknown or revoked ones."""
+    token = _bearer(authorization)
+    if token is None or _token_claims(authorization):
+        return None
+    return find_service_token(token)
+
+
+def service_principal(token: dict) -> dict:
+    """The identity a service token acts as: a member of its organization, with no user account."""
+    return {
+        "user_id": 0,
+        "email": "service@open-dateaubase",
+        "full_name": token["label"],
+        "is_active": True,
+        "is_verified": True,
+        "is_platform_admin": False,
+        "created_at": token["created_at"],
+        "updated_at": token["created_at"],
+        "org_id": token["org_id"],
+        "role": "member",
+        "service_token_id": token["service_token_id"],
+    }
 
 
 def active_org_id(authorization: str | None) -> int | None:
@@ -51,7 +85,7 @@ def active_org_id(authorization: str | None) -> int | None:
 
 
 def active_user_id(authorization: str | None) -> int | None:
-    """The user account a bearer token names, or None (also for the service token)."""
+    """The user account a user's bearer token names, or None."""
     sub = _token_claims(authorization).get("sub")
     return int(sub) if sub is not None else None
 
@@ -123,7 +157,7 @@ class AuthService:
         ``campaign_role`` in that campaign."""
         token = secrets.token_urlsafe(32)
         invite_id, expires_at = self.repo.create_invite(
-            org_id, role, hash_invite_token(token), created_by, INVITE_TTL_DAYS, campaign_id, campaign_role
+            org_id, role, hash_token(token), created_by, INVITE_TTL_DAYS, campaign_id, campaign_role
         )
         return {
             "invite_id": invite_id,
@@ -144,7 +178,7 @@ class AuthService:
         connection: a refused accept must leave the invite unused. ``invite_id``
         in the result names the invite for the audit.
         """
-        invite = self.repo.consume_invite(hash_invite_token(token))
+        invite = self.repo.consume_invite(hash_token(token))
         if invite is None:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,

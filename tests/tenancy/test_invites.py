@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from api import database
 from api.main import app
-from api.v1.services.auth_service import AuthService, hash_invite_token
+from api.v1.services.auth_service import AuthService, hash_token
 
 pytestmark = pytest.mark.no_auth_override
 
@@ -119,7 +119,7 @@ def test_expired_invite_is_rejected(people, raw):
         "INSERT INTO dbo.Invite (Organization_ID, Role, TokenHash, ExpiresAt, CreatedByAccount_ID) "
         "VALUES (?, 'member', ?, DATEADD(minute, -1, SYSUTCDATETIME()), ?)",
         org_id,
-        hash_invite_token("stale"),
+        hash_token("stale"),
         admin[0],
     )
     body = {"token": "stale", "email": f"late-{people.tag}@invites.test", "full_name": "Late", "password": PASSWORD}

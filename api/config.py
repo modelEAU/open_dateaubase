@@ -18,11 +18,6 @@ class Settings:
     db_password: str = os.getenv("DB_PASSWORD", "")
     db_driver: str = os.getenv("DB_DRIVER", "ODBC Driver 18 for SQL Server")
 
-    # Shared secret for machine clients (importer, dev auto-login). Sent as a
-    # bearer token and accepted by get_current_user alongside real user JWTs.
-    # Empty string disables service-token auth (only user JWTs are accepted).
-    service_token: str = os.getenv("API_SERVICE_TOKEN", "")
-
     # Signs user JWTs. Anyone who knows it can forge a login, so there is no
     # default: the API refuses to start without one (see require_auth_secret).
     auth_secret: str = os.getenv("APP_AUTH_SECRET", "")

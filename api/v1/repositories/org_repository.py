@@ -1,6 +1,6 @@
-"""Repository for an organization's memberships.
+"""Repository for an organization's memberships and service tokens.
 
-Membership is not filtered by row-level security (login reads it before any
+Neither is filtered by row-level security (both are read before any
 organization is active), so every query here names its organization.
 """
 
@@ -78,3 +78,47 @@ def admin_count(conn: pyodbc.Connection, org_id: int) -> int:
     count = cursor.fetchone()[0]
     cursor.close()
     return count
+
+
+def create_service_token(conn: pyodbc.Connection, org_id: int, label: str, token_hash: str, created_by: int) -> dict:
+    cursor = conn.cursor()
+    row = cursor.execute(
+        """
+        INSERT INTO dbo.[ServiceToken] ([Organization_ID], [Label], [TokenHash], [CreatedByAccount_ID])
+        OUTPUT INSERTED.[ServiceToken_ID], INSERTED.[CreatedAt]
+        VALUES (?, ?, ?, ?)
+        """,
+        org_id,
+        label,
+        token_hash,
+        created_by,
+    ).fetchone()
+    conn.commit()
+    cursor.close()
+    return {"service_token_id": row[0], "label": label, "created_at": row[1], "revoked_at": None}
+
+
+def list_service_tokens(conn: pyodbc.Connection, org_id: int) -> list[dict]:
+    cursor = conn.cursor()
+    rows = cursor.execute(
+        "SELECT [ServiceToken_ID], [Label], [CreatedAt], [RevokedAt] FROM dbo.[ServiceToken] "
+        "WHERE [Organization_ID] = ? ORDER BY [CreatedAt]",
+        org_id,
+    ).fetchall()
+    cursor.close()
+    return [{"service_token_id": r[0], "label": r[1], "created_at": r[2], "revoked_at": r[3]} for r in rows]
+
+
+def revoke_service_token(conn: pyodbc.Connection, org_id: int, token_id: int) -> bool:
+    """Revoke an unrevoked token of ``org_id``; False when there is none."""
+    cursor = conn.cursor()
+    cursor.execute(
+        "UPDATE dbo.[ServiceToken] SET [RevokedAt] = SYSUTCDATETIME() "
+        "WHERE [ServiceToken_ID] = ? AND [Organization_ID] = ? AND [RevokedAt] IS NULL",
+        token_id,
+        org_id,
+    )
+    revoked = cursor.rowcount == 1
+    conn.commit()
+    cursor.close()
+    return revoked

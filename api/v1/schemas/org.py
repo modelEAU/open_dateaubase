@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from datetime import datetime
+from typing import Literal, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 OrgRole = Literal["admin", "member", "guest"]
 
@@ -27,3 +28,18 @@ class OwnerIn(BaseModel):
 class OwnerOut(BaseModel):
     equipment_id: int
     owner_user_id: int
+
+
+class ServiceTokenIn(BaseModel):
+    label: str = Field(min_length=1, max_length=100)
+
+
+class ServiceTokenOut(BaseModel):
+    service_token_id: int
+    label: str
+    created_at: datetime
+    revoked_at: Optional[datetime] = None
+
+
+class ServiceTokenCreated(ServiceTokenOut):
+    token: str = Field(description="The bearer token; shown only once.")

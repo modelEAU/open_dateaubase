@@ -12,9 +12,9 @@ from fastapi.testclient import TestClient
 from api.database import get_db
 from api.main import app
 from api.v1.dependencies import owner_or_admin, require_org_admin, require_org_member
-from api.v1.endpoints.auth import SERVICE_PRINCIPAL, get_current_user
+from api.v1.endpoints.auth import get_current_user
 from api.v1.repositories.audit_repository import AuditRepository
-from api.v1.services.auth_service import AuthService
+from api.v1.services.auth_service import AuthService, service_principal
 
 
 def _user(**kwargs) -> dict:
@@ -73,9 +73,11 @@ def test_platform_admin_is_admin_of_any_org():
     assert user["role"] == "admin"
 
 
-def test_service_principal_is_admin_of_its_org():
-    assert SERVICE_PRINCIPAL["role"] == "admin"
-    assert SERVICE_PRINCIPAL["org_id"] is not None
+def test_service_token_is_a_member_of_its_org_only():
+    principal = service_principal({"service_token_id": 3, "org_id": 5, "label": "importer", "created_at": None})
+    assert principal["role"] == "member"
+    assert principal["org_id"] == 5
+    assert principal["is_platform_admin"] is False
 
 
 # --- route guards ------------------------------------------------------------
