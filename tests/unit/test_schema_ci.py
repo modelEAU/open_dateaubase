@@ -146,10 +146,6 @@ def test_version_description_fits_schemaversion_column() -> None:
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="v2.7.0 is in development; its migration is written when the version is released",
-)
 def test_version_yaml_matches_latest_migration_target() -> None:
     """schema_dictionary/version.yaml schema_version should equal the highest migration target."""
     latest = _latest_migration_target_version()
