@@ -35,6 +35,7 @@ RUN uv sync --package open-dateaubase --extra api
 # Everything the docs build reads at runtime
 COPY api/ ./api/
 COPY scripts/ ./scripts/
+COPY tools/ ./tools/
 COPY schema_dictionary/ ./schema_dictionary/
 COPY docs/ ./docs/
 COPY mkdocs.yml ./
