@@ -126,6 +126,8 @@ from app.components.explore_data import (  # noqa: E402,F401
     _load_series_annotations,
     _api_list_annotations_for_series,
     _load_equipment_events,
+    _load_context_events,
+    _RUNG_HINTS,
 )
 
 
@@ -155,6 +157,7 @@ def _init_state() -> None:
         "explore_annotations": {},  # channel_id → list[dict]
         "explore_series_annotations": {},  # analysis_series_id → list[dict]
         "explore_eq_events": {},  # equipment_id → list[dict]
+        "explore_ctx_events": {},  # stream_id → events on the levels it sat in
         "explore_channel_stats": {},     # channel_id -> stats dict (cached)
         "explore_selected_images": [],  # list[int] observation ids
         "explore_image_detail_ch": None,
@@ -188,6 +191,7 @@ def _invalidate_data_cache() -> None:
     st.session_state.explore_annotations = {}
     st.session_state.explore_series_annotations = {}
     st.session_state.explore_eq_events = {}
+    st.session_state.explore_ctx_events = {}
 
 
 def _channel_label(ch: dict) -> str:
@@ -318,18 +322,6 @@ def _plot_move_control(col, kind: str, sid: int) -> None:
 
 _STREAM_RUNG = "__stream__"
 _DEFAULT_RUNG = "equipment_id"
-# Narrow → wide. Key = the ADR-0006 arc FK the rung writes; value = what it *is*,
-# in the operator's words.
-_RUNG_HINTS: dict[str, str] = {
-    "channel_id": "the channel",
-    "signal_interface_id": "the wire",
-    "data_acquisition_system_id": "the logger",
-    "equipment_id": "the probe",
-    "sampling_point_id": "where it sits",
-    "process_unit_id": "the unit",
-    "site_id": "the plant",
-    "campaign_id": "why it was there",
-}
 
 
 def _stream_label(ped: dict) -> str:
@@ -1655,8 +1647,9 @@ def _render_image_view(
         except APIError:
             pass
 
-    # Same overlay the scalar chart draws: this stream's annotations plus (for a
-    # sensor channel) its equipment's lifecycle events.
+    # Same overlay the scalar chart draws: this stream's annotations, its
+    # equipment's lifecycle events (sensor channels) and the events filed on the
+    # levels it sat in.
     eq_id = channel_meta.get(t_id, {}).get("equipment_id") if is_channel else None
     eq_label = channel_meta.get(t_id, {}).get("equipment_identifier") or f"EQ-{eq_id}"
     option, overlay_rows = build_image_timeline_option(
@@ -1666,6 +1659,7 @@ def _render_image_view(
             _load_annotations(t_id) if is_channel else _load_series_annotations(t_id)
         ),
         events=_load_equipment_events(eq_id) if eq_id is not None else [],
+        context_events=_load_context_events(t_id),
         source=f"CH-{t_id}" if is_channel else f"LAB-{t_id}",
         equipment_label=eq_label,
     )

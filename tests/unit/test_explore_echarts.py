@@ -38,6 +38,7 @@ def _build(**overrides):
         "_load_annotations": [],
         "_load_series_annotations": [],
         "_load_equipment_events": [],
+        "_load_context_events": [],
     }
     loaders.update(overrides)
     with (
@@ -46,6 +47,7 @@ def _build(**overrides):
         patch(f"{_MOD}._load_annotations", return_value=loaders["_load_annotations"]),
         patch(f"{_MOD}._load_series_annotations", return_value=loaders["_load_series_annotations"]),
         patch(f"{_MOD}._load_equipment_events", return_value=loaders["_load_equipment_events"]),
+        patch(f"{_MOD}._load_context_events", return_value=loaders["_load_context_events"]),
     ):
         return ee.build_scalar_echarts_option(
             [5], _CH_META, "extract", [1], _S_META
@@ -83,6 +85,7 @@ def test_yaxis_labelled_with_parameter_and_unit_from_data():
         patch(f"{_MOD}._load_annotations", return_value=[]),
         patch(f"{_MOD}._load_series_annotations", return_value=[]),
         patch(f"{_MOD}._load_equipment_events", return_value=[]),
+        patch(f"{_MOD}._load_context_events", return_value=[]),
     ):
         option, _, _ = ee.build_scalar_echarts_option([5], meta_no_unit, "extract", [], {})
     assert option["yAxis"]["name"] == "TSS (mg/L)"

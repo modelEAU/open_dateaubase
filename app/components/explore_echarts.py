@@ -31,6 +31,7 @@ from app.components.explore_data import (
     QUALITY_COLORS,
     VIZ_MAX_POINTS,
     _load_annotations,
+    _load_context_events,
     _load_equipment_events,
     _load_series_annotations,
     _load_series_timeseries,
@@ -101,6 +102,29 @@ def event_items(events: list[dict]) -> list[dict]:
     ]
 
 
+def context_event_items(events: list[dict]) -> list[dict]:
+    """Normalize events filed on a stream's wider context (sampling point, site,
+    campaign, ...) to overlay items, badged with the level they were filed on."""
+    return [
+        {
+            "start": ev.get("start_datetime"),
+            "end": ev.get("end_datetime"),
+            "category": ev.get("event_kind_name", ""),
+            "title": ev.get("notes"),
+            "source": f"{ev['context']['name']} · {ev['context']['level']}",
+        }
+        for ev in events
+    ]
+
+
+def _unseen_context_events(stream_id: int, drawn: set[int]) -> list[dict]:
+    """This stream's context events, minus any already drawn for another stream
+    (one event can reach several streams but is overlaid once)."""
+    fresh = [e for e in _load_context_events(stream_id) if e["event_id"] not in drawn]
+    drawn.update(e["event_id"] for e in fresh)
+    return fresh
+
+
 def _series_value_label(data: dict | None, meta: dict) -> str:
     """Y-axis label as 'parameter (unit)'. The loaded time-series payload carries
     both fields reliably; the picker meta (DeploymentTraceLookupItem) has no
@@ -130,7 +154,7 @@ def _overlay_markers(
         color = band_color or color_of(it)
         overlay_rows.append(
             {
-                "ref": ref, "kind": kind, "source": source,
+                "ref": ref, "kind": kind, "source": it.get("source") or source,
                 "category": it.get("category", "") or "",
                 "title": it.get("title", "") or "",
                 "start": t_start, "end": it["end"] or "",
@@ -165,6 +189,7 @@ def build_scalar_echarts_option(
     y_labels: list[str] = []
     seen_labels: set[str] = set()
     drawn_eq: set = set()
+    drawn_ctx: set[int] = set()
 
     def _track_label(lbl: str) -> None:
         if lbl not in seen_labels:
@@ -215,6 +240,11 @@ def build_scalar_echarts_option(
                 items=event_items(_load_equipment_events(eq_id)),
                 color_of=lambda it: EVENT_BAND, band_color=EVENT_BAND,
             )
+        _overlay_markers(
+            overlay_rows, spans, source=f"CH-{ch_id}", kind="Context Event",
+            items=context_event_items(_unseen_context_events(ch_id, drawn_ctx)),
+            color_of=lambda it: EVENT_BAND, band_color=EVENT_BAND,
+        )
 
         # ECharts line series have no brushSelector — the toolbox brush cannot
         # point-select them. So the line is a decorative (non-selectable) layer
@@ -263,6 +293,11 @@ def build_scalar_echarts_option(
             overlay_rows, spans, source=f"LAB-{s_id}", kind="Annotation",
             items=annotation_items(_load_series_annotations(s_id)),
             color_of=lambda it: it["color"],
+        )
+        _overlay_markers(
+            overlay_rows, spans, source=f"LAB-{s_id}", kind="Context Event",
+            items=context_event_items(_unseen_context_events(s_id, drawn_ctx)),
+            color_of=lambda it: EVENT_BAND, band_color=EVENT_BAND,
         )
 
         echarts_series.append(
@@ -557,6 +592,7 @@ def build_image_timeline_option(
     events: list[dict] | None = None,
     source: str = "",
     equipment_label: str = "",
+    context_events: list[dict] | None = None,
 ) -> tuple[dict, list[dict]]:
     """One vertical tick per image on a time axis; hovering shows the thumbnail.
 
@@ -588,6 +624,11 @@ def build_image_timeline_option(
     _overlay_markers(
         overlay_rows, spans, source=equipment_label or "equipment", kind="Equipment Event",
         items=event_items(events or []),
+        color_of=lambda it: EVENT_BAND, band_color=EVENT_BAND,
+    )
+    _overlay_markers(
+        overlay_rows, spans, source=source or "stream", kind="Context Event",
+        items=context_event_items(context_events or []),
         color_of=lambda it: EVENT_BAND, band_color=EVENT_BAND,
     )
 

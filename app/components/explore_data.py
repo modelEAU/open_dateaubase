@@ -18,7 +18,9 @@ from app.api_client import (
     get_analysis_series_stats,
     get_analysis_series_timeseries,
     get_channel_timeseries,
+    get_context_events,
     get_equipment_events,
+    get_stream_pedigree,
 )
 
 _LOCAL_TZ = datetime.now().astimezone().tzinfo  # type: ignore[attr-defined]
@@ -252,6 +254,104 @@ def _api_list_annotations_for_series(
         if ann.get("end_time"):
             ann["end_time"] = _utc_to_local(ann.get("end_time"))
     return annotations
+
+
+# Narrow → wide. Key = the arc FK a recording on that level writes; value = what
+# the level *is*, in the operator's words.
+_RUNG_HINTS: dict[str, str] = {
+    "channel_id": "the channel",
+    "signal_interface_id": "the wire",
+    "data_acquisition_system_id": "the logger",
+    "equipment_id": "the probe",
+    "sampling_point_id": "where it sits",
+    "process_unit_id": "the unit",
+    "site_id": "the plant",
+    "campaign_id": "why it was there",
+}
+
+# Equipment is left out: its events already have their own overlay.
+_CONTEXT_ARCS = tuple(k for k in _RUNG_HINTS if k != "equipment_id")
+
+
+def _context_targets(ped: dict) -> dict[tuple[str, int], dict]:
+    """The contexts a stream was in, from its pedigree: (arc FK, id) → query
+    target plus its display name. Location, unit, site and campaign are bounded
+    by their deployment segment; channel, wire and logger hold for the window."""
+    found: dict[tuple[str, int], dict] = {}
+
+    def _add(arc, node_id, name, valid_from=None, valid_to=None) -> None:
+        key = (arc, node_id)
+        target = {"arc": arc, "id": node_id}
+        if valid_from:
+            target["valid_from"] = valid_from
+        if valid_to:
+            target["valid_to"] = valid_to
+        # Same context in two segments: keep every span, one name.
+        found.setdefault(key, {"name": name, "targets": []})["targets"].append(target)
+
+    if ped.get("kind") == "sensor":
+        _add("channel_id", ped["stream_id"], ped.get("label") or f"Stream {ped['stream_id']}")
+    for arc, node in (
+        ("signal_interface_id", ped.get("signal_interface")),
+        ("data_acquisition_system_id", ped.get("data_acquisition_system")),
+    ):
+        if node:
+            _add(arc, node["id"], node.get("name") or f"#{node['id']}")
+    for seg in ped.get("deployments") or []:
+        for arc, node, name_key in (
+            ("sampling_point_id", seg.get("sampling_location"), "name"),
+            ("process_unit_id", seg.get("process_unit"), "tag"),
+            ("site_id", seg.get("site"), "name"),
+            ("campaign_id", seg.get("campaign"), "name"),
+        ):
+            if node and node.get(arc):
+                _add(
+                    arc, node[arc],
+                    node.get(name_key) or node.get("name") or f"#{node[arc]}",
+                    seg.get("valid_from"), seg.get("valid_to"),
+                )
+    return found
+
+
+def _load_context_events(stream_id: int) -> list[dict]:
+    """Events filed on the levels this stream sat in during the visible window
+    (its channel, wire, logger, sampling point, unit, site, campaign), each tagged
+    with the level's name and plain-words role under ``context``. Cached per stream."""
+    cache = st.session_state.explore_ctx_events
+    if stream_id in cache:
+        return cache[stream_id]
+    start_iso = _local_to_utc_iso(st.session_state.explore_start)
+    end_iso = _local_to_utc_iso(st.session_state.explore_end, end_of_day=True)
+    try:
+        found = _context_targets(
+            get_stream_pedigree(stream_id, start=start_iso, end=end_iso)
+        )
+        raw = (
+            get_context_events(
+                [t for c in found.values() for t in c["targets"]],
+                window_start=start_iso,
+                window_end=end_iso,
+            )
+            if found else []
+        )
+    except APIError:
+        cache[stream_id] = []
+        return cache[stream_id]
+    events = []
+    for ev in raw:
+        arc = next((a for a in _CONTEXT_ARCS if ev.get(a) is not None), None)
+        if arc is None:
+            continue
+        ev["start_datetime"] = _utc_to_local(ev.get("start_datetime"))
+        if ev.get("end_datetime"):
+            ev["end_datetime"] = _utc_to_local(ev.get("end_datetime"))
+        ev["context"] = {
+            "level": _RUNG_HINTS[arc],
+            "name": found[(arc, ev[arc])]["name"],
+        }
+        events.append(ev)
+    cache[stream_id] = events
+    return events
 
 
 def _load_equipment_events(equipment_id: int) -> list[dict]:
