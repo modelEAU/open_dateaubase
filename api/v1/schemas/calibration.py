@@ -83,6 +83,42 @@ class CalibrationCurveOut(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# Reference observations
+# ---------------------------------------------------------------------------
+
+
+class ReferenceObservationIn(BaseModel):
+    """A reference value to compare a channel against.
+
+    A standard bottle is given by its `lot` and certified `value`; a meter value
+    is a reading of a reference instrument at a `sampling_point_id`.
+    """
+
+    parameter_id: int
+    unit_id: int
+    value: float
+    lot: str | None = None
+    sampling_point_id: int | None = None
+    equipment_id: int | None = None
+    laboratory_id: int | None = None
+
+    @model_validator(mode="after")
+    def is_a_bottle_or_a_meter_value(self) -> "ReferenceObservationIn":
+        if self.lot and self.sampling_point_id is not None:
+            raise ValueError("give a lot (standard bottle) or a sampling_point_id (meter value), not both")
+        if not self.lot and self.sampling_point_id is None:
+            raise ValueError("a standard bottle needs a lot; a meter value needs a sampling_point_id")
+        return self
+
+
+class ReferenceObservationOut(BaseModel):
+    observation_id: int
+    sample_id: int
+    lab_analysis_id: int
+    analysis_series_id: int
+
+
+# ---------------------------------------------------------------------------
 # Channel calibration history
 # ---------------------------------------------------------------------------
 

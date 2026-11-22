@@ -19,6 +19,8 @@ from ..schemas.calibration import (
     CalibrationHistoryOut,
     CalibrationReadingIn,
     CalibrationReadingOut,
+    ReferenceObservationIn,
+    ReferenceObservationOut,
 )
 from ..services import calibration_rules as rules
 
@@ -70,6 +72,23 @@ def put_event_readings(event_id: int, body: list[CalibrationReadingIn], conn=Dep
     return calibration_repository.replace_readings(
         conn, event_id, [r.model_dump() for r in body]
     )
+
+
+@router.post(
+    "/{event_id}/reference-observations", response_model=ReferenceObservationOut, status_code=201
+)
+def create_reference_observation(
+    event_id: int, body: ReferenceObservationIn, conn=Depends(get_db)
+):
+    """Record a standard bottle or meter value as a lab observation to use as a reading's reference."""
+    event = _get_event(conn, event_id)
+    try:
+        rules.check_readings_allowed(event["event_kind_id"])
+        return calibration_repository.create_reference_observation(
+            conn, event, body.model_dump()
+        )
+    except ValueError as exc:
+        raise _unprocessable(exc) from exc
 
 
 @router.get("/{event_id}/curve", response_model=list[CalibrationCurveOut])

@@ -1927,6 +1927,11 @@ def put_event_readings(event_id: int, readings: list[dict]) -> list[dict]:
     return _request("PUT", f"/events/{event_id}/readings", json=readings)
 
 
+def create_reference_observation(event_id: int, data: dict) -> dict:
+    """Record a standard bottle or meter value as a reference lab observation of the Event."""
+    return _request("POST", f"/events/{event_id}/reference-observations", json=data)
+
+
 def get_event_curves(event_id: int) -> list[dict]:
     """Curves applied at an Event, one per channel."""
     return _request("GET", f"/events/{event_id}/curve")

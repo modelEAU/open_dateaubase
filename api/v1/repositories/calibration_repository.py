@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import math
 from datetime import datetime
 
 import pyodbc
 
 from ..services.calibration_rules import READING_KINDS
+from . import ingestion_repository
 
 # ---------------------------------------------------------------------------
 # Channels of an equipment
@@ -98,6 +100,201 @@ def replace_readings(conn: pyodbc.Connection, event_id: int, readings: list[dict
         conn.rollback()
         raise
     return get_readings(conn, event_id)
+
+
+# ---------------------------------------------------------------------------
+# Reference observations
+# ---------------------------------------------------------------------------
+
+CERTIFICATE_PROCEDURE_ID = 4
+MASTER_STANDARD_SAMPLE_KIND_ID = 3
+IN_SITU_COLLECTION_KIND_ID = 6
+_SCALAR = 1
+
+
+def _find_bottle(cursor, lot: str) -> tuple[int | None, dict | None]:
+    """The Master Standard sample of a lot and, if recorded, its certified value."""
+    cursor.execute(
+        """
+        SELECT TOP 1 [Sample_ID] FROM [dbo].[Sample]
+        WHERE [Identifier] = ? AND [SampleKind_ID] = ? AND [SamplingPoint_ID] IS NULL
+          AND [ParentSample_ID] IS NULL
+        ORDER BY [Sample_ID]
+        """,
+        lot,
+        MASTER_STANDARD_SAMPLE_KIND_ID,
+    )
+    row = cursor.fetchone()
+    if row is None:
+        return None, None
+    sample_id = row[0]
+    cursor.execute(
+        """
+        SELECT la.[LabAnalysis_ID], la.[AnalysisSeries_ID], o.[Observation_ID], v.[Value], s.[Unit_ID]
+        FROM [dbo].[LabAnalysis] la
+        JOIN [dbo].[Observation] o ON o.[LabAnalysis_ID] = la.[LabAnalysis_ID]
+        JOIN [dbo].[Value] v ON v.[Observation_ID] = o.[Observation_ID]
+        JOIN [dbo].[AnalysisSeries] s ON s.[Stream_ID] = la.[AnalysisSeries_ID]
+        WHERE la.[Sample_ID] = ? AND la.[Procedure_ID] = ?
+        ORDER BY la.[LabAnalysis_ID]
+        """,
+        sample_id,
+        CERTIFICATE_PROCEDURE_ID,
+    )
+    cert = cursor.fetchone()
+    if cert is None:
+        return sample_id, None
+    return sample_id, {
+        "lab_analysis_id": cert[0], "analysis_series_id": cert[1],
+        "observation_id": cert[2], "value": cert[3], "unit_id": cert[4],
+    }
+
+
+def create_reference_observation(conn: pyodbc.Connection, event: dict, ref: dict) -> dict:
+    """Record a standard bottle or a meter value as a lab observation, in one transaction.
+
+    A bottle (no sampling point) is a laboratory-prepared Master Standard whose
+    certified value is a LabAnalysis under the manufacturer-certificate procedure.
+    A meter value is an in-situ sample at the sampling point, analysed by the meter.
+    Both land in the event's own LabExperiment and in the series for that
+    parameter, sampling point and laboratory, which later references reuse.
+    """
+    cursor = conn.cursor()
+    is_bottle = ref.get("sampling_point_id") is None
+    bottle_sample_id = None
+    if is_bottle:
+        bottle_sample_id, certified = _find_bottle(cursor, ref["lot"])
+        if certified is not None:
+            if certified["unit_id"] != ref["unit_id"] or not math.isclose(
+                certified["value"], ref["value"]
+            ):
+                raise ValueError(
+                    f"Lot {ref['lot']} is already certified at a different value or unit; "
+                    "a bottle has one certified value."
+                )
+            return {
+                "observation_id": certified["observation_id"],
+                "sample_id": bottle_sample_id,
+                "lab_analysis_id": certified["lab_analysis_id"],
+                "analysis_series_id": certified["analysis_series_id"],
+            }
+    cursor.execute(
+        "SELECT [Parameter] FROM [dbo].[Parameter] WHERE [Parameter_ID] = ?", ref["parameter_id"]
+    )
+    row = cursor.fetchone()
+    if row is None:
+        raise ValueError(f"Parameter {ref['parameter_id']} not found.")
+    series_id = ingestion_repository.find_or_create_analysis_series(
+        conn,
+        parameter_id=ref["parameter_id"],
+        sampling_point_id=ref.get("sampling_point_id"),
+        value_kind_id=_SCALAR,
+        unit_id=ref["unit_id"],
+        name=f"{row[0]} {'reference standard' if is_bottle else 'meter reference'}",
+        laboratory_id=ref.get("laboratory_id"),
+    )
+    cursor.execute("SELECT [Unit_ID] FROM [dbo].[AnalysisSeries] WHERE [Stream_ID] = ?", series_id)
+    if cursor.fetchone()[0] != ref["unit_id"]:
+        raise ValueError(
+            "The reference series for this parameter is kept in another unit; "
+            "enter the value in that unit."
+        )
+
+    experiment_name = f"Reference measurements of event {event['event_id']}"
+    cursor.execute(
+        "SELECT TOP 1 [LabExperiment_ID] FROM [dbo].[LabExperiment] WHERE [Name] = ?",
+        experiment_name,
+    )
+    found = cursor.fetchone()
+    try:
+        if found is not None:
+            experiment_id = found[0]
+        else:
+            cursor.execute(
+                """
+                INSERT INTO [dbo].[LabExperiment] ([Name], [ExperimentDateTime])
+                OUTPUT INSERTED.[LabExperiment_ID]
+                VALUES (?, ?)
+                """,
+                experiment_name,
+                event["start_datetime"],
+            )
+            experiment_id = cursor.fetchone()[0]
+
+        if bottle_sample_id is not None:
+            sample_id = bottle_sample_id
+        else:
+            cursor.execute(
+                """
+                SELECT ISNULL(MAX([Replicate]), 0) FROM [dbo].[Sample]
+                WHERE [SampleDateTimeStart] = ?
+                  AND (([SamplingPoint_ID] IS NULL AND ? IS NULL) OR [SamplingPoint_ID] = ?)
+                """,
+                event["start_datetime"],
+                ref.get("sampling_point_id"),
+                ref.get("sampling_point_id"),
+            )
+            replicate = cursor.fetchone()[0] + 1
+            cursor.execute(
+                """
+                INSERT INTO [dbo].[Sample]
+                    ([SamplingPoint_ID], [SampleKind_ID], [SampleCollectionKind_ID],
+                     [SampleDateTimeStart], [Replicate], [Identifier])
+                OUTPUT INSERTED.[Sample_ID]
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                ref.get("sampling_point_id"),
+                MASTER_STANDARD_SAMPLE_KIND_ID if is_bottle else None,
+                None if is_bottle else IN_SITU_COLLECTION_KIND_ID,
+                event["start_datetime"],
+                replicate,
+                ref.get("lot") if is_bottle else None,
+            )
+            sample_id = cursor.fetchone()[0]
+
+        cursor.execute(
+            """
+            INSERT INTO [dbo].[LabAnalysis]
+                ([LabExperiment_ID], [AnalysisSeries_ID], [Sample_ID], [Replicate],
+                 [Laboratory_ID], [Procedure_ID], [Equipment_ID])
+            OUTPUT INSERTED.[LabAnalysis_ID]
+            VALUES (?, ?, ?, 1, ?, ?, ?)
+            """,
+            experiment_id,
+            series_id,
+            sample_id,
+            ref.get("laboratory_id"),
+            CERTIFICATE_PROCEDURE_ID if is_bottle else None,
+            ref.get("equipment_id"),
+        )
+        analysis_id = cursor.fetchone()[0]
+
+        cursor.execute(
+            """
+            INSERT INTO [dbo].[Observation] ([Channel_ID], [LabAnalysis_ID], [Timestamp], [ValueKind_ID])
+            OUTPUT INSERTED.[Observation_ID]
+            VALUES (NULL, ?, ?, ?)
+            """,
+            analysis_id,
+            event["start_datetime"],
+            _SCALAR,
+        )
+        observation_id = cursor.fetchone()[0]
+        cursor.execute(
+            "INSERT INTO [dbo].[Value] ([Observation_ID], [Value]) VALUES (?, ?)",
+            observation_id,
+            ref["value"],
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return {
+        "observation_id": observation_id,
+        "sample_id": sample_id,
+        "lab_analysis_id": analysis_id,
+        "analysis_series_id": series_id,
+    }
 
 
 # ---------------------------------------------------------------------------
