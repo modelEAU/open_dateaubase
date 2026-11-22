@@ -10,12 +10,13 @@ launch a browser.
 """
 from __future__ import annotations
 
+import os
 import socket
 
 import pytest
 
 APP_HOST = "localhost"
-APP_PORT = 8501
+APP_PORT = int(os.getenv("HOST_APP_PORT", "8501"))
 
 
 def _reachable(host: str, port: int, timeout: float = 1.0) -> bool:
