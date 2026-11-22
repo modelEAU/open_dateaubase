@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import pyodbc
 
 # ---------------------------------------------------------------------------
@@ -190,6 +192,47 @@ def get_events(
 
     where_clause = (" WHERE " + " AND ".join(where_parts)) if where_parts else ""
     sql = _EVENT_SELECT + where_clause + " ORDER BY e.[EventDateTimeStart] DESC, e.[Event_ID]"
+    cursor = conn.cursor()
+    cursor.execute(sql, *params)
+    return [_row_to_event(row) for row in cursor.fetchall()]
+
+
+def get_context_events(
+    conn: pyodbc.Connection,
+    targets: list[dict],
+    *,
+    window_start: datetime | None = None,
+    window_end: datetime | None = None,
+) -> list[dict]:
+    """Return the events filed on any of ``targets`` (``arc``, ``id`` and optional
+    ``valid_from``/``valid_to``) that overlap both that target's validity span and
+    the view window. One query; each event appears once however many targets
+    reach it."""
+    clauses: list[str] = []
+    params: list = []
+    end_expr = "COALESCE(e.[EventDateTimeEnd], e.[EventDateTimeStart])"
+    for t in targets:
+        parts = [f"{_ARC_DB_COLUMNS[t['arc']]} = ?"]
+        params.append(t["id"])
+        for lo, hi in (
+            (t.get("valid_from"), t.get("valid_to")),
+            (window_start, window_end),
+        ):
+            if hi is not None:
+                parts.append("e.[EventDateTimeStart] <= ?")
+                params.append(hi)
+            if lo is not None:
+                parts.append(f"{end_expr} >= ?")
+                params.append(lo)
+        clauses.append("(" + " AND ".join(parts) + ")")
+    if not clauses:
+        return []
+    sql = (
+        _EVENT_SELECT
+        + " WHERE "
+        + " OR ".join(clauses)
+        + " ORDER BY e.[EventDateTimeStart], e.[Event_ID]"
+    )
     cursor = conn.cursor()
     cursor.execute(sql, *params)
     return [_row_to_event(row) for row in cursor.fetchall()]
