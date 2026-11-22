@@ -58,13 +58,15 @@ def _request(
     data=None,
     files=None,
     return_: str = "json",
+    read_only: bool = False,
 ) -> Any:
     """Single request boilerplate shared by every endpoint wrapper.
 
     Owns the client context, ConnectError→503 mapping, status handling, and
     response decoding. ``return_`` selects the body shape: "json" (default,
     None on empty body), "content" (raw bytes). Any non-GET invalidates the
-    reference-data caches so freshly-mutated lookups are visible immediately.
+    reference-data caches so freshly-mutated lookups are visible immediately,
+    unless ``read_only`` says the call only reads (a POST carrying a body).
     """
     try:
         with _get_client() as client:
@@ -74,7 +76,7 @@ def _request(
     except httpx.ConnectError:
         raise APIError(503, "Cannot reach API")
     _raise_for_status(r)
-    if method.upper() != "GET":
+    if method.upper() != "GET" and not read_only:
         clear_lookup_caches()
     if return_ == "content":
         return r.content
@@ -754,6 +756,17 @@ def get_equipment_events(
     if to_dt is not None:
         params["to"] = to_dt
     return _request("GET", f"/equipment/{equipment_id}/lifecycle", params=params).get("events", [])
+
+
+def get_context_events(
+    targets: list[dict],
+    window_start: str | None = None,
+    window_end: str | None = None,
+) -> list[dict]:
+    """Events filed on any of ``targets`` (``arc``, ``id``, optional
+    ``valid_from``/``valid_to``) while each was in force, within the window."""
+    body = {"targets": targets, "window_start": window_start, "window_end": window_end}
+    return _request("POST", "/events/context", json=body, read_only=True) or []
 
 
 def list_data_provenance_lookup() -> list[dict]:
