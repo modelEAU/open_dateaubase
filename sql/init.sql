@@ -28,6 +28,8 @@ IF N'$(SEED_DEMO)' = N'0' SET NOEXEC ON;
 GO
 :r /sql/seed_demo.sql
 GO
+:r /sql/seed_presentation.sql
+GO
 SET NOEXEC OFF;
 GO
 
