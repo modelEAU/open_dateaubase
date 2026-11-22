@@ -1,0 +1,104 @@
+_format_version: "1.0"
+table:
+  name: CalibrationReading
+  schema: dbo
+  description: >
+    One reference point recorded during a Calibration, Cleaning or Validation
+    Event, for one Channel: what the channel displayed against what a reference
+    said. There is one row per reference point per Event and Channel. The
+    reading takes its time from the Event; it is never written to the channel's
+    data stream, because a bucket or bottle reading is not process data. The
+    reference is optional (a cleaning can record before/after readings without
+    one). Values are in the channel's unit.
+
+  columns:
+    - name: CalibrationReading_ID
+      logical_type: integer
+      nullable: false
+      identity: true
+      description: "Surrogate primary key"
+
+    - name: Event_ID
+      logical_type: integer
+      nullable: false
+      description: "The Calibration, Cleaning or Validation Event during which the reading was taken"
+      foreign_key:
+        table: Event
+        column: Event_ID
+
+    - name: Channel_ID
+      logical_type: integer
+      nullable: false
+      description: "The Channel (one output of a probe) the reading is for"
+      foreign_key:
+        table: Channel
+        column: Stream_ID
+
+    - name: ReferenceObservation_ID
+      logical_type: integer
+      nullable: true
+      description: >
+        The lab observation the channel was compared against (a standard of
+        known value, a grab-sample result or a handheld meter reading). NULL
+        when no reference was recorded.
+      foreign_key:
+        table: Observation
+        column: Observation_ID
+
+    - name: AsFoundValue
+      logical_type: float64
+      nullable: false
+      description: >
+        What the channel displayed on arrival, before cleaning or adjustment,
+        in the channel's unit.
+
+    - name: AsLeftValue
+      logical_type: float64
+      nullable: true
+      description: >
+        What the channel displayed after cleaning or adjustment, in the
+        channel's unit. NULL when nothing was changed or it was not recorded.
+
+    - name: RawSignal
+      logical_type: float64
+      nullable: true
+      description: >
+        Transducer output at the time of the reading, in its native unit
+        (for example millivolts). Adjusting a sensor changes the mapping, not
+        the transducer output, so there is a single raw value per reading.
+        Set together with RawSignalUnit_ID or not at all.
+
+    - name: RawSignalUnit_ID
+      logical_type: integer
+      nullable: true
+      description: "Unit of RawSignal. Set together with RawSignal or not at all."
+      foreign_key:
+        table: Unit
+        column: Unit_ID
+
+    - name: OrgId
+      logical_type: integer
+      nullable: false
+      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
+
+  primary_key: [CalibrationReading_ID]
+
+  check_constraints:
+    - name: CK_CalibrationReading_RawSignal
+      expression: "([RawSignal] IS NULL AND [RawSignalUnit_ID] IS NULL) OR ([RawSignal] IS NOT NULL AND [RawSignalUnit_ID] IS NOT NULL)"
+
+  indexes:
+    - name: IX_CalibrationReading_Event
+      columns: [Event_ID]
+      unique: false
+      description: "Supports retrieval of the readings of an Event"
+    - name: IX_CalibrationReading_Channel
+      columns: [Channel_ID, Event_ID]
+      unique: false
+      description: "Supports the calibration history of a channel"
+    - name: IX_CalibrationReading_OrgId
+      columns: [OrgId]

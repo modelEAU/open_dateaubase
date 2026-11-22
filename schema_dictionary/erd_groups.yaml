@@ -35,6 +35,11 @@ groups:
       - EquipmentModelHasProcedures
       - EquipmentEvent
       - EquipmentEventKind
+      - Event
+      - EventKind
+      - CalibrationReading
+      - CalibrationCurve
+      - CalibrationCurveCoefficient
       - EquipmentLocationHistory
       - EquipmentWiringHistory
 

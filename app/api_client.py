@@ -1917,6 +1917,41 @@ def get_event_maintenance_drift(event_id: int) -> dict:
     return _request("GET", f"/events/{event_id}/maintenance-drift")
 
 
+def get_event_readings(event_id: int) -> list[dict]:
+    """Calibration/cleaning/validation readings recorded during an Event."""
+    return _request("GET", f"/events/{event_id}/readings")
+
+
+def put_event_readings(event_id: int, readings: list[dict]) -> list[dict]:
+    """Replace the Event's whole reading set."""
+    return _request("PUT", f"/events/{event_id}/readings", json=readings)
+
+
+def get_event_curves(event_id: int) -> list[dict]:
+    """Curves applied at an Event, one per channel."""
+    return _request("GET", f"/events/{event_id}/curve")
+
+
+def put_event_curve(event_id: int, curve: dict) -> dict:
+    """Create or replace the Event's curve for ``curve['channel_id']``."""
+    return _request("PUT", f"/events/{event_id}/curve", json=curve)
+
+
+def delete_event_curve(event_id: int, channel_id: int) -> None:
+    """Remove the Event's curve for a channel."""
+    return _request("DELETE", f"/events/{event_id}/curve", params={"channel_id": channel_id})
+
+
+def get_channel_calibration_history(
+    channel_id: int, start: str | None = None, end: str | None = None
+) -> dict:
+    """Calibration, cleaning and validation history of a channel (ISO datetimes)."""
+    params = {k: v for k, v in {"from": start, "to": end}.items() if v is not None}
+    return _request(
+        "GET", f"/channels/{channel_id}/calibration-history", params=params or None
+    )
+
+
 # ---------------------------------------------------------------------------
 # Reference-data caching
 # ---------------------------------------------------------------------------
