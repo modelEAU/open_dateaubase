@@ -18,13 +18,12 @@ import pandas as pd
 
 from app.api_client import (
     APIError,
-    create_event,
     delete_event,
     list_event_kinds_lookup,
     list_events,
 )
 from app.auth import require_auth
-from app.components.schema_registry import describe
+from app.components.event_create_form import ARC_TARGETS as _ARC_TARGETS, create_event_form
 
 require_auth()
 
@@ -33,17 +32,6 @@ st.title("Events")
 # ---------------------------------------------------------------------------
 # Reference data
 # ---------------------------------------------------------------------------
-
-_ARC_TARGETS = [
-    "channel_id",
-    "equipment_id",
-    "signal_interface_id",
-    "data_acquisition_system_id",
-    "sampling_point_id",
-    "process_unit_id",
-    "site_id",
-    "campaign_id",
-]
 
 try:
     event_kinds = list_event_kinds_lookup()
@@ -78,65 +66,12 @@ def _target_summary(row: dict) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Create form (inside a dialog / expander)
+# Create form (inside a dialog)
 # ---------------------------------------------------------------------------
 
-@st.dialog("Create Event")
+@st.dialog("Create Event", width="large")
 def _create_dialog() -> None:
-    with st.form("create_event_form"):
-        kind_name = st.selectbox(
-            "Event kind *",
-            options=list(event_kind_options.keys()),
-            index=0 if event_kind_options else None,
-            help=describe("Event", "event_kind_id"),
-        )
-        start_dt = st.text_input(
-            "Start datetime * (YYYY-MM-DD HH:MM:SS)",
-            help=describe("Event", "event_date_time_start"),
-        )
-        end_dt = st.text_input(
-            "End datetime (optional, YYYY-MM-DD HH:MM:SS)",
-            help=describe("Event", "event_date_time_end"),
-        )
-        notes = st.text_area("Notes", help=describe("Event", "notes"))
-
-        st.markdown("**Target** — pick exactly one arc FK")
-        target_type = st.selectbox(
-            "Target type *",
-            options=_ARC_TARGETS,
-            help="Which kind of entity this event is about. An event names exactly one target.",
-        )
-        target_id = st.number_input(
-            "Target ID *",
-            min_value=1,
-            step=1,
-            help="The id of the target entity — the row in the table chosen above.",
-        )
-
-        submitted = st.form_submit_button("Create", type="primary")
-
-    if submitted:
-        if not kind_name or not start_dt or not target_id:
-            st.error("Event kind, start datetime, and target ID are required.")
-            return
-        if kind_name not in event_kind_options:
-            st.error("Please select a valid event kind.")
-            return
-        payload: dict = {
-            "event_kind_id": event_kind_options[kind_name],
-            "start_datetime": start_dt,
-            target_type: int(target_id),
-        }
-        if end_dt:
-            payload["end_datetime"] = end_dt
-        if notes:
-            payload["notes"] = notes
-        try:
-            create_event(payload)
-            st.success("Event created.")
-            st.rerun()
-        except APIError as e:
-            st.error(f"Failed to create event: {e.message}")
+    create_event_form(event_kind_options)
 
 
 # ---------------------------------------------------------------------------

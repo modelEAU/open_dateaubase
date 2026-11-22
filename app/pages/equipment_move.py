@@ -31,6 +31,7 @@ import streamlit as st
 from app.api_client import (
     APIError,
     create_event,
+    list_channels,
     get_location_at_time,
     get_wiring_at_time,
     list_campaigns_lookup,
@@ -41,6 +42,11 @@ from app.api_client import (
     list_signal_interfaces_lookup,
     relocate_equipment,
     rewire_equipment,
+)
+from app.components.calibration_readings import (
+    readings_problems,
+    render_readings,
+    save_readings,
 )
 
 # ---------------------------------------------------------------------------
@@ -607,6 +613,18 @@ def _step_equipment_event(
                 help="Free-text notes about the event",
             )
 
+    readings_prefix = f"{prefix}_readings"
+    equipment_id = st.session_state.get(f"{prefix}_equipment_id")
+    render_readings(
+        readings_prefix,
+        kind_name=et_label if add_event and et_labels else None,
+        channels=(
+            list_channels(equipment_id=equipment_id, page_size=1000).get("items", [])
+            if add_event and equipment_id
+            else []
+        ),
+    )
+
     def on_next() -> list[str]:
         st.session_state[add_event_key] = add_event
         if add_event:
@@ -616,6 +634,8 @@ def _step_equipment_event(
                 ]
             if et_label is None:
                 return ["Select an event type."]
+            if problems := readings_problems(readings_prefix):
+                return problems
             st.session_state[event_type_id_key] = et_map.get(et_label)
             st.session_state[event_type_label_key] = et_label
             st.session_state[event_notes_key] = event_notes or ""
@@ -694,7 +714,7 @@ def _step_review() -> None:
 
         if not errors and st.session_state.mv_add_event and st.session_state.mv_event_type_id:
             try:
-                create_event(
+                event = create_event(
                     {
                         "equipment_id": st.session_state.mv_equipment_id,
                         "event_kind_id": st.session_state.mv_event_type_id,
@@ -711,6 +731,14 @@ def _step_review() -> None:
                 errors.append(
                     f"Move succeeded but equipment event could not be recorded: {e.message}"
                 )
+            else:
+                try:
+                    save_readings("mv_readings", event["event_id"])
+                except APIError as e:
+                    errors.append(
+                        f"Move succeeded and the equipment event was recorded, "
+                        f"but its readings could not be saved: {e.message}"
+                    )
 
         st.session_state["_mv_created"] = created
         st.session_state["_mv_errors"] = errors
@@ -810,7 +838,7 @@ def _step_mw_review() -> None:
 
         if not errors and st.session_state.mw_add_event and st.session_state.mw_event_type_id:
             try:
-                create_event(
+                event = create_event(
                     {
                         "equipment_id": st.session_state.mw_equipment_id,
                         "event_kind_id": st.session_state.mw_event_type_id,
@@ -827,6 +855,14 @@ def _step_mw_review() -> None:
                 errors.append(
                     f"Rewire succeeded but equipment event could not be recorded: {e.message}"
                 )
+            else:
+                try:
+                    save_readings("mw_readings", event["event_id"])
+                except APIError as e:
+                    errors.append(
+                        f"Rewire succeeded and the equipment event was recorded, "
+                        f"but its readings could not be saved: {e.message}"
+                    )
 
         st.session_state["_mw_created"] = created
         st.session_state["_mw_errors"] = errors
