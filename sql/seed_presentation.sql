@@ -103,6 +103,12 @@ VALUES (@EQ1, @SP_Influent,  '2024-12-01T08:00:00', '2025-06-30T15:00:00', @Camp
        (@EQ2, @SP_AerobicOut,'2026-07-01T08:00:00', NULL,                  @CampOpsID, N'Replaces TEST_Turb-001 at the aerobic outlet'),
        (@EQ1, @SP_FinalEff,  '2026-07-15T09:00:00', NULL,                  @CampOpsID, N'Reconditioned unit, final effluent');
 
+-- Campaign membership of the two probes
+INSERT INTO [dbo].[CampaignEquipment] ([Campaign_ID], [Equipment_ID], [Role])
+VALUES (@CampAID, @EQ1, N'Turbidity probe'),
+       (@CampOpsID, @EQ1, N'Turbidity probe'),
+       (@CampOpsID, @EQ2, N'Turbidity probe');
+
 -- ------------------------------------------------------------
 -- Raw turbidity, Turb-001 / Turb-002 on SI-01: 2024-12-01 -> 2026-11-20, 6-hourly
 -- (the demo's hourly 2026-04-01 -> 2026-06-10 run is left as is)
