@@ -245,7 +245,7 @@ def build_scalar_echarts_option(
         _track_label(_series_value_label(data, smeta))
         label = (
             f"LAB-{s_id}: {smeta.get('name') or smeta.get('parameter_name', '?')} "
-            f"@ {smeta.get('sampling_point_label', '?')}"
+            f"@ {smeta.get('sampling_point_label') or 'no location'}"
         )
         outline = LAB_PALETTE[idx % len(LAB_PALETTE)]
 

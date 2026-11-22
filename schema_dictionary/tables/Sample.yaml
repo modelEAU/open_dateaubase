@@ -2,7 +2,14 @@ _format_version: "1.0"
 table:
   name: Sample
   schema: dbo
-  description: "A discrete physical sample collected at a sampling location or prepared in a laboratory. Supports field samples, calibration standards, blanks, and derived sub-samples via ParentSample_ID."
+  description: >
+    A discrete physical sample collected at a sampling location or prepared in a
+    laboratory. Supports field samples, calibration standards, blanks, and
+    derived sub-samples via ParentSample_ID. A field sample always has a
+    sampling point; a laboratory-prepared sample (synthetic, master standard,
+    derived standard, blank) has none, because it does not come from the
+    process. A reading taken in place by a reference instrument is a field
+    sample at the sensor's sampling point, collected "In situ".
 
   columns:
     - name: Sample_ID
@@ -33,11 +40,23 @@ table:
         column: SampleMaterialKind_ID
     - name: SamplingPoint_ID
       logical_type: integer
-      nullable: false
-      description: "Sampling location where the sample was collected or prepared"
+      nullable: true
+      description: >
+        Sampling location where the sample was collected. NULL for a
+        laboratory-prepared sample (synthetic, master standard, derived
+        standard, blank), which does not come from the process; the table
+        rejects NULL for any other sample kind.
       foreign_key:
         table: SamplingPoint
         column: SamplingPoint_ID
+    - name: Identifier
+      logical_type: string
+      max_length: 100
+      nullable: true
+      description: >
+        Lot number or bottle label that tells apart samples taken or received at
+        the same time (e.g. two master standards delivered the same day). NULL
+        when the sample needs no label.
     - name: SampledByPerson_ID
       logical_type: integer
       nullable: true
@@ -111,7 +130,16 @@ table:
           SampleKind_ID,
           Replicate,
           ParentSample_ID,
+          Identifier,
         ]
+
+  check_constraints:
+    # SQL passes a CHECK that evaluates to UNKNOWN, so the kind test is guarded
+    # against NULL: a sample with neither a point nor a kind is rejected.
+    - name: CK_Sample_SamplingPoint
+      expression: >-
+        [SamplingPoint_ID] IS NOT NULL OR
+        ([SampleKind_ID] IS NOT NULL AND [SampleKind_ID] IN (2, 3, 4, 5))
 
   indexes:
     - name: IX_Sample_OrgId

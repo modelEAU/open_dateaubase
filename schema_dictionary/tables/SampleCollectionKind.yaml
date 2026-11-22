@@ -17,7 +17,7 @@ table:
       logical_type: string
       max_length: 50
       nullable: false
-      description: "Collection kind name (e.g. 'Grab', 'Composite24h')"
+      description: "Collection kind name (e.g. 'Grab', 'Composite24h', 'In situ')"
 
     - name: Description
       logical_type: string
@@ -33,3 +33,4 @@ table:
     - { SampleCollectionKind_ID: 3, Name: "Composite8h",  Description: "Flow- or time-proportional composite over an 8-hour period" }
     - { SampleCollectionKind_ID: 4, Name: "Passive",      Description: "Passive sampler deployed over an extended exposure period" }
     - { SampleCollectionKind_ID: 5, Name: "Other",        Description: "Collection kind not covered by the standard vocabulary" }
+    - { SampleCollectionKind_ID: 6, Name: "In situ",       Description: "Measured in place by a portable or reference instrument; no physical sample taken" }

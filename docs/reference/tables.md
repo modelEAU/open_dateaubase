@@ -11,7 +11,7 @@ This documentation is auto-generated from dictionary.json.
 ### AnalysisSeries
 
 Stable stream identity for lab measurements — the lab subtype of Stream (table-per-type inheritance): it shares Stream_ID as its own primary key, which is simultaneously a foreign key to Stream.Stream_ID. Each AnalysisSeries owns exactly one Stream row carrying this same identifier. One AnalysisSeries row represents the conceptual stream of "Parameter X measured at SamplingPoint Y producing ValueKind W in Unit U" (e.g. "TSS at Effluent in mg/L"). All LabAnalyses measuring the same parameter at the same location with the same value kind, produced by the same laboratory, share one Stream_ID, giving lab data a queryable time-series identity. Laboratory is part of that identity: results from two laboratories are not interchangeable, so they form two series.
-Unlike Channel — which intentionally excludes sampling location from its identity because location is inferred at query time via EquipmentLocationHistory — AnalysisSeries includes SamplingPoint_ID as explicit identity, because lab samples always have a known origin and "TSS at Influent" must be a different series from "TSS at Effluent".
+Unlike Channel — which intentionally excludes sampling location from its identity because location is inferred at query time via EquipmentLocationHistory — AnalysisSeries includes SamplingPoint_ID as explicit identity, because process samples always have a known origin and "TSS at Influent" must be a different series from "TSS at Effluent". A series with no sampling point (SamplingPoint_ID NULL) holds laboratory standards, which do not come from the process: one such series exists per parameter, value kind and laboratory.
 Review status is a point-level attribute on LabAnalysis (added in a later slice), not part of series identity: all measurements of the same parameter at the same location share one AnalysisSeries regardless of review state.
 
 
@@ -24,7 +24,8 @@ Review status is a point-level attribute on LabAnalysis (added in a later slice)
  | FK → [Stream.Stream_ID](#Stream) |
 | Name | NVARCHAR(200) | - | ✓ | <span id="Name"></span>Human-readable label (e.g. 'TSS Gravimetric at Effluent') | - |
 | Parameter_ID | INT | - | ✓ | <span id="Parameter_ID"></span>Measured analyte (e.g. TSS concentration, COD concentration) | FK → [Parameter.Parameter_ID](#Parameter) |
-| SamplingPoint_ID | INT | - | ✓ | <span id="SamplingPoint_ID"></span>Sampling point where the samples for this series originate | FK → [SamplingPoint.SamplingPoint_ID](#SamplingPoint) |
+| SamplingPoint_ID | INT | - |  | <span id="SamplingPoint_ID"></span>Sampling point where the samples for this series originate. NULL for a series of laboratory standards (synthetic, master and derived standards, blanks), which have no origin in the process.
+ | FK → [SamplingPoint.SamplingPoint_ID](#SamplingPoint) |
 | ValueKind_ID | INT | - | ✓ | <span id="ValueKind_ID"></span>Shape of stored values (1=Scalar, 2=Vector, 3=Matrix, 4=Image) | FK → [ValueKind.ValueKind_ID](#ValueKind)<br>Default: `1` |
 | Unit_ID | INT | - | ✓ | <span id="Unit_ID"></span>Unit of measurement for values in this series (e.g. mg/L). Treated as immutable for the lifetime of the series — a unit change requires a new AnalysisSeries row. Excluded from the uniqueness constraint because unit choice is a property of the series rather than part of its identity; two series with the same parameter / location / value kind cannot legitimately differ only by unit.
  | FK → [Unit.Unit_ID](#Unit) |
@@ -802,6 +803,7 @@ One analytical run on a discrete physical sample — the event-record sitting at
 | ReviewedByPerson_ID | INT | - |  | <span id="ReviewedByPerson_ID"></span>Person who approved/rejected this measurement. NULL = not yet reviewed. | FK → [Person.Person_ID](#Person) |
 | ReviewDateTime | DATETIME2(7) | - |  | <span id="ReviewDateTime"></span>When the review decision was recorded. NULL = not yet reviewed. | - |
 | Laboratory_ID | INT | - |  | <span id="Laboratory_ID"></span>Laboratory where the analysis was performed | FK → [Laboratory.Laboratory_ID](#Laboratory) |
+| Equipment_ID | INT | - |  | <span id="Equipment_ID"></span>Instrument that performed the analysis (e.g. a reference meter). NULL when not recorded. | FK → [Equipment.Equipment_ID](#Equipment) |
 | AnalystPerson_ID | INT | - |  | <span id="AnalystPerson_ID"></span>Person who performed the analysis | FK → [Person.Person_ID](#Person) |
 | Procedure_ID | INT | - |  | <span id="Procedure_ID"></span>Standard operating procedure used for this analysis | FK → [Procedures.Procedure_ID](#Procedures) |
 | AnalysisDateTime | DATETIME2(7) | - | ✓ | <span id="AnalysisDateTime"></span>UTC datetime when the analysis was performed. If it's a long analysis, record the beginning. | Default: `SYSUTCDATETIME()` |
@@ -1194,7 +1196,8 @@ Controlled dictionary of the institutional review/approval state of a single lab
 
 ### Sample
 
-A discrete physical sample collected at a sampling location or prepared in a laboratory. Supports field samples, calibration standards, blanks, and derived sub-samples via ParentSample_ID.
+A discrete physical sample collected at a sampling location or prepared in a laboratory. Supports field samples, calibration standards, blanks, and derived sub-samples via ParentSample_ID. A field sample always has a sampling point; a laboratory-prepared sample (synthetic, master standard, derived standard, blank) has none, because it does not come from the process. A reading taken in place by a reference instrument is a field sample at the sensor's sampling point, collected "In situ".
+
 
 
 #### Fields
@@ -1205,7 +1208,10 @@ A discrete physical sample collected at a sampling location or prepared in a lab
 | ParentSample_ID | INT | - |  | <span id="ParentSample_ID"></span>Parent sample this was derived from (e.g., an aliquot of a master standard). NULL for primary samples. | FK → [Sample.Sample_ID](#Sample) |
 | SampleKind_ID | INT | - |  | <span id="SampleKind_ID"></span>Analytical role of the sample (FK to SampleKind lookup table, e.g. Field/Blank/Standard) | FK → [SampleKind.SampleKind_ID](#SampleKind) |
 | SampleMaterialKind_ID | INT | - |  | <span id="SampleMaterialKind_ID"></span>Physical matrix/material of the sample (FK to SampleMaterialKind lookup table, e.g. wastewater/mixed liquor) | FK → [SampleMaterialKind.SampleMaterialKind_ID](#SampleMaterialKind) |
-| SamplingPoint_ID | INT | - | ✓ | <span id="SamplingPoint_ID"></span>Sampling location where the sample was collected or prepared | FK → [SamplingPoint.SamplingPoint_ID](#SamplingPoint) |
+| SamplingPoint_ID | INT | - |  | <span id="SamplingPoint_ID"></span>Sampling location where the sample was collected. NULL for a laboratory-prepared sample (synthetic, master standard, derived standard, blank), which does not come from the process; the table rejects NULL for any other sample kind.
+ | FK → [SamplingPoint.SamplingPoint_ID](#SamplingPoint) |
+| Identifier | NVARCHAR(100) | - |  | <span id="Identifier"></span>Lot number or bottle label that tells apart samples taken or received at the same time (e.g. two master standards delivered the same day). NULL when the sample needs no label.
+ | - |
 | SampledByPerson_ID | INT | - |  | <span id="SampledByPerson_ID"></span>Person who collected the sample | FK → [Person.Person_ID](#Person) |
 | Campaign_ID | INT | - |  | <span id="Campaign_ID"></span>Campaign this sample belongs to | FK → [Campaign.Campaign_ID](#Campaign) |
 | SampleDateTimeStart | DATETIME2(7) | - | ✓ | <span id="SampleDateTimeStart"></span>Date and time sampling began (UTC) | - |
@@ -1230,7 +1236,7 @@ Controlled vocabulary describing how a sample was collected. Referenced by Sampl
 | Field | SQL Type | Value Set | Required | Description | Constraints |
 |-------|----------|-----------|----------|-------------|-------------|
 | SampleCollectionKind_ID | INT **(PK)** | - | ✓ | <span id="SampleCollectionKind_ID"></span>Surrogate primary key | - |
-| Name | NVARCHAR(50) | - | ✓ | <span id="Name"></span>Collection kind name (e.g. 'Grab', 'Composite24h') | - |
+| Name | NVARCHAR(50) | - | ✓ | <span id="Name"></span>Collection kind name (e.g. 'Grab', 'Composite24h', 'In situ') | - |
 | Description | NVARCHAR(200) | - |  | <span id="Description"></span>Explanation of the collection kind | - |
 
 <span id="SampleKind"></span>

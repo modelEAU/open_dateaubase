@@ -624,7 +624,7 @@ def _render_add_series_row(sess: dict) -> None:
     if not available:
         return
     series_ids = {
-        f"{a.get('name', '')} — {a.get('parameter_name', '')} @ {a.get('sampling_point_label', '')}": a[
+        f"{a.get('name', '')} — {a.get('parameter_name', '')} @ {a.get('sampling_point_label') or 'no location'}": a[
             "analysis_series_id"
         ]
         for a in available

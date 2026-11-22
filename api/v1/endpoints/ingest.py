@@ -797,6 +797,7 @@ def ingest_lab(data: LabIngestRequest, conn=Depends(get_db)):
                 laboratory_id=item.laboratory_id,
                 analyst_person_id=item.analyst_person_id,
                 procedure_id=item.procedure_id,
+                equipment_id=item.equipment_id,
                 analysis_datetime=item.analysis_datetime,
                 replicate=item.replicate,
                 quality_code_id=item.quality_code_id,
@@ -1340,6 +1341,7 @@ def create_sample(data: SampleCreateRequest, conn=Depends(get_db)):
         sample_material_kind_id=data.sample_material_kind_id,
         sample_equipment_id=data.sample_equipment_id,
         replicate=data.replicate,
+        identifier=data.identifier,
         description=data.description,
     )
     return SampleCreateResponse(sample_id=sample_id)

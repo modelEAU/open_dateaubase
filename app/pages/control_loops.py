@@ -56,7 +56,7 @@ stream_options = [
 ] + [
     {
         "id": s["analysis_series_id"],
-        "label": f"🧪 {s['name']} ({s.get('parameter_name', '?')} @ {s.get('sampling_point_label', '?')})",
+        "label": f"🧪 {s['name']} ({s.get('parameter_name', '?')} @ {s.get('sampling_point_label') or 'no location'})",
     }
     for s in lab_series
 ]
