@@ -10,18 +10,18 @@ services:
   db:
     image: mcr.microsoft.com/mssql/server:2025-latest
     platform: linux/amd64
-    container_name: open_dateaubase_db
+    container_name: ${COMPOSE_PROJECT_NAME:-open_dateaubase}_db
     logging: *default-logging
     env_file:
       - .env.docker
     environment:
       ACCEPT_EULA: "Y"
       MSSQL_PID: "Developer"
-    # SA password comes from DB_PASSWORD in env_file (compose-level ${} interpolation
-    # would read a .env file, which does not exist).
+    # SA password comes from DB_PASSWORD in env_file. Compose-level ${} interpolation
+    # reads only the optional .env (stack name + host ports, see .env.stack.example).
     entrypoint: ["/bin/bash", "-c", "MSSQL_SA_PASSWORD=\"$$DB_PASSWORD\" exec /opt/mssql/bin/launch_sqlservr.sh /opt/mssql/bin/sqlservr"]
     ports:
-      - "127.0.0.1:14330:1433"
+      - "127.0.0.1:${HOST_DB_PORT:-14330}:1433"
     volumes:
       - mssql2025_data:/var/opt/mssql
     restart: unless-stopped
@@ -29,7 +29,7 @@ services:
   db-init:
     image: mcr.microsoft.com/mssql-tools
     platform: linux/amd64
-    container_name: open_dateaubase_db_init
+    container_name: ${COMPOSE_PROJECT_NAME:-open_dateaubase}_db_init
     logging: *default-logging
     restart: "no"
     env_file:
@@ -80,10 +80,10 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.api
-    container_name: open_dateaubase_api
+    container_name: ${COMPOSE_PROJECT_NAME:-open_dateaubase}_api
     logging: *default-logging
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:${HOST_API_PORT:-8000}:8000"
     env_file:
       - .env.docker
     volumes:
@@ -103,7 +103,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.importer
-    container_name: open_dateaubase_import
+    container_name: ${COMPOSE_PROJECT_NAME:-open_dateaubase}_import
     logging: *default-logging
     restart: "no"
     env_file:
@@ -120,15 +120,16 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.app
-    container_name: open_dateaubase_app
+    container_name: ${COMPOSE_PROJECT_NAME:-open_dateaubase}_app
     logging: *default-logging
     ports:
-      - "8501:8501"
+      - "${HOST_APP_PORT:-8501}:8501"
     env_file:
       - .env.docker          # API_SERVICE_TOKEN: the demo organization's service token, for dev auto-login
     environment:
       - API_BASE_URL=http://api:8000/api/v1
       - APP_DEV_AUTO_LOGIN=1
+      - APP_PUBLIC_URL=http://localhost:${HOST_APP_PORT:-8501}
       - APP_DEV_NAME="dev account"  # optional
     depends_on:
       - api
@@ -138,10 +139,10 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.docs
-    container_name: open_dateaubase_docs
+    container_name: ${COMPOSE_PROJECT_NAME:-open_dateaubase}_docs
     logging: *default-logging
     ports:
-      - "8002:8000"          # no proxy in compose; docs served directly on :8002
+      - "${HOST_DOCS_PORT:-8002}:8000"   # no proxy in compose; docs served directly on :8002
     restart: unless-stopped
 
 volumes:
