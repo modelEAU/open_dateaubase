@@ -61,6 +61,13 @@ uv run streamlit run app/Home.py
 
 The app will be available at <http://localhost:8501> and the API at <http://localhost:8000/docs>.
 
+### Running a second stack
+
+To run another copy of the stack beside the default one (for example from a git
+worktree), copy `.env.docker` into it and copy `.env.stack.example` to `.env` with a
+unique `COMPOSE_PROJECT_NAME` and free host ports. Each stack gets its own containers
+and database volume.
+
 ### Run Tests
 
 ```bash
