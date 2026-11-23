@@ -206,8 +206,8 @@ VALUES (N'TEST_ Turbidity fault detection', N'Rolling z-score flag on the raw tu
 SET @StepFault = SCOPE_IDENTITY();
 
 INSERT INTO [dbo].[Stream] ([StreamKind_ID]) VALUES (1); SET @CH_Flag = SCOPE_IDENTITY();
-INSERT INTO [dbo].[Channel] ([Stream_ID], [SignalInterface_ID], [TagName], [Parameter_ID], [DataProvenanceKind_ID], [ProducedByStep_ID], [ParentChannel_ID], [ValueKind_ID], [Unit_ID])
-VALUES (@CH_Flag, NULL, N'TEST_Turb-001/Turbidity::fault_flag', 9, 7, @StepFault, @CH_Turb, 1, @UnitNone);
+INSERT INTO [dbo].[Channel] ([Stream_ID], [SignalInterface_ID], [TagName], [Parameter_ID], [DataProvenanceKind_ID], [ProducedByStep_ID], [ParentChannel_ID], [ChannelKind_ID], [ValueKind_ID], [Unit_ID])
+VALUES (@CH_Flag, NULL, N'TEST_Turb-001/Turbidity::fault_flag', 9, 7, @StepFault, @CH_Turb, 2, 1, @UnitNone);
 INSERT INTO [dbo].[ProcessingLineage] ([ProcessingStep_ID], [Stream_ID]) VALUES (@StepFault, @CH_Turb);
 INSERT INTO [dbo].[ChannelTrait] ([Stream_ID], [OperationKind_ID]) VALUES (@CH_Flag, 2);
 
