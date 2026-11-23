@@ -349,3 +349,10 @@ def test_both_save_outcomes_report_the_values_left_out():
             history={**HISTORY, "events": events}, saved=[], interact=_press_save, status=status
         )
         assert any("1 values outside a curve's range" in s.value for s in at.success), status
+
+
+def test_the_recorded_signal_is_drawn_in_time_order_whatever_order_the_api_answers():
+    shuffled = {"data": list(reversed(SERIES["data"]))}
+    _, charts = _run(series=shuffled)
+    recorded = _chart(charts, "calfoul_reconstruction")["series"][0]["data"]
+    assert [t for t, _ in recorded] == sorted(t for t, _ in recorded)

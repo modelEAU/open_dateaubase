@@ -86,7 +86,10 @@ def _reconstruction_panel(
     except APIError as exc:
         st.error(f"Could not load the signal: {exc.message}")
         return
-    recorded = [r for r in recorded if r.get("value") is not None]
+    recorded = sorted(
+        (r for r in recorded if r.get("value") is not None),
+        key=lambda r: reconstruction.parse_timestamp(r["timestamp"]),
+    )
     if not recorded:
         st.info("No data for this channel in this range.")
         return
