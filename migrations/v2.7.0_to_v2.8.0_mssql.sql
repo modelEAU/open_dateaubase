@@ -45,6 +45,13 @@ BEGIN
 END
 GO
 
+IF EXISTS (SELECT 1 FROM [dbo].[Event] GROUP BY [EventKind_ID], [Channel_ID], [Equipment_ID], [SignalInterface_ID], [DataAcquisitionSystem_ID], [SamplingPoint_ID], [ProcessUnit_ID], [Site_ID], [Campaign_ID], [EventDateTimeStart] HAVING COUNT(*) > 1)
+BEGIN
+    RAISERROR('Events with the same kind, target and start time exist; v2.8.0 allows one. Delete the duplicates, then migrate again.', 16, 1);
+    SET NOEXEC ON;
+END
+GO
+
 SET XACT_ABORT ON;
 BEGIN TRANSACTION;
 GO
@@ -111,6 +118,8 @@ ALTER TABLE [dbo].[Sample] ADD [HasSamplingPoint] AS (CAST(CASE WHEN [SamplingPo
 GO
 
 CREATE UNIQUE INDEX [UQ_LabExperiment_Event] ON [dbo].[LabExperiment] ([Event_ID]) WHERE [Event_ID] IS NOT NULL;
+
+CREATE UNIQUE INDEX [UQ_Event_Identity] ON [dbo].[Event] ([EventKind_ID], [Channel_ID], [Equipment_ID], [SignalInterface_ID], [DataAcquisitionSystem_ID], [SamplingPoint_ID], [ProcessUnit_ID], [Site_ID], [Campaign_ID], [EventDateTimeStart]);
 
 CREATE UNIQUE INDEX [UQ_ProcessingStep_Reconstruction] ON [dbo].[ProcessingStep] ([MethodName], [MethodParametersHash]) WHERE [OperationKind_ID] = 8;
 

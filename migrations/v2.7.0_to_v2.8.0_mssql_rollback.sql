@@ -105,6 +105,8 @@ DELETE FROM [dbo].[Procedures] WHERE [Procedure_ID] = 4;
 DELETE FROM [dbo].[ProcedureKind] WHERE [ProcedureKind_ID] = 6;
 DELETE FROM [dbo].[SampleCollectionKind] WHERE [SampleCollectionKind_ID] = 6;
 
+DROP INDEX [UQ_Event_Identity] ON [dbo].[Event];
+
 DROP INDEX [UQ_ProcessingStep_Reconstruction] ON [dbo].[ProcessingStep];
 ALTER TABLE [dbo].[ProcessingStep] DROP COLUMN [MethodParametersHash];
 

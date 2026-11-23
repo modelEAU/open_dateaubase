@@ -1,6 +1,6 @@
 -- Baseline CREATE script for schema v2.8.0
 -- Platform: mssql
--- Generated: 2026-11-23 05:02:34 UTC
+-- Generated: 2026-11-23 05:26:00 UTC
 
 CREATE TABLE [dbo].[AnnotationKind] (
     [AnnotationKind_ID] INT NOT NULL,
@@ -1057,6 +1057,7 @@ CREATE UNIQUE INDEX [UQ_EquipmentWiringHistory_ActiveRow] ON [dbo].[EquipmentWir
 CREATE INDEX [IX_EquipmentWiringHistory_Interface] ON [dbo].[EquipmentWiringHistory] ([SignalInterface_ID], [ValidFrom]);
 CREATE INDEX [IX_EquipmentWiringHistory_OrgId] ON [dbo].[EquipmentWiringHistory] ([OrgId]);
 
+CREATE UNIQUE INDEX [UQ_Event_Identity] ON [dbo].[Event] ([EventKind_ID], [Channel_ID], [Equipment_ID], [SignalInterface_ID], [DataAcquisitionSystem_ID], [SamplingPoint_ID], [ProcessUnit_ID], [Site_ID], [Campaign_ID], [EventDateTimeStart]);
 CREATE INDEX [IX_Event_Equipment_Start] ON [dbo].[Event] ([Equipment_ID], [EventDateTimeStart]);
 CREATE INDEX [IX_Event_Channel_Start] ON [dbo].[Event] ([Channel_ID], [EventDateTimeStart]);
 CREATE INDEX [IX_Event_Site_Start] ON [dbo].[Event] ([Site_ID], [EventDateTimeStart]);
@@ -1560,4 +1561,4 @@ LEFT JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = elh.[SamplingPoint
 GO
 -- Schema version stamp (from schema_dictionary/version.yaml)
 INSERT INTO [dbo].[SchemaVersion] ([Version], [Description])
-VALUES (N'2.8.0', N'Calibration and validation: calibration readings and curves on events, standards and in situ measurements recorded without a sampling point, and an equipment link on lab analyses, an event link on lab experiments, and immutable reconstructed series identified by their recipe.');
+VALUES (N'2.8.0', N'Calibration and validation: calibration readings and curves on events; standards and in situ measurements recorded without a sampling point; links from lab analyses to equipment and from lab experiments to events; and reconstructed series identified by their recipe.');

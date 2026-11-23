@@ -225,3 +225,22 @@ def test_rows_the_rules_allow_are_accepted(scratch_db, scripts):  # noqa: F811
     db = _populated(scratch_db, scripts)
     for statement in ALLOWED:
         db.execute(statement)
+
+
+def test_migration_refuses_duplicate_events(scratch_db):  # noqa: F811
+    old = _build(scratch_db, V270)
+    _run(old, EXISTING_ROWS)
+    _run(
+        old,
+        "DECLARE @t DATETIME2 = SYSUTCDATETIME();"
+        "INSERT INTO dbo.Event (EventKind_ID, EventDateTimeStart, Site_ID) SELECT 1, @t, Site_ID FROM dbo.Site;"
+        "INSERT INTO dbo.Event (EventKind_ID, EventDateTimeStart, Site_ID) SELECT 1, @t, Site_ID FROM dbo.Site;",
+    )
+    before_schema = _schema(old)
+
+    with pytest.raises(pyodbc.Error, match="Events with the same kind, target and start time"):
+        _run(old, FORWARD)
+    old.execute("SET NOEXEC OFF")
+
+    assert _schema(old) == before_schema
+    assert old.execute("SELECT MAX(Version) FROM dbo.SchemaVersion").fetchone()[0] == "2.7.0"

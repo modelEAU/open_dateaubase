@@ -74,6 +74,9 @@ _CONSTRAINT_MEANINGS = {
         "field replicate. The same sample cannot be recorded twice; a genuine "
         "second grab needs its own field replicate number."
     ),
+    "UQ_Event_Identity": (
+        "This event is already recorded: the same kind, on the same target, at the same start time."
+    ),
     "UQ_Sample_MasterStandardLot": (
         "A Master Standard bottle with this lot already exists; a lot is one sample."
     ),

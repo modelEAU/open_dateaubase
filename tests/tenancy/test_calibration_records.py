@@ -357,6 +357,29 @@ def test_an_event_has_at_most_one_reference_experiment(db, world) -> None:
     db.rollback()
 
 
+def test_the_same_event_cannot_be_recorded_twice(db, world) -> None:
+    world.event()
+    with pytest.raises(pyodbc.IntegrityError, match="UQ_Event_Identity"):
+        world.event()
+    db.rollback()
+    world.event(kind=CLEANING)
+    world.event(when=datetime(2026, 5, 2, 9, 0))
+
+
+def test_a_duplicate_event_record_leaves_nothing_behind(db, world) -> None:
+    body = EventRecordIn(
+        event={"event_kind_id": CALIBRATION, "start_datetime": START, "channel_id": world.channel},
+        readings=[{"channel_id": world.channel, "as_found_value": 1.0,
+                   "reference": _meter(world.sampling_points[0])}],
+    )
+    calibration_endpoints.post_event_record(body, conn=db)
+    before = _count(db, "Event"), _reference_rows(db)
+    with pytest.raises(pyodbc.IntegrityError, match="UQ_Event_Identity"):
+        calibration_endpoints.post_event_record(body, conn=db)
+    db.rollback()
+    assert (_count(db, "Event"), _reference_rows(db)) == before
+
+
 # ---------------------------------------------------------------------------
 # Reconstruction runs
 # ---------------------------------------------------------------------------
