@@ -78,6 +78,7 @@ class TestTagsLookupEndpoint:
 
 _VALID_PAYLOAD = {
     "das_name": "PlantSCADA",
+    "signal_interface_name": "PlantPLC",
     "tag": "TIT-101",
     "channel_kind": "value",
     "parameter_name": "temperature",

@@ -59,9 +59,10 @@ existing parent value port at ingest time.
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `das_name` | string | yes | Name of the DataAcquisitionSystem |
+| `signal_interface_name` | string | yes | Signal interface the tags are published on; the parent and sub-signal share it |
 | `tag` | string | yes | Tag for the sub-signal port (e.g. `"TIT-101/status"`) |
 | `signal_port_type` | string | no | One of `"value"`, `"status"`, `"alarm"`, `"uncertainty"` (default `"value"`) |
-| `parent_tag` | string | no | Tag of the parent value port in the same DAS.  Omit for primary value ports. |
+| `parent_tag` | string | no | Tag of the parent value port on the same signal interface.  Omit for primary value ports. |
 | `parameter_name` | string | yes | Measured quantity |
 | `unit_name` | string | yes | Measurement unit |
 | `values` | list | yes | One or more `{timestamp, value}` items |
@@ -74,6 +75,7 @@ Content-Type: application/json
 
 {
   "das_name": "SCADA-WWTP",
+  "signal_interface_name": "WWTP-PLC",
   "tag": "TIT-101/status",
   "signal_port_type": "status",
   "parent_tag": "TIT-101",
@@ -88,7 +90,7 @@ Content-Type: application/json
 
 ### Behaviour
 
-1. `parent_tag` is resolved to a `SignalPort_ID` within the same DAS.
+1. `parent_tag` is resolved to a Channel on the same signal interface.
 2. If the tag is not found → **422** is returned before any database write.
 3. `set_parent_port` is called after the Channel row is created.  The call is
    idempotent: re-ingesting with the same `parent_tag` succeeds silently.

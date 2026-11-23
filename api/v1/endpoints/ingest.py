@@ -80,14 +80,13 @@ def _resolve_tag_inputs(
     channel_kind: str,
     parameter_name: str,
     unit_name: str,
+    signal_interface_name: str,
     strict: bool = False,
-    signal_interface_name: str | None = None,
 ) -> tuple[int, str, int, int, int, list[str]]:
     """Validate names and resolve to IDs.  Returns (signal_interface_id, tag_name, parameter_id, unit_id, channel_kind_id, warnings).
 
     ``signal_interface_name`` is the interface the tag is published on; one interface
-    carries many tags, each its own Channel. When omitted, the interface is named
-    after the tag itself (one interface per tag).
+    carries many tags, each its own Channel.
 
     Raises HTTP 422 for unrecognised channel_kind, parameter, or unit — *before* any DB writes.
     When strict=True, also raises 422 for unknown DAS or SignalInterface instead of auto-creating.
@@ -138,25 +137,24 @@ def _resolve_tag_inputs(
             collected_warnings.append(msg)
 
     # --- SignalInterface resolution ---
-    interface_name = signal_interface_name or tag
     signal_interface_id = signal_interface_repository.find_signal_interface_by_das_and_name(
-        conn, das_id, interface_name
+        conn, das_id, signal_interface_name
     )
     if signal_interface_id is None:
         if strict:
             raise HTTPException(
                 status_code=422,
-                detail=f"SignalInterface {interface_name!r} not found in DAS {das_name!r}. "
+                detail=f"SignalInterface {signal_interface_name!r} not found in DAS {das_name!r}. "
                 "Select an existing SignalInterface or disable strict mode.",
             )
         signal_interface_id, signal_interface_created = (
             signal_interface_repository.find_or_create_signal_interface(
-                conn, das_id, interface_name
+                conn, das_id, signal_interface_name
             )
         )
         if signal_interface_created:
             msg = (
-                f"SignalInterface name={interface_name!r} (DAS={das_name!r}) was not found and has been "
+                f"SignalInterface name={signal_interface_name!r} (DAS={das_name!r}) was not found and has been "
                 f"auto-created (ID={signal_interface_id})."
             )
             logger.warning(msg)
@@ -177,29 +175,13 @@ def _resolve_parent_channel_id(
 ) -> int | None:
     """Channel_ID of the sub-signal's parent, or None when no ``parent_tag`` is given.
 
-    With a declared ``signal_interface_name`` the parent is another tag on the same
-    interface; otherwise the parent tag names its own interface within the DAS.
+    The parent is another tag on the same signal interface.
     """
     if data.parent_tag is None:
         return None
-    if data.signal_interface_name is not None:
-        parent_si_id = signal_interface_id
-    else:
-        das_id = signal_interface_repository.find_das_by_name(conn, data.das_name)
-        parent_si_id = signal_interface_repository.find_signal_interface_by_das_and_name(
-            conn, das_id, data.parent_tag
-        )
-        if parent_si_id is None:
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    f"parent_tag {data.parent_tag!r} not found in DAS {data.das_name!r}. "
-                    "The parent signal interface must exist before creating a sub-signal."
-                ),
-            )
     parent_channel = channel_repository.find_channel_by_identity(
         conn,
-        signal_interface_id=parent_si_id,
+        signal_interface_id=signal_interface_id,
         tag_name=data.parent_tag,
         parameter_id=param_id,
         data_provenance_id=data.data_provenance_kind_id,
@@ -1185,7 +1167,7 @@ def ingest_sensor_image(
     das_name: str = Form(...),
     tag: str | None = Form(None),
     equipment_name: str | None = Form(None),
-    signal_interface_name: str | None = Form(None),
+    signal_interface_name: str = Form(...),
     channel_kind: str = Form("value"),
     parameter_name: str = Form(...),
     unit_name: str = Form(...),
@@ -1204,11 +1186,6 @@ def ingest_sensor_image(
     if tag is None and equipment_name is None:
         raise HTTPException(
             status_code=422, detail="Either 'tag' or 'equipment_name' must be provided."
-        )
-    if equipment_name is not None and signal_interface_name is None:
-        raise HTTPException(
-            status_code=422,
-            detail="'signal_interface_name' is required when 'equipment_name' is provided.",
         )
 
     # 1. Parse timestamp
@@ -1264,7 +1241,6 @@ def ingest_sensor_image(
         )
     else:
         assert equipment_name is not None
-        assert signal_interface_name is not None
         (
             signal_interface_id,
             tag_name,

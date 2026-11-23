@@ -1,11 +1,13 @@
-"""A tagged source's declared signal interface carries many tags, one Channel each;
-without a declared interface each tag is its own interface."""
+"""A tagged source's declared signal interface carries many tags, one Channel each.
+
+The interface is required: a tag is never its own interface."""
 
 from __future__ import annotations
 
 from unittest.mock import MagicMock
 
 import pytest
+from pydantic import ValidationError
 
 from api.v1.endpoints import ingest
 from api.v1.schemas.ingestion import (
@@ -49,11 +51,6 @@ def test_declared_interface_is_shared_by_every_tag(repo):
     assert names == ["plc", "plc"]
 
 
-def test_without_declared_interface_the_tag_names_it(repo):
-    _resolve("HMI_pH")
-    assert repo.find_or_create_signal_interface.call_args.args[2] == "HMI_pH"
-
-
 @pytest.mark.parametrize(
     "model, extra",
     [
@@ -91,3 +88,18 @@ def test_tagged_requests_carry_the_declared_interface(model, extra):
         **extra,
     )
     assert req.signal_interface_name == "plc"
+
+
+@pytest.mark.parametrize(
+    "model, extra",
+    [
+        (
+            SensorIngestRequest,
+            {"values": [{"timestamp": "2024-01-01T00:00:00", "value": 1.0}]},
+        ),
+        (SensorChannelResolveRequest, {}),
+    ],
+)
+def test_tagged_requests_refuse_a_missing_interface(model, extra):
+    with pytest.raises(ValidationError, match="signal_interface_name"):
+        model(das_name="d", tag="t", parameter_name="p", unit_name="u", **extra)

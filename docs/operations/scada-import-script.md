@@ -25,6 +25,7 @@ API_BASE = "http://localhost:8000/api/v1"
 def push_readings(tag: str, readings: list[dict]) -> dict:
     payload = {
         "das_name": "Plant SCADA",
+        "signal_interface_name": "Plant PLC",  # the PLC the tags are published on
         "tag": tag,
         "signal_port_type": "value",   # default; omit if not needed
         "parameter_name": "temperature",
@@ -56,7 +57,8 @@ The endpoint distinguishes between two categories of unrecognised inputs:
 | Input | Behaviour | Effect on ingestion |
 |---|---|---|
 | Unknown `das_name` | **Warning** — DAS auto-created | Ingestion continues |
-| Unknown `tag` | **Warning** — SignalPort auto-created | Ingestion continues |
+| Unknown `signal_interface_name` | **Warning** — SignalInterface auto-created under the DAS | Ingestion continues |
+| Missing `signal_interface_name` | **Error** — HTTP 422 | Request rejected |
 | Unknown `parameter_name` | **Error** — HTTP 422 | Ingestion halted, no DB writes |
 | Unknown `unit_name` | **Error** — HTTP 422 | Ingestion halted, no DB writes |
 | Unknown `signal_port_type` | **Error** — HTTP 422 | Ingestion halted, no DB writes |

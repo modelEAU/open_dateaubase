@@ -187,7 +187,7 @@ class VectorObservation(BaseModel):
 class VectorSensorIngestRequest(BaseModel):
     das_name: str
     tag: str
-    signal_interface_name: str | None = None
+    signal_interface_name: str
     channel_kind: str = "value"
     parameter_name: str
     unit_name: str
@@ -234,7 +234,7 @@ class TaglessVectorSensorIngestRequest(BaseModel):
 class MatrixSensorIngestRequest(BaseModel):
     das_name: str
     tag: str
-    signal_interface_name: str | None = None
+    signal_interface_name: str
     channel_kind: str = "value"
     parameter_name: str
     unit_name: str
@@ -293,7 +293,7 @@ class SensorChannelResolveRequest(BaseModel):
 
     das_name: str
     tag: str
-    signal_interface_name: str | None = None
+    signal_interface_name: str
     channel_kind: str = "value"
     parent_tag: str | None = None
     parameter_name: str
