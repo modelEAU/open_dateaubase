@@ -136,6 +136,27 @@ def _series_value_label(data: dict | None, meta: dict) -> str:
     return f"{param} ({unit})" if param and unit else param or unit or "Value"
 
 
+# Horizontal room (px) each additional right-hand y axis takes.
+EXTRA_AXIS_WIDTH = 64
+
+
+def _value_axis(name: str, index: int) -> dict:
+    """The y axis for one unit; the first sits left, further ones stack on the right."""
+    axis = {
+        "type": "value", "name": name, "scale": True,
+        # Render the parameter (unit) as a proper rotated axis title, like the
+        # old Plotly yaxis_title — not the tiny default label at the axis top.
+        "nameLocation": "middle", "nameGap": 44,
+        "nameTextStyle": {"fontWeight": "bold"},
+    }
+    if index:
+        axis.update(
+            position="right", offset=(index - 1) * EXTRA_AXIS_WIDTH,
+            splitLine={"show": False},
+        )
+    return axis
+
+
 def _overlay_markers(
     overlay_rows: list[dict],
     spans: list[dict],
@@ -187,15 +208,21 @@ def build_scalar_echarts_option(
     echarts_series: list[dict] = []
     series_index_map: list[dict] = []
     overlay_rows: list[dict] = []
-    y_labels: list[str] = []
-    seen_labels: set[str] = set()
+    # One y axis per unit: a 0/1 flag must not share the axis of an NTU signal.
+    axis_of_unit: dict[str, int] = {}
+    axis_labels: list[list[str]] = []
     drawn_eq: set = set()
     drawn_ctx: set[int] = set()
 
-    def _track_label(lbl: str) -> None:
-        if lbl not in seen_labels:
-            seen_labels.add(lbl)
-            y_labels.append(lbl)
+    def _axis_for(data: dict | None, meta: dict) -> int:
+        unit = (data or {}).get("unit") or meta.get("unit_name") or ""
+        idx = axis_of_unit.setdefault(unit, len(axis_labels))
+        if idx == len(axis_labels):
+            axis_labels.append([])
+        lbl = _series_value_label(data, meta)
+        if lbl not in axis_labels[idx]:
+            axis_labels[idx].append(lbl)
+        return idx
 
     # --- Sensor channels: line+markers ---
     for idx, ch_id in enumerate(active_channels):
@@ -214,7 +241,7 @@ def build_scalar_echarts_option(
         obs_list = [ts_to_obs.get(ts) for ts in ts_list]
 
         meta = channel_meta.get(ch_id, {})
-        _track_label(_series_value_label(data, meta))
+        y_idx = _axis_for(data, meta)
         label = channel_legend_label(ch_id, meta)
         color = SENSOR_PALETTE[idx % len(SENSOR_PALETTE)]
 
@@ -255,10 +282,13 @@ def build_scalar_echarts_option(
         # placeholder map entry so seriesIndex stays 1:1 with series_index_map.
         line = _line_series(label, color, ec_data, spans)
         line["showSymbol"] = False
+        line["yAxisIndex"] = y_idx
         echarts_series.append(line)
         series_index_map.append({"kind": "decor"})
 
-        echarts_series.append(_sensor_marker_series(label, color, ec_data))
+        marker = _sensor_marker_series(label, color, ec_data)
+        marker["yAxisIndex"] = y_idx
+        echarts_series.append(marker)
         series_index_map.append({"kind": "sensor", "id": ch_id, "points": points})
 
     # --- Lab AnalysisSeries: scatter (diamonds) ---
@@ -273,7 +303,7 @@ def build_scalar_echarts_option(
         obs_list = [r.get("observation_id") for r in rows]
 
         smeta = series_meta.get(s_id, {})
-        _track_label(_series_value_label(data, smeta))
+        y_idx = _axis_for(data, smeta)
         label = (
             f"LAB-{s_id}: {smeta.get('name') or smeta.get('parameter_name', '?')} "
             f"@ {smeta.get('sampling_point_label') or 'no location'}"
@@ -301,28 +331,28 @@ def build_scalar_echarts_option(
             color_of=lambda it: EVENT_BAND, band_color=EVENT_BAND,
         )
 
-        echarts_series.append(
-            _scatter_series(label, outline, ec_data, spans)
-        )
+        lab = _scatter_series(label, outline, ec_data, spans)
+        lab["yAxisIndex"] = y_idx
+        echarts_series.append(lab)
         series_index_map.append({"kind": "lab", "id": s_id, "points": points})
 
-    y_axis_title = " / ".join(y_labels) if y_labels else "Value"
+    y_axes = [_value_axis(" / ".join(lbls), i) for i, lbls in enumerate(axis_labels)]
+    if not y_axes:
+        y_axes = [_value_axis("Value", 0)]
+    extra_axes = len(y_axes) - 1
 
     option = {
         "tooltip": {"trigger": "item", "axisPointer": {"type": "cross"}},
         "legend": {"top": 0, "type": "scroll"},
-        "grid": {"left": 76, "right": 24, "top": 48, "bottom": 80, "containLabel": True},
+        "grid": {
+            "left": 76, "right": 24 + EXTRA_AXIS_WIDTH * extra_axes,
+            "top": 48, "bottom": 80, "containLabel": True,
+        },
         "xAxis": {
             "type": "time", "name": "Time",
             "nameLocation": "middle", "nameGap": 28,
         },
-        "yAxis": {
-            "type": "value", "name": y_axis_title, "scale": True,
-            # Render the parameter (unit) as a proper rotated axis title, like the
-            # old Plotly yaxis_title — not the tiny default label at the axis top.
-            "nameLocation": "middle", "nameGap": 44,
-            "nameTextStyle": {"fontWeight": "bold"},
-        },
+        "yAxis": y_axes[0] if extra_axes == 0 else y_axes,
         "dataZoom": [
             {"type": "inside", "xAxisIndex": 0},
             {"type": "slider", "xAxisIndex": 0, "bottom": 8},

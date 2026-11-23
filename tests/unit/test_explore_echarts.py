@@ -206,3 +206,40 @@ class TestImageTimeline:
         )
         assert rows == []
         assert "markArea" not in opt["series"][0]
+
+
+def _two_unit_option(units: dict[int, str]):
+    """Two sensor channels whose payloads carry the given units."""
+    def _ts(ch_id, **_kw):
+        return {"parameter": "Turbidity", "unit": units[ch_id], "data": _CH_TS["data"]}
+
+    meta = {i: {"value_kind_id": 1, "equipment_identifier": f"EQ{i}",
+                "parameter_name": "Turbidity", "equipment_id": i} for i in units}
+    with (
+        patch(f"{_MOD}._load_timeseries", side_effect=_ts),
+        patch(f"{_MOD}._load_series_timeseries", return_value={"data": []}),
+        patch(f"{_MOD}._load_annotations", return_value=[]),
+        patch(f"{_MOD}._load_series_annotations", return_value=[]),
+        patch(f"{_MOD}._load_equipment_events", return_value=[]),
+        patch(f"{_MOD}._load_context_events", return_value=[]),
+    ):
+        option, _, _ = ee.build_scalar_echarts_option(list(units), meta, "extract", [], {})
+    return option
+
+
+def test_series_with_another_unit_get_their_own_y_axis():
+    option = _two_unit_option({17: "NTU", 24: "-"})
+    axes = option["yAxis"]
+    assert [a["name"] for a in axes] == ["Turbidity (NTU)", "Turbidity (-)"]
+    assert axes[1]["position"] == "right"
+    by_name = {s["name"]: s["yAxisIndex"] for s in option["series"]}
+    assert by_name["CH-17: EQ17 / Turbidity"] == 0
+    assert by_name["CH-24: EQ24 / Turbidity"] == 1
+    # every series of a channel (line + marker layer) sits on its channel's axis
+    assert [s["yAxisIndex"] for s in option["series"]] == [0, 0, 1, 1]
+
+
+def test_series_sharing_a_unit_share_one_y_axis():
+    option = _two_unit_option({17: "NTU", 18: "NTU"})
+    assert isinstance(option["yAxis"], dict)
+    assert {s.get("yAxisIndex", 0) for s in option["series"]} == {0}
