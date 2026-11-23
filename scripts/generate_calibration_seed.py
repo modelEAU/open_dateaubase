@@ -293,6 +293,40 @@ def _num(value: float) -> str:
     return repr(round(value, 4))
 
 
+# (variable, table, id column, where clause): each must match exactly one row.
+LOOKUPS = (
+    ("SP", "SamplingPoint", "SamplingPoint_ID", "[SamplingPoint] = N'TEST_ Aerobic zone outlet'"),
+    ("LabID", "Laboratory", "Laboratory_ID", "[Name] = N'TEST_modelEAU Water Quality Lab'"),
+    ("TechID", "Person", "Person_ID", "[Email] = N'simon.bergeron@test.modeleau.ca'"),
+    ("DAS", "DataAcquisitionSystem", "DataAcquisitionSystem_ID", "[Name] = N'TEST_ pilEAUte basestation'"),
+    ("CampKind", "CampaignKind", "CampaignKind_ID", "[Name] = N'Regular operation'"),
+    ("ParamNH4", "Parameter", "Parameter_ID", "[Parameter] = N'Ammonium-N concentration'"),
+    ("UnitMgL", "Unit", "Unit_ID", "[Unit] = N'mg/L'"),
+    ("Scalar", "ValueKind", "ValueKind_ID", "[Name] = N'Scalar'"),
+    ("ProvSensor", "DataProvenanceKind", "DataProvenanceKind_ID", "[Name] = N'Sensor'"),
+    ("QCAccepted", "QualityCode", "QualityCode_ID", "[Name] = N'Accepted'"),
+    ("KindField", "SampleKind", "SampleKind_ID", "[Name] = N'Field'"),
+    ("KindMaster", "SampleKind", "SampleKind_ID", "[Name] = N'Master Standard'"),
+    ("CollGrab", "SampleCollectionKind", "SampleCollectionKind_ID", "[Name] = N'Grab'"),
+    ("CollInSitu", "SampleCollectionKind", "SampleCollectionKind_ID", "[Name] = N'In situ'"),
+    ("ProcCertificate", "Procedures", "Procedure_ID", "[ProcedureName] = N'Manufacturer certificate'"),
+    ("EvCalibration", "EventKind", "EventKind_ID", "[Name] = N'Calibration'"),
+    ("EvClean", "EventKind", "EventKind_ID", "[Name] = N'Cleaning'"),
+    ("EvValidation", "EventKind", "EventKind_ID", "[Name] = N'Validation'"),
+)
+
+
+def _emit_lookups() -> str:
+    """Resolve every vocabulary and fixture id by name; stop when a name matches no row or several."""
+    lines = []
+    for var, table, id_col, where in LOOKUPS:
+        source = f"[dbo].[{table}] WHERE {where}"
+        lines.append(f"DECLARE @{var} INT = (SELECT MIN([{id_col}]) FROM {source});")
+        message = f"Calibration demo seed: expected exactly one {table} row where {where}".replace("'", "''")
+        lines.append(f"IF (SELECT COUNT(*) FROM {source}) <> 1 RAISERROR(N'{message}', 16, 1);")
+    return "\n".join(lines)
+
+
 def _emit_header(out: list[str]) -> None:
     out.append("""-- ============================================================
 -- Calibration and validation demo: two ammonium ISE sensors, a year of upkeep.
@@ -301,13 +335,10 @@ def _emit_header(out: list[str]) -> None:
 -- ============================================================
 SET NOCOUNT ON;
 
-DECLARE @SP INT = (SELECT TOP 1 [SamplingPoint_ID] FROM [dbo].[SamplingPoint] WHERE [SamplingPoint] = N'TEST_ Aerobic zone outlet' ORDER BY [SamplingPoint_ID]);
-DECLARE @LabID INT = (SELECT TOP 1 [Laboratory_ID] FROM [dbo].[Laboratory] WHERE [Name] = N'TEST_modelEAU Water Quality Lab' ORDER BY [Laboratory_ID]);
-DECLARE @TechID INT = (SELECT TOP 1 [Person_ID] FROM [dbo].[Person] WHERE [Email] = N'simon.bergeron@test.modeleau.ca' ORDER BY [Person_ID]);
+%(lookups)s
 DECLARE @Camp INT;
-DECLARE @DAS INT = (SELECT TOP 1 [DataAcquisitionSystem_ID] FROM [dbo].[DataAcquisitionSystem] WHERE [Name] = N'TEST_ pilEAUte basestation' ORDER BY [DataAcquisitionSystem_ID]);
 INSERT INTO [dbo].[Campaign] ([CampaignKind_ID], [Name], [Description], [CampaignStartDateTime], [CampaignEndDateTime], [ResponsiblePerson_ID])
-VALUES (2, N'TEST_ Ammonium sensor upkeep 2025-26', N'TEST campaign - a year of cleaning, calibration and validation of two ammonium sensors at the aerobic zone outlet', '2025-11-01T00:00:00', '2026-11-01T00:00:00', @TechID);
+VALUES (@CampKind, N'TEST_ Ammonium sensor upkeep 2025-26', N'TEST campaign - a year of cleaning, calibration and validation of two ammonium sensors at the aerobic zone outlet', '2025-11-01T00:00:00', '2026-11-01T00:00:00', @TechID);
 SET @Camp = SCOPE_IDENTITY();
 INSERT INTO [dbo].[CampaignSamplingLocation] ([Campaign_ID], [SamplingPoint_ID], [Role]) VALUES (@Camp, @SP, N'Sensor location');
 DECLARE @Exp INT, @Smp INT, @La INT, @Obs INT, @Ev INT, @Cur INT, @SI INT, @EM INT;
@@ -315,27 +346,27 @@ DECLARE @MeterEQ INT;
 DECLARE @StdSeries INT, @GrabSeries INT, @MeterSeries INT;
 DECLARE @LowObs INT, @HighObs INT, @GrabObs INT, @MeterObs INT;
 
--- Reference series; the grabs reuse the demo's aerobic-outlet series (parameter 11 = ammonium-N, unit 1 = mg/L, scalar).
+-- Reference series; the grabs reuse the demo's aerobic-outlet series (ammonium-N in mg/L, scalar).
 INSERT INTO [dbo].[Stream] ([StreamKind_ID]) VALUES (2); SET @StdSeries = SCOPE_IDENTITY();
 INSERT INTO [dbo].[AnalysisSeries] ([Stream_ID], [Name], [Parameter_ID], [SamplingPoint_ID], [ValueKind_ID], [Unit_ID], [Laboratory_ID])
-VALUES (@StdSeries, N'TEST_ NH4-N reference standard', 11, NULL, 1, 1, @LabID);
+VALUES (@StdSeries, N'TEST_ NH4-N reference standard', @ParamNH4, NULL, @Scalar, @UnitMgL, @LabID);
 SET @GrabSeries = (SELECT TOP 1 [Stream_ID] FROM [dbo].[AnalysisSeries] WHERE [Name] = N'TEST_ NH4-N at Aerobic zone outlet' ORDER BY [Stream_ID]);
 INSERT INTO [dbo].[Stream] ([StreamKind_ID]) VALUES (2); SET @MeterSeries = SCOPE_IDENTITY();
 INSERT INTO [dbo].[AnalysisSeries] ([Stream_ID], [Name], [Parameter_ID], [SamplingPoint_ID], [ValueKind_ID], [Unit_ID], [Laboratory_ID])
-VALUES (@MeterSeries, N'TEST_ NH4-N meter at Aerobic outlet', 11, @SP, 1, 1, NULL);
+VALUES (@MeterSeries, N'TEST_ NH4-N meter at Aerobic outlet', @ParamNH4, @SP, @Scalar, @UnitMgL, NULL);
 
--- Master Standard bottles, each certified by its manufacturer (procedure 4).
+-- Master Standard bottles, each certified by its manufacturer.
 INSERT INTO [dbo].[LabExperiment] ([Name], [ExperimentDateTime], [Description])
 VALUES (N'TEST_ NH4-N standard certificates', %(cert)s, N'Manufacturer certificates of the ammonium Master Standards');
 SET @Exp = SCOPE_IDENTITY();
-""" % {"cert": _ts(STANDARD_CERTIFICATE_DATE)})
+""" % {"cert": _ts(STANDARD_CERTIFICATE_DATE), "lookups": _emit_lookups()})
     for name, value in (("low", STANDARD_LOW), ("high", STANDARD_HIGH)):
         out.append(f"""INSERT INTO [dbo].[Sample] ([SamplingPoint_ID], [SampleKind_ID], [SampleDateTimeStart], [Identifier], [Description])
-VALUES (NULL, 3, {_ts(STANDARD_CERTIFICATE_DATE)}, N'{STANDARD_LOTS[name]}', N'TEST_ NH4-N Master Standard, {name}'); SET @Smp = SCOPE_IDENTITY();
+VALUES (NULL, @KindMaster, {_ts(STANDARD_CERTIFICATE_DATE)}, N'{STANDARD_LOTS[name]}', N'TEST_ NH4-N Master Standard, {name}'); SET @Smp = SCOPE_IDENTITY();
 INSERT INTO [dbo].[LabAnalysis] ([LabExperiment_ID], [AnalysisSeries_ID], [Sample_ID], [Replicate], [QualityCode_ID], [Laboratory_ID], [Procedure_ID], [AnalysisDateTime])
-VALUES (@Exp, @StdSeries, @Smp, 1, 1, @LabID, 4, {_ts(STANDARD_CERTIFICATE_DATE)}); SET @La = SCOPE_IDENTITY();
-INSERT INTO [dbo].[Observation] ([Channel_ID], [LabAnalysis_ID], [Timestamp], [ValueKind_ID]) VALUES (NULL, @La, {_ts(STANDARD_CERTIFICATE_DATE)}, 1); SET @Obs = SCOPE_IDENTITY();
-INSERT INTO [dbo].[Value] ([Observation_ID], [Value], [QualityCode]) VALUES (@Obs, {value}, 1);
+VALUES (@Exp, @StdSeries, @Smp, 1, @QCAccepted, @LabID, @ProcCertificate, {_ts(STANDARD_CERTIFICATE_DATE)}); SET @La = SCOPE_IDENTITY();
+INSERT INTO [dbo].[Observation] ([Channel_ID], [LabAnalysis_ID], [Timestamp], [ValueKind_ID]) VALUES (NULL, @La, {_ts(STANDARD_CERTIFICATE_DATE)}, @Scalar); SET @Obs = SCOPE_IDENTITY();
+INSERT INTO [dbo].[Value] ([Observation_ID], [Value], [QualityCode]) VALUES (@Obs, {value}, @QCAccepted);
 SET @{name.capitalize()}Obs = @Obs;
 """)
     out.append("""-- Handheld reference meter.
@@ -348,24 +379,24 @@ SET @MeterEQ = SCOPE_IDENTITY();
 
 def _emit_references(out: list[str], references: tuple[Reference, ...]) -> None:
     out.append("-- Lab grabs and meter values of the true concentration at the sampling point.")
-    out.append("DECLARE @Ref TABLE (Kind NVARCHAR(8), At DATETIME2(7), Obs INT);")
+    out.append("DECLARE @Ref TABLE (Kind NVARCHAR(8), At DATETIME2(7), Obs INT, Exp INT);")
     for ref in references:
         when = _ts(ref.when)
         if ref.kind == "grab":
             out.append(f"""INSERT INTO [dbo].[LabExperiment] ([Name], [ExperimentDateTime], [Description]) VALUES (N'TEST_ NH4-N grab {ref.when:%Y-%m-%d}', {when}, N'Grab sample compared with the ammonium sensors');
 SET @Exp = SCOPE_IDENTITY();
-INSERT INTO [dbo].[Sample] ([SamplingPoint_ID], [SampledByPerson_ID], [SampleDateTimeStart], [SampleCollectionKind_ID]) VALUES (@SP, @TechID, {when}, 1); SET @Smp = SCOPE_IDENTITY();
-INSERT INTO [dbo].[LabAnalysis] ([LabExperiment_ID], [AnalysisSeries_ID], [Sample_ID], [Replicate], [QualityCode_ID], [Laboratory_ID], [AnalystPerson_ID], [AnalysisDateTime]) VALUES (@Exp, @GrabSeries, @Smp, 1, 1, @LabID, @TechID, DATEADD(HOUR, 3, {when})); SET @La = SCOPE_IDENTITY();""")
+INSERT INTO [dbo].[Sample] ([SamplingPoint_ID], [SampledByPerson_ID], [SampleDateTimeStart], [SampleCollectionKind_ID]) VALUES (@SP, @TechID, {when}, @CollGrab); SET @Smp = SCOPE_IDENTITY();
+INSERT INTO [dbo].[LabAnalysis] ([LabExperiment_ID], [AnalysisSeries_ID], [Sample_ID], [Replicate], [QualityCode_ID], [Laboratory_ID], [AnalystPerson_ID], [AnalysisDateTime]) VALUES (@Exp, @GrabSeries, @Smp, 1, @QCAccepted, @LabID, @TechID, DATEADD(HOUR, 3, {when})); SET @La = SCOPE_IDENTITY();""")
             series = "grab"
         else:
             out.append(f"""INSERT INTO [dbo].[LabExperiment] ([Name], [ExperimentDateTime], [Description]) VALUES (N'TEST_ NH4-N meter check {ref.when:%Y-%m-%d}', {when}, N'In-situ meter reading compared with the ammonium sensors');
 SET @Exp = SCOPE_IDENTITY();
-INSERT INTO [dbo].[Sample] ([SamplingPoint_ID], [SampledByPerson_ID], [SampleDateTimeStart], [SampleCollectionKind_ID]) VALUES (@SP, @TechID, {when}, 6); SET @Smp = SCOPE_IDENTITY();
-INSERT INTO [dbo].[LabAnalysis] ([LabExperiment_ID], [AnalysisSeries_ID], [Sample_ID], [Replicate], [QualityCode_ID], [Equipment_ID], [AnalystPerson_ID], [AnalysisDateTime]) VALUES (@Exp, @MeterSeries, @Smp, 1, 1, @MeterEQ, @TechID, {when}); SET @La = SCOPE_IDENTITY();""")
+INSERT INTO [dbo].[Sample] ([SamplingPoint_ID], [SampleKind_ID], [SampledByPerson_ID], [SampleDateTimeStart], [SampleCollectionKind_ID]) VALUES (@SP, @KindField, @TechID, {when}, @CollInSitu); SET @Smp = SCOPE_IDENTITY();
+INSERT INTO [dbo].[LabAnalysis] ([LabExperiment_ID], [AnalysisSeries_ID], [Sample_ID], [Replicate], [QualityCode_ID], [Equipment_ID], [AnalystPerson_ID], [AnalysisDateTime]) VALUES (@Exp, @MeterSeries, @Smp, 1, @QCAccepted, @MeterEQ, @TechID, {when}); SET @La = SCOPE_IDENTITY();""")
             series = "meter"
-        out.append(f"""INSERT INTO [dbo].[Observation] ([Channel_ID], [LabAnalysis_ID], [Timestamp], [ValueKind_ID]) VALUES (NULL, @La, {when}, 1); SET @Obs = SCOPE_IDENTITY();
-INSERT INTO [dbo].[Value] ([Observation_ID], [Value], [QualityCode]) VALUES (@Obs, {ref.value}, 1);
-INSERT INTO @Ref VALUES (N'{series}', {when}, @Obs);
+        out.append(f"""INSERT INTO [dbo].[Observation] ([Channel_ID], [LabAnalysis_ID], [Timestamp], [ValueKind_ID]) VALUES (NULL, @La, {when}, @Scalar); SET @Obs = SCOPE_IDENTITY();
+INSERT INTO [dbo].[Value] ([Observation_ID], [Value], [QualityCode]) VALUES (@Obs, {ref.value}, @QCAccepted);
+INSERT INTO @Ref VALUES (N'{series}', {when}, @Obs, @Exp);
 """)
 
 
@@ -385,14 +416,17 @@ SET @EQ_{spec.key} = SCOPE_IDENTITY();
 INSERT INTO [dbo].[CampaignEquipment] ([Campaign_ID], [Equipment_ID]) VALUES (@Camp, @EQ_{spec.key});
 INSERT INTO [dbo].[Stream] ([StreamKind_ID]) VALUES (1); SET @CH_{spec.key} = SCOPE_IDENTITY();
 INSERT INTO [dbo].[Channel] ([Stream_ID], [SignalInterface_ID], [TagName], [Parameter_ID], [DataProvenanceKind_ID], [ValueKind_ID], [Unit_ID])
-VALUES (@CH_{spec.key}, @SI, N'{tag}/Ammonium', 11, 1, 1, 1);
+VALUES (@CH_{spec.key}, @SI, N'{tag}/Ammonium', @ParamNH4, @ProvSensor, @Scalar, @UnitMgL);
 INSERT INTO [dbo].[EquipmentWiringHistory] ([Equipment_ID], [SignalInterface_ID], [ValidFrom]) VALUES (@EQ_{spec.key}, @SI, {_ts(START - timedelta(days=1))});
 INSERT INTO [dbo].[EquipmentLocationHistory] ([Equipment_ID], [SamplingPoint_ID], [ValidFrom], [Campaign_ID]) VALUES (@EQ_{spec.key}, @SP, {_ts(START)}, @Camp);
 """)
     for event in run.upkeep:
-        kind_id = {"cleaning": 2, "calibration": 1, "validation": 7}[event.kind]
+        kind_id = {"cleaning": "@EvClean", "calibration": "@EvCalibration", "validation": "@EvValidation"}[event.kind]
         out.append(f"INSERT INTO [dbo].[Event] ([Equipment_ID], [EventKind_ID], [EventDateTimeStart], [IsInstantaneous], [PerformedByPerson_ID]) "
                    f"VALUES (@EQ_{spec.key}, {kind_id}, {_ts(event.when)}, 1, @TechID); SET @Ev = SCOPE_IDENTITY();")
+        if event.reference == "meter":
+            out.append(f"UPDATE [dbo].[LabExperiment] SET [Event_ID] = @Ev WHERE [LabExperiment_ID] = "
+                       f"(SELECT Exp FROM @Ref WHERE Kind = N'meter' AND ABS(DATEDIFF(MINUTE, At, {_ts(event.when)})) <= 60);")
         for r in event.readings:
             if event.kind == "validation":
                 ref = f"(SELECT Obs FROM @Ref WHERE Kind = N'{event.reference}' AND ABS(DATEDIFF(MINUTE, At, {_ts(event.when)})) <= 60)"
@@ -415,8 +449,8 @@ CREATE TABLE #sig_{spec.key} (i INT, v FLOAT);""")
     out.append(f"""DECLARE @Sig_{spec.key} TABLE (obs_id INT, i INT);
 INSERT INTO [dbo].[Observation] ([Channel_ID], [LabAnalysis_ID], [Timestamp], [ValueKind_ID])
 OUTPUT INSERTED.[Observation_ID], DATEDIFF(HOUR, {_ts(START)}, INSERTED.[Timestamp]) INTO @Sig_{spec.key} (obs_id, i)
-SELECT @CH_{spec.key}, NULL, DATEADD(HOUR, i, {_ts(START)}), 1 FROM #sig_{spec.key} ORDER BY i;
-INSERT INTO [dbo].[Value] ([Observation_ID], [Value], [QualityCode]) SELECT s.obs_id, g.v, 1 FROM @Sig_{spec.key} s JOIN #sig_{spec.key} g ON g.i = s.i;
+SELECT @CH_{spec.key}, NULL, DATEADD(HOUR, i, {_ts(START)}), @Scalar FROM #sig_{spec.key} ORDER BY i;
+INSERT INTO [dbo].[Value] ([Observation_ID], [Value], [QualityCode]) SELECT s.obs_id, g.v, @QCAccepted FROM @Sig_{spec.key} s JOIN #sig_{spec.key} g ON g.i = s.i;
 DROP TABLE #sig_{spec.key};
 """)
 
