@@ -36,6 +36,7 @@ from app.components.explore_data import (
     _load_series_annotations,
     _load_series_timeseries,
     _load_timeseries,
+    channel_legend_label,
 )
 
 SENSOR_PALETTE = [
@@ -214,7 +215,7 @@ def build_scalar_echarts_option(
 
         meta = channel_meta.get(ch_id, {})
         _track_label(_series_value_label(data, meta))
-        label = f"CH-{ch_id}: {meta.get('equipment_identifier', '?')} / {meta.get('parameter_name', '?')}"
+        label = channel_legend_label(ch_id, meta)
         color = SENSOR_PALETTE[idx % len(SENSOR_PALETTE)]
 
         points = [

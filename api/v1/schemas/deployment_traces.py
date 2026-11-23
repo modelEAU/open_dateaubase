@@ -19,6 +19,7 @@ class DeploymentTraceLookupItem(BaseModel):
     channel_id: int
     equipment_id: int | None = None
     equipment_identifier: str | None = None
+    tag_name: str | None = None
     sampling_point_id: int | None = None
     sampling_point_label: str | None = None
     parameter_id: int

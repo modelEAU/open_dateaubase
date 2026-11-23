@@ -153,6 +153,16 @@ def _load_trace_data(trace: tuple[str, int]) -> dict | None:
     return _load_series_timeseries(_id) if kind == "series" else _load_timeseries(_id)
 
 
+def channel_legend_label(ch_id: int, meta: dict) -> str:
+    """Legend / option label for a plotted sensor channel: the stream's tag when
+    known (a stream can span equipment swaps), else equipment and parameter."""
+    if meta.get("tag_name"):
+        return f"CH-{ch_id}: {meta['tag_name']}"
+    equipment = meta.get("equipment_identifier") or "?"
+    parameter = meta.get("parameter_name") or "?"
+    return f"CH-{ch_id}: {equipment} / {parameter}"
+
+
 def _kind_options(
     value_type: int,
     active_channels: list[int],
@@ -166,8 +176,7 @@ def _kind_options(
     for ch in active_channels:
         m = channel_meta.get(ch, {})
         if m.get("value_kind_id") == value_type:
-            label = f"CH-{ch}: {m.get('equipment_identifier', '?')} / {m.get('parameter_name', '?')}"
-            opts[label] = ("channel", ch)
+            opts[channel_legend_label(ch, m)] = ("channel", ch)
     for s in active_series:
         m = series_meta.get(s, {})
         if m.get("value_kind_id") == value_type:

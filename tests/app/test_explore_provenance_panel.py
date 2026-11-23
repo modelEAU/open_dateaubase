@@ -96,3 +96,12 @@ def test_steps_card_shows_the_step_name():
     at = _run("Steps", graph, root=24)
     shown = " ".join(m.value for m in at.markdown)
     assert "TEST_ Turbidity fault detection" in shown
+
+
+def test_overview_labels_equipment_as_current_and_shows_the_tag():
+    node = _node(17, "Turb-001/Turbidity", derived=False, prov="Sensor")
+    node["equipment_identifier"] = "Turb-002"
+    graph = {"root_id": 17, "nodes": [node], "ancestors": [], "descendants": []}
+    shown = " ".join(m.value for m in _run("Overview", graph).markdown)
+    assert "**Equipment (current):** Turb-002" in shown
+    assert "**Tag:** Turb-001/Turbidity" in shown

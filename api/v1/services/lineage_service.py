@@ -50,7 +50,9 @@ def _resolve_node(conn: pyodbc.Connection, stream_id: int, root_id: int) -> dict
         param = ch.get("parameter_name")
         equip = ch.get("equipment_identifier")
         tag = ch.get("tag_name")
-        label = f"{param or tag or 'Channel'}" + (f" ({equip})" if equip else "")
+        # A stream can outlive the equipment wired to it, so it is named by its
+        # tag; the equipment wired now rides along as its own field.
+        label = tag or param or "Channel"
         return {
             "stream_id": stream_id,
             "kind": "channel",

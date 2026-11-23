@@ -223,3 +223,18 @@ def test_channel_node_names_its_kind_and_tag():
         node = lineage_service._resolve_node(conn, 24, root_id=17)
     assert node["channel_kind_name"] == "Status"
     assert node["tag_name"] == "Turb-001/Turbidity::fault_flag"
+
+
+def test_channel_label_names_the_stream_not_the_equipment_wired_now():
+    # One stream can span an equipment swap, so the label must not name a single
+    # piece of equipment; the equipment stays available as its own field.
+    channel = _channel(17, "Turbidity", derived=False, provenance="Sensor",
+                       equip="Turb-002")
+    channel["tag_name"] = "Turb-001/Turbidity"
+    with patch.object(lineage_service.channel_repository, "get_channel_by_id",
+                      return_value=channel), \
+         patch.object(lineage_service, "get_traits_for_stream", return_value=[]):
+        node = lineage_service._resolve_node(MagicMock(), 17, root_id=17)
+    assert node["label"] == "Turb-001/Turbidity"
+    assert "Turb-002" not in node["label"]
+    assert node["equipment_identifier"] == "Turb-002"

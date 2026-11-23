@@ -189,7 +189,7 @@ def _render_prov_node_card(
             unsafe_allow_html=True,
         )
         identity = [
-            node.get("tag_name"),
+            node.get("tag_name") if node.get("tag_name") != node.get("label") else None,
             node.get("unit_name") and f"unit {node['unit_name']}",
             produced_by and f"from step {produced_by}",
         ]
@@ -241,7 +241,8 @@ def _render_prov_overview(root: dict) -> None:
         ("Parameter", root.get("parameter_name")),
         ("Unit", root.get("unit_name")),
         ("Location", root.get("sampling_point_label")),
-        ("Source", root.get("equipment_identifier")),
+        ("Tag", root.get("tag_name")),
+        ("Equipment (current)", root.get("equipment_identifier")),
         ("Campaign", root.get("campaign_name")),
         ("Stream ID", root.get("stream_id")),
         ("Type", root.get("kind")),
