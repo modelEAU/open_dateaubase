@@ -57,6 +57,7 @@ def client():
 
 _BASE_SENSOR_PAYLOAD = {
     "das_name": "PlantSCADA",
+    "signal_interface_name": "PlantPLC",
     "tag": "TIT-101.status",
     "channel_kind": "status",
     "parameter_name": "temperature",
@@ -128,26 +129,13 @@ class TestParentTagIngest:
             resp = client.post("/api/v1/ingest/sensor", json=payload)
 
         assert resp.status_code == 201
-        # find_signal_interface_by_das_and_name is called once for the child tag
-        # and once for the parent tag
-        assert mock_find_si.call_count == 2
+        # the parent is another tag on the same interface: only one interface lookup
+        assert mock_find_si.call_count == 1
         mock_find_chan.assert_called_once()
         # find_or_create_sensor_metadata receives parent_channel_id=99
         call_kwargs = (
             resp.json() if False else None
         )  # we just assert the endpoint succeeds
-
-    def test_parent_tag_signal_interface_not_found_returns_422(self, client, mock_conn):
-        payload = {**_BASE_SENSOR_PAYLOAD, "parent_tag": "NONEXISTENT"}
-
-        with (
-            _patch_ingest_resolved(si_id=20, si_created=True),
-            patch(f"{_REPO}.find_signal_interface_by_das_and_name", return_value=None),
-        ):
-            resp = client.post("/api/v1/ingest/sensor", json=payload)
-
-        assert resp.status_code == 422
-        assert "parent_tag" in resp.json()["detail"].lower()
 
     def test_parent_tag_channel_not_found_returns_422(self, client, mock_conn):
         payload = {**_BASE_SENSOR_PAYLOAD, "parent_tag": "TIT-101"}

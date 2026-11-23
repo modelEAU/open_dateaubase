@@ -26,6 +26,7 @@ _VAL_REPO = "api.v1.endpoints.ingest.value_repository"
 
 _TAGGED_PAYLOAD = {
     "das_name": "PlantSCADA",
+    "signal_interface_name": "PlantPLC",
     "tag": "TIT-101",
     "channel_kind": "value",
     "parameter_name": "temperature",
@@ -37,6 +38,7 @@ _TAGGED_PAYLOAD = {
 _TAGLESS_PAYLOAD = {
     "das_name": "DirectStation",
     "equipment_name": "Probe_A",
+    "signal_interface_name": "DirectStationInterface",
     "parameter_name": "dissolved oxygen",
     "unit_name": "mg/L",
     "data_provenance_kind_id": 1,
@@ -238,7 +240,7 @@ class TestTaggedHappyPath:
         assert resp.status_code == 200
         warnings = resp.json()["warnings"]
         assert len(warnings) == 1
-        assert "TIT-101" in warnings[0]
+        assert "PlantPLC" in warnings[0]
 
     def test_two_warnings_when_both_auto_created(self, client, mock_conn):
         with _patch_tagged_resolved(das_created=True, si_created=True):

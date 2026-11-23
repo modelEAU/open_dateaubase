@@ -1,4 +1,4 @@
-"""Contract tests for strict-mode ingest and the /lookup/tags endpoint.
+"""Contract tests for strict-mode ingest.
 
 Tests run without a live database using dependency_overrides and patch.
 """
@@ -14,7 +14,6 @@ from api.database import get_db
 from api.main import app
 
 _REPO = "api.v1.endpoints.ingest.signal_interface_repository"
-_LOOKUP_REPO = "api.v1.endpoints.ingest.lookup_repository"
 _ING_REPO = "api.v1.endpoints.ingest.ingestion_repository"
 _VAL_REPO = "api.v1.endpoints.ingest.value_repository"
 
@@ -43,41 +42,12 @@ def client():
 
 
 # ---------------------------------------------------------------------------
-# GET /ingest/lookup/tags
-# ---------------------------------------------------------------------------
-
-
-class TestTagsLookupEndpoint:
-    def test_returns_tags_for_known_das(self, client, mock_conn):
-        tags = [
-            {"signal_interface_id": 1, "name": "TIT-101"},
-            {"signal_interface_id": 2, "name": "TIT-102"},
-        ]
-        with patch(f"{_LOOKUP_REPO}.get_tags_lookup", return_value=tags) as mock_fn:
-            resp = client.get("/api/v1/ingest/lookup/tags", params={"das_id": 5})
-
-        assert resp.status_code == 200
-        assert resp.json() == tags
-        mock_fn.assert_called_once_with(mock_conn, 5)
-
-    def test_returns_empty_list_for_unknown_das(self, client, mock_conn):
-        with patch(f"{_LOOKUP_REPO}.get_tags_lookup", return_value=[]):
-            resp = client.get("/api/v1/ingest/lookup/tags", params={"das_id": 999})
-
-        assert resp.status_code == 200
-        assert resp.json() == []
-
-    def test_missing_das_id_returns_422(self, client, mock_conn):
-        resp = client.get("/api/v1/ingest/lookup/tags")
-        assert resp.status_code == 422
-
-
-# ---------------------------------------------------------------------------
 # POST /ingest/sensor  with strict=True
 # ---------------------------------------------------------------------------
 
 _VALID_PAYLOAD = {
     "das_name": "PlantSCADA",
+    "signal_interface_name": "PlantPLC",
     "tag": "TIT-101",
     "channel_kind": "value",
     "parameter_name": "temperature",

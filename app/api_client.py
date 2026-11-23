@@ -768,9 +768,9 @@ def list_data_provenance_lookup() -> list[dict]:
 
 def ingest_sensor_image(
     das_name: str,
+    signal_interface_name: str,
     tag: str | None = None,
     equipment_name: str | None = None,
-    signal_interface_name: str | None = None,
     channel_kind: str = "value",
     parameter_name: str = "",
     unit_name: str = "",
@@ -788,13 +788,12 @@ def ingest_sensor_image(
         "unit_name": unit_name,
         "timestamp": timestamp,
         "data_provenance_kind_id": data_provenance_kind_id,
+        "signal_interface_name": signal_interface_name,
     }
     if tag is not None:
         form_data["tag"] = tag
     if equipment_name is not None:
         form_data["equipment_name"] = equipment_name
-    if signal_interface_name is not None:
-        form_data["signal_interface_name"] = signal_interface_name
     if quality_code is not None:
         form_data["quality_code"] = quality_code
     return _request("POST", "/ingest/sensor-image", data=form_data, files={"image": (filename, image_bytes)},)
@@ -924,11 +923,6 @@ def update_binning_axis(axis_id: int, data: dict) -> dict:
 def list_das_lookup() -> list[dict]:
     """Return list of {das_id, name} for dropdowns."""
     return _request("GET", "/signal-interfaces/das/lookup")
-
-
-def list_tags_lookup(das_id: int) -> list[dict]:
-    """Return [{signal_interface_id, name}] tags for a DAS (strict-mode dropdowns)."""
-    return _request("GET", "/ingest/lookup/tags", params={"das_id": das_id})
 
 
 def list_das_kinds() -> list[dict]:

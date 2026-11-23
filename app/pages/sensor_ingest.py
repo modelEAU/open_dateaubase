@@ -32,7 +32,6 @@ from app.api_client import (
     list_operation_kinds_lookup,
     list_parameters_lookup,
     list_signal_interfaces_lookup,
-    list_tags_lookup,
     list_units_lookup,
 )
 from app.components.ingest_shapes import (
@@ -59,7 +58,6 @@ try:
             "operation_kinds": list_operation_kinds_lookup(),
             "binning_axes": list_binning_axes_lookup(),
             "das": list_das_lookup(),
-            "tags_fn": list_tags_lookup,
             "signal_interfaces": list_signal_interfaces_lookup(),
         }
 except APIError as e:

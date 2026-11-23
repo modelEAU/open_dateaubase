@@ -669,6 +669,7 @@ class TestIngestionRequestValidation:
         c, conn, cursor = patched_client
         payload = {
             "das_name": "TestDAS",
+            "signal_interface_name": "TestSI",
             "tag": "TIT-1",
             "parameter_name": "temperature",
             "unit_name": "degC",
@@ -873,6 +874,7 @@ class TestObservationAwareIngest:
                 "/api/v1/ingest/sensor",
                 json={
                     "das_name": "PlantSCADA",
+                    "signal_interface_name": "PlantPLC",
                     "tag": "TIT-101",
                     "channel_kind": "value",
                     "parameter_name": "temperature",

@@ -80,9 +80,13 @@ def _resolve_tag_inputs(
     channel_kind: str,
     parameter_name: str,
     unit_name: str,
+    signal_interface_name: str,
     strict: bool = False,
 ) -> tuple[int, str, int, int, int, list[str]]:
     """Validate names and resolve to IDs.  Returns (signal_interface_id, tag_name, parameter_id, unit_id, channel_kind_id, warnings).
+
+    ``signal_interface_name`` is the interface the tag is published on; one interface
+    carries many tags, each its own Channel.
 
     Raises HTTP 422 for unrecognised channel_kind, parameter, or unit — *before* any DB writes.
     When strict=True, also raises 422 for unknown DAS or SignalInterface instead of auto-creating.
@@ -134,23 +138,23 @@ def _resolve_tag_inputs(
 
     # --- SignalInterface resolution ---
     signal_interface_id = signal_interface_repository.find_signal_interface_by_das_and_name(
-        conn, das_id, tag
+        conn, das_id, signal_interface_name
     )
     if signal_interface_id is None:
         if strict:
             raise HTTPException(
                 status_code=422,
-                detail=f"SignalInterface (tag) {tag!r} not found in DAS {das_name!r}. "
-                "Select an existing tag or disable strict mode.",
+                detail=f"SignalInterface {signal_interface_name!r} not found in DAS {das_name!r}. "
+                "Select an existing SignalInterface or disable strict mode.",
             )
         signal_interface_id, signal_interface_created = (
             signal_interface_repository.find_or_create_signal_interface(
-                conn, das_id, tag
+                conn, das_id, signal_interface_name
             )
         )
         if signal_interface_created:
             msg = (
-                f"SignalInterface name={tag!r} (DAS={das_name!r}) was not found and has been "
+                f"SignalInterface name={signal_interface_name!r} (DAS={das_name!r}) was not found and has been "
                 f"auto-created (ID={signal_interface_id})."
             )
             logger.warning(msg)
@@ -164,6 +168,33 @@ def _resolve_tag_inputs(
         channel_kind_id,
         collected_warnings,
     )
+
+
+def _resolve_parent_channel_id(
+    conn, data, *, signal_interface_id: int, param_id: int
+) -> int | None:
+    """Channel_ID of the sub-signal's parent, or None when no ``parent_tag`` is given.
+
+    The parent is another tag on the same signal interface.
+    """
+    if data.parent_tag is None:
+        return None
+    parent_channel = channel_repository.find_channel_by_identity(
+        conn,
+        signal_interface_id=signal_interface_id,
+        tag_name=data.parent_tag,
+        parameter_id=param_id,
+        data_provenance_id=data.data_provenance_kind_id,
+    )
+    if parent_channel is None:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"parent_tag {data.parent_tag!r} has no matching Channel for "
+                f"parameter_name={data.parameter_name!r}, provenance={data.data_provenance_kind_id}."
+            ),
+        )
+    return parent_channel["channel_id"]
 
 
 def _min_timestamp(values) -> datetime | None:
@@ -449,12 +480,6 @@ def get_data_provenance_lookup(conn=Depends(get_db)):
     return lookup_repository.get_data_provenance_kind_lookup(conn)
 
 
-@router.get("/lookup/tags")
-def get_tags_lookup(das_id: int, conn=Depends(get_db)):
-    """Return SignalInterface names (tags) for a DAS. Used by strict-mode dropdowns."""
-    return lookup_repository.get_tags_lookup(conn, das_id)
-
-
 # ---------------------------------------------------------------------------
 # Deduplication helper
 # ---------------------------------------------------------------------------
@@ -502,39 +527,12 @@ def resolve_channel(data: SensorChannelResolveRequest, conn=Depends(get_db)):
         channel_kind=data.channel_kind,
         parameter_name=data.parameter_name,
         unit_name=data.unit_name,
+        signal_interface_name=data.signal_interface_name,
     )
 
-    parent_channel_id = None
-    if data.parent_tag is not None:
-        parent_si_id = (
-            signal_interface_repository.find_signal_interface_by_das_and_name(
-                conn, signal_interface_id, data.parent_tag
-            )
-        )
-        if parent_si_id is None:
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    f"parent_tag {data.parent_tag!r} not found in DAS {data.das_name!r}. "
-                    "The parent signal interface must exist before creating a sub-signal."
-                ),
-            )
-        parent_channel = channel_repository.find_channel_by_identity(
-            conn,
-            signal_interface_id=parent_si_id,
-            tag_name=data.parent_tag,
-            parameter_id=param_id,
-            data_provenance_id=data.data_provenance_kind_id,
-        )
-        if parent_channel is None:
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    f"parent_tag {data.parent_tag!r} found as SignalInterface but no matching "
-                    f"Channel exists for parameter={data.parameter_name!r}, provenance={data.data_provenance_kind_id}."
-                ),
-            )
-        parent_channel_id = parent_channel["channel_id"]
+    parent_channel_id = _resolve_parent_channel_id(
+        conn, data, signal_interface_id=signal_interface_id, param_id=param_id
+    )
 
     channel_id = ingestion_repository.find_or_create_sensor_metadata(
         conn,
@@ -613,40 +611,13 @@ def ingest_sensor(data: SensorIngestRequest, conn=Depends(get_db)):
         parameter_name=data.parameter_name,
         unit_name=data.unit_name,
         strict=data.strict,
+        signal_interface_name=data.signal_interface_name,
     )
 
     # --- parent_tag: link sub-signal to parent channel ---
-    parent_channel_id = None
-    if data.parent_tag is not None:
-        parent_si_id = (
-            signal_interface_repository.find_signal_interface_by_das_and_name(
-                conn, signal_interface_id, data.parent_tag
-            )
-        )
-        if parent_si_id is None:
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    f"parent_tag {data.parent_tag!r} not found in DAS {data.das_name!r}. "
-                    "The parent signal interface must exist before creating a sub-signal."
-                ),
-            )
-        parent_channel = channel_repository.find_channel_by_identity(
-            conn,
-            signal_interface_id=parent_si_id,
-            tag_name=data.parent_tag,
-            parameter_id=param_id,
-            data_provenance_id=data.data_provenance_kind_id,
-        )
-        if parent_channel is None:
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    f"parent_tag {data.parent_tag!r} found as SignalInterface but no matching "
-                    f"Channel exists for parameter={data.parameter_name!r}, provenance={data.data_provenance_kind_id}."
-                ),
-            )
-        parent_channel_id = parent_channel["channel_id"]
+    parent_channel_id = _resolve_parent_channel_id(
+        conn, data, signal_interface_id=signal_interface_id, param_id=param_id
+    )
 
     channel_id = ingestion_repository.find_or_create_sensor_metadata(
         conn,
@@ -1018,6 +989,7 @@ def ingest_sensor_vector(data: VectorSensorIngestRequest, conn=Depends(get_db)):
         parameter_name=data.parameter_name,
         unit_name=data.unit_name,
         strict=data.strict,
+        signal_interface_name=data.signal_interface_name,
     )
 
     channel_id = ingestion_repository.find_or_create_sensor_metadata(
@@ -1109,6 +1081,7 @@ def ingest_sensor_matrix(data: MatrixSensorIngestRequest, conn=Depends(get_db)):
         parameter_name=data.parameter_name,
         unit_name=data.unit_name,
         strict=data.strict,
+        signal_interface_name=data.signal_interface_name,
     )
 
     channel_id = ingestion_repository.find_or_create_sensor_metadata(
@@ -1189,7 +1162,7 @@ def ingest_sensor_image(
     das_name: str = Form(...),
     tag: str | None = Form(None),
     equipment_name: str | None = Form(None),
-    signal_interface_name: str | None = Form(None),
+    signal_interface_name: str = Form(...),
     channel_kind: str = Form("value"),
     parameter_name: str = Form(...),
     unit_name: str = Form(...),
@@ -1208,11 +1181,6 @@ def ingest_sensor_image(
     if tag is None and equipment_name is None:
         raise HTTPException(
             status_code=422, detail="Either 'tag' or 'equipment_name' must be provided."
-        )
-    if equipment_name is not None and signal_interface_name is None:
-        raise HTTPException(
-            status_code=422,
-            detail="'signal_interface_name' is required when 'equipment_name' is provided.",
         )
 
     # 1. Parse timestamp
@@ -1264,10 +1232,10 @@ def ingest_sensor_image(
             channel_kind=channel_kind,
             parameter_name=parameter_name,
             unit_name=unit_name,
+            signal_interface_name=signal_interface_name,
         )
     else:
         assert equipment_name is not None
-        assert signal_interface_name is not None
         (
             signal_interface_id,
             tag_name,

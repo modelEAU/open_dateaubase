@@ -70,8 +70,8 @@ def ingest_via_api(
     processing_degree_id: int,
     payload: list[dict],
     label: str,
+    signal_interface_name: str,
     dry_run: bool = False,
-    signal_interface_name: str | None = None,
 ) -> None:
     """Send payload to the appropriate ingest endpoint in chunks and log the result."""
     if dry_run:

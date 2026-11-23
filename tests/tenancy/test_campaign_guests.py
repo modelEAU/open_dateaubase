@@ -274,7 +274,7 @@ def test_guest_editor_adds_observations_on_campaign_channels_only(world):
         client.put(f"/api/v1/campaigns/{other}/members/{world['people']['gil']}", json={"role": "editor"}, headers=_as(world, "alice"))
         elsewhere = f"/api/v1/campaigns/{other}/channels/{world['channel']}/observations"
         assert client.post(elsewhere, json=[{"timestamp": inside.isoformat(), "value": 2}], headers=_as(world, "gil")).status_code == 404
-        sensor = {"das_name": "x", "tag": "y", "parameter_name": "pH", "unit_name": "-", "values": [{"timestamp": inside.isoformat(), "value": 1}]}
+        sensor = {"das_name": "x", "signal_interface_name": "si", "tag": "y", "parameter_name": "pH", "unit_name": "-", "values": [{"timestamp": inside.isoformat(), "value": 1}]}
         assert client.post("/api/v1/ingest/sensor", json=sensor, headers=_as(world, "gil")).status_code == 403
 
 

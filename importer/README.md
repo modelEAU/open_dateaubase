@@ -61,26 +61,27 @@ image_folder_configs: [...]    # inline camera image folders
 
 ### Signal Interface field
 
-Every source-level config (under `file_configs`, `tsdb_configs`, etc.) accepts an optional
-`signal_interface_name` field at its root, alongside `das_name`:
+`signal_interface_name` sits at the root of every source-level config (under `file_configs`,
+`tsdb_configs`, etc.), alongside `das_name`. It names the SignalInterface the data comes
+through (one probe bus, one PLC, one controller, one instrument link):
 
 ```yaml
 file_configs:
 - name: my_sensor
-  mode: tagged
+  mode: tagless
   das_name: my_das           # DataAcquisitionSystem — the software/hardware that logs data
   signal_interface_name: my_si  # SignalInterface — the physical instrument bus or port
   ...
 ```
 
-**When to set it:**
-
-- Each config file typically describes one signal interface (one probe bus, one PLC, one
-  SCADA station).  Set `signal_interface_name` to uniquely identify that interface.
-- If omitted, the server infers the SignalInterface from the DAS name and tag (legacy mode).
-
-See [configs/examples/](configs/examples/) for three worked examples illustrating the three
-common forcing cases.
+- **Tagless** sources (`mode: tagless`) must set it: it is the identity of the connection
+  point, and the equipment is wired to it.
+- **Tagged** sources should set it: the interface then carries every tag of the source,
+  one Channel per tag (a PLC with 7 tags is one interface with 7 channels). If omitted,
+  each tag becomes its own interface.
+- The SignalInterface is created under the DAS on first use. An equipment can be wired to
+  only one interface at a time; ingesting it under a different one is rejected (409) until
+  the rewire is recorded explicitly.
 
 ### Per-variable fields (common)
 
@@ -98,13 +99,14 @@ common forcing cases.
 
 ## Example configs
 
-Three examples are provided under [configs/examples/](configs/examples/):
+Examples are provided under [configs/examples/](configs/examples/):
 
 | File | DAS | Signal Interface | Pattern |
 | --- | --- | --- | --- |
 | `monEAU_iqsensor.yaml` | `monEAU_box` | `iqsensor_net_bus` | IQSensor Net digital bus, one SI per bus |
-| `sc1000_via_plc.yaml` | `hedi_plc` | `sc1000_ammonium` | Hach SC1000 read via PLC; SI = controller unit |
+| `sc1000_via_plc.yaml` | `pilEAUTE_SCADA` | `pilEAUTE_PLC` | Hach SC1000 read through a PLC via the SCADA database |
 | `logix5000_direct.yaml` | `hedi_plc` | `hedi_plc` | PLC is the interface; DAS == SI name |
+| `spectrolyser_basestation.yaml` | `basestation` | (inferred) | Tagged vector file, no explicit interface |
 
 Validate any example against a running database:
 

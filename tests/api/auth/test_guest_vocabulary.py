@@ -67,10 +67,21 @@ def test_guest_still_refused_org_data(guest_client, path):
 
 
 def test_every_write_guests_can_reach_outside_campaigns_needs_a_platform_admin():
+    from fastapi.routing import APIRoute
+
     from api.v1.dependencies import require_platform_admin
     from api.v1.router import shared_vocab
 
-    for route in shared_vocab.routes:
-        if route.methods - {"GET", "HEAD"}:
-            deps = [d.call for d in route.dependant.dependencies]
-            assert require_platform_admin in deps, route.path
+    def endpoints(router):
+        # Included routers are lazy wrappers; their routes live on original_router.
+        for route in router.routes:
+            if hasattr(route, "original_router"):
+                yield from endpoints(route.original_router)
+            elif isinstance(route, APIRoute):
+                yield route
+
+    writes = [r for r in endpoints(shared_vocab) if (r.methods or set()) - {"GET", "HEAD"}]
+    assert writes
+    for route in writes:
+        deps = [d.call for d in route.dependant.dependencies]
+        assert require_platform_admin in deps, route.path

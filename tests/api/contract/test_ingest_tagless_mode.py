@@ -31,6 +31,7 @@ _VAL_REPO = "api.v1.endpoints.ingest.value_repository"
 _VALID_PAYLOAD = {
     "das_name": "DirectStation",
     "equipment_name": "Probe_A",
+    "signal_interface_name": "DirectStationInterface",
     "parameter_name": "dissolved oxygen",
     "unit_name": "mg/L",
     "data_provenance_kind_id": 1,
@@ -261,7 +262,7 @@ class TestHappyPath:
         assert resp.status_code == 201
         warnings = resp.json()["warnings"]
         assert len(warnings) == 1
-        assert "probe_a/dissolved oxygen" in warnings[0]
+        assert "DirectStationInterface" in warnings[0]
 
     def test_three_warnings_when_all_auto_created(self, client, mock_conn):
         with _patch_tagless_resolved(
@@ -308,6 +309,7 @@ class TestHappyPath:
                 return_value=(20, False),
             ),
             patch(f"{_REPO}.find_active_equipment_wiring", return_value=(30, None)),
+            patch(f"{_REPO}.find_or_create_signal_interface", return_value=(30, False)),
             patch(f"{_REPO}.generate_tagless_tagname", return_value="probe_a/do"),
             patch(f"{_REPO}.open_equipment_wiring_history") as mock_history,
             patch(f"{_ING_REPO}.find_or_create_sensor_metadata", return_value=42),

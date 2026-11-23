@@ -90,7 +90,7 @@ class DateaubaseClient:
         data_provenance_id: int = 1,
         processing_degree_id: int = 1,
         value_type_id: int = 1,
-        signal_interface_name: str | None = None,
+        signal_interface_name: str,
     ) -> tuple[int, list[str]]:
         """POST /api/v1/ingest/resolve-channel → (channel_id, warnings)."""
         body: dict[str, Any] = {
@@ -104,8 +104,7 @@ class DateaubaseClient:
             "processing_kind_id": processing_degree_id,
             "value_kind_id": value_type_id,
         }
-        if signal_interface_name is not None:
-            body["signal_interface_name"] = signal_interface_name
+        body["signal_interface_name"] = signal_interface_name
         payload = self._post("/api/v1/ingest/resolve-channel", body)
         return payload["channel_id"], payload.get("warnings", [])
 
@@ -175,7 +174,7 @@ class DateaubaseClient:
         data_provenance_id: int = 1,
         processing_degree_id: int = 1,
         values: list[dict],
-        signal_interface_name: str | None = None,
+        signal_interface_name: str,
     ) -> dict:
         """POST /api/v1/ingest/sensor — tagged bulk scalar ingest.
 
@@ -193,8 +192,7 @@ class DateaubaseClient:
             "processing_degree_id": processing_degree_id,
             "values": values,
         }
-        if signal_interface_name is not None:
-            body["signal_interface_name"] = signal_interface_name
+        body["signal_interface_name"] = signal_interface_name
         return self._post("/api/v1/ingest/sensor", body)
 
     def ingest_sensor_values_tagless(
@@ -271,7 +269,7 @@ class DateaubaseClient:
         data_provenance_id: int = 1,
         processing_degree_id: int = 1,
         observations: list[dict],
-        signal_interface_name: str | None = None,
+        signal_interface_name: str,
     ) -> dict:
         """POST /api/v1/ingest/sensor-vector — tagged bulk vector ingest."""
         body: dict[str, Any] = {
@@ -285,8 +283,7 @@ class DateaubaseClient:
             "processing_kind_id": processing_degree_id,
             "observations": observations,
         }
-        if signal_interface_name is not None:
-            body["signal_interface_name"] = signal_interface_name
+        body["signal_interface_name"] = signal_interface_name
         return self._post("/api/v1/ingest/sensor-vector", body)
 
     def ingest_vector_observations_tagless(
@@ -352,7 +349,7 @@ class DateaubaseClient:
         data_provenance_id: int = 1,
         processing_degree_id: int = 1,
         image_path: str,
-        signal_interface_name: str | None = None,
+        signal_interface_name: str,
     ) -> dict:
         """POST /api/v1/ingest/sensor-image — image ingest via multipart/form-data.
 
@@ -372,8 +369,7 @@ class DateaubaseClient:
             form_data["tag"] = tag
         if equipment_name is not None:
             form_data["equipment_name"] = equipment_name
-        if signal_interface_name is not None:
-            form_data["signal_interface_name"] = signal_interface_name
+        form_data["signal_interface_name"] = signal_interface_name
         return self._post_multipart(
             "/api/v1/ingest/sensor-image", form_data, image_path
         )

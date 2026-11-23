@@ -1,8 +1,22 @@
+# Example: Hach SC1000 controller read through a PLC, imported from the SCADA database.
+#
+# The SCADA system is the DAS; the PLC front-end the SC1000 reports to is the
+# SignalInterface. Every tag below is a SCADA tag resolved to a Channel under
+# that interface.
 api_config:
-api_url: http://localhost:8000/api/v1
+  api_url: http://localhost:8000/api/v1
 
-## enter configuration for all scada tags in the PLC here. We are using a the SCADA database impporter.
-
-mode: tagged
-das_name: pilEAUTE_SCADA
-signal_interface_name: pilEAUTE_PLC
+scada_sql_configs:
+- name: sc1000_via_plc
+  mode: tagged
+  das_name: pilEAUTE_SCADA
+  signal_interface_name: pilEAUTE_PLC
+  scada_structure:
+    timezone: America/Montreal
+    sqlite_path: test_data/scada_sql/float_table.db
+  variables:
+  - name: sc1000_ph
+    tag: HMI_pH
+    parameter_name: pH
+    source_unit_name: pH units
+    destination_unit_name: pH units
