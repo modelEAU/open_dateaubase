@@ -172,7 +172,7 @@ def test_an_offset_only_curve_has_gain_one():
 
 def test_cleaning_effect_is_before_minus_after_everywhere():
     event = _event(1, "Cleaning", "2026-01-05T10:00:00", [_reading(8.0, 7.0), _reading(6.0, 5.5)])
-    assert ca.fouling_removed(event) == pytest.approx(0.75)
+    assert ca.fouling_bias(event) == pytest.approx(0.75)
     (adjustment,) = ca.cumulative_adjustment([event], ca.MODES["Fouling drift"])
     assert adjustment.step == pytest.approx(0.75)
     pair = ca.build_pairs([event], ca.MODES["Fouling drift"])[0]

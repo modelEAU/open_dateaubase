@@ -202,8 +202,8 @@ def main() -> None:
         list(analysis.MODES),
         horizontal=True,
         help="Sensor drift compares calibrations and validations with their references; "
-        "fouling drift compares each cleaning's before and after readings; fouling removed is "
-        "as found minus as left.",
+        "fouling drift compares each cleaning's before and after readings; fouling bias is "
+        "as found minus as left (negative: the sensor read low).",
     )
     tolerance = c3.number_input(
         "Tolerance ±", min_value=0.0, value=0.0, help="Display band only; 0 hides it."
@@ -289,7 +289,7 @@ def main() -> None:
             key="calfoul_tukey",
         )
 
-    st.subheader("Fouling removed vs days since previous cleaning")
+    st.subheader("Fouling bias vs days since previous cleaning")
     fouling = analysis.fouling_points(events)
     st_echarts(
         options=charts.fouling_option(fouling, analysis.fit_drift_rate(fouling), unit),

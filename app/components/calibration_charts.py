@@ -59,9 +59,10 @@ def error_over_time_option(
     lines = [(0.0, "zero", "#888"), *_tolerance_lines(tolerance)]
     return {
         "tooltip": {"trigger": "axis"},
+        "title": {"subtext": f"{total_label}, cumulative: estimated from readings", "left": "center"},
         "grid": [
-            {"left": 60, "right": 24, "top": 30, "height": "42%"},
-            {"left": 60, "right": 24, "top": "62%", "height": "26%"},
+            {"left": 80, "right": 24, "top": 50, "height": "38%"},
+            {"left": 80, "right": 24, "top": "64%", "height": "24%"},
         ],
         "xAxis": [
             {"type": "time", "gridIndex": 0, "axisLabel": {"show": False}},
@@ -72,7 +73,9 @@ def error_over_time_option(
             {
                 "type": "value",
                 "gridIndex": 1,
-                "name": f"cumulative {total_label.removeprefix('total ')} ({unit}), estimated",
+                "name": f"cumulative ({unit}), est.",
+                "nameLocation": "middle",
+                "nameGap": 50,
                 "scale": True,
             },
         ],
@@ -215,7 +218,12 @@ def fouling_option(
         "grid": {"left": 60, "right": 24, "top": 50, "bottom": 50},
         "xAxis": {"type": "value", "name": "days since previous cleaning",
                   "nameLocation": "middle", "nameGap": 28},
-        "yAxis": {"type": "value", "name": f"before - after ({unit})", "scale": True},
+        "yAxis": {
+            "type": "value",
+            "name": f"fouling bias (before − after) ({unit})",
+            "nameTextStyle": {"align": "left"},
+            "scale": True,
+        },
         "series": series,
     }
 

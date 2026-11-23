@@ -307,10 +307,11 @@ def test_fouling_mode_names_what_it_shows_and_hides_the_signal_choice():
     scatter = _chart(charts, "calfoul_scatter")
     assert "after cleaning" in scatter["xAxis"]["name"]
     error = _chart(charts, "calfoul_error")
-    assert "fouling removed" in error["yAxis"][0]["name"]
-    assert "fouling removed" in error["yAxis"][1]["name"]
+    assert "fouling bias (before − after)" in error["yAxis"][0]["name"]
+    assert "estimated from readings" in error["title"]["subtext"]
+    assert "fouling bias" in error["title"]["subtext"]
     assert "estimated" in _chart(charts, "calfoul_tukey")["title"]["subtext"]
-    assert "total fouling removed" in " ".join(m.value for m in at.markdown)
+    assert "total fouling bias (before − after)" in " ".join(m.value for m in at.markdown)
 
 
 def test_the_reconstruction_panel_stays_when_no_event_falls_in_the_range():

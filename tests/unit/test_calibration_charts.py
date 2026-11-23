@@ -75,3 +75,12 @@ def test_reconstruction_plot_rounds_values_for_display():
     rows = [{"timestamp": "2026-01-01T00:00:00", "value": 8.421369450714824}]
     option = cc.reconstruction_option(rows, rows, [], "mg/L")
     assert option["series"][1]["data"] == [["2026-01-01T00:00:00", 8.421]]
+
+
+def test_cumulative_axis_title_fits_beside_the_axis_and_the_estimate_is_in_the_subtitle():
+    option = cc.error_over_time_option(PAIRS, [], "mg/L", total_label="total adjustment")
+    axis = option["yAxis"][1]
+    assert axis["name"] == "cumulative (mg/L), est."
+    assert axis["nameLocation"] == "middle"
+    assert axis["nameGap"] < option["grid"][1]["left"]
+    assert "estimated from readings" in option["title"]["subtext"]

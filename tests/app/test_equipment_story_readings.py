@@ -138,7 +138,7 @@ def test_meter_validation_names_the_meter_and_omits_as_left():
 def test_cleaning_shows_signed_effect_without_reference():
     at, _ = _run()
     blob = _text(at)
-    assert "fouling removed: +0.281 mg/L" in blob
+    assert "fouling bias (before − after): +0.281 mg/L (read high)" in blob
     assert "no reference" not in blob
 
 

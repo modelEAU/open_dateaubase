@@ -41,8 +41,8 @@ MODES: dict[str, Mode] = {
         (CALIBRATION, VALIDATION), "reference", "reference", "error", "total adjustment"
     ),
     "Fouling drift": Mode(
-        (CLEANING,), "as_left", "after cleaning (as left)", "fouling removed",
-        "total fouling removed",
+        (CLEANING,), "as_left", "after cleaning (as left)", "fouling bias (before − after)",
+        "total fouling bias (before − after)",
     ),
 }
 
@@ -170,8 +170,9 @@ def _paired(event: Event) -> list[tuple[float, float]]:
     ]
 
 
-def fouling_removed(event: Event) -> float | None:
-    """Mean of before minus after (as found minus as left) over the readings that have both."""
+def fouling_bias(event: Event) -> float | None:
+    """Mean of before minus after (as found minus as left): the bias fouling put on the reading,
+    over the readings that have both. Negative: the sensor read low."""
     pairs = _paired(event)
     return _mean([found - left for found, left in pairs]) if pairs else None
 
@@ -206,7 +207,7 @@ def cumulative_adjustment(
     total = 0.0
     for event in _of_kinds(events, mode.kinds):
         step = (
-            fouling_removed(event)
+            fouling_bias(event)
             if mode.reference == "as_left"
             else _adjustment_step(event, unit_id)
         )
@@ -240,7 +241,7 @@ def fouling_points(events: Sequence[Event]) -> list[FoulingPoint]:
     previous: datetime | None = None
     for event in _of_kinds(events, (CLEANING,)):
         when = _when(event)
-        drop = fouling_removed(event)
+        drop = fouling_bias(event)
         if previous is not None and drop is not None:
             days = (when - previous).total_seconds() / 86400
             points.append(FoulingPoint(event["event_id"], when, days, drop))

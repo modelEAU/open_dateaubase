@@ -123,9 +123,10 @@ def _adjustment_text(entry: dict, unit: str = "") -> str:
     if curve:
         return _curve_text(curve)
     kind = entry.get("event_kind_name")
-    removed = analysis.fouling_removed(entry)
+    removed = analysis.fouling_bias(entry)
     if kind == "Cleaning" and removed is not None:
-        return f"fouling removed: {removed:+.3f}{unit}"
+        reading = " (read low)" if removed < 0 else " (read high)" if removed > 0 else ""
+        return f"fouling bias (before − after): {removed:+.3f}{unit}{reading}"
     if kind == "Validation":
         return "no adjustment"
     est = analysis.estimated_parameters(entry)
@@ -196,7 +197,7 @@ def _render_calibration_details(
             if not entry.get("readings"):
                 st.caption("No readings recorded.")
             text = _adjustment_text(entry, unit)
-            st.markdown(text if text.startswith("fouling removed") else f"**Adjustment:** {text}")
+            st.markdown(text if text.startswith("fouling bias") else f"**Adjustment:** {text}")
             if st.button(
                 "Open in Calibration & Fouling",
                 key=f"calfoul_{ev['id']}_{stream['stream_id']}",
