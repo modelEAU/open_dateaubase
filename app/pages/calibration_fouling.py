@@ -78,7 +78,7 @@ def _reconstruction_panel(
 ) -> None:
     st.subheader("Recorded vs reconstructed signal")
     st.caption(
-        "The signal with the adjustments of the calibrations in the selected range undone. "
+        "The signal with the adjustments of every calibration on record undone. "
         "Shaded stretches rest on an adjustment estimated from readings."
     )
     try:
@@ -97,6 +97,11 @@ def _reconstruction_panel(
     rebuilt = reconstruction.reconstruct_rows(recorded, segments)
     last = max(reconstruction.parse_timestamp(r["timestamp"]) for r in recorded)
     spans = reconstruction.estimated_spans(segments, last)
+    if len(rebuilt) < len(recorded):
+        st.caption(
+            f"{len(recorded) - len(rebuilt)} recorded values lie outside the range of the "
+            "calibration curve in effect and have no reconstruction."
+        )
     st_echarts(
         options=charts.reconstruction_option(recorded, rebuilt, spans, unit),
         height="440px",
@@ -124,10 +129,11 @@ def _save_reconstruction(channel_id: int, tag_name: str) -> None:
             st.info("Nothing to save: no signal values fall inside the calibration curves.")
             return
         last = max(reconstruction.parse_timestamp(r["timestamp"]) for r in recorded)
+        left_out = len(recorded) - len(rebuilt)
         saved = put_channel_reconstructed(
             channel_id,
             {
-                "method_parameters": reconstruction.method_parameters(segments, last),
+                "method_parameters": reconstruction.method_parameters(segments, last, left_out),
                 "values": rebuilt,
             },
         )
@@ -145,6 +151,7 @@ def _save_reconstruction(channel_id: int, tag_name: str) -> None:
         st.success(
             f"Saved {saved['rows_written']} values as derived channel {saved['channel_id']} "
             f"of {tag_name}. Find it in Explore's provenance panel."
+            + (f" {left_out} values outside a curve's range were left out." if left_out else "")
         )
 
 
@@ -220,7 +227,11 @@ def main() -> None:
         return
 
     try:
-        segments = reconstruction.build_segments(events, history.get("unit_id"))
+        whole = get_channel_calibration_history(channel_id)
+        segments = reconstruction.build_segments(whole["events"], whole.get("unit_id"))
+    except APIError as exc:
+        st.error(f"Could not load calibration history: {exc.message}")
+        return
     except ValueError as exc:
         st.error(f"Cannot reconstruct the signal: {exc}")
         segments = []

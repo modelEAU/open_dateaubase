@@ -213,11 +213,12 @@ def test_the_method_parameters_name_each_event_used_and_its_basis():
         _event(9, 500, curve=_curve(0.0, 1.0)),
     ]
     segments = cr.build_segments(events)
-    assert cr.method_parameters(segments, START + timedelta(hours=100)) == {
+    assert cr.method_parameters(segments, START + timedelta(hours=100), left_out=3) == {
         "adjustments": [
             {"event_id": 5, "basis": "reported"},
             {"event_id": 6, "basis": "estimated"},
-        ]
+        ],
+        "left_out": 3,
     }
 
 
