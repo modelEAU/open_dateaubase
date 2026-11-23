@@ -69,3 +69,9 @@ def test_reconstruction_plot_shades_only_the_estimated_stretches():
     shaded = cc.reconstruction_option(rows, rows, [span], "mg/L")
     assert shaded["series"][0]["markArea"]["data"][0][0]["xAxis"] == "2026-01-01T00:00:00"
     assert "markArea" not in cc.reconstruction_option(rows, rows, [], "mg/L")["series"][0]
+
+
+def test_reconstruction_plot_rounds_values_for_display():
+    rows = [{"timestamp": "2026-01-01T00:00:00", "value": 8.421369450714824}]
+    option = cc.reconstruction_option(rows, rows, [], "mg/L")
+    assert option["series"][1]["data"] == [["2026-01-01T00:00:00", 8.421]]

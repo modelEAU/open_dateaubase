@@ -278,7 +278,7 @@ def reconstruction_option(
             "sampling": "lttb",
             "lineStyle": {"color": color, "width": 1},
             "itemStyle": {"color": color},
-            "data": [[row["timestamp"], row["value"]] for row in rows],
+            "data": [[row["timestamp"], round(row["value"], 3)] for row in rows],
         }
         for name, rows, color in lines
     ]
