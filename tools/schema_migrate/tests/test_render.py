@@ -519,3 +519,43 @@ class TestSchemaVersionFooter:
         schema = {"T": _table("T", [_col("ID")])}
         _, rbk = render_migration(diff, schema, "1.0.0", "1.1.0", "mssql")
         assert "DELETE FROM [dbo].[SchemaVersion] WHERE [Version] = N'1.1.0';" in rbk
+
+
+# ---------------------------------------------------------------------------
+# Computed columns and multi-column foreign keys
+# ---------------------------------------------------------------------------
+
+def test_persisted_computed_column_renders_as_expression():
+    col = {
+        "name": "Hash",
+        "logical_type": "binary",
+        "max_length": 32,
+        "nullable": True,
+        "computed": "HASHBYTES('SHA2_256', [Body])",
+        "persisted": True,
+    }
+    assert render_column_def(col, "mssql") == "[Hash] AS (HASHBYTES('SHA2_256', [Body])) PERSISTED"
+
+
+def test_computed_column_not_null():
+    col = {"name": "Flag", "logical_type": "boolean", "nullable": False, "computed": "CAST(1 AS bit)", "persisted": True}
+    assert render_column_def(col, "mssql").endswith("PERSISTED NOT NULL")
+
+
+def test_composite_foreign_key_is_one_constraint_and_diffed():
+    from tools.schema_migrate.diff import composite_fks
+    from tools.schema_migrate.render import _render_add_fk, _table_fks
+
+    child = _table("Child", [{"name": "A", "logical_type": "integer"}, {"name": "B", "logical_type": "integer"}])
+    child["table"]["foreign_keys"] = [
+        {"name": "FK_Child_Parent", "columns": ["A", "B"], "ref_table": "Parent", "ref_columns": ["A", "B"]}
+    ]
+    assert len(composite_fks(child)) == 1
+    sql = _render_add_fk("Child", _table_fks(child)[0], child, "mssql")
+    assert sql == (
+        "ALTER TABLE [dbo].[Child] ADD CONSTRAINT [FK_Child_Parent] "
+        "FOREIGN KEY ([A], [B]) REFERENCES [dbo].[Parent] ([A], [B]);"
+    )
+    old = {"Child": _table("Child", child["table"]["columns"])}
+    diff = diff_schemas(old, {"Child": child})
+    assert [fk["constraint_name"] for fk in diff.new_fks["Child"]] == ["FK_Child_Parent"]

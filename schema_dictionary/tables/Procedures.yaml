@@ -38,4 +38,4 @@ table:
     - { Procedure_ID: 1, ProcedureName: "Grab sampling",      Description: "Manual grab sample collected at water surface",                          ProcedureLocation: "/procedures/grab_sampling.pdf" }
     - { Procedure_ID: 2, ProcedureName: "24h composite",      Description: "Time-weighted 24-hour composite sample via autosampler",                  ProcedureLocation: "/procedures/composite_24h.pdf" }
     - { Procedure_ID: 3, ProcedureName: "Online continuous",  Description: "Continuous in-situ measurement with data logging",                       ProcedureLocation: "/procedures/online_continuous.pdf" }
-    - { Procedure_ID: 4, ProcedureName: "Manufacturer certificate", ProcedureKind_ID: 4, Description: "Value certified by the manufacturer of a reference standard, as printed on its certificate of analysis" }
+    - { Procedure_ID: 4, ProcedureName: "Manufacturer certificate", ProcedureKind_ID: 6, Description: "Value certified by the manufacturer of a reference standard, as printed on its certificate of analysis" }

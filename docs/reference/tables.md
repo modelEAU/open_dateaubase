@@ -138,7 +138,7 @@ Controlled vocabulary defining how bins on a ValueBinningAxis are specified. Eac
 
 ### CalibrationCurve
 
-The curve an instrument reports it applied to a Channel at a Calibration Event, transcribed from the instrument. The curve is a polynomial held in CalibrationCurveCoefficient: degree 0 is an offset, degree 1 an offset plus a slope, higher degrees a general polynomial. The full curve in effect after the event is stored, so an adjustment is the difference from the previous curve and is never stored separately. A Channel has at most one curve per Event.
+The curve an instrument reports it applied to a Channel at a Calibration Event, transcribed from the instrument. The curve is a polynomial held in CalibrationCurveCoefficient: degree 0 is an offset, degree 1 an offset plus a slope, higher degrees a general polynomial. An omitted degree-1 coefficient means a slope of 1, never 0: a curve with only an offset is y = x + offset. The full curve in effect after the event is stored, so an adjustment is the difference from the previous curve and is never stored separately. A Channel has at most one curve per Event.
 
 
 
@@ -176,7 +176,7 @@ One term of a CalibrationCurve polynomial: the coefficient multiplying the input
 
 ### CalibrationReading
 
-One reference point recorded during a Calibration, Cleaning or Validation Event, for one Channel: what the channel displayed against what a reference said. There is one row per reference point per Event and Channel. The reading takes its time from the Event; it is never written to the channel's data stream, because a bucket or bottle reading is not process data. The reference is optional (a cleaning can record before/after readings without one). Values are in the channel's unit.
+One reference point recorded during a Calibration, Cleaning or Validation Event, for one Channel: what the channel displayed against what a reference said. There is one row per reference point per Event and Channel. The reading takes its time from the Event; it is never written to the channel's data stream, because a bucket or bottle reading is not process data. The reference is optional (a cleaning can record before/after readings without one). Values are in the channel's unit. A reading is only recorded on a Calibration, Cleaning or Validation Event, and only for a channel wired to the Event's equipment (or the Event's own channel); the API enforces this and refuses to change the Event's kind, target or start time while readings exist.
 
 
 
@@ -187,7 +187,7 @@ One reference point recorded during a Calibration, Cleaning or Validation Event,
 | CalibrationReading_ID | INT **(PK)** | - | ✓ | <span id="CalibrationReading_ID"></span>Surrogate primary key | - |
 | Event_ID | INT | - | ✓ | <span id="Event_ID"></span>The Calibration, Cleaning or Validation Event during which the reading was taken | FK → [Event.Event_ID](#Event) |
 | Channel_ID | INT | - | ✓ | <span id="Channel_ID"></span>The Channel (one output of a probe) the reading is for | FK → [Channel.Stream_ID](#Channel) |
-| ReferenceObservation_ID | INT | - |  | <span id="ReferenceObservation_ID"></span>The lab observation the channel was compared against (a standard of known value, a grab-sample result or a handheld meter reading). NULL when no reference was recorded.
+| ReferenceObservation_ID | INT | - |  | <span id="ReferenceObservation_ID"></span>The lab observation the channel was compared against (a standard of known value, a grab-sample result or a handheld meter reading). It is always a lab observation (no Channel_ID) whose analysis series has the channel's parameter and unit; the API enforces this. NULL when no reference was recorded.
  | FK → [Observation.Observation_ID](#Observation) |
 | AsFoundValue | FLOAT | - | ✓ | <span id="AsFoundValue"></span>What the channel displayed on arrival, before cleaning or adjustment, in the channel's unit.
  | - |
@@ -319,8 +319,6 @@ Raw/ingested channels have SignalInterface_ID NOT NULL and ProducedByStep_ID NUL
 | TagName | NVARCHAR(200) | - | ✓ | <span id="TagName"></span>Tag string as published by the SignalInterface (case-preserved; lookups are case-insensitive trimmed). For direct-connect interfaces a synthetic tag such as "{equipment_identifier}/{parameter_name}" is auto-generated.
  | - |
 | ParentChannel_ID | INT | - |  | <span id="ParentChannel_ID"></span>For sub-signal Channels (Status, Alarm, Uncertainty), points to the parent value Channel's Stream_ID. NULL for primary value channels and unlinked channels. Self-FK.
- | FK → [Channel.Stream_ID](#Channel) |
-| ReconstructedFrom_ID | INT | - |  | <span id="ReconstructedFrom_ID"></span>For a reconstructed Channel, the source Channel whose signal it restores with the adjustments of its calibrations undone. A source has at most one reconstructed Channel. NULL for every other Channel. Self-FK.
  | FK → [Channel.Stream_ID](#Channel) |
 | ChannelKind_ID | INT | - | ✓ | <span id="ChannelKind_ID"></span>Kind of information this Channel carries (1=Value, 2=Status, 3=Alarm, 4=Uncertainty).
  | FK → [ChannelKind.ChannelKind_ID](#ChannelKind)<br>Default: `1` |
@@ -895,6 +893,8 @@ Session container for lab work — groups heterogeneous LabAnalyses that were pe
 | Description | NVARCHAR(MAX) | - |  | <span id="Description"></span>Free-text notes about this experiment | - |
 | CreatedByPerson_ID | INT | - |  | <span id="CreatedByPerson_ID"></span>Person who recorded this experiment session | FK → [Person.Person_ID](#Person) |
 | LabPanel_ID | INT | - |  | <span id="LabPanel_ID"></span>LabPanel this experiment was derived from, if any. NULL for experiments created from scratch. | FK → [LabPanel.LabPanel_ID](#LabPanel) |
+| Event_ID | INT | - |  | <span id="Event_ID"></span>The Event whose reference measurements this experiment holds (the in-situ reference readings taken during a calibration, cleaning or validation). An Event has at most one such experiment, which is deleted with it. NULL for every other experiment.
+ | FK → [Event.Event_ID](#Event) |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="LabPanel"></span>
@@ -1218,6 +1218,8 @@ Records a single data-transformation step (outlier removal, interpolation, smoot
 | OperationKind_ID | INT | - |  | <span id="OperationKind_ID"></span>Category of operation this step performs (FK to OperationKind lookup). One step = one OperationKind.
  | FK → [OperationKind.OperationKind_ID](#OperationKind) |
 | MethodParameters | NVARCHAR(MAX) | - |  | <span id="MethodParameters"></span>JSON blob of method parameters (e.g. '{"window": 5, "threshold": 3.0}') | - |
+| MethodParametersHash | VARBINARY(32) | - |  | <span id="MethodParametersHash"></span>SHA-256 of MethodParameters, computed by the database. Lets the recipe of a step be compared and kept unique without comparing the text. NULL when the step has no parameters.
+ | - |
 | ExecutedDateTime | DATETIME2(7) | - |  | <span id="ExecutedDateTime"></span>UTC timestamp when this processing step was executed | - |
 | ExecutedByPerson_ID | INT | - |  | <span id="ExecutedByPerson_ID"></span>Person who ran or triggered this processing step. NULL for automated/unattended runs. | FK → [Person.Person_ID](#Person) |
 | Dataset_ID | INT | - |  | <span id="Dataset_ID"></span>The Dataset this processing step belongs to. NULL for steps that operate on a single channel without a named analysis context. Required for multivariate steps that consume or produce multiple channels.
@@ -1262,7 +1264,7 @@ Controlled dictionary of the institutional review/approval state of a single lab
 
 ### Sample
 
-A discrete physical sample collected at a sampling location or prepared in a laboratory. Supports field samples, calibration standards, blanks, and derived sub-samples via ParentSample_ID. A field sample always has a sampling point; a laboratory-prepared sample (synthetic, master standard, derived standard, blank) has none, because it does not come from the process. A reading taken in place by a reference instrument is a field sample at the sensor's sampling point, collected "In situ".
+A portion of a medium at a place and time: taken away for analysis, prepared in a laboratory, or measured in place by an instrument. Supports field samples, calibration standards, blanks, and derived sub-samples via ParentSample_ID. Whether a kind of sample must, may or must not have a sampling point is data: see SampleKindSamplingPoint (a field sample needs one; a laboratory-prepared sample does not come from the process and has none). A reading taken in place by a reference instrument is a field sample at the sensor's sampling point, collected "In situ". A master standard is one sample per lot, and its start time is the date on the lot's certificate. The analyses of a sample belong to analysis series at the sample's own sampling point (or, for laboratory-prepared samples, none); the API keeps the two consistent.
 
 
 
@@ -1287,6 +1289,8 @@ A discrete physical sample collected at a sampling location or prepared in a lab
 | Replicate | INT | - | ✓ | <span id="Replicate"></span>Field replicate number (1 = the primary sample, 2+ = further samples taken at the same point and time). Distinct from LabAnalysis.Replicate, which counts repeat analyses of one physical sample.
  | Default: `1` |
 | Description | NVARCHAR(500) | - |  | <span id="Description"></span>Additional notes about the sample | - |
+| HasSamplingPoint | BIT | - | ✓ | <span id="HasSamplingPoint"></span>Whether the sample has a sampling point, computed by the database. Used with SampleKind_ID to check the sample against SampleKindSamplingPoint.
+ | - |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="SampleCollectionKind"></span>
@@ -1320,6 +1324,21 @@ Controlled vocabulary describing the nature of a physical sample. Referenced by 
 | SampleKind_ID | INT **(PK)** | - | ✓ | <span id="SampleKind_ID"></span>Surrogate primary key | - |
 | Name | NVARCHAR(50) | - | ✓ | <span id="Name"></span>Sample kind name (e.g. 'Field', 'Blank') | - |
 | Description | NVARCHAR(200) | - |  | <span id="Description"></span>Explanation of what this sample kind represents | - |
+
+<span id="SampleKindSamplingPoint"></span>
+
+### SampleKindSamplingPoint
+
+Which kinds of sample may have a sampling point and which may not. A row allows a sample of that kind to have (HasSamplingPoint 1) or not have (HasSamplingPoint 0) a sampling point; Sample is checked against it through a composite foreign key. A kind with a single row of 1 needs a sampling point (Field). A kind with only 0 never has one. A kind with both rows may or may not. Adding a kind of sample only needs rows here.
+
+
+
+#### Fields
+
+| Field | SQL Type | Value Set | Required | Description | Constraints |
+|-------|----------|-----------|----------|-------------|-------------|
+| SampleKind_ID | INT **(PK)** | - | ✓ | <span id="SampleKind_ID"></span>The kind of sample | FK → [SampleKind.SampleKind_ID](#SampleKind) |
+| HasSamplingPoint | BIT **(PK)** | - | ✓ | <span id="HasSamplingPoint"></span>1 when a sample of this kind may have a sampling point, 0 when it may have none | - |
 
 <span id="SampleMaterialKind"></span>
 

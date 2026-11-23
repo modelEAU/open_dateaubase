@@ -18,6 +18,21 @@ from app.components.explore_echarts import SENSOR_PALETTE
 
 ESTIMATE_NOTE = "hollow markers: estimated from readings"
 _LIMIT_SD = 1.96
+_Y_NAME_GAP = 52
+_Y_GRID_LEFT = 80
+
+
+def _y_axis(name: str, **extra: Any) -> dict[str, Any]:
+    """A value axis whose title is rotated and kept clear of the tick labels."""
+    return {
+        "type": "value",
+        "name": name,
+        "nameLocation": "middle",
+        "nameGap": _Y_NAME_GAP,
+        "nameTextStyle": {"fontSize": 11},
+        "scale": True,
+        **extra,
+    }
 
 
 def _iso(when: datetime) -> str:
@@ -51,27 +66,35 @@ def error_over_time_option(
     adjustments: Sequence[Adjustment],
     unit: str,
     tolerance: float | None = None,
+    error_label: str = "error",
+    total_label: str = "total adjustment",
 ) -> dict[str, Any]:
-    """Sensor minus reference per pair, with the cumulative adjustment as a step plot below."""
+    """Sensor minus reference per pair, with the running total of adjustments as a step plot
+    below (estimated from readings)."""
     lines = [(0.0, "zero", "#888"), *_tolerance_lines(tolerance)]
     return {
         "tooltip": {"trigger": "axis"},
+        "title": {
+            "subtext": f"{total_label}, cumulative: estimated from readings",
+            "top": "64%",
+            "left": "center",
+        },
         "grid": [
-            {"left": 60, "right": 24, "top": 30, "height": "42%"},
-            {"left": 60, "right": 24, "top": "62%", "height": "26%"},
+            {"left": _Y_GRID_LEFT, "right": 24, "top": 50, "height": "42%"},
+            {"left": _Y_GRID_LEFT, "right": 24, "top": "72%", "height": "16%"},
         ],
         "xAxis": [
             {"type": "time", "gridIndex": 0, "axisLabel": {"show": False}},
             {"type": "time", "gridIndex": 1},
         ],
         "yAxis": [
-            {"type": "value", "gridIndex": 0, "name": f"error ({unit})", "scale": True},
-            {"type": "value", "gridIndex": 1, "name": f"cumulative adj. ({unit})", "scale": True},
+            _y_axis(f"{error_label} ({unit})", gridIndex=0),
+            _y_axis(f"cumulative ({unit}), est.", gridIndex=1),
         ],
         "dataZoom": [{"type": "inside", "xAxisIndex": [0, 1]}],
         "series": [
             {
-                "name": "Error",
+                "name": error_label.capitalize(),
                 "type": "scatter",
                 "xAxisIndex": 0,
                 "yAxisIndex": 0,
@@ -80,7 +103,7 @@ def error_over_time_option(
                 "markLine": _mark_lines(lines),
             },
             {
-                "name": "Cumulative adjustment",
+                "name": f"Cumulative {total_label.removeprefix('total ')}",
                 "type": "line",
                 "step": "end",
                 "xAxisIndex": 1,
@@ -92,17 +115,19 @@ def error_over_time_option(
     }
 
 
-def sensor_vs_reference_option(pairs: Sequence[Pair], unit: str, signal: str) -> dict[str, Any]:
+def sensor_vs_reference_option(
+    pairs: Sequence[Pair], unit: str, signal: str, reference_label: str = "reference"
+) -> dict[str, Any]:
     """Sensor against reference with the 1:1 line; points coloured by date."""
     values = [v for p in pairs for v in (p.sensor, p.reference)]
     lo, hi = (min(values), max(values)) if values else (0.0, 1.0)
     times = [_epoch_ms(p.when) for p in pairs]
     return {
         "tooltip": {"trigger": "item"},
-        "grid": {"left": 60, "right": 70, "top": 30, "bottom": 50},
-        "xAxis": {"type": "value", "name": f"reference ({unit})", "nameLocation": "middle",
+        "grid": {"left": _Y_GRID_LEFT, "right": 70, "top": 30, "bottom": 50},
+        "xAxis": {"type": "value", "name": f"{reference_label} ({unit})", "nameLocation": "middle",
                   "nameGap": 28, "scale": True},
-        "yAxis": {"type": "value", "name": f"{signal.lower()} ({unit})", "scale": True},
+        "yAxis": _y_axis(f"{signal.lower()} ({unit})"),
         "visualMap": {
             "dimension": 2,
             "min": min(times, default=0),
@@ -134,7 +159,13 @@ def sensor_vs_reference_option(pairs: Sequence[Pair], unit: str, signal: str) ->
     }
 
 
-def tukey_option(pairs: Sequence[Pair], unit: str, tolerance: float | None = None) -> dict[str, Any]:
+def tukey_option(
+    pairs: Sequence[Pair],
+    unit: str,
+    tolerance: float | None = None,
+    reference_label: str = "reference",
+    error_label: str = "error",
+) -> dict[str, Any]:
     """Error against pair mean, with the mean error and +-1.96 sd limits of agreement."""
     summary = summarize_errors(pairs)
     lines = list(_tolerance_lines(tolerance))
@@ -146,11 +177,12 @@ def tukey_option(pairs: Sequence[Pair], unit: str, tolerance: float | None = Non
                 (summary.mean - _LIMIT_SD * summary.sd, "-1.96 sd", "#7f7f7f"),
             ]
     return {
+        "title": {"subtext": "bias and limits: estimated from readings", "left": "center"},
         "tooltip": {"trigger": "item"},
-        "grid": {"left": 60, "right": 24, "top": 30, "bottom": 50},
-        "xAxis": {"type": "value", "name": f"mean of sensor and reference ({unit})",
+        "grid": {"left": _Y_GRID_LEFT, "right": 24, "top": 50, "bottom": 50},
+        "xAxis": {"type": "value", "name": f"mean of sensor and {reference_label} ({unit})",
                   "nameLocation": "middle", "nameGap": 28, "scale": True},
-        "yAxis": {"type": "value", "name": f"error ({unit})", "scale": True},
+        "yAxis": _y_axis(f"{error_label} ({unit})"),
         "series": [
             {
                 "name": "Pairs",
@@ -195,10 +227,10 @@ def fouling_option(
     return {
         "title": {"subtext": subtext, "left": "center"},
         "tooltip": {"trigger": "item"},
-        "grid": {"left": 60, "right": 24, "top": 50, "bottom": 50},
+        "grid": {"left": _Y_GRID_LEFT, "right": 24, "top": 50, "bottom": 50},
         "xAxis": {"type": "value", "name": "days since previous cleaning",
                   "nameLocation": "middle", "nameGap": 28},
-        "yAxis": {"type": "value", "name": f"before - after ({unit})", "scale": True},
+        "yAxis": _y_axis(f"fouling bias (before − after) ({unit})"),
         "series": series,
     }
 
@@ -238,16 +270,16 @@ def parameters_option(
         "tooltip": {"trigger": "axis"},
         "legend": {"data": list(histories), "top": 0, "left": 0},
         "grid": [
-            {"left": 60, "right": 24, "top": 50, "height": "34%"},
-            {"left": 60, "right": 24, "top": "62%", "height": "26%"},
+            {"left": _Y_GRID_LEFT, "right": 24, "top": 50, "height": "34%"},
+            {"left": _Y_GRID_LEFT, "right": 24, "top": "62%", "height": "26%"},
         ],
         "xAxis": [
             {"type": "time", "gridIndex": 0, "axisLabel": {"show": False}},
             {"type": "time", "gridIndex": 1},
         ],
         "yAxis": [
-            {"type": "value", "gridIndex": 0, "name": f"offset ({unit})", "scale": True},
-            {"type": "value", "gridIndex": 1, "name": "slope", "scale": True},
+            _y_axis(f"offset ({unit})", gridIndex=0),
+            _y_axis("slope", gridIndex=1),
         ],
         "dataZoom": [{"type": "inside", "xAxisIndex": [0, 1]}],
         "series": series,
@@ -275,7 +307,6 @@ def reconstruction_option(
             "name": name,
             "type": "line",
             "showSymbol": False,
-            "sampling": "lttb",
             "lineStyle": {"color": color, "width": 1},
             "itemStyle": {"color": color},
             "data": [[row["timestamp"], round(row["value"], 3)] for row in rows],
@@ -293,9 +324,9 @@ def reconstruction_option(
         },
         "tooltip": {"trigger": "axis"},
         "legend": {"data": [name for name, _, _ in lines], "top": 0, "left": 0},
-        "grid": {"left": 60, "right": 24, "top": 50, "bottom": 60},
+        "grid": {"left": _Y_GRID_LEFT, "right": 24, "top": 50, "bottom": 60},
         "xAxis": {"type": "time"},
-        "yAxis": {"type": "value", "name": unit, "scale": True},
+        "yAxis": _y_axis(unit),
         "dataZoom": [{"type": "inside"}, {"type": "slider", "height": 18}],
         "series": series,
     }

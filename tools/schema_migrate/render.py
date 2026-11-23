@@ -3,7 +3,7 @@
 import re
 from datetime import datetime, timezone
 
-from .diff import SchemaDiff
+from .diff import SchemaDiff, composite_fks
 
 LOGICAL_TYPE_MAP: dict[str, dict[str, str]] = {
     "mssql": {
@@ -112,9 +112,17 @@ def render_column_def(col: dict, platform: str) -> str:
     Returns:
         SQL fragment suitable for use inside CREATE TABLE or ALTER TABLE ADD.
     """
+    nullable = col.get("nullable", True)
+    expression = col.get("computed")
+    if expression:
+        if platform != "mssql":
+            raise ValueError(f"computed column {col['name']} is only supported on mssql")
+        persisted = " PERSISTED" if col.get("persisted") else ""
+        not_null = "" if nullable else " NOT NULL"
+        return f"{_q(col['name'], platform)} AS ({expression}){persisted}{not_null}"
+
     parts: list[str] = [_q(col["name"], platform), render_column_type(col, platform)]
 
-    nullable = col.get("nullable", True)
     identity = col.get("identity", False)
 
     if identity:
@@ -210,19 +218,21 @@ def _render_add_fk(table_name: str, fk: dict, table_dict: dict, platform: str) -
     ref_table = fk["ref_table"]
     ref_col = fk["ref_column"]
     fk_name = fk.get("constraint_name") or f"FK_{table_name}_{child_col}"
+    children = ", ".join(_q(c, platform) for c in fk.get("columns", [child_col]))
+    parents = ", ".join(_q(c, platform) for c in fk.get("ref_columns", [ref_col]))
 
     if platform == "mssql":
         return (
             f"ALTER TABLE [{schema}].[{table_name}] "
             f"ADD CONSTRAINT [{fk_name}] "
-            f"FOREIGN KEY ([{child_col}]) "
-            f"REFERENCES [{schema}].[{ref_table}] ([{ref_col}]);"
+            f"FOREIGN KEY ({children}) "
+            f"REFERENCES [{schema}].[{ref_table}] ({parents});"
         )
     return (
         f'ALTER TABLE "{schema}"."{table_name}" '
         f'ADD CONSTRAINT "{fk_name}" '
-        f'FOREIGN KEY ("{child_col}") '
-        f'REFERENCES "{schema}"."{ref_table}" ("{ref_col}");'
+        f'FOREIGN KEY ({children}) '
+        f'REFERENCES "{schema}"."{ref_table}" ({parents});'
     )
 
 
@@ -370,6 +380,7 @@ def _table_fks(table_dict: dict) -> list[dict]:
             if "constraint_name" in fk:
                 entry["constraint_name"] = fk["constraint_name"]
             fks.append(entry)
+    fks.extend(composite_fks(table_dict))
     return fks
 
 

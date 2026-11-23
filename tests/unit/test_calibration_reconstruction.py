@@ -253,3 +253,15 @@ def test_the_as_found_of_the_adjusting_event_goes_through_the_curve_before_it():
     ]
     transform = cr.pair_transform(cr.build_segments(events))
     assert transform(events[1], shown(7.0)) == pytest.approx(7.0)
+
+
+def test_an_offset_only_curve_is_undone_as_y_equals_x_plus_c0():
+    events = [_event(1, 10, curve=_curve(0.4))]
+    segments = cr.build_segments(events, UNIT)
+    rows = [{"timestamp": _stamp(20), "value": 10.4}]
+    assert cr.reconstruct_rows(rows, segments)[0]["value"] == pytest.approx(10.0)
+
+
+def test_an_action_that_changed_nothing_adds_no_segment():
+    events = [_event(1, 10, readings=[(5.0, 5.0), (8.0, 8.0)])]
+    assert len(cr.build_segments(events, UNIT)) == 1

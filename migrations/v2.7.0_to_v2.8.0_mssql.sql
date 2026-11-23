@@ -6,10 +6,17 @@
 -- an equipment link on lab analyses. Standards and in situ measurements can be
 -- recorded without a sampling point: Sample and AnalysisSeries sampling points
 -- become optional (a check keeps ordinary samples tied to one), and a sample
--- identifier joins the sample identity. Seeds the In situ collection kind and
--- the Manufacturer certificate procedure and the AdjustmentReversal operation
--- kind. A Channel can name the source it reconstructs, at most one per source.
--- Existing rows are unchanged.
+-- identifier joins the sample identity. Which kinds of sample need a sampling
+-- point becomes data (SampleKindSamplingPoint), checked by a composite foreign
+-- key, and a master standard lot is one sample. A lab experiment can name the
+-- event whose reference measurements it holds. A reconstructed series is
+-- identified by its recipe: ProcessingStep gets a computed hash of its
+-- parameters, unique for adjustment-reversal steps. Calibration readings are
+-- unique per reference and curve ranges are checked. Seeds the In situ
+-- collection kind, the Reference value certification procedure kind with the
+-- Manufacturer certificate procedure, the AdjustmentReversal operation kind,
+-- and reworded Validation and Verification event kinds. Existing rows are
+-- unchanged.
 --
 -- One transaction. The new tables are empty, so they join the row-level
 -- security policy as they are created.
@@ -24,17 +31,29 @@ GO
 IF EXISTS (SELECT 1 FROM [dbo].[SampleCollectionKind] WHERE [SampleCollectionKind_ID] = 6)
    OR EXISTS (SELECT 1 FROM [dbo].[Procedures] WHERE [Procedure_ID] = 4)
    OR EXISTS (SELECT 1 FROM [dbo].[OperationKind] WHERE [OperationKind_ID] = 8)
+   OR EXISTS (SELECT 1 FROM [dbo].[ProcedureKind] WHERE [ProcedureKind_ID] = 6)
 BEGIN
-    RAISERROR('SampleCollectionKind 6, Procedures 4 or OperationKind 8 is already in use; free those ids before migrating to v2.8.0.', 16, 1);
+    RAISERROR('SampleCollectionKind 6, Procedures 4, ProcedureKind 6 or OperationKind 8 is already in use; free those ids before migrating to v2.8.0.', 16, 1);
+    SET NOEXEC ON;
+END
+GO
+
+IF EXISTS (SELECT 1 FROM [dbo].[Sample] WHERE [SamplingPoint_ID] IS NOT NULL AND [SampleKind_ID] IN (2, 3, 4))
+BEGIN
+    RAISERROR('Synthetic, master standard or derived standard samples with a sampling point exist; v2.8.0 allows none for those kinds. Clear their SamplingPoint_ID, then migrate again.', 16, 1);
+    SET NOEXEC ON;
+END
+GO
+
+IF EXISTS (SELECT 1 FROM [dbo].[Event] GROUP BY [EventKind_ID], [Channel_ID], [Equipment_ID], [SignalInterface_ID], [DataAcquisitionSystem_ID], [SamplingPoint_ID], [ProcessUnit_ID], [Site_ID], [Campaign_ID], [EventDateTimeStart] HAVING COUNT(*) > 1)
+BEGIN
+    RAISERROR('Events with the same kind, target and start time exist; v2.8.0 allows one. Delete the duplicates, then migrate again.', 16, 1);
     SET NOEXEC ON;
 END
 GO
 
 SET XACT_ABORT ON;
 BEGIN TRANSACTION;
-GO
-
-ALTER TABLE [dbo].[Channel] ADD [ReconstructedFrom_ID] INT;
 GO
 
 CREATE TABLE [dbo].[CalibrationCurve] (
@@ -46,7 +65,8 @@ CREATE TABLE [dbo].[CalibrationCurve] (
     [InputMax] FLOAT,
     [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
     CONSTRAINT [PK_CalibrationCurve] PRIMARY KEY ([CalibrationCurve_ID]),
-    CONSTRAINT [UQ_CalibrationCurve_EventChannel] UNIQUE ([Event_ID], [Channel_ID])
+    CONSTRAINT [UQ_CalibrationCurve_EventChannel] UNIQUE ([Event_ID], [Channel_ID]),
+    CONSTRAINT [CK_CalibrationCurve_Range] CHECK ([InputMin] IS NULL OR [InputMax] IS NULL OR [InputMin] < [InputMax])
 );
 
 CREATE TABLE [dbo].[CalibrationCurveCoefficient] (
@@ -69,10 +89,21 @@ CREATE TABLE [dbo].[CalibrationReading] (
     [RawSignalUnit_ID] INT,
     [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
     CONSTRAINT [PK_CalibrationReading] PRIMARY KEY ([CalibrationReading_ID]),
+    CONSTRAINT [UQ_CalibrationReading_Reference] UNIQUE ([Event_ID], [Channel_ID], [ReferenceObservation_ID]),
     CONSTRAINT [CK_CalibrationReading_RawSignal] CHECK (([RawSignal] IS NULL AND [RawSignalUnit_ID] IS NULL) OR ([RawSignal] IS NOT NULL AND [RawSignalUnit_ID] IS NOT NULL))
 );
 
+CREATE TABLE [dbo].[SampleKindSamplingPoint] (
+    [SampleKind_ID] INT NOT NULL,
+    [HasSamplingPoint] BIT NOT NULL,
+    CONSTRAINT [PK_SampleKindSamplingPoint] PRIMARY KEY ([SampleKind_ID], [HasSamplingPoint])
+);
+
 ALTER TABLE [dbo].[LabAnalysis] ADD [Equipment_ID] INT;
+
+ALTER TABLE [dbo].[LabExperiment] ADD [Event_ID] INT;
+
+ALTER TABLE [dbo].[ProcessingStep] ADD [MethodParametersHash] AS (HASHBYTES('SHA2_256', [MethodParameters])) PERSISTED;
 
 ALTER TABLE [dbo].[Sample] ADD [Identifier] NVARCHAR(100);
 
@@ -81,6 +112,18 @@ ALTER TABLE [dbo].[Sample] DROP CONSTRAINT [UQ_Sample_Identity];
 ALTER TABLE [dbo].[Sample] ALTER COLUMN [SamplingPoint_ID] INT NULL;
 
 ALTER TABLE [dbo].[AnalysisSeries] ALTER COLUMN [SamplingPoint_ID] INT NULL;
+
+ALTER TABLE [dbo].[Sample] ADD [HasSamplingPoint] AS (CAST(CASE WHEN [SamplingPoint_ID] IS NULL THEN 0 ELSE 1 END AS bit)) PERSISTED NOT NULL;
+
+GO
+
+CREATE UNIQUE INDEX [UQ_LabExperiment_Event] ON [dbo].[LabExperiment] ([Event_ID]) WHERE [Event_ID] IS NOT NULL;
+
+CREATE UNIQUE INDEX [UQ_Event_Identity] ON [dbo].[Event] ([EventKind_ID], [Channel_ID], [Equipment_ID], [SignalInterface_ID], [DataAcquisitionSystem_ID], [SamplingPoint_ID], [ProcessUnit_ID], [Site_ID], [Campaign_ID], [EventDateTimeStart]);
+
+CREATE UNIQUE INDEX [UQ_ProcessingStep_Reconstruction] ON [dbo].[ProcessingStep] ([MethodName], [MethodParametersHash]) WHERE [OperationKind_ID] = 8;
+
+CREATE UNIQUE INDEX [UQ_Sample_MasterStandardLot] ON [dbo].[Sample] ([Identifier], [SampleKind_ID]) WHERE [SampleKind_ID] = 3 AND [Identifier] IS NOT NULL;
 
 CREATE INDEX [IX_CalibrationCurve_Channel] ON [dbo].[CalibrationCurve] ([Channel_ID], [Event_ID]);
 
@@ -97,7 +140,17 @@ CREATE INDEX [IX_CalibrationReading_OrgId] ON [dbo].[CalibrationReading] ([OrgId
 ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [UQ_Sample_Identity] UNIQUE ([SamplingPoint_ID], [SampleDateTimeStart], [SampleKind_ID], [Replicate], [ParentSample_ID], [Identifier]);
 GO
 
-ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [CK_Sample_SamplingPoint] CHECK ([SamplingPoint_ID] IS NOT NULL OR ([SampleKind_ID] IS NOT NULL AND [SampleKind_ID] IN (2, 3, 4, 5)));
+ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [CK_Sample_KindOrSamplingPoint] CHECK ([SamplingPoint_ID] IS NOT NULL OR [SampleKind_ID] IS NOT NULL);
+GO
+
+INSERT INTO [dbo].[SampleKindSamplingPoint] ([SampleKind_ID], [HasSamplingPoint]) VALUES (1, 1), (2, 0), (3, 0), (4, 0), (5, 0), (5, 1);
+GO
+
+ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [FK_Sample_SampleKindSamplingPoint] FOREIGN KEY ([SampleKind_ID], [HasSamplingPoint]) REFERENCES [dbo].[SampleKindSamplingPoint] ([SampleKind_ID], [HasSamplingPoint]);
+
+ALTER TABLE [dbo].[SampleKindSamplingPoint] ADD CONSTRAINT [FK_SampleKindSamplingPoint_SampleKind_ID] FOREIGN KEY ([SampleKind_ID]) REFERENCES [dbo].[SampleKind] ([SampleKind_ID]);
+
+ALTER TABLE [dbo].[LabExperiment] ADD CONSTRAINT [FK_LabExperiment_Event_ID] FOREIGN KEY ([Event_ID]) REFERENCES [dbo].[Event] ([Event_ID]);
 GO
 
 ALTER TABLE [dbo].[LabAnalysis] ADD CONSTRAINT [FK_LabAnalysis_Equipment_ID] FOREIGN KEY ([Equipment_ID]) REFERENCES [dbo].[Equipment] ([Equipment_ID]);
@@ -125,16 +178,19 @@ ALTER TABLE [dbo].[CalibrationReading] ADD CONSTRAINT [FK_CalibrationReading_Raw
 ALTER TABLE [dbo].[CalibrationReading] ADD CONSTRAINT [FK_CalibrationReading_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
 
 SET IDENTITY_INSERT [dbo].[SampleCollectionKind] ON;
-INSERT INTO [dbo].[SampleCollectionKind] ([SampleCollectionKind_ID], [Name], [Description]) VALUES (6, N'In situ', N'Measured in place by a portable or reference instrument; no physical sample taken');
+INSERT INTO [dbo].[SampleCollectionKind] ([SampleCollectionKind_ID], [Name], [Description]) VALUES (6, N'In situ', N'Measured in place by an instrument at the sampling point; the measured medium is not taken away');
 SET IDENTITY_INSERT [dbo].[SampleCollectionKind] OFF;
 
+SET IDENTITY_INSERT [dbo].[ProcedureKind] ON;
+INSERT INTO [dbo].[ProcedureKind] ([ProcedureKind_ID], [Name], [Description]) VALUES (6, N'Reference value certification', N'How the value of a reference standard was established, as stated on its certificate of analysis');
+SET IDENTITY_INSERT [dbo].[ProcedureKind] OFF;
+
 SET IDENTITY_INSERT [dbo].[Procedures] ON;
-INSERT INTO [dbo].[Procedures] ([Procedure_ID], [ProcedureName], [ProcedureKind_ID], [Description]) VALUES (4, N'Manufacturer certificate', 4, N'Value certified by the manufacturer of a reference standard, as printed on its certificate of analysis');
+INSERT INTO [dbo].[Procedures] ([Procedure_ID], [ProcedureName], [ProcedureKind_ID], [Description]) VALUES (4, N'Manufacturer certificate', 6, N'Value certified by the manufacturer of a reference standard, as printed on its certificate of analysis');
 SET IDENTITY_INSERT [dbo].[Procedures] OFF;
 
-ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_ReconstructedFrom_ID] FOREIGN KEY ([ReconstructedFrom_ID]) REFERENCES [dbo].[Channel] ([Stream_ID]);
-
-CREATE UNIQUE INDEX [UQ_Channel_ReconstructedFrom] ON [dbo].[Channel] ([ReconstructedFrom_ID]) WHERE [ReconstructedFrom_ID] IS NOT NULL;
+UPDATE [dbo].[EventKind] SET [Description] = N'Comparison of a sensor''s output against a reference value (a standard, a grab sample or a reference meter), with or without recorded acceptance criteria; nothing is adjusted' WHERE [EventKind_ID] = 7;
+UPDATE [dbo].[EventKind] SET [Description] = N'Functional check of an instrument under controlled conditions (bench test, simulated or injected signal) against its specification, not against a process reference' WHERE [EventKind_ID] = 8;
 
 INSERT INTO [dbo].[OperationKind] ([OperationKind_ID], [Name], [Description]) VALUES (8, N'AdjustmentReversal', N'Adjustments made at calibration undone, restoring the signal as it would have read without them');
 GO
@@ -151,7 +207,7 @@ EXEC(N'ALTER SECURITY POLICY rls.OrgPolicy
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[CalibrationReading] AFTER UPDATE');
 GO
 
-INSERT INTO [dbo].[SchemaVersion] ([Version], [Description]) VALUES (N'2.8.0', N'Calibration and validation: calibration readings and curves on events, standards and in situ measurements recorded without a sampling point, and an equipment link on lab analyses.');
+INSERT INTO [dbo].[SchemaVersion] ([Version], [Description]) VALUES (N'2.8.0', N'Calibration and validation: calibration readings and curves on events; standards and in situ measurements recorded without a sampling point; links from lab analyses to equipment and from lab experiments to events; and reconstructed series identified by their recipe.');
 GO
 
 COMMIT TRANSACTION;

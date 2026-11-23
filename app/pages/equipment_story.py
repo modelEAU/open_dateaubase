@@ -18,6 +18,7 @@ if _project_root not in sys.path:
 import pandas as pd
 import streamlit as st
 
+from app import calibration_analysis as analysis
 from app.api_client import (
     APIError,
     get_channel_calibration_history,
@@ -90,29 +91,6 @@ def _num(v) -> str:
     return "—" if v is None else f"{v:g}"
 
 
-def _estimate_adjustment(readings: list[dict]) -> tuple[float, float] | None:
-    """Fit as_left = gain * as_found + offset over the readings.
-
-    Returns None when no reading changed value; with a single reading (or
-    identical as-found values) only an offset is determined and gain is 1.
-    """
-    pairs = [
-        (r["as_found_value"], r["as_left_value"])
-        for r in readings
-        if r.get("as_found_value") is not None and r.get("as_left_value") is not None
-    ]
-    if not pairs or all(abs(a - b) < 1e-12 for a, b in pairs):
-        return None
-    n = len(pairs)
-    mean_x = sum(a for a, _ in pairs) / n
-    mean_y = sum(b for _, b in pairs) / n
-    var_x = sum((a - mean_x) ** 2 for a, _ in pairs)
-    if var_x < 1e-12:
-        return mean_y - mean_x, 1.0
-    gain = sum((a - mean_x) * (b - mean_y) for a, b in pairs) / var_x
-    return mean_y - gain * mean_x, gain
-
-
 def _reference_text(ref: dict | None, equipment_names: dict[int, str]) -> str:
     """The reference value and where it came from; empty when there is none."""
     if not ref:
@@ -130,7 +108,7 @@ def _reference_text(ref: dict | None, equipment_names: dict[int, str]) -> str:
 
 
 def _curve_text(curve: dict) -> str:
-    coefs = {c["power"]: c["value"] for c in curve["coefficients"]}
+    coefs = analysis.curve_terms(curve)
     if set(coefs) <= {0, 1}:
         return f"reported: offset {_num(coefs.get(0, 0.0))}, gain {_num(coefs.get(1, 0.0))}"
     terms = []
@@ -144,20 +122,20 @@ def _adjustment_text(entry: dict, unit: str = "") -> str:
     curve = entry.get("curve")
     if curve:
         return _curve_text(curve)
-    readings = entry.get("readings") or []
-    if entry.get("event_kind_name") == "Cleaning":
-        diffs = [
-            r["as_left_value"] - r["as_found_value"]
-            for r in readings
-            if r.get("as_found_value") is not None and r.get("as_left_value") is not None
-        ]
-        if not diffs:
-            return "no adjustment"
-        return f"cleaning effect: {sum(diffs) / len(diffs):+.3f}{unit}"
-    est = _estimate_adjustment(readings)
-    if est is None:
+    kind = entry.get("event_kind_name")
+    removed = analysis.fouling_bias(entry)
+    if kind == "Cleaning" and removed is not None:
+        reading = " (read low)" if removed < 0 else " (read high)" if removed > 0 else ""
+        return f"fouling bias (before − after): {removed:+.3f}{unit}{reading}"
+    if kind == "Validation":
         return "no adjustment"
-    return f"estimated: offset {est[0]:.4g}, gain {est[1]:.4g}"
+    est = analysis.estimated_parameters(entry)
+    if est is not None:
+        gain = f"{est.slope:.4g}" + (" (assumed)" if est.gain_assumed else "")
+        return f"estimated from readings: offset {est.offset:.4g}, gain {gain}"
+    if removed is None:
+        return "no as-left recorded"
+    return "no adjustment"
 
 
 def _reading_text(r: dict, unit: str, equipment_names: dict[int, str]) -> str:
@@ -172,19 +150,22 @@ def _reading_text(r: dict, unit: str, equipment_names: dict[int, str]) -> str:
     return " · ".join(p for p in parts if p)
 
 
-def _calibration_details(s: dict) -> list[dict]:
-    """Per event and channel: the readings and adjustment from the channel history."""
+def _calibration_details(s: dict) -> tuple[list[dict], list[str]]:
+    """Per event and channel: the readings and adjustment from the channel history, and the
+    streams whose history could not be loaded."""
     wanted = {
         ev["id"]: ev for ev in s["events"]
         if ev.get("kind") in _CALIBRATION_KINDS and ev.get("id") is not None
     }
     if not wanted:
-        return []
+        return [], []
     out: list[dict] = []
+    failed: list[str] = []
     for stream in s["streams"]:
         try:
             history = get_channel_calibration_history(stream["stream_id"])
         except APIError:
+            failed.append(stream.get("tag_name") or str(stream["stream_id"]))
             continue
         for entry in history["events"]:
             ev = wanted.get(entry["event_id"])
@@ -192,7 +173,7 @@ def _calibration_details(s: dict) -> list[dict]:
                 continue
             out.append({"event": ev, "stream": stream, "unit": history.get("unit_name"), "entry": entry})
     out.sort(key=lambda d: _sort_key(d["event"].get("start")), reverse=True)
-    return out
+    return out, failed
 
 
 def _open_calibration_page(equipment_id: int, channel_id: int) -> None:
@@ -216,7 +197,7 @@ def _render_calibration_details(
             if not entry.get("readings"):
                 st.caption("No readings recorded.")
             text = _adjustment_text(entry, unit)
-            st.markdown(text if text.startswith("cleaning effect") else f"**Adjustment:** {text}")
+            st.markdown(text if text.startswith("fouling bias") else f"**Adjustment:** {text}")
             if st.button(
                 "Open in Calibration & Fouling",
                 key=f"calfoul_{ev['id']}_{stream['stream_id']}",
@@ -326,7 +307,9 @@ with right:
             st.caption("No streams produced.")
 
 # --- Calibration, cleaning and validation detail ---------------------------
-_details = _calibration_details(s)
+_details, _failed = _calibration_details(s)
+if _failed:
+    st.caption(f"Calibration details could not be loaded for: {', '.join(_failed)}.")
 if _details:
     with st.container(border=True):
         st.markdown("#### Calibration, cleaning and validation")

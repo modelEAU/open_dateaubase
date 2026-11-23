@@ -10,3 +10,7 @@ from __future__ import annotations
 
 class EntityNotFoundError(Exception):
     """A requested row does not exist. Mapped to HTTP 404."""
+
+
+class ConflictError(Exception):
+    """A write that clashes with data already stored. Mapped to HTTP 409."""

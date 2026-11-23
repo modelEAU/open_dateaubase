@@ -78,17 +78,6 @@ table:
         table: Channel
         column: Stream_ID
 
-    - name: ReconstructedFrom_ID
-      logical_type: integer
-      nullable: true
-      description: >
-        For a reconstructed Channel, the source Channel whose signal it restores
-        with the adjustments of its calibrations undone. A source has at most one
-        reconstructed Channel. NULL for every other Channel. Self-FK.
-      foreign_key:
-        table: Channel
-        column: Stream_ID
-
     - name: ChannelKind_ID
       logical_type: integer
       nullable: false
@@ -178,11 +167,6 @@ table:
         of the identity — it is always derivable via ProducedByStep_ID → ProcessingStep.
         Filtered: WHERE Parameter_ID IS NOT NULL.
         Enables the self-configuring INSERT-if-not-exists ingestion pattern.
-    - name: UQ_Channel_ReconstructedFrom
-      columns: [ReconstructedFrom_ID]
-      unique: true
-      description: "At most one reconstructed Channel per source Channel. Filtered index."
-      filter: "[ReconstructedFrom_ID] IS NOT NULL"
     - name: IX_Channel_ParentChannel
       columns: [ParentChannel_ID]
       unique: false

@@ -80,41 +80,56 @@ class TestDictionary:
         seed = schema["SampleCollectionKind"]["table"]["seed_data"]
         rows = [r for r in seed if r["Name"] == "In situ"]
         assert len(rows) == 1
-        assert "no physical sample" in rows[0]["Description"]
+        assert "measured in place" in rows[0]["Description"].lower()
         ids = [r["SampleCollectionKind_ID"] for r in seed]
         assert len(ids) == len(set(ids))
 
 
-class TestSamplingPointCheck:
+class TestSamplingPointRule:
     @pytest.fixture
     def expression(self, schema) -> str:
         cks = {
             c["name"]: c["expression"]
             for c in schema["Sample"]["table"].get("check_constraints", [])
         }
-        assert "CK_Sample_SamplingPoint" in cks
-        return cks["CK_Sample_SamplingPoint"]
+        assert "CK_Sample_KindOrSamplingPoint" in cks
+        return cks["CK_Sample_KindOrSamplingPoint"]
 
-    def test_check_is_in_generated_ddl(self, ddl):
-        assert "CK_Sample_SamplingPoint" in ddl
+    def test_rule_is_in_generated_ddl(self, ddl):
+        assert "CK_Sample_KindOrSamplingPoint" in ddl
+        assert (
+            "FOREIGN KEY ([SampleKind_ID], [HasSamplingPoint]) "
+            "REFERENCES [dbo].[SampleKindSamplingPoint] ([SampleKind_ID], [HasSamplingPoint])"
+        ) in ddl
 
     def test_in_situ_seed_row_is_in_generated_seed(self, schema):
         assert "In situ" in render_seed_script(schema, "2.7.0", "mssql")
 
+    def test_a_field_sample_needs_a_point_and_a_laboratory_standard_has_none(self, schema):
+        kinds = {r["SampleKind_ID"]: r["Name"] for r in schema["SampleKind"]["table"]["seed_data"]}
+        allowed: dict[str, set[int]] = {}
+        for row in schema["SampleKindSamplingPoint"]["table"]["seed_data"]:
+            allowed.setdefault(kinds[row["SampleKind_ID"]], set()).add(row["HasSamplingPoint"])
+        assert allowed["Field"] == {1}
+        for lab_kind in ("Synthetic", "Master Standard", "Derived Standard"):
+            assert allowed[lab_kind] == {0}
+        assert allowed["Blank"] == {0, 1}
+
+    def test_every_sample_kind_has_a_rule(self, schema):
+        kinds = {r["SampleKind_ID"] for r in schema["SampleKind"]["table"]["seed_data"]}
+        ruled = {r["SampleKind_ID"] for r in schema["SampleKindSamplingPoint"]["table"]["seed_data"]}
+        assert kinds == ruled
+
     @pytest.mark.parametrize(
         ("point", "kind", "accepted"),
         [
-            (1, 1, True),  # field sample at a point
-            (1, None, True),  # kind unknown, but located
-            (None, 1, False),  # field sample without a point
-            (None, None, False),  # unknown kind without a point
-            (None, 2, True),
-            (None, 3, True),
-            (None, 4, True),
-            (None, 5, True),
+            (1, 1, True),
+            (1, None, True),
+            (None, 1, True),
+            (None, None, False),
         ],
     )
-    def test_expression_semantics(self, expression, point, kind, accepted):
+    def test_a_sample_says_where_it_comes_from(self, expression, point, kind, accepted):
         """A CHECK rejects only FALSE, so the expression must never be UNKNOWN."""
         db = sqlite3.connect(":memory:")
         value = db.execute(

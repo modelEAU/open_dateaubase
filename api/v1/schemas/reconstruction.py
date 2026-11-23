@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -14,10 +15,18 @@ class ReconstructedSeriesIn(BaseModel):
 
     method_parameters: dict
     values: list[ValueItem] = Field(min_length=1)
+    executed_by_person_id: int | None = None
 
 
 class ReconstructedSeriesOut(BaseModel):
     channel_id: int
     processing_step_id: int
     rows_written: int
-    status: Literal["created", "updated", "unchanged"]
+    status: Literal["created", "unchanged"]
+
+
+class ReconstructedRunOut(BaseModel):
+    channel_id: int
+    processing_step_id: int
+    executed_datetime: datetime | None = None
+    method_parameters: dict

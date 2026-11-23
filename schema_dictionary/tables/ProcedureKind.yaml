@@ -31,3 +31,4 @@ table:
     - { ProcedureKind_ID: 3, Name: "Validation Protocol",              Description: "Procedures for validating measurements, methods, or models" }
     - { ProcedureKind_ID: 4, Name: "Laboratory Method Protocol",       Description: "Standardised laboratory analytical methods (e.g. ISO, ASTM, APHA)" }
     - { ProcedureKind_ID: 5, Name: "Software Manual",                  Description: "User or operational manuals for software tools used in data acquisition or processing" }
+    - { ProcedureKind_ID: 6, Name: "Reference value certification", Description: "How the value of a reference standard was established, as stated on its certificate of analysis" }

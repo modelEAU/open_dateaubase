@@ -817,8 +817,13 @@ def ingest_sensor(data: dict) -> dict:
     return _request("POST", "/ingest/sensor", json=data)
 
 
+def list_channel_reconstructed(channel_id: int) -> list[dict]:
+    """The reconstructed runs of a channel, newest first; the first is the current one."""
+    return _request("GET", f"/channels/{channel_id}/reconstructed")
+
+
 def put_channel_reconstructed(channel_id: int, data: dict) -> dict:
-    """Create or replace the channel's reconstructed series (calibration adjustments undone)."""
+    """Save a reconstructed run (calibration adjustments undone); an identical recipe is a no-op."""
     return _request("PUT", f"/channels/{channel_id}/reconstructed", json=data)
 
 
@@ -1940,9 +1945,14 @@ def put_event_readings(event_id: int, readings: list[dict]) -> list[dict]:
     return _request("PUT", f"/events/{event_id}/readings", json=readings)
 
 
-def create_reference_observation(event_id: int, data: dict) -> dict:
-    """Record a standard bottle or meter value as a reference lab observation of the Event."""
-    return _request("POST", f"/events/{event_id}/reference-observations", json=data)
+def record_event(data: dict) -> dict:
+    """Create an Event with its readings, references and curves in one transaction."""
+    return _request("POST", "/events/record", json=data)
+
+
+def update_event_record(event_id: int, data: dict) -> dict:
+    """Replace an Event's readings, references and curves (and optionally patch the Event) at once."""
+    return _request("PUT", f"/events/{event_id}/record", json=data)
 
 
 def get_event_curves(event_id: int) -> list[dict]:

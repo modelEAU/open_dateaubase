@@ -46,3 +46,13 @@ def test_an_unrecognisable_violation_is_still_a_409():
     response = _client(pyodbc.IntegrityError("something went wrong")).get("/boom")
     assert response.status_code == 409
     assert response.json()["detail"]
+
+
+def test_a_duplicate_event_is_a_409_explaining_itself():
+    error = pyodbc.IntegrityError(
+        "Cannot insert duplicate key row in object 'dbo.Event' with unique index "
+        "'UQ_Event_Identity'. The duplicate key value is (2, 25). (2601)"
+    )
+    response = _client(error).get("/boom")
+    assert response.status_code == 409
+    assert "already recorded" in response.json()["detail"]

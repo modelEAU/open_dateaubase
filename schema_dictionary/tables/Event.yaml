@@ -158,6 +158,16 @@ table:
          CASE WHEN [Campaign_ID] IS NOT NULL THEN 1 ELSE 0 END) = 1
 
   indexes:
+    - name: UQ_Event_Identity
+      columns:
+        [EventKind_ID, Channel_ID, Equipment_ID, SignalInterface_ID, DataAcquisitionSystem_ID,
+         SamplingPoint_ID, ProcessUnit_ID, Site_ID, Campaign_ID, EventDateTimeStart]
+      unique: true
+      description: >
+        One real-world event is one row: the same kind, on the same target, starting at
+        the same moment, cannot be recorded twice. The exclusive arc leaves exactly one
+        target column set, and a unique index treats the NULL arc columns as equal, so
+        the key identifies the target whichever column it is.
     - name: IX_Event_Equipment_Start
       columns: [Equipment_ID, EventDateTimeStart]
       unique: false

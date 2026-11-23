@@ -38,14 +38,6 @@ _PRESELECT = {
 }
 
 
-def _history(channel_id: int, start: date, end: date) -> dict:
-    return get_channel_calibration_history(
-        channel_id,
-        start=datetime.combine(start, time.min).isoformat(),
-        end=datetime.combine(end, time.max).isoformat(),
-    )
-
-
 def _preselect(key: str, valid_ids: list[int]) -> None:
     """Move a preselection handed over by another page into its widget, if still valid."""
     page_key = next(k for k, v in _PRESELECT.items() if v == key)
@@ -55,7 +47,11 @@ def _preselect(key: str, valid_ids: list[int]) -> None:
 
 
 def _summary_line(
-    pairs: list[analysis.Pair], adjustments: list[analysis.Adjustment], unit: str
+    pairs: list[analysis.Pair],
+    adjustments: list[analysis.Adjustment],
+    unit: str,
+    total_label: str = "total adjustment",
+    error_label: str = "error",
 ) -> str:
     summary = analysis.summarize_errors(pairs)
     if summary.mean is None:
@@ -63,8 +59,9 @@ def _summary_line(
     spread = f" ± {summary.sd:.3g}" if summary.sd is not None else ""
     total = adjustments[-1].total if adjustments else 0.0
     return (
-        f"{summary.n} pairs · mean error {summary.mean:.3g}{spread} {unit} · "
-        f"total adjustment {total:+.3g} {unit} over {len(adjustments)} adjustments"
+        f"{summary.n} pairs · mean {error_label} {summary.mean:.3g}{spread} {unit} · "
+        f"{total_label} {total:+.3g} {unit} over {len(adjustments)} events "
+        "(estimated from readings)"
     )
 
 
@@ -90,7 +87,10 @@ def _reconstruction_panel(
     except APIError as exc:
         st.error(f"Could not load the signal: {exc.message}")
         return
-    recorded = [r for r in recorded if r.get("value") is not None]
+    recorded = sorted(
+        (r for r in recorded if r.get("value") is not None),
+        key=lambda r: reconstruction.parse_timestamp(r["timestamp"]),
+    )
     if not recorded:
         st.info("No data for this channel in this range.")
         return
@@ -111,7 +111,8 @@ def _reconstruction_panel(
         "Save as derived series",
         key="calibration_fouling_save_derived",
         help="Saves the whole signal with every calibration undone, whatever range is shown. "
-        "A channel has one such series; saving again replaces it.",
+        "The newest saved series is the current one; saving an identical calibration history "
+        "again changes nothing.",
     ):
         _save_reconstruction(channel_id, tag_name)
 
@@ -143,15 +144,16 @@ def _save_reconstruction(channel_id: int, tag_name: str) -> None:
     except APIError as exc:
         st.error(f"Could not save the derived series: {exc.message}")
         return
+    left_note = f" {left_out} values outside a curve's range were left out." if left_out else ""
     if saved["status"] == "unchanged":
         st.success(
-            f"The derived series of {tag_name} (channel {saved['channel_id']}) is already up to date."
+            f"The derived series of {tag_name} (channel {saved['channel_id']}) is already up "
+            f"to date; nothing was written.{left_note}"
         )
     else:
         st.success(
             f"Saved {saved['rows_written']} values as derived channel {saved['channel_id']} "
-            f"of {tag_name}. Find it in Explore's provenance panel."
-            + (f" {left_out} values outside a curve's range were left out." if left_out else "")
+            f"of {tag_name}. Find it in Explore's provenance panel.{left_note}"
         )
 
 
@@ -201,52 +203,70 @@ def main() -> None:
         list(analysis.MODES),
         horizontal=True,
         help="Sensor drift compares calibrations and validations with their references; "
-        "fouling drift compares each cleaning's before and after readings.",
+        "fouling drift compares each cleaning's before and after readings; fouling bias is "
+        "as found minus as left (negative: the sensor read low).",
     )
     tolerance = c3.number_input(
         "Tolerance ±", min_value=0.0, value=0.0, help="Display band only; 0 hides it."
     )
     mode = analysis.MODES[mode_name]
-    signal = st.radio(
-        "Sensor signal",
-        _SIGNALS,
-        horizontal=True,
-        help="Which sensor value is compared with the reference: as the instrument showed "
-        "it, or with the adjustments of every calibration undone.",
-    )
-
-    try:
-        history = _history(channel_id, start, end)
-    except APIError as exc:
-        st.error(f"Could not load calibration history: {exc.message}")
-        return
-    unit = history.get("unit_name") or ""
-    events = history["events"]
-    if not events:
-        st.info("No calibration, cleaning or validation events on this channel in this range.")
-        return
 
     try:
         whole = get_channel_calibration_history(channel_id)
-        segments = reconstruction.build_segments(whole["events"], whole.get("unit_id"))
     except APIError as exc:
         st.error(f"Could not load calibration history: {exc.message}")
         return
+    unit_id = whole.get("unit_id")
+    unit = whole.get("unit_name") or ""
+    segments: list[reconstruction.Segment] = []
+    segments_problem = None
+    try:
+        segments = reconstruction.build_segments(whole["events"], unit_id)
     except ValueError as exc:
-        st.error(f"Cannot reconstruct the signal: {exc}")
-        segments = []
-        signal = _SIGNALS[0]
+        segments_problem = str(exc)
+
+    signal = _SIGNALS[0]
+    if mode.reference == "reference":
+        available = _SIGNALS if segments_problem is None else _SIGNALS[:1]
+        signal = st.radio(
+            "Sensor signal",
+            available,
+            horizontal=True,
+            help="Which sensor value is compared with the reference: as the instrument showed "
+            "it, or with the adjustments of every calibration undone.",
+        )
+        if segments_problem is not None:
+            st.caption(f"Reconstructed is unavailable: {segments_problem}")
     transform = reconstruction.pair_transform(segments) if signal == "Reconstructed" else None
 
+    window = (
+        datetime.combine(start, time.min),
+        datetime.combine(end, time.max),
+    )
+    events = [
+        e for e in whole["events"] if window[0] <= datetime.fromisoformat(e["start_datetime"]) <= window[1]
+    ]
+    if not events:
+        st.info("No calibration, cleaning or validation events on this channel in this range.")
+        if len(segments) > 1:
+            _reconstruction_panel(
+                channel_id, by_id[channel_id]["tag_name"], segments, start, end, unit
+            )
+        return
+
     pairs = analysis.build_pairs(events, mode, transform)
-    adjustments = analysis.cumulative_adjustment(events, mode)
-    st.markdown(f"**{mode_name}** — {_summary_line(pairs, adjustments, unit)}")
+    adjustments = analysis.cumulative_adjustment(events, mode, unit_id)
+    st.markdown(
+        f"**{mode_name}** — {_summary_line(pairs, adjustments, unit, mode.total_label, mode.error_label)}"
+    )
 
     tol = tolerance or None
-    st.subheader("Error over time")
+    st.subheader(mode.heading)
     st_echarts(
-        options=charts.error_over_time_option(pairs, adjustments, unit, tol),
-        height="440px",
+        options=charts.error_over_time_option(
+            pairs, adjustments, unit, tol, mode.error_label, mode.total_label
+        ),
+        height="520px",
         key="calfoul_error",
     )
 
@@ -254,19 +274,23 @@ def main() -> None:
     with col_a:
         st.subheader("Sensor vs reference")
         st_echarts(
-            options=charts.sensor_vs_reference_option(pairs, unit, signal),
+            options=charts.sensor_vs_reference_option(
+                pairs, unit, signal, mode.reference_label
+            ),
             height="360px",
             key="calfoul_scatter",
         )
     with col_b:
         st.subheader("Mean-difference (Tukey)")
         st_echarts(
-            options=charts.tukey_option(pairs, unit, tol),
+            options=charts.tukey_option(
+                pairs, unit, tol, mode.reference_label, mode.error_label
+            ),
             height="360px",
             key="calfoul_tukey",
         )
 
-    st.subheader("Fouling error vs days since previous cleaning")
+    st.subheader("Fouling bias vs days since previous cleaning")
     fouling = analysis.fouling_points(events)
     st_echarts(
         options=charts.fouling_option(fouling, analysis.fit_drift_rate(fouling), unit),
@@ -282,28 +306,37 @@ def main() -> None:
             c["channel_id"]: c["tag_name"]
             for c in list_channels(parameter_id=parameter_id)["items"]
             if c["channel_id"] != channel_id
+            and c.get("unit_id") == by_id[channel_id].get("unit_id")
+            and c.get("produced_by_step_id") is None
         }
     others = st.multiselect(
         "Overlay other sensors",
         list(siblings),
         format_func=siblings.get,
         key="calibration_fouling_overlay",
-        help="Other channels measuring the same parameter, drawn on the parameter plot.",
+        help="Other channels measuring the same parameter in the same unit, drawn on the "
+        "parameter plot.",
     )
-    histories = {by_id[channel_id]["tag_name"]: analysis.parameter_history(events)}
+    histories = {
+        by_id[channel_id]["tag_name"]: analysis.within(
+            analysis.parameter_history(whole["events"]), *window
+        )
+    }
     for other in others:
         try:
-            other_events = _history(other, start, end)["events"]
+            other_events = get_channel_calibration_history(other)["events"]
         except APIError:
             continue
-        histories[siblings[other]] = analysis.parameter_history(other_events)
+        histories[siblings[other]] = analysis.within(
+            analysis.parameter_history(other_events), *window
+        )
     st_echarts(
         options=charts.parameters_option(histories, unit),
         height="440px",
         key="calfoul_parameters",
     )
 
-    if segments:
+    if len(segments) > 1:
         _reconstruction_panel(channel_id, by_id[channel_id]["tag_name"], segments, start, end, unit)
 
 

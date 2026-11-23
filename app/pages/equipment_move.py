@@ -31,6 +31,7 @@ import streamlit as st
 from app.api_client import (
     APIError,
     create_event,
+    record_event,
     list_channels,
     get_location_at_time,
     get_wiring_at_time,
@@ -44,9 +45,10 @@ from app.api_client import (
     rewire_equipment,
 )
 from app.components.calibration_readings import (
+    clear_readings,
     readings_problems,
+    record_body,
     render_readings,
-    save_readings,
 )
 
 # ---------------------------------------------------------------------------
@@ -120,6 +122,15 @@ def _reset(prefix: str) -> None:
     for k, v in defaults.items():
         if k.startswith(prefix):
             st.session_state[k] = v
+    clear_readings(f"{prefix}_readings")
+
+
+def _record_event(prefix: str, event: dict) -> dict:
+    """Record the event with the readings and curves entered for the wizard, in one call."""
+    readings, curves = record_body(f"{prefix}_readings")
+    if readings or curves:
+        return record_event({"event": event, "readings": readings, "curves": curves})["event"]
+    return create_event(event)
 
 
 def _now_utc() -> datetime:
@@ -714,7 +725,8 @@ def _step_review() -> None:
 
         if not errors and st.session_state.mv_add_event and st.session_state.mv_event_type_id:
             try:
-                event = create_event(
+                _record_event(
+                    "mv",
                     {
                         "equipment_id": st.session_state.mv_equipment_id,
                         "event_kind_id": st.session_state.mv_event_type_id,
@@ -727,18 +739,11 @@ def _step_review() -> None:
                     "label": f"Equipment event: {st.session_state.mv_event_type_label or 'event'}",
                     "detail": None,
                 })
+                clear_readings("mv_readings")
             except APIError as e:
                 errors.append(
                     f"Move succeeded but equipment event could not be recorded: {e.message}"
                 )
-            else:
-                try:
-                    save_readings("mv_readings", event["event_id"])
-                except APIError as e:
-                    errors.append(
-                        f"Move succeeded and the equipment event was recorded, "
-                        f"but its readings could not be saved: {e.message}"
-                    )
 
         st.session_state["_mv_created"] = created
         st.session_state["_mv_errors"] = errors
@@ -838,7 +843,8 @@ def _step_mw_review() -> None:
 
         if not errors and st.session_state.mw_add_event and st.session_state.mw_event_type_id:
             try:
-                event = create_event(
+                _record_event(
+                    "mw",
                     {
                         "equipment_id": st.session_state.mw_equipment_id,
                         "event_kind_id": st.session_state.mw_event_type_id,
@@ -851,18 +857,11 @@ def _step_mw_review() -> None:
                     "label": f"Equipment event: {st.session_state.mw_event_type_label or 'event'}",
                     "detail": None,
                 })
+                clear_readings("mw_readings")
             except APIError as e:
                 errors.append(
                     f"Rewire succeeded but equipment event could not be recorded: {e.message}"
                 )
-            else:
-                try:
-                    save_readings("mw_readings", event["event_id"])
-                except APIError as e:
-                    errors.append(
-                        f"Rewire succeeded and the equipment event was recorded, "
-                        f"but its readings could not be saved: {e.message}"
-                    )
 
         st.session_state["_mw_created"] = created
         st.session_state["_mw_errors"] = errors

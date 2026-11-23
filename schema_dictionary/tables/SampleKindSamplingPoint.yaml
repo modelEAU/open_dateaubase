@@ -1,0 +1,35 @@
+_format_version: "1.0"
+table:
+  name: SampleKindSamplingPoint
+  schema: dbo
+  description: >
+    Which kinds of sample may have a sampling point and which may not. A row
+    allows a sample of that kind to have (HasSamplingPoint 1) or not have
+    (HasSamplingPoint 0) a sampling point; Sample is checked against it through
+    a composite foreign key. A kind with a single row of 1 needs a sampling
+    point (Field). A kind with only 0 never has one. A kind with both rows
+    may or may not. Adding a kind of sample only needs rows here.
+
+  columns:
+    - name: SampleKind_ID
+      logical_type: integer
+      nullable: false
+      description: "The kind of sample"
+      foreign_key:
+        table: SampleKind
+        column: SampleKind_ID
+
+    - name: HasSamplingPoint
+      logical_type: boolean
+      nullable: false
+      description: "1 when a sample of this kind may have a sampling point, 0 when it may have none"
+
+  primary_key: [SampleKind_ID, HasSamplingPoint]
+
+  seed_data:
+    - { SampleKind_ID: 1, HasSamplingPoint: 1 }
+    - { SampleKind_ID: 2, HasSamplingPoint: 0 }
+    - { SampleKind_ID: 3, HasSamplingPoint: 0 }
+    - { SampleKind_ID: 4, HasSamplingPoint: 0 }
+    - { SampleKind_ID: 5, HasSamplingPoint: 0 }
+    - { SampleKind_ID: 5, HasSamplingPoint: 1 }

@@ -85,6 +85,7 @@ groups:
       - LabPanelSeries
       - Sample
       - SampleKind
+      - SampleKindSamplingPoint
       - SampleMaterialKind
       - SampleCollectionKind
       - ReviewStatus
