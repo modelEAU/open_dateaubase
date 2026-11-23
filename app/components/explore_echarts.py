@@ -160,6 +160,13 @@ def _value_axis(name: str, index: int) -> dict:
 
 HOVER_COMMENT_CHARS = 240
 
+# The chart sits in an iframe, so a tooltip cannot spill past it: keep it inside
+# and wrap long comments instead of running them off one edge.
+_MARK_TOOLTIP = {
+    "formatter": "{b}", "confine": True,
+    "extraCssText": "max-width:320px;white-space:normal;",
+}
+
 
 def _hover_html(row: dict) -> str:
     """Tooltip body for one overlay row: what it is, where it is filed, when, and
@@ -400,7 +407,7 @@ def _markarea_markline(spans: list[dict]) -> dict:
     # which carries the prepared HTML).
     extra["markArea"] = {
         "silent": False,
-        "tooltip": {"formatter": "{b}"},
+        "tooltip": _MARK_TOOLTIP,
         # The item name is tooltip text; ECharts would otherwise print it on the band.
         "label": {"show": False},
         "data": [
@@ -414,7 +421,7 @@ def _markarea_markline(spans: list[dict]) -> dict:
     }
     extra["markLine"] = {
         "symbol": "none",
-        "tooltip": {"formatter": "{b}"},
+        "tooltip": _MARK_TOOLTIP,
         "data": [
             {
                 "name": s["tip"],
