@@ -37,6 +37,7 @@ _EXPECTED_OPERATION_KINDS = [
     (5, "Smoothing"),
     (6, "Interpolation"),
     (7, "Reconstruction"),
+    (8, "AdjustmentReversal"),
 ]
 
 

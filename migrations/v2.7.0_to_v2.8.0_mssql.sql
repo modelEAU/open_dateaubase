@@ -7,7 +7,8 @@
 -- recorded without a sampling point: Sample and AnalysisSeries sampling points
 -- become optional (a check keeps ordinary samples tied to one), and a sample
 -- identifier joins the sample identity. Seeds the In situ collection kind and
--- the Manufacturer certificate procedure. Existing rows are unchanged.
+-- the Manufacturer certificate procedure and the AdjustmentReversal operation
+-- kind. Existing rows are unchanged.
 --
 -- One transaction. The new tables are empty, so they join the row-level
 -- security policy as they are created.
@@ -21,8 +22,9 @@ GO
 
 IF EXISTS (SELECT 1 FROM [dbo].[SampleCollectionKind] WHERE [SampleCollectionKind_ID] = 6)
    OR EXISTS (SELECT 1 FROM [dbo].[Procedures] WHERE [Procedure_ID] = 4)
+   OR EXISTS (SELECT 1 FROM [dbo].[OperationKind] WHERE [OperationKind_ID] = 8)
 BEGIN
-    RAISERROR('SampleCollectionKind 6 or Procedures 4 is already in use; free those ids before migrating to v2.8.0.', 16, 1);
+    RAISERROR('SampleCollectionKind 6, Procedures 4 or OperationKind 8 is already in use; free those ids before migrating to v2.8.0.', 16, 1);
     SET NOEXEC ON;
 END
 GO
@@ -125,6 +127,8 @@ SET IDENTITY_INSERT [dbo].[SampleCollectionKind] OFF;
 SET IDENTITY_INSERT [dbo].[Procedures] ON;
 INSERT INTO [dbo].[Procedures] ([Procedure_ID], [ProcedureName], [ProcedureKind_ID], [Description]) VALUES (4, N'Manufacturer certificate', 4, N'Value certified by the manufacturer of a reference standard, as printed on its certificate of analysis');
 SET IDENTITY_INSERT [dbo].[Procedures] OFF;
+
+INSERT INTO [dbo].[OperationKind] ([OperationKind_ID], [Name], [Description]) VALUES (8, N'AdjustmentReversal', N'Adjustments made at calibration undone, restoring the signal as it would have read without them');
 GO
 
 EXEC(N'ALTER SECURITY POLICY rls.OrgPolicy

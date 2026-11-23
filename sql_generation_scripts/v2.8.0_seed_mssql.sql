@@ -1,6 +1,6 @@
 -- Seed data for schema v2.8.0
 -- Platform: mssql
--- Generated: 2026-11-23 00:25:24 UTC
+-- Generated: 2026-11-23 00:55:44 UTC
 -- AnnotationKind
 INSERT INTO [dbo].[AnnotationKind] ([AnnotationKind_ID], [Name], [Description], [Color]) VALUES (4, N'Anomaly', N'Unexplained behaviour — something happened here that no known event accounts for', N'#FF69B4');
 INSERT INTO [dbo].[AnnotationKind] ([AnnotationKind_ID], [Name], [Description], [Color]) VALUES (7, N'Data Quality', N'Suspect data quality (drift, fouling); cite the Event that caused it if known', N'#AA44FF');
@@ -90,6 +90,7 @@ INSERT INTO [dbo].[OperationKind] ([OperationKind_ID], [Name], [Description]) VA
 INSERT INTO [dbo].[OperationKind] ([OperationKind_ID], [Name], [Description]) VALUES (5, N'Smoothing', N'Noise reduced by a smoothing or averaging algorithm');
 INSERT INTO [dbo].[OperationKind] ([OperationKind_ID], [Name], [Description]) VALUES (6, N'Interpolation', N'Missing values filled from observations bracketing the gap on both sides');
 INSERT INTO [dbo].[OperationKind] ([OperationKind_ID], [Name], [Description]) VALUES (7, N'Reconstruction', N'Values generated where no bracketing observation existed — from a model, a correlated channel or a seasonal profile');
+INSERT INTO [dbo].[OperationKind] ([OperationKind_ID], [Name], [Description]) VALUES (8, N'AdjustmentReversal', N'Adjustments made at calibration undone, restoring the signal as it would have read without them');
 -- ProcedureKind
 SET IDENTITY_INSERT [dbo].[ProcedureKind] ON;
 INSERT INTO [dbo].[ProcedureKind] ([ProcedureKind_ID], [Name], [Description]) VALUES (1, N'Maintenance and Cleaning Protocol', N'Procedures for routine maintenance, cleaning, and upkeep of equipment');
