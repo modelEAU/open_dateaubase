@@ -52,7 +52,15 @@ HISTORY = {
 }
 
 
-def _run(session=None):
+SERIES = {
+    "data": [
+        {"timestamp": "2026-01-31T12:00:00", "value": 9.0},
+        {"timestamp": "2026-02-02T12:00:00", "value": 9.5},
+    ]
+}
+
+
+def _run(session=None, history=HISTORY, interact=None):
     charts = []
 
     def record(**kwargs):
@@ -67,21 +75,26 @@ def _run(session=None):
         stack.enter_context(patch("app.api_client.list_equipment_lookup", return_value=EQUIPMENT))
         stack.enter_context(patch("app.api_client.list_channels", side_effect=channels))
         stack.enter_context(
-            patch("app.api_client.get_channel_calibration_history", return_value=HISTORY)
+            patch("app.api_client.get_channel_calibration_history", return_value=history)
         )
+        stack.enter_context(patch("app.api_client.get_channel_timeseries", return_value=SERIES))
         stack.enter_context(patch("streamlit_echarts.st_echarts", side_effect=record))
         at = AppTest.from_file(PAGE, default_timeout=15)
         for key, value in (session or {}).items():
             at.session_state[key] = value
         at.run()
+        if interact is not None:
+            charts.clear()
+            interact(at)
     return at, charts
 
 
-def test_all_five_plots_render_in_both_modes():
+def test_all_plots_render_in_both_modes():
     at, charts = _run()
     assert not at.exception
     assert [c["key"] for c in charts] == [
-        "calfoul_error", "calfoul_scatter", "calfoul_tukey", "calfoul_fouling", "calfoul_parameters",
+        "calfoul_error", "calfoul_scatter", "calfoul_tukey", "calfoul_fouling",
+        "calfoul_parameters", "calfoul_reconstruction",
     ]
     at.radio[0].set_value("Fouling drift").run()
     assert not at.exception
@@ -109,3 +122,39 @@ def test_a_preselection_that_no_longer_exists_is_ignored():
     at, _ = _run({"calibration_page_equipment_id": 99, "calibration_page_channel_id": 26})
     assert not at.exception
     assert at.selectbox[0].value == 3
+
+
+def _pairs(charts):
+    scatter = [c for c in charts if c["key"] == "calfoul_scatter"][-1]
+    return scatter["options"]["series"][1]["data"]
+
+
+def _choose_reconstructed(at):
+    next(r for r in at.radio if r.label == "Sensor signal").set_value("Reconstructed").run()
+
+
+def test_the_reconstructed_toggle_undoes_the_adjustments_in_effect_on_plot_two():
+    _, as_found = _run()
+    # the 2026-03-01 validation saw 16.3 through y = -0.5 + x, so the instrument's raw was 16.8
+    assert [d[:2] for d in _pairs(as_found)] == [[10.0, 10.5], [16.0, 16.3]]
+    _, reconstructed = _run(interact=_choose_reconstructed)
+    assert [d[:2] for d in _pairs(reconstructed)] == [[10.0, 10.5], [16.0, 16.8]]
+
+
+def test_the_reconstruction_panel_plots_recorded_and_reconstructed_values():
+    _, charts = _run()
+    option = next(c for c in charts if c["key"] == "calfoul_reconstruction")["options"]
+    recorded, reconstructed = option["series"]
+    assert [v for _, v in recorded["data"]] == [9.0, 9.5]
+    assert [v for _, v in reconstructed["data"]] == [9.0, 10.0]  # 9.5 = -0.5 + 10.0
+
+
+def test_a_curve_that_cannot_be_inverted_is_reported_and_the_page_falls_back_to_as_found():
+    bad = {
+        "input_min": -5.0, "input_max": 5.0,
+        "coefficients": [{"power": 2, "value": -1.0}],
+    }
+    history = {**HISTORY, "events": [*HISTORY["events"][:3], _event(9, "Calibration", "2026-02-02T09:00:00", [], bad)]}
+    at, _ = _run(history=history, interact=_choose_reconstructed)
+    assert not at.exception
+    assert any("not monotonic" in e.value for e in at.error)

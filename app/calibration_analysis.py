@@ -16,16 +16,13 @@ from typing import Any
 from numpy.polynomial import Polynomial
 
 Event = Mapping[str, Any]
-Reading = Mapping[str, Any]
 
 CALIBRATION = "Calibration"
 VALIDATION = "Validation"
 CLEANING = "Cleaning"
 
-# Name -> the sensor value a reading contributes to a sensor-vs-reference pair.
-SIGNAL_VIEWS: dict[str, Callable[[Reading], float | None]] = {
-    "As found": lambda reading: reading.get("as_found_value"),
-}
+# Changes a sensor value of an event before it is compared with a reference.
+SensorTransform = Callable[[Event, float], float | None]
 
 
 @dataclass(frozen=True)
@@ -116,18 +113,25 @@ def _mean(values: Sequence[float]) -> float:
 
 
 def build_pairs(
-    events: Sequence[Event], mode: Mode, signal: str = "As found"
+    events: Sequence[Event], mode: Mode, transform: SensorTransform | None = None
 ) -> list[Pair]:
-    """One pair per reading with both a sensor value and a reference value."""
-    sensor_value = SIGNAL_VIEWS[signal]
+    """One pair per reading with both a sensor value and a reference value.
+
+    ``transform`` is applied to every sensor value (the as-found reading, and the
+    as-left one when it is the reference); a value it maps to None drops the pair.
+    """
     pairs: list[Pair] = []
     for event in _of_kinds(events, mode.kinds):
         for reading in event["readings"]:
+            sensor = reading.get("as_found_value")
             if mode.reference == "as_left":
                 reference = reading.get("as_left_value")
+                if transform is not None and reference is not None:
+                    reference = transform(event, reference)
             else:
                 reference = (reading.get("reference") or {}).get("value")
-            sensor = sensor_value(reading)
+            if transform is not None and sensor is not None:
+                sensor = transform(event, sensor)
             if sensor is None or reference is None:
                 continue
             pairs.append(

@@ -61,3 +61,11 @@ def test_reported_parameters_are_solid_and_estimates_hollow():
     assert "itemStyle" not in offset[0]
     assert offset[1]["itemStyle"]["color"] == "#ffffff"
     assert "estimated from readings" in option["title"]["subtext"]
+
+
+def test_reconstruction_plot_shades_only_the_estimated_stretches():
+    rows = [{"timestamp": "2026-01-01T00:00:00", "value": 1.0}]
+    span = (datetime(2026, 1, 1), datetime(2026, 1, 2))
+    shaded = cc.reconstruction_option(rows, rows, [span], "mg/L")
+    assert shaded["series"][0]["markArea"]["data"][0][0]["xAxis"] == "2026-01-01T00:00:00"
+    assert "markArea" not in cc.reconstruction_option(rows, rows, [], "mg/L")["series"][0]

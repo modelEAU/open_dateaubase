@@ -18,9 +18,11 @@ import streamlit as st
 from streamlit_echarts import st_echarts
 
 from app import calibration_analysis as analysis
+from app import calibration_reconstruction as reconstruction
 from app.api_client import (
     APIError,
     get_channel_calibration_history,
+    get_channel_timeseries,
     list_channels,
     list_equipment_lookup,
 )
@@ -28,6 +30,7 @@ from app.components import calibration_charts as charts
 
 _EQUIPMENT_KEY = "calibration_fouling_equipment"
 _CHANNEL_KEY = "calibration_fouling_channel"
+_SIGNALS = ("As found", "Reconstructed")
 _PRESELECT = {
     "calibration_page_equipment_id": _EQUIPMENT_KEY,
     "calibration_page_channel_id": _CHANNEL_KEY,
@@ -61,6 +64,41 @@ def _summary_line(
     return (
         f"{summary.n} pairs · mean error {summary.mean:.3g}{spread} {unit} · "
         f"total adjustment {total:+.3g} {unit} over {len(adjustments)} adjustments"
+    )
+
+
+def _reconstruction_panel(
+    channel_id: int,
+    segments: list[reconstruction.Segment],
+    start: date,
+    end: date,
+    unit: str,
+) -> None:
+    st.subheader("Recorded vs reconstructed signal")
+    st.caption(
+        "The signal with the adjustments of the calibrations in the selected range undone. "
+        "Shaded stretches rest on an adjustment estimated from readings."
+    )
+    try:
+        recorded = get_channel_timeseries(
+            channel_id,
+            start=datetime.combine(start, time.min).isoformat(),
+            end=datetime.combine(end, time.max).isoformat(),
+        ).get("data", [])
+    except APIError as exc:
+        st.error(f"Could not load the signal: {exc.message}")
+        return
+    recorded = [r for r in recorded if r.get("value") is not None]
+    if not recorded:
+        st.info("No data for this channel in this range.")
+        return
+    rebuilt = reconstruction.reconstruct_rows(recorded, segments)
+    last = max(reconstruction.parse_timestamp(r["timestamp"]) for r in recorded)
+    spans = reconstruction.estimated_spans(segments, last)
+    st_echarts(
+        options=charts.reconstruction_option(recorded, rebuilt, spans, unit),
+        height="440px",
+        key="calfoul_reconstruction",
     )
 
 
@@ -116,14 +154,13 @@ def main() -> None:
         "Tolerance ±", min_value=0.0, value=0.0, help="Display band only; 0 hides it."
     )
     mode = analysis.MODES[mode_name]
-    signal = next(iter(analysis.SIGNAL_VIEWS))
-    if len(analysis.SIGNAL_VIEWS) > 1:
-        signal = st.radio(
-            "Sensor signal",
-            list(analysis.SIGNAL_VIEWS),
-            horizontal=True,
-            help="Which sensor value is compared with the reference.",
-        )
+    signal = st.radio(
+        "Sensor signal",
+        _SIGNALS,
+        horizontal=True,
+        help="Which sensor value is compared with the reference: as the instrument showed "
+        "it, or with the adjustments of every calibration undone.",
+    )
 
     try:
         history = _history(channel_id, start, end)
@@ -136,7 +173,15 @@ def main() -> None:
         st.info("No calibration, cleaning or validation events on this channel in this range.")
         return
 
-    pairs = analysis.build_pairs(events, mode, signal)
+    try:
+        segments = reconstruction.build_segments(events, history.get("unit_id"))
+    except ValueError as exc:
+        st.error(f"Cannot reconstruct the signal: {exc}")
+        segments = []
+        signal = _SIGNALS[0]
+    transform = reconstruction.pair_transform(segments) if signal == "Reconstructed" else None
+
+    pairs = analysis.build_pairs(events, mode, transform)
     adjustments = analysis.cumulative_adjustment(events, mode)
     st.markdown(f"**{mode_name}** — {_summary_line(pairs, adjustments, unit)}")
 
@@ -200,6 +245,9 @@ def main() -> None:
         height="440px",
         key="calfoul_parameters",
     )
+
+    if segments:
+        _reconstruction_panel(channel_id, segments, start, end, unit)
 
 
 main()

@@ -252,3 +252,50 @@ def parameters_option(
         "dataZoom": [{"type": "inside", "xAxisIndex": [0, 1]}],
         "series": series,
     }
+
+
+def reconstruction_option(
+    recorded: Sequence[Mapping[str, Any]],
+    reconstructed: Sequence[Mapping[str, Any]],
+    estimated_spans: Sequence[tuple[datetime, datetime]],
+    unit: str,
+) -> dict[str, Any]:
+    """Recorded and reconstructed signal, with the stretches resting on an estimate shaded."""
+    shading = [
+        [{"xAxis": _iso(start), "itemStyle": {"color": "rgba(255, 165, 0, 0.15)"}},
+         {"xAxis": _iso(stop)}]
+        for start, stop in estimated_spans
+    ]
+    lines = (
+        ("Recorded", recorded, SENSOR_PALETTE[0]),
+        ("Reconstructed", reconstructed, SENSOR_PALETTE[1]),
+    )
+    series: list[dict[str, Any]] = [
+        {
+            "name": name,
+            "type": "line",
+            "showSymbol": False,
+            "sampling": "lttb",
+            "lineStyle": {"color": color, "width": 1},
+            "itemStyle": {"color": color},
+            "data": [[row["timestamp"], row["value"]] for row in rows],
+        }
+        for name, rows, color in lines
+    ]
+    if shading:
+        series[0]["markArea"] = {"silent": True, "data": shading}
+    return {
+        "title": {
+            "subtext": "shaded: reconstruction rests on an estimate from readings"
+            if shading
+            else "",
+            "left": "center",
+        },
+        "tooltip": {"trigger": "axis"},
+        "legend": {"data": [name for name, _, _ in lines], "top": 0, "left": 0},
+        "grid": {"left": 60, "right": 24, "top": 50, "bottom": 60},
+        "xAxis": {"type": "time"},
+        "yAxis": {"type": "value", "name": unit, "scale": True},
+        "dataZoom": [{"type": "inside"}, {"type": "slider", "height": 18}],
+        "series": series,
+    }
