@@ -243,3 +243,52 @@ def test_series_sharing_a_unit_share_one_y_axis():
     option = _two_unit_option({17: "NTU", 18: "NTU"})
     assert isinstance(option["yAxis"], dict)
     assert {s.get("yAxisIndex", 0) for s in option["series"]} == {0}
+
+
+_CTX_EVENT = {
+    "event_id": 7, "start_datetime": "2026-05-04T00:00:00", "end_datetime": None,
+    "event_kind_name": "Bypass", "notes": "Primary clarifier bypassed <fast>",
+    "context": {"name": "Influent", "level": "where it sits"},
+}
+
+
+def _hover_texts(option) -> tuple[list[str], list[str]]:
+    line = option["series"][0]
+    areas = [pair[0]["name"] for pair in line["markArea"]["data"]]
+    lines = [d["name"] for d in line["markLine"]["data"]]
+    return areas, lines
+
+
+def test_annotation_bands_and_lines_carry_a_hover_tooltip():
+    ann = [{"start_time": "2026-05-02T00:00:00", "end_time": "2026-05-02T06:00:00",
+            "type": {"name": "Exclusion", "color": "#DC2626"}, "title": "Lamp",
+            "comment": "Spectro offline for service"}]
+    option, _, _ = _build(_load_annotations=ann)
+    line = option["series"][0]
+    # Hovering a band or line must reach the tooltip, so neither may be silent.
+    assert line["markArea"]["silent"] is False
+    assert line["markLine"].get("silent", False) is False
+    assert line["markArea"]["tooltip"]["formatter"] == "{b}"
+    assert line["markLine"]["tooltip"]["formatter"] == "{b}"
+    areas, lines = _hover_texts(option)
+    for tip in (areas[0], lines[0]):
+        assert "Exclusion" in tip and "Lamp" in tip
+        assert "Spectro offline for service" in tip
+        assert "CH-5" in tip  # the level it is filed on
+
+
+def test_hover_names_the_level_a_context_event_is_filed_on():
+    option, _, _ = _build(_load_context_events=[_CTX_EVENT])
+    areas, lines = _hover_texts(option)
+    assert "Bypass" in lines[0]
+    assert "Influent · where it sits" in lines[0]
+    # free text is escaped, not injected into the tooltip's HTML
+    assert "<fast>" not in lines[0] and "&lt;fast&gt;" in lines[0]
+
+
+def test_hover_truncates_long_comments():
+    ann = [{"start_time": "2026-05-02T00:00:00", "end_time": None,
+            "type": {"name": "Note"}, "title": "t", "comment": "word " * 200}]
+    option, _, _ = _build(_load_annotations=ann)
+    _, lines = _hover_texts(option)
+    assert len(lines[0]) < 600 and "…" in lines[0]

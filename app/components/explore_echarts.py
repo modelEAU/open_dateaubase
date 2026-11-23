@@ -22,6 +22,7 @@ functions.
 from __future__ import annotations
 
 import base64
+from html import escape
 
 from streamlit_echarts import JsCode
 
@@ -157,6 +158,25 @@ def _value_axis(name: str, index: int) -> dict:
     return axis
 
 
+HOVER_COMMENT_CHARS = 240
+
+
+def _hover_html(row: dict) -> str:
+    """Tooltip body for one overlay row: what it is, where it is filed, when, and
+    the comment (truncated). Every free-text field is escaped."""
+    head = f"<b>{escape(row['category'] or row['kind'])}</b>"
+    if row["title"]:
+        head += f" — {escape(row['title'])}"
+    when = row["start"] + (f" → {row['end']}" if row["end"] else "")
+    lines = [head, f"{escape(row['kind'])} · filed on {escape(row['source'])}", escape(when)]
+    comment = row["comment"].strip()
+    if comment:
+        if len(comment) > HOVER_COMMENT_CHARS:
+            comment = comment[:HOVER_COMMENT_CHARS].rstrip() + "…"
+        lines.append(escape(comment))
+    return "<br/>".join(lines)
+
+
 def _overlay_markers(
     overlay_rows: list[dict],
     spans: list[dict],
@@ -174,16 +194,18 @@ def _overlay_markers(
         t_end = it["end"] or t_start
         ref = len(overlay_rows) + 1
         color = band_color or color_of(it)
-        overlay_rows.append(
-            {
-                "ref": ref, "kind": kind, "source": it.get("source") or source,
-                "category": it.get("category", "") or "",
-                "title": it.get("title", "") or "",
-                "start": t_start, "end": it["end"] or "",
-                "comment": it.get("comment", "") or "",
-            }
+        row = {
+            "ref": ref, "kind": kind, "source": it.get("source") or source,
+            "category": it.get("category", "") or "",
+            "title": it.get("title", "") or "",
+            "start": t_start, "end": it["end"] or "",
+            "comment": it.get("comment", "") or "",
+        }
+        overlay_rows.append(row)
+        spans.append(
+            {"ref": ref, "start": t_start, "end": t_end, "color": color,
+             "tip": _hover_html(row)}
         )
-        spans.append({"ref": ref, "start": t_start, "end": t_end, "color": color})
 
 
 def build_scalar_echarts_option(
@@ -374,20 +396,26 @@ def _markarea_markline(spans: list[dict]) -> dict:
     extra: dict = {}
     if not spans:
         return extra
+    # Not silent: hovering a band or line shows its tooltip ({b} is the item name,
+    # which carries the prepared HTML).
     extra["markArea"] = {
-        "silent": True,
+        "silent": False,
+        "tooltip": {"formatter": "{b}"},
         "data": [
             [
-                {"xAxis": s["start"], "itemStyle": {"color": s["color"], "opacity": 0.08}},
-                {"xAxis": s["end"]},
+                {"name": s["tip"], "xAxis": s["start"],
+                 "itemStyle": {"color": s["color"], "opacity": 0.08}},
+                {"name": s["tip"], "xAxis": s["end"]},
             ]
             for s in spans
         ],
     }
     extra["markLine"] = {
         "symbol": "none",
+        "tooltip": {"formatter": "{b}"},
         "data": [
             {
+                "name": s["tip"],
                 "xAxis": s["start"],
                 "lineStyle": {"color": s["color"], "type": "dashed", "width": 1.5},
                 "label": {"formatter": f"[{s['ref']}]", "color": s["color"]},
