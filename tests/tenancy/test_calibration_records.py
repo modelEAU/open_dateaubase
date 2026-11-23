@@ -199,6 +199,25 @@ def test_an_event_whose_references_another_event_uses_cannot_be_deleted(db, worl
     assert _scalar(db, "SELECT COUNT(*) FROM dbo.Event WHERE Event_ID = ?", owner["event_id"]) == 1
 
 
+def test_replacing_readings_refuses_while_another_event_uses_their_references(db, world) -> None:
+    owner, other = world.event(), world.event(when=datetime(2026, 5, 2, 9, 0))
+    meter = [_reading(world.channel, _meter(world.sampling_points[0]))]
+    calibration_repository.replace_readings(db, owner, meter)
+    observation = _scalar(db, "SELECT ReferenceObservation_ID FROM dbo.CalibrationReading WHERE Event_ID = ?", owner["event_id"])
+    calibration_repository.replace_readings(
+        db, other, [{**_reading(world.channel), "reference_observation_id": observation}]
+    )
+    before = _reference_rows(db), _count(db, "CalibrationReading")
+    with pytest.raises(ConflictError, match="remove that reading first"):
+        calibration_repository.replace_readings(db, owner, meter)
+    db.rollback()
+    body = EventRecordPatch(readings=[], curves=[])
+    with pytest.raises(ConflictError):
+        calibration_endpoints.put_event_record(owner["event_id"], body, conn=db)
+    db.rollback()
+    assert (_reference_rows(db), _count(db, "CalibrationReading")) == before
+
+
 # ---------------------------------------------------------------------------
 # Bottles are shared and certified once
 # ---------------------------------------------------------------------------
