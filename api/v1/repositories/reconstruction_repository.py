@@ -1,7 +1,14 @@
-"""The reconstructed series of a channel: one derived channel, replaced in place."""
+"""Reconstructed series of a channel: immutable runs, each its own derived channel.
+
+A run is identified by its recipe: the source channel, the adjustments undone
+and a digest of the resulting values. Saving the same recipe again finds the
+run; a changed recipe makes a new processing step and a new derived channel,
+and earlier runs stay.
+"""
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import datetime, timezone
 
@@ -11,42 +18,12 @@ from api.database import transaction
 from api.v1.errors import EntityNotFoundError
 from open_dateaubase.meteaudata_bridge import record_processing
 
+from ..vocabulary import OPERATION_KIND_ADJUSTMENT_REVERSAL
 from . import ingestion_repository, value_repository
 
 METHOD_NAME = "undo_adjustments"
 METHOD_VERSION = "1"
-ADJUSTMENT_REVERSAL_KIND_ID = 8
-TAG_SUFFIX = "::reconstructed"
-_SCALAR = 1
-
-
-def _existing(cursor, source_channel_id: int) -> tuple[int, int, str | None] | None:
-    cursor.execute(
-        """
-        SELECT c.[Stream_ID], c.[ProducedByStep_ID], s.[MethodParameters]
-        FROM [dbo].[Channel] c
-        JOIN [dbo].[ProcessingStep] s ON s.[ProcessingStep_ID] = c.[ProducedByStep_ID]
-        WHERE c.[ReconstructedFrom_ID] = ?
-        """,
-        source_channel_id,
-    )
-    row = cursor.fetchone()
-    return (int(row[0]), int(row[1]), row[2]) if row else None
-
-
-def _stored(cursor, channel_id: int) -> list[tuple[datetime, float | None]]:
-    cursor.execute(
-        """
-        SELECT o.[Timestamp], v.[Value]
-        FROM [dbo].[Observation] o
-        JOIN [dbo].[Value] v ON v.[Observation_ID] = o.[Observation_ID]
-        WHERE o.[Channel_ID] = ? AND o.[ValueKind_ID] = ?
-        ORDER BY o.[Timestamp]
-        """,
-        channel_id,
-        _SCALAR,
-    )
-    return [(row[0], row[1]) for row in cursor.fetchall()]
+_UNIQUE_VIOLATIONS = ("(2601)", "(2627)")
 
 
 def _incoming(values: list[dict]) -> list[tuple[datetime, float | None]]:
@@ -54,21 +31,35 @@ def _incoming(values: list[dict]) -> list[tuple[datetime, float | None]]:
     return sorted(rows, key=lambda row: row[0])
 
 
-def _clear_values(cursor, channel_id: int) -> None:
+def _recipe(source_channel_id: int, method_parameters: dict, values: list[dict]) -> dict:
+    """The recipe as stored: the caller's parameters, the source and a digest of the values."""
+    digest = hashlib.sha256()
+    for when, value in _incoming(values):
+        digest.update(f"{when.isoformat()}={value!r}\n".encode())
+    recipe = {
+        **method_parameters,
+        "source_channel_id": source_channel_id,
+        "values_digest": digest.hexdigest(),
+    }
+    return json.loads(json.dumps(recipe, sort_keys=True, default=str))
+
+
+def _find_run(cursor, recipe_text: str) -> tuple[int, int] | None:
+    """(channel, step) of the run with this recipe, matched on the database's own hash."""
     cursor.execute(
         """
-        DELETE v FROM [dbo].[Value] v
-        JOIN [dbo].[Observation] o ON o.[Observation_ID] = v.[Observation_ID]
-        WHERE o.[Channel_ID] = ? AND o.[ValueKind_ID] = ?
+        SELECT c.[Stream_ID], s.[ProcessingStep_ID]
+        FROM [dbo].[ProcessingStep] s
+        JOIN [dbo].[Channel] c ON c.[ProducedByStep_ID] = s.[ProcessingStep_ID]
+        WHERE s.[MethodName] = ? AND s.[OperationKind_ID] = ?
+          AND s.[MethodParametersHash] = HASHBYTES('SHA2_256', CAST(? AS NVARCHAR(MAX)))
         """,
-        channel_id,
-        _SCALAR,
+        METHOD_NAME,
+        OPERATION_KIND_ADJUSTMENT_REVERSAL,
+        recipe_text,
     )
-    cursor.execute(
-        "DELETE FROM [dbo].[Observation] WHERE [Channel_ID] = ? AND [ValueKind_ID] = ?",
-        channel_id,
-        _SCALAR,
-    )
+    row = cursor.fetchone()
+    return (int(row[0]), int(row[1])) if row else None
 
 
 def upsert_reconstructed_series(
@@ -76,87 +67,103 @@ def upsert_reconstructed_series(
     source_channel_id: int,
     method_parameters: dict,
     values: list[dict],
+    executed_by_person_id: int | None = None,
 ) -> dict:
-    """Create the channel's reconstructed series, or replace it in place.
+    """Record a reconstruction run, or find the run that already has this recipe.
 
-    Step, channel and values are written in one transaction. A series that
-    already holds these parameters and values is left untouched. When a
-    concurrent save creates the series first, the unique link rejects this
-    one's insert and the retry replaces the winner's series instead.
+    Step, channel and values are written in one transaction. When a concurrent
+    save records the same recipe first, the unique index rejects this one and
+    the retry finds the winner's run.
     """
     try:
-        return _upsert(conn, source_channel_id, method_parameters, values)
-    except pyodbc.IntegrityError:
-        return _upsert(conn, source_channel_id, method_parameters, values)
+        return _record(conn, source_channel_id, method_parameters, values, executed_by_person_id)
+    except pyodbc.IntegrityError as exc:
+        if not any(code in str(exc) for code in _UNIQUE_VIOLATIONS):
+            raise
+        return _record(conn, source_channel_id, method_parameters, values, executed_by_person_id)
 
 
-def _upsert(
+def _record(
     conn: pyodbc.Connection,
     source_channel_id: int,
     method_parameters: dict,
     values: list[dict],
+    executed_by_person_id: int | None,
 ) -> dict:
     with transaction(conn) as tx:
         cursor = tx.cursor()
         cursor.execute("SELECT 1 FROM [dbo].[Channel] WHERE [Stream_ID] = ?", source_channel_id)
         if cursor.fetchone() is None:
             raise EntityNotFoundError(f"Channel {source_channel_id} not found.")
+        cursor.execute(
+            """
+            SELECT 1 FROM [dbo].[Channel] c
+            JOIN [dbo].[ProcessingStep] s ON s.[ProcessingStep_ID] = c.[ProducedByStep_ID]
+            WHERE c.[Stream_ID] = ? AND s.[OperationKind_ID] = ?
+            """,
+            source_channel_id,
+            OPERATION_KIND_ADJUSTMENT_REVERSAL,
+        )
+        if cursor.fetchone() is not None:
+            raise ValueError(f"Channel {source_channel_id} is itself a reconstruction.")
 
-        found = _existing(cursor, source_channel_id)
-        if found is None:
-            step_id = record_processing(
-                conn=tx,
-                source_metadata_ids=[source_channel_id],
-                method_name=METHOD_NAME,
-                method_version=METHOD_VERSION,
-                operation_kind_id=ADJUSTMENT_REVERSAL_KIND_ID,
-                method_parameters=method_parameters,
-                executed_at=datetime.now(tz=timezone.utc),
-                executed_by_person_id=None,
-            )
-            channel_id = ingestion_repository.find_or_create_derived_metadata(
-                tx, source_channel_id=source_channel_id, produced_by_step_id=step_id
-            )
-            cursor.execute(
-                """
-                UPDATE [dbo].[Channel]
-                SET [ReconstructedFrom_ID] = ?, [TagName] = [TagName] + ?
-                WHERE [Stream_ID] = ?
-                """,
-                source_channel_id,
-                TAG_SUFFIX,
-                channel_id,
-            )
-            status = "created"
-        else:
-            channel_id, step_id, stored_parameters = found
-            same_parameters = stored_parameters is not None and json.loads(
-                stored_parameters
-            ) == json.loads(json.dumps(method_parameters, default=str))
-            if same_parameters and _stored(cursor, channel_id) == _incoming(values):
-                return {
-                    "channel_id": channel_id,
-                    "processing_step_id": step_id,
-                    "rows_written": 0,
-                    "status": "unchanged",
-                }
-            cursor.execute(
-                """
-                UPDATE [dbo].[ProcessingStep]
-                SET [MethodParameters] = ?, [ExecutedDateTime] = ?
-                WHERE [ProcessingStep_ID] = ?
-                """,
-                json.dumps(method_parameters, default=str),
-                datetime.now(tz=timezone.utc).replace(tzinfo=None),
-                step_id,
-            )
-            _clear_values(cursor, channel_id)
-            status = "updated"
-
+        recipe = _recipe(source_channel_id, method_parameters, values)
+        recipe_text = json.dumps(recipe, default=str)
+        found = _find_run(cursor, recipe_text)
+        if found is not None:
+            return {
+                "channel_id": found[0],
+                "processing_step_id": found[1],
+                "rows_written": 0,
+                "status": "unchanged",
+            }
+        step_id = record_processing(
+            conn=tx,
+            source_metadata_ids=[source_channel_id],
+            method_name=METHOD_NAME,
+            method_version=METHOD_VERSION,
+            operation_kind_id=OPERATION_KIND_ADJUSTMENT_REVERSAL,
+            method_parameters=recipe,
+            executed_at=datetime.now(tz=timezone.utc),
+            executed_by_person_id=executed_by_person_id,
+        )
+        channel_id = ingestion_repository.find_or_create_derived_metadata(
+            tx, source_channel_id=source_channel_id, produced_by_step_id=step_id
+        )
         rows = value_repository.insert_scalar_values(tx, channel_id, values)
     return {
         "channel_id": channel_id,
         "processing_step_id": step_id,
         "rows_written": rows,
-        "status": status,
+        "status": "created",
     }
+
+
+def list_runs(conn: pyodbc.Connection, source_channel_id: int) -> list[dict]:
+    """The channel's reconstruction runs, newest first."""
+    cursor = conn.cursor()
+    cursor.execute("SELECT 1 FROM [dbo].[Channel] WHERE [Stream_ID] = ?", source_channel_id)
+    if cursor.fetchone() is None:
+        raise EntityNotFoundError(f"Channel {source_channel_id} not found.")
+    cursor.execute(
+        """
+        SELECT c.[Stream_ID], s.[ProcessingStep_ID], s.[ExecutedDateTime], s.[MethodParameters]
+        FROM [dbo].[ProcessingLineage] l
+        JOIN [dbo].[ProcessingStep] s ON s.[ProcessingStep_ID] = l.[ProcessingStep_ID]
+        JOIN [dbo].[Channel] c ON c.[ProducedByStep_ID] = s.[ProcessingStep_ID]
+        WHERE l.[Stream_ID] = ? AND s.[MethodName] = ? AND s.[OperationKind_ID] = ?
+        ORDER BY s.[ExecutedDateTime] DESC, s.[ProcessingStep_ID] DESC
+        """,
+        source_channel_id,
+        METHOD_NAME,
+        OPERATION_KIND_ADJUSTMENT_REVERSAL,
+    )
+    return [
+        {
+            "channel_id": row[0],
+            "processing_step_id": row[1],
+            "executed_datetime": row[2],
+            "method_parameters": json.loads(row[3]) if row[3] else {},
+        }
+        for row in cursor.fetchall()
+    ]

@@ -6,9 +6,39 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field, model_validator
 
+from .events import EventIn, EventOut, EventPatch
+
 # ---------------------------------------------------------------------------
 # Readings
 # ---------------------------------------------------------------------------
+
+
+class ReferenceIn(BaseModel):
+    """A reference value recorded together with the reading that compares against it.
+
+    A standard bottle is given by its `lot`, certified `value` and the lot's
+    `certificate_date`; a meter value is a reading of a reference instrument at
+    a `sampling_point_id`. The unit is the unit of the channel being compared.
+    """
+
+    parameter_id: int
+    unit_id: int
+    value: float
+    lot: str | None = None
+    certificate_date: datetime | None = None
+    sampling_point_id: int | None = None
+    equipment_id: int | None = None
+    laboratory_id: int | None = None
+
+    @model_validator(mode="after")
+    def is_a_bottle_or_a_meter_value(self) -> "ReferenceIn":
+        if self.lot and self.sampling_point_id is not None:
+            raise ValueError("give a lot (standard bottle) or a sampling_point_id (meter value), not both")
+        if not self.lot and self.sampling_point_id is None:
+            raise ValueError("a standard bottle needs a lot; a meter value needs a sampling_point_id")
+        if self.certificate_date is not None and not self.lot:
+            raise ValueError("certificate_date only applies to a standard bottle (lot)")
+        return self
 
 
 class CalibrationReadingIn(BaseModel):
@@ -16,6 +46,7 @@ class CalibrationReadingIn(BaseModel):
 
     channel_id: int
     reference_observation_id: int | None = None
+    reference: ReferenceIn | None = None
     as_found_value: float
     as_left_value: float | None = None
     raw_signal: float | None = None
@@ -29,10 +60,22 @@ class CalibrationReadingIn(BaseModel):
             )
         return self
 
+    @model_validator(mode="after")
+    def one_way_to_name_the_reference(self) -> "CalibrationReadingIn":
+        if self.reference is not None and self.reference_observation_id is not None:
+            raise ValueError("give reference_observation_id or reference, not both")
+        return self
 
-class CalibrationReadingOut(CalibrationReadingIn):
+
+class CalibrationReadingOut(BaseModel):
     calibration_reading_id: int
     event_id: int
+    channel_id: int
+    reference_observation_id: int | None = None
+    as_found_value: float
+    as_left_value: float | None = None
+    raw_signal: float | None = None
+    raw_signal_unit_id: int | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -80,42 +123,6 @@ class CalibrationCurveOut(BaseModel):
     input_min: float | None = None
     input_max: float | None = None
     coefficients: list[CalibrationCoefficient]
-
-
-# ---------------------------------------------------------------------------
-# Reference observations
-# ---------------------------------------------------------------------------
-
-
-class ReferenceObservationIn(BaseModel):
-    """A reference value to compare a channel against.
-
-    A standard bottle is given by its `lot` and certified `value`; a meter value
-    is a reading of a reference instrument at a `sampling_point_id`.
-    """
-
-    parameter_id: int
-    unit_id: int
-    value: float
-    lot: str | None = None
-    sampling_point_id: int | None = None
-    equipment_id: int | None = None
-    laboratory_id: int | None = None
-
-    @model_validator(mode="after")
-    def is_a_bottle_or_a_meter_value(self) -> "ReferenceObservationIn":
-        if self.lot and self.sampling_point_id is not None:
-            raise ValueError("give a lot (standard bottle) or a sampling_point_id (meter value), not both")
-        if not self.lot and self.sampling_point_id is None:
-            raise ValueError("a standard bottle needs a lot; a meter value needs a sampling_point_id")
-        return self
-
-
-class ReferenceObservationOut(BaseModel):
-    observation_id: int
-    sample_id: int
-    lab_analysis_id: int
-    analysis_series_id: int
 
 
 # ---------------------------------------------------------------------------
@@ -169,3 +176,30 @@ class CalibrationHistoryOut(BaseModel):
     unit_id: int | None = None
     unit_name: str | None = None
     events: list[HistoryEvent]
+
+
+# ---------------------------------------------------------------------------
+# Atomic event record
+# ---------------------------------------------------------------------------
+
+
+class EventRecordIn(BaseModel):
+    """A new event with its readings, references and curves, saved together."""
+
+    event: EventIn
+    readings: list[CalibrationReadingIn] = []
+    curves: list[CalibrationCurveIn] = []
+
+
+class EventRecordPatch(BaseModel):
+    """Replace an event's readings and curves, and optionally change the event itself."""
+
+    event: EventPatch | None = None
+    readings: list[CalibrationReadingIn]
+    curves: list[CalibrationCurveIn]
+
+
+class EventRecordOut(BaseModel):
+    event: EventOut
+    readings: list[CalibrationReadingOut]
+    curves: list[CalibrationCurveOut]

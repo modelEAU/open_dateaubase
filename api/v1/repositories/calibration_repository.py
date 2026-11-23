@@ -7,8 +7,19 @@ from datetime import datetime
 
 import pyodbc
 
+from api.database import transaction
+
+from ..errors import ConflictError
 from ..services.calibration_rules import READING_KINDS
+from ..vocabulary import (
+    PROCEDURE_MANUFACTURER_CERTIFICATE,
+    SAMPLE_COLLECTION_KIND_IN_SITU,
+    SAMPLE_KIND_FIELD,
+    SAMPLE_KIND_MASTER_STANDARD,
+    VALUE_KIND_SCALAR,
+)
 from . import ingestion_repository
+from .value_repository import _utc_naive
 
 # ---------------------------------------------------------------------------
 # Channels of an equipment
@@ -74,12 +85,32 @@ def get_readings(conn: pyodbc.Connection, event_id: int) -> list[dict]:
     return [_row_to_reading(row) for row in cursor.fetchall()]
 
 
-def replace_readings(conn: pyodbc.Connection, event_id: int, readings: list[dict]) -> list[dict]:
-    """Replace the event's whole reading set with the given readings."""
-    cursor = conn.cursor()
-    try:
+def replace_readings(conn: pyodbc.Connection, event: dict, readings: list[dict]) -> list[dict]:
+    """Replace the event's readings, and the meter references it owns, in one transaction.
+
+    A reading carries either the id of an existing lab observation or a
+    reference to record: a standard bottle (shared by every event that uses
+    its lot) or a meter value (owned by this event, so replaced and deleted
+    with its readings). Saving the same readings again leaves the same rows.
+    """
+    event_id = event["event_id"]
+    with transaction(conn) as tx:
+        cursor = tx.cursor()
+        profiles = _channel_profiles(cursor, {r["channel_id"] for r in readings})
+        for position, reading in enumerate(readings, start=1):
+            _check_reference(cursor, position, reading, profiles[reading["channel_id"]])
+        _guard_owned_references(cursor, event_id)
         cursor.execute("DELETE FROM [dbo].[CalibrationReading] WHERE [Event_ID] = ?", event_id)
-        for r in readings:
+        _delete_owned_references(cursor, event_id)
+        meters = _MeterReferences(tx, event)
+        for reading in readings:
+            ref = reading.get("reference")
+            if ref is None:
+                observation_id = reading.get("reference_observation_id")
+            elif ref.get("lot"):
+                observation_id = _bottle_observation(tx, ref)
+            else:
+                observation_id = meters.record(ref)
             cursor.execute(
                 """
                 INSERT INTO [dbo].[CalibrationReading] (
@@ -88,96 +119,151 @@ def replace_readings(conn: pyodbc.Connection, event_id: int, readings: list[dict
                 ) VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 event_id,
-                r["channel_id"],
-                r.get("reference_observation_id"),
-                r["as_found_value"],
-                r.get("as_left_value"),
-                r.get("raw_signal"),
-                r.get("raw_signal_unit_id"),
+                reading["channel_id"],
+                observation_id,
+                reading["as_found_value"],
+                reading.get("as_left_value"),
+                reading.get("raw_signal"),
+                reading.get("raw_signal_unit_id"),
             )
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
     return get_readings(conn, event_id)
+
+
+def has_record(conn: pyodbc.Connection, event_id: int) -> bool:
+    """True when the event holds a reading or a curve."""
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT CASE WHEN EXISTS (SELECT 1 FROM [dbo].[CalibrationReading] WHERE [Event_ID] = ?)"
+        " OR EXISTS (SELECT 1 FROM [dbo].[CalibrationCurve] WHERE [Event_ID] = ?)"
+        " THEN 1 ELSE 0 END",
+        event_id,
+        event_id,
+    )
+    return bool(cursor.fetchone()[0])
 
 
 # ---------------------------------------------------------------------------
 # Reference observations
 # ---------------------------------------------------------------------------
 
-CERTIFICATE_PROCEDURE_ID = 4
-MASTER_STANDARD_SAMPLE_KIND_ID = 3
-IN_SITU_COLLECTION_KIND_ID = 6
-_SCALAR = 1
+
+def _channel_profiles(cursor, channel_ids: set[int]) -> dict[int, tuple[int, int]]:
+    """Parameter and unit of each channel; ValueError for an unknown channel."""
+    profiles: dict[int, tuple[int, int]] = {}
+    for channel_id in channel_ids:
+        cursor.execute(
+            "SELECT [Parameter_ID], [Unit_ID] FROM [dbo].[Channel] WHERE [Stream_ID] = ?",
+            channel_id,
+        )
+        row = cursor.fetchone()
+        if row is None:
+            raise ValueError(f"channel {channel_id} not found.")
+        profiles[channel_id] = (row[0], row[1])
+    return profiles
 
 
-def _find_bottle(cursor, lot: str) -> tuple[int | None, dict | None]:
-    """The Master Standard sample of a lot and, if recorded, its certified value."""
+def _check_reference(cursor, position: int, reading: dict, profile: tuple[int, int]) -> None:
+    """The reference must measure the channel's parameter in the channel's unit."""
+    parameter_id, unit_id = profile
+    ref = reading.get("reference")
+    if ref is not None:
+        if ref["parameter_id"] != parameter_id or ref["unit_id"] != unit_id:
+            raise ValueError(
+                f"reading {position}: the reference must be the channel's parameter "
+                f"({parameter_id}) in the channel's unit ({unit_id})."
+            )
+        return
+    observation_id = reading.get("reference_observation_id")
+    if observation_id is None:
+        return
     cursor.execute(
         """
-        SELECT TOP 1 [Sample_ID] FROM [dbo].[Sample]
-        WHERE [Identifier] = ? AND [SampleKind_ID] = ? AND [SamplingPoint_ID] IS NULL
-          AND [ParentSample_ID] IS NULL
-        ORDER BY [Sample_ID]
-        """,
-        lot,
-        MASTER_STANDARD_SAMPLE_KIND_ID,
-    )
-    row = cursor.fetchone()
-    if row is None:
-        return None, None
-    sample_id = row[0]
-    cursor.execute(
-        """
-        SELECT la.[LabAnalysis_ID], la.[AnalysisSeries_ID], o.[Observation_ID], v.[Value], s.[Unit_ID]
-        FROM [dbo].[LabAnalysis] la
-        JOIN [dbo].[Observation] o ON o.[LabAnalysis_ID] = la.[LabAnalysis_ID]
-        JOIN [dbo].[Value] v ON v.[Observation_ID] = o.[Observation_ID]
+        SELECT 1
+        FROM [dbo].[Observation] o
+        JOIN [dbo].[LabAnalysis] la ON la.[LabAnalysis_ID] = o.[LabAnalysis_ID]
         JOIN [dbo].[AnalysisSeries] s ON s.[Stream_ID] = la.[AnalysisSeries_ID]
-        WHERE la.[Sample_ID] = ? AND la.[Procedure_ID] = ?
-        ORDER BY la.[LabAnalysis_ID]
+        WHERE o.[Observation_ID] = ? AND o.[Channel_ID] IS NULL
+          AND s.[Parameter_ID] = ? AND s.[Unit_ID] = ?
         """,
-        sample_id,
-        CERTIFICATE_PROCEDURE_ID,
+        observation_id,
+        parameter_id,
+        unit_id,
     )
-    cert = cursor.fetchone()
-    if cert is None:
-        return sample_id, None
-    return sample_id, {
-        "lab_analysis_id": cert[0], "analysis_series_id": cert[1],
-        "observation_id": cert[2], "value": cert[3], "unit_id": cert[4],
-    }
+    if cursor.fetchone() is None:
+        raise ValueError(
+            f"reading {position}: observation {observation_id} is not a lab observation "
+            "of the channel's parameter in the channel's unit."
+        )
 
 
-def create_reference_observation(conn: pyodbc.Connection, event: dict, ref: dict) -> dict:
-    """Record a standard bottle or a meter value as a lab observation, in one transaction.
+_OWNED_OBSERVATIONS = """
+    SELECT o.[Observation_ID]
+    FROM [dbo].[Observation] o
+    JOIN [dbo].[LabAnalysis] la ON la.[LabAnalysis_ID] = o.[LabAnalysis_ID]
+    JOIN [dbo].[LabExperiment] x ON x.[LabExperiment_ID] = la.[LabExperiment_ID]
+    WHERE x.[Event_ID] = ?
+"""
 
-    A bottle (no sampling point) is a laboratory-prepared Master Standard whose
-    certified value is a LabAnalysis under the manufacturer-certificate procedure.
-    A meter value is an in-situ sample at the sampling point, analysed by the meter.
-    Both land in the event's own LabExperiment and in the series for that
-    parameter, sampling point and laboratory, which later references reuse.
-    """
-    cursor = conn.cursor()
-    is_bottle = ref.get("sampling_point_id") is None
-    bottle_sample_id = None
-    if is_bottle:
-        bottle_sample_id, certified = _find_bottle(cursor, ref["lot"])
-        if certified is not None:
-            if certified["unit_id"] != ref["unit_id"] or not math.isclose(
-                certified["value"], ref["value"]
-            ):
-                raise ValueError(
-                    f"Lot {ref['lot']} is already certified at a different value or unit; "
-                    "a bottle has one certified value."
-                )
-            return {
-                "observation_id": certified["observation_id"],
-                "sample_id": bottle_sample_id,
-                "lab_analysis_id": certified["lab_analysis_id"],
-                "analysis_series_id": certified["analysis_series_id"],
-            }
+
+def _guard_owned_references(cursor, event_id: int) -> None:
+    """Refuse to drop references another event's reading still points at."""
+    cursor.execute(
+        f"""
+        SELECT TOP 1 r.[Event_ID] FROM [dbo].[CalibrationReading] r
+        WHERE r.[Event_ID] <> ? AND r.[ReferenceObservation_ID] IN ({_OWNED_OBSERVATIONS})
+        """,
+        event_id,
+        event_id,
+    )
+    other = cursor.fetchone()
+    if other is not None:
+        raise ConflictError(
+            f"Event {event_id}'s reference measurements are used by a reading of "
+            f"event {other[0]}; remove that reading first."
+        )
+
+
+def _delete_owned_references(cursor, event_id: int) -> None:
+    """Remove the event's meter references. Bottles are not owned and stay."""
+    cursor.execute(
+        f"SELECT DISTINCT la.[Sample_ID] FROM [dbo].[LabAnalysis] la "
+        "JOIN [dbo].[LabExperiment] x ON x.[LabExperiment_ID] = la.[LabExperiment_ID] "
+        "WHERE x.[Event_ID] = ?",
+        event_id,
+    )
+    sample_ids = [row[0] for row in cursor.fetchall()]
+    cursor.execute(
+        f"DELETE FROM [dbo].[Value] WHERE [Observation_ID] IN ({_OWNED_OBSERVATIONS})", event_id
+    )
+    cursor.execute(
+        f"DELETE FROM [dbo].[Observation] WHERE [Observation_ID] IN ({_OWNED_OBSERVATIONS})",
+        event_id,
+    )
+    cursor.execute(
+        "DELETE FROM [dbo].[LabAnalysis] WHERE [LabExperiment_ID] IN"
+        " (SELECT [LabExperiment_ID] FROM [dbo].[LabExperiment] WHERE [Event_ID] = ?)",
+        event_id,
+    )
+    cursor.execute("DELETE FROM [dbo].[LabExperiment] WHERE [Event_ID] = ?", event_id)
+    for sample_id in sample_ids:
+        cursor.execute(
+            "DELETE FROM [dbo].[Sample] WHERE [Sample_ID] = ? AND [SampleKind_ID] <> ?"
+            " AND NOT EXISTS (SELECT 1 FROM [dbo].[LabAnalysis] WHERE [Sample_ID] = ?)",
+            sample_id,
+            SAMPLE_KIND_MASTER_STANDARD,
+            sample_id,
+        )
+
+
+def delete_event_references(cursor, event_id: int) -> None:
+    """Remove the meter references an event owns, before the event itself goes."""
+    _guard_owned_references(cursor, event_id)
+    _delete_owned_references(cursor, event_id)
+
+
+def _reference_series(tx, ref: dict, name: str) -> int:
+    """The analysis series of the reference's parameter; its unit must be the reference's."""
+    cursor = tx.cursor()
     cursor.execute(
         "SELECT [Parameter] FROM [dbo].[Parameter] WHERE [Parameter_ID] = ?", ref["parameter_id"]
     )
@@ -185,116 +271,227 @@ def create_reference_observation(conn: pyodbc.Connection, event: dict, ref: dict
     if row is None:
         raise ValueError(f"Parameter {ref['parameter_id']} not found.")
     series_id = ingestion_repository.find_or_create_analysis_series(
-        conn,
+        tx,
         parameter_id=ref["parameter_id"],
         sampling_point_id=ref.get("sampling_point_id"),
-        value_kind_id=_SCALAR,
+        value_kind_id=VALUE_KIND_SCALAR,
         unit_id=ref["unit_id"],
-        name=f"{row[0]} {'reference standard' if is_bottle else 'meter reference'}",
+        name=f"{row[0]} {name}",
         laboratory_id=ref.get("laboratory_id"),
     )
     cursor.execute("SELECT [Unit_ID] FROM [dbo].[AnalysisSeries] WHERE [Stream_ID] = ?", series_id)
     if cursor.fetchone()[0] != ref["unit_id"]:
-        raise ValueError(
+        raise ConflictError(
             "The reference series for this parameter is kept in another unit; "
             "enter the value in that unit."
         )
+    return series_id
 
-    experiment_name = f"Reference measurements of event {event['event_id']}"
+
+def _record_observation(
+    cursor, *, experiment_id, series_id, sample_id, ref: dict, when, procedure_id
+) -> int:
+    """LabAnalysis, Observation and Value of one reference; returns the observation id."""
     cursor.execute(
-        "SELECT TOP 1 [LabExperiment_ID] FROM [dbo].[LabExperiment] WHERE [Name] = ?",
-        experiment_name,
+        """
+        INSERT INTO [dbo].[LabAnalysis]
+            ([LabExperiment_ID], [AnalysisSeries_ID], [Sample_ID], [Replicate],
+             [Laboratory_ID], [Procedure_ID], [Equipment_ID])
+        OUTPUT INSERTED.[LabAnalysis_ID]
+        VALUES (?, ?, ?, 1, ?, ?, ?)
+        """,
+        experiment_id,
+        series_id,
+        sample_id,
+        ref.get("laboratory_id"),
+        procedure_id,
+        ref.get("equipment_id"),
     )
-    found = cursor.fetchone()
-    try:
-        if found is not None:
-            experiment_id = found[0]
-        else:
-            cursor.execute(
-                """
-                INSERT INTO [dbo].[LabExperiment] ([Name], [ExperimentDateTime])
-                OUTPUT INSERTED.[LabExperiment_ID]
-                VALUES (?, ?)
-                """,
-                experiment_name,
-                event["start_datetime"],
-            )
-            experiment_id = cursor.fetchone()[0]
+    analysis_id = cursor.fetchone()[0]
+    cursor.execute(
+        """
+        INSERT INTO [dbo].[Observation] ([Channel_ID], [LabAnalysis_ID], [Timestamp], [ValueKind_ID])
+        OUTPUT INSERTED.[Observation_ID]
+        VALUES (NULL, ?, ?, ?)
+        """,
+        analysis_id,
+        when,
+        VALUE_KIND_SCALAR,
+    )
+    observation_id = cursor.fetchone()[0]
+    cursor.execute(
+        "INSERT INTO [dbo].[Value] ([Observation_ID], [Value]) VALUES (?, ?)",
+        observation_id,
+        ref["value"],
+    )
+    return observation_id
 
-        if bottle_sample_id is not None:
-            sample_id = bottle_sample_id
-        else:
-            cursor.execute(
-                """
-                SELECT ISNULL(MAX([Replicate]), 0) FROM [dbo].[Sample]
-                WHERE [SampleDateTimeStart] = ?
-                  AND (([SamplingPoint_ID] IS NULL AND ? IS NULL) OR [SamplingPoint_ID] = ?)
-                """,
-                event["start_datetime"],
-                ref.get("sampling_point_id"),
-                ref.get("sampling_point_id"),
+
+def _find_bottle(cursor, lot: str) -> dict | None:
+    """The Master Standard sample of a lot with its certificate, if recorded."""
+    cursor.execute(
+        """
+        SELECT [Sample_ID], [SampleDateTimeStart] FROM [dbo].[Sample]
+        WHERE [Identifier] = ? AND [SampleKind_ID] = ?
+        """,
+        lot,
+        SAMPLE_KIND_MASTER_STANDARD,
+    )
+    row = cursor.fetchone()
+    if row is None:
+        return None
+    bottle = {"sample_id": row[0], "certificate_date": row[1], "certified": None}
+    cursor.execute(
+        """
+        SELECT o.[Observation_ID], v.[Value], s.[Unit_ID]
+        FROM [dbo].[LabAnalysis] la
+        JOIN [dbo].[Observation] o ON o.[LabAnalysis_ID] = la.[LabAnalysis_ID]
+        JOIN [dbo].[Value] v ON v.[Observation_ID] = o.[Observation_ID]
+        JOIN [dbo].[AnalysisSeries] s ON s.[Stream_ID] = la.[AnalysisSeries_ID]
+        WHERE la.[Sample_ID] = ? AND la.[Procedure_ID] = ?
+        ORDER BY la.[LabAnalysis_ID]
+        """,
+        row[0],
+        PROCEDURE_MANUFACTURER_CERTIFICATE,
+    )
+    cert = cursor.fetchone()
+    if cert is not None:
+        bottle["certified"] = {"observation_id": cert[0], "value": cert[1], "unit_id": cert[2]}
+    return bottle
+
+
+def _bottle_observation(tx, ref: dict) -> int:
+    """The certified observation of a standard bottle, recording the bottle the first time."""
+    cursor = tx.cursor()
+    lot = ref["lot"]
+    given_date = _utc_naive(ref["certificate_date"]) if ref.get("certificate_date") else None
+    bottle = _find_bottle(cursor, lot)
+    if bottle is not None and given_date is not None and given_date != bottle["certificate_date"]:
+        raise ValueError(
+            f"Lot {lot} has the certificate date {bottle['certificate_date']:%Y-%m-%d %H:%M}; "
+            "a lot has one certificate date."
+        )
+    if bottle is not None and bottle["certified"] is not None:
+        certified = bottle["certified"]
+        if certified["unit_id"] != ref["unit_id"] or not math.isclose(certified["value"], ref["value"]):
+            raise ValueError(
+                f"Lot {lot} is already certified at a different value or unit; "
+                "a bottle has one certified value."
             )
-            replicate = cursor.fetchone()[0] + 1
-            cursor.execute(
+        return certified["observation_id"]
+    if bottle is None and given_date is None:
+        raise ValueError(
+            f"Lot {lot} is new: give its certificate_date (when the value was certified)."
+        )
+    certificate_date = bottle["certificate_date"] if bottle else given_date
+    series_id = _reference_series(tx, ref, "reference standard")
+    if bottle is None:
+        cursor.execute(
+            """
+            INSERT INTO [dbo].[Sample] ([SampleKind_ID], [SampleDateTimeStart], [Identifier])
+            OUTPUT INSERTED.[Sample_ID]
+            VALUES (?, ?, ?)
+            """,
+            SAMPLE_KIND_MASTER_STANDARD,
+            certificate_date,
+            lot,
+        )
+        sample_id = cursor.fetchone()[0]
+    else:
+        sample_id = bottle["sample_id"]
+    cursor.execute(
+        """
+        INSERT INTO [dbo].[LabExperiment] ([Name], [ExperimentDateTime])
+        OUTPUT INSERTED.[LabExperiment_ID]
+        VALUES (?, ?)
+        """,
+        f"Certificate of lot {lot}",
+        certificate_date,
+    )
+    return _record_observation(
+        cursor,
+        experiment_id=cursor.fetchone()[0],
+        series_id=series_id,
+        sample_id=sample_id,
+        ref=ref,
+        when=certificate_date,
+        procedure_id=PROCEDURE_MANUFACTURER_CERTIFICATE,
+    )
+
+
+class _MeterReferences:
+    """Writes the meter values of one event into its own experiment.
+
+    Samples at one sampling point are numbered as replicates in request order:
+    the n-th value of a parameter at a point is replicate n, and values of other
+    parameters share the replicate's sample.
+    """
+
+    def __init__(self, tx, event: dict) -> None:
+        self._tx = tx
+        self._cursor = tx.cursor()
+        self._event = event
+        self._experiment_id: int | None = None
+        self._base: dict[int, int] = {}
+        self._seen: dict[tuple[int, int], int] = {}
+        self._samples: dict[tuple[int, int], int] = {}
+
+    def _experiment(self) -> int:
+        if self._experiment_id is None:
+            self._cursor.execute(
+                """
+                INSERT INTO [dbo].[LabExperiment] ([Name], [ExperimentDateTime], [Event_ID])
+                OUTPUT INSERTED.[LabExperiment_ID]
+                VALUES (?, ?, ?)
+                """,
+                f"Reference measurements of event {self._event['event_id']}",
+                self._event["start_datetime"],
+                self._event["event_id"],
+            )
+            self._experiment_id = self._cursor.fetchone()[0]
+        return self._experiment_id
+
+    def _sample(self, point_id: int, parameter_id: int) -> int:
+        n = self._seen.get((point_id, parameter_id), 0) + 1
+        self._seen[(point_id, parameter_id)] = n
+        if point_id not in self._base:
+            self._cursor.execute(
+                "SELECT ISNULL(MAX([Replicate]), 0) FROM [dbo].[Sample]"
+                " WHERE [SamplingPoint_ID] = ? AND [SampleKind_ID] = ? AND [SampleDateTimeStart] = ?",
+                point_id,
+                SAMPLE_KIND_FIELD,
+                self._event["start_datetime"],
+            )
+            self._base[point_id] = self._cursor.fetchone()[0]
+        if (point_id, n) not in self._samples:
+            self._cursor.execute(
                 """
                 INSERT INTO [dbo].[Sample]
                     ([SamplingPoint_ID], [SampleKind_ID], [SampleCollectionKind_ID],
-                     [SampleDateTimeStart], [Replicate], [Identifier])
+                     [SampleDateTimeStart], [Replicate])
                 OUTPUT INSERTED.[Sample_ID]
-                VALUES (?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?)
                 """,
-                ref.get("sampling_point_id"),
-                MASTER_STANDARD_SAMPLE_KIND_ID if is_bottle else None,
-                None if is_bottle else IN_SITU_COLLECTION_KIND_ID,
-                event["start_datetime"],
-                replicate,
-                ref.get("lot") if is_bottle else None,
+                point_id,
+                SAMPLE_KIND_FIELD,
+                SAMPLE_COLLECTION_KIND_IN_SITU,
+                self._event["start_datetime"],
+                self._base[point_id] + n,
             )
-            sample_id = cursor.fetchone()[0]
+            self._samples[(point_id, n)] = self._cursor.fetchone()[0]
+        return self._samples[(point_id, n)]
 
-        cursor.execute(
-            """
-            INSERT INTO [dbo].[LabAnalysis]
-                ([LabExperiment_ID], [AnalysisSeries_ID], [Sample_ID], [Replicate],
-                 [Laboratory_ID], [Procedure_ID], [Equipment_ID])
-            OUTPUT INSERTED.[LabAnalysis_ID]
-            VALUES (?, ?, ?, 1, ?, ?, ?)
-            """,
-            experiment_id,
-            series_id,
-            sample_id,
-            ref.get("laboratory_id"),
-            CERTIFICATE_PROCEDURE_ID if is_bottle else None,
-            ref.get("equipment_id"),
+    def record(self, ref: dict) -> int:
+        series_id = _reference_series(self._tx, ref, "meter reference")
+        return _record_observation(
+            self._cursor,
+            experiment_id=self._experiment(),
+            series_id=series_id,
+            sample_id=self._sample(ref["sampling_point_id"], ref["parameter_id"]),
+            ref=ref,
+            when=self._event["start_datetime"],
+            procedure_id=None,
         )
-        analysis_id = cursor.fetchone()[0]
-
-        cursor.execute(
-            """
-            INSERT INTO [dbo].[Observation] ([Channel_ID], [LabAnalysis_ID], [Timestamp], [ValueKind_ID])
-            OUTPUT INSERTED.[Observation_ID]
-            VALUES (NULL, ?, ?, ?)
-            """,
-            analysis_id,
-            event["start_datetime"],
-            _SCALAR,
-        )
-        observation_id = cursor.fetchone()[0]
-        cursor.execute(
-            "INSERT INTO [dbo].[Value] ([Observation_ID], [Value]) VALUES (?, ?)",
-            observation_id,
-            ref["value"],
-        )
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    return {
-        "observation_id": observation_id,
-        "sample_id": sample_id,
-        "lab_analysis_id": analysis_id,
-        "analysis_series_id": series_id,
-    }
 
 
 # ---------------------------------------------------------------------------
@@ -418,6 +615,21 @@ def delete_curve(conn: pyodbc.Connection, event_id: int, channel_id: int) -> boo
     except Exception:
         conn.rollback()
         raise
+
+
+def replace_curves(conn: pyodbc.Connection, event_id: int, curves: list[dict]) -> list[dict]:
+    """Replace all the event's curves in one transaction."""
+    with transaction(conn) as tx:
+        cursor = tx.cursor()
+        cursor.execute(
+            "DELETE FROM [dbo].[CalibrationCurveCoefficient] WHERE [CalibrationCurve_ID] IN"
+            " (SELECT [CalibrationCurve_ID] FROM [dbo].[CalibrationCurve] WHERE [Event_ID] = ?)",
+            event_id,
+        )
+        cursor.execute("DELETE FROM [dbo].[CalibrationCurve] WHERE [Event_ID] = ?", event_id)
+        for curve in curves:
+            upsert_curve(tx, event_id, curve)
+    return get_curves(conn, event_id)
 
 
 def delete_for_event(cursor, event_id: int) -> None:

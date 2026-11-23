@@ -1,0 +1,427 @@
+"""Calibration readings, references and reconstruction runs against a real database.
+
+Each test works in its own channel and event on one scratch database holding
+the v2.8.0 schema, so rows left by one test never touch another.
+"""
+
+from __future__ import annotations
+
+import re
+import uuid
+from datetime import datetime
+from unittest.mock import MagicMock
+
+import pytest
+
+from tests.tenancy.test_migration import GEN, _run
+
+pyodbc = pytest.importorskip("pyodbc")
+
+from api.v1.endpoints import calibration as calibration_endpoints  # noqa: E402
+from api.v1.endpoints import events as event_endpoints  # noqa: E402
+from api.v1.errors import ConflictError  # noqa: E402
+from api.v1.repositories import (  # noqa: E402
+    calibration_repository,
+    event_repository,
+    ingestion_repository,
+    reconstruction_repository,
+)
+from api.v1.schemas.calibration import EventRecordIn, EventRecordPatch  # noqa: E402
+from api.v1.schemas.events import EventPatch  # noqa: E402
+
+SCRIPTS = [GEN / f"v2.8.0_{part}_mssql.sql" for part in ("create", "seed", "security")]
+AMMONIUM, MG_PER_L, G_PER_L = 11, 1, 2
+CALIBRATION, CLEANING, VALIDATION = 1, 2, 7
+START = datetime(2026, 5, 1, 9, 0)
+
+
+@pytest.fixture(scope="module")
+def db(odbc_str):
+    name = f"records_{uuid.uuid4().hex[:8]}"
+    master = pyodbc.connect(re.sub(r"DATABASE=[^;]*;", "DATABASE=master;", odbc_str), autocommit=True)
+    master.execute(f"CREATE DATABASE [{name}]")
+    conn = pyodbc.connect(re.sub(r"DATABASE=[^;]*;", f"DATABASE={name};", odbc_str), autocommit=True)
+    for script in SCRIPTS:
+        _run(conn, script)
+    _run(
+        conn,
+        "INSERT INTO dbo.Organization (Name) VALUES (N'Org'); EXEC sp_set_session_context N'OrgId', 1;"
+        "INSERT INTO dbo.Site (Name) VALUES (N'Site');",
+    )
+    conn.autocommit = False
+    yield conn
+    conn.close()
+    master.execute(f"ALTER DATABASE [{name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE")
+    master.execute(f"DROP DATABASE [{name}]")
+    master.close()
+
+
+def _scalar(db, sql: str, *params):
+    return db.cursor().execute(sql, *params).fetchone()[0]
+
+
+def _count(db, table: str) -> int:
+    return _scalar(db, f"SELECT COUNT(*) FROM dbo.[{table}]")
+
+
+@pytest.fixture
+def world(db):
+    """A channel (ammonium, mg/L), an event on it and two sampling points."""
+    cur = db.cursor()
+    tag = uuid.uuid4().hex[:6]
+    stream = ingestion_repository._insert_stream(cur, ingestion_repository._STREAM_KIND_SENSOR)
+    cur.execute(
+        "INSERT INTO dbo.Channel (Stream_ID, TagName, Parameter_ID, Unit_ID) VALUES (?, ?, ?, ?)",
+        stream, f"NH4-{tag}", AMMONIUM, MG_PER_L,
+    )
+    points = [
+        cur.execute(
+            "INSERT INTO dbo.SamplingPoint (Site_ID, SamplingPoint) OUTPUT INSERTED.SamplingPoint_ID"
+            " SELECT TOP 1 Site_ID, ? FROM dbo.Site",
+            f"SP{i}-{tag}",
+        ).fetchone()[0]
+        for i in (1, 2)
+    ]
+    db.commit()
+
+    class World:
+        channel = stream
+        sampling_points = points
+
+        @staticmethod
+        def event(kind=CALIBRATION, when=START):
+            row = event_repository.insert_event(
+                db, {"event_kind_id": kind, "start_datetime": when, "channel_id": stream}
+            )
+            return row
+
+    return World
+
+
+def _meter(point: int, value: float = 98.0, **extra) -> dict:
+    return {"parameter_id": AMMONIUM, "unit_id": MG_PER_L, "value": value, "sampling_point_id": point, **extra}
+
+
+def _bottle(lot: str, value: float = 100.0, date: datetime | None = datetime(2026, 1, 15), **extra) -> dict:
+    return {"parameter_id": AMMONIUM, "unit_id": MG_PER_L, "value": value, "lot": lot,
+            "certificate_date": date, **extra}
+
+
+def _reading(channel: int, reference: dict | None = None, **extra) -> dict:
+    return {"channel_id": channel, "as_found_value": 96.0, "as_left_value": 100.0,
+            "reference": reference, **extra}
+
+
+def _reference_rows(db) -> tuple[int, ...]:
+    return tuple(_count(db, t) for t in ("Sample", "LabAnalysis", "Observation", "Value", "LabExperiment", "AnalysisSeries"))
+
+
+# ---------------------------------------------------------------------------
+# Meter references belong to their event
+# ---------------------------------------------------------------------------
+
+
+def test_saving_the_same_meter_readings_twice_leaves_the_same_rows(db, world) -> None:
+    event = world.event()
+    readings = [_reading(world.channel, _meter(world.sampling_points[0]))]
+    calibration_repository.replace_readings(db, event, readings)
+    first = _reference_rows(db), _count(db, "CalibrationReading")
+    calibration_repository.replace_readings(db, event, readings)
+    assert (_reference_rows(db), _count(db, "CalibrationReading")) == first
+
+
+def test_meter_values_at_one_point_are_replicates_in_request_order(db, world) -> None:
+    event = world.event()
+    point = world.sampling_points[0]
+    readings = [_reading(world.channel, _meter(point, 98.0)), _reading(world.channel, _meter(point, 99.0))]
+    calibration_repository.replace_readings(db, event, readings)
+    rows = db.cursor().execute(
+        "SELECT s.Replicate, v.Value FROM dbo.CalibrationReading r"
+        " JOIN dbo.Observation o ON o.Observation_ID = r.ReferenceObservation_ID"
+        " JOIN dbo.LabAnalysis la ON la.LabAnalysis_ID = o.LabAnalysis_ID"
+        " JOIN dbo.Sample s ON s.Sample_ID = la.Sample_ID"
+        " JOIN dbo.[Value] v ON v.Observation_ID = o.Observation_ID"
+        " WHERE r.Event_ID = ? ORDER BY r.CalibrationReading_ID",
+        event["event_id"],
+    ).fetchall()
+    assert [tuple(r) for r in rows] == [(1, 98.0), (2, 99.0)]
+
+
+def test_meter_samples_are_field_samples_collected_in_situ(db, world) -> None:
+    event = world.event()
+    calibration_repository.replace_readings(db, event, [_reading(world.channel, _meter(world.sampling_points[0]))])
+    kind, collection = db.cursor().execute(
+        "SELECT s.SampleKind_ID, s.SampleCollectionKind_ID FROM dbo.Sample s"
+        " JOIN dbo.LabAnalysis la ON la.Sample_ID = s.Sample_ID"
+        " JOIN dbo.LabExperiment x ON x.LabExperiment_ID = la.LabExperiment_ID WHERE x.Event_ID = ?",
+        event["event_id"],
+    ).fetchone()
+    assert (kind, collection) == (1, 6)
+
+
+def test_the_experiment_is_found_by_the_event_link_not_its_name(db, world) -> None:
+    event = world.event()
+    point = world.sampling_points[0]
+    calibration_repository.replace_readings(db, event, [_reading(world.channel, _meter(point))])
+    db.cursor().execute("UPDATE dbo.LabExperiment SET Name = N'renamed' WHERE Event_ID = ?", event["event_id"])
+    before = _reference_rows(db)
+    calibration_repository.replace_readings(db, event, [_reading(world.channel, _meter(point))])
+    assert _reference_rows(db) == before
+
+
+def test_deleting_an_event_removes_its_meter_references_and_keeps_bottles(db, world) -> None:
+    event = world.event()
+    lot = f"LOT-{uuid.uuid4().hex[:6]}"
+    baseline = _reference_rows(db)
+    calibration_repository.replace_readings(
+        db, event,
+        [_reading(world.channel, _meter(world.sampling_points[0])), _reading(world.channel, _bottle(lot))],
+    )
+    assert event_repository.delete_event(db, event["event_id"])
+    samples, analyses, observations, values, experiments, series = _reference_rows(db)
+    assert (samples, analyses, observations, values) == tuple(b + 1 for b in baseline[:4])
+    assert _scalar(db, "SELECT COUNT(*) FROM dbo.Sample WHERE Identifier = ? AND SampleKind_ID = 3", lot) == 1
+    assert experiments == baseline[4] + 1  # the bottle's certificate experiment; the event's own is gone
+    assert _scalar(db, "SELECT COUNT(*) FROM dbo.LabExperiment WHERE Event_ID IS NOT NULL AND Event_ID = ?", event["event_id"]) == 0
+    assert _scalar(db, "SELECT COUNT(*) FROM dbo.CalibrationReading WHERE Event_ID = ?", event["event_id"]) == 0
+
+
+def test_an_event_whose_references_another_event_uses_cannot_be_deleted(db, world) -> None:
+    owner, other = world.event(), world.event(when=datetime(2026, 5, 2, 9, 0))
+    calibration_repository.replace_readings(db, owner, [_reading(world.channel, _meter(world.sampling_points[0]))])
+    observation = _scalar(db, "SELECT ReferenceObservation_ID FROM dbo.CalibrationReading WHERE Event_ID = ?", owner["event_id"])
+    calibration_repository.replace_readings(
+        db, other, [{**_reading(world.channel), "reference_observation_id": observation}]
+    )
+    with pytest.raises(ConflictError, match="remove that reading first"):
+        event_repository.delete_event(db, owner["event_id"])
+    db.rollback()
+    assert _scalar(db, "SELECT COUNT(*) FROM dbo.Event WHERE Event_ID = ?", owner["event_id"]) == 1
+
+
+# ---------------------------------------------------------------------------
+# Bottles are shared and certified once
+# ---------------------------------------------------------------------------
+
+
+def test_a_lot_is_one_sample_however_many_events_use_it(db, world) -> None:
+    lot = f"LOT-{uuid.uuid4().hex[:6]}"
+    first, second = world.event(), world.event(when=datetime(2026, 5, 3, 9, 0))
+    calibration_repository.replace_readings(db, first, [_reading(world.channel, _bottle(lot))])
+    calibration_repository.replace_readings(db, second, [_reading(world.channel, _bottle(lot, date=None))])
+    assert _scalar(db, "SELECT COUNT(*) FROM dbo.Sample WHERE Identifier = ?", lot) == 1
+    refs = db.cursor().execute(
+        "SELECT DISTINCT ReferenceObservation_ID FROM dbo.CalibrationReading WHERE Event_ID IN (?, ?)",
+        first["event_id"], second["event_id"],
+    ).fetchall()
+    assert len(refs) == 1
+
+
+def test_a_bottles_sample_date_is_its_certificate_date(db, world) -> None:
+    lot = f"LOT-{uuid.uuid4().hex[:6]}"
+    calibration_repository.replace_readings(db, world.event(), [_reading(world.channel, _bottle(lot, date=datetime(2025, 12, 1, 8, 30)))])
+    assert _scalar(db, "SELECT SampleDateTimeStart FROM dbo.Sample WHERE Identifier = ?", lot) == datetime(2025, 12, 1, 8, 30)
+
+
+def test_a_new_lot_needs_its_certificate_date(db, world) -> None:
+    reading = _reading(world.channel, _bottle(f"L-{uuid.uuid4().hex[:6]}", date=None))
+    with pytest.raises(ValueError, match="give its certificate_date"):
+        calibration_repository.replace_readings(db, world.event(), [reading])
+    db.rollback()
+
+
+def test_a_known_lot_keeps_its_certified_value_date_and_unit(db, world) -> None:
+    lot = f"LOT-{uuid.uuid4().hex[:6]}"
+    event = world.event()
+    calibration_repository.replace_readings(db, event, [_reading(world.channel, _bottle(lot))])
+    for ref, message in [
+        (_bottle(lot, value=101.0), "different value or unit"),
+        (_bottle(lot, date=datetime(2026, 2, 1)), "one certificate date"),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            calibration_repository.replace_readings(db, event, [_reading(world.channel, ref)])
+        db.rollback()
+
+
+def test_the_database_allows_one_bottle_sample_per_lot(db) -> None:
+    lot = f"LOT-{uuid.uuid4().hex[:6]}"
+    cur = db.cursor()
+    insert = (
+        "INSERT INTO dbo.Sample (SampleKind_ID, Identifier, SampleDateTimeStart, Replicate)"
+        " VALUES (3, ?, SYSUTCDATETIME(), ?)"
+    )
+    cur.execute(insert, lot, 1)
+    with pytest.raises(pyodbc.IntegrityError, match="UQ_Sample_MasterStandardLot"):
+        cur.execute(insert, lot, 2)
+    db.rollback()
+
+
+# ---------------------------------------------------------------------------
+# What a reference may be
+# ---------------------------------------------------------------------------
+
+
+def test_a_reference_must_be_in_the_channels_unit(db, world) -> None:
+    with pytest.raises(ValueError, match="channel's unit"):
+        calibration_repository.replace_readings(
+            db, world.event(), [_reading(world.channel, _meter(world.sampling_points[0], unit_id=G_PER_L))]
+        )
+    db.rollback()
+
+
+def test_a_sensor_observation_is_not_a_reference(db, world) -> None:
+    cur = db.cursor()
+    sensor_obs = cur.execute(
+        "INSERT INTO dbo.Observation (Channel_ID, [Timestamp], ValueKind_ID) OUTPUT INSERTED.Observation_ID"
+        " VALUES (?, SYSUTCDATETIME(), 1)", world.channel,
+    ).fetchone()[0]
+    with pytest.raises(ValueError, match="not a lab observation"):
+        calibration_repository.replace_readings(
+            db, world.event(), [{**_reading(world.channel), "reference_observation_id": sensor_obs}]
+        )
+    db.rollback()
+
+
+def test_a_failed_save_leaves_no_reference_rows(db, world) -> None:
+    lot = f"LOT-{uuid.uuid4().hex[:6]}"
+    calibration_repository.replace_readings(db, world.event(), [_reading(world.channel, _bottle(lot))])
+    event = world.event(when=datetime(2026, 5, 4, 9, 0))
+    before = _reference_rows(db), _count(db, "CalibrationReading")
+    readings = [
+        _reading(world.channel, _meter(world.sampling_points[1])),
+        _reading(world.channel, _bottle(lot, value=555.0)),
+    ]
+    with pytest.raises(ValueError):
+        calibration_repository.replace_readings(db, event, readings)
+    db.rollback()
+    assert (_reference_rows(db), _count(db, "CalibrationReading")) == before
+
+
+# ---------------------------------------------------------------------------
+# Event rules
+# ---------------------------------------------------------------------------
+
+
+def test_an_event_with_readings_refuses_a_kind_change(db, world) -> None:
+    event = world.event()
+    calibration_repository.replace_readings(db, event, [_reading(world.channel, _bottle(f"L-{uuid.uuid4().hex[:6]}"))])
+    with pytest.raises(ConflictError):
+        event_endpoints.update_event(event["event_id"], EventPatch(event_kind_id=CLEANING), conn=db)
+    event_endpoints.update_event(event["event_id"], EventPatch(notes="fine"), conn=db)
+
+
+def test_record_is_all_or_nothing(db, world) -> None:
+    before = _count(db, "Event"), _reference_rows(db)
+    body = EventRecordIn(
+        event={"event_kind_id": CALIBRATION, "start_datetime": START, "channel_id": world.channel},
+        readings=[
+            {"channel_id": world.channel, "as_found_value": 1.0,
+             "reference": _meter(world.sampling_points[0])},
+            {"channel_id": world.channel, "as_found_value": 1.0,
+             "reference": _bottle("L-bad", date=None)},
+        ],
+    )
+    with pytest.raises(Exception):
+        calibration_endpoints.post_event_record(body, conn=db)
+    db.rollback()
+    assert (_count(db, "Event"), _reference_rows(db)) == before
+
+
+def test_record_saves_event_readings_references_and_curve_together(db, world) -> None:
+    body = EventRecordIn(
+        event={"event_kind_id": CALIBRATION, "start_datetime": START, "channel_id": world.channel},
+        readings=[{"channel_id": world.channel, "as_found_value": 96.0, "as_left_value": 100.0,
+                   "reference": _bottle(f"L-{uuid.uuid4().hex[:6]}")}],
+        curves=[{"channel_id": world.channel, "input_unit_id": MG_PER_L,
+                 "coefficients": [{"power": 0, "value": 0.4}, {"power": 1, "value": 1.02}]}],
+    )
+    out = calibration_endpoints.post_event_record(body, conn=db)
+    assert len(out.readings) == 1 and len(out.curves) == 1
+    replaced = calibration_endpoints.put_event_record(
+        out.event.event_id, EventRecordPatch(readings=[], curves=[]), conn=db
+    )
+    assert replaced.readings == [] and replaced.curves == []
+
+
+# ---------------------------------------------------------------------------
+# Constraints
+# ---------------------------------------------------------------------------
+
+
+def test_an_event_has_at_most_one_reference_experiment(db, world) -> None:
+    event = world.event()
+    cur = db.cursor()
+    cur.execute("INSERT INTO dbo.LabExperiment (Name, Event_ID) VALUES (N'a', ?)", event["event_id"])
+    with pytest.raises(pyodbc.IntegrityError, match="UQ_LabExperiment_Event"):
+        cur.execute("INSERT INTO dbo.LabExperiment (Name, Event_ID) VALUES (N'b', ?)", event["event_id"])
+    db.rollback()
+
+
+# ---------------------------------------------------------------------------
+# Reconstruction runs
+# ---------------------------------------------------------------------------
+
+
+def _values(offset: float = 0.0) -> list[dict]:
+    return [{"timestamp": datetime(2026, 5, d), "value": d + offset} for d in (1, 2, 3)]
+
+
+def _runs(db) -> tuple[int, int]:
+    return _count(db, "ProcessingStep"), _count(db, "Channel")
+
+
+def test_saving_the_same_recipe_twice_is_one_run(db, world) -> None:
+    recipe = {"events": [{"event_id": 1, "basis": "reported"}]}
+    first = reconstruction_repository.upsert_reconstructed_series(db, world.channel, recipe, _values())
+    counts = _runs(db)
+    second = reconstruction_repository.upsert_reconstructed_series(db, world.channel, recipe, _values())
+    assert (first["status"], second["status"]) == ("created", "unchanged")
+    assert second["channel_id"] == first["channel_id"] and second["rows_written"] == 0
+    assert _runs(db) == counts
+
+
+def test_a_changed_history_is_a_new_run_and_the_old_one_stays(db, world) -> None:
+    recipe = {"events": [{"event_id": 1, "basis": "reported"}]}
+    first = reconstruction_repository.upsert_reconstructed_series(db, world.channel, recipe, _values())
+    changed = reconstruction_repository.upsert_reconstructed_series(
+        db, world.channel, {"events": [{"event_id": 1, "basis": "estimated"}]}, _values()
+    )
+    assert changed["status"] == "created"
+    assert changed["channel_id"] != first["channel_id"]
+    assert changed["processing_step_id"] != first["processing_step_id"]
+    runs = reconstruction_repository.list_runs(db, world.channel)
+    assert [r["channel_id"] for r in runs] == [changed["channel_id"], first["channel_id"]]
+    assert _scalar(db, "SELECT COUNT(*) FROM dbo.Observation WHERE Channel_ID = ?", first["channel_id"]) == 3
+
+
+def test_the_same_parameters_with_other_values_are_a_new_run(db, world) -> None:
+    recipe = {"events": []}
+    first = reconstruction_repository.upsert_reconstructed_series(db, world.channel, recipe, _values())
+    other = reconstruction_repository.upsert_reconstructed_series(db, world.channel, recipe, _values(0.5))
+    assert other["channel_id"] != first["channel_id"]
+
+
+def test_the_key_order_of_a_recipe_does_not_make_a_new_run(db, world) -> None:
+    first = reconstruction_repository.upsert_reconstructed_series(db, world.channel, {"a": 1, "b": 2}, _values())
+    again = reconstruction_repository.upsert_reconstructed_series(db, world.channel, {"b": 2, "a": 1}, _values())
+    assert again["status"] == "unchanged" and again["channel_id"] == first["channel_id"]
+
+
+def test_a_reconstructed_channel_cannot_be_reconstructed(db, world) -> None:
+    run = reconstruction_repository.upsert_reconstructed_series(db, world.channel, {"x": 1}, _values())
+    with pytest.raises(ValueError, match="itself a reconstruction"):
+        reconstruction_repository.upsert_reconstructed_series(db, run["channel_id"], {"x": 1}, _values())
+    db.rollback()
+
+
+def test_the_database_refuses_two_steps_with_one_recipe(db, world) -> None:
+    cur = db.cursor()
+    insert = (
+        "INSERT INTO dbo.ProcessingStep (Name, MethodName, OperationKind_ID, MethodParameters)"
+        " VALUES (N'u', N'undo_adjustments', 8, ?)"
+    )
+    text = f'{{"unique": "{uuid.uuid4().hex}"}}'
+    cur.execute(insert, text)
+    with pytest.raises(pyodbc.IntegrityError, match="UQ_ProcessingStep_Reconstruction"):
+        cur.execute(insert, text)
+    db.rollback()

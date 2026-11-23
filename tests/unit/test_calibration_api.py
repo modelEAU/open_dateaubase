@@ -15,11 +15,16 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from api.v1.endpoints import calibration as endpoints
+from api.v1.errors import ConflictError
 from api.v1.schemas.calibration import (
     CalibrationCoefficient,
     CalibrationCurveIn,
     CalibrationReadingIn,
+    EventRecordIn,
+    EventRecordPatch,
+    ReferenceIn,
 )
+from api.v1.services import calibration_rules as rules
 
 CALIBRATION, CLEANING, REPAIR, VALIDATION = 1, 2, 3, 7
 START = datetime(2026, 3, 1, 9, 0, tzinfo=timezone.utc)
@@ -34,12 +39,20 @@ class FakeCalibrationRepository:
         self.equipment_channels = equipment_channels or {}
         self._ids = count(1)
 
-    def replace_readings(self, conn, event_id, readings):
+    def replace_readings(self, conn, event, readings):
+        event_id = event["event_id"]
         self.readings[event_id] = [
             {"calibration_reading_id": next(self._ids), "event_id": event_id, **r}
             for r in readings
         ]
         return self.readings[event_id]
+
+    def replace_curves(self, conn, event_id, curves):
+        self.curves = {k: v for k, v in self.curves.items() if k[0] != event_id}
+        return [self.upsert_curve(conn, event_id, c) for c in curves]
+
+    def has_record(self, conn, event_id):
+        return bool(self.readings.get(event_id)) or any(e == event_id for e, _ in self.curves)
 
     def get_readings(self, conn, event_id):
         return self.readings.get(event_id, [])
@@ -322,6 +335,10 @@ def test_routes_are_registered() -> None:
         ("GET", "/events/{event_id}/curve"),
         ("DELETE", "/events/{event_id}/curve"),
         ("GET", "/channels/{channel_id}/calibration-history"),
+        ("POST", "/events/record"),
+        ("PUT", "/events/{event_id}/record"),
+        ("PUT", "/channels/{channel_id}/reconstructed"),
+        ("GET", "/channels/{channel_id}/reconstructed"),
     ]:
         assert (method, path) in routes, (method, path)
 
@@ -337,3 +354,125 @@ def test_query_parameters_are_exposed() -> None:
 
     assert params("/events/{event_id}/curve", "delete") == {"channel_id": True}
     assert params("/channels/{channel_id}/calibration-history", "get") == {"from": False, "to": False}
+
+
+# ---------------------------------------------------------------------------
+# References carried by a reading
+# ---------------------------------------------------------------------------
+
+BOTTLE = {"parameter_id": 11, "unit_id": 1, "value": 100.0, "lot": "LOT-1"}
+METER = {"parameter_id": 11, "unit_id": 1, "value": 98.0, "sampling_point_id": 4}
+
+
+def test_reading_takes_an_id_or_a_reference_not_both() -> None:
+    with pytest.raises(ValidationError, match="not both"):
+        _reading(reference=ReferenceIn(**BOTTLE))
+
+
+@pytest.mark.parametrize(
+    "ref, message",
+    [
+        ({**BOTTLE, "sampling_point_id": 4}, "not both"),
+        ({"parameter_id": 11, "unit_id": 1, "value": 1.0}, "needs a lot"),
+        ({**METER, "certificate_date": START}, "only applies to a standard bottle"),
+    ],
+)
+def test_reference_is_a_bottle_xor_a_meter_value(ref: dict, message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        ReferenceIn(**ref)
+
+
+def test_reading_with_an_inline_reference_satisfies_the_reference_rule(monkeypatch, repo) -> None:
+    _use_event(monkeypatch, _event(VALIDATION))
+    body = [_reading(reference_observation_id=None, reference=ReferenceIn(**METER))]
+    assert len(endpoints.put_event_readings(10, body, conn=MagicMock())) == 1
+
+
+def test_a_channel_has_one_reading_per_reference(monkeypatch, repo) -> None:
+    _use_event(monkeypatch, _event(CLEANING))
+    body = [_reading(reference_observation_id=None), _reading(reference_observation_id=None)]
+    with pytest.raises(HTTPException) as exc:
+        endpoints.put_event_readings(10, body, conn=MagicMock())
+    status, detail = _status(exc)
+    assert status == 422 and "reading 2" in detail
+
+
+def test_two_curves_for_one_channel_are_rejected(monkeypatch, repo) -> None:
+    _use_event(monkeypatch, _event(CALIBRATION))
+    endpoints.event_repository.update_event.return_value = {**EVENT_ROW, "is_instantaneous": False}
+    with pytest.raises(HTTPException) as exc:
+        endpoints.put_event_record(
+            10, EventRecordPatch(readings=[], curves=[_curve(), _curve()]), conn=MagicMock()
+        )
+    assert exc.value.status_code == 422 and "more than one curve" in _status(exc)[1]
+
+
+# ---------------------------------------------------------------------------
+# Changing an event that holds a record
+# ---------------------------------------------------------------------------
+
+EVENT_ROW = {"event_id": 10, "event_kind_id": CALIBRATION, "start_datetime": START.replace(tzinfo=None), "channel_id": 5}
+
+
+@pytest.mark.parametrize(
+    "change", [{"event_kind_id": CLEANING}, {"channel_id": 6}, {"start_datetime": datetime(2026, 3, 2)}]
+)
+def test_event_with_a_record_cannot_change_kind_target_or_start(change: dict) -> None:
+    with pytest.raises(ConflictError, match="delete its readings"):
+        rules.check_event_change(EVENT_ROW, change, has_record=True)
+
+
+@pytest.mark.parametrize(
+    "changes, has_record",
+    [
+        ({"event_kind_id": CLEANING}, False),
+        ({"notes": "x", "event_kind_id": CALIBRATION, "start_datetime": START}, True),
+    ],
+)
+def test_event_changes_that_orphan_nothing_are_accepted(changes: dict, has_record: bool) -> None:
+    rules.check_event_change(EVENT_ROW, changes, has_record)
+
+
+def test_update_event_endpoint_refuses_a_kind_change_when_readings_exist(monkeypatch, repo) -> None:
+    from api.v1.endpoints import events
+    from api.v1.schemas.events import EventPatch
+
+    monkeypatch.setattr(events.event_repository, "get_event_by_id", lambda conn, eid: EVENT_ROW)
+    monkeypatch.setattr(events.calibration_repository, "has_record", lambda conn, eid: True)
+    with pytest.raises(ConflictError):
+        events.update_event(10, EventPatch(event_kind_id=CLEANING), conn=MagicMock())
+
+
+# ---------------------------------------------------------------------------
+# Atomic record
+# ---------------------------------------------------------------------------
+
+
+def test_record_creates_the_event_and_saves_its_readings(monkeypatch, repo) -> None:
+    monkeypatch.setattr(
+        endpoints.event_repository, "insert_event", lambda conn, data: {**EVENT_ROW, **data, "event_id": 10, "is_instantaneous": False}
+    )
+    body = EventRecordIn(
+        event={"event_kind_id": CALIBRATION, "start_datetime": START, "channel_id": 5},
+        readings=[_reading()],
+        curves=[_curve()],
+    )
+    out = endpoints.post_event_record(body, conn=MagicMock())
+    assert out.event.event_id == 10 and len(out.readings) == 1 and len(out.curves) == 1
+
+
+def test_record_that_fails_validation_is_422_and_rolls_back(monkeypatch, repo) -> None:
+    monkeypatch.setattr(
+        endpoints.event_repository, "insert_event", lambda conn, data: {**EVENT_ROW, **data, "event_id": 10, "is_instantaneous": False}
+    )
+    conn = MagicMock()
+    body = EventRecordIn(
+        event={"event_kind_id": CALIBRATION, "start_datetime": START, "channel_id": 5},
+        readings=[_reading(reference_observation_id=None)],
+    )
+    with pytest.raises(HTTPException) as exc:
+        endpoints.post_event_record(body, conn=conn)
+    assert exc.value.status_code == 422
+    conn.rollback.assert_called()
+    conn.commit.assert_not_called()
+    assert repo.readings == {}

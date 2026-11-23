@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import pyodbc
 
+from api.database import transaction
+
 from . import calibration_repository
 
 # ---------------------------------------------------------------------------
@@ -299,13 +301,10 @@ def update_event(conn: pyodbc.Connection, event_id: int, data: dict) -> dict | N
 
 
 def delete_event(conn: pyodbc.Connection, event_id: int) -> bool:
-    """Hard-delete an Event row and its calibration readings and curves."""
-    cursor = conn.cursor()
-    try:
+    """Hard-delete an Event with its readings, curves and meter references."""
+    with transaction(conn) as tx:
+        cursor = tx.cursor()
         calibration_repository.delete_for_event(cursor, event_id)
+        calibration_repository.delete_event_references(cursor, event_id)
         cursor.execute("DELETE FROM [dbo].[Event] WHERE [Event_ID] = ?", event_id)
-        conn.commit()
         return cursor.rowcount > 0
-    except Exception:
-        conn.rollback()
-        raise

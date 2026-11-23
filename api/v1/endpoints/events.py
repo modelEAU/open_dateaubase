@@ -11,7 +11,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from api.database import get_db
 from ..dependencies import PLATFORM_ADMIN_ONLY
-from ..repositories import event_repository
+from ..repositories import calibration_repository, event_repository
+from ..services import calibration_rules as rules
 from ..schemas.events import EventIn, EventKindIn, EventKindOut, EventOut, EventPatch
 
 
@@ -111,15 +112,17 @@ def get_event(event_id: int, conn=Depends(get_db)):
 @events_router.put("/{event_id}", response_model=EventOut)
 def update_event(event_id: int, body: EventPatch, conn=Depends(get_db)):
     """Partial-update an Event (fields omitted or None are left unchanged)."""
-    row = event_repository.update_event(conn, event_id, body.model_dump(exclude_none=True))
-    if row is None:
+    current = event_repository.get_event_by_id(conn, event_id)
+    if current is None:
         raise HTTPException(status_code=404, detail=f"Event {event_id} not found.")
-    return EventOut(**row)
+    changes = body.model_dump(exclude_none=True)
+    rules.check_event_change(current, changes, calibration_repository.has_record(conn, event_id))
+    return EventOut(**event_repository.update_event(conn, event_id, changes))
 
 
 @events_router.delete("/{event_id}", status_code=204)
 def delete_event(event_id: int, conn=Depends(get_db)):
-    """Hard-delete an Event by ID."""
+    """Hard-delete an Event with its readings, curves and meter references."""
     deleted = event_repository.delete_event(conn, event_id)
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Event {event_id} not found.")

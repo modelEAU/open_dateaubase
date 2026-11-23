@@ -11,7 +11,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
-from api.database import get_db
+from api.database import get_db, transaction
 from ..repositories import calibration_repository, event_repository, reconstruction_repository
 from ..schemas.calibration import (
     CalibrationCurveIn,
@@ -19,10 +19,12 @@ from ..schemas.calibration import (
     CalibrationHistoryOut,
     CalibrationReadingIn,
     CalibrationReadingOut,
-    ReferenceObservationIn,
-    ReferenceObservationOut,
+    EventRecordIn,
+    EventRecordOut,
+    EventRecordPatch,
 )
-from ..schemas.reconstruction import ReconstructedSeriesIn, ReconstructedSeriesOut
+from ..schemas.events import EventOut
+from ..schemas.reconstruction import ReconstructedRunOut, ReconstructedSeriesIn, ReconstructedSeriesOut
 from ..services import calibration_rules as rules
 
 router = APIRouter()
@@ -60,34 +62,73 @@ def get_event_readings(event_id: int, conn=Depends(get_db)):
     return calibration_repository.get_readings(conn, event_id)
 
 
+def _check_record(conn, event: dict, readings, curves) -> None:
+    """Raise ValueError unless the event may carry these readings and curves."""
+    if readings:
+        rules.check_readings_allowed(event["event_kind_id"])
+        rules.check_references(event["event_kind_id"], readings)
+        rules.check_unique_readings(readings)
+    if curves:
+        rules.check_curve_allowed(event["event_kind_id"])
+        rules.check_one_curve_per_channel(curves)
+    if readings or curves:
+        rules.check_channels(
+            [r.channel_id for r in readings] + [c.channel_id for c in curves],
+            _target_channel_ids(conn, event),
+        )
+
+
 @router.put("/{event_id}/readings", response_model=list[CalibrationReadingOut])
 def put_event_readings(event_id: int, body: list[CalibrationReadingIn], conn=Depends(get_db)):
-    """Replace the event's whole set of readings."""
+    """Replace the event's whole set of readings, recording the references they carry.
+
+    Meter references belong to the event and are replaced with its readings;
+    standard bottles are shared and kept. The save is all-or-nothing.
+    """
     event = _get_event(conn, event_id)
     try:
-        rules.check_readings_allowed(event["event_kind_id"])
-        rules.check_references(event["event_kind_id"], body)
-        rules.check_channels((r.channel_id for r in body), _target_channel_ids(conn, event))
+        _check_record(conn, event, body, [])
+        return calibration_repository.replace_readings(
+            conn, event, [r.model_dump() for r in body]
+        )
     except ValueError as exc:
         raise _unprocessable(exc) from exc
-    return calibration_repository.replace_readings(
-        conn, event_id, [r.model_dump() for r in body]
+
+
+def _write_record(tx, event: dict, readings, curves) -> EventRecordOut:
+    _check_record(tx, event, readings, curves)
+    saved_readings = calibration_repository.replace_readings(
+        tx, event, [r.model_dump() for r in readings]
+    )
+    saved_curves = calibration_repository.replace_curves(
+        tx, event["event_id"], [c.model_dump() for c in curves]
+    )
+    return EventRecordOut(
+        event=EventOut(**event), readings=saved_readings, curves=saved_curves
     )
 
 
-@router.post(
-    "/{event_id}/reference-observations", response_model=ReferenceObservationOut, status_code=201
-)
-def create_reference_observation(
-    event_id: int, body: ReferenceObservationIn, conn=Depends(get_db)
-):
-    """Record a standard bottle or meter value as a lab observation to use as a reading's reference."""
-    event = _get_event(conn, event_id)
+@router.post("/record", response_model=EventRecordOut, status_code=201)
+def post_event_record(body: EventRecordIn, conn=Depends(get_db)):
+    """Create an event with its readings, references and curves, all or nothing."""
     try:
-        rules.check_readings_allowed(event["event_kind_id"])
-        return calibration_repository.create_reference_observation(
-            conn, event, body.model_dump()
-        )
+        with transaction(conn) as tx:
+            event = event_repository.insert_event(tx, body.event.model_dump())
+            return _write_record(tx, event, body.readings, body.curves)
+    except ValueError as exc:
+        raise _unprocessable(exc) from exc
+
+
+@router.put("/{event_id}/record", response_model=EventRecordOut)
+def put_event_record(event_id: int, body: EventRecordPatch, conn=Depends(get_db)):
+    """Replace an event's readings, references and curves, and optionally edit the event."""
+    _get_event(conn, event_id)
+    try:
+        with transaction(conn) as tx:
+            event = event_repository.update_event(
+                tx, event_id, body.event.model_dump(exclude_none=True) if body.event else {}
+            )
+            return _write_record(tx, event, body.readings, body.curves)
     except ValueError as exc:
         raise _unprocessable(exc) from exc
 
@@ -146,19 +187,36 @@ def get_channel_calibration_history(
 @channel_history_router.put(
     "/{channel_id}/reconstructed",
     response_model=ReconstructedSeriesOut,
-    summary="Create or replace the channel's reconstructed series",
+    summary="Record a reconstruction run of the channel",
 )
 def put_channel_reconstructed(
-    channel_id: int, body: ReconstructedSeriesIn, conn=Depends(get_db)
+    channel_id: int, body: ReconstructedSeriesIn, response: Response, conn=Depends(get_db)
 ):
-    """The channel with its calibration adjustments undone, as one derived channel.
+    """The channel with its calibration adjustments undone, as a derived channel.
 
-    A channel has a single reconstructed series: a repeat call replaces its
-    values and step parameters in place, and changes nothing if they are the same.
+    A run is identified by its recipe. The same recipe again returns the
+    existing run (200); a changed recipe or calibration history creates a new
+    run with its own step and channel (201), and earlier runs stay.
     """
-    return reconstruction_repository.upsert_reconstructed_series(
-        conn,
-        channel_id,
-        body.method_parameters,
-        [v.model_dump() for v in body.values],
-    )
+    try:
+        out = reconstruction_repository.upsert_reconstructed_series(
+            conn,
+            channel_id,
+            body.method_parameters,
+            [v.model_dump() for v in body.values],
+            body.executed_by_person_id,
+        )
+    except ValueError as exc:
+        raise _unprocessable(exc) from exc
+    response.status_code = 201 if out["status"] == "created" else 200
+    return out
+
+
+@channel_history_router.get(
+    "/{channel_id}/reconstructed",
+    response_model=list[ReconstructedRunOut],
+    summary="Reconstruction runs of the channel, newest first",
+)
+def get_channel_reconstructed(channel_id: int, conn=Depends(get_db)):
+    """The runs recorded for the channel; the first is the current one."""
+    return reconstruction_repository.list_runs(conn, channel_id)
