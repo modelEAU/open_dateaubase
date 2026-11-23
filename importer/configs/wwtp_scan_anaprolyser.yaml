@@ -27,6 +27,7 @@ file_configs:
 - name: scan_par_tss
   mode: tagless
   das_name: TEST_monEAU
+  signal_interface_name: TEST_ spectrolyser-SI-01
   file_reader_type: rodtox
   file_structure:
     extension: .par
@@ -56,6 +57,7 @@ file_configs:
 - name: scan_par_cod
   mode: tagless
   das_name: TEST_monEAU
+  signal_interface_name: TEST_ spectrolyser-SI-01
   file_reader_type: rodtox
   file_structure:
     extension: .par
@@ -85,6 +87,7 @@ file_configs:
 - name: scan_par_nh4n
   mode: tagless
   das_name: TEST_monEAU
+  signal_interface_name: TEST_ spectrolyser-SI-01
   file_reader_type: rodtox
   file_structure:
     extension: .par
@@ -114,6 +117,7 @@ file_configs:
 - name: scan_par_temp
   mode: tagless
   das_name: TEST_monEAU
+  signal_interface_name: TEST_ spectrolyser-SI-01
   file_reader_type: rodtox
   file_structure:
     extension: .par
@@ -151,6 +155,7 @@ vector_file_configs:
 - name: scan_fp_absorbance
   mode: tagless
   das_name: TEST_monEAU
+  signal_interface_name: TEST_ spectrolyser-SI-01
   file_structure:
     extension: .fp
     separator: "\t"

@@ -9,6 +9,7 @@ image_folder_configs:
 - name: wwtp_microscope
   mode: tagless
   das_name: TEST_student_PC
+  signal_interface_name: TEST_ microscope-SI-01
   folder_structure:
     extensions: [.jpg, .jpeg, .png, .tiff]
     timezone: America/Montreal
