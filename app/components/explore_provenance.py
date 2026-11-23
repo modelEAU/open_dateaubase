@@ -315,6 +315,8 @@ def _render_prov_steps(graph: dict) -> None:
         return
     for step in steps:
         with st.container(border=True):
+            if step.get("name"):
+                st.markdown(f"**{step['name']}**")
             st.markdown(
                 _op_badge_html(step.get("operation_kind_name"))
                 + f" &nbsp;<code>{step.get('method_name') or ''}"

@@ -82,3 +82,17 @@ def test_downstream_card_names_kind_tag_and_producing_step():
     assert "Status" in badges
     assert "Turb/Turbidity::fault_flag" in captions
     assert "from step fault detection" in captions
+
+
+def test_steps_card_shows_the_step_name():
+    graph = {
+        "root_id": 24,
+        "nodes": [_node(24, "Turb/Turbidity::fault_flag", kind="Status", unit="-"),
+                  _node(17, "Turb/Turbidity", derived=False, prov="Sensor")],
+        "ancestors": [_step(4, "TEST_ Turbidity fault detection", "zscore_fault_flag",
+                            [17], [24], op="FaultRemoval")],
+        "descendants": [],
+    }
+    at = _run("Steps", graph, root=24)
+    shown = " ".join(m.value for m in at.markdown)
+    assert "TEST_ Turbidity fault detection" in shown
