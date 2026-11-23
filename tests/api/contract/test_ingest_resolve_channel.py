@@ -38,6 +38,7 @@ _TAGGED_PAYLOAD = {
 _TAGLESS_PAYLOAD = {
     "das_name": "DirectStation",
     "equipment_name": "Probe_A",
+    "signal_interface_name": "DirectStationInterface",
     "parameter_name": "dissolved oxygen",
     "unit_name": "mg/L",
     "data_provenance_kind_id": 1,
