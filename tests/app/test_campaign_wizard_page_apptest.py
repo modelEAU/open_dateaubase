@@ -12,7 +12,9 @@ from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
 
-PAGE = "app/pages/campaign_wizard_page.py"
+from tests.paths import REPO_ROOT
+
+PAGE = str(REPO_ROOT / "app" / "pages" / "campaign_wizard_page.py")
 AC = "app.api_client"
 
 _SITES = [{"site_id": 1, "name": "Site A"}, {"site_id": 2, "name": "Site B"}]

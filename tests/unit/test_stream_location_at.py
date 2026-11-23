@@ -138,7 +138,6 @@ class TestGetStreamLocationAt:
 
 
 def test_route_is_registered():
-    from api.v1.router import router
+    from api.main import app
 
-    paths = {r.path for r in router.routes}  # type: ignore[attr-defined]
-    assert "/streams/{stream_id}/location-at" in paths
+    assert "/api/v1/streams/{stream_id}/location-at" in app.openapi()["paths"]

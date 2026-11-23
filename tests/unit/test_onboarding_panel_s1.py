@@ -1,7 +1,9 @@
 from unittest.mock import patch
 from streamlit.testing.v1 import AppTest
 
-APP = "app/Home.py"
+from tests.paths import REPO_ROOT
+
+APP = str(REPO_ROOT / "app" / "Home.py")
 
 _FAKE_USER = {"full_name": "Test User", "user_id": 1}
 

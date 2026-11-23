@@ -11,6 +11,9 @@ from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
 
+from tests.paths import REPO_ROOT
+
+PAGE = str(REPO_ROOT / "app" / "pages" / "campaigns.py")
 MOD = "app.api_client"
 
 _SITES = [
@@ -32,7 +35,7 @@ def _patches(stack: ExitStack) -> None:
 def test_duplicate_site_names_get_unique_filter_labels():
     with ExitStack() as stack:
         _patches(stack)
-        at = AppTest.from_file("app/pages/campaigns.py", default_timeout=30)
+        at = AppTest.from_file(PAGE, default_timeout=30)
         at.run()
 
         options = at.selectbox[0].options
@@ -45,7 +48,7 @@ def test_duplicate_site_names_get_unique_filter_labels():
 def test_selecting_the_right_duplicate_filters_to_its_campaign():
     with ExitStack() as stack:
         _patches(stack)
-        at = AppTest.from_file("app/pages/campaigns.py", default_timeout=30)
+        at = AppTest.from_file(PAGE, default_timeout=30)
         at.run()
 
         at.selectbox[0].set_value("Iqaluit (#7)").run()
