@@ -921,7 +921,7 @@ requires-dist = [
     { name = "python-multipart", specifier = ">=0.0.22" },
     { name = "shapely", marker = "extra == 'app'", specifier = ">=2.0" },
     { name = "sqlalchemy", marker = "extra == 'api'", specifier = ">=2.0" },
-    { name = "streamlit", marker = "extra == 'app'", specifier = ">=1.40" },
+    { name = "streamlit", marker = "extra == 'app'", specifier = ">=1.67" },
     { name = "streamlit-echarts", marker = "extra == 'app'", specifier = "==0.4.0" },
     { name = "streamlit-folium", marker = "extra == 'app'", specifier = ">=0.22" },
     { name = "streamlit-searchbox", marker = "extra == 'app'", specifier = ">=0.1.24" },
