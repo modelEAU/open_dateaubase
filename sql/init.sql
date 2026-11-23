@@ -22,11 +22,13 @@ GO
 GO
 
 -- Demo seed: TEST_ site, process units, sampling points, persons, campaigns, analysis
--- series, and a pre-built LabPanel. Safe for the importer — no Equipment or Channel rows.
+-- series, and a pre-built LabPanel, then two ammonium sensors with a year of calibration upkeep.
 -- Skipped with SEED_DEMO=0: the install then has no organization and opens on setup.
 IF N'$(SEED_DEMO)' = N'0' SET NOEXEC ON;
 GO
 :r /sql/seed_demo.sql
+GO
+:r /sql/seed_calibration_demo.sql
 GO
 SET NOEXEC OFF;
 GO
