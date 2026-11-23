@@ -42,10 +42,9 @@ def _channel_fields() -> list[dict]:
     accepts ``signal_interface_port_id`` as the channel's current port — writes
     route through ``channel_repository.set_channel_active_port``. The field is no
     longer in the YAML, so re-add it explicitly to keep the form↔schema contract.
-    The reconstruction link is written only by the reconstructed-series endpoint.
     """
     fields = load_table("Channel").build_form_fields(
-        exclude={"unit_id", "reconstructed_from_id"}
+        exclude={"unit_id"}
     )
     fields.append(
         {
