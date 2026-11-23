@@ -215,7 +215,7 @@ def fouling_option(
         "grid": {"left": 60, "right": 24, "top": 50, "bottom": 50},
         "xAxis": {"type": "value", "name": "days since previous cleaning",
                   "nameLocation": "middle", "nameGap": 28},
-        "yAxis": {"type": "value", "name": f"fouling removed: before - after ({unit})", "scale": True},
+        "yAxis": {"type": "value", "name": f"before - after ({unit})", "scale": True},
         "series": series,
     }
 

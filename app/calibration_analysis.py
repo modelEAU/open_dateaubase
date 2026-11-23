@@ -41,7 +41,7 @@ MODES: dict[str, Mode] = {
         (CALIBRATION, VALIDATION), "reference", "reference", "error", "total adjustment"
     ),
     "Fouling drift": Mode(
-        (CLEANING,), "as_left", "after cleaning (as left)", "fouling removed (before - after)",
+        (CLEANING,), "as_left", "after cleaning (as left)", "fouling removed",
         "total fouling removed",
     ),
 }

@@ -202,7 +202,8 @@ def main() -> None:
         list(analysis.MODES),
         horizontal=True,
         help="Sensor drift compares calibrations and validations with their references; "
-        "fouling drift compares each cleaning's before and after readings.",
+        "fouling drift compares each cleaning's before and after readings; fouling removed is "
+        "as found minus as left.",
     )
     tolerance = c3.number_input(
         "Tolerance ±", min_value=0.0, value=0.0, help="Display band only; 0 hides it."
