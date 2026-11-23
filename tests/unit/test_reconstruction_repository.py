@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 
+import pyodbc
 import pytest
 
 from api.v1.errors import EntityNotFoundError
@@ -24,6 +25,7 @@ class Db:
         self.steps: dict[int, str] = {}
         self.channels: dict[int, int] = {}  # derived channel -> step
         self.values: dict[int, list[tuple[datetime, float]]] = {}
+        self.links: dict[int, tuple[int, str]] = {}  # channel -> (source, tag suffix)
         self.commits = 0
         self.rollbacks = 0
         self.statements: list[str] = []
@@ -42,13 +44,15 @@ class Db:
         self.statements.append(sql.split()[0])
         if sql.lstrip().startswith("SELECT 1 FROM [dbo].[Channel]"):
             self._rows = [(1,)] if params[0] == 25 else []
-        elif "SELECT TOP 1 c.[Stream_ID]" in sql:
+        elif "SELECT c.[Stream_ID]" in sql:
             self._rows = [
                 (channel, step, self.steps[step]) for channel, step in self.channels.items()
             ][:1]
         elif "SELECT o.[Timestamp]" in sql:
             self._rows = list(self.values.get(params[0], []))
-        elif sql.lstrip().startswith("UPDATE"):
+        elif sql.lstrip().startswith("UPDATE [dbo].[Channel]"):
+            self.links[params[2]] = (params[0], params[1])
+        elif sql.lstrip().startswith("UPDATE [dbo].[ProcessingStep]"):
             self.steps[params[2]] = params[0]
         elif sql.lstrip().startswith("DELETE v FROM"):
             self.values[params[0]] = []
@@ -100,13 +104,14 @@ def _save(db: Db, params=PARAMS, values=None):
 
 def test_saving_twice_yields_one_channel_and_one_step(db):
     first = _save(db)
+    seen = len(db.statements)
     second = _save(db)
 
     assert first["status"] == "created"
     assert second["status"] == "unchanged"
     assert second["channel_id"] == first["channel_id"]
     assert len(db.channels) == 1 and len(db.steps) == 1
-    assert "UPDATE" not in db.statements and "DELETE" not in db.statements
+    assert {"UPDATE", "DELETE", "INSERT"}.isdisjoint(db.statements[seen:])
 
 
 def test_saving_after_the_history_changed_updates_the_series_in_place(db):
@@ -128,6 +133,29 @@ def test_the_same_parameters_with_different_values_still_replace_the_values(db):
     second = _save(db, PARAMS, _values(1.0, 2.0, 9.0))
     assert second["status"] == "updated"
     assert [v for _, v in db.values[first["channel_id"]]] == [1.0, 2.0, 9.0]
+
+
+def test_the_series_is_linked_to_its_source_and_named_as_reconstructed(db):
+    saved = _save(db)
+    assert db.links[saved["channel_id"]] == (25, "::reconstructed")
+
+
+def test_a_concurrent_first_save_is_replaced_not_duplicated(db, monkeypatch):
+    insert = value_repository.insert_scalar_values
+    calls = []
+
+    def lose_the_race(conn, channel_id, values):
+        calls.append(channel_id)
+        if len(calls) == 1:
+            raise pyodbc.IntegrityError("UQ_Channel_ReconstructedFrom")
+        return insert(conn, channel_id, values)
+
+    monkeypatch.setattr(value_repository, "insert_scalar_values", lose_the_race)
+
+    saved = _save(db)
+
+    assert saved["status"] == "updated"
+    assert len(db.channels) == 1 and len(db.steps) == 1
 
 
 def test_a_failure_part_way_leaves_nothing_committed(db, monkeypatch):
