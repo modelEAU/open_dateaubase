@@ -534,7 +534,7 @@ def test_persisted_computed_column_renders_as_expression():
         "computed": "HASHBYTES('SHA2_256', [Body])",
         "persisted": True,
     }
-    assert render_column_def(col, "mssql") == "[Hash] AS (HASHBYTES('SHA2_256', [Body])) PERSISTED"
+    assert render_column_def(col, "mssql") == "[Hash] AS (CAST(HASHBYTES('SHA2_256', [Body]) AS VARBINARY(32))) PERSISTED"
 
 
 def test_computed_column_not_null():

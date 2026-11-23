@@ -116,6 +116,8 @@ def test_a_reconstruction_run_is_identified_by_its_recipe(schema: dict) -> None:
         "[UQ_ProcessingStep_Reconstruction] ON [dbo].[ProcessingStep] "
         "([MethodName], [MethodParametersHash]) WHERE [OperationKind_ID] = 8"
     ) in sql
+    assert "[MethodParametersHash] AS (CAST(HASHBYTES('SHA2_256', [MethodParameters]) AS VARBINARY(32))) PERSISTED" in sql
+    assert "CK_ProcessingStep_ReconstructionRecipe] CHECK ([OperationKind_ID] <> 8 OR ([MethodName] IS NOT NULL AND [MethodParameters] IS NOT NULL))" in sql
     assert "ReconstructedFrom_ID" not in _cols(schema, "Channel")
     assert "ReconstructedFrom" not in sql
 

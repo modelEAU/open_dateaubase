@@ -92,8 +92,8 @@ def test_rollback_refuses_while_rows_have_no_sampling_point(scratch_db, standard
 
 REFUSALS = {
     "reconstruction_step": (
-        "INSERT INTO dbo.ProcessingStep (Name, MethodName, OperationKind_ID)"
-        " VALUES (N'undo_adjustments', N'undo_adjustments', 8);",
+        "INSERT INTO dbo.ProcessingStep (Name, MethodName, OperationKind_ID, MethodParameters)"
+        " VALUES (N'undo_adjustments', N'undo_adjustments', 8, N'{}');",
         "Reconstructed series",
     ),
     "in_situ_sample": (

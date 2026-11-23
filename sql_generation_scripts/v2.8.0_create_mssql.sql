@@ -1,6 +1,6 @@
 -- Baseline CREATE script for schema v2.8.0
 -- Platform: mssql
--- Generated: 2026-11-23 05:26:00 UTC
+-- Generated: 2026-11-23 06:08:31 UTC
 
 CREATE TABLE [dbo].[AnnotationKind] (
     [AnnotationKind_ID] INT NOT NULL,
@@ -764,12 +764,13 @@ CREATE TABLE [dbo].[ProcessingStep] (
     [MethodVersion] NVARCHAR(100),
     [OperationKind_ID] INT,
     [MethodParameters] NVARCHAR(MAX),
-    [MethodParametersHash] AS (HASHBYTES('SHA2_256', [MethodParameters])) PERSISTED,
+    [MethodParametersHash] AS (CAST(HASHBYTES('SHA2_256', [MethodParameters]) AS VARBINARY(32))) PERSISTED,
     [ExecutedDateTime] DATETIME2(7),
     [ExecutedByPerson_ID] INT,
     [Dataset_ID] INT,
     [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
-    CONSTRAINT [PK_ProcessingStep] PRIMARY KEY ([ProcessingStep_ID])
+    CONSTRAINT [PK_ProcessingStep] PRIMARY KEY ([ProcessingStep_ID]),
+    CONSTRAINT [CK_ProcessingStep_ReconstructionRecipe] CHECK ([OperationKind_ID] <> 8 OR ([MethodName] IS NOT NULL AND [MethodParameters] IS NOT NULL))
 );
 
 CREATE TABLE [dbo].[Sample] (
@@ -787,7 +788,7 @@ CREATE TABLE [dbo].[Sample] (
     [SampleEquipment_ID] INT,
     [Replicate] INT NOT NULL DEFAULT 1,
     [Description] NVARCHAR(500),
-    [HasSamplingPoint] AS (CAST(CASE WHEN [SamplingPoint_ID] IS NULL THEN 0 ELSE 1 END AS bit)) PERSISTED NOT NULL,
+    [HasSamplingPoint] AS (CAST(CASE WHEN [SamplingPoint_ID] IS NULL THEN 0 ELSE 1 END AS BIT)) PERSISTED NOT NULL,
     [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
     CONSTRAINT [PK_Sample] PRIMARY KEY ([Sample_ID]),
     CONSTRAINT [UQ_Sample_Identity] UNIQUE ([SamplingPoint_ID], [SampleDateTimeStart], [SampleKind_ID], [Replicate], [ParentSample_ID], [Identifier]),

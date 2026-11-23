@@ -116,7 +116,7 @@ table:
     - name: HasSamplingPoint
       logical_type: boolean
       nullable: false
-      computed: "CAST(CASE WHEN [SamplingPoint_ID] IS NULL THEN 0 ELSE 1 END AS bit)"
+      computed: "CASE WHEN [SamplingPoint_ID] IS NULL THEN 0 ELSE 1 END"
       persisted: true
       description: >
         Whether the sample has a sampling point, computed by the database. Used

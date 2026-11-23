@@ -482,3 +482,24 @@ def test_the_database_refuses_two_steps_with_one_recipe(db, world) -> None:
     with pytest.raises(pyodbc.IntegrityError, match="UQ_ProcessingStep_Reconstruction"):
         cur.execute(insert, text)
     db.rollback()
+
+
+def test_the_recipe_hash_is_32_bytes_so_the_index_key_stays_small(db) -> None:
+    width = _scalar(
+        db,
+        "SELECT max_length FROM sys.columns"
+        " WHERE object_id = OBJECT_ID(N'dbo.ProcessingStep') AND name = N'MethodParametersHash'",
+    )
+    assert width == 32
+
+
+@pytest.mark.parametrize(
+    "columns, values",
+    [("(Name, OperationKind_ID, MethodParameters)", "(N'u', 8, N'{}')"),
+     ("(Name, MethodName, OperationKind_ID)", "(N'u', N'undo_adjustments', 8)")],
+    ids=["no_method_name", "no_parameters"],
+)
+def test_a_reconstruction_step_needs_its_recipe(db, columns, values) -> None:
+    with pytest.raises(pyodbc.IntegrityError, match="CK_ProcessingStep_ReconstructionRecipe"):
+        db.cursor().execute(f"INSERT INTO dbo.ProcessingStep {columns} VALUES {values}")
+    db.rollback()
