@@ -46,3 +46,19 @@ def test_declared_das_and_interfaces_exist_in_the_demo_seed(path: Path):
             assert (
                 f"N'{source.signal_interface_name}'" in seed
             ), f"{source.name}: signal interface not seeded"
+
+
+def test_a_tagged_source_without_a_signal_interface_is_refused():
+    from pydantic import ValidationError
+
+    from table_import.config import Config
+
+    source = {
+        "name": "plc",
+        "mode": "tagged",
+        "das_name": "das",
+        "scada_structure": {"timezone": "UTC", "sqlite_path": "x.db"},
+        "variables": [],
+    }
+    with pytest.raises(ValidationError, match="signal_interface_name"):
+        Config(api_config={"api_url": "http://x"}, scada_sql_configs=[source])
