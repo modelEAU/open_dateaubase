@@ -480,12 +480,6 @@ def get_data_provenance_lookup(conn=Depends(get_db)):
     return lookup_repository.get_data_provenance_kind_lookup(conn)
 
 
-@router.get("/lookup/tags")
-def get_tags_lookup(das_id: int, conn=Depends(get_db)):
-    """Return SignalInterface names (tags) for a DAS. Used by strict-mode dropdowns."""
-    return lookup_repository.get_tags_lookup(conn, das_id)
-
-
 # ---------------------------------------------------------------------------
 # Deduplication helper
 # ---------------------------------------------------------------------------
