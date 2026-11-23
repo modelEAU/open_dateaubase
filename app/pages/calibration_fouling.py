@@ -23,16 +23,15 @@ from app.api_client import (
     APIError,
     get_channel_calibration_history,
     get_channel_timeseries,
-    ingest_processed,
     list_channels,
     list_equipment_lookup,
+    put_channel_reconstructed,
 )
 from app.components import calibration_charts as charts
 
 _EQUIPMENT_KEY = "calibration_fouling_equipment"
 _CHANNEL_KEY = "calibration_fouling_channel"
 _SIGNALS = ("As found", "Reconstructed")
-_DRIFT_CORRECTION_KIND_ID = 3
 _PRESELECT = {
     "calibration_page_equipment_id": _EQUIPMENT_KEY,
     "calibration_page_channel_id": _CHANNEL_KEY,
@@ -103,22 +102,46 @@ def _reconstruction_panel(
         height="440px",
         key="calfoul_reconstruction",
     )
-    if st.button("Save as derived series", key="calibration_fouling_save_derived"):
-        payload = {
-            "source_channel_ids": [channel_id],
-            "processing": {
-                "method_name": reconstruction.METHOD_NAME,
-                "method_version": "1",
-                "operation_kind_id": _DRIFT_CORRECTION_KIND_ID,
-                "method_parameters": reconstruction.method_parameters(segments, last),
-            },
-            "output": {"values": rebuilt},
-        }
-        try:
-            saved = ingest_processed(payload)
-        except APIError as exc:
-            st.error(f"Could not save the derived series: {exc.message}")
+    if st.button(
+        "Save as derived series",
+        key="calibration_fouling_save_derived",
+        help="Saves the whole signal with every calibration undone, whatever range is shown. "
+        "A channel has one such series; saving again replaces it.",
+    ):
+        _save_reconstruction(channel_id, tag_name)
+
+
+def _save_reconstruction(channel_id: int, tag_name: str) -> None:
+    try:
+        history = get_channel_calibration_history(channel_id)
+        recorded = [
+            r for r in get_channel_timeseries(channel_id).get("data", [])
+            if r.get("value") is not None
+        ]
+        segments = reconstruction.build_segments(history["events"], history.get("unit_id"))
+        rebuilt = reconstruction.reconstruct_rows(recorded, segments)
+        if not rebuilt:
+            st.info("Nothing to save: no signal values fall inside the calibration curves.")
             return
+        last = max(reconstruction.parse_timestamp(r["timestamp"]) for r in recorded)
+        saved = put_channel_reconstructed(
+            channel_id,
+            {
+                "method_parameters": reconstruction.method_parameters(segments, last),
+                "values": rebuilt,
+            },
+        )
+    except ValueError as exc:
+        st.error(f"Cannot reconstruct the signal: {exc}")
+        return
+    except APIError as exc:
+        st.error(f"Could not save the derived series: {exc.message}")
+        return
+    if saved["status"] == "unchanged":
+        st.success(
+            f"The derived series of {tag_name} (channel {saved['channel_id']}) is already up to date."
+        )
+    else:
         st.success(
             f"Saved {saved['rows_written']} values as derived channel {saved['channel_id']} "
             f"of {tag_name}. Find it in Explore's provenance panel."
