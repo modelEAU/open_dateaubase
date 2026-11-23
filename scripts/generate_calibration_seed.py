@@ -302,6 +302,7 @@ def _emit_header(out: list[str]) -> None:
 SET NOCOUNT ON;
 
 DECLARE @SP INT = (SELECT TOP 1 [SamplingPoint_ID] FROM [dbo].[SamplingPoint] WHERE [SamplingPoint] = N'TEST_ Aerobic zone outlet' ORDER BY [SamplingPoint_ID]);
+DECLARE @Camp INT = (SELECT TOP 1 [Campaign_ID] FROM [dbo].[Campaign] WHERE [Name] = N'TEST_ Routine Operations 2026' ORDER BY [Campaign_ID]);
 DECLARE @LabID INT = (SELECT TOP 1 [Laboratory_ID] FROM [dbo].[Laboratory] WHERE [Name] = N'TEST_modelEAU Water Quality Lab' ORDER BY [Laboratory_ID]);
 DECLARE @TechID INT = (SELECT TOP 1 [Person_ID] FROM [dbo].[Person] WHERE [Email] = N'simon.bergeron@test.modeleau.ca' ORDER BY [Person_ID]);
 DECLARE @DAS INT = (SELECT TOP 1 [DataAcquisitionSystem_ID] FROM [dbo].[DataAcquisitionSystem] WHERE [Name] = N'TEST_ pilEAUte basestation' ORDER BY [DataAcquisitionSystem_ID]);
@@ -381,7 +382,7 @@ INSERT INTO [dbo].[Stream] ([StreamKind_ID]) VALUES (1); SET @CH_{spec.key} = SC
 INSERT INTO [dbo].[Channel] ([Stream_ID], [SignalInterface_ID], [TagName], [Parameter_ID], [DataProvenanceKind_ID], [ValueKind_ID], [Unit_ID])
 VALUES (@CH_{spec.key}, @SI, N'{tag}/Ammonium', 11, 1, 1, 1);
 INSERT INTO [dbo].[EquipmentWiringHistory] ([Equipment_ID], [SignalInterface_ID], [ValidFrom]) VALUES (@EQ_{spec.key}, @SI, {_ts(START - timedelta(days=1))});
-INSERT INTO [dbo].[EquipmentLocationHistory] ([Equipment_ID], [SamplingPoint_ID], [ValidFrom]) VALUES (@EQ_{spec.key}, @SP, {_ts(START - timedelta(days=1))});
+INSERT INTO [dbo].[EquipmentLocationHistory] ([Equipment_ID], [SamplingPoint_ID], [ValidFrom], [Campaign_ID]) VALUES (@EQ_{spec.key}, @SP, {_ts(START - timedelta(days=1))}, @Camp);
 """)
     for event in run.upkeep:
         kind_id = {"cleaning": 2, "calibration": 1, "validation": 7}[event.kind]
