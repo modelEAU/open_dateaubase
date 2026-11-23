@@ -51,8 +51,11 @@ def error_over_time_option(
     adjustments: Sequence[Adjustment],
     unit: str,
     tolerance: float | None = None,
+    error_label: str = "error",
+    total_label: str = "total adjustment",
 ) -> dict[str, Any]:
-    """Sensor minus reference per pair, with the cumulative adjustment as a step plot below."""
+    """Sensor minus reference per pair, with the running total of adjustments as a step plot
+    below (estimated from readings)."""
     lines = [(0.0, "zero", "#888"), *_tolerance_lines(tolerance)]
     return {
         "tooltip": {"trigger": "axis"},
@@ -65,13 +68,18 @@ def error_over_time_option(
             {"type": "time", "gridIndex": 1},
         ],
         "yAxis": [
-            {"type": "value", "gridIndex": 0, "name": f"error ({unit})", "scale": True},
-            {"type": "value", "gridIndex": 1, "name": f"cumulative adj. ({unit})", "scale": True},
+            {"type": "value", "gridIndex": 0, "name": f"{error_label} ({unit})", "scale": True},
+            {
+                "type": "value",
+                "gridIndex": 1,
+                "name": f"cumulative {total_label.removeprefix('total ')} ({unit}), estimated",
+                "scale": True,
+            },
         ],
         "dataZoom": [{"type": "inside", "xAxisIndex": [0, 1]}],
         "series": [
             {
-                "name": "Error",
+                "name": error_label.capitalize(),
                 "type": "scatter",
                 "xAxisIndex": 0,
                 "yAxisIndex": 0,
@@ -80,7 +88,7 @@ def error_over_time_option(
                 "markLine": _mark_lines(lines),
             },
             {
-                "name": "Cumulative adjustment",
+                "name": f"Cumulative {total_label.removeprefix('total ')}",
                 "type": "line",
                 "step": "end",
                 "xAxisIndex": 1,
@@ -92,7 +100,9 @@ def error_over_time_option(
     }
 
 
-def sensor_vs_reference_option(pairs: Sequence[Pair], unit: str, signal: str) -> dict[str, Any]:
+def sensor_vs_reference_option(
+    pairs: Sequence[Pair], unit: str, signal: str, reference_label: str = "reference"
+) -> dict[str, Any]:
     """Sensor against reference with the 1:1 line; points coloured by date."""
     values = [v for p in pairs for v in (p.sensor, p.reference)]
     lo, hi = (min(values), max(values)) if values else (0.0, 1.0)
@@ -100,7 +110,7 @@ def sensor_vs_reference_option(pairs: Sequence[Pair], unit: str, signal: str) ->
     return {
         "tooltip": {"trigger": "item"},
         "grid": {"left": 60, "right": 70, "top": 30, "bottom": 50},
-        "xAxis": {"type": "value", "name": f"reference ({unit})", "nameLocation": "middle",
+        "xAxis": {"type": "value", "name": f"{reference_label} ({unit})", "nameLocation": "middle",
                   "nameGap": 28, "scale": True},
         "yAxis": {"type": "value", "name": f"{signal.lower()} ({unit})", "scale": True},
         "visualMap": {
@@ -134,7 +144,13 @@ def sensor_vs_reference_option(pairs: Sequence[Pair], unit: str, signal: str) ->
     }
 
 
-def tukey_option(pairs: Sequence[Pair], unit: str, tolerance: float | None = None) -> dict[str, Any]:
+def tukey_option(
+    pairs: Sequence[Pair],
+    unit: str,
+    tolerance: float | None = None,
+    reference_label: str = "reference",
+    error_label: str = "error",
+) -> dict[str, Any]:
     """Error against pair mean, with the mean error and +-1.96 sd limits of agreement."""
     summary = summarize_errors(pairs)
     lines = list(_tolerance_lines(tolerance))
@@ -146,11 +162,12 @@ def tukey_option(pairs: Sequence[Pair], unit: str, tolerance: float | None = Non
                 (summary.mean - _LIMIT_SD * summary.sd, "-1.96 sd", "#7f7f7f"),
             ]
     return {
+        "title": {"subtext": "bias and limits: estimated from readings", "left": "center"},
         "tooltip": {"trigger": "item"},
-        "grid": {"left": 60, "right": 24, "top": 30, "bottom": 50},
-        "xAxis": {"type": "value", "name": f"mean of sensor and reference ({unit})",
+        "grid": {"left": 60, "right": 24, "top": 50, "bottom": 50},
+        "xAxis": {"type": "value", "name": f"mean of sensor and {reference_label} ({unit})",
                   "nameLocation": "middle", "nameGap": 28, "scale": True},
-        "yAxis": {"type": "value", "name": f"error ({unit})", "scale": True},
+        "yAxis": {"type": "value", "name": f"{error_label} ({unit})", "scale": True},
         "series": [
             {
                 "name": "Pairs",
@@ -198,7 +215,7 @@ def fouling_option(
         "grid": {"left": 60, "right": 24, "top": 50, "bottom": 50},
         "xAxis": {"type": "value", "name": "days since previous cleaning",
                   "nameLocation": "middle", "nameGap": 28},
-        "yAxis": {"type": "value", "name": f"before - after ({unit})", "scale": True},
+        "yAxis": {"type": "value", "name": f"fouling removed: before - after ({unit})", "scale": True},
         "series": series,
     }
 

@@ -31,11 +31,19 @@ class Mode:
 
     kinds: tuple[str, ...]
     reference: str  # "reference": the lab reference; "as_left": the reading after the action
+    reference_label: str
+    error_label: str
+    total_label: str
 
 
 MODES: dict[str, Mode] = {
-    "Sensor drift": Mode((CALIBRATION, VALIDATION), "reference"),
-    "Fouling drift": Mode((CLEANING,), "as_left"),
+    "Sensor drift": Mode(
+        (CALIBRATION, VALIDATION), "reference", "reference", "error", "total adjustment"
+    ),
+    "Fouling drift": Mode(
+        (CLEANING,), "as_left", "after cleaning (as left)", "fouling removed (before - after)",
+        "total fouling removed",
+    ),
 }
 
 
@@ -87,6 +95,7 @@ class CurveParameters:
     offset: float | None
     slope: float | None
     estimated: bool
+    gain_assumed: bool = False
 
 
 @dataclass(frozen=True)
@@ -152,19 +161,57 @@ def summarize_errors(pairs: Sequence[Pair]) -> ErrorSummary:
     return ErrorSummary(len(errors), mean, sd)
 
 
-def cumulative_adjustment(events: Sequence[Event], mode: Mode) -> list[Adjustment]:
-    """Running total of what each event changed: the mean of as-left minus as-found."""
+def _paired(event: Event) -> list[tuple[float, float]]:
+    """(as found, as left) of every reading that has both."""
+    return [
+        (r["as_found_value"], r["as_left_value"])
+        for r in event["readings"]
+        if r.get("as_left_value") is not None and r.get("as_found_value") is not None
+    ]
+
+
+def fouling_removed(event: Event) -> float | None:
+    """Mean of before minus after (as found minus as left) over the readings that have both."""
+    pairs = _paired(event)
+    return _mean([found - left for found, left in pairs]) if pairs else None
+
+
+def _adjustment_step(event: Event, unit_id: int | None) -> float | None:
+    """What the event changed in the channel's unit: as left minus as found, or, with no
+    as-left reading, what the reported correction curve does to the as-found values."""
+    pairs = _paired(event)
+    if pairs:
+        return _mean([left - found for found, left in pairs])
+    curve = event.get("curve")
+    if not curve or is_transfer_curve(curve, unit_id):
+        return None
+    found = [
+        r["as_found_value"] for r in event["readings"] if r.get("as_found_value") is not None
+    ]
+    if not found:
+        return None
+    polynomial = curve_polynomial(curve)
+    return _mean([float(polynomial(x)) - x for x in found])
+
+
+def cumulative_adjustment(
+    events: Sequence[Event], mode: Mode, unit_id: int | None = None
+) -> list[Adjustment]:
+    """Running total of what each event changed, estimated from readings.
+
+    Sensor drift: as left minus as found (or the reported curve's effect on the as-found
+    values). Fouling drift: the fouling each cleaning removed, as found minus as left.
+    """
     adjustments: list[Adjustment] = []
     total = 0.0
     for event in _of_kinds(events, mode.kinds):
-        steps = [
-            r["as_left_value"] - r["as_found_value"]
-            for r in event["readings"]
-            if r.get("as_left_value") is not None and r.get("as_found_value") is not None
-        ]
-        if not steps:
+        step = (
+            fouling_removed(event)
+            if mode.reference == "as_left"
+            else _adjustment_step(event, unit_id)
+        )
+        if step is None:
             continue
-        step = _mean(steps)
         total += step
         adjustments.append(Adjustment(event["event_id"], _when(event), step, total))
     return adjustments
@@ -193,14 +240,10 @@ def fouling_points(events: Sequence[Event]) -> list[FoulingPoint]:
     previous: datetime | None = None
     for event in _of_kinds(events, (CLEANING,)):
         when = _when(event)
-        drops = [
-            r["as_found_value"] - r["as_left_value"]
-            for r in event["readings"]
-            if r.get("as_left_value") is not None and r.get("as_found_value") is not None
-        ]
-        if previous is not None and drops:
+        drop = fouling_removed(event)
+        if previous is not None and drop is not None:
             days = (when - previous).total_seconds() / 86400
-            points.append(FoulingPoint(event["event_id"], when, days, _mean(drops)))
+            points.append(FoulingPoint(event["event_id"], when, days, drop))
         previous = when
     return points
 
@@ -210,38 +253,53 @@ def fit_drift_rate(points: Sequence[FoulingPoint]) -> LinearFit | None:
     return fit_line([p.days_since_previous for p in points], [p.drift for p in points])
 
 
+def is_transfer_curve(curve: Mapping[str, Any], unit_id: int | None) -> bool:
+    """A curve whose input is in another unit than the channel's maps a raw signal, not a reading."""
+    input_unit = curve.get("input_unit_id")
+    return input_unit is not None and unit_id is not None and input_unit != unit_id
+
+
+def curve_terms(curve: Mapping[str, Any]) -> dict[int, float]:
+    """A reported curve's coefficients by power. A curve with only an offset omits the
+    gain, which is 1: it reads y = x + c0."""
+    terms = {c["power"]: c["value"] for c in curve["coefficients"]}
+    if terms and max(terms) == 0:
+        terms[1] = 1.0
+    return terms
+
+
 def reported_parameters(event: Event) -> CurveParameters | None:
     """Offset and slope of the curve the instrument reported for this event."""
     curve = event.get("curve")
     if not curve:
         return None
-    coefficients = {c["power"]: c["value"] for c in curve["coefficients"]}
-    return CurveParameters(
-        event["event_id"], _when(event), coefficients.get(0), coefficients.get(1), False
-    )
+    terms = curve_terms(curve)
+    return CurveParameters(event["event_id"], _when(event), terms.get(0), terms.get(1), False)
 
 
 def estimated_parameters(event: Event) -> CurveParameters | None:
-    """Offset (one reading) or offset and slope (several) mapping as-found to as-left."""
-    points = [
-        (r["as_found_value"], r["as_left_value"])
-        for r in event["readings"]
-        if r.get("as_left_value") is not None and r.get("as_found_value") is not None
-    ]
-    if not points:
+    """Offset (one reading) or offset and slope (several) mapping as-found to as-left.
+
+    None when there is no as-found/as-left pair or the action changed no value. With one
+    reading, or identical as-found values, only an offset is determined: the gain is
+    assumed to be 1 (``gain_assumed``).
+    """
+    points = _paired(event)
+    if not points or all(abs(left - found) < 1e-12 for found, left in points):
         return None
     when = _when(event)
     fit = fit_line([p[0] for p in points], [p[1] for p in points]) if len(points) > 1 else None
     if fit is None:
         return CurveParameters(
-            event["event_id"], when, _mean([left - found for found, left in points]), 1.0, True
+            event["event_id"], when, _mean([left - found for found, left in points]), 1.0, True, True
         )
     return CurveParameters(event["event_id"], when, fit.intercept, fit.slope, True)
 
 
 def curve_polynomial(curve: Mapping[str, Any]) -> Polynomial:
-    """The polynomial of a reported curve; powers it does not list are zero."""
-    terms = {c["power"]: c["value"] for c in curve["coefficients"]}
+    """The polynomial of a reported curve; powers it does not list are zero, except that
+    a curve with only an offset has gain 1."""
+    terms = curve_terms(curve)
     return Polynomial([terms.get(power, 0.0) for power in range(max(terms) + 1)])
 
 
@@ -274,6 +332,14 @@ def parameter_history(events: Sequence[Event]) -> list[CurveParameters]:
                 _coefficient(in_effect, 0),
                 _coefficient(in_effect, 1),
                 True,
+                change.gain_assumed,
             )
         )
     return history
+
+
+def within(
+    history: Sequence[CurveParameters], start: datetime, end: datetime
+) -> list[CurveParameters]:
+    """The parameters of the calibrations that fall in ``start`` to ``end``."""
+    return [p for p in history if start <= p.when <= end]

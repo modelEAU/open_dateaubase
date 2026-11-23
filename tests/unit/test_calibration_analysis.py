@@ -128,14 +128,12 @@ def test_parameter_history_is_calibrations_only_and_chronological():
 def test_an_estimated_point_is_the_absolute_curve_in_effect_after_the_event():
     reported = {"coefficients": [{"power": 0, "value": -1.5}, {"power": 1, "value": 1.05}]}
     events = [
-        _event(1, "Calibration", "2026-01-01T00:00:00", [_reading(5.0, 5.0)], None),
         _event(2, "Calibration", "2026-02-01T00:00:00", [_reading(10.0, 10.0)], reported),
         _event(3, "Calibration", "2026-03-01T00:00:00", [_reading(10.0, 10.5)], None),
         _event(4, "Calibration", "2026-04-01T00:00:00",
                [_reading(2.0, 2.0), _reading(20.0, 22.0)], None),
     ]
-    first, second, third, fourth = ca.parameter_history(events)
-    assert (first.offset, first.slope) == (pytest.approx(0.0), pytest.approx(1.0))
+    second, third, fourth = ca.parameter_history(events)
     assert (second.offset, second.slope) == (-1.5, 1.05)
     # 0.5 + (-1.5 + 1.05 x)
     assert (third.offset, third.slope) == (pytest.approx(-1.0), pytest.approx(1.05))
@@ -143,3 +141,62 @@ def test_an_estimated_point_is_the_absolute_curve_in_effect_after_the_event():
     gain = 20.0 / 18.0
     assert fourth.slope == pytest.approx(1.05 * gain)
     assert fourth.offset == pytest.approx((2.0 - 2.0 * gain) + gain * -1.0)
+
+
+def test_an_action_that_changed_no_value_has_no_estimate():
+    event = _event(1, "Calibration", "2026-01-01T00:00:00", [_reading(5.0, 5.0), _reading(8.0, 8.0)])
+    assert ca.estimated_parameters(event) is None
+    assert ca.parameter_history([event]) == []
+
+
+def test_an_estimate_from_one_reading_says_the_gain_was_assumed():
+    one = ca.estimated_parameters(_event(1, "Calibration", "2026-01-01T00:00:00", [_reading(5.0, 5.5)]))
+    assert (one.offset, one.slope, one.gain_assumed) == (0.5, 1.0, True)
+    two = ca.estimated_parameters(
+        _event(1, "Calibration", "2026-01-01T00:00:00", [_reading(5.0, 5.5), _reading(10.0, 11.0)])
+    )
+    assert two.gain_assumed is False
+
+
+OFFSET_ONLY = {"coefficients": [{"power": 0, "value": 0.4}]}
+
+
+def test_an_offset_only_curve_has_gain_one():
+    event = _event(1, "Calibration", "2026-01-01T00:00:00", [], OFFSET_ONLY)
+    params = ca.reported_parameters(event)
+    assert (params.offset, params.slope) == (0.4, 1.0)
+    assert ca.curve_polynomial(OFFSET_ONLY)(10.0) == pytest.approx(10.4)
+    ((history),) = ca.parameter_history([event])
+    assert (history.offset, history.slope) == (0.4, 1.0)
+
+
+def test_cleaning_effect_is_before_minus_after_everywhere():
+    event = _event(1, "Cleaning", "2026-01-05T10:00:00", [_reading(8.0, 7.0), _reading(6.0, 5.5)])
+    assert ca.fouling_removed(event) == pytest.approx(0.75)
+    (adjustment,) = ca.cumulative_adjustment([event], ca.MODES["Fouling drift"])
+    assert adjustment.step == pytest.approx(0.75)
+    pair = ca.build_pairs([event], ca.MODES["Fouling drift"])[0]
+    assert pair.error == pytest.approx(1.0)
+
+
+def test_a_reported_curve_without_as_left_still_adjusts_the_cumulative_total():
+    curve = {"input_unit_id": 5, "coefficients": [{"power": 0, "value": -0.5}, {"power": 1, "value": 1.0}]}
+    event = _event(1, "Calibration", "2026-01-01T00:00:00", [_reading(10.0, None, 10.0)], curve)
+    (adjustment,) = ca.cumulative_adjustment([event], ca.MODES["Sensor drift"], unit_id=5)
+    assert adjustment.step == pytest.approx(-0.5)
+    transfer = {**curve, "input_unit_id": 9}
+    event = {**event, "curve": transfer}
+    assert ca.cumulative_adjustment([event], ca.MODES["Sensor drift"], unit_id=5) == []
+
+
+def test_parameters_are_limited_to_the_range_after_composing_the_whole_history():
+    events = [
+        _event(1, "Calibration", "2026-01-01T00:00:00", [_reading(10.0, 11.0)]),
+        _event(2, "Calibration", "2026-03-01T00:00:00", [_reading(10.0, 10.5)]),
+    ]
+    in_range = ca.within(
+        ca.parameter_history(events), datetime(2026, 2, 1), datetime(2026, 4, 1)
+    )
+    (second,) = in_range
+    assert second.offset == pytest.approx(1.5)  # 0.5 on top of the +1 in effect
+    assert ca.parameter_history(events[1:])[0].offset == pytest.approx(0.5)

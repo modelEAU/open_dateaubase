@@ -32,6 +32,7 @@ from app.calibration_analysis import (
     _when,
     curve_polynomial,
     estimated_parameters,
+    is_transfer_curve,
 )
 
 REPORTED = "reported"
@@ -119,11 +120,6 @@ class Segment:
         return values
 
 
-def _is_transfer(curve: Mapping[str, Any], unit_id: int | None) -> bool:
-    input_unit = curve.get("input_unit_id")
-    return input_unit is not None and unit_id is not None and input_unit != unit_id
-
-
 def _span(curve: Mapping[str, Any]) -> tuple[float | None, float | None]:
     return curve.get("input_min"), curve.get("input_max")
 
@@ -139,7 +135,7 @@ def build_segments(events: Sequence[Event], unit_id: int | None = None) -> list[
         (
             curve_polynomial(e["curve"])
             for e in calibrations
-            if e.get("curve") and _is_transfer(e["curve"], unit_id)
+            if e.get("curve") and is_transfer_curve(e["curve"], unit_id)
         ),
         None,
     )
@@ -151,7 +147,7 @@ def build_segments(events: Sequence[Event], unit_id: int | None = None) -> list[
         if curve:
             low, high = _span(curve)
             steps: tuple[Step, ...] = (Undo(curve_polynomial(curve), low, high, label),)
-            if _is_transfer(curve, unit_id) and first_transfer is not None:
+            if is_transfer_curve(curve, unit_id) and first_transfer is not None:
                 steps += (Apply(first_transfer),)
             segments.append(Segment(_when(event), event["event_id"], REPORTED, False, steps))
             continue

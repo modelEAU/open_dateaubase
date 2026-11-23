@@ -132,7 +132,7 @@ def test_summary_line_reports_pairs_error_and_total_adjustment():
     text = " ".join(m.value for m in at.markdown)
     assert "2 pairs" in text
     assert "mean error 0.4" in text  # mean of 0.5 and 0.3
-    assert "total adjustment -0.5 mg/L over 1 adjustments" in text
+    assert "total adjustment -0.5 mg/L over 1 events (estimated from readings)" in text
 
 
 def test_another_page_can_preselect_the_equipment_and_channel():
@@ -230,9 +230,11 @@ def test_a_curve_that_cannot_be_inverted_is_reported_and_the_page_falls_back_to_
         "coefficients": [{"power": 2, "value": -1.0}],
     }
     history = {**HISTORY, "events": [*HISTORY["events"][:3], _event(9, "Calibration", "2026-02-02T09:00:00", [], bad)]}
-    at, _ = _run(history=history, interact=_choose_reconstructed)
+    at, _ = _run(history=history)
     assert not at.exception
-    assert any("not monotonic" in e.value for e in at.error)
+    radio = next(r for r in at.radio if r.label == "Sensor signal")
+    assert list(radio.options) == ["As found"]
+    assert any("not monotonic" in c.value for c in at.caption)
 
 
 def test_the_plot_undoes_calibrations_made_before_the_selected_range():
@@ -263,3 +265,87 @@ def test_values_outside_a_curve_range_are_counted_in_the_step_and_in_the_message
     ((_, payload),) = saved
     assert payload["method_parameters"]["left_out"] == 1  # 9.5 is beyond what the curve returns over its input range
     assert any("1 values outside a curve's range" in s.value for s in at.success)
+
+
+def _chart(charts, key):
+    return [c for c in charts if c["key"] == key][-1]["options"]
+
+
+EST_HISTORY = {
+    **HISTORY,
+    "unit_id": 5,
+    "events": [
+        _event(1, "Calibration", "2026-01-01T09:00:00", [_reading(10.0, 11.0, 11.0)]),
+        _event(2, "Calibration", "2026-03-01T09:00:00", [_reading(10.0, 10.5, 10.5)]),
+    ],
+}
+
+
+def _parameter_points(charts):
+    return [
+        [d["value"][1] for d in series["data"]]
+        for series in _chart(charts, "calfoul_parameters")["series"]
+    ]
+
+
+def test_the_parameter_plot_is_the_same_for_a_later_range_start():
+    _, full = _run(
+        {"calibration_fouling_range": (date(2026, 1, 1), date(2026, 4, 1))}, history=EST_HISTORY
+    )
+    _, later = _run(
+        {"calibration_fouling_range": (date(2026, 2, 1), date(2026, 4, 1))}, history=EST_HISTORY
+    )
+    offsets_full, slopes_full = _parameter_points(full)
+    offsets_later, slopes_later = _parameter_points(later)
+    assert offsets_full[1:] == offsets_later == [1.5]
+    assert slopes_full[1:] == slopes_later
+
+
+def test_fouling_mode_names_what_it_shows_and_hides_the_signal_choice():
+    at, charts = _run(interact=lambda at: at.radio[0].set_value("Fouling drift").run())
+    assert not any(r.label == "Sensor signal" for r in at.radio)
+    scatter = _chart(charts, "calfoul_scatter")
+    assert "after cleaning" in scatter["xAxis"]["name"]
+    error = _chart(charts, "calfoul_error")
+    assert "fouling removed" in error["yAxis"][0]["name"]
+    assert "fouling removed" in error["yAxis"][1]["name"]
+    assert "estimated" in _chart(charts, "calfoul_tukey")["title"]["subtext"]
+    assert "total fouling removed" in " ".join(m.value for m in at.markdown)
+
+
+def test_the_reconstruction_panel_stays_when_no_event_falls_in_the_range():
+    at, charts = _run({"calibration_fouling_range": (date(2026, 6, 1), date(2026, 7, 1))})
+    assert any("No calibration" in i.value for i in at.info)
+    assert "calfoul_reconstruction" in [c["key"] for c in charts] or any(
+        "No data for this channel" in i.value for i in at.info
+    )
+
+
+def test_overlay_offers_only_non_derived_sensors_in_the_same_unit():
+    channels = {
+        **CHANNELS,
+        4: [
+            {"channel_id": 26, "tag_name": "NH4-B/Ammonium", "parameter_id": 11, "unit_id": 5},
+            {"channel_id": 28, "tag_name": "NH4-B/mg", "parameter_id": 11, "unit_id": 9},
+            {"channel_id": 29, "tag_name": "NH4-B/derived", "parameter_id": 11, "unit_id": 5,
+             "produced_by_step_id": 7},
+        ],
+    }
+    channels[3] = [{"channel_id": 25, "tag_name": "NH4-A/Ammonium", "parameter_id": 11, "unit_id": 5}]
+    with patch.dict(CHANNELS, channels, clear=True):
+        at, _ = _run()
+    overlay = next(m for m in at.multiselect if m.label == "Overlay other sensors")
+    assert list(overlay.options) == ["NH4-B/Ammonium"]
+
+
+def test_both_save_outcomes_report_the_values_left_out():
+    bounded = {
+        "input_min": 0.0, "input_max": 5.0,
+        "coefficients": [{"power": 1, "value": 1.0}, {"power": 2, "value": 0.01}],
+    }
+    events = [*HISTORY["events"][:3], {**HISTORY["events"][3], "curve": bounded}]
+    for status in ("created", "unchanged"):
+        at, _ = _run(
+            history={**HISTORY, "events": events}, saved=[], interact=_press_save, status=status
+        )
+        assert any("1 values outside a curve's range" in s.value for s in at.success), status
