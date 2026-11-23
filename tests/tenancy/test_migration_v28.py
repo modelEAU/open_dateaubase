@@ -100,10 +100,34 @@ def test_rollback_refuses_while_a_step_uses_the_adjustment_reversal_kind(scratch
     )
     before_schema, before_counts = _schema(db), _counts(db, 1)
 
-    with pytest.raises(pyodbc.Error, match="AdjustmentReversal"):
+    with pytest.raises(pyodbc.Error, match="Reconstructed series"):
         _run(db, ROLLBACK)
     db.execute("SET NOEXEC OFF")
 
     assert db.execute("SELECT MAX(Version) FROM dbo.SchemaVersion").fetchone()[0] == "2.8.0"
     assert _schema(db) == before_schema
     assert _counts(db, 1) == before_counts
+
+
+CHANNELS = """
+EXEC sp_set_session_context N'OrgId', 1;
+INSERT INTO dbo.Stream (StreamKind_ID) VALUES (1), (1), (1);
+INSERT INTO dbo.Channel (Stream_ID, TagName)
+    SELECT Stream_ID, N'ch-' + CAST(Stream_ID AS NVARCHAR(10)) FROM dbo.Stream;
+"""
+
+
+@pytest.mark.parametrize("scripts", [V280, V270], ids=["fresh_install", "migrated"])
+def test_a_source_has_at_most_one_reconstructed_channel(scratch_db, scripts):  # noqa: F811
+    db = _build(scratch_db, scripts)
+    if scripts is V270:
+        _run(db, FORWARD)
+    _run(db, "INSERT INTO dbo.Organization (Name) VALUES (N'Org');")
+    _run(db, CHANNELS)
+    ids = [r[0] for r in db.execute("SELECT Stream_ID FROM dbo.Channel ORDER BY Stream_ID").fetchall()]
+    source, first, second = ids
+
+    db.execute("UPDATE dbo.Channel SET ReconstructedFrom_ID = ? WHERE Stream_ID = ?", source, first)
+    with pytest.raises(pyodbc.IntegrityError):
+        db.execute("UPDATE dbo.Channel SET ReconstructedFrom_ID = ? WHERE Stream_ID = ?", source, second)
+    db.execute("UPDATE dbo.Channel SET ReconstructedFrom_ID = ? WHERE Stream_ID = ?", first, second)

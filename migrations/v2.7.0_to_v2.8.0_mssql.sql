@@ -8,7 +8,8 @@
 -- become optional (a check keeps ordinary samples tied to one), and a sample
 -- identifier joins the sample identity. Seeds the In situ collection kind and
 -- the Manufacturer certificate procedure and the AdjustmentReversal operation
--- kind. Existing rows are unchanged.
+-- kind. A Channel can name the source it reconstructs, at most one per source.
+-- Existing rows are unchanged.
 --
 -- One transaction. The new tables are empty, so they join the row-level
 -- security policy as they are created.
@@ -31,6 +32,9 @@ GO
 
 SET XACT_ABORT ON;
 BEGIN TRANSACTION;
+GO
+
+ALTER TABLE [dbo].[Channel] ADD [ReconstructedFrom_ID] INT;
 GO
 
 CREATE TABLE [dbo].[CalibrationCurve] (
@@ -127,6 +131,10 @@ SET IDENTITY_INSERT [dbo].[SampleCollectionKind] OFF;
 SET IDENTITY_INSERT [dbo].[Procedures] ON;
 INSERT INTO [dbo].[Procedures] ([Procedure_ID], [ProcedureName], [ProcedureKind_ID], [Description]) VALUES (4, N'Manufacturer certificate', 4, N'Value certified by the manufacturer of a reference standard, as printed on its certificate of analysis');
 SET IDENTITY_INSERT [dbo].[Procedures] OFF;
+
+ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_ReconstructedFrom_ID] FOREIGN KEY ([ReconstructedFrom_ID]) REFERENCES [dbo].[Channel] ([Stream_ID]);
+
+CREATE UNIQUE INDEX [UQ_Channel_ReconstructedFrom] ON [dbo].[Channel] ([ReconstructedFrom_ID]) WHERE [ReconstructedFrom_ID] IS NOT NULL;
 
 INSERT INTO [dbo].[OperationKind] ([OperationKind_ID], [Name], [Description]) VALUES (8, N'AdjustmentReversal', N'Adjustments made at calibration undone, restoring the signal as it would have read without them');
 GO

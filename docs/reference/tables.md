@@ -320,6 +320,8 @@ Raw/ingested channels have SignalInterface_ID NOT NULL and ProducedByStep_ID NUL
  | - |
 | ParentChannel_ID | INT | - |  | <span id="ParentChannel_ID"></span>For sub-signal Channels (Status, Alarm, Uncertainty), points to the parent value Channel's Stream_ID. NULL for primary value channels and unlinked channels. Self-FK.
  | FK → [Channel.Stream_ID](#Channel) |
+| ReconstructedFrom_ID | INT | - |  | <span id="ReconstructedFrom_ID"></span>For a reconstructed Channel, the source Channel whose signal it restores with the adjustments of its calibrations undone. A source has at most one reconstructed Channel. NULL for every other Channel. Self-FK.
+ | FK → [Channel.Stream_ID](#Channel) |
 | ChannelKind_ID | INT | - | ✓ | <span id="ChannelKind_ID"></span>Kind of information this Channel carries (1=Value, 2=Status, 3=Alarm, 4=Uncertainty).
  | FK → [ChannelKind.ChannelKind_ID](#ChannelKind)<br>Default: `1` |
 | Parameter_ID | INT | - |  | <span id="Parameter_ID"></span>Measured analyte or parameter (e.g. TSS concetration, pH) | FK → [Parameter.Parameter_ID](#Parameter) |
