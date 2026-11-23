@@ -247,3 +247,29 @@ def test_a_failed_channel_lookup_is_shown_not_hidden() -> None:
         _widget(at.number_input, "Target ID *").set_value(4).run()
 
     assert any("down" in e.value for e in at.error)
+
+
+def _switching_section() -> None:  # pragma: no cover - executed inside AppTest
+    import streamlit as st
+
+    from app.components.calibration_readings import render_readings
+
+    render_readings("rd", kind_name="Calibration", channels=[st.session_state["channel"]])
+
+
+def test_the_reference_parameter_and_unit_follow_a_changed_channel() -> None:
+    turbidity = {"channel_id": 8, "tag_name": "Turb probe", "parameter_id": 7, "unit_id": 4}
+    parameters = [
+        {"parameter_id": 2, "parameter_name": "COD"},
+        {"parameter_id": 7, "parameter_name": "Turbidity"},
+    ]
+    with _patched(list_parameters_lookup=parameters):
+        at = AppTest.from_function(_switching_section, default_timeout=10)
+        at.session_state["channel"] = turbidity
+        at.run()
+        assert _widget(at.selectbox, "Parameter").value == "Turbidity"
+        at.session_state["channel"] = CHANNEL
+        at.run()
+
+    assert _widget(at.selectbox, "Parameter").value == "COD"
+    assert _widget(at.selectbox, "Unit").value == "mg/L"

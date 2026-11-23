@@ -106,9 +106,12 @@ def _reference(prefix: str, i: int, *, channel: dict, lookups: dict, optional: b
         value_label, value=None, format="%g", key=f"{prefix}_r{i}_value",
         help="The reference value, in the unit chosen below.",
     )
+    seen_key = f"{prefix}_r{i}_defaults_for"
+    channel_changed = st.session_state.get(seen_key) != channel["channel_id"]
+    st.session_state[seen_key] = channel["channel_id"]
     for name, default in ((f"{prefix}_r{i}_param", default_param), (f"{prefix}_r{i}_unit", default_unit)):
-        if default:
-            st.session_state.setdefault(name, default)
+        if default and (channel_changed or name not in st.session_state):
+            st.session_state[name] = default
     p_col, u_col = st.columns(2)
     with p_col:
         picked = select_or_none(

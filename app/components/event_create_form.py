@@ -18,7 +18,7 @@ from app.components.schema_registry import describe
 
 _READINGS = "event_readings"
 _LAST_KEY = "event_form_last_created"
-_FLASH_KEY = "event_form_flash"
+CREATED_KEY = "event_form_created"
 
 ARC_TARGETS = [
     "channel_id",
@@ -46,8 +46,6 @@ def _target_channels(target_type: str, target_id: int) -> list[dict]:
 
 def create_event_form(event_kind_options: dict[str, int]) -> None:
     """Render the form and, on Create, record the event and its readings in one call."""
-    if event_id := st.session_state.pop(_FLASH_KEY, None):
-        st.success(f"Event {event_id} created.")
     kind_name = st.selectbox(
         "Event kind *",
         options=list(event_kind_options.keys()),
@@ -124,6 +122,6 @@ def create_event_form(event_kind_options: dict[str, int]) -> None:
             st.error(f"Failed to create event: {e.message}")
             return
         st.session_state[_LAST_KEY] = (submission, created["event_id"])
-        st.session_state[_FLASH_KEY] = created["event_id"]
+        st.session_state[CREATED_KEY] = created["event_id"]
         clear_readings(_READINGS)
         st.rerun()

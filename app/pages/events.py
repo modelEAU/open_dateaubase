@@ -23,11 +23,17 @@ from app.api_client import (
     list_events,
 )
 from app.auth import require_auth
-from app.components.event_create_form import ARC_TARGETS as _ARC_TARGETS, create_event_form
+from app.components.event_create_form import (
+    ARC_TARGETS as _ARC_TARGETS,
+    CREATED_KEY,
+    create_event_form,
+)
 
 require_auth()
 
 st.title("Events")
+if _created := st.session_state.pop(CREATED_KEY, None):
+    st.success(f"Event {_created} created.")
 
 # ---------------------------------------------------------------------------
 # Reference data
