@@ -12,8 +12,8 @@ file_configs:
   # Uses equipment_name for channel resolution (tagless mode)
   - name: rodtox
     mode: tagless
-    das_name: pilEAUte_monEAU
-    signal_interface_name: pilEAUte_rodtox
+    das_name: TEST_monEAU
+    signal_interface_name: TEST_ rodtox-SI-01
     file_structure:
       extension: ".csv"
       separator: ";"
@@ -35,7 +35,7 @@ file_configs:
         directory_path: "/test-data/rodtox/DO"
         source_variable_name: "HMI_DO"
         equipment_name: "Rodtox-001"
-        parameter_name: "Dissolved oxygen"
+        parameter_name: "Dissolved oxygen concentration"
         source_unit_name: "mg/L"
         destination_unit_name: "mg/L"
         conversion_factor: 1.0
@@ -57,8 +57,8 @@ tsdb_configs:
   # Uses equipment_name for channel resolution (tagless mode)
   - name: basestation
     mode: tagless
-    das_name: pilEAUte_monEAU
-    signal_interface_name: pilEAUte_basestation
+    das_name: TEST_monEAU
+    signal_interface_name: TEST_ monEAU-basestation-SI-01
     tsdb_structure:
       extension: ".tsdb"
       timezone: "America/Montreal"
@@ -76,14 +76,15 @@ tsdb_configs:
 scada_sql_configs:
   # Tagged SCADA SQL import using local SQLite test fixture (pilEAUte schema)
   - name: pilEAUte
-    das_name: pilEAUte_SCADA
+    das_name: TEST_pilEAUTE_SCADA
+    signal_interface_name: TEST_pilEAUTE_PLC
     scada_structure:
       sqlite_path: "/test-data/scada_sql/float_table.db"
       timezone: "America/Montreal"
     variables:
       - name: do
         tag: "HMI_DO"
-        parameter_name: "Dissolved oxygen"
+        parameter_name: "Dissolved oxygen concentration"
         source_unit_name: "mg/L"
         destination_unit_name: "mg/L"
         conversion_factor: 1.0
@@ -94,7 +95,8 @@ vector_file_configs:
   # Tagged spectrophotometer import (spectro::lyser .fp files from basestation)
   - name: spectrolyser_basestation
     mode: tagged
-    das_name: pilEAUte_monEAU
+    das_name: TEST_monEAU
+    signal_interface_name: TEST_ spectrolyser-SI-01
     file_structure:
       extension: ".fp"
       separator: "\t"
@@ -112,7 +114,7 @@ vector_file_configs:
         default_quality_code: 2
     variables:
       - name: spectrolyser_basestation_absorbance
-        parameter_name: absorbance
+        parameter_name: "Absorbance spectrum"
         source_unit_name: AU
         destination_unit_name: AU
         directory_path: "/test-data/basestation"
@@ -349,8 +351,8 @@ image_folder_configs:
   # Tagless image import (felinoscope_2000 — no EXIF datetime, uses file mtime)
   - name: felinoscope_2000
     mode: tagless
-    das_name: felinoscope_das
-    signal_interface_name: felinoscope_2000
+    das_name: TEST_felinoscope_das
+    signal_interface_name: TEST_ felinoscope-SI-01
     folder_structure:
       extensions: [".jpg", ".jpeg", ".png", ".tiff"]
       timezone: "America/Montreal"

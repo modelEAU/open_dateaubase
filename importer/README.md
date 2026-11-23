@@ -76,8 +76,9 @@ file_configs:
 
 - **Tagless** sources (`mode: tagless`) must set it: it is the identity of the connection
   point, and the equipment is wired to it.
-- **Tagged** sources may omit it; the server then infers the SignalInterface from the DAS
-  name and tag.
+- **Tagged** sources should set it: the interface then carries every tag of the source,
+  one Channel per tag (a PLC with 7 tags is one interface with 7 channels). If omitted,
+  each tag becomes its own interface.
 - The SignalInterface is created under the DAS on first use. An equipment can be wired to
   only one interface at a time; ingesting it under a different one is rejected (409) until
   the rewire is recorded explicitly.

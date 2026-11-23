@@ -24,3 +24,25 @@ def test_config_file_validates(path: Path):
 
 def test_config_dir_validates_as_merged_by_the_service():
     read_configs_from_dir(str(CONFIGS))
+
+
+SEEDED = [p for p in TRACKED if "examples" not in p.parts]
+
+
+@pytest.mark.parametrize("path", SEEDED, ids=lambda p: str(p.relative_to(REPO_ROOT)))
+def test_declared_das_and_interfaces_exist_in_the_demo_seed(path: Path):
+    seed = (REPO_ROOT / "sql" / "seed_demo.sql").read_text(encoding="utf-8")
+    cfg = read_config_from_file(str(path))
+    sources = [
+        *cfg.file_configs,
+        *cfg.tsdb_configs,
+        *cfg.scada_sql_configs,
+        *cfg.vector_file_configs,
+        *cfg.image_folder_configs,
+    ]
+    for source in sources:
+        assert f"N'{source.das_name}'" in seed, f"{source.name}: DAS not seeded"
+        if source.signal_interface_name is not None:
+            assert (
+                f"N'{source.signal_interface_name}'" in seed
+            ), f"{source.name}: signal interface not seeded"

@@ -530,22 +530,28 @@ SET @SI_ID = SCOPE_IDENTITY();
 -- Signal interfaces for the tagless importer sources (importer/configs/*.yaml).
 -- Each source names its DAS and SignalInterface; the importer resolves both by
 -- name, so they must exist here with exactly these names.
-INSERT INTO [dbo].[DataAcquisitionSystem] ([Name]) VALUES (N'TEST_monEAU'), (N'TEST_student_PC');
+INSERT INTO [dbo].[DataAcquisitionSystem] ([Name]) VALUES (N'TEST_monEAU'), (N'TEST_student_PC'),
+    (N'TEST_pilEAUTE_SCADA'), (N'TEST_felinoscope_das');
 
 DECLARE @DAS_monEAU INT = (SELECT [DataAcquisitionSystem_ID] FROM [dbo].[DataAcquisitionSystem] WHERE [Name] = N'TEST_monEAU');
 DECLARE @DAS_StudentPC INT = (SELECT [DataAcquisitionSystem_ID] FROM [dbo].[DataAcquisitionSystem] WHERE [Name] = N'TEST_student_PC');
-IF @DAS_monEAU IS NULL OR @DAS_StudentPC IS NULL
-    RAISERROR('seed_demo: importer DAS TEST_monEAU / TEST_student_PC not found', 16, 1);
+DECLARE @DAS_Scada INT = (SELECT [DataAcquisitionSystem_ID] FROM [dbo].[DataAcquisitionSystem] WHERE [Name] = N'TEST_pilEAUTE_SCADA');
+DECLARE @DAS_Felino INT = (SELECT [DataAcquisitionSystem_ID] FROM [dbo].[DataAcquisitionSystem] WHERE [Name] = N'TEST_felinoscope_das');
+IF @DAS_monEAU IS NULL OR @DAS_StudentPC IS NULL OR @DAS_Scada IS NULL OR @DAS_Felino IS NULL
+    RAISERROR('seed_demo: importer DAS not found', 16, 1);
 
 INSERT INTO [dbo].[SignalInterface] ([DataAcquisitionSystem_ID], [Name], [Manufacturer]) VALUES
     (@DAS_monEAU,    N'TEST_ monEAU-basestation-SI-01', N'monEAU'),
     (@DAS_monEAU,    N'TEST_ rodtox-SI-01',             N'Rodtox'),
     (@DAS_monEAU,    N'TEST_ spectrolyser-SI-01',       N's::can'),
-    (@DAS_StudentPC, N'TEST_ microscope-SI-01',         NULL);
+    (@DAS_StudentPC, N'TEST_ microscope-SI-01',         NULL),
+    (@DAS_Scada,     N'TEST_pilEAUTE_PLC',              N'Rockwell'),
+    (@DAS_Felino,    N'TEST_ felinoscope-SI-01',        NULL);
 
 IF (SELECT COUNT(*) FROM [dbo].[SignalInterface]
     WHERE [Name] IN (N'TEST_ monEAU-basestation-SI-01', N'TEST_ rodtox-SI-01',
-                     N'TEST_ spectrolyser-SI-01', N'TEST_ microscope-SI-01')) <> 4
+                     N'TEST_ spectrolyser-SI-01', N'TEST_ microscope-SI-01',
+                     N'TEST_pilEAUTE_PLC', N'TEST_ felinoscope-SI-01')) <> 6
     RAISERROR('seed_demo: importer signal interfaces not created', 16, 1);
 
 INSERT INTO [dbo].[EquipmentModel] ([EquipmentModel], [Manufacturer], [Method])
