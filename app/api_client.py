@@ -804,6 +804,10 @@ def ingest_sensor(data: dict) -> dict:
     return _request("POST", "/ingest/sensor", json=data)
 
 
+def ingest_processed(data: dict) -> dict:
+    return _request("POST", "/ingest/processed", json=data)
+
+
 def ingest_sensor_vector(data: dict) -> dict:
     return _request("POST", "/ingest/sensor-vector", json=data)
 

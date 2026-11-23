@@ -60,7 +60,7 @@ SERIES = {
 }
 
 
-def _run(session=None, history=HISTORY, interact=None):
+def _run(session=None, history=HISTORY, saved=None, interact=None):
     charts = []
 
     def record(**kwargs):
@@ -78,6 +78,13 @@ def _run(session=None, history=HISTORY, interact=None):
             patch("app.api_client.get_channel_calibration_history", return_value=history)
         )
         stack.enter_context(patch("app.api_client.get_channel_timeseries", return_value=SERIES))
+        stack.enter_context(
+            patch(
+                "app.api_client.ingest_processed",
+                side_effect=lambda payload: (saved.append(payload) if saved is not None else None)
+                or {"channel_id": 99, "rows_written": 2},
+            )
+        )
         stack.enter_context(patch("streamlit_echarts.st_echarts", side_effect=record))
         at = AppTest.from_file(PAGE, default_timeout=15)
         for key, value in (session or {}).items():
@@ -147,6 +154,24 @@ def test_the_reconstruction_panel_plots_recorded_and_reconstructed_values():
     recorded, reconstructed = option["series"]
     assert [v for _, v in recorded["data"]] == [9.0, 9.5]
     assert [v for _, v in reconstructed["data"]] == [9.0, 10.0]  # 9.5 = -0.5 + 10.0
+
+
+def test_saving_the_derived_series_posts_the_reconstruction_with_its_parameters():
+    saved: list[dict] = []
+
+    def press(at):
+        at.button(key="calibration_fouling_save_derived").click().run()
+
+    at, _ = _run(saved=saved, interact=press)
+    assert not at.exception
+    (payload,) = saved
+    assert payload["source_channel_ids"] == [25]
+    assert payload["processing"]["method_name"] == "undo_adjustments"
+    assert payload["processing"]["method_parameters"] == {
+        "adjustments": [{"event_id": 4, "basis": "reported"}]
+    }
+    assert [v["value"] for v in payload["output"]["values"]] == [9.0, 10.0]
+    assert any("derived channel 99" in s.value for s in at.success)
 
 
 def test_a_curve_that_cannot_be_inverted_is_reported_and_the_page_falls_back_to_as_found():
