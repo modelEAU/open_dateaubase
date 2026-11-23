@@ -261,7 +261,7 @@ def main() -> None:
     )
 
     tol = tolerance or None
-    st.subheader("Error over time")
+    st.subheader(mode.heading)
     st_echarts(
         options=charts.error_over_time_option(
             pairs, adjustments, unit, tol, mode.error_label, mode.total_label

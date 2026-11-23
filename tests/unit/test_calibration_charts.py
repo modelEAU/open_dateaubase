@@ -101,3 +101,12 @@ def test_every_value_axis_title_sits_inside_the_grid_margin():
         for axis in axes:
             assert axis["nameLocation"] == "middle"
             assert all(axis["nameGap"] + 14 <= grid["left"] for grid in grids)
+
+
+def test_cumulative_subtitle_sits_over_the_cumulative_panel():
+    option = cc.error_over_time_option(PAIRS, [], "mg/L")
+    first, second = option["grid"]
+    first_bottom = float(first["height"].rstrip("%"))  # percent of the chart, after a 50px head
+    title_top = float(option["title"]["top"].rstrip("%"))
+    assert title_top > first_bottom
+    assert title_top < float(second["top"].rstrip("%"))

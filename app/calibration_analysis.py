@@ -34,15 +34,17 @@ class Mode:
     reference_label: str
     error_label: str
     total_label: str
+    heading: str
 
 
 MODES: dict[str, Mode] = {
     "Sensor drift": Mode(
-        (CALIBRATION, VALIDATION), "reference", "reference", "error", "total adjustment"
+        (CALIBRATION, VALIDATION), "reference", "reference", "error", "total adjustment",
+        "Error over time",
     ),
     "Fouling drift": Mode(
         (CLEANING,), "as_left", "after cleaning (as left)", "fouling bias (before − after)",
-        "total fouling bias (before − after)",
+        "total fouling bias (before − after)", "Fouling bias over time",
     ),
 }
 

@@ -379,3 +379,12 @@ def test_fouling_mode_summary_says_fouling_bias_not_error():
     text = " ".join(m.value for m in at.markdown)
     assert "mean fouling bias (before − after)" in text
     assert "mean error" not in text
+
+
+def test_the_first_section_is_named_after_what_the_mode_plots():
+    at, _ = _run()
+    assert "Error over time" in [s.value for s in at.subheader]
+    at, _ = _run(interact=lambda at: at.radio[0].set_value("Fouling drift").run())
+    names = [s.value for s in at.subheader]
+    assert "Fouling bias over time" in names
+    assert "Error over time" not in names

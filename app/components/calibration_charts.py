@@ -74,10 +74,14 @@ def error_over_time_option(
     lines = [(0.0, "zero", "#888"), *_tolerance_lines(tolerance)]
     return {
         "tooltip": {"trigger": "axis"},
-        "title": {"subtext": f"{total_label}, cumulative: estimated from readings", "left": "center"},
+        "title": {
+            "subtext": f"{total_label}, cumulative: estimated from readings",
+            "top": "64%",
+            "left": "center",
+        },
         "grid": [
             {"left": _Y_GRID_LEFT, "right": 24, "top": 50, "height": "42%"},
-            {"left": _Y_GRID_LEFT, "right": 24, "top": "68%", "height": "20%"},
+            {"left": _Y_GRID_LEFT, "right": 24, "top": "72%", "height": "16%"},
         ],
         "xAxis": [
             {"type": "time", "gridIndex": 0, "axisLabel": {"show": False}},
