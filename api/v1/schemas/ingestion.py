@@ -84,8 +84,8 @@ class AnalysisSeriesLookupItem(BaseModel):
     name: str
     parameter_id: int
     parameter_name: str
-    sampling_point_id: int
-    sampling_point_label: str
+    sampling_point_id: int | None = None
+    sampling_point_label: str | None = None
     unit_id: int
     unit_name: str
     value_kind_id: int
@@ -98,7 +98,7 @@ class AnalysisSeriesCreateRequest(BaseModel):
 
     name: str
     parameter_id: int
-    sampling_point_id: int
+    sampling_point_id: int | None = None
     unit_id: int
     value_kind_id: int = 1
     laboratory_id: int | None = None

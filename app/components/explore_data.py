@@ -171,7 +171,7 @@ def _kind_options(
     for s in active_series:
         m = series_meta.get(s, {})
         if m.get("value_kind_id") == value_type:
-            label = f"LAB-{s}: {m.get('parameter_name', '?')} @ {m.get('sampling_point_label', '?')}"
+            label = f"LAB-{s}: {m.get('parameter_name', '?')} @ {m.get('sampling_point_label') or 'no location'}"
             opts[label] = ("series", s)
     return opts
 

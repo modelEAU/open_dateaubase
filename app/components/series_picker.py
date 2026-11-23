@@ -82,7 +82,7 @@ def render_series_picker(
         for i, sid in enumerate(list(selected_ids)):
             s = id_to_series.get(sid)
             chip_label = (
-                f"{s['name']} @ {s['sampling_point_label']}"
+                f"{s['name']} @ {s['sampling_point_label'] or 'no location'}"
                 if s
                 else f"Series {sid}"
             )
@@ -168,7 +168,7 @@ def render_series_picker(
                 "no campaign",
             )
             row_label = (
-                f"{s['name']}  —  {s['parameter_name']} @ {s['sampling_point_label']}"
+                f"{s['name']}  —  {s['parameter_name']} @ {s['sampling_point_label'] or 'no location'}"
                 f"  ({camp_name}, {s['unit_name']}, {_VALUE_KINDS.get(s['value_kind_id'], '?')})"
             )
             c1, c2 = st.columns([6, 1])

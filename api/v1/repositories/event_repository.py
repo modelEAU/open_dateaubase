@@ -6,6 +6,8 @@ from datetime import datetime
 
 import pyodbc
 
+from . import calibration_repository
+
 # ---------------------------------------------------------------------------
 # Column list shared by Event read queries
 # ---------------------------------------------------------------------------
@@ -340,9 +342,10 @@ def update_event(conn: pyodbc.Connection, event_id: int, data: dict) -> dict | N
 
 
 def delete_event(conn: pyodbc.Connection, event_id: int) -> bool:
-    """Hard-delete an Event row. Returns True if a row was deleted."""
+    """Hard-delete an Event row and its calibration readings and curves."""
     cursor = conn.cursor()
     try:
+        calibration_repository.delete_for_event(cursor, event_id)
         cursor.execute("DELETE FROM [dbo].[Event] WHERE [Event_ID] = ?", event_id)
         conn.commit()
         return cursor.rowcount > 0

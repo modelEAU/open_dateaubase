@@ -65,6 +65,7 @@ class TestSampleReplicateDictionary:
             "SampleKind_ID",
             "Replicate",
             "ParentSample_ID",
+            "Identifier",
         ]
 
     def test_field_replicate_is_distinct_from_the_analytical_one(self, schema):
@@ -97,7 +98,7 @@ class TestGeneratedDDL:
         assert (
             "CONSTRAINT [UQ_Sample_Identity] UNIQUE ([SamplingPoint_ID], "
             "[SampleDateTimeStart], [SampleKind_ID], [Replicate], "
-            "[ParentSample_ID])" in ddl
+            "[ParentSample_ID], [Identifier])" in ddl
         )
 
     def test_analysis_series_identity_includes_laboratory(self, ddl):
@@ -172,7 +173,9 @@ class _FakeCursor:
     def execute(self, sql: str, *params):
         flat = " ".join(sql.split())
         if flat.startswith("SELECT [Stream_ID] FROM [dbo].[AnalysisSeries]"):
-            parameter_id, sampling_point_id, value_kind_id, lab, _lab_again = params
+            parameter_id, sampling_point_id, _sp_again, value_kind_id, lab, _lab_again = (
+                params
+            )
             key = (parameter_id, sampling_point_id, value_kind_id, lab)
             found = self.series.get(key)
             self._row = (found,) if found is not None else None

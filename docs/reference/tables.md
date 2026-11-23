@@ -11,7 +11,7 @@ This documentation is auto-generated from dictionary.json.
 ### AnalysisSeries
 
 Stable stream identity for lab measurements — the lab subtype of Stream (table-per-type inheritance): it shares Stream_ID as its own primary key, which is simultaneously a foreign key to Stream.Stream_ID. Each AnalysisSeries owns exactly one Stream row carrying this same identifier. One AnalysisSeries row represents the conceptual stream of "Parameter X measured at SamplingPoint Y producing ValueKind W in Unit U" (e.g. "TSS at Effluent in mg/L"). All LabAnalyses measuring the same parameter at the same location with the same value kind, produced by the same laboratory, share one Stream_ID, giving lab data a queryable time-series identity. Laboratory is part of that identity: results from two laboratories are not interchangeable, so they form two series.
-Unlike Channel — which intentionally excludes sampling location from its identity because location is inferred at query time via EquipmentLocationHistory — AnalysisSeries includes SamplingPoint_ID as explicit identity, because lab samples always have a known origin and "TSS at Influent" must be a different series from "TSS at Effluent".
+Unlike Channel — which intentionally excludes sampling location from its identity because location is inferred at query time via EquipmentLocationHistory — AnalysisSeries includes SamplingPoint_ID as explicit identity, because process samples always have a known origin and "TSS at Influent" must be a different series from "TSS at Effluent". A series with no sampling point (SamplingPoint_ID NULL) holds laboratory standards, which do not come from the process: one such series exists per parameter, value kind and laboratory.
 Review status is a point-level attribute on LabAnalysis (added in a later slice), not part of series identity: all measurements of the same parameter at the same location share one AnalysisSeries regardless of review state.
 
 
@@ -24,7 +24,8 @@ Review status is a point-level attribute on LabAnalysis (added in a later slice)
  | FK → [Stream.Stream_ID](#Stream) |
 | Name | NVARCHAR(200) | - | ✓ | <span id="Name"></span>Human-readable label (e.g. 'TSS Gravimetric at Effluent') | - |
 | Parameter_ID | INT | - | ✓ | <span id="Parameter_ID"></span>Measured analyte (e.g. TSS concentration, COD concentration) | FK → [Parameter.Parameter_ID](#Parameter) |
-| SamplingPoint_ID | INT | - | ✓ | <span id="SamplingPoint_ID"></span>Sampling point where the samples for this series originate | FK → [SamplingPoint.SamplingPoint_ID](#SamplingPoint) |
+| SamplingPoint_ID | INT | - |  | <span id="SamplingPoint_ID"></span>Sampling point where the samples for this series originate. NULL for a series of laboratory standards (synthetic, master and derived standards, blanks), which have no origin in the process.
+ | FK → [SamplingPoint.SamplingPoint_ID](#SamplingPoint) |
 | ValueKind_ID | INT | - | ✓ | <span id="ValueKind_ID"></span>Shape of stored values (1=Scalar, 2=Vector, 3=Matrix, 4=Image) | FK → [ValueKind.ValueKind_ID](#ValueKind)<br>Default: `1` |
 | Unit_ID | INT | - | ✓ | <span id="Unit_ID"></span>Unit of measurement for values in this series (e.g. mg/L). Treated as immutable for the lifetime of the series — a unit change requires a new AnalysisSeries row. Excluded from the uniqueness constraint because unit choice is a property of the series rather than part of its identity; two series with the same parameter / location / value kind cannot legitimately differ only by unit.
  | FK → [Unit.Unit_ID](#Unit) |
@@ -132,6 +133,70 @@ Controlled vocabulary defining how bins on a ValueBinningAxis are specified. Eac
 | BinKind_ID | INT **(PK)** | - | ✓ | <span id="BinKind_ID"></span>Surrogate primary key, manually assigned | - |
 | Name | NVARCHAR(30) | - | ✓ | <span id="Name"></span>Kind name (e.g. 'interval', 'nominal', 'interval_with_nominal') | - |
 | Description | NVARCHAR(300) | - |  | <span id="Description"></span>Explanation of what this bin kind means | - |
+
+<span id="CalibrationCurve"></span>
+
+### CalibrationCurve
+
+The curve an instrument reports it applied to a Channel at a Calibration Event, transcribed from the instrument. The curve is a polynomial held in CalibrationCurveCoefficient: degree 0 is an offset, degree 1 an offset plus a slope, higher degrees a general polynomial. The full curve in effect after the event is stored, so an adjustment is the difference from the previous curve and is never stored separately. A Channel has at most one curve per Event.
+
+
+
+#### Fields
+
+| Field | SQL Type | Value Set | Required | Description | Constraints |
+|-------|----------|-----------|----------|-------------|-------------|
+| CalibrationCurve_ID | INT **(PK)** | - | ✓ | <span id="CalibrationCurve_ID"></span>Surrogate primary key | - |
+| Event_ID | INT | - | ✓ | <span id="Event_ID"></span>The Calibration Event at which the curve was applied | FK → [Event.Event_ID](#Event) |
+| Channel_ID | INT | - | ✓ | <span id="Channel_ID"></span>The Channel the curve applies to | FK → [Channel.Stream_ID](#Channel) |
+| InputUnit_ID | INT | - | ✓ | <span id="InputUnit_ID"></span>Unit of the value the curve takes as input. When it is the channel's own unit the curve is a correction curve (uncorrected value in, corrected value out). Otherwise it is a transfer curve (for example transducer millivolts in, measured value out).
+ | FK → [Unit.Unit_ID](#Unit) |
+| InputMin | FLOAT | - |  | <span id="InputMin"></span>Lower end of the input range over which the curve is valid, in the input unit. NULL when not stated. | - |
+| InputMax | FLOAT | - |  | <span id="InputMax"></span>Upper end of the input range over which the curve is valid, in the input unit. NULL when not stated. | - |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
+
+<span id="CalibrationCurveCoefficient"></span>
+
+### CalibrationCurveCoefficient
+
+One term of a CalibrationCurve polynomial: the coefficient multiplying the input raised to Power. Power 0 is the offset, power 1 the slope. A curve has at most one coefficient per power.
+
+
+
+#### Fields
+
+| Field | SQL Type | Value Set | Required | Description | Constraints |
+|-------|----------|-----------|----------|-------------|-------------|
+| CalibrationCurve_ID | INT **(PK)** | - | ✓ | <span id="CalibrationCurve_ID"></span>The curve this coefficient belongs to | FK → [CalibrationCurve.CalibrationCurve_ID](#CalibrationCurve) |
+| Power | INT **(PK)** | - | ✓ | <span id="Power"></span>Power of the input this coefficient multiplies (0 = offset, 1 = slope, ...). Unique within a curve. | - |
+| Value | FLOAT | - | ✓ | <span id="Value"></span>Value of the coefficient | - |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
+
+<span id="CalibrationReading"></span>
+
+### CalibrationReading
+
+One reference point recorded during a Calibration, Cleaning or Validation Event, for one Channel: what the channel displayed against what a reference said. There is one row per reference point per Event and Channel. The reading takes its time from the Event; it is never written to the channel's data stream, because a bucket or bottle reading is not process data. The reference is optional (a cleaning can record before/after readings without one). Values are in the channel's unit.
+
+
+
+#### Fields
+
+| Field | SQL Type | Value Set | Required | Description | Constraints |
+|-------|----------|-----------|----------|-------------|-------------|
+| CalibrationReading_ID | INT **(PK)** | - | ✓ | <span id="CalibrationReading_ID"></span>Surrogate primary key | - |
+| Event_ID | INT | - | ✓ | <span id="Event_ID"></span>The Calibration, Cleaning or Validation Event during which the reading was taken | FK → [Event.Event_ID](#Event) |
+| Channel_ID | INT | - | ✓ | <span id="Channel_ID"></span>The Channel (one output of a probe) the reading is for | FK → [Channel.Stream_ID](#Channel) |
+| ReferenceObservation_ID | INT | - |  | <span id="ReferenceObservation_ID"></span>The lab observation the channel was compared against (a standard of known value, a grab-sample result or a handheld meter reading). NULL when no reference was recorded.
+ | FK → [Observation.Observation_ID](#Observation) |
+| AsFoundValue | FLOAT | - | ✓ | <span id="AsFoundValue"></span>What the channel displayed on arrival, before cleaning or adjustment, in the channel's unit.
+ | - |
+| AsLeftValue | FLOAT | - |  | <span id="AsLeftValue"></span>What the channel displayed after cleaning or adjustment, in the channel's unit. NULL when nothing was changed or it was not recorded.
+ | - |
+| RawSignal | FLOAT | - |  | <span id="RawSignal"></span>Transducer output at the time of the reading, in its native unit (for example millivolts). Adjusting a sensor changes the mapping, not the transducer output, so there is a single raw value per reading. Set together with RawSignalUnit_ID or not at all.
+ | - |
+| RawSignalUnit_ID | INT | - |  | <span id="RawSignalUnit_ID"></span>Unit of RawSignal. Set together with RawSignal or not at all. | FK → [Unit.Unit_ID](#Unit) |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="Campaign"></span>
 
@@ -802,6 +867,7 @@ One analytical run on a discrete physical sample — the event-record sitting at
 | ReviewedByPerson_ID | INT | - |  | <span id="ReviewedByPerson_ID"></span>Person who approved/rejected this measurement. NULL = not yet reviewed. | FK → [Person.Person_ID](#Person) |
 | ReviewDateTime | DATETIME2(7) | - |  | <span id="ReviewDateTime"></span>When the review decision was recorded. NULL = not yet reviewed. | - |
 | Laboratory_ID | INT | - |  | <span id="Laboratory_ID"></span>Laboratory where the analysis was performed | FK → [Laboratory.Laboratory_ID](#Laboratory) |
+| Equipment_ID | INT | - |  | <span id="Equipment_ID"></span>Instrument that performed the analysis (e.g. a reference meter). NULL when not recorded. | FK → [Equipment.Equipment_ID](#Equipment) |
 | AnalystPerson_ID | INT | - |  | <span id="AnalystPerson_ID"></span>Person who performed the analysis | FK → [Person.Person_ID](#Person) |
 | Procedure_ID | INT | - |  | <span id="Procedure_ID"></span>Standard operating procedure used for this analysis | FK → [Procedures.Procedure_ID](#Procedures) |
 | AnalysisDateTime | DATETIME2(7) | - | ✓ | <span id="AnalysisDateTime"></span>UTC datetime when the analysis was performed. If it's a long analysis, record the beginning. | Default: `SYSUTCDATETIME()` |
@@ -1194,7 +1260,8 @@ Controlled dictionary of the institutional review/approval state of a single lab
 
 ### Sample
 
-A discrete physical sample collected at a sampling location or prepared in a laboratory. Supports field samples, calibration standards, blanks, and derived sub-samples via ParentSample_ID.
+A discrete physical sample collected at a sampling location or prepared in a laboratory. Supports field samples, calibration standards, blanks, and derived sub-samples via ParentSample_ID. A field sample always has a sampling point; a laboratory-prepared sample (synthetic, master standard, derived standard, blank) has none, because it does not come from the process. A reading taken in place by a reference instrument is a field sample at the sensor's sampling point, collected "In situ".
+
 
 
 #### Fields
@@ -1205,7 +1272,10 @@ A discrete physical sample collected at a sampling location or prepared in a lab
 | ParentSample_ID | INT | - |  | <span id="ParentSample_ID"></span>Parent sample this was derived from (e.g., an aliquot of a master standard). NULL for primary samples. | FK → [Sample.Sample_ID](#Sample) |
 | SampleKind_ID | INT | - |  | <span id="SampleKind_ID"></span>Analytical role of the sample (FK to SampleKind lookup table, e.g. Field/Blank/Standard) | FK → [SampleKind.SampleKind_ID](#SampleKind) |
 | SampleMaterialKind_ID | INT | - |  | <span id="SampleMaterialKind_ID"></span>Physical matrix/material of the sample (FK to SampleMaterialKind lookup table, e.g. wastewater/mixed liquor) | FK → [SampleMaterialKind.SampleMaterialKind_ID](#SampleMaterialKind) |
-| SamplingPoint_ID | INT | - | ✓ | <span id="SamplingPoint_ID"></span>Sampling location where the sample was collected or prepared | FK → [SamplingPoint.SamplingPoint_ID](#SamplingPoint) |
+| SamplingPoint_ID | INT | - |  | <span id="SamplingPoint_ID"></span>Sampling location where the sample was collected. NULL for a laboratory-prepared sample (synthetic, master standard, derived standard, blank), which does not come from the process; the table rejects NULL for any other sample kind.
+ | FK → [SamplingPoint.SamplingPoint_ID](#SamplingPoint) |
+| Identifier | NVARCHAR(100) | - |  | <span id="Identifier"></span>Lot number or bottle label that tells apart samples taken or received at the same time (e.g. two master standards delivered the same day). NULL when the sample needs no label.
+ | - |
 | SampledByPerson_ID | INT | - |  | <span id="SampledByPerson_ID"></span>Person who collected the sample | FK → [Person.Person_ID](#Person) |
 | Campaign_ID | INT | - |  | <span id="Campaign_ID"></span>Campaign this sample belongs to | FK → [Campaign.Campaign_ID](#Campaign) |
 | SampleDateTimeStart | DATETIME2(7) | - | ✓ | <span id="SampleDateTimeStart"></span>Date and time sampling began (UTC) | - |
@@ -1230,7 +1300,7 @@ Controlled vocabulary describing how a sample was collected. Referenced by Sampl
 | Field | SQL Type | Value Set | Required | Description | Constraints |
 |-------|----------|-----------|----------|-------------|-------------|
 | SampleCollectionKind_ID | INT **(PK)** | - | ✓ | <span id="SampleCollectionKind_ID"></span>Surrogate primary key | - |
-| Name | NVARCHAR(50) | - | ✓ | <span id="Name"></span>Collection kind name (e.g. 'Grab', 'Composite24h') | - |
+| Name | NVARCHAR(50) | - | ✓ | <span id="Name"></span>Collection kind name (e.g. 'Grab', 'Composite24h', 'In situ') | - |
 | Description | NVARCHAR(200) | - |  | <span id="Description"></span>Explanation of the collection kind | - |
 
 <span id="SampleKind"></span>

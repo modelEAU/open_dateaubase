@@ -53,7 +53,10 @@ from .endpoints.deployment_traces import router as deployment_traces_router
 from .endpoints.streams import router as streams_router
 from .endpoints.admin_browse import router as admin_browse_router
 from .endpoints.events import events_router, event_kinds_router
-from .endpoints.maintenance_drift import router as maintenance_drift_router
+from .endpoints.calibration import (
+    channel_history_router as calibration_history_router,
+    router as calibration_router,
+)
 from .endpoints.org import invites_router, orgs_router, router as org_router
 from .endpoints.setup import router as setup_router
 from .endpoints.datasets import router as datasets_router
@@ -137,7 +140,8 @@ protected.include_router(
     data_health_router, prefix="/data-health", tags=["data-health"]
 )
 protected.include_router(events_router, prefix="/events", tags=["events"])
-protected.include_router(maintenance_drift_router, prefix="/channels", tags=["channels"])
+protected.include_router(calibration_router, prefix="/events", tags=["events"])
+protected.include_router(calibration_history_router, prefix="/channels", tags=["channels"])
 
 # Vocabulary every organization shares: anyone with a role here reads it
 # (guests fill campaign forms with it); its writes require a platform admin.

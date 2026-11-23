@@ -18,8 +18,11 @@ table:
     Unlike Channel — which intentionally excludes sampling location from its
     identity because location is inferred at query time via
     EquipmentLocationHistory — AnalysisSeries includes SamplingPoint_ID as
-    explicit identity, because lab samples always have a known origin and
+    explicit identity, because process samples always have a known origin and
     "TSS at Influent" must be a different series from "TSS at Effluent".
+    A series with no sampling point (SamplingPoint_ID NULL) holds laboratory
+    standards, which do not come from the process: one such series exists per
+    parameter, value kind and laboratory.
 
     Review status is a point-level attribute on LabAnalysis (added in a later
     slice), not part of series identity: all measurements of the same parameter
@@ -54,8 +57,11 @@ table:
 
     - name: SamplingPoint_ID
       logical_type: integer
-      nullable: false
-      description: "Sampling point where the samples for this series originate"
+      nullable: true
+      description: >
+        Sampling point where the samples for this series originate. NULL for a
+        series of laboratory standards (synthetic, master and derived
+        standards, blanks), which have no origin in the process.
       foreign_key:
         table: SamplingPoint
         column: SamplingPoint_ID

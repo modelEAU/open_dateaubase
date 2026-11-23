@@ -1,0 +1,81 @@
+_format_version: "1.0"
+table:
+  name: CalibrationCurve
+  schema: dbo
+  description: >
+    The curve an instrument reports it applied to a Channel at a Calibration
+    Event, transcribed from the instrument. The curve is a polynomial held in
+    CalibrationCurveCoefficient: degree 0 is an offset, degree 1 an offset plus
+    a slope, higher degrees a general polynomial. The full curve in effect after
+    the event is stored, so an adjustment is the difference from the previous
+    curve and is never stored separately. A Channel has at most one curve per
+    Event.
+
+  columns:
+    - name: CalibrationCurve_ID
+      logical_type: integer
+      nullable: false
+      identity: true
+      description: "Surrogate primary key"
+
+    - name: Event_ID
+      logical_type: integer
+      nullable: false
+      description: "The Calibration Event at which the curve was applied"
+      foreign_key:
+        table: Event
+        column: Event_ID
+
+    - name: Channel_ID
+      logical_type: integer
+      nullable: false
+      description: "The Channel the curve applies to"
+      foreign_key:
+        table: Channel
+        column: Stream_ID
+
+    - name: InputUnit_ID
+      logical_type: integer
+      nullable: false
+      description: >
+        Unit of the value the curve takes as input. When it is the channel's own
+        unit the curve is a correction curve (uncorrected value in, corrected
+        value out). Otherwise it is a transfer curve (for example transducer
+        millivolts in, measured value out).
+      foreign_key:
+        table: Unit
+        column: Unit_ID
+
+    - name: InputMin
+      logical_type: float64
+      nullable: true
+      description: "Lower end of the input range over which the curve is valid, in the input unit. NULL when not stated."
+
+    - name: InputMax
+      logical_type: float64
+      nullable: true
+      description: "Upper end of the input range over which the curve is valid, in the input unit. NULL when not stated."
+
+    - name: OrgId
+      logical_type: integer
+      nullable: false
+      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
+
+  primary_key: [CalibrationCurve_ID]
+
+  constraints:
+    - type: unique
+      columns: [Event_ID, Channel_ID]
+      name: UQ_CalibrationCurve_EventChannel
+
+  indexes:
+    - name: IX_CalibrationCurve_Channel
+      columns: [Channel_ID, Event_ID]
+      unique: false
+      description: "Supports the calibration history of a channel"
+    - name: IX_CalibrationCurve_OrgId
+      columns: [OrgId]

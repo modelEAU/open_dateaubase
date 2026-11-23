@@ -284,7 +284,7 @@ def find_or_create_analysis_series(
     conn: pyodbc.Connection,
     *,
     parameter_id: int,
-    sampling_point_id: int,
+    sampling_point_id: int | None,
     value_kind_id: int,
     unit_id: int,
     name: str,
@@ -312,11 +312,12 @@ def find_or_create_analysis_series(
         SELECT [Stream_ID]
         FROM [dbo].[AnalysisSeries]
         WHERE [Parameter_ID] = ?
-          AND [SamplingPoint_ID] = ?
+          AND (([SamplingPoint_ID] IS NULL AND ? IS NULL) OR [SamplingPoint_ID] = ?)
           AND [ValueKind_ID] = ?
           AND (([Laboratory_ID] IS NULL AND ? IS NULL) OR [Laboratory_ID] = ?)
         """,
         parameter_id,
+        sampling_point_id,
         sampling_point_id,
         value_kind_id,
         laboratory_id,
@@ -397,6 +398,7 @@ def insert_lab_analysis(
     laboratory_id: int | None = None,
     analyst_person_id: int | None = None,
     procedure_id: int | None = None,
+    equipment_id: int | None = None,
     analysis_datetime: datetime | None = None,
     replicate: int = 1,
     quality_code_id: int | None = None,
@@ -413,27 +415,8 @@ def insert_lab_analysis(
             """
             INSERT INTO [dbo].[LabAnalysis]
                 ([LabExperiment_ID], [AnalysisSeries_ID], [Sample_ID], [Replicate],
-                 [QualityCode_ID], [Laboratory_ID], [AnalystPerson_ID], [Procedure_ID], [Notes])
-            OUTPUT INSERTED.[LabAnalysis_ID]
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            lab_experiment_id,
-            analysis_series_id,
-            sample_id,
-            replicate,
-            quality_code_id,
-            laboratory_id,
-            analyst_person_id,
-            procedure_id,
-            notes,
-        )
-    else:
-        cursor.execute(
-            """
-            INSERT INTO [dbo].[LabAnalysis]
-                ([LabExperiment_ID], [AnalysisSeries_ID], [Sample_ID], [Replicate],
                  [QualityCode_ID], [Laboratory_ID], [AnalystPerson_ID], [Procedure_ID],
-                 [AnalysisDateTime], [Notes])
+                 [Equipment_ID], [Notes])
             OUTPUT INSERTED.[LabAnalysis_ID]
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
@@ -445,6 +428,28 @@ def insert_lab_analysis(
             laboratory_id,
             analyst_person_id,
             procedure_id,
+            equipment_id,
+            notes,
+        )
+    else:
+        cursor.execute(
+            """
+            INSERT INTO [dbo].[LabAnalysis]
+                ([LabExperiment_ID], [AnalysisSeries_ID], [Sample_ID], [Replicate],
+                 [QualityCode_ID], [Laboratory_ID], [AnalystPerson_ID], [Procedure_ID],
+                 [Equipment_ID], [AnalysisDateTime], [Notes])
+            OUTPUT INSERTED.[LabAnalysis_ID]
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            lab_experiment_id,
+            analysis_series_id,
+            sample_id,
+            replicate,
+            quality_code_id,
+            laboratory_id,
+            analyst_person_id,
+            procedure_id,
+            equipment_id,
             analysis_datetime,
             notes,
         )
@@ -690,7 +695,7 @@ def get_last_timestamp_for_channel(
 def insert_sample(
     conn: pyodbc.Connection,
     *,
-    sampling_point_id: int,
+    sampling_point_id: int | None,
     sampled_by_person_id: int | None,
     campaign_id: int | None,
     sample_datetime_start: datetime,
@@ -700,6 +705,7 @@ def insert_sample(
     sample_material_kind_id: int | None = None,
     sample_equipment_id: int | None = None,
     replicate: int = 1,
+    identifier: str | None = None,
     description: str | None,
 ) -> int:
     """Insert a Sample row. Returns Sample_ID.
@@ -715,9 +721,9 @@ def insert_sample(
             ([SamplingPoint_ID], [SampledByPerson_ID], [Campaign_ID],
              [SampleDateTimeStart], [SampleDateTimeEnd],
              [SampleCollectionKind_ID], [SampleKind_ID], [SampleMaterialKind_ID],
-             [SampleEquipment_ID], [Replicate], [Description])
+             [SampleEquipment_ID], [Replicate], [Identifier], [Description])
         OUTPUT INSERTED.[Sample_ID]
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         sampling_point_id,
         sampled_by_person_id,
@@ -729,6 +735,7 @@ def insert_sample(
         sample_material_kind_id,
         sample_equipment_id,
         replicate,
+        identifier,
         description,
     )
     new_id: int = cursor.fetchone()[0]
@@ -754,6 +761,7 @@ def insert_samples(conn: pyodbc.Connection, samples: list[dict]) -> list[int]:
             s["sample_datetime_start"],
             s.get("sample_kind_id"),
             s.get("replicate", 1),
+            s.get("identifier"),
         )
         if key not in seen:
             cursor.execute(
@@ -762,9 +770,9 @@ def insert_samples(conn: pyodbc.Connection, samples: list[dict]) -> list[int]:
                     ([SamplingPoint_ID], [SampledByPerson_ID], [Campaign_ID],
                      [SampleDateTimeStart], [SampleDateTimeEnd],
                      [SampleCollectionKind_ID], [SampleKind_ID], [SampleMaterialKind_ID],
-                     [SampleEquipment_ID], [Replicate], [Description])
+                     [SampleEquipment_ID], [Replicate], [Identifier], [Description])
                 OUTPUT INSERTED.[Sample_ID]
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 s["sampling_point_id"],
                 s.get("sampled_by_person_id"),
@@ -776,6 +784,7 @@ def insert_samples(conn: pyodbc.Connection, samples: list[dict]) -> list[int]:
                 s.get("sample_material_kind_id"),
                 s.get("sample_equipment_id"),
                 s.get("replicate", 1),
+                s.get("identifier"),
                 s.get("description"),
             )
             seen[key] = int(cursor.fetchone()[0])
@@ -836,7 +845,7 @@ def get_lab_experiment_series(
         FROM [dbo].[LabAnalysis] la
         JOIN [dbo].[AnalysisSeries] as_ ON la.[AnalysisSeries_ID] = as_.[Stream_ID]
         JOIN [dbo].[Parameter] p ON as_.[Parameter_ID] = p.[Parameter_ID]
-        JOIN [dbo].[SamplingPoint] sp ON as_.[SamplingPoint_ID] = sp.[SamplingPoint_ID]
+        LEFT JOIN [dbo].[SamplingPoint] sp ON as_.[SamplingPoint_ID] = sp.[SamplingPoint_ID]
         JOIN [dbo].[Unit] u ON as_.[Unit_ID] = u.[Unit_ID]
         WHERE la.[LabExperiment_ID] = ?
         """,
@@ -877,7 +886,7 @@ def list_analysis_series_lookup(conn: pyodbc.Connection) -> list[dict]:
             c.[Name] AS [CampaignName]
         FROM [dbo].[AnalysisSeries] as_
         JOIN [dbo].[Parameter] p ON as_.[Parameter_ID] = p.[Parameter_ID]
-        JOIN [dbo].[SamplingPoint] sp ON as_.[SamplingPoint_ID] = sp.[SamplingPoint_ID]
+        LEFT JOIN [dbo].[SamplingPoint] sp ON as_.[SamplingPoint_ID] = sp.[SamplingPoint_ID]
         JOIN [dbo].[Unit] u ON as_.[Unit_ID] = u.[Unit_ID]
         LEFT JOIN [dbo].[Campaign] c ON c.[Campaign_ID] = as_.[Campaign_ID]
         ORDER BY as_.[Name]
@@ -921,7 +930,7 @@ def get_analysis_series_by_id(
             as_.[Campaign_ID]
         FROM [dbo].[AnalysisSeries] as_
         JOIN [dbo].[Parameter] p ON as_.[Parameter_ID] = p.[Parameter_ID]
-        JOIN [dbo].[SamplingPoint] sp ON as_.[SamplingPoint_ID] = sp.[SamplingPoint_ID]
+        LEFT JOIN [dbo].[SamplingPoint] sp ON as_.[SamplingPoint_ID] = sp.[SamplingPoint_ID]
         JOIN [dbo].[Unit] u ON as_.[Unit_ID] = u.[Unit_ID]
         WHERE as_.[Stream_ID] = ?
         """,
@@ -948,7 +957,7 @@ def create_analysis_series(
     conn: pyodbc.Connection,
     *,
     parameter_id: int,
-    sampling_point_id: int,
+    sampling_point_id: int | None,
     unit_id: int,
     value_kind_id: int = 1,
     name: str,
@@ -969,11 +978,12 @@ def create_analysis_series(
         SELECT [Stream_ID]
         FROM [dbo].[AnalysisSeries]
         WHERE [Parameter_ID] = ?
-          AND [SamplingPoint_ID] = ?
+          AND (([SamplingPoint_ID] IS NULL AND ? IS NULL) OR [SamplingPoint_ID] = ?)
           AND [ValueKind_ID] = ?
           AND (([Laboratory_ID] IS NULL AND ? IS NULL) OR [Laboratory_ID] = ?)
         """,
         parameter_id,
+        sampling_point_id,
         sampling_point_id,
         value_kind_id,
         laboratory_id,
@@ -1082,7 +1092,7 @@ def get_template_series(
         FROM [dbo].[LabPanelSeries] ts
         JOIN [dbo].[AnalysisSeries] as_ ON ts.[AnalysisSeries_ID] = as_.[Stream_ID]
         JOIN [dbo].[Parameter] p ON as_.[Parameter_ID] = p.[Parameter_ID]
-        JOIN [dbo].[SamplingPoint] sp ON as_.[SamplingPoint_ID] = sp.[SamplingPoint_ID]
+        LEFT JOIN [dbo].[SamplingPoint] sp ON as_.[SamplingPoint_ID] = sp.[SamplingPoint_ID]
         JOIN [dbo].[Unit] u ON as_.[Unit_ID] = u.[Unit_ID]
         WHERE ts.[LabPanel_ID] = ?
         ORDER BY as_.[Name]

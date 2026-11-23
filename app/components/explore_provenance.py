@@ -11,6 +11,7 @@ working.
 
 from __future__ import annotations
 
+import json
 from typing import Callable
 
 import streamlit as st
@@ -291,7 +292,11 @@ def _render_prov_steps(graph: dict) -> None:
             )
             params = step.get("method_parameters")
             if params:
-                st.code(str(params), language="json")
+                try:
+                    params = json.dumps(json.loads(params), indent=1)
+                except (TypeError, ValueError):
+                    params = str(params)
+                st.code(params, language="json", wrap_lines=True)
             who = step.get("executed_by_name") or "(automated)"
             when = str(step.get("executed_at") or "")[:19]
             st.caption(f"▸ {who} · {when}")

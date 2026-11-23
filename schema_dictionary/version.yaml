@@ -1,6 +1,6 @@
-schema_version: "2.7.0"
+schema_version: "2.8.0"
 description: >
-  Organization tenancy: Organization, Membership, Invite and ServiceToken, UserAccount.IsPlatformAdmin,
-  an OrgId on every organization-owned table isolated by row-level security, and
-  an owning user account on Site, Equipment, Channel and Campaign.
-date: "2026-10-13"
+  Calibration and validation: calibration readings and curves on events,
+  standards and in situ measurements recorded without a sampling point, and an
+  equipment link on lab analyses.
+date: "2026-11-22"

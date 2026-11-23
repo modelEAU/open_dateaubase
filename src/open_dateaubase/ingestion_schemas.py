@@ -16,7 +16,8 @@ from pydantic import BaseModel, field_validator
 class SampleCreateRequest(BaseModel):
     """Request to create a new sample."""
 
-    sampling_point_id: int
+    sampling_point_id: int | None = None
+    identifier: str | None = None
     sampled_by_person_id: int | None = None
     campaign_id: int | None = None
     sample_datetime_start: datetime
@@ -44,7 +45,8 @@ class LabMeasurementItem(BaseModel):
 
     # Series identity — used to find or create AnalysisSeries
     parameter_id: int
-    sampling_point_id: int
+    # NULL for a series of laboratory standards, which have no sampling point.
+    sampling_point_id: int | None = None
     unit_id: int
     value_kind_id: int = 1
     series_name: str
@@ -58,6 +60,7 @@ class LabMeasurementItem(BaseModel):
     value: float | list | None
     analyst_person_id: int | None = None
     procedure_id: int | None = None
+    equipment_id: int | None = None
     analysis_datetime: datetime | None = None
     replicate: int = 1
     quality_code_id: int | None = None

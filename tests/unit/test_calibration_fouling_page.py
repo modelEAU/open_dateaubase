@@ -1,0 +1,185 @@
+"""Calibration & Fouling page: every plot renders from the history, and other pages can preselect."""
+
+from __future__ import annotations
+
+from contextlib import ExitStack
+from pathlib import Path
+from unittest.mock import patch
+
+from streamlit.testing.v1 import AppTest
+
+PAGE = str(Path(__file__).resolve().parents[2] / "app" / "pages" / "calibration_fouling.py")
+
+EQUIPMENT = [
+    {"equipment_id": 3, "identifier": "NH4-A"},
+    {"equipment_id": 4, "identifier": "NH4-B"},
+]
+CHANNELS = {
+    3: [{"channel_id": 25, "tag_name": "NH4-A/Ammonium", "parameter_id": 11}],
+    4: [
+        {"channel_id": 26, "tag_name": "NH4-B/Ammonium", "parameter_id": 11},
+        {"channel_id": 27, "tag_name": "NH4-B/Temp", "parameter_id": 12},
+    ],
+}
+
+
+def _reading(found, left=None, reference=None):
+    return {
+        "as_found_value": found,
+        "as_left_value": left,
+        "reference": None if reference is None else {"value": reference},
+    }
+
+
+def _event(event_id, kind, when, readings, curve=None):
+    return {
+        "event_id": event_id, "event_kind_name": kind, "start_datetime": when,
+        "readings": readings, "curve": curve,
+    }
+
+
+HISTORY = {
+    "channel_id": 25,
+    "unit_name": "mg/L",
+    "events": [
+        _event(1, "Cleaning", "2026-01-01T09:00:00", [_reading(5.0, 4.0)]),
+        _event(2, "Cleaning", "2026-01-11T09:00:00", [_reading(7.0, 4.5)]),
+        _event(3, "Cleaning", "2026-01-31T09:00:00", [_reading(9.0, 4.0)]),
+        _event(4, "Calibration", "2026-02-01T09:00:00", [_reading(10.5, 10.0, 10.0)],
+               {"coefficients": [{"power": 0, "value": -0.5}, {"power": 1, "value": 1.0}]}),
+        _event(5, "Validation", "2026-03-01T09:00:00", [_reading(16.3, None, 16.0)]),
+    ],
+}
+
+
+SERIES = {
+    "data": [
+        {"timestamp": "2026-01-31T12:00:00", "value": 9.0},
+        {"timestamp": "2026-02-02T12:00:00", "value": 9.5},
+    ]
+}
+
+
+def _run(session=None, history=HISTORY, saved=None, interact=None):
+    charts = []
+
+    def record(**kwargs):
+        charts.append(kwargs)
+
+    def channels(equipment_id=None, parameter_id=None, **_):
+        if equipment_id is not None:
+            return {"items": CHANNELS[equipment_id]}
+        return {"items": [c for cs in CHANNELS.values() for c in cs if c["parameter_id"] == parameter_id]}
+
+    with ExitStack() as stack:
+        stack.enter_context(patch("app.api_client.list_equipment_lookup", return_value=EQUIPMENT))
+        stack.enter_context(patch("app.api_client.list_channels", side_effect=channels))
+        stack.enter_context(
+            patch("app.api_client.get_channel_calibration_history", return_value=history)
+        )
+        stack.enter_context(patch("app.api_client.get_channel_timeseries", return_value=SERIES))
+        stack.enter_context(
+            patch(
+                "app.api_client.ingest_processed",
+                side_effect=lambda payload: (saved.append(payload) if saved is not None else None)
+                or {"channel_id": 99, "rows_written": 2},
+            )
+        )
+        stack.enter_context(patch("streamlit_echarts.st_echarts", side_effect=record))
+        at = AppTest.from_file(PAGE, default_timeout=15)
+        for key, value in (session or {}).items():
+            at.session_state[key] = value
+        at.run()
+        if interact is not None:
+            charts.clear()
+            interact(at)
+    return at, charts
+
+
+def test_all_plots_render_in_both_modes():
+    at, charts = _run()
+    assert not at.exception
+    assert [c["key"] for c in charts] == [
+        "calfoul_error", "calfoul_scatter", "calfoul_tukey", "calfoul_fouling",
+        "calfoul_parameters", "calfoul_reconstruction",
+    ]
+    at.radio[0].set_value("Fouling drift").run()
+    assert not at.exception
+
+
+def test_summary_line_reports_pairs_error_and_total_adjustment():
+    at, _ = _run()
+    text = " ".join(m.value for m in at.markdown)
+    assert "2 pairs" in text
+    assert "mean error 0.4" in text  # mean of 0.5 and 0.3
+    assert "total adjustment -0.5 mg/L over 1 adjustments" in text
+
+
+def test_another_page_can_preselect_the_equipment_and_channel():
+    at, _ = _run(
+        {"calibration_page_equipment_id": 4, "calibration_page_channel_id": 26}
+    )
+    assert not at.exception
+    assert at.selectbox[0].value == 4
+    assert at.selectbox[1].value == 26
+    assert "calibration_page_equipment_id" not in at.session_state
+
+
+def test_a_preselection_that_no_longer_exists_is_ignored():
+    at, _ = _run({"calibration_page_equipment_id": 99, "calibration_page_channel_id": 26})
+    assert not at.exception
+    assert at.selectbox[0].value == 3
+
+
+def _pairs(charts):
+    scatter = [c for c in charts if c["key"] == "calfoul_scatter"][-1]
+    return scatter["options"]["series"][1]["data"]
+
+
+def _choose_reconstructed(at):
+    next(r for r in at.radio if r.label == "Sensor signal").set_value("Reconstructed").run()
+
+
+def test_the_reconstructed_toggle_undoes_the_adjustments_in_effect_on_plot_two():
+    _, as_found = _run()
+    # the 2026-03-01 validation saw 16.3 through y = -0.5 + x, so the instrument's raw was 16.8
+    assert [d[:2] for d in _pairs(as_found)] == [[10.0, 10.5], [16.0, 16.3]]
+    _, reconstructed = _run(interact=_choose_reconstructed)
+    assert [d[:2] for d in _pairs(reconstructed)] == [[10.0, 10.5], [16.0, 16.8]]
+
+
+def test_the_reconstruction_panel_plots_recorded_and_reconstructed_values():
+    _, charts = _run()
+    option = next(c for c in charts if c["key"] == "calfoul_reconstruction")["options"]
+    recorded, reconstructed = option["series"]
+    assert [v for _, v in recorded["data"]] == [9.0, 9.5]
+    assert [v for _, v in reconstructed["data"]] == [9.0, 10.0]  # 9.5 = -0.5 + 10.0
+
+
+def test_saving_the_derived_series_posts_the_reconstruction_with_its_parameters():
+    saved: list[dict] = []
+
+    def press(at):
+        at.button(key="calibration_fouling_save_derived").click().run()
+
+    at, _ = _run(saved=saved, interact=press)
+    assert not at.exception
+    (payload,) = saved
+    assert payload["source_channel_ids"] == [25]
+    assert payload["processing"]["method_name"] == "undo_adjustments"
+    assert payload["processing"]["method_parameters"] == {
+        "adjustments": [{"event_id": 4, "basis": "reported"}]
+    }
+    assert [v["value"] for v in payload["output"]["values"]] == [9.0, 10.0]
+    assert any("derived channel 99" in s.value for s in at.success)
+
+
+def test_a_curve_that_cannot_be_inverted_is_reported_and_the_page_falls_back_to_as_found():
+    bad = {
+        "input_min": -5.0, "input_max": 5.0,
+        "coefficients": [{"power": 2, "value": -1.0}],
+    }
+    history = {**HISTORY, "events": [*HISTORY["events"][:3], _event(9, "Calibration", "2026-02-02T09:00:00", [], bad)]}
+    at, _ = _run(history=history, interact=_choose_reconstructed)
+    assert not at.exception
+    assert any("not monotonic" in e.value for e in at.error)
