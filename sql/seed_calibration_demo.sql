@@ -6,10 +6,14 @@
 SET NOCOUNT ON;
 
 DECLARE @SP INT = (SELECT TOP 1 [SamplingPoint_ID] FROM [dbo].[SamplingPoint] WHERE [SamplingPoint] = N'TEST_ Aerobic zone outlet' ORDER BY [SamplingPoint_ID]);
-DECLARE @Camp INT = (SELECT TOP 1 [Campaign_ID] FROM [dbo].[Campaign] WHERE [Name] = N'TEST_ Routine Operations 2026' ORDER BY [Campaign_ID]);
 DECLARE @LabID INT = (SELECT TOP 1 [Laboratory_ID] FROM [dbo].[Laboratory] WHERE [Name] = N'TEST_modelEAU Water Quality Lab' ORDER BY [Laboratory_ID]);
 DECLARE @TechID INT = (SELECT TOP 1 [Person_ID] FROM [dbo].[Person] WHERE [Email] = N'simon.bergeron@test.modeleau.ca' ORDER BY [Person_ID]);
+DECLARE @Camp INT;
 DECLARE @DAS INT = (SELECT TOP 1 [DataAcquisitionSystem_ID] FROM [dbo].[DataAcquisitionSystem] WHERE [Name] = N'TEST_ pilEAUte basestation' ORDER BY [DataAcquisitionSystem_ID]);
+INSERT INTO [dbo].[Campaign] ([CampaignKind_ID], [Name], [Description], [CampaignStartDateTime], [CampaignEndDateTime], [ResponsiblePerson_ID])
+VALUES (2, N'TEST_ Ammonium sensor upkeep 2025-26', N'TEST campaign - a year of cleaning, calibration and validation of two ammonium sensors at the aerobic zone outlet', '2025-11-01T00:00:00', '2026-11-01T00:00:00', @TechID);
+SET @Camp = SCOPE_IDENTITY();
+INSERT INTO [dbo].[CampaignSamplingLocation] ([Campaign_ID], [SamplingPoint_ID], [Role]) VALUES (@Camp, @SP, N'Sensor location');
 DECLARE @Exp INT, @Smp INT, @La INT, @Obs INT, @Ev INT, @Cur INT, @SI INT, @EM INT;
 DECLARE @MeterEQ INT;
 DECLARE @StdSeries INT, @GrabSeries INT, @MeterSeries INT;
@@ -111,11 +115,12 @@ INSERT INTO [dbo].[EquipmentModel] ([EquipmentModel], [Manufacturer], [Method]) 
 SET @EM = SCOPE_IDENTITY();
 INSERT INTO [dbo].[Equipment] ([EquipmentModel_ID], [Identifier], [SerialNumber], [Owner]) VALUES (@EM, N'TEST_NH4-A', N'NH4A-2025-01', N'modelEAU Lab');
 SET @EQ_A = SCOPE_IDENTITY();
+INSERT INTO [dbo].[CampaignEquipment] ([Campaign_ID], [Equipment_ID]) VALUES (@Camp, @EQ_A);
 INSERT INTO [dbo].[Stream] ([StreamKind_ID]) VALUES (1); SET @CH_A = SCOPE_IDENTITY();
 INSERT INTO [dbo].[Channel] ([Stream_ID], [SignalInterface_ID], [TagName], [Parameter_ID], [DataProvenanceKind_ID], [ValueKind_ID], [Unit_ID])
 VALUES (@CH_A, @SI, N'TEST_NH4-A/Ammonium', 11, 1, 1, 1);
 INSERT INTO [dbo].[EquipmentWiringHistory] ([Equipment_ID], [SignalInterface_ID], [ValidFrom]) VALUES (@EQ_A, @SI, '2025-10-31T00:00:00');
-INSERT INTO [dbo].[EquipmentLocationHistory] ([Equipment_ID], [SamplingPoint_ID], [ValidFrom], [Campaign_ID]) VALUES (@EQ_A, @SP, '2025-10-31T00:00:00', @Camp);
+INSERT INTO [dbo].[EquipmentLocationHistory] ([Equipment_ID], [SamplingPoint_ID], [ValidFrom], [Campaign_ID]) VALUES (@EQ_A, @SP, '2025-11-01T00:00:00', @Camp);
 
 INSERT INTO [dbo].[Event] ([Equipment_ID], [EventKind_ID], [EventDateTimeStart], [IsInstantaneous], [PerformedByPerson_ID]) VALUES (@EQ_A, 2, '2025-11-04T15:26:00', 1, @TechID); SET @Ev = SCOPE_IDENTITY();
 INSERT INTO [dbo].[CalibrationReading] ([Event_ID], [Channel_ID], [ReferenceObservation_ID], [AsFoundValue], [AsLeftValue]) VALUES (@Ev, @CH_A, NULL, 18.273, 18.401);
@@ -302,11 +307,12 @@ INSERT INTO [dbo].[EquipmentModel] ([EquipmentModel], [Manufacturer], [Method]) 
 SET @EM = SCOPE_IDENTITY();
 INSERT INTO [dbo].[Equipment] ([EquipmentModel_ID], [Identifier], [SerialNumber], [Owner]) VALUES (@EM, N'TEST_NH4-B', N'NH4B-2025-01', N'modelEAU Lab');
 SET @EQ_B = SCOPE_IDENTITY();
+INSERT INTO [dbo].[CampaignEquipment] ([Campaign_ID], [Equipment_ID]) VALUES (@Camp, @EQ_B);
 INSERT INTO [dbo].[Stream] ([StreamKind_ID]) VALUES (1); SET @CH_B = SCOPE_IDENTITY();
 INSERT INTO [dbo].[Channel] ([Stream_ID], [SignalInterface_ID], [TagName], [Parameter_ID], [DataProvenanceKind_ID], [ValueKind_ID], [Unit_ID])
 VALUES (@CH_B, @SI, N'TEST_NH4-B/Ammonium', 11, 1, 1, 1);
 INSERT INTO [dbo].[EquipmentWiringHistory] ([Equipment_ID], [SignalInterface_ID], [ValidFrom]) VALUES (@EQ_B, @SI, '2025-10-31T00:00:00');
-INSERT INTO [dbo].[EquipmentLocationHistory] ([Equipment_ID], [SamplingPoint_ID], [ValidFrom], [Campaign_ID]) VALUES (@EQ_B, @SP, '2025-10-31T00:00:00', @Camp);
+INSERT INTO [dbo].[EquipmentLocationHistory] ([Equipment_ID], [SamplingPoint_ID], [ValidFrom], [Campaign_ID]) VALUES (@EQ_B, @SP, '2025-11-01T00:00:00', @Camp);
 
 INSERT INTO [dbo].[Event] ([Equipment_ID], [EventKind_ID], [EventDateTimeStart], [IsInstantaneous], [PerformedByPerson_ID]) VALUES (@EQ_B, 2, '2025-11-02T13:42:00', 1, @TechID); SET @Ev = SCOPE_IDENTITY();
 INSERT INTO [dbo].[CalibrationReading] ([Event_ID], [Channel_ID], [ReferenceObservation_ID], [AsFoundValue], [AsLeftValue]) VALUES (@Ev, @CH_B, NULL, 20.767, 20.771);
