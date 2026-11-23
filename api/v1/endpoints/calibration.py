@@ -12,7 +12,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from api.database import get_db
-from ..repositories import calibration_repository, event_repository
+from ..repositories import calibration_repository, event_repository, reconstruction_repository
 from ..schemas.calibration import (
     CalibrationCurveIn,
     CalibrationCurveOut,
@@ -22,6 +22,7 @@ from ..schemas.calibration import (
     ReferenceObservationIn,
     ReferenceObservationOut,
 )
+from ..schemas.reconstruction import ReconstructedSeriesIn, ReconstructedSeriesOut
 from ..services import calibration_rules as rules
 
 router = APIRouter()
@@ -140,3 +141,24 @@ def get_channel_calibration_history(
     if history is None:
         raise HTTPException(status_code=404, detail=f"Channel {channel_id} not found.")
     return history
+
+
+@channel_history_router.put(
+    "/{channel_id}/reconstructed",
+    response_model=ReconstructedSeriesOut,
+    summary="Create or replace the channel's reconstructed series",
+)
+def put_channel_reconstructed(
+    channel_id: int, body: ReconstructedSeriesIn, conn=Depends(get_db)
+):
+    """The channel with its calibration adjustments undone, as one derived channel.
+
+    A channel has a single reconstructed series: a repeat call replaces its
+    values and step parameters in place, and changes nothing if they are the same.
+    """
+    return reconstruction_repository.upsert_reconstructed_series(
+        conn,
+        channel_id,
+        body.method_parameters,
+        [v.model_dump() for v in body.values],
+    )
