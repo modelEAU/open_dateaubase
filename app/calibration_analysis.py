@@ -13,6 +13,8 @@ from datetime import datetime
 from math import sqrt
 from typing import Any
 
+from numpy.polynomial import Polynomial
+
 Event = Mapping[str, Any]
 Reading = Mapping[str, Any]
 
@@ -233,11 +235,41 @@ def estimated_parameters(event: Event) -> CurveParameters | None:
     return CurveParameters(event["event_id"], when, fit.intercept, fit.slope, True)
 
 
+def curve_polynomial(curve: Mapping[str, Any]) -> Polynomial:
+    """The polynomial of a reported curve; powers it does not list are zero."""
+    terms = {c["power"]: c["value"] for c in curve["coefficients"]}
+    return Polynomial([terms.get(power, 0.0) for power in range(max(terms) + 1)])
+
+
+def _coefficient(polynomial: Polynomial, power: int) -> float:
+    return float(polynomial.coef[power]) if power < len(polynomial.coef) else 0.0
+
+
 def parameter_history(events: Sequence[Event]) -> list[CurveParameters]:
-    """Per calibration, the reported curve if there is one, else the estimate."""
+    """Per calibration, the absolute curve in effect after it.
+
+    A reported curve is that curve. An estimate is only the change the event made, so
+    it is applied on top of the curve before it (the identity until one is known).
+    """
     history: list[CurveParameters] = []
+    in_effect = Polynomial([0.0, 1.0])
     for event in _of_kinds(events, (CALIBRATION,)):
-        parameters = reported_parameters(event) or estimated_parameters(event)
-        if parameters is not None:
-            history.append(parameters)
+        reported = reported_parameters(event)
+        if reported is not None:
+            in_effect = curve_polynomial(event["curve"])
+            history.append(reported)
+            continue
+        change = estimated_parameters(event)
+        if change is None:
+            continue
+        in_effect = Polynomial([change.offset, change.slope])(in_effect)
+        history.append(
+            CurveParameters(
+                change.event_id,
+                change.when,
+                _coefficient(in_effect, 0),
+                _coefficient(in_effect, 1),
+                True,
+            )
+        )
     return history

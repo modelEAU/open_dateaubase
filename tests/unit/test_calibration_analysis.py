@@ -123,3 +123,23 @@ def test_parameter_history_is_calibrations_only_and_chronological():
     history = ca.parameter_history(EVENTS)
     assert [p.event_id for p in history] == [1, 2]
     assert history[0].when == datetime(2026, 1, 1, 10)
+
+
+def test_an_estimated_point_is_the_absolute_curve_in_effect_after_the_event():
+    reported = {"coefficients": [{"power": 0, "value": -1.5}, {"power": 1, "value": 1.05}]}
+    events = [
+        _event(1, "Calibration", "2026-01-01T00:00:00", [_reading(5.0, 5.0)], None),
+        _event(2, "Calibration", "2026-02-01T00:00:00", [_reading(10.0, 10.0)], reported),
+        _event(3, "Calibration", "2026-03-01T00:00:00", [_reading(10.0, 10.5)], None),
+        _event(4, "Calibration", "2026-04-01T00:00:00",
+               [_reading(2.0, 2.0), _reading(20.0, 22.0)], None),
+    ]
+    first, second, third, fourth = ca.parameter_history(events)
+    assert (first.offset, first.slope) == (pytest.approx(0.0), pytest.approx(1.0))
+    assert (second.offset, second.slope) == (-1.5, 1.05)
+    # 0.5 + (-1.5 + 1.05 x)
+    assert (third.offset, third.slope) == (pytest.approx(-1.0), pytest.approx(1.05))
+    # gain 20/18 and offset 2 - 2*20/18 applied on top of the previous curve
+    gain = 20.0 / 18.0
+    assert fourth.slope == pytest.approx(1.05 * gain)
+    assert fourth.offset == pytest.approx((2.0 - 2.0 * gain) + gain * -1.0)
