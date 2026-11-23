@@ -59,6 +59,18 @@ table:
       foreign_key:
         table: LabPanel
         column: LabPanel_ID
+    - name: Event_ID
+      logical_type: integer
+      nullable: true
+      description: >
+        The Event whose reference measurements this experiment holds (the
+        in-situ reference readings taken during a calibration, cleaning or
+        validation). An Event has at most one such experiment, which is deleted
+        with it. NULL for every other experiment.
+      foreign_key:
+        table: Event
+        column: Event_ID
+
     - name: OrgId
       logical_type: integer
       nullable: false
@@ -71,5 +83,10 @@ table:
   primary_key: [LabExperiment_ID]
 
   indexes:
+    - name: UQ_LabExperiment_Event
+      columns: [Event_ID]
+      unique: true
+      filter: "[Event_ID] IS NOT NULL"
+      description: "At most one experiment per Event. Filtered index."
     - name: IX_LabExperiment_OrgId
       columns: [OrgId]

@@ -9,7 +9,11 @@ table:
     reading takes its time from the Event; it is never written to the channel's
     data stream, because a bucket or bottle reading is not process data. The
     reference is optional (a cleaning can record before/after readings without
-    one). Values are in the channel's unit.
+    one). Values are in the channel's unit. A reading is only recorded on a
+    Calibration, Cleaning or Validation Event, and only for a channel wired to
+    the Event's equipment (or the Event's own channel); the API enforces this
+    and refuses to change the Event's kind, target or start time while readings
+    exist.
 
   columns:
     - name: CalibrationReading_ID
@@ -39,8 +43,10 @@ table:
       nullable: true
       description: >
         The lab observation the channel was compared against (a standard of
-        known value, a grab-sample result or a handheld meter reading). NULL
-        when no reference was recorded.
+        known value, a grab-sample result or a handheld meter reading). It is
+        always a lab observation (no Channel_ID) whose analysis series has the
+        channel's parameter and unit; the API enforces this. NULL when no
+        reference was recorded.
       foreign_key:
         table: Observation
         column: Observation_ID
@@ -86,6 +92,10 @@ table:
         column: Organization_ID
 
   primary_key: [CalibrationReading_ID]
+
+  unique_constraints:
+    - name: UQ_CalibrationReading_Reference
+      columns: [Event_ID, Channel_ID, ReferenceObservation_ID]
 
   check_constraints:
     - name: CK_CalibrationReading_RawSignal

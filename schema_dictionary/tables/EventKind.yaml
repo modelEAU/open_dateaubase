@@ -35,8 +35,8 @@ table:
     - { EventKind_ID: 4,  Name: "PartReplacement",    Description: "Replacement of a sub-component (membrane, electrode, probe tip) without swapping the full unit" }
     - { EventKind_ID: 5,  Name: "Replacement",        Description: "Full swap of a sensor or equipment unit" }
     - { EventKind_ID: 6,  Name: "SoftwareUpdate",     Description: "Update to embedded firmware, driver, or control software of a device" }
-    - { EventKind_ID: 7,  Name: "Validation",         Description: "Formal check confirming that sensor outputs meet defined acceptance criteria" }
-    - { EventKind_ID: 8,  Name: "Verification",       Description: "Comparison of sensor reading against a reference under controlled conditions (in-situ or bench)" }
+    - { EventKind_ID: 7,  Name: "Validation",         Description: "Comparison of a sensor's output against a reference value (a standard, a grab sample or a reference meter), with or without recorded acceptance criteria; nothing is adjusted" }
+    - { EventKind_ID: 8,  Name: "Verification",       Description: "Functional check of an instrument under controlled conditions (bench test, simulated or injected signal) against its specification, not against a process reference" }
     - { EventKind_ID: 9,  Name: "VisualInspection",   Description: "Non-destructive observation of equipment condition without intervention" }
     - { EventKind_ID: 10, Name: "Commissioning",      Description: "Formal activation of equipment or a system node into operational service" }
     - { EventKind_ID: 11, Name: "Decommissioning",    Description: "Formal retirement of equipment or a system node from operational service" }

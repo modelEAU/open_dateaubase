@@ -97,3 +97,36 @@ def test_security_policy_covers_new_tables(schema: dict) -> None:
     for table in TABLES:
         assert f"ADD FILTER PREDICATE rls.fn_org([OrgId]) ON dbo.[{table}]" in sql
         assert f"ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[{table}] AFTER INSERT" in sql
+
+
+def test_ddl_carries_uniqueness_and_range_rules(schema: dict) -> None:
+    sql = render_create_script(schema, version="0.0.0", platform="mssql")
+    assert "UQ_CalibrationReading_Reference] UNIQUE ([Event_ID], [Channel_ID], [ReferenceObservation_ID])" in sql
+    assert "CK_CalibrationCurve_Range] CHECK ([InputMin] IS NULL OR [InputMax] IS NULL OR [InputMin] < [InputMax])" in sql
+    assert "[UQ_LabExperiment_Event] ON [dbo].[LabExperiment] ([Event_ID]) WHERE [Event_ID] IS NOT NULL" in sql
+    assert "[UQ_Sample_MasterStandardLot] ON [dbo].[Sample] ([Identifier], [SampleKind_ID])" in sql
+
+
+def test_a_reconstruction_run_is_identified_by_its_recipe(schema: dict) -> None:
+    hash_col = _cols(schema, "ProcessingStep")["MethodParametersHash"]
+    assert hash_col["persisted"] is True
+    assert "SHA2_256" in hash_col["computed"] and "[MethodParameters]" in hash_col["computed"]
+    sql = render_create_script(schema, version="0.0.0", platform="mssql")
+    assert (
+        "[UQ_ProcessingStep_Reconstruction] ON [dbo].[ProcessingStep] "
+        "([MethodName], [MethodParametersHash]) WHERE [OperationKind_ID] = 8"
+    ) in sql
+    assert "ReconstructedFrom_ID" not in _cols(schema, "Channel")
+    assert "ReconstructedFrom" not in sql
+
+
+def test_a_reference_value_is_certified_under_its_own_procedure_kind(schema: dict) -> None:
+    kinds = {r["ProcedureKind_ID"]: r["Name"] for r in schema["ProcedureKind"]["table"]["seed_data"]}
+    procedure = next(r for r in schema["Procedures"]["table"]["seed_data"] if r["Procedure_ID"] == 4)
+    assert kinds[procedure["ProcedureKind_ID"]] == "Reference value certification"
+
+
+def test_validation_and_verification_do_not_overlap(schema: dict) -> None:
+    kinds = {r["EventKind_ID"]: r["Description"] for r in schema["EventKind"]["table"]["seed_data"]}
+    assert "reference value" in kinds[7] and "acceptance criteria" in kinds[7]
+    assert "reference" not in kinds[8].replace("not against a process reference", "")

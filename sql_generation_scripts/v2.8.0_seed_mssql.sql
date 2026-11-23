@@ -1,6 +1,6 @@
 -- Seed data for schema v2.8.0
 -- Platform: mssql
--- Generated: 2026-11-23 00:55:44 UTC
+-- Generated: 2026-11-23 05:02:34 UTC
 -- AnnotationKind
 INSERT INTO [dbo].[AnnotationKind] ([AnnotationKind_ID], [Name], [Description], [Color]) VALUES (4, N'Anomaly', N'Unexplained behaviour — something happened here that no known event accounts for', N'#FF69B4');
 INSERT INTO [dbo].[AnnotationKind] ([AnnotationKind_ID], [Name], [Description], [Color]) VALUES (7, N'Data Quality', N'Suspect data quality (drift, fouling); cite the Event that caused it if known', N'#AA44FF');
@@ -72,8 +72,8 @@ INSERT INTO [dbo].[EventKind] ([EventKind_ID], [Name], [Description]) VALUES (3,
 INSERT INTO [dbo].[EventKind] ([EventKind_ID], [Name], [Description]) VALUES (4, N'PartReplacement', N'Replacement of a sub-component (membrane, electrode, probe tip) without swapping the full unit');
 INSERT INTO [dbo].[EventKind] ([EventKind_ID], [Name], [Description]) VALUES (5, N'Replacement', N'Full swap of a sensor or equipment unit');
 INSERT INTO [dbo].[EventKind] ([EventKind_ID], [Name], [Description]) VALUES (6, N'SoftwareUpdate', N'Update to embedded firmware, driver, or control software of a device');
-INSERT INTO [dbo].[EventKind] ([EventKind_ID], [Name], [Description]) VALUES (7, N'Validation', N'Formal check confirming that sensor outputs meet defined acceptance criteria');
-INSERT INTO [dbo].[EventKind] ([EventKind_ID], [Name], [Description]) VALUES (8, N'Verification', N'Comparison of sensor reading against a reference under controlled conditions (in-situ or bench)');
+INSERT INTO [dbo].[EventKind] ([EventKind_ID], [Name], [Description]) VALUES (7, N'Validation', N'Comparison of a sensor''s output against a reference value (a standard, a grab sample or a reference meter), with or without recorded acceptance criteria; nothing is adjusted');
+INSERT INTO [dbo].[EventKind] ([EventKind_ID], [Name], [Description]) VALUES (8, N'Verification', N'Functional check of an instrument under controlled conditions (bench test, simulated or injected signal) against its specification, not against a process reference');
 INSERT INTO [dbo].[EventKind] ([EventKind_ID], [Name], [Description]) VALUES (9, N'VisualInspection', N'Non-destructive observation of equipment condition without intervention');
 INSERT INTO [dbo].[EventKind] ([EventKind_ID], [Name], [Description]) VALUES (10, N'Commissioning', N'Formal activation of equipment or a system node into operational service');
 INSERT INTO [dbo].[EventKind] ([EventKind_ID], [Name], [Description]) VALUES (11, N'Decommissioning', N'Formal retirement of equipment or a system node from operational service');
@@ -98,6 +98,7 @@ INSERT INTO [dbo].[ProcedureKind] ([ProcedureKind_ID], [Name], [Description]) VA
 INSERT INTO [dbo].[ProcedureKind] ([ProcedureKind_ID], [Name], [Description]) VALUES (3, N'Validation Protocol', N'Procedures for validating measurements, methods, or models');
 INSERT INTO [dbo].[ProcedureKind] ([ProcedureKind_ID], [Name], [Description]) VALUES (4, N'Laboratory Method Protocol', N'Standardised laboratory analytical methods (e.g. ISO, ASTM, APHA)');
 INSERT INTO [dbo].[ProcedureKind] ([ProcedureKind_ID], [Name], [Description]) VALUES (5, N'Software Manual', N'User or operational manuals for software tools used in data acquisition or processing');
+INSERT INTO [dbo].[ProcedureKind] ([ProcedureKind_ID], [Name], [Description]) VALUES (6, N'Reference value certification', N'How the value of a reference standard was established, as stated on its certificate of analysis');
 SET IDENTITY_INSERT [dbo].[ProcedureKind] OFF;
 -- ProcessUnitKind
 SET IDENTITY_INSERT [dbo].[ProcessUnitKind] ON;
@@ -151,7 +152,7 @@ INSERT INTO [dbo].[SampleCollectionKind] ([SampleCollectionKind_ID], [Name], [De
 INSERT INTO [dbo].[SampleCollectionKind] ([SampleCollectionKind_ID], [Name], [Description]) VALUES (3, N'Composite8h', N'Flow- or time-proportional composite over an 8-hour period');
 INSERT INTO [dbo].[SampleCollectionKind] ([SampleCollectionKind_ID], [Name], [Description]) VALUES (4, N'Passive', N'Passive sampler deployed over an extended exposure period');
 INSERT INTO [dbo].[SampleCollectionKind] ([SampleCollectionKind_ID], [Name], [Description]) VALUES (5, N'Other', N'Collection kind not covered by the standard vocabulary');
-INSERT INTO [dbo].[SampleCollectionKind] ([SampleCollectionKind_ID], [Name], [Description]) VALUES (6, N'In situ', N'Measured in place by a portable or reference instrument; no physical sample taken');
+INSERT INTO [dbo].[SampleCollectionKind] ([SampleCollectionKind_ID], [Name], [Description]) VALUES (6, N'In situ', N'Measured in place by an instrument at the sampling point; the measured medium is not taken away');
 SET IDENTITY_INSERT [dbo].[SampleCollectionKind] OFF;
 -- SampleKind
 SET IDENTITY_INSERT [dbo].[SampleKind] ON;
@@ -275,8 +276,15 @@ SET IDENTITY_INSERT [dbo].[Procedures] ON;
 INSERT INTO [dbo].[Procedures] ([Procedure_ID], [ProcedureName], [Description], [ProcedureLocation]) VALUES (1, N'Grab sampling', N'Manual grab sample collected at water surface', N'/procedures/grab_sampling.pdf');
 INSERT INTO [dbo].[Procedures] ([Procedure_ID], [ProcedureName], [Description], [ProcedureLocation]) VALUES (2, N'24h composite', N'Time-weighted 24-hour composite sample via autosampler', N'/procedures/composite_24h.pdf');
 INSERT INTO [dbo].[Procedures] ([Procedure_ID], [ProcedureName], [Description], [ProcedureLocation]) VALUES (3, N'Online continuous', N'Continuous in-situ measurement with data logging', N'/procedures/online_continuous.pdf');
-INSERT INTO [dbo].[Procedures] ([Procedure_ID], [ProcedureName], [ProcedureKind_ID], [Description]) VALUES (4, N'Manufacturer certificate', 4, N'Value certified by the manufacturer of a reference standard, as printed on its certificate of analysis');
+INSERT INTO [dbo].[Procedures] ([Procedure_ID], [ProcedureName], [ProcedureKind_ID], [Description]) VALUES (4, N'Manufacturer certificate', 6, N'Value certified by the manufacturer of a reference standard, as printed on its certificate of analysis');
 SET IDENTITY_INSERT [dbo].[Procedures] OFF;
+-- SampleKindSamplingPoint
+INSERT INTO [dbo].[SampleKindSamplingPoint] ([SampleKind_ID], [HasSamplingPoint]) VALUES (1, 1);
+INSERT INTO [dbo].[SampleKindSamplingPoint] ([SampleKind_ID], [HasSamplingPoint]) VALUES (2, 0);
+INSERT INTO [dbo].[SampleKindSamplingPoint] ([SampleKind_ID], [HasSamplingPoint]) VALUES (3, 0);
+INSERT INTO [dbo].[SampleKindSamplingPoint] ([SampleKind_ID], [HasSamplingPoint]) VALUES (4, 0);
+INSERT INTO [dbo].[SampleKindSamplingPoint] ([SampleKind_ID], [HasSamplingPoint]) VALUES (5, 0);
+INSERT INTO [dbo].[SampleKindSamplingPoint] ([SampleKind_ID], [HasSamplingPoint]) VALUES (5, 1);
 
 -- ParameterHasUnit (generated by ontology_query.py)
 INSERT INTO [dbo].[ParameterHasUnit] ([Parameter_ID], [Unit_ID]) VALUES (1, 1);

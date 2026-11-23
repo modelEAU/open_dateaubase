@@ -55,6 +55,17 @@ table:
       nullable: true
       description: "JSON blob of method parameters (e.g. '{\"window\": 5, \"threshold\": 3.0}')"
 
+    - name: MethodParametersHash
+      logical_type: binary
+      max_length: 32
+      nullable: true
+      computed: "HASHBYTES('SHA2_256', [MethodParameters])"
+      persisted: true
+      description: >
+        SHA-256 of MethodParameters, computed by the database. Lets the recipe
+        of a step be compared and kept unique without comparing the text.
+        NULL when the step has no parameters.
+
     - name: ExecutedDateTime
       logical_type: timestamp
       precision: 7
@@ -91,5 +102,15 @@ table:
   primary_key: [ProcessingStep_ID]
 
   indexes:
+    - name: UQ_ProcessingStep_Reconstruction
+      columns: [MethodName, MethodParametersHash]
+      unique: true
+      filter: "[OperationKind_ID] = 8"
+      description: >
+        An adjustment-reversal run is identified by its recipe: the source
+        channel, the adjustments used and a digest of the resulting values are
+        all part of MethodParameters, so the same recipe is never recorded
+        twice. Filtered to adjustment-reversal steps because other operations
+        legitimately repeat the same parameters on different inputs.
     - name: IX_ProcessingStep_OrgId
       columns: [OrgId]

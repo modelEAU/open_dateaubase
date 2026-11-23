@@ -3,13 +3,18 @@ table:
   name: Sample
   schema: dbo
   description: >
-    A discrete physical sample collected at a sampling location or prepared in a
-    laboratory. Supports field samples, calibration standards, blanks, and
-    derived sub-samples via ParentSample_ID. A field sample always has a
-    sampling point; a laboratory-prepared sample (synthetic, master standard,
-    derived standard, blank) has none, because it does not come from the
-    process. A reading taken in place by a reference instrument is a field
-    sample at the sensor's sampling point, collected "In situ".
+    A portion of a medium at a place and time: taken away for analysis,
+    prepared in a laboratory, or measured in place by an instrument. Supports
+    field samples, calibration standards, blanks, and derived sub-samples via
+    ParentSample_ID. Whether a kind of sample must, may or must not have a
+    sampling point is data: see SampleKindSamplingPoint (a field sample needs
+    one; a laboratory-prepared sample does not come from the process and has
+    none). A reading taken in place by a reference instrument is a field sample
+    at the sensor's sampling point, collected "In situ". A master standard is
+    one sample per lot, and its start time is the date on the lot's
+    certificate. The analyses of a sample belong to analysis series at the
+    sample's own sampling point (or, for laboratory-prepared samples, none);
+    the API keeps the two consistent.
 
   columns:
     - name: Sample_ID
@@ -108,6 +113,14 @@ table:
       max_length: 500
       nullable: true
       description: "Additional notes about the sample"
+    - name: HasSamplingPoint
+      logical_type: boolean
+      nullable: false
+      computed: "CAST(CASE WHEN [SamplingPoint_ID] IS NULL THEN 0 ELSE 1 END AS bit)"
+      persisted: true
+      description: >
+        Whether the sample has a sampling point, computed by the database. Used
+        with SampleKind_ID to check the sample against SampleKindSamplingPoint.
     - name: OrgId
       logical_type: integer
       nullable: false
@@ -134,13 +147,22 @@ table:
         ]
 
   check_constraints:
-    # SQL passes a CHECK that evaluates to UNKNOWN, so the kind test is guarded
-    # against NULL: a sample with neither a point nor a kind is rejected.
-    - name: CK_Sample_SamplingPoint
-      expression: >-
-        [SamplingPoint_ID] IS NOT NULL OR
-        ([SampleKind_ID] IS NOT NULL AND [SampleKind_ID] IN (2, 3, 4, 5))
+    # A sample with neither a point nor a kind says nothing about where it
+    # comes from. With a kind, SampleKindSamplingPoint decides.
+    - name: CK_Sample_KindOrSamplingPoint
+      expression: "[SamplingPoint_ID] IS NOT NULL OR [SampleKind_ID] IS NOT NULL"
+
+  foreign_keys:
+    - name: FK_Sample_SampleKindSamplingPoint
+      columns: [SampleKind_ID, HasSamplingPoint]
+      ref_table: SampleKindSamplingPoint
+      ref_columns: [SampleKind_ID, HasSamplingPoint]
 
   indexes:
+    - name: UQ_Sample_MasterStandardLot
+      columns: [Identifier, SampleKind_ID]
+      unique: true
+      filter: "[SampleKind_ID] = 3 AND [Identifier] IS NOT NULL"
+      description: "A master standard lot is one sample. Filtered index."
     - name: IX_Sample_OrgId
       columns: [OrgId]

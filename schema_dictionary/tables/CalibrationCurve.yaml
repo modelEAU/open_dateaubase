@@ -6,7 +6,8 @@ table:
     The curve an instrument reports it applied to a Channel at a Calibration
     Event, transcribed from the instrument. The curve is a polynomial held in
     CalibrationCurveCoefficient: degree 0 is an offset, degree 1 an offset plus
-    a slope, higher degrees a general polynomial. The full curve in effect after
+    a slope, higher degrees a general polynomial. An omitted degree-1 coefficient
+    means a slope of 1, never 0: a curve with only an offset is y = x + offset. The full curve in effect after
     the event is stored, so an adjustment is the difference from the previous
     curve and is never stored separately. A Channel has at most one curve per
     Event.
@@ -71,6 +72,10 @@ table:
     - type: unique
       columns: [Event_ID, Channel_ID]
       name: UQ_CalibrationCurve_EventChannel
+
+  check_constraints:
+    - name: CK_CalibrationCurve_Range
+      expression: "[InputMin] IS NULL OR [InputMax] IS NULL OR [InputMin] < [InputMax]"
 
   indexes:
     - name: IX_CalibrationCurve_Channel

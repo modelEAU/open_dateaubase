@@ -1,6 +1,6 @@
 -- Baseline CREATE script for schema v2.8.0
 -- Platform: mssql
--- Generated: 2026-11-23 01:09:25 UTC
+-- Generated: 2026-11-23 05:02:34 UTC
 
 CREATE TABLE [dbo].[AnnotationKind] (
     [AnnotationKind_ID] INT NOT NULL,
@@ -267,7 +267,8 @@ CREATE TABLE [dbo].[CalibrationCurve] (
     [InputMax] FLOAT,
     [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
     CONSTRAINT [PK_CalibrationCurve] PRIMARY KEY ([CalibrationCurve_ID]),
-    CONSTRAINT [UQ_CalibrationCurve_EventChannel] UNIQUE ([Event_ID], [Channel_ID])
+    CONSTRAINT [UQ_CalibrationCurve_EventChannel] UNIQUE ([Event_ID], [Channel_ID]),
+    CONSTRAINT [CK_CalibrationCurve_Range] CHECK ([InputMin] IS NULL OR [InputMax] IS NULL OR [InputMin] < [InputMax])
 );
 
 CREATE TABLE [dbo].[CalibrationCurveCoefficient] (
@@ -290,6 +291,7 @@ CREATE TABLE [dbo].[CalibrationReading] (
     [RawSignalUnit_ID] INT,
     [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
     CONSTRAINT [PK_CalibrationReading] PRIMARY KEY ([CalibrationReading_ID]),
+    CONSTRAINT [UQ_CalibrationReading_Reference] UNIQUE ([Event_ID], [Channel_ID], [ReferenceObservation_ID]),
     CONSTRAINT [CK_CalibrationReading_RawSignal] CHECK (([RawSignal] IS NULL AND [RawSignalUnit_ID] IS NULL) OR ([RawSignal] IS NOT NULL AND [RawSignalUnit_ID] IS NOT NULL))
 );
 
@@ -347,7 +349,6 @@ CREATE TABLE [dbo].[Channel] (
     [SignalInterface_ID] INT,
     [TagName] NVARCHAR(200) NOT NULL,
     [ParentChannel_ID] INT,
-    [ReconstructedFrom_ID] INT,
     [ChannelKind_ID] INT NOT NULL DEFAULT 1,
     [Parameter_ID] INT,
     [DataProvenanceKind_ID] INT,
@@ -622,6 +623,7 @@ CREATE TABLE [dbo].[LabExperiment] (
     [Description] NVARCHAR(MAX),
     [CreatedByPerson_ID] INT,
     [LabPanel_ID] INT,
+    [Event_ID] INT,
     [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
     CONSTRAINT [PK_LabExperiment] PRIMARY KEY ([LabExperiment_ID])
 );
@@ -762,6 +764,7 @@ CREATE TABLE [dbo].[ProcessingStep] (
     [MethodVersion] NVARCHAR(100),
     [OperationKind_ID] INT,
     [MethodParameters] NVARCHAR(MAX),
+    [MethodParametersHash] AS (HASHBYTES('SHA2_256', [MethodParameters])) PERSISTED,
     [ExecutedDateTime] DATETIME2(7),
     [ExecutedByPerson_ID] INT,
     [Dataset_ID] INT,
@@ -784,10 +787,17 @@ CREATE TABLE [dbo].[Sample] (
     [SampleEquipment_ID] INT,
     [Replicate] INT NOT NULL DEFAULT 1,
     [Description] NVARCHAR(500),
+    [HasSamplingPoint] AS (CAST(CASE WHEN [SamplingPoint_ID] IS NULL THEN 0 ELSE 1 END AS bit)) PERSISTED NOT NULL,
     [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
     CONSTRAINT [PK_Sample] PRIMARY KEY ([Sample_ID]),
     CONSTRAINT [UQ_Sample_Identity] UNIQUE ([SamplingPoint_ID], [SampleDateTimeStart], [SampleKind_ID], [Replicate], [ParentSample_ID], [Identifier]),
-    CONSTRAINT [CK_Sample_SamplingPoint] CHECK ([SamplingPoint_ID] IS NOT NULL OR ([SampleKind_ID] IS NOT NULL AND [SampleKind_ID] IN (2, 3, 4, 5)))
+    CONSTRAINT [CK_Sample_KindOrSamplingPoint] CHECK ([SamplingPoint_ID] IS NOT NULL OR [SampleKind_ID] IS NOT NULL)
+);
+
+CREATE TABLE [dbo].[SampleKindSamplingPoint] (
+    [SampleKind_ID] INT NOT NULL,
+    [HasSamplingPoint] BIT NOT NULL,
+    CONSTRAINT [PK_SampleKindSamplingPoint] PRIMARY KEY ([SampleKind_ID], [HasSamplingPoint])
 );
 
 CREATE TABLE [dbo].[SamplingPoint] (
@@ -1001,7 +1011,6 @@ CREATE INDEX [IX_CampaignMembership_User] ON [dbo].[CampaignMembership] ([UserAc
 CREATE INDEX [IX_CampaignSamplingLocation_OrgId] ON [dbo].[CampaignSamplingLocation] ([OrgId]);
 
 CREATE UNIQUE INDEX [UQ_Channel_SignalStream] ON [dbo].[Channel] ([SignalInterface_ID], [TagName], [Parameter_ID], [DataProvenanceKind_ID], [ProducedByStep_ID]);
-CREATE UNIQUE INDEX [UQ_Channel_ReconstructedFrom] ON [dbo].[Channel] ([ReconstructedFrom_ID]) WHERE [ReconstructedFrom_ID] IS NOT NULL;
 CREATE INDEX [IX_Channel_ParentChannel] ON [dbo].[Channel] ([ParentChannel_ID]);
 CREATE INDEX [IX_Channel_OrgId] ON [dbo].[Channel] ([OrgId]);
 
@@ -1058,6 +1067,7 @@ CREATE INDEX [IX_Event_OrgId] ON [dbo].[Event] ([OrgId]);
 
 CREATE INDEX [IX_LabAnalysis_OrgId] ON [dbo].[LabAnalysis] ([OrgId]);
 
+CREATE UNIQUE INDEX [UQ_LabExperiment_Event] ON [dbo].[LabExperiment] ([Event_ID]) WHERE [Event_ID] IS NOT NULL;
 CREATE INDEX [IX_LabExperiment_OrgId] ON [dbo].[LabExperiment] ([OrgId]);
 
 CREATE INDEX [IX_LabPanel_OrgId] ON [dbo].[LabPanel] ([OrgId]);
@@ -1082,9 +1092,12 @@ CREATE INDEX [IX_ProcessingLineage_Stream] ON [dbo].[ProcessingLineage] ([Stream
 CREATE INDEX [IX_Lineage_Step] ON [dbo].[ProcessingLineage] ([ProcessingStep_ID]);
 CREATE INDEX [IX_ProcessingLineage_OrgId] ON [dbo].[ProcessingLineage] ([OrgId]);
 
+CREATE UNIQUE INDEX [UQ_ProcessingStep_Reconstruction] ON [dbo].[ProcessingStep] ([MethodName], [MethodParametersHash]) WHERE [OperationKind_ID] = 8;
 CREATE INDEX [IX_ProcessingStep_OrgId] ON [dbo].[ProcessingStep] ([OrgId]);
 
+CREATE UNIQUE INDEX [UQ_Sample_MasterStandardLot] ON [dbo].[Sample] ([Identifier], [SampleKind_ID]) WHERE [SampleKind_ID] = 3 AND [Identifier] IS NOT NULL;
 CREATE INDEX [IX_Sample_OrgId] ON [dbo].[Sample] ([OrgId]);
+
 
 CREATE INDEX [IX_SamplingPoint_OrgId] ON [dbo].[SamplingPoint] ([OrgId]);
 
@@ -1157,7 +1170,6 @@ ALTER TABLE [dbo].[CampaignSamplingLocation] ADD CONSTRAINT [FK_CampaignSampling
 ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_Stream_ID] FOREIGN KEY ([Stream_ID]) REFERENCES [dbo].[Stream] ([Stream_ID]);
 ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_SignalInterface_ID] FOREIGN KEY ([SignalInterface_ID]) REFERENCES [dbo].[SignalInterface] ([SignalInterface_ID]);
 ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_ParentChannel_ID] FOREIGN KEY ([ParentChannel_ID]) REFERENCES [dbo].[Channel] ([Stream_ID]);
-ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_ReconstructedFrom_ID] FOREIGN KEY ([ReconstructedFrom_ID]) REFERENCES [dbo].[Channel] ([Stream_ID]);
 ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_ChannelKind_ID] FOREIGN KEY ([ChannelKind_ID]) REFERENCES [dbo].[ChannelKind] ([ChannelKind_ID]);
 ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_Parameter_ID] FOREIGN KEY ([Parameter_ID]) REFERENCES [dbo].[Parameter] ([Parameter_ID]);
 ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_DataProvenanceKind_ID] FOREIGN KEY ([DataProvenanceKind_ID]) REFERENCES [dbo].[DataProvenanceKind] ([DataProvenanceKind_ID]);
@@ -1248,6 +1260,7 @@ ALTER TABLE [dbo].[LabAnalysis] ADD CONSTRAINT [FK_LabAnalysis_OrgId] FOREIGN KE
 ALTER TABLE [dbo].[LabExperiment] ADD CONSTRAINT [FK_LabExperiment_Campaign_ID] FOREIGN KEY ([Campaign_ID]) REFERENCES [dbo].[Campaign] ([Campaign_ID]);
 ALTER TABLE [dbo].[LabExperiment] ADD CONSTRAINT [FK_LabExperiment_CreatedByPerson_ID] FOREIGN KEY ([CreatedByPerson_ID]) REFERENCES [dbo].[Person] ([Person_ID]);
 ALTER TABLE [dbo].[LabExperiment] ADD CONSTRAINT [FK_LabExperiment_LabPanel_ID] FOREIGN KEY ([LabPanel_ID]) REFERENCES [dbo].[LabPanel] ([LabPanel_ID]);
+ALTER TABLE [dbo].[LabExperiment] ADD CONSTRAINT [FK_LabExperiment_Event_ID] FOREIGN KEY ([Event_ID]) REFERENCES [dbo].[Event] ([Event_ID]);
 ALTER TABLE [dbo].[LabExperiment] ADD CONSTRAINT [FK_LabExperiment_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
 ALTER TABLE [dbo].[LabPanel] ADD CONSTRAINT [FK_LabPanel_CreatedByPerson_ID] FOREIGN KEY ([CreatedByPerson_ID]) REFERENCES [dbo].[Person] ([Person_ID]);
 ALTER TABLE [dbo].[LabPanel] ADD CONSTRAINT [FK_LabPanel_DefaultSampleCollectionKind_ID] FOREIGN KEY ([DefaultSampleCollectionKind_ID]) REFERENCES [dbo].[SampleCollectionKind] ([SampleCollectionKind_ID]);
@@ -1292,6 +1305,8 @@ ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [FK_Sample_Campaign_ID] FOREIGN KEY ([
 ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [FK_Sample_SampleCollectionKind_ID] FOREIGN KEY ([SampleCollectionKind_ID]) REFERENCES [dbo].[SampleCollectionKind] ([SampleCollectionKind_ID]);
 ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [FK_Sample_SampleEquipment_ID] FOREIGN KEY ([SampleEquipment_ID]) REFERENCES [dbo].[Equipment] ([Equipment_ID]);
 ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [FK_Sample_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [FK_Sample_SampleKindSamplingPoint] FOREIGN KEY ([SampleKind_ID], [HasSamplingPoint]) REFERENCES [dbo].[SampleKindSamplingPoint] ([SampleKind_ID], [HasSamplingPoint]);
+ALTER TABLE [dbo].[SampleKindSamplingPoint] ADD CONSTRAINT [FK_SampleKindSamplingPoint_SampleKind_ID] FOREIGN KEY ([SampleKind_ID]) REFERENCES [dbo].[SampleKind] ([SampleKind_ID]);
 ALTER TABLE [dbo].[SamplingPoint] ADD CONSTRAINT [FK_SamplingPoint_Site_ID] FOREIGN KEY ([Site_ID]) REFERENCES [dbo].[Site] ([Site_ID]);
 ALTER TABLE [dbo].[SamplingPoint] ADD CONSTRAINT [FK_SamplingPoint_ProcessUnit_ID] FOREIGN KEY ([ProcessUnit_ID]) REFERENCES [dbo].[ProcessUnit] ([ProcessUnit_ID]);
 ALTER TABLE [dbo].[SamplingPoint] ADD CONSTRAINT [FK_SamplingPoint_CreatedByCampaign_ID] FOREIGN KEY ([CreatedByCampaign_ID]) REFERENCES [dbo].[Campaign] ([Campaign_ID]);
@@ -1545,4 +1560,4 @@ LEFT JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = elh.[SamplingPoint
 GO
 -- Schema version stamp (from schema_dictionary/version.yaml)
 INSERT INTO [dbo].[SchemaVersion] ([Version], [Description])
-VALUES (N'2.8.0', N'Calibration and validation: calibration readings and curves on events, standards and in situ measurements recorded without a sampling point, and an equipment link on lab analyses.');
+VALUES (N'2.8.0', N'Calibration and validation: calibration readings and curves on events, standards and in situ measurements recorded without a sampling point, and an equipment link on lab analyses, an event link on lab experiments, and immutable reconstructed series identified by their recipe.');

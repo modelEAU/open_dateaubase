@@ -53,6 +53,7 @@ def test_migration_and_rollback_round_trip(scratch_db):  # noqa: F811
         assert after_counts[table] == before_counts[table] > 0
     assert after_counts["SampleCollectionKind"] == before_counts["SampleCollectionKind"] + 1
     assert after_counts["Procedures"] == before_counts["Procedures"] + 1
+    assert after_counts["ProcedureKind"] == before_counts["ProcedureKind"] + 1
     assert after_counts["OperationKind"] == before_counts["OperationKind"] + 1
     fresh = _build(scratch_db, V280)
     assert _schema(old) == _schema(fresh)
@@ -89,18 +90,60 @@ def test_rollback_refuses_while_rows_have_no_sampling_point(scratch_db, standard
     assert _counts(db, 1) == before_counts
 
 
-def test_rollback_refuses_while_a_step_uses_the_adjustment_reversal_kind(scratch_db):  # noqa: F811
-    db = _build(scratch_db, V280)
-    _run(db, "INSERT INTO dbo.Organization (Name) VALUES (N'Org');")
-    _run(
-        db,
-        "EXEC sp_set_session_context N'OrgId', 1;"
+REFUSALS = {
+    "reconstruction_step": (
         "INSERT INTO dbo.ProcessingStep (Name, MethodName, OperationKind_ID)"
         " VALUES (N'undo_adjustments', N'undo_adjustments', 8);",
-    )
+        "Reconstructed series",
+    ),
+    "in_situ_sample": (
+        "INSERT INTO dbo.Site (Name) VALUES (N'Site');"
+        "INSERT INTO dbo.SamplingPoint (Site_ID, SamplingPoint) SELECT Site_ID, N'Inlet' FROM dbo.Site;"
+        "INSERT INTO dbo.Sample (SamplingPoint_ID, SampleKind_ID, SampleCollectionKind_ID, SampleDateTimeStart)"
+        " SELECT SamplingPoint_ID, 1, 6, SYSUTCDATETIME() FROM dbo.SamplingPoint;",
+        "collected In situ",
+    ),
+    "certificate_procedure_in_use": (
+        "INSERT INTO dbo.LabExperiment (Name) VALUES (N'E');"
+        "INSERT INTO dbo.Stream (StreamKind_ID) VALUES (2);"
+        "INSERT INTO dbo.Site (Name) VALUES (N'Site');"
+        "INSERT INTO dbo.SamplingPoint (Site_ID, SamplingPoint) SELECT Site_ID, N'Inlet' FROM dbo.Site;"
+        "INSERT INTO dbo.AnalysisSeries (Stream_ID, Name, Parameter_ID, SamplingPoint_ID, Unit_ID)"
+        " SELECT s.Stream_ID, N'S', 1, p.SamplingPoint_ID, 1 FROM dbo.Stream s, dbo.SamplingPoint p;"
+        "INSERT INTO dbo.Sample (SamplingPoint_ID, SampleDateTimeStart) SELECT SamplingPoint_ID, SYSUTCDATETIME() FROM dbo.SamplingPoint;"
+        "INSERT INTO dbo.LabAnalysis (LabExperiment_ID, AnalysisSeries_ID, Sample_ID, Procedure_ID)"
+        " SELECT e.LabExperiment_ID, a.Stream_ID, s.Sample_ID, 4 FROM dbo.LabExperiment e, dbo.AnalysisSeries a, dbo.Sample s;",
+        "Manufacturer certificate",
+    ),
+    "other_procedure_of_certification_kind": (
+        "INSERT INTO dbo.Procedures (ProcedureName, ProcedureKind_ID) VALUES (N'Lot sheet', 6);",
+        "Reference value certification",
+    ),
+    "experiment_linked_to_event": (
+        "INSERT INTO dbo.Site (Name) VALUES (N'Site');"
+        "INSERT INTO dbo.Event (EventKind_ID, EventDateTimeStart, Site_ID) SELECT 1, SYSUTCDATETIME(), Site_ID FROM dbo.Site;"
+        "INSERT INTO dbo.LabExperiment (Name, Event_ID) SELECT N'E', Event_ID FROM dbo.Event;",
+        "linked to an event",
+    ),
+    "samples_differing_by_identifier": (
+        "INSERT INTO dbo.Site (Name) VALUES (N'Site');"
+        "INSERT INTO dbo.SamplingPoint (Site_ID, SamplingPoint) SELECT Site_ID, N'Inlet' FROM dbo.Site;"
+        "DECLARE @t DATETIME2 = SYSUTCDATETIME();"
+        "INSERT INTO dbo.Sample (SamplingPoint_ID, SampleDateTimeStart, Identifier) SELECT SamplingPoint_ID, @t, N'a' FROM dbo.SamplingPoint;"
+        "INSERT INTO dbo.Sample (SamplingPoint_ID, SampleDateTimeStart, Identifier) SELECT SamplingPoint_ID, @t, N'b' FROM dbo.SamplingPoint;",
+        "differ only by their Identifier",
+    ),
+}
+
+
+@pytest.mark.parametrize("rows, message", REFUSALS.values(), ids=REFUSALS.keys())
+def test_rollback_refuses_while_v280_only_rows_exist(scratch_db, rows, message):  # noqa: F811
+    db = _build(scratch_db, V280)
+    _run(db, "INSERT INTO dbo.Organization (Name) VALUES (N'Org');")
+    _run(db, "EXEC sp_set_session_context N'OrgId', 1;" + rows)
     before_schema, before_counts = _schema(db), _counts(db, 1)
 
-    with pytest.raises(pyodbc.Error, match="Reconstructed series"):
+    with pytest.raises(pyodbc.Error, match=message):
         _run(db, ROLLBACK)
     db.execute("SET NOEXEC OFF")
 
@@ -109,25 +152,76 @@ def test_rollback_refuses_while_a_step_uses_the_adjustment_reversal_kind(scratch
     assert _counts(db, 1) == before_counts
 
 
-CHANNELS = """
+SETUP = """
 EXEC sp_set_session_context N'OrgId', 1;
-INSERT INTO dbo.Stream (StreamKind_ID) VALUES (1), (1), (1);
-INSERT INTO dbo.Channel (Stream_ID, TagName)
-    SELECT Stream_ID, N'ch-' + CAST(Stream_ID AS NVARCHAR(10)) FROM dbo.Stream;
+INSERT INTO dbo.Site (Name) VALUES (N'Site');
+INSERT INTO dbo.SamplingPoint (Site_ID, SamplingPoint) SELECT Site_ID, N'Inlet' FROM dbo.Site;
+INSERT INTO dbo.Event (EventKind_ID, EventDateTimeStart, Site_ID) SELECT 1, SYSUTCDATETIME(), Site_ID FROM dbo.Site;
+INSERT INTO dbo.Stream (StreamKind_ID) VALUES (1);
+INSERT INTO dbo.Channel (Stream_ID, TagName) SELECT MAX(Stream_ID), N'ch' FROM dbo.Stream;
 """
+T = "SYSUTCDATETIME()"
+
+VIOLATIONS = {
+    "reading_repeated": [
+        "INSERT INTO dbo.CalibrationReading (Event_ID, Channel_ID, AsFoundValue)"
+        " SELECT e.Event_ID, c.Stream_ID, 1 FROM dbo.Event e, dbo.Channel c;"
+    ] * 2,
+    "curve_range_inverted": [
+        "INSERT INTO dbo.CalibrationCurve (Event_ID, Channel_ID, InputUnit_ID, InputMin, InputMax)"
+        " SELECT e.Event_ID, c.Stream_ID, 1, 5, 5 FROM dbo.Event e, dbo.Channel c;"
+    ],
+    "reconstruction_recipe_repeated": [
+        "INSERT INTO dbo.ProcessingStep (Name, MethodName, OperationKind_ID, MethodParameters)"
+        " VALUES (N'r', N'undo_adjustments', 8, N'{\"a\": 1}');"
+    ] * 2,
+    "two_experiments_for_one_event": [
+        "INSERT INTO dbo.LabExperiment (Name, Event_ID) SELECT N'E', Event_ID FROM dbo.Event;"
+    ] * 2,
+    "master_standard_lot_repeated": [
+        f"INSERT INTO dbo.Sample (SampleKind_ID, Identifier, SampleDateTimeStart) VALUES (3, N'LOT', DATEADD(day, {n}, {T}));"
+        for n in (0, 1)
+    ],
+    "field_sample_without_point": [
+        f"INSERT INTO dbo.Sample (SampleKind_ID, SampleDateTimeStart) VALUES (1, {T});"
+    ],
+    "synthetic_sample_with_point": [
+        f"INSERT INTO dbo.Sample (SamplingPoint_ID, SampleKind_ID, SampleDateTimeStart)"
+        f" SELECT SamplingPoint_ID, 2, {T} FROM dbo.SamplingPoint;"
+    ],
+    "sample_without_kind_or_point": [f"INSERT INTO dbo.Sample (SampleDateTimeStart) VALUES ({T});"],
+}
+
+ALLOWED = [
+    # other operations may repeat a recipe, and a blank may be taken at a point or in the lab
+    "INSERT INTO dbo.ProcessingStep (Name, MethodName, OperationKind_ID, MethodParameters) VALUES (N'a', N'm', 6, N'{}'), (N'b', N'm', 6, N'{}');",
+    f"INSERT INTO dbo.Sample (SampleKind_ID, SampleDateTimeStart) VALUES (5, {T});",
+    f"INSERT INTO dbo.Sample (SamplingPoint_ID, SampleKind_ID, SampleDateTimeStart) SELECT SamplingPoint_ID, 5, {T} FROM dbo.SamplingPoint;",
+    "INSERT INTO dbo.CalibrationCurve (Event_ID, Channel_ID, InputUnit_ID, InputMin, InputMax) SELECT e.Event_ID, c.Stream_ID, 1, 1, 5 FROM dbo.Event e, dbo.Channel c;",
+]
 
 
-@pytest.mark.parametrize("scripts", [V280, V270], ids=["fresh_install", "migrated"])
-def test_a_source_has_at_most_one_reconstructed_channel(scratch_db, scripts):  # noqa: F811
+def _populated(scratch_db, scripts):  # noqa: F811
     db = _build(scratch_db, scripts)
     if scripts is V270:
         _run(db, FORWARD)
     _run(db, "INSERT INTO dbo.Organization (Name) VALUES (N'Org');")
-    _run(db, CHANNELS)
-    ids = [r[0] for r in db.execute("SELECT Stream_ID FROM dbo.Channel ORDER BY Stream_ID").fetchall()]
-    source, first, second = ids
+    _run(db, SETUP)
+    return db
 
-    db.execute("UPDATE dbo.Channel SET ReconstructedFrom_ID = ? WHERE Stream_ID = ?", source, first)
+
+@pytest.mark.parametrize("scripts", [V280, V270], ids=["fresh_install", "migrated"])
+@pytest.mark.parametrize("statements", VIOLATIONS.values(), ids=VIOLATIONS.keys())
+def test_a_row_that_breaks_a_rule_is_refused(scratch_db, scripts, statements):  # noqa: F811
+    db = _populated(scratch_db, scripts)
+    for statement in statements[:-1]:
+        db.execute(statement)
     with pytest.raises(pyodbc.IntegrityError):
-        db.execute("UPDATE dbo.Channel SET ReconstructedFrom_ID = ? WHERE Stream_ID = ?", source, second)
-    db.execute("UPDATE dbo.Channel SET ReconstructedFrom_ID = ? WHERE Stream_ID = ?", first, second)
+        db.execute(statements[-1])
+
+
+@pytest.mark.parametrize("scripts", [V280, V270], ids=["fresh_install", "migrated"])
+def test_rows_the_rules_allow_are_accepted(scratch_db, scripts):  # noqa: F811
+    db = _populated(scratch_db, scripts)
+    for statement in ALLOWED:
+        db.execute(statement)
