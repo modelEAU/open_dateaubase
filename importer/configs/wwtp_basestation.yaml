@@ -8,6 +8,7 @@ tsdb_configs:
 - name: wwtp_basestation
   mode: tagless
   das_name: TEST_monEAU
+  signal_interface_name: TEST_ monEAU-basestation-SI-01
   tsdb_structure:
     extension: .tsdb
     timezone: America/Montreal

@@ -1163,19 +1163,6 @@ def upsert_land_use(
 # ---------------------------------------------------------------------------
 
 
-def get_tags_lookup(conn: pyodbc.Connection, das_id: int) -> list[dict]:
-    """Return SignalInterface names for a DAS, for strict-mode tag dropdowns."""
-    cursor = conn.cursor()
-    cursor.execute(
-        "SELECT [SignalInterface_ID], [Name]"
-        " FROM [dbo].[SignalInterface]"
-        " WHERE [DataAcquisitionSystem_ID] = ?"
-        " ORDER BY [Name]",
-        das_id,
-    )
-    return [{"signal_interface_id": row[0], "name": row[1]} for row in cursor.fetchall()]
-
-
 def get_das_kinds(conn: pyodbc.Connection) -> list[dict]:
     return _list_kinds(
         conn, "DataAcquisitionSystemKind", "DataAcquisitionSystemKind_ID", "das_kind_id"

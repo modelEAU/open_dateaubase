@@ -60,10 +60,12 @@ def _two_tag_spec(overrides: dict | None = None):
         (1, "channel.tag"): "AI-101",
         (1, "channel.parameter_name"): "Turbidity",
         (1, "channel.unit_name"): "NTU",
+        (1, "channel.signal_interface_name"): "Panel A",
         (2, "channel.das_name"): "SCADA",
         (2, "channel.tag"): "AI-102",
         (2, "channel.parameter_name"): "Level",
         (2, "channel.unit_name"): "m",
+        (2, "channel.signal_interface_name"): "Panel A",
     }
     identity.update(overrides or {})
     for (group, field), value in identity.items():
@@ -135,10 +137,8 @@ def test_a_station_with_no_tag_posts_to_the_tagless_endpoint():
     assert "tag" not in tagless.payload
 
 
-def test_half_a_tagless_identity_names_what_is_missing():
-    spec, block, cat = _two_tag_spec(
-        {(1, "channel.tag"): None, (1, "channel.equipment_name"): "Sonde-1"}
-    )
+def test_a_group_with_no_signal_interface_is_refused():
+    spec, block, cat = _two_tag_spec({(1, "channel.signal_interface_name"): None})
     result = _build(spec, block, cat)
     assert len(result.errors) == 1
     assert "Signal interface" in result.errors[0].message
@@ -146,12 +146,7 @@ def test_half_a_tagless_identity_names_what_is_missing():
 
 
 def test_a_tag_and_a_station_identity_at_once_is_refused():
-    spec, block, cat = _two_tag_spec(
-        {
-            (1, "channel.equipment_name"): "Sonde-1",
-            (1, "channel.signal_interface_name"): "Panel A",
-        }
-    )
+    spec, block, cat = _two_tag_spec({(1, "channel.equipment_name"): "Sonde-1"})
     result = _build(spec, block, cat)
     assert result.errors
     assert "SCADA tag" in result.errors[0].message

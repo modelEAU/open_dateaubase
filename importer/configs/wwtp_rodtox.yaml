@@ -12,6 +12,7 @@ file_configs:
 - name: rodtox_temp
   mode: tagless
   das_name: TEST_monEAU
+  signal_interface_name: TEST_ rodtox-SI-01
   file_reader_type: rodtox
   file_structure:
     extension: .csv
@@ -37,6 +38,7 @@ file_configs:
 - name: rodtox_do
   mode: tagless
   das_name: TEST_monEAU
+  signal_interface_name: TEST_ rodtox-SI-01
   file_reader_type: rodtox
   file_structure:
     extension: .csv

@@ -61,6 +61,7 @@ def client():
 
 _VALID_PAYLOAD = {
     "das_name": "PlantSCADA",
+    "signal_interface_name": "PlantPLC",
     "tag": "TIT-101",
     "channel_kind": "value",
     "parameter_name": "temperature",
@@ -215,7 +216,7 @@ class TestHappyPath:
         assert resp.status_code == 201
         warnings = resp.json()["warnings"]
         assert len(warnings) == 1
-        assert "TIT-101" in warnings[0]
+        assert "PlantPLC" in warnings[0]
 
     def test_two_warnings_when_both_auto_created(self, client, mock_conn):
         with _patch_all_resolved(das_created=True, si_created=True):
@@ -245,6 +246,7 @@ class TestNormalisation:
             "parameter_name": "  Temperature  ",
             "unit_name": "  DegC  ",
             "das_name": "  PlantSCADA  ",
+            "signal_interface_name": "PlantPLC",
             "tag": "  TIT-101  ",
         }
 
@@ -265,3 +267,57 @@ class TestNormalisation:
         mock_param.assert_called_once_with(mock_conn[0], "  Temperature  ")
         mock_unit.assert_called_once_with(mock_conn[0], "  DegC  ")
         mock_das.assert_called_once_with(mock_conn[0], "  PlantSCADA  ")
+
+
+class TestSignalInterfaceRequired:
+    """A tagged channel is published on a signal interface; omitting it is a 422."""
+
+    @pytest.mark.parametrize(
+        "path, extra",
+        [
+            ("/api/v1/ingest/sensor", {}),
+            ("/api/v1/ingest/resolve-channel", {}),
+            (
+                "/api/v1/ingest/sensor-vector",
+                {
+                    "binning_axis_id": 1,
+                    "observations": [
+                        {"timestamp": "2024-01-01T00:00:00", "bin_values": [1.0]}
+                    ],
+                },
+            ),
+            (
+                "/api/v1/ingest/sensor-matrix",
+                {
+                    "row_axis_id": 1,
+                    "col_axis_id": 2,
+                    "observations": [
+                        {"timestamp": "2024-01-01T00:00:00", "matrix": [[1.0]]}
+                    ],
+                },
+            ),
+        ],
+    )
+    def test_json_endpoints_reject_a_missing_interface(
+        self, client, mock_conn, path, extra
+    ):
+        payload = {**_VALID_PAYLOAD, **extra}
+        del payload["signal_interface_name"]
+        resp = client.post(path, json=payload)
+        assert resp.status_code == 422
+        assert "signal_interface_name" in resp.text
+
+    def test_image_endpoint_rejects_a_missing_interface(self, client, mock_conn):
+        resp = client.post(
+            "/api/v1/ingest/sensor-image",
+            data={
+                "das_name": "PlantSCADA",
+                "tag": "CAM-1",
+                "parameter_name": "floc",
+                "unit_name": "-",
+                "timestamp": "2024-01-01T00:00:00",
+            },
+            files={"image": ("a.png", b"x")},
+        )
+        assert resp.status_code == 422
+        assert "signal_interface_name" in resp.text

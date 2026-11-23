@@ -270,7 +270,7 @@ class TaggedFileConfig(BaseModel):
     name: str
     mode: Literal["tagged"]
     das_name: str
-    signal_interface_name: str | None = None
+    signal_interface_name: str
     file_reader_type: str | None = None
     file_structure: FileStructure
     variables: list[TaggedFileVariable]
@@ -290,7 +290,7 @@ class TaggedTsdbConfig(BaseModel):
     name: str
     mode: Literal["tagged"]
     das_name: str
-    signal_interface_name: str | None = None
+    signal_interface_name: str
     tsdb_structure: TsdbFileStructure
     variables: list[TaggedTsdbVariable]
 
@@ -316,7 +316,7 @@ class PilEAUteSCADAStructure(BaseModel):
 class PilEAUteSCADAConfig(BaseModel):
     name: str
     das_name: str
-    signal_interface_name: str | None = None
+    signal_interface_name: str
     scada_structure: PilEAUteSCADAStructure
     variables: list[PilEAUteSCADAVariable]
 
@@ -325,7 +325,7 @@ class TaggedVectorFileConfig(BaseModel):
     name: str
     mode: Literal["tagged"] = "tagged"
     das_name: str
-    signal_interface_name: str | None = None
+    signal_interface_name: str
     file_structure: VectorFileStructure
     variables: list[TaggedVectorFileVariable]
 
@@ -343,7 +343,7 @@ class TaggedImageFolderConfig(BaseModel):
     name: str
     mode: Literal["tagged"] = "tagged"
     das_name: str
-    signal_interface_name: str | None = None
+    signal_interface_name: str
     folder_structure: ImageFolderStructure
     variables: list[TaggedImageFolderVariable]
 
@@ -363,7 +363,7 @@ class TaggedMatrixFileConfig(BaseModel):
     name: str
     mode: Literal["tagged"] = "tagged"
     das_name: str
-    signal_interface_name: str | None = None
+    signal_interface_name: str
     file_structure: MatrixFileStructure
     variables: list[TaggedMatrixFileVariable]
 

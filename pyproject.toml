@@ -39,7 +39,7 @@ api = [
     "pyjwt>=2.0",
 ]
 app = [
-    "streamlit>=1.40",
+    "streamlit>=1.67",
     "httpx>=0.28",
     # Pinned to the classic components.v1 release: 0.7.x switched to the
     # bleeding-edge st.components.v2 API and fails to import on Streamlit 1.55.

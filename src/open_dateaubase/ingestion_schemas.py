@@ -135,6 +135,7 @@ class SensorIngestRequest(BaseModel):
 
     das_name: str
     tag: str
+    signal_interface_name: str
     channel_kind: str = "value"
     parent_tag: str | None = None
     parameter_name: str

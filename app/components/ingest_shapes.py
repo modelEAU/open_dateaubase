@@ -223,7 +223,6 @@ def scalar_ingest_block(
 
         _das_lookup = lookups.get("das", [])
         _si_lookup = lookups.get("signal_interfaces", [])
-        _tags_fn = lookups.get("tags_fn")
 
         if scalar_ingest_mode == _MODE_TAGLESS:
             col_das, col_equip, col_si = st.columns(3)
@@ -279,10 +278,6 @@ def scalar_ingest_block(
                         help=_HELP_DAS,
                     )
                     scalar_das_name = _sel_das_tg or ""
-                    _scalar_das_id = next(
-                        (d["das_id"] for d in _das_lookup if d["name"] == _sel_das_tg),
-                        None,
-                    )
                 else:
                     scalar_das_name = st.text_input(
                         "DAS name",
@@ -291,31 +286,14 @@ def scalar_ingest_block(
                         key=f"{key_prefix}_das_name_tagged",
                         help=_HELP_DAS,
                     )
-                    _scalar_das_id = None
             with col_tag:
-                if _das_lookup and _tags_fn and _scalar_das_id is not None:
-                    _tag_cache_key = f"{key_prefix}_tags_cache_{_scalar_das_id}"
-                    if _tag_cache_key not in st.session_state:
-                        try:
-                            st.session_state[_tag_cache_key] = [
-                                t["name"] for t in _tags_fn(_scalar_das_id)
-                            ]
-                        except Exception:
-                            st.session_state[_tag_cache_key] = []
-                    scalar_tag = select_or_none(
-                        "Tag",
-                        st.session_state[_tag_cache_key],
-                        key=f"{key_prefix}_tag",
-                        help=_HELP_TAG,
-                    )
-                else:
-                    scalar_tag = st.text_input(
-                        "Tag",
-                        value="",
-                        placeholder="e.g. PLC1.pH_sensor",
-                        key=f"{key_prefix}_tag",
-                        help=_HELP_TAG,
-                    )
+                scalar_tag = st.text_input(
+                    "Tag",
+                    value="",
+                    placeholder="e.g. PLC1.pH_sensor",
+                    key=f"{key_prefix}_tag",
+                    help=_HELP_TAG,
+                )
             with col_spt:
                 scalar_channel_role = st.selectbox(
                     "Channel role",
@@ -325,6 +303,9 @@ def scalar_ingest_block(
                     help=_HELP_CHANNEL_ROLE,
                 )
             scalar_equipment_name = None
+            scalar_signal_interface_name = _signal_interface_field(
+                key_prefix, "tagged", _das_lookup, _si_lookup, scalar_das_name
+            )
             _scalar_model_id = None
 
         scalar_parameter_name, scalar_unit_name = _parameter_unit_selects(
@@ -485,6 +466,7 @@ def scalar_ingest_block(
         scalar_required = {
             "DAS name": scalar_das_name,
             "Tag": scalar_tag,
+            "Signal interface": scalar_signal_interface_name,
             "Parameter": scalar_parameter_name,
             "Unit": scalar_unit_name,
         }
@@ -528,6 +510,7 @@ def scalar_ingest_block(
                     payload = {
                         "das_name": scalar_das_name,
                         "tag": scalar_tag,
+                        "signal_interface_name": scalar_signal_interface_name,
                         "channel_kind": scalar_channel_role,
                         "parameter_name": scalar_parameter_name,
                         "unit_name": scalar_unit_name,
@@ -581,7 +564,6 @@ def vector_ingest_block(
 
         _das_lookup = lookups.get("das", [])
         _si_lookup = lookups.get("signal_interfaces", [])
-        _tags_fn = lookups.get("tags_fn")
 
         if vector_ingest_mode == _MODE_TAGLESS:
             col_das, col_equip, col_si = st.columns(3)
@@ -637,10 +619,6 @@ def vector_ingest_block(
                         help=_HELP_DAS,
                     )
                     vector_das_name = _sel_das_tg or ""
-                    _vector_das_id = next(
-                        (d["das_id"] for d in _das_lookup if d["name"] == _sel_das_tg),
-                        None,
-                    )
                 else:
                     vector_das_name = st.text_input(
                         "DAS name",
@@ -649,31 +627,14 @@ def vector_ingest_block(
                         key=f"{key_prefix}_das_name_tagged",
                         help=_HELP_DAS,
                     )
-                    _vector_das_id = None
             with col_tag:
-                if _das_lookup and _tags_fn and _vector_das_id is not None:
-                    _tag_cache_key = f"{key_prefix}_tags_cache_{_vector_das_id}"
-                    if _tag_cache_key not in st.session_state:
-                        try:
-                            st.session_state[_tag_cache_key] = [
-                                t["name"] for t in _tags_fn(_vector_das_id)
-                            ]
-                        except Exception:
-                            st.session_state[_tag_cache_key] = []
-                    vector_tag = select_or_none(
-                        "Tag",
-                        st.session_state[_tag_cache_key],
-                        key=f"{key_prefix}_tag",
-                        help=_HELP_TAG,
-                    )
-                else:
-                    vector_tag = st.text_input(
-                        "Tag",
-                        value="",
-                        placeholder="e.g. PLC1.PSD_sensor",
-                        key=f"{key_prefix}_tag",
-                        help=_HELP_TAG,
-                    )
+                vector_tag = st.text_input(
+                    "Tag",
+                    value="",
+                    placeholder="e.g. PLC1.PSD_sensor",
+                    key=f"{key_prefix}_tag",
+                    help=_HELP_TAG,
+                )
             with col_spt:
                 vector_channel_role = st.selectbox(
                     "Channel role",
@@ -683,6 +644,9 @@ def vector_ingest_block(
                     help=_HELP_CHANNEL_ROLE,
                 )
             vector_equipment_name = None
+            vector_signal_interface_name = _signal_interface_field(
+                key_prefix, "tagged", _das_lookup, _si_lookup, vector_das_name
+            )
             _vector_model_id = None
 
         vector_parameter_name, vector_unit_name = _parameter_unit_selects(
@@ -875,6 +839,7 @@ def vector_ingest_block(
         vector_required = {
             "DAS name": vector_das_name,
             "Tag": vector_tag,
+            "Signal interface": vector_signal_interface_name,
             "Parameter": vector_parameter_name,
             "Unit": vector_unit_name,
             "Axis": vector_axis_id,
@@ -917,6 +882,7 @@ def vector_ingest_block(
             payload = {
                 "das_name": vector_das_name,
                 "tag": vector_tag,
+                "signal_interface_name": vector_signal_interface_name,
                 "channel_kind": vector_channel_role,
                 "parameter_name": vector_parameter_name,
                 "unit_name": vector_unit_name,
@@ -973,7 +939,6 @@ def matrix_ingest_block(
 
         _das_lookup = lookups.get("das", [])
         _si_lookup = lookups.get("signal_interfaces", [])
-        _tags_fn = lookups.get("tags_fn")
 
         if matrix_ingest_mode == _MODE_TAGLESS:
             col_das, col_equip, col_si = st.columns(3)
@@ -1029,10 +994,6 @@ def matrix_ingest_block(
                         help=_HELP_DAS,
                     )
                     matrix_das_name = _sel_das_tg or ""
-                    _matrix_das_id = next(
-                        (d["das_id"] for d in _das_lookup if d["name"] == _sel_das_tg),
-                        None,
-                    )
                 else:
                     matrix_das_name = st.text_input(
                         "DAS name",
@@ -1041,31 +1002,14 @@ def matrix_ingest_block(
                         key=f"{key_prefix}_das_name_tagged",
                         help=_HELP_DAS,
                     )
-                    _matrix_das_id = None
             with col_tag:
-                if _das_lookup and _tags_fn and _matrix_das_id is not None:
-                    _tag_cache_key = f"{key_prefix}_tags_cache_{_matrix_das_id}"
-                    if _tag_cache_key not in st.session_state:
-                        try:
-                            st.session_state[_tag_cache_key] = [
-                                t["name"] for t in _tags_fn(_matrix_das_id)
-                            ]
-                        except Exception:
-                            st.session_state[_tag_cache_key] = []
-                    matrix_tag = select_or_none(
-                        "Tag",
-                        st.session_state[_tag_cache_key],
-                        key=f"{key_prefix}_tag",
-                        help=_HELP_TAG,
-                    )
-                else:
-                    matrix_tag = st.text_input(
-                        "Tag",
-                        value="",
-                        placeholder="e.g. PLC1.PSD_sensor",
-                        key=f"{key_prefix}_tag",
-                        help=_HELP_TAG,
-                    )
+                matrix_tag = st.text_input(
+                    "Tag",
+                    value="",
+                    placeholder="e.g. PLC1.PSD_sensor",
+                    key=f"{key_prefix}_tag",
+                    help=_HELP_TAG,
+                )
             with col_spt:
                 matrix_channel_role = st.selectbox(
                     "Channel role",
@@ -1075,6 +1019,9 @@ def matrix_ingest_block(
                     help=_HELP_CHANNEL_ROLE,
                 )
             matrix_equipment_name = None
+            matrix_signal_interface_name = _signal_interface_field(
+                key_prefix, "tagged", _das_lookup, _si_lookup, matrix_das_name
+            )
             _matrix_model_id = None
 
         matrix_parameter_name, matrix_unit_name = _parameter_unit_selects(
@@ -1300,6 +1247,7 @@ def matrix_ingest_block(
         matrix_required = {
             "DAS name": matrix_das_name,
             "Tag": matrix_tag,
+            "Signal interface": matrix_signal_interface_name,
             "Parameter": matrix_parameter_name,
             "Unit": matrix_unit_name,
             "Row Axis": matrix_row_axis_id,
@@ -1344,6 +1292,7 @@ def matrix_ingest_block(
             payload = {
                 "das_name": matrix_das_name,
                 "tag": matrix_tag,
+                "signal_interface_name": matrix_signal_interface_name,
                 "channel_kind": matrix_channel_role,
                 "parameter_name": matrix_parameter_name,
                 "unit_name": matrix_unit_name,
@@ -1392,7 +1341,6 @@ def image_ingest_block(
     units_lookup = lookups["units"]
     _das_lookup = lookups.get("das", [])
     _si_lookup = lookups.get("signal_interfaces", [])
-    _tags_fn = lookups.get("tags_fn")
 
     with st.container(border=True):
         st.subheader("Channel Identity")
@@ -1416,9 +1364,6 @@ def image_ingest_block(
                     help=_HELP_DAS,
                 )
                 img_das_name = _sel_das or ""
-                _img_das_id = next(
-                    (d["das_id"] for d in _das_lookup if d["name"] == _sel_das), None
-                )
             else:
                 img_das_name = st.text_input(
                     "DAS name",
@@ -1427,35 +1372,17 @@ def image_ingest_block(
                     key=f"{key_prefix}_das",
                     help=_HELP_DAS,
                 )
-                _img_das_id = None
 
         with col_id:
             if img_mode == _MODE_TAGGED:
-                if _das_lookup and _tags_fn and _img_das_id is not None:
-                    _tag_cache_key = f"{key_prefix}_tags_cache_{_img_das_id}"
-                    if _tag_cache_key not in st.session_state:
-                        try:
-                            st.session_state[_tag_cache_key] = [
-                                t["name"] for t in _tags_fn(_img_das_id)
-                            ]
-                        except Exception:
-                            st.session_state[_tag_cache_key] = []
-                    img_tag = select_or_none(
-                        "Tag",
-                        st.session_state[_tag_cache_key],
-                        key=f"{key_prefix}_tag",
-                        help=_HELP_TAG,
-                    )
-                else:
-                    img_tag = st.text_input(
-                        "Tag",
-                        value="",
-                        placeholder="e.g. PLC1.cam",
-                        key=f"{key_prefix}_tag",
-                        help=_HELP_TAG,
-                    )
+                img_tag = st.text_input(
+                    "Tag",
+                    value="",
+                    placeholder="e.g. PLC1.cam",
+                    key=f"{key_prefix}_tag",
+                    help=_HELP_TAG,
+                )
                 img_equipment_name = None
-                img_signal_interface_name = None
                 _img_model_id = None
             else:
                 equipment_options = [
@@ -1476,10 +1403,9 @@ def image_ingest_block(
                 img_tag = None
 
         with col_si:
-            if img_mode == _MODE_TAGLESS:
-                img_signal_interface_name = _signal_interface_field(
-                    key_prefix, "img", _das_lookup, _si_lookup, img_das_name
-                )
+            img_signal_interface_name = _signal_interface_field(
+                key_prefix, "img", _das_lookup, _si_lookup, img_das_name
+            )
 
         img_parameter_name, img_unit_name = _parameter_unit_selects(
             key_prefix, parameters_lookup, units_lookup, _img_model_id
@@ -1540,7 +1466,7 @@ def image_ingest_block(
             )
 
             if img_mode == _MODE_TAGGED:
-                img_has_required = all([img_das_name, img_tag, img_parameter_name, img_unit_name])
+                img_has_required = all([img_das_name, img_tag, img_signal_interface_name, img_parameter_name, img_unit_name])
             else:
                 img_has_required = all(
                     [img_das_name, img_equipment_name, img_signal_interface_name, img_parameter_name, img_unit_name]

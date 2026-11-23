@@ -35,6 +35,7 @@ def test_resolve_channel_returns_channel_id_and_warnings(client):
         tag="TIT-101",
         parameter_name="temperature",
         unit_name="degC",
+        signal_interface_name="plc",
     )
     assert channel_id == 42
     assert warnings == []
@@ -50,6 +51,7 @@ def test_resolve_channel_returns_warnings(client):
         tag="TAG-1",
         parameter_name="temperature",
         unit_name="degC",
+        signal_interface_name="plc",
     )
     assert channel_id == 5
     assert len(warnings) == 1
@@ -116,6 +118,7 @@ def test_ingest_sensor_values_tagged(client):
         tag="TIT-101",
         parameter_name="temperature",
         unit_name="degC",
+        signal_interface_name="plc",
         values=VALUES,
     )
     assert result["channel_id"] == 42
@@ -159,6 +162,7 @@ def test_api_error_raised_on_500(client):
             tag="TIT-101",
             parameter_name="temperature",
             unit_name="degC",
+            signal_interface_name="plc",
         )
     assert exc_info.value.status_code == 500
 
@@ -174,6 +178,7 @@ def test_api_error_raised_on_422(client):
             tag="TIT-101",
             parameter_name="xyzzy",
             unit_name="degC",
+            signal_interface_name="plc",
         )
     assert exc_info.value.status_code == 422
 
@@ -200,22 +205,6 @@ def test_resolve_channel_passes_signal_interface_name(client):
     import json
     body = json.loads(sent.content)
     assert body["signal_interface_name"] == "my_plc"
-
-
-@respx.mock
-def test_resolve_channel_omits_signal_interface_name_when_none(client):
-    route = respx.post(f"{BASE}/api/v1/ingest/resolve-channel").mock(
-        return_value=Response(200, json={"channel_id": 1, "warnings": []})
-    )
-    client.resolve_channel(
-        das_name="DAS-1",
-        tag="TIT-101",
-        parameter_name="temperature",
-        unit_name="degC",
-    )
-    import json
-    body = json.loads(route.calls[0].request.content)
-    assert "signal_interface_name" not in body
 
 
 # ---------------------------------------------------------------------------
