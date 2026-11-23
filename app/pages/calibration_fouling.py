@@ -51,6 +51,7 @@ def _summary_line(
     adjustments: list[analysis.Adjustment],
     unit: str,
     total_label: str = "total adjustment",
+    error_label: str = "error",
 ) -> str:
     summary = analysis.summarize_errors(pairs)
     if summary.mean is None:
@@ -58,7 +59,7 @@ def _summary_line(
     spread = f" ± {summary.sd:.3g}" if summary.sd is not None else ""
     total = adjustments[-1].total if adjustments else 0.0
     return (
-        f"{summary.n} pairs · mean error {summary.mean:.3g}{spread} {unit} · "
+        f"{summary.n} pairs · mean {error_label} {summary.mean:.3g}{spread} {unit} · "
         f"{total_label} {total:+.3g} {unit} over {len(adjustments)} events "
         "(estimated from readings)"
     )
@@ -256,7 +257,7 @@ def main() -> None:
     pairs = analysis.build_pairs(events, mode, transform)
     adjustments = analysis.cumulative_adjustment(events, mode, unit_id)
     st.markdown(
-        f"**{mode_name}** — {_summary_line(pairs, adjustments, unit, mode.total_label)}"
+        f"**{mode_name}** — {_summary_line(pairs, adjustments, unit, mode.total_label, mode.error_label)}"
     )
 
     tol = tolerance or None
@@ -265,7 +266,7 @@ def main() -> None:
         options=charts.error_over_time_option(
             pairs, adjustments, unit, tol, mode.error_label, mode.total_label
         ),
-        height="440px",
+        height="520px",
         key="calfoul_error",
     )
 

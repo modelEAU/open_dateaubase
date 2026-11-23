@@ -357,3 +357,25 @@ def test_the_recorded_signal_is_drawn_in_time_order_whatever_order_the_api_answe
     _, charts = _run(series=shuffled)
     recorded = _chart(charts, "calfoul_reconstruction")["series"][0]["data"]
     assert [t for t, _ in recorded] == sorted(t for t, _ in recorded)
+
+
+def test_both_signal_lines_run_forward_in_time_on_a_ranged_view():
+    stamps = ["2026-02-20T12:00:00", "2026-02-18T12:00:00", "2026-02-25T12:00:00", "2026-02-19T12:00:00"]
+    series = {"data": [{"timestamp": t, "value": 9.5 + i} for i, t in enumerate(stamps)]}
+    _, charts = _run(
+        {"calibration_fouling_range": (date(2026, 2, 15), date(2026, 3, 10))}, series=series
+    )
+    lines = _chart(charts, "calfoul_reconstruction")["series"]
+    assert [s["name"] for s in lines] == ["Recorded", "Reconstructed"]
+    for line in lines:
+        times = [t for t, _ in line["data"]]
+        assert len(times) == len(stamps)
+        assert times == sorted(times)
+        assert "sampling" not in line
+
+
+def test_fouling_mode_summary_says_fouling_bias_not_error():
+    at, _ = _run(interact=lambda at: at.radio[0].set_value("Fouling drift").run())
+    text = " ".join(m.value for m in at.markdown)
+    assert "mean fouling bias (before − after)" in text
+    assert "mean error" not in text

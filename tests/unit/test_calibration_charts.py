@@ -84,3 +84,20 @@ def test_cumulative_axis_title_fits_beside_the_axis_and_the_estimate_is_in_the_s
     assert axis["nameLocation"] == "middle"
     assert axis["nameGap"] < option["grid"][1]["left"]
     assert "estimated from readings" in option["title"]["subtext"]
+
+
+def test_every_value_axis_title_sits_inside_the_grid_margin():
+    options = [
+        cc.error_over_time_option(PAIRS, [], "mg/L", error_label="fouling bias (before − after)"),
+        cc.sensor_vs_reference_option(PAIRS, "mg/L", "As found"),
+        cc.tukey_option(PAIRS, "mg/L"),
+        cc.fouling_option([], None, "mg/L"),
+        cc.parameters_option({}, "mg/L"),
+        cc.reconstruction_option([], [], [], "mg/L"),
+    ]
+    for option in options:
+        axes = option["yAxis"] if isinstance(option["yAxis"], list) else [option["yAxis"]]
+        grids = option["grid"] if isinstance(option["grid"], list) else [option["grid"]]
+        for axis in axes:
+            assert axis["nameLocation"] == "middle"
+            assert all(axis["nameGap"] + 14 <= grid["left"] for grid in grids)
