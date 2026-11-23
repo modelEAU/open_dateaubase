@@ -36,9 +36,9 @@ table:
       description: "Detailed description of the person's assigned duties."
     - name: Email
       logical_type: string
-      max_length: 100
+      max_length: 255
       nullable: true
-      description: "E-mail address"
+      description: "E-mail address; at most one person per organization has a given address"
     - name: Phone
       logical_type: string
       max_length: 100
@@ -73,6 +73,17 @@ table:
 
   primary_key: [Person_ID]
 
+  unique_constraints:
+    # The key a membership's composite foreign key points at, so a login's
+    # person always belongs to the membership's organization.
+    - name: UQ_Person_Person_Org
+      columns: [Person_ID, OrgId]
+
   indexes:
+    - name: UQ_Person_Org_Email
+      columns: [OrgId, Email]
+      unique: true
+      filter: "[Email] IS NOT NULL"
+      description: "One person per e-mail address in an organization. Filtered index."
     - name: IX_Person_OrgId
       columns: [OrgId]

@@ -986,6 +986,8 @@ A user's role in one organization. A user may belong to several organizations.
 | Membership_ID | INT **(PK)** | - | ✓ | <span id="Membership_ID"></span>Surrogate primary key | - |
 | UserAccount_ID | INT | - | ✓ | <span id="UserAccount_ID"></span>The member | FK → [UserAccount.UserAccount_ID](#UserAccount) |
 | Organization_ID | INT | - | ✓ | <span id="Organization_ID"></span>The organization joined | FK → [Organization.Organization_ID](#Organization) |
+| Person_ID | INT | - | ✓ | <span id="Person_ID"></span>The person this login is in the organization: the one named on the records the login authors. The person belongs to the same organization, and a person is at most one login.
+ | - |
 | Role | NVARCHAR(10) | - | ✓ | <span id="Role"></span>admin (manages the organization), member (reads all org data, edits own) or guest (only their campaigns) | - |
 | CreatedAt | DATETIME2(7) | - | ✓ | <span id="CreatedAt"></span>UTC timestamp when the membership was granted | Default: `SYSUTCDATETIME()` |
 
@@ -1093,7 +1095,7 @@ Personal and professional information for people involved in projects (e.g., nam
 | Company | NVARCHAR(MAX) | - |  | <span id="Company"></span>Affiliated organisation or company | - |
 | Role | NVARCHAR(255) | - |  | <span id="Role"></span>Role of the person. Controlled vocabulary: MSc, Postdoc, Intern, PhD, Professor, Research Professional, Technician, Administrator, Guest | - |
 | AssignedFunctions | NVARCHAR(MAX) | - |  | <span id="AssignedFunctions"></span>Detailed description of the person's assigned duties. | - |
-| Email | NVARCHAR(100) | - |  | <span id="Email"></span>E-mail address | - |
+| Email | NVARCHAR(255) | - |  | <span id="Email"></span>E-mail address; at most one person per organization has a given address | - |
 | Phone | NVARCHAR(100) | - |  | <span id="Phone"></span>Phone number | - |
 | Linkedin | NVARCHAR(100) | - |  | <span id="Linkedin"></span>LinkedIn profile URL | - |
 | Website | NVARCHAR(60) | - |  | <span id="Website"></span>Personal or organisation website URL | - |
@@ -1581,7 +1583,8 @@ Application user accounts for API authentication.
 |-------|----------|-----------|----------|-------------|-------------|
 | UserAccount_ID | INT **(PK)** | - | ✓ | <span id="UserAccount_ID"></span>Surrogate primary key | - |
 | Email | NVARCHAR(255) | - | ✓ | <span id="Email"></span>Unique e-mail address used for login | - |
-| FullName | NVARCHAR(255) | - | ✓ | <span id="FullName"></span>Display name of the user | - |
+| FirstName | NVARCHAR(255) | - | ✓ | <span id="FirstName"></span>First name, asked at sign-up. The person this login is in each organization is created from it. The display name is composed from first and last name. | - |
+| LastName | NVARCHAR(100) | - | ✓ | <span id="LastName"></span>Last name, asked at sign-up; see FirstName | - |
 | PasswordHash | NVARCHAR(255) | - | ✓ | <span id="PasswordHash"></span>PBKDF2-SHA256 password hash (pbkdf2_sha256$iters$salt$digest) | - |
 | IsActive | BIT | - | ✓ | <span id="IsActive"></span>Whether the account is enabled | Default: `True` |
 | IsVerified | BIT | - | ✓ | <span id="IsVerified"></span>Whether the e-mail address has been verified | Default: `True` |

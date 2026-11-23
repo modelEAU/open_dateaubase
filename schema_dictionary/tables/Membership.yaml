@@ -24,6 +24,13 @@ table:
       foreign_key:
         table: Organization
         column: Organization_ID
+    - name: Person_ID
+      logical_type: integer
+      nullable: false
+      description: >
+        The person this login is in the organization: the one named on the
+        records the login authors. The person belongs to the same organization,
+        and a person is at most one login.
     - name: Role
       logical_type: string
       max_length: 10
@@ -41,6 +48,14 @@ table:
   unique_constraints:
     - name: UQ_Membership_User_Org
       columns: [UserAccount_ID, Organization_ID]
+    - name: UQ_Membership_Person
+      columns: [Person_ID]
+
+  foreign_keys:
+    - name: FK_Membership_Person_Org
+      columns: [Person_ID, Organization_ID]
+      ref_table: Person
+      ref_columns: [Person_ID, OrgId]
 
   check_constraints:
     - name: CK_Membership_Role

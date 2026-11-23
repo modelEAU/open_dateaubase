@@ -136,6 +136,43 @@ ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT [UQ_AnalysisSeries_Identity] U
 ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [UQ_Sample_Identity] UNIQUE ([SamplingPoint_ID], [SampleDateTimeStart], [SampleKind_ID], [Replicate], [ParentSample_ID]);
 GO
 
+-- ============================================================================
+-- Logins are no longer linked to their person. Self-contained: touches only
+-- UserAccount, Person and Membership. The people stay; so does every name.
+-- ============================================================================
+IF EXISTS (SELECT 1 FROM [dbo].[Person] WHERE LEN([Email]) > 100)
+BEGIN
+    ROLLBACK TRANSACTION;
+    RAISERROR('People with an e-mail address longer than 100 characters exist; v2.7.0 cannot hold them. Shorten the addresses, then roll back again. Nothing was changed.', 16, 1);
+    SET NOEXEC ON;
+END
+GO
+
+ALTER TABLE [dbo].[Membership] DROP CONSTRAINT [FK_Membership_Person_Org];
+
+ALTER TABLE [dbo].[Membership] DROP CONSTRAINT [UQ_Membership_Person];
+
+ALTER TABLE [dbo].[Membership] DROP COLUMN [Person_ID];
+
+DROP INDEX [UQ_Person_Org_Email] ON [dbo].[Person];
+
+ALTER TABLE [dbo].[Person] DROP CONSTRAINT [UQ_Person_Person_Org];
+
+ALTER TABLE [dbo].[Person] ALTER COLUMN [Email] NVARCHAR(100) NULL;
+
+ALTER TABLE [dbo].[UserAccount] ADD [FullName] NVARCHAR(255) NULL;
+GO
+
+UPDATE [dbo].[UserAccount] SET [FullName] = LEFT([FirstName] + N' ' + [LastName], 255);
+GO
+
+ALTER TABLE [dbo].[UserAccount] ALTER COLUMN [FullName] NVARCHAR(255) NOT NULL;
+
+ALTER TABLE [dbo].[UserAccount] DROP COLUMN [FirstName];
+
+ALTER TABLE [dbo].[UserAccount] DROP COLUMN [LastName];
+GO
+
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON);
 GO
 
