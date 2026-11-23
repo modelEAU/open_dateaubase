@@ -13,7 +13,7 @@ from starlette.concurrency import run_in_threadpool
 from .config import require_auth_secret, settings
 from .logging_config import configure_logging
 from .observability import RequestTimingMiddleware
-from .v1.errors import EntityNotFoundError
+from .v1.errors import ConflictError, EntityNotFoundError
 from .v1.router import router as v1_router
 from .v1.services.auth_service import active_org_id, active_user_id, service_token_for
 
@@ -60,6 +60,12 @@ def _entity_not_found_handler(_: Request, exc: EntityNotFoundError) -> JSONRespo
     return JSONResponse(status_code=404, content={"detail": str(exc)})
 
 
+@app.exception_handler(ConflictError)
+def _conflict_handler(_: Request, exc: ConflictError) -> JSONResponse:
+    """Map writes that clash with stored data to HTTP 409."""
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+
 #: Constraint name -> what violating it means to whoever sent the request. A
 #: constraint absent here still reports its own name rather than a bare 500.
 _CONSTRAINT_MEANINGS = {
@@ -67,6 +73,18 @@ _CONSTRAINT_MEANINGS = {
         "A sample already exists at this sampling point, time, sample kind and "
         "field replicate. The same sample cannot be recorded twice; a genuine "
         "second grab needs its own field replicate number."
+    ),
+    "UQ_Sample_MasterStandardLot": (
+        "A Master Standard bottle with this lot already exists; a lot is one sample."
+    ),
+    "UQ_LabExperiment_Event": (
+        "This event already has an experiment holding its reference measurements."
+    ),
+    "UQ_CalibrationReading_Reference": (
+        "A reading of this channel against this reference is already recorded on the event."
+    ),
+    "UQ_ProcessingStep_Reconstruction": (
+        "A reconstructed series with this recipe already exists."
     ),
     "UQ_AnalysisSeries_Identity": (
         "An analysis series already exists for this parameter, sampling point, "
