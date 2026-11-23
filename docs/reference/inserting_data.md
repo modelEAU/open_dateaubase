@@ -66,25 +66,25 @@ POST /api/v1/ingest/sensor
 
 ```json
 {
-  "equipment_id": 1,
-  "parameter_id": 1,
-  "unit_id": 1,
-  "data_provenance_id": 1,
-  "processing_degree": "Raw",
-  "timestamps": [
-    "2025-09-10T10:00:00Z",
-    "2025-09-10T10:15:00Z",
-    "2025-09-10T10:30:00Z"
-  ],
-  "values": [185.0, 192.3, 178.9]
+  "das_name": "PlantSCADA",
+  "signal_interface_name": "PlantPLC",
+  "tag": "TIT-101",
+  "parameter_name": "TSS",
+  "unit_name": "mg/L",
+  "values": [
+    {"timestamp": "2025-09-10T10:00:00Z", "value": 185.0},
+    {"timestamp": "2025-09-10T10:15:00Z", "value": 192.3},
+    {"timestamp": "2025-09-10T10:30:00Z", "value": 178.9}
+  ]
 }
 ```
 
-Response includes the `channel_id` that was found or created.
+Response includes the `channel_id` that was found or created, and `rows_written`.
 
-On first call for this `(equipment_id, parameter_id, data_provenance_id,
-processing_degree)` combination, a new `Channel` row is created automatically. All
-subsequent calls for the same stream reuse that `Channel_ID`.
+On first call for this `(signal_interface_name, tag, parameter_name,
+data_provenance_kind_id)` combination, a new `Channel` row is created automatically. All
+subsequent calls for the same stream reuse that `Channel_ID`. `signal_interface_name` is
+required: it names the PLC, basestation or controller that carries the tag.
 
 ### Directly via SQL (v2.2.0 - Observation Hub Pattern)
 
