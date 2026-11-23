@@ -134,6 +134,70 @@ Controlled vocabulary defining how bins on a ValueBinningAxis are specified. Eac
 | Name | NVARCHAR(30) | - | ✓ | <span id="Name"></span>Kind name (e.g. 'interval', 'nominal', 'interval_with_nominal') | - |
 | Description | NVARCHAR(300) | - |  | <span id="Description"></span>Explanation of what this bin kind means | - |
 
+<span id="CalibrationCurve"></span>
+
+### CalibrationCurve
+
+The curve an instrument reports it applied to a Channel at a Calibration Event, transcribed from the instrument. The curve is a polynomial held in CalibrationCurveCoefficient: degree 0 is an offset, degree 1 an offset plus a slope, higher degrees a general polynomial. The full curve in effect after the event is stored, so an adjustment is the difference from the previous curve and is never stored separately. A Channel has at most one curve per Event.
+
+
+
+#### Fields
+
+| Field | SQL Type | Value Set | Required | Description | Constraints |
+|-------|----------|-----------|----------|-------------|-------------|
+| CalibrationCurve_ID | INT **(PK)** | - | ✓ | <span id="CalibrationCurve_ID"></span>Surrogate primary key | - |
+| Event_ID | INT | - | ✓ | <span id="Event_ID"></span>The Calibration Event at which the curve was applied | FK → [Event.Event_ID](#Event) |
+| Channel_ID | INT | - | ✓ | <span id="Channel_ID"></span>The Channel the curve applies to | FK → [Channel.Stream_ID](#Channel) |
+| InputUnit_ID | INT | - | ✓ | <span id="InputUnit_ID"></span>Unit of the value the curve takes as input. When it is the channel's own unit the curve is a correction curve (uncorrected value in, corrected value out). Otherwise it is a transfer curve (for example transducer millivolts in, measured value out).
+ | FK → [Unit.Unit_ID](#Unit) |
+| InputMin | FLOAT | - |  | <span id="InputMin"></span>Lower end of the input range over which the curve is valid, in the input unit. NULL when not stated. | - |
+| InputMax | FLOAT | - |  | <span id="InputMax"></span>Upper end of the input range over which the curve is valid, in the input unit. NULL when not stated. | - |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
+
+<span id="CalibrationCurveCoefficient"></span>
+
+### CalibrationCurveCoefficient
+
+One term of a CalibrationCurve polynomial: the coefficient multiplying the input raised to Power. Power 0 is the offset, power 1 the slope. A curve has at most one coefficient per power.
+
+
+
+#### Fields
+
+| Field | SQL Type | Value Set | Required | Description | Constraints |
+|-------|----------|-----------|----------|-------------|-------------|
+| CalibrationCurve_ID | INT **(PK)** | - | ✓ | <span id="CalibrationCurve_ID"></span>The curve this coefficient belongs to | FK → [CalibrationCurve.CalibrationCurve_ID](#CalibrationCurve) |
+| Power | INT **(PK)** | - | ✓ | <span id="Power"></span>Power of the input this coefficient multiplies (0 = offset, 1 = slope, ...). Unique within a curve. | - |
+| Value | FLOAT | - | ✓ | <span id="Value"></span>Value of the coefficient | - |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
+
+<span id="CalibrationReading"></span>
+
+### CalibrationReading
+
+One reference point recorded during a Calibration, Cleaning or Validation Event, for one Channel: what the channel displayed against what a reference said. There is one row per reference point per Event and Channel. The reading takes its time from the Event; it is never written to the channel's data stream, because a bucket or bottle reading is not process data. The reference is optional (a cleaning can record before/after readings without one). Values are in the channel's unit.
+
+
+
+#### Fields
+
+| Field | SQL Type | Value Set | Required | Description | Constraints |
+|-------|----------|-----------|----------|-------------|-------------|
+| CalibrationReading_ID | INT **(PK)** | - | ✓ | <span id="CalibrationReading_ID"></span>Surrogate primary key | - |
+| Event_ID | INT | - | ✓ | <span id="Event_ID"></span>The Calibration, Cleaning or Validation Event during which the reading was taken | FK → [Event.Event_ID](#Event) |
+| Channel_ID | INT | - | ✓ | <span id="Channel_ID"></span>The Channel (one output of a probe) the reading is for | FK → [Channel.Stream_ID](#Channel) |
+| ReferenceObservation_ID | INT | - |  | <span id="ReferenceObservation_ID"></span>The lab observation the channel was compared against (a standard of known value, a grab-sample result or a handheld meter reading). NULL when no reference was recorded.
+ | FK → [Observation.Observation_ID](#Observation) |
+| AsFoundValue | FLOAT | - | ✓ | <span id="AsFoundValue"></span>What the channel displayed on arrival, before cleaning or adjustment, in the channel's unit.
+ | - |
+| AsLeftValue | FLOAT | - |  | <span id="AsLeftValue"></span>What the channel displayed after cleaning or adjustment, in the channel's unit. NULL when nothing was changed or it was not recorded.
+ | - |
+| RawSignal | FLOAT | - |  | <span id="RawSignal"></span>Transducer output at the time of the reading, in its native unit (for example millivolts). Adjusting a sensor changes the mapping, not the transducer output, so there is a single raw value per reading. Set together with RawSignalUnit_ID or not at all.
+ | - |
+| RawSignalUnit_ID | INT | - |  | <span id="RawSignalUnit_ID"></span>Unit of RawSignal. Set together with RawSignal or not at all. | FK → [Unit.Unit_ID](#Unit) |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
+
 <span id="Campaign"></span>
 
 ### Campaign
