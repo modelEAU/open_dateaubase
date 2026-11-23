@@ -53,6 +53,7 @@ def test_migration_and_rollback_round_trip(scratch_db):  # noqa: F811
         assert after_counts[table] == before_counts[table] > 0
     assert after_counts["SampleCollectionKind"] == before_counts["SampleCollectionKind"] + 1
     assert after_counts["Procedures"] == before_counts["Procedures"] + 1
+    assert after_counts["OperationKind"] == before_counts["OperationKind"] + 1
     fresh = _build(scratch_db, V280)
     assert _schema(old) == _schema(fresh)
 
@@ -84,5 +85,25 @@ def test_rollback_refuses_while_rows_have_no_sampling_point(scratch_db, standard
 
     assert db.execute("SELECT MAX(Version) FROM dbo.SchemaVersion").fetchone()[0] == "2.8.0"
     assert db.execute("SELECT is_enabled FROM sys.security_policies").fetchone()[0]
+    assert _schema(db) == before_schema
+    assert _counts(db, 1) == before_counts
+
+
+def test_rollback_refuses_while_a_step_uses_the_adjustment_reversal_kind(scratch_db):  # noqa: F811
+    db = _build(scratch_db, V280)
+    _run(db, "INSERT INTO dbo.Organization (Name) VALUES (N'Org');")
+    _run(
+        db,
+        "EXEC sp_set_session_context N'OrgId', 1;"
+        "INSERT INTO dbo.ProcessingStep (Name, MethodName, OperationKind_ID)"
+        " VALUES (N'undo_adjustments', N'undo_adjustments', 8);",
+    )
+    before_schema, before_counts = _schema(db), _counts(db, 1)
+
+    with pytest.raises(pyodbc.Error, match="AdjustmentReversal"):
+        _run(db, ROLLBACK)
+    db.execute("SET NOEXEC OFF")
+
+    assert db.execute("SELECT MAX(Version) FROM dbo.SchemaVersion").fetchone()[0] == "2.8.0"
     assert _schema(db) == before_schema
     assert _counts(db, 1) == before_counts

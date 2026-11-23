@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
@@ -60,7 +61,14 @@ SERIES = {
 }
 
 
-def _run(session=None, history=HISTORY, saved=None, interact=None):
+def _windowed_series(channel_id, start=None, end=None):
+    rows = SERIES["data"]
+    if start is not None:
+        rows = [r for r in rows if start <= r["timestamp"] <= end]
+    return {"data": rows}
+
+
+def _run(session=None, history=HISTORY, saved=None, interact=None, status="created"):
     charts = []
 
     def record(**kwargs):
@@ -75,14 +83,23 @@ def _run(session=None, history=HISTORY, saved=None, interact=None):
         stack.enter_context(patch("app.api_client.list_equipment_lookup", return_value=EQUIPMENT))
         stack.enter_context(patch("app.api_client.list_channels", side_effect=channels))
         stack.enter_context(
-            patch("app.api_client.get_channel_calibration_history", return_value=history)
+            patch(
+                "app.api_client.get_channel_calibration_history",
+                side_effect=lambda channel_id, start=None, end=None: (
+                    history(start, end) if callable(history) else history
+                ),
+            )
         )
-        stack.enter_context(patch("app.api_client.get_channel_timeseries", return_value=SERIES))
+        stack.enter_context(
+            patch("app.api_client.get_channel_timeseries", side_effect=_windowed_series)
+        )
         stack.enter_context(
             patch(
-                "app.api_client.ingest_processed",
-                side_effect=lambda payload: (saved.append(payload) if saved is not None else None)
-                or {"channel_id": 99, "rows_written": 2},
+                "app.api_client.put_channel_reconstructed",
+                side_effect=lambda channel_id, payload: (
+                    saved.append((channel_id, payload)) if saved is not None else None
+                )
+                or {"channel_id": 99, "processing_step_id": 7, "rows_written": 2, "status": status},
             )
         )
         stack.enter_context(patch("streamlit_echarts.st_echarts", side_effect=record))
@@ -156,22 +173,49 @@ def test_the_reconstruction_panel_plots_recorded_and_reconstructed_values():
     assert [v for _, v in reconstructed["data"]] == [9.0, 10.0]  # 9.5 = -0.5 + 10.0
 
 
-def test_saving_the_derived_series_posts_the_reconstruction_with_its_parameters():
-    saved: list[dict] = []
+def _press_save(at):
+    at.button(key="calibration_fouling_save_derived").click().run()
 
-    def press(at):
-        at.button(key="calibration_fouling_save_derived").click().run()
 
-    at, _ = _run(saved=saved, interact=press)
+def test_saving_the_derived_series_sends_the_reconstruction_with_its_parameters():
+    saved: list = []
+    at, _ = _run(saved=saved, interact=_press_save)
     assert not at.exception
-    (payload,) = saved
-    assert payload["source_channel_ids"] == [25]
-    assert payload["processing"]["method_name"] == "undo_adjustments"
-    assert payload["processing"]["method_parameters"] == {
-        "adjustments": [{"event_id": 4, "basis": "reported"}]
-    }
-    assert [v["value"] for v in payload["output"]["values"]] == [9.0, 10.0]
+    ((channel_id, payload),) = saved
+    assert channel_id == 25
+    assert payload["method_parameters"] == {"adjustments": [{"event_id": 4, "basis": "reported"}]}
+    assert [v["value"] for v in payload["values"]] == [9.0, 10.0]
     assert any("derived channel 99" in s.value for s in at.success)
+
+
+def test_saving_an_unchanged_series_says_it_is_already_up_to_date():
+    at, _ = _run(saved=[], interact=_press_save, status="unchanged")
+    assert any("already up to date" in s.value for s in at.success)
+
+
+def test_what_is_saved_does_not_depend_on_the_selected_date_range():
+    full_history = HISTORY["events"]
+
+    def history(start, end):
+        if start is None:
+            return HISTORY
+        return {**HISTORY, "events": [e for e in full_history if e["start_datetime"] >= "2026-02-15"]}
+
+    narrow = [date(2026, 2, 1), date(2026, 2, 10)]
+    wide = [date(2026, 1, 1), date(2026, 3, 10)]
+    payloads = []
+    for picked in (narrow, wide):
+        saved: list = []
+        _run(
+            {"calibration_fouling_range": tuple(picked)},
+            history=history,
+            saved=saved,
+            interact=_press_save,
+        )
+        payloads.append(saved)
+    assert payloads[0] == payloads[1]
+    ((_, payload),) = payloads[0]
+    assert [v["value"] for v in payload["values"]] == [9.0, 10.0]
 
 
 def test_a_curve_that_cannot_be_inverted_is_reported_and_the_page_falls_back_to_as_found():

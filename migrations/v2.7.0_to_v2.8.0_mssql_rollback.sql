@@ -4,7 +4,8 @@
 --
 -- Refuses to run while any sample or analysis series has no sampling point
 -- (standards and in situ measurements): v2.7.0 requires one, and nothing is
--- deleted to make room. Dropped with the v2.8.0 objects: calibration readings,
+-- deleted to make room; the same goes for steps and channels that use the
+-- AdjustmentReversal operation kind. Dropped with the v2.8.0 objects: calibration readings,
 -- curves and coefficients, lab analysis equipment links and sample identifiers.
 -- Every other row stays.
 --
@@ -34,6 +35,15 @@ BEGIN
 END
 GO
 
+IF EXISTS (SELECT 1 FROM [dbo].[ProcessingStep] WHERE [OperationKind_ID] = 8)
+   OR EXISTS (SELECT 1 FROM [dbo].[ChannelTrait] WHERE [OperationKind_ID] = 8)
+BEGIN
+    ROLLBACK TRANSACTION;
+    RAISERROR('Processing steps or channels use the AdjustmentReversal operation kind (OperationKind 8); v2.7.0 has no such kind. Delete the derived series, then roll back again. Nothing was changed.', 16, 1);
+    SET NOEXEC ON;
+END
+GO
+
 EXEC(N'ALTER SECURITY POLICY rls.OrgPolicy
     DROP FILTER PREDICATE ON dbo.[CalibrationCurve],
     DROP BLOCK PREDICATE ON dbo.[CalibrationCurve] AFTER INSERT,
@@ -47,6 +57,7 @@ EXEC(N'ALTER SECURITY POLICY rls.OrgPolicy
 GO
 
 DELETE FROM [dbo].[SchemaVersion] WHERE [Version] = N'2.8.0';
+DELETE FROM [dbo].[OperationKind] WHERE [OperationKind_ID] = 8;
 DELETE FROM [dbo].[Procedures] WHERE [Procedure_ID] = 4;
 DELETE FROM [dbo].[SampleCollectionKind] WHERE [SampleCollectionKind_ID] = 6;
 

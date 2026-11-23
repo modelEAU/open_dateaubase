@@ -36,7 +36,6 @@ from app.calibration_analysis import (
 
 REPORTED = "reported"
 ESTIMATED = "estimated"
-METHOD_NAME = "undo_adjustments"
 _GRID_POINTS = 2001
 _NEWTON_STEPS = 3
 

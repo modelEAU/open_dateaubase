@@ -34,6 +34,7 @@ OPERATION_COLORS = {
     "Unprocessed": "#95a5a6",
     "OutlierRemoval": "#e74c3c",
     "DriftCorrection": "#3498db",
+    "AdjustmentReversal": "#d35400",
     "FaultRemoval": "#a6761d",
     "Smoothing": "#8e44ad",
     "Interpolation": "#2ecc71",

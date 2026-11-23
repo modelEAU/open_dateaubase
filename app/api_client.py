@@ -817,8 +817,9 @@ def ingest_sensor(data: dict) -> dict:
     return _request("POST", "/ingest/sensor", json=data)
 
 
-def ingest_processed(data: dict) -> dict:
-    return _request("POST", "/ingest/processed", json=data)
+def put_channel_reconstructed(channel_id: int, data: dict) -> dict:
+    """Create or replace the channel's reconstructed series (calibration adjustments undone)."""
+    return _request("PUT", f"/channels/{channel_id}/reconstructed", json=data)
 
 
 def ingest_sensor_vector(data: dict) -> dict:

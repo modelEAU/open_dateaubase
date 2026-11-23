@@ -42,3 +42,4 @@ table:
     # fill. The gap actually spanned belongs in ProcessingStep.MethodParameters.
     - { OperationKind_ID: 6, Name: "Interpolation",   Description: "Missing values filled from observations bracketing the gap on both sides" }
     - { OperationKind_ID: 7, Name: "Reconstruction",  Description: "Values generated where no bracketing observation existed — from a model, a correlated channel or a seasonal profile" }
+    - { OperationKind_ID: 8, Name: "AdjustmentReversal", Description: "Adjustments made at calibration undone, restoring the signal as it would have read without them" }
