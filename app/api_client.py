@@ -1912,11 +1912,6 @@ def delete_event(event_id: int) -> None:
     return _request("DELETE", f"/events/{event_id}")
 
 
-def get_event_maintenance_drift(event_id: int) -> dict:
-    """Drift read-back for a maintenance Event (before/after + %diff). 404 if none."""
-    return _request("GET", f"/events/{event_id}/maintenance-drift")
-
-
 def get_event_readings(event_id: int) -> list[dict]:
     """Calibration/cleaning/validation readings recorded during an Event."""
     return _request("GET", f"/events/{event_id}/readings")
