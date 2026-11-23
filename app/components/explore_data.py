@@ -183,8 +183,9 @@ def _load_annotations(channel_id: int) -> list[dict]:
             cache[channel_id] = _api_list_annotations_for_channel(
                 channel_id, start, end
             )
-        except APIError:
-            cache[channel_id] = []
+        except APIError as e:
+            st.warning(f"Could not load annotations of channel {channel_id}: {e.message}")
+            return []
     return cache[channel_id]
 
 
@@ -223,8 +224,9 @@ def _load_series_annotations(series_id: int) -> list[dict]:
             cache[series_id] = _api_list_annotations_for_series(
                 series_id, start, end
             )
-        except APIError:
-            cache[series_id] = []
+        except APIError as e:
+            st.warning(f"Could not load annotations of series {series_id}: {e.message}")
+            return []
     return cache[series_id]
 
 
@@ -271,6 +273,7 @@ def _load_equipment_events(equipment_id: int) -> list[dict]:
                 if ev.get("end_datetime"):
                     ev["end_datetime"] = _utc_to_local(ev.get("end_datetime"))
             cache[equipment_id] = events
-        except APIError:
-            cache[equipment_id] = []
+        except APIError as e:
+            st.warning(f"Could not load events of equipment {equipment_id}: {e.message}")
+            return []
     return cache[equipment_id]
