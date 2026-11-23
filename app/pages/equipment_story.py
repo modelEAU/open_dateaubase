@@ -82,6 +82,7 @@ def _build_timeline(s: dict) -> list[dict]:
     return [it for _, it in items]
 
 
+_SUPERSCRIPT = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
 _CALIBRATION_KINDS = ("Calibration", "Cleaning", "Validation")
 
 
@@ -112,28 +113,63 @@ def _estimate_adjustment(readings: list[dict]) -> tuple[float, float] | None:
     return mean_y - gain * mean_x, gain
 
 
-def _reference_text(ref: dict | None) -> str:
+def _reference_text(ref: dict | None, equipment_names: dict[int, str]) -> str:
+    """The reference value and where it came from; empty when there is none."""
     if not ref:
-        return "no reference"
+        return ""
     unit = f" {ref['unit_name']}" if ref.get("unit_name") else ""
-    source = [
-        x for x in (ref.get("sample_kind_name"), ref.get("sample_identifier"),
-                    ref.get("procedure_name")) if x
-    ]
-    return f"{_num(ref.get('value'))}{unit}" + (f" ({', '.join(source)})" if source else "")
+    meter = ref.get("analysis_equipment_id")
+    if meter is not None:
+        source = [f"in-situ meter {equipment_names.get(meter) or f'Equipment {meter}'}"]
+    else:
+        source = [
+            x for x in (ref.get("sample_kind_name"), ref.get("sample_identifier"),
+                        ref.get("procedure_name")) if x
+        ]
+    return f"reference {_num(ref.get('value'))}{unit}" + (f" ({', '.join(source)})" if source else "")
 
 
-def _adjustment_text(entry: dict) -> str:
+def _curve_text(curve: dict) -> str:
+    coefs = {c["power"]: c["value"] for c in curve["coefficients"]}
+    if set(coefs) <= {0, 1}:
+        return f"reported: offset {_num(coefs.get(0, 0.0))}, gain {_num(coefs.get(1, 0.0))}"
+    terms = []
+    for power in sorted(coefs):
+        x = {0: "", 1: "x"}.get(power, f"x{str(power).translate(_SUPERSCRIPT)}")
+        terms.append(f"{_num(coefs[power])}·{x}" if x else _num(coefs[power]))
+    return "reported: " + " + ".join(terms)
+
+
+def _adjustment_text(entry: dict, unit: str = "") -> str:
     curve = entry.get("curve")
     if curve:
-        terms = ", ".join(
-            f"x^{c['power']}: {_num(c['value'])}" for c in sorted(curve["coefficients"], key=lambda c: c["power"])
-        )
-        return f"reported curve: {terms}"
-    est = _estimate_adjustment(entry.get("readings") or [])
+        return _curve_text(curve)
+    readings = entry.get("readings") or []
+    if entry.get("event_kind_name") == "Cleaning":
+        diffs = [
+            r["as_left_value"] - r["as_found_value"]
+            for r in readings
+            if r.get("as_found_value") is not None and r.get("as_left_value") is not None
+        ]
+        if not diffs:
+            return "no adjustment"
+        return f"cleaning effect: {sum(diffs) / len(diffs):+.3f}{unit}"
+    est = _estimate_adjustment(readings)
     if est is None:
         return "no adjustment"
     return f"estimated: offset {est[0]:.4g}, gain {est[1]:.4g}"
+
+
+def _reading_text(r: dict, unit: str, equipment_names: dict[int, str]) -> str:
+    parts = [
+        _reference_text(r.get("reference"), equipment_names),
+        f"as found {_num(r.get('as_found_value'))}{unit}",
+    ]
+    if r.get("as_left_value") is not None:
+        parts.append(f"as left {_num(r['as_left_value'])}{unit}")
+    if r.get("raw_signal") is not None:
+        parts.append(f"raw signal {_num(r['raw_signal'])} {r.get('raw_signal_unit_name') or ''}".rstrip())
+    return " · ".join(p for p in parts if p)
 
 
 def _calibration_details(s: dict) -> list[dict]:
@@ -165,7 +201,9 @@ def _open_calibration_page(equipment_id: int, channel_id: int) -> None:
     st.switch_page("pages/calibration_fouling.py")
 
 
-def _render_calibration_details(details: list[dict], equipment_id: int) -> None:
+def _render_calibration_details(
+    details: list[dict], equipment_id: int, equipment_names: dict[int, str]
+) -> None:
     for d in details:
         ev, stream, entry = d["event"], d["stream"], d["entry"]
         title = f"{_short_date(ev.get('start'))} · {ev['kind']} · {stream.get('parameter_name') or 'Channel'}"
@@ -174,16 +212,11 @@ def _render_calibration_details(details: list[dict], equipment_id: int) -> None:
             if ev.get("notes"):
                 st.caption(ev["notes"])
             for r in entry.get("readings") or []:
-                raw = f" · raw signal {_num(r.get('raw_signal'))} {r.get('raw_signal_unit_name') or ''}".rstrip() \
-                    if r.get("raw_signal") is not None else ""
-                st.markdown(
-                    f"- reference {_reference_text(r.get('reference'))} · "
-                    f"as found {_num(r.get('as_found_value'))}{unit} · "
-                    f"as left {_num(r.get('as_left_value'))}{unit}{raw}"
-                )
+                st.markdown(f"- {_reading_text(r, unit, equipment_names)}")
             if not entry.get("readings"):
                 st.caption("No readings recorded.")
-            st.markdown(f"**Adjustment:** {_adjustment_text(entry)}")
+            text = _adjustment_text(entry, unit)
+            st.markdown(text if text.startswith("cleaning effect") else f"**Adjustment:** {text}")
             if st.button(
                 "Open in Calibration & Fouling",
                 key=f"calfoul_{ev['id']}_{stream['stream_id']}",
@@ -298,7 +331,7 @@ if _details:
     with st.container(border=True):
         st.markdown("#### Calibration, cleaning and validation")
         st.caption("readings and adjustment per channel")
-        _render_calibration_details(_details, eq["equipment_id"])
+        _render_calibration_details(_details, eq["equipment_id"], labels)
 
 # --- Annotations -----------------------------------------------------------
 with st.container(border=True):
