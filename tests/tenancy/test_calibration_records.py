@@ -385,6 +385,21 @@ def test_the_same_event_cannot_be_recorded_twice(db, world) -> None:
     world.event(when=datetime(2026, 5, 2, 9, 0))
 
 
+def test_moving_an_event_onto_another_ones_identity_is_refused_by_the_index(db, world) -> None:
+    taken = world.event(kind=CLEANING)
+    moved = world.event(kind=CLEANING, when=datetime(2026, 6, 1, 9, 0))
+    patch = EventPatch(start_datetime=taken["start_datetime"])
+    with pytest.raises(pyodbc.IntegrityError, match="UQ_Event_Identity"):
+        event_endpoints.update_event(moved["event_id"], patch, conn=db)
+    db.rollback()
+    with pytest.raises(pyodbc.IntegrityError, match="UQ_Event_Identity"):
+        calibration_endpoints.put_event_record(
+            moved["event_id"], EventRecordPatch(event=patch, readings=[], curves=[]), conn=db
+        )
+    db.rollback()
+    assert _scalar(db, "SELECT EventDateTimeStart FROM dbo.Event WHERE Event_ID = ?", moved["event_id"]) == datetime(2026, 6, 1, 9, 0)
+
+
 def test_a_duplicate_event_record_leaves_nothing_behind(db, world) -> None:
     body = EventRecordIn(
         event={"event_kind_id": CALIBRATION, "start_datetime": START, "channel_id": world.channel},
