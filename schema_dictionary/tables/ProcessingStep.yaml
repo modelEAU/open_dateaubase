@@ -101,6 +101,10 @@ table:
 
   primary_key: [ProcessingStep_ID]
 
+  check_constraints:
+    - name: CK_ProcessingStep_ReconstructionRecipe
+      expression: "[OperationKind_ID] <> 8 OR ([MethodName] IS NOT NULL AND [MethodParameters] IS NOT NULL)"
+
   indexes:
     - name: UQ_ProcessingStep_Reconstruction
       columns: [MethodName, MethodParametersHash]
@@ -110,7 +114,7 @@ table:
         An adjustment-reversal run is identified by its recipe: the source
         channel, the adjustments used and a digest of the resulting values are
         all part of MethodParameters, so the same recipe is never recorded
-        twice. Filtered to adjustment-reversal steps because other operations
+        twice; CK_ProcessingStep_ReconstructionRecipe keeps that identity from being NULL. Filtered to adjustment-reversal steps because other operations
         legitimately repeat the same parameters on different inputs.
     - name: IX_ProcessingStep_OrgId
       columns: [OrgId]

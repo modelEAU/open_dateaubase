@@ -119,7 +119,8 @@ def render_column_def(col: dict, platform: str) -> str:
             raise ValueError(f"computed column {col['name']} is only supported on mssql")
         persisted = " PERSISTED" if col.get("persisted") else ""
         not_null = "" if nullable else " NOT NULL"
-        return f"{_q(col['name'], platform)} AS ({expression}){persisted}{not_null}"
+        declared = render_column_type(col, platform)
+        return f"{_q(col['name'], platform)} AS (CAST({expression} AS {declared})){persisted}{not_null}"
 
     parts: list[str] = [_q(col["name"], platform), render_column_type(col, platform)]
 

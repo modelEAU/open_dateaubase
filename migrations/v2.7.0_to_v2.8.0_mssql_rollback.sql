@@ -108,6 +108,7 @@ DELETE FROM [dbo].[SampleCollectionKind] WHERE [SampleCollectionKind_ID] = 6;
 DROP INDEX [UQ_Event_Identity] ON [dbo].[Event];
 
 DROP INDEX [UQ_ProcessingStep_Reconstruction] ON [dbo].[ProcessingStep];
+ALTER TABLE [dbo].[ProcessingStep] DROP CONSTRAINT [CK_ProcessingStep_ReconstructionRecipe];
 ALTER TABLE [dbo].[ProcessingStep] DROP COLUMN [MethodParametersHash];
 
 DROP INDEX [UQ_LabExperiment_Event] ON [dbo].[LabExperiment];

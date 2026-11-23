@@ -103,7 +103,9 @@ ALTER TABLE [dbo].[LabAnalysis] ADD [Equipment_ID] INT;
 
 ALTER TABLE [dbo].[LabExperiment] ADD [Event_ID] INT;
 
-ALTER TABLE [dbo].[ProcessingStep] ADD [MethodParametersHash] AS (HASHBYTES('SHA2_256', [MethodParameters])) PERSISTED;
+ALTER TABLE [dbo].[ProcessingStep] ADD [MethodParametersHash] AS (CAST(HASHBYTES('SHA2_256', [MethodParameters]) AS VARBINARY(32))) PERSISTED;
+
+ALTER TABLE [dbo].[ProcessingStep] ADD CONSTRAINT [CK_ProcessingStep_ReconstructionRecipe] CHECK ([OperationKind_ID] <> 8 OR ([MethodName] IS NOT NULL AND [MethodParameters] IS NOT NULL));
 
 ALTER TABLE [dbo].[Sample] ADD [Identifier] NVARCHAR(100);
 
@@ -113,7 +115,7 @@ ALTER TABLE [dbo].[Sample] ALTER COLUMN [SamplingPoint_ID] INT NULL;
 
 ALTER TABLE [dbo].[AnalysisSeries] ALTER COLUMN [SamplingPoint_ID] INT NULL;
 
-ALTER TABLE [dbo].[Sample] ADD [HasSamplingPoint] AS (CAST(CASE WHEN [SamplingPoint_ID] IS NULL THEN 0 ELSE 1 END AS bit)) PERSISTED NOT NULL;
+ALTER TABLE [dbo].[Sample] ADD [HasSamplingPoint] AS (CAST(CASE WHEN [SamplingPoint_ID] IS NULL THEN 0 ELSE 1 END AS BIT)) PERSISTED NOT NULL;
 
 GO
 
