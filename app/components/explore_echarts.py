@@ -401,6 +401,8 @@ def _markarea_markline(spans: list[dict]) -> dict:
     extra["markArea"] = {
         "silent": False,
         "tooltip": {"formatter": "{b}"},
+        # The item name is tooltip text; ECharts would otherwise print it on the band.
+        "label": {"show": False},
         "data": [
             [
                 {"name": s["tip"], "xAxis": s["start"],

@@ -268,6 +268,7 @@ def test_annotation_bands_and_lines_carry_a_hover_tooltip():
     # Hovering a band or line must reach the tooltip, so neither may be silent.
     assert line["markArea"]["silent"] is False
     assert line["markLine"].get("silent", False) is False
+    assert line["markArea"]["label"] == {"show": False}  # name is tooltip text only
     assert line["markArea"]["tooltip"]["formatter"] == "{b}"
     assert line["markLine"]["tooltip"]["formatter"] == "{b}"
     areas, lines = _hover_texts(option)
