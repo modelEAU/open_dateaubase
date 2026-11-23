@@ -72,6 +72,16 @@ def _op_badge_html(name: str | None) -> str:
     )
 
 
+def _kind_badge_html(name: str | None) -> str:
+    """Outlined badge for a channel's kind (Value / Status / Alarm / Uncertainty)."""
+    if not name:
+        return ""
+    return (
+        "<span style='border:1px solid #7f8c8d;color:#7f8c8d;padding:1px 7px;"
+        f"border-radius:999px;font-size:11px;font-weight:700'>{name}</span>"
+    )
+
+
 def _trait_pills_html(traits: list[dict]) -> str:
     if not traits:
         return "<span style='color:#888;font-size:11px'>no traits</span>"
@@ -97,12 +107,21 @@ def _ancestor_stream_ids(graph: dict, root_id: int) -> list[int]:
 
 
 def _descendant_stream_ids(graph: dict, root_id: int) -> list[int]:
+    """Streams this one became: the outputs of its descendant steps. A step's other
+    inputs feed it but are not derived from the root."""
     ids: set[int] = set()
     for step in graph.get("descendants", []):
-        ids.update(step.get("input_stream_ids", []))
         ids.update(step.get("output_stream_ids", []))
     ids.discard(root_id)
     return sorted(ids)
+
+
+def _producing_step_name(graph: dict, stream_id: int) -> str | None:
+    """Name of the processing step that outputs ``stream_id``, if any."""
+    for step in graph.get("ancestors", []) + graph.get("descendants", []):
+        if stream_id in step.get("output_stream_ids", []):
+            return step.get("name")
+    return None
 
 
 def _ordered_ancestor_steps(graph: dict, root_id: int) -> list[dict]:
@@ -158,14 +177,24 @@ def _render_prov_node_card(
     key_ctx: str,
     add_node_to_plot: Callable[..., None],
     inspect_stream: Callable[[str, int], None],
+    produced_by: str | None = None,
 ) -> None:
     sid = node["stream_id"]
     with st.container(border=True):
         st.markdown(
             _prov_badge_html(node.get("provenance_kind_name"))
+            + " "
+            + _kind_badge_html(node.get("channel_kind_name"))
             + f" &nbsp;<b>{node.get('label', sid)}</b>",
             unsafe_allow_html=True,
         )
+        identity = [
+            node.get("tag_name"),
+            node.get("unit_name") and f"unit {node['unit_name']}",
+            produced_by and f"from step {produced_by}",
+        ]
+        if any(identity):
+            st.caption(" · ".join(str(i) for i in identity if i))
         traits = node.get("traits", [])
         if traits:
             st.markdown(_trait_pills_html(traits), unsafe_allow_html=True)
@@ -261,20 +290,22 @@ def _render_prov_lineage(
                         key_ctx=f"anc{step['processing_step_id']}",
                         add_node_to_plot=add_node_to_plot,
                         inspect_stream=inspect_stream,
+                        produced_by=_producing_step_name(graph, inp),
                     )
 
-    desc_ids = _descendant_stream_ids(graph, root_id)
-    if desc_ids:
-        with st.expander(f"⬇ Downstream — what this became ({len(desc_ids)})"):
-            for did in desc_ids:
-                node = nodes.get(did)
-                if node:
-                    _render_prov_node_card(
-                        node,
-                        key_ctx="desc",
-                        add_node_to_plot=add_node_to_plot,
-                        inspect_stream=inspect_stream,
-                    )
+    desc_nodes = [
+        nodes[d] for d in _descendant_stream_ids(graph, root_id) if d in nodes
+    ]
+    if desc_nodes:
+        with st.expander(f"⬇ Downstream — what this became ({len(desc_nodes)})"):
+            for node in desc_nodes:
+                _render_prov_node_card(
+                    node,
+                    key_ctx="desc",
+                    add_node_to_plot=add_node_to_plot,
+                    inspect_stream=inspect_stream,
+                    produced_by=_producing_step_name(graph, node["stream_id"]),
+                )
 
 
 def _render_prov_steps(graph: dict) -> None:

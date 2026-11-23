@@ -62,6 +62,8 @@ def _resolve_node(conn: pyodbc.Connection, stream_id: int, root_id: int) -> dict
             "sampling_point_label": None,
             "campaign_name": None,
             "provenance_kind_name": ch.get("data_provenance_kind_name"),
+            "channel_kind_name": ch.get("channel_kind_name"),
+            "tag_name": tag,
             "traits": traits,
             "is_derived": is_derived,
             "is_root": stream_id == root_id,

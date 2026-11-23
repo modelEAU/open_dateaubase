@@ -210,3 +210,16 @@ def test_resolved_provenance_builds_showcase_graph():
     fusion = next(s for s in graph["ancestors"] if s["processing_step_id"] == 3)
     assert fusion["input_stream_ids"] == [3, 18]
     assert graph["descendants"] == []
+
+
+def test_channel_node_names_its_kind_and_tag():
+    channel = _channel(24, "Turbidity", derived=True, provenance="Derived")
+    channel["channel_kind_name"] = "Status"
+    channel["tag_name"] = "Turb-001/Turbidity::fault_flag"
+    conn = MagicMock()
+    with patch.object(lineage_service.channel_repository, "get_channel_by_id",
+                      return_value=channel), \
+         patch.object(lineage_service, "get_traits_for_stream", return_value=[]):
+        node = lineage_service._resolve_node(conn, 24, root_id=17)
+    assert node["channel_kind_name"] == "Status"
+    assert node["tag_name"] == "Turb-001/Turbidity::fault_flag"
