@@ -5,7 +5,7 @@
 -- Refuses to run while any sample or analysis series has no sampling point
 -- (standards and in situ measurements): v2.7.0 requires one, and nothing is
 -- deleted to make room; the same goes for steps and channels that use the
--- AdjustmentReversal operation kind. Dropped with the v2.8.0 objects: calibration readings,
+-- AdjustmentReversal operation kind or name a source they reconstruct. Dropped with the v2.8.0 objects: calibration readings,
 -- curves and coefficients, lab analysis equipment links and sample identifiers.
 -- Every other row stays.
 --
@@ -37,9 +37,10 @@ GO
 
 IF EXISTS (SELECT 1 FROM [dbo].[ProcessingStep] WHERE [OperationKind_ID] = 8)
    OR EXISTS (SELECT 1 FROM [dbo].[ChannelTrait] WHERE [OperationKind_ID] = 8)
+   OR EXISTS (SELECT 1 FROM [dbo].[Channel] WHERE [ReconstructedFrom_ID] IS NOT NULL)
 BEGIN
     ROLLBACK TRANSACTION;
-    RAISERROR('Processing steps or channels use the AdjustmentReversal operation kind (OperationKind 8); v2.7.0 has no such kind. Delete the derived series, then roll back again. Nothing was changed.', 16, 1);
+    RAISERROR('Reconstructed series exist (channels with a ReconstructedFrom link, or steps and channels using the AdjustmentReversal operation kind); v2.7.0 has neither. Delete the derived series, then roll back again. Nothing was changed.', 16, 1);
     SET NOEXEC ON;
 END
 GO
@@ -60,6 +61,10 @@ DELETE FROM [dbo].[SchemaVersion] WHERE [Version] = N'2.8.0';
 DELETE FROM [dbo].[OperationKind] WHERE [OperationKind_ID] = 8;
 DELETE FROM [dbo].[Procedures] WHERE [Procedure_ID] = 4;
 DELETE FROM [dbo].[SampleCollectionKind] WHERE [SampleCollectionKind_ID] = 6;
+
+DROP INDEX [UQ_Channel_ReconstructedFrom] ON [dbo].[Channel];
+ALTER TABLE [dbo].[Channel] DROP CONSTRAINT [FK_Channel_ReconstructedFrom_ID];
+ALTER TABLE [dbo].[Channel] DROP COLUMN [ReconstructedFrom_ID];
 
 DROP TABLE [dbo].[CalibrationReading];
 DROP TABLE [dbo].[CalibrationCurveCoefficient];

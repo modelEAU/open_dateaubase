@@ -297,7 +297,8 @@ def _render_prov_steps(graph: dict) -> None:
                     params = json.dumps(json.loads(params), indent=1)
                 except (TypeError, ValueError):
                     params = str(params)
-                st.code(params, language="json", wrap_lines=True)
+                with st.expander("Method parameters", expanded=params.count("\n") < 12):
+                    st.code(params, language="json", wrap_lines=True)
             who = step.get("executed_by_name") or "(automated)"
             when = str(step.get("executed_at") or "")[:19]
             st.caption(f"▸ {who} · {when}")

@@ -61,14 +61,17 @@ SERIES = {
 }
 
 
-def _windowed_series(channel_id, start=None, end=None):
-    rows = SERIES["data"]
-    if start is not None:
-        rows = [r for r in rows if start <= r["timestamp"] <= end]
-    return {"data": rows}
+def _windowed(series):
+    def read(channel_id, start=None, end=None):
+        rows = series["data"]
+        if start is not None:
+            rows = [r for r in rows if start <= r["timestamp"] <= end]
+        return {"data": rows}
+
+    return read
 
 
-def _run(session=None, history=HISTORY, saved=None, interact=None, status="created"):
+def _run(session=None, history=HISTORY, saved=None, interact=None, status="created", series=SERIES):
     charts = []
 
     def record(**kwargs):
@@ -91,7 +94,7 @@ def _run(session=None, history=HISTORY, saved=None, interact=None, status="creat
             )
         )
         stack.enter_context(
-            patch("app.api_client.get_channel_timeseries", side_effect=_windowed_series)
+            patch("app.api_client.get_channel_timeseries", side_effect=_windowed(series))
         )
         stack.enter_context(
             patch(
@@ -183,7 +186,10 @@ def test_saving_the_derived_series_sends_the_reconstruction_with_its_parameters(
     assert not at.exception
     ((channel_id, payload),) = saved
     assert channel_id == 25
-    assert payload["method_parameters"] == {"adjustments": [{"event_id": 4, "basis": "reported"}]}
+    assert payload["method_parameters"] == {
+        "adjustments": [{"event_id": 4, "basis": "reported"}],
+        "left_out": 0,
+    }
     assert [v["value"] for v in payload["values"]] == [9.0, 10.0]
     assert any("derived channel 99" in s.value for s in at.success)
 
@@ -227,3 +233,33 @@ def test_a_curve_that_cannot_be_inverted_is_reported_and_the_page_falls_back_to_
     at, _ = _run(history=history, interact=_choose_reconstructed)
     assert not at.exception
     assert any("not monotonic" in e.value for e in at.error)
+
+
+def test_the_plot_undoes_calibrations_made_before_the_selected_range():
+    series = {"data": [{"timestamp": "2026-02-20T12:00:00", "value": 9.5}]}
+
+    def history(start, end):
+        if start is None:
+            return HISTORY
+        return {**HISTORY, "events": [e for e in HISTORY["events"] if e["start_datetime"] >= "2026-02-15"]}
+
+    _, charts = _run(
+        {"calibration_fouling_range": (date(2026, 2, 15), date(2026, 3, 10))},
+        history=history,
+        series=series,
+    )
+    reconstruction = next(c for c in charts if c["key"] == "calfoul_reconstruction")
+    assert [v for _, v in reconstruction["options"]["series"][1]["data"]] == [10.0]
+
+
+def test_values_outside_a_curve_range_are_counted_in_the_step_and_in_the_message():
+    bounded = {
+        "input_min": 0.0, "input_max": 5.0,
+        "coefficients": [{"power": 1, "value": 1.0}, {"power": 2, "value": 0.01}],
+    }
+    events = [*HISTORY["events"][:3], {**HISTORY["events"][3], "curve": bounded}]
+    saved: list = []
+    at, _ = _run(history={**HISTORY, "events": events}, saved=saved, interact=_press_save)
+    ((_, payload),) = saved
+    assert payload["method_parameters"]["left_out"] == 1  # 9.5 is beyond what the curve returns over its input range
+    assert any("1 values outside a curve's range" in s.value for s in at.success)

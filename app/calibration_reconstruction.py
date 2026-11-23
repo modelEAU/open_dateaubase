@@ -228,12 +228,16 @@ def estimated_spans(
     return spans
 
 
-def method_parameters(segments: Sequence[Segment], until: datetime) -> dict[str, Any]:
-    """What a derived series records: each adjustment used, and whether it was reported or estimated."""
+def method_parameters(
+    segments: Sequence[Segment], until: datetime, left_out: int = 0
+) -> dict[str, Any]:
+    """What a derived series records: each adjustment used and whether it was reported or
+    estimated, and how many recorded values lie outside a curve's range and have no reconstruction."""
     return {
         "adjustments": [
             {"event_id": s.event_id, "basis": s.basis}
             for s in segments
             if s.event_id is not None and s.start is not None and s.start <= until
-        ]
+        ],
+        "left_out": left_out,
     }

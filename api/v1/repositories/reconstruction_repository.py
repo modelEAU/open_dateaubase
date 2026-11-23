@@ -16,20 +16,19 @@ from . import ingestion_repository, value_repository
 METHOD_NAME = "undo_adjustments"
 METHOD_VERSION = "1"
 ADJUSTMENT_REVERSAL_KIND_ID = 8
+TAG_SUFFIX = "::reconstructed"
 _SCALAR = 1
 
 
 def _existing(cursor, source_channel_id: int) -> tuple[int, int, str | None] | None:
     cursor.execute(
         """
-        SELECT TOP 1 c.[Stream_ID], c.[ProducedByStep_ID], s.[MethodParameters]
+        SELECT c.[Stream_ID], c.[ProducedByStep_ID], s.[MethodParameters]
         FROM [dbo].[Channel] c
         JOIN [dbo].[ProcessingStep] s ON s.[ProcessingStep_ID] = c.[ProducedByStep_ID]
-        WHERE c.[ParentChannel_ID] = ? AND s.[MethodName] = ?
-        ORDER BY c.[Stream_ID]
+        WHERE c.[ReconstructedFrom_ID] = ?
         """,
         source_channel_id,
-        METHOD_NAME,
     )
     row = cursor.fetchone()
     return (int(row[0]), int(row[1]), row[2]) if row else None
@@ -81,8 +80,22 @@ def upsert_reconstructed_series(
     """Create the channel's reconstructed series, or replace it in place.
 
     Step, channel and values are written in one transaction. A series that
-    already holds these parameters and values is left untouched.
+    already holds these parameters and values is left untouched. When a
+    concurrent save creates the series first, the unique link rejects this
+    one's insert and the retry replaces the winner's series instead.
     """
+    try:
+        return _upsert(conn, source_channel_id, method_parameters, values)
+    except pyodbc.IntegrityError:
+        return _upsert(conn, source_channel_id, method_parameters, values)
+
+
+def _upsert(
+    conn: pyodbc.Connection,
+    source_channel_id: int,
+    method_parameters: dict,
+    values: list[dict],
+) -> dict:
     with transaction(conn) as tx:
         cursor = tx.cursor()
         cursor.execute("SELECT 1 FROM [dbo].[Channel] WHERE [Stream_ID] = ?", source_channel_id)
@@ -103,6 +116,16 @@ def upsert_reconstructed_series(
             )
             channel_id = ingestion_repository.find_or_create_derived_metadata(
                 tx, source_channel_id=source_channel_id, produced_by_step_id=step_id
+            )
+            cursor.execute(
+                """
+                UPDATE [dbo].[Channel]
+                SET [ReconstructedFrom_ID] = ?, [TagName] = [TagName] + ?
+                WHERE [Stream_ID] = ?
+                """,
+                source_channel_id,
+                TAG_SUFFIX,
+                channel_id,
             )
             status = "created"
         else:

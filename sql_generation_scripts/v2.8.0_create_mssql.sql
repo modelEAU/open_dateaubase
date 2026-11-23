@@ -1,6 +1,6 @@
 -- Baseline CREATE script for schema v2.8.0
 -- Platform: mssql
--- Generated: 2026-11-23 00:25:24 UTC
+-- Generated: 2026-11-23 01:09:25 UTC
 
 CREATE TABLE [dbo].[AnnotationKind] (
     [AnnotationKind_ID] INT NOT NULL,
@@ -347,6 +347,7 @@ CREATE TABLE [dbo].[Channel] (
     [SignalInterface_ID] INT,
     [TagName] NVARCHAR(200) NOT NULL,
     [ParentChannel_ID] INT,
+    [ReconstructedFrom_ID] INT,
     [ChannelKind_ID] INT NOT NULL DEFAULT 1,
     [Parameter_ID] INT,
     [DataProvenanceKind_ID] INT,
@@ -1000,6 +1001,7 @@ CREATE INDEX [IX_CampaignMembership_User] ON [dbo].[CampaignMembership] ([UserAc
 CREATE INDEX [IX_CampaignSamplingLocation_OrgId] ON [dbo].[CampaignSamplingLocation] ([OrgId]);
 
 CREATE UNIQUE INDEX [UQ_Channel_SignalStream] ON [dbo].[Channel] ([SignalInterface_ID], [TagName], [Parameter_ID], [DataProvenanceKind_ID], [ProducedByStep_ID]);
+CREATE UNIQUE INDEX [UQ_Channel_ReconstructedFrom] ON [dbo].[Channel] ([ReconstructedFrom_ID]) WHERE [ReconstructedFrom_ID] IS NOT NULL;
 CREATE INDEX [IX_Channel_ParentChannel] ON [dbo].[Channel] ([ParentChannel_ID]);
 CREATE INDEX [IX_Channel_OrgId] ON [dbo].[Channel] ([OrgId]);
 
@@ -1155,6 +1157,7 @@ ALTER TABLE [dbo].[CampaignSamplingLocation] ADD CONSTRAINT [FK_CampaignSampling
 ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_Stream_ID] FOREIGN KEY ([Stream_ID]) REFERENCES [dbo].[Stream] ([Stream_ID]);
 ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_SignalInterface_ID] FOREIGN KEY ([SignalInterface_ID]) REFERENCES [dbo].[SignalInterface] ([SignalInterface_ID]);
 ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_ParentChannel_ID] FOREIGN KEY ([ParentChannel_ID]) REFERENCES [dbo].[Channel] ([Stream_ID]);
+ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_ReconstructedFrom_ID] FOREIGN KEY ([ReconstructedFrom_ID]) REFERENCES [dbo].[Channel] ([Stream_ID]);
 ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_ChannelKind_ID] FOREIGN KEY ([ChannelKind_ID]) REFERENCES [dbo].[ChannelKind] ([ChannelKind_ID]);
 ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_Parameter_ID] FOREIGN KEY ([Parameter_ID]) REFERENCES [dbo].[Parameter] ([Parameter_ID]);
 ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_DataProvenanceKind_ID] FOREIGN KEY ([DataProvenanceKind_ID]) REFERENCES [dbo].[DataProvenanceKind] ([DataProvenanceKind_ID]);
