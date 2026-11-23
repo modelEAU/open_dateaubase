@@ -46,7 +46,8 @@ _SERVER_CREATES = {"DataAcquisitionSystem", "Equipment", "SignalInterface"}
 CHANNEL_KINDS = ("value", "status", "alarm", "uncertainty")
 
 _TAGGED_ONLY = ("channel.tag",)
-_TAGLESS_ONLY = ("channel.equipment_name", "channel.signal_interface_name")
+_TAGLESS_ONLY = ("channel.equipment_name",)
+_INTERFACE = "channel.signal_interface_name"
 
 
 @dataclass(frozen=True)
@@ -140,6 +141,7 @@ def _payload(endpoint: str, identity: dict, kind: str, values: list[dict]) -> di
         "parameter_name": identity["channel.parameter_name"],
         "unit_name": identity["channel.unit_name"],
         "strict": False,  # the page says up front what will be created
+        "signal_interface_name": identity[_INTERFACE],
         "values": values,
     }
     if endpoint == TAGGED:
@@ -149,12 +151,19 @@ def _payload(endpoint: str, identity: dict, kind: str, values: list[dict]) -> di
             payload["parent_tag"] = identity["channel.parent_tag"]
     else:
         payload["equipment_name"] = identity["channel.equipment_name"]
-        payload["signal_interface_name"] = identity["channel.signal_interface_name"]
     return payload
 
 
 def _endpoint(catalogue: Catalogue, group: int, identity: dict, errors: list[BuildError]) -> str | None:
-    """Which shape names this group's channel — exactly one of the two."""
+    """Which shape names this group's channel: a tag or a piece of equipment, on an interface."""
+    if not identity.get(_INTERFACE):
+        errors.append(
+            BuildError(
+                f"Group {group} does not name its {_names(catalogue, (_INTERFACE,))}: "
+                "every channel is published on a signal interface."
+            )
+        )
+        return None
     tagged = [k for k in _TAGGED_ONLY if identity.get(k)]
     tagless = [k for k in _TAGLESS_ONLY if identity.get(k)]
     if tagged and tagless:
@@ -168,17 +177,8 @@ def _endpoint(catalogue: Catalogue, group: int, identity: dict, errors: list[Bui
         return None
     if tagged:
         return TAGGED
-    if len(tagless) == len(_TAGLESS_ONLY):
-        return TAGLESS
     if tagless:
-        missing = [k for k in _TAGLESS_ONLY if not identity.get(k)]
-        errors.append(
-            BuildError(
-                f"Group {group} names {_names(catalogue, tagless)} but not "
-                f"{_names(catalogue, missing)}, so its channel cannot be found."
-            )
-        )
-        return None
+        return TAGLESS
     errors.append(
         BuildError(
             f"Group {group} does not name its channel: give it a "

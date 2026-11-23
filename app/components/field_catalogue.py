@@ -63,8 +63,8 @@ IDENTITY_KEYS = (
     "measurement.sampling_point_id",
 )
 
-#: A sensor group's identity is the channel it names — by SCADA tag, or by
-#: equipment on a declared interface.
+#: A sensor group's identity is the channel it names — by SCADA tag or by
+#: equipment — and the signal interface it is published on.
 SENSOR_IDENTITY_KEYS = (
     "channel.das_name",
     "channel.tag",
@@ -213,6 +213,7 @@ _SENSOR_SOURCES = (
             "das_name": "DataAcquisitionSystem",
             "parameter_name": "Parameter",
             "unit_name": "Unit",
+            "signal_interface_name": "SignalInterface",
         },
     ),
     CatalogueSource(
@@ -229,12 +230,10 @@ _SENSOR_SOURCES = (
                 "das_name",
                 "parameter_name",
                 "unit_name",
+                "signal_interface_name",
             }
         ),
-        name_lookups={
-            "equipment_name": "Equipment",
-            "signal_interface_name": "SignalInterface",
-        },
+        name_lookups={"equipment_name": "Equipment"},
     ),
     CatalogueSource(
         model=ValueItem,
