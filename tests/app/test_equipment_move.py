@@ -105,6 +105,9 @@ def mock_apis():
             "create_event": stack.enter_context(
                 patch(f"{MOD}.create_event", return_value={})
             ),
+            "record_event": stack.enter_context(
+                patch(f"{MOD}.record_event", return_value={"event": {"event_id": 9}})
+            ),
         }
         yield mocks
 
@@ -242,6 +245,57 @@ class TestRelocateConfirm:
         event_payload = mock_apis["create_event"].call_args[0][0]
         assert event_payload["equipment_id"] == 1
         assert event_payload["event_kind_id"] == 1
+
+    def test_event_with_readings_is_saved_in_one_call_and_leaves_no_readings_behind(
+        self, mock_apis
+    ):
+        state = {
+            **self._STATE,
+            "mv_add_event": True,
+            "mv_event_type_id": 1,
+            "mv_event_type_label": "Calibration",
+            "mv_readings_entry": {
+                "readings": [
+                    {"channel_id": 5, "reference": None, "as_found_value": 9.0,
+                     "as_left_value": 10.0, "raw_signal": None, "raw_signal_unit_id": None}
+                ],
+                "curve": None,
+            },
+            "mv_readings_saved": {"mv_readings_n": 1},
+            "mv_readings_n": 1,
+        }
+        at = _at_relocate(4, state)
+        at.run()
+        at.button(key="mv_next_4").click().run()
+
+        mock_apis["create_event"].assert_not_called()
+        body = mock_apis["record_event"].call_args[0][0]
+        assert body["event"]["equipment_id"] == 1
+        assert body["readings"][0]["as_found_value"] == 9.0
+        assert "mv_readings_entry" not in at.session_state
+        assert "mv_readings_n" not in at.session_state
+
+    def test_a_failed_event_save_is_reported_and_keeps_the_readings(self, mock_apis):
+        from app.api_client import APIError
+
+        mock_apis["record_event"].side_effect = APIError(422, "unit mismatch")
+        state = {
+            **self._STATE,
+            "mv_add_event": True,
+            "mv_event_type_id": 1,
+            "mv_readings_entry": {
+                "readings": [{"channel_id": 5, "reference": None, "as_found_value": 9.0,
+                              "as_left_value": None, "raw_signal": None,
+                              "raw_signal_unit_id": None}],
+                "curve": None,
+            },
+        }
+        at = _at_relocate(4, state)
+        at.run()
+        at.button(key="mv_next_4").click().run()
+
+        assert any("unit mismatch" in e for e in _errors(at))
+        assert "mv_readings_entry" in at.session_state
 
 
 # ---------------------------------------------------------------------------

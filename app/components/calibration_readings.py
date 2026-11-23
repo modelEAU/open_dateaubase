@@ -1,7 +1,7 @@
 """Readings section of an Event form: reference points and the curve an instrument applied.
 
 ``render_readings`` draws the widgets and keeps what was entered in session state under
-``prefix``; ``readings_problems`` and ``save_readings`` work from that entry, so a
+``prefix``; ``readings_problems`` and ``record_body`` work from that entry, so a
 caller can render the section on one wizard step and save it on a later one.
 """
 
@@ -34,6 +34,12 @@ def _entry_key(prefix: str) -> str:
 
 def _saved_key(prefix: str) -> str:
     return f"{prefix}_saved"
+
+
+def clear_readings(prefix: str) -> None:
+    """Forget everything entered for ``prefix``: widgets, the saved copy and the entry."""
+    for key in [k for k in st.session_state if k.startswith(f"{prefix}_")]:
+        del st.session_state[key]
 
 
 def _reference(prefix: str, i: int, *, channel: dict, lookups: dict, optional: bool) -> dict | None:
@@ -78,6 +84,11 @@ def _reference(prefix: str, i: int, *, channel: dict, lookups: dict, optional: b
     ref: dict[str, Any] = {"mode": mode}
     if mode == BOTTLE:
         ref["lot"] = st.text_input("Lot", key=f"{prefix}_r{i}_lot", help="Lot number printed on the bottle.")
+        ref["certificate_date"] = st.date_input(
+            "Certificate date", value=None, key=f"{prefix}_r{i}_certdate",
+            help="The date on the bottle's certificate. Required the first time a lot is "
+            "entered; a lot already on record keeps its date.",
+        )
         value_label = "Certified value"
     else:
         ref["sampling_point_id"] = pick_id(
@@ -142,7 +153,8 @@ def _curve(prefix: str, channels: dict[str, dict], units: dict[str, int]) -> dic
     for power in range(int(top) + 1):
         value = st.number_input(
             f"Coefficient of x^{power}", value=None, format="%g", key=f"{prefix}_curve_c{power}",
-            help="Leave empty to omit this term.",
+            help="Leave empty to omit this term. A curve with only an offset reads y = x + offset: "
+            "an omitted x^1 term is a gain of 1." if power == 0 else "Leave empty to omit this term.",
         )
         if value is not None:
             coefficients.append({"power": power, "value": value})
@@ -273,34 +285,38 @@ def readings_problems(prefix: str) -> list[str]:
     return problems
 
 
-def save_readings(prefix: str, event_id: int) -> None:
-    """Create the references behind the entered readings, then store readings and curve."""
+def record_body(prefix: str) -> tuple[list[dict], list[dict]]:
+    """The readings (each with the reference it is compared against) and curves entered under
+    ``prefix``, as the API takes them with their event."""
     entry = st.session_state.get(_entry_key(prefix))
     if not entry:
-        return
+        return [], []
     readings = []
     for row in entry["readings"]:
         ref = row["reference"]
-        observation_id = None
+        body: dict[str, Any] = {
+            "channel_id": row["channel_id"],
+            "as_found_value": row["as_found_value"],
+            "as_left_value": row["as_left_value"],
+            "raw_signal": row["raw_signal"],
+            "raw_signal_unit_id": row["raw_signal_unit_id"],
+        }
         if ref is not None and ref["mode"] == EXISTING:
-            observation_id = ref["observation_id"]
+            body["reference_observation_id"] = ref["observation_id"]
         elif ref is not None:
-            body = {k: ref.get(k) for k in (
-                "parameter_id", "unit_id", "value", "lot", "sampling_point_id", "equipment_id", "laboratory_id"
-            )}
-            body["lot"] = (ref.get("lot") or "").strip() or None
-            observation_id = api_client.create_reference_observation(event_id, body)["observation_id"]
-        readings.append(
-            {
-                "channel_id": row["channel_id"],
-                "reference_observation_id": observation_id,
-                "as_found_value": row["as_found_value"],
-                "as_left_value": row["as_left_value"],
-                "raw_signal": row["raw_signal"],
-                "raw_signal_unit_id": row["raw_signal_unit_id"],
+            reference = {
+                k: ref.get(k)
+                for k in ("parameter_id", "unit_id", "value", "equipment_id")
+                if ref.get(k) is not None
             }
-        )
-    if readings:
-        api_client.put_event_readings(event_id, readings)
-    if entry["curve"]:
-        api_client.put_event_curve(event_id, entry["curve"])
+            if ref["mode"] == BOTTLE:
+                reference["lot"] = ref["lot"].strip()
+                if ref.get("laboratory_id") is not None:
+                    reference["laboratory_id"] = ref["laboratory_id"]
+                if ref.get("certificate_date") is not None:
+                    reference["certificate_date"] = f"{ref['certificate_date'].isoformat()}T00:00:00"
+            else:
+                reference["sampling_point_id"] = ref["sampling_point_id"]
+            body["reference"] = reference
+        readings.append(body)
+    return readings, [entry["curve"]] if entry["curve"] else []
