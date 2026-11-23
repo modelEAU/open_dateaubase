@@ -83,6 +83,10 @@ table:
       default: <value|"CURRENT_TIMESTAMP">   # optional
       description: "<one sentence>"          # optional but encouraged
 
+      # computed column (optional, mssql only): the value is derived by the database
+      computed: "<SQL expression>"
+      persisted: <true|false>  # store the computed value (required to index or reference it)
+
       # foreign key (optional)
       foreign_key:
         table: <TableName>
@@ -90,10 +94,17 @@ table:
 
   primary_key: [<col>, ...]    # list of column names
 
+  foreign_keys:                # optional; multi-column foreign keys
+    - name: FK_<Child>_<Parent>
+      columns: [<col>, ...]
+      ref_table: <TableName>
+      ref_columns: [<col>, ...]
+
   indexes:                     # optional
     - name: IX_<Table>_<Cols>
       columns: [<col>, ...]
       unique: <true|false>     # default false
+      filter: "<SQL predicate>"  # optional; filtered (partial) index
 
   unique_constraints:          # optional; shorthand for unique single-column indexes
     - name: UQ_<Table>_<Cols>

@@ -66,6 +66,25 @@ def _index_map(table_dict: dict) -> dict[str, dict]:
     }
 
 
+def composite_fks(table_dict: dict) -> list[dict]:
+    """FK descriptors for the table-level ``foreign_keys`` list (multi-column keys).
+
+    The descriptor's ``column`` / ``ref_column`` hold the joined column names, so
+    it is tracked and compared like a single-column FK.
+    """
+    return [
+        {
+            "column": ",".join(fk["columns"]),
+            "columns": list(fk["columns"]),
+            "ref_table": fk["ref_table"],
+            "ref_column": ",".join(fk["ref_columns"]),
+            "ref_columns": list(fk["ref_columns"]),
+            "constraint_name": fk["name"],
+        }
+        for fk in table_dict.get("table", {}).get("foreign_keys", []) or []
+    ]
+
+
 def _fk_list(table_dict: dict) -> list[dict]:
     """Return a list of FK descriptor dicts for every FK column in a table."""
     fks: list[dict] = []
@@ -79,6 +98,7 @@ def _fk_list(table_dict: dict) -> list[dict]:
                     "ref_column": fk["column"],
                 }
             )
+    fks.extend(composite_fks(table_dict))
     return fks
 
 
@@ -137,6 +157,8 @@ def _column_type_sig(col: dict) -> tuple:
         col.get("nullable"),
         col.get("identity"),
         col.get("default"),
+        col.get("computed"),
+        col.get("persisted"),
     )
 
 

@@ -117,6 +117,28 @@ def validate_schema(schema: dict[str, dict]) -> list[str]:
                         f"'{ref_col}' in table '{ref_table}' which does not exist."
                     )
 
+        for fk in tbl.get("foreign_keys", []) or []:
+            fk_name = fk.get("name", "<unnamed>")
+            for fk_col in fk.get("columns", []):
+                if fk_col not in col_names:
+                    errors.append(
+                        f"{table_name}: foreign key '{fk_name}' references column "
+                        f"'{fk_col}' which does not exist in the table's columns list."
+                    )
+            ref_table = fk.get("ref_table")
+            if ref_table not in schema:
+                errors.append(
+                    f"{table_name}: foreign key '{fk_name}' references table "
+                    f"'{ref_table}' which does not exist in the schema."
+                )
+            else:
+                for ref_col in fk.get("ref_columns", []):
+                    if ref_col not in table_columns.get(ref_table, set()):
+                        errors.append(
+                            f"{table_name}: foreign key '{fk_name}' references column "
+                            f"'{ref_col}' in table '{ref_table}' which does not exist."
+                        )
+
         # ── Check 3: primary_key columns exist ───────────────────────────────
         primary_key: list[str] = tbl.get("primary_key", []) or []
         for pk_col in primary_key:
