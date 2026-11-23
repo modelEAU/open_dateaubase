@@ -95,7 +95,7 @@ _CONSTRAINT_MEANINGS = {
     ),
 }
 
-_CONSTRAINT_NAME = re.compile(r"constraint ['\"]([^'\"]+)['\"]")
+_CONSTRAINT_NAME = re.compile(r"(?:constraint|unique index) ['\"]([^'\"]+)['\"]")
 
 
 @app.exception_handler(pyodbc.IntegrityError)
