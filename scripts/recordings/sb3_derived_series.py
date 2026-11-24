@@ -20,7 +20,7 @@ def main() -> None:
         r.shot("1_raw")
         r.pause(3)
 
-        # 2. Provenance panel -> Downstream -> plot the fault flag (the last card).
+        # 2. Provenance panel -> Downstream -> plot the fault flag (found by its name).
         page.get_by_role("button", name="🔬").first.click()
         r.settle(2500)
         r.reveal(page.get_by_text("🔬 Provenance"))
@@ -29,9 +29,11 @@ def main() -> None:
         r.settle(1000)
         r.shot("2a_downstream")
         r.pause(3)
-        flag_card = downstream.get_by_role("button", name="plot")
-        flag_card.last.scroll_into_view_if_needed()
-        flag_card.last.click()
+        flag_card = downstream.locator("[data-testid='stVerticalBlock']").filter(
+            has_text="fault_flag"
+        ).last
+        flag_card.scroll_into_view_if_needed()
+        flag_card.get_by_role("button", name="plot").click()
         r.settle(3500)
         r.reveal(r.chart())
         for day in SPIKES:
@@ -42,7 +44,9 @@ def main() -> None:
 
         # 3. Provenance of the flag: the exact method, version and settings.
         downstream = page.locator("[data-testid='stExpander']").filter(has_text="Downstream")
-        downstream.get_by_role("button", name="inspect").last.click()
+        downstream.locator("[data-testid='stVerticalBlock']").filter(
+            has_text="fault_flag"
+        ).last.get_by_role("button", name="inspect").click()
         r.settle(2500)
         r.reveal(page.get_by_text("🔬 Provenance"))
         page.get_by_text("Steps", exact=True).first.click()
