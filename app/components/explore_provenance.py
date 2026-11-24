@@ -366,6 +366,8 @@ def _render_provenance_panel(
 
     st.markdown(
         _prov_badge_html(root.get("provenance_kind_name"))
+        + " "
+        + _kind_badge_html(root.get("channel_kind_name"))
         + f" &nbsp;<b>{root.get('label', sid)}</b>",
         unsafe_allow_html=True,
     )

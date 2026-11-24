@@ -105,3 +105,10 @@ def test_overview_labels_equipment_as_current_and_shows_the_tag():
     shown = " ".join(m.value for m in _run("Overview", graph).markdown)
     assert "**Equipment (current):** Turb-002" in shown
     assert "**Tag:** Turb-001/Turbidity" in shown
+
+
+def test_panel_header_shows_the_kind_of_the_inspected_series():
+    graph = {"root_id": 24, "nodes": [_node(24, "Turb/Turbidity::fault_flag", kind="Status", unit="-")],
+             "ancestors": [], "descendants": []}
+    at = _run("Overview", graph, root=24)
+    assert any("Status" in m.value and "<b>" in m.value for m in at.markdown)
