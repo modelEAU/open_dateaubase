@@ -10,6 +10,7 @@ starts from the same state.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 import httpx
@@ -93,7 +94,7 @@ def record_on(r: Recorder, level: str, kind: str, when: tuple[str, str], notes: 
     page.get_by_role("option", name=level, exact=False).first.click()
     r.settle(1500)
     dialog.get_by_role("combobox", name="What happened to it?").click()
-    page.get_by_role("option", name=kind, exact=False).first.click()
+    page.get_by_role("option", name=re.compile(rf"^{kind}\b")).first.click()  # descriptions mention other kinds
     r.settle(1500)
     for label, value in zip(("Started", "Ended"), when):
         field = dialog.get_by_label(label)
