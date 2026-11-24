@@ -116,14 +116,16 @@ class AuthService:
             )
 
         org_id = self.repo.first_org_id(user["user_id"])
+        person_id = None
         if org_id is not None:
             self.repo.enter_org(org_id)
+            person_id = self.repo.org_membership(user["user_id"], org_id)["person_id"]
         token = self._generate_token(user["user_id"], user["email"], org_id)
 
         return {
             "access_token": token,
             "token_type": "bearer",
-            "user": self._public_user(user),
+            "user": {**self._public_user(user), "person_id": person_id},
             "org_id": org_id,
         }
 
@@ -213,15 +215,16 @@ class AuthService:
             member = True
 
         self.repo.enter_org(org_id)
+        person_id = self.repo.org_membership(user["user_id"], org_id)["person_id"] if member else None
         if not member:
-            self.repo.join_org(user, org_id, invite["role"])
+            person_id = self.repo.join_org(user, org_id, invite["role"])
         self.repo.set_invite_acceptor(invite["invite_id"], user["user_id"])
         if invite.get("campaign_id") is not None:
             self.repo.add_campaign_role(invite["campaign_id"], user["user_id"], invite["campaign_role"])
         return {
             "access_token": self._generate_token(user["user_id"], user["email"], org_id),
             "token_type": "bearer",
-            "user": self._public_user(user),
+            "user": {**self._public_user(user), "person_id": person_id},
             "org_id": org_id,
             "invite_id": invite["invite_id"],
         }
@@ -238,11 +241,11 @@ class AuthService:
         )
         self.repo.grant_platform_admin(user["user_id"])
         self.repo.enter_org(org_id)
-        self.repo.join_org(user, org_id, "admin")
+        person_id = self.repo.join_org(user, org_id, "admin")
         return {
             "access_token": self._generate_token(user["user_id"], user["email"], org_id),
             "token_type": "bearer",
-            "user": self._public_user({**user, "is_platform_admin": True}),
+            "user": {**self._public_user({**user, "is_platform_admin": True}), "person_id": person_id},
             "org_id": org_id,
         }
 

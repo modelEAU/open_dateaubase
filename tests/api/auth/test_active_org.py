@@ -198,3 +198,15 @@ def test_orgs_for_a_service_token_is_only_its_own(client_with_repo):
     assert [o["org_id"] for o in resp.json()] == [1]
     repo.list_orgs.assert_not_called()
     repo.org_name.assert_called_once_with(1)
+
+
+def test_login_names_the_person_the_user_is_in_the_entered_org():
+    repo = MagicMock()
+    svc = AuthService(repo)
+    repo.get_user_by_email.return_value = _user(password_hash=svc._hash_password("pw"))
+    repo.first_org_id.return_value = 7
+    repo.org_membership.return_value = {"role": "member", "person_id": 12}
+
+    result = svc.login("alice@example.com", "pw")
+
+    assert result["user"]["person_id"] == 12
