@@ -66,7 +66,14 @@ BEGIN
 END
 GO
 
-IF EXISTS (SELECT 1 FROM [dbo].[LabExperiment] WHERE [Event_ID] IS NOT NULL)
+-- Dynamic SQL: the column exists only at v2.8.0, and a batch is compiled even
+-- under NOEXEC, so a direct reference would fail on a database at v2.7.0.
+DECLARE @experiments_linked BIT = 0;
+EXEC sp_executesql
+    N'SELECT @linked = CASE WHEN EXISTS (SELECT 1 FROM [dbo].[LabExperiment] WHERE [Event_ID] IS NOT NULL) THEN 1 ELSE 0 END',
+    N'@linked BIT OUTPUT',
+    @linked = @experiments_linked OUTPUT;
+IF @experiments_linked = 1
 BEGIN
     ROLLBACK TRANSACTION;
     RAISERROR('Lab experiments linked to an event exist (reference measurements of calibration events); v2.7.0 cannot keep the link. Delete those experiments, then roll back again. Nothing was changed.', 16, 1);
