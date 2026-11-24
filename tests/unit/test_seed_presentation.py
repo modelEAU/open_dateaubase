@@ -26,7 +26,7 @@ def _insert_row(sql: str, table: str, marker: str) -> dict[str, str]:
 
 
 def test_fault_flag_channel_is_a_status_channel():
-    row = _insert_row(SEED.read_text(encoding="utf-8"), "Channel", "::fault_flag")
+    row = _insert_row(SEED.read_text(encoding="utf-8"), "Channel", "@StepFault")
     assert row.get("ChannelKind_ID") == str(CHANNEL_KIND_STATUS)
 
 

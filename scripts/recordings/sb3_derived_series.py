@@ -30,7 +30,7 @@ def main() -> None:
         r.shot("2a_downstream")
         r.pause(3)
         flag_card = downstream.locator("[data-testid='stVerticalBlock']").filter(
-            has_text="fault_flag"
+            has_text="fault detection"
         ).last
         flag_card.scroll_into_view_if_needed()
         flag_card.get_by_role("button", name="plot").click()
@@ -45,7 +45,7 @@ def main() -> None:
         # 3. Provenance of the flag: the exact method, version and settings.
         downstream = page.locator("[data-testid='stExpander']").filter(has_text="Downstream")
         downstream.locator("[data-testid='stVerticalBlock']").filter(
-            has_text="fault_flag"
+            has_text="fault detection"
         ).last.get_by_role("button", name="inspect").click()
         r.settle(2500)
         r.reveal(page.get_by_text("🔬 Provenance"))
