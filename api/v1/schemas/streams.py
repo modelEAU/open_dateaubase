@@ -16,17 +16,21 @@ class StreamLocationAtTimeResponse(BaseModel):
         Equipment -> EquipmentLocationHistory (sensor tags; every hop is
         temporal).
       - "analysis_series": AnalysisSeries.SamplingPoint_ID (lab series).
-      - None: the stream exists but had no location at ``at_time``.
+      - "lineage": a derived channel has no wiring of its own; every stream it was made from, found by walking
+        ProcessingLineage back, is at the one SamplingPoint reported here.
+      - None: no location at ``at_time``. For a derived channel this also covers
+        sources at different SamplingPoints or a source with no location, so
+        no place is named.
 
-    ``inherited_from_stream_id`` is set when the stream is a derived channel
-    (``::smoothed`` and friends) that has no wiring of its own — the location
-    is the one of the ancestor channel named here.
+    ``source_stream_ids`` lists the source streams of a derived channel and is
+    empty for any other stream. ``equipment_id`` of a derived channel is set
+    only when its sensor sources share a single Equipment.
     """
 
     stream_id: int
     at_time: datetime
-    source: Literal["wiring", "analysis_series"] | None = None
-    inherited_from_stream_id: int | None = None
+    source: Literal["wiring", "analysis_series", "lineage"] | None = None
+    source_stream_ids: list[int] = []
     sampling_point_id: int | None = None
     sampling_point_name: str | None = None
     site_id: int | None = None

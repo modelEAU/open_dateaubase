@@ -50,7 +50,11 @@ except APIError as e:
 stream_options = [
     {
         "id": ch["channel_id"],
-        "label": f"🛰 {ch.get('signal_interface_name', '—')} / {ch['tag_name']}",
+        "label": (
+            f"🛰 {ch['signal_interface_name']} / {ch['tag_name']}"
+            if ch.get("signal_interface_name")
+            else f"🛰 {ch['display_name']}"
+        ),
     }
     for ch in channels
 ] + [

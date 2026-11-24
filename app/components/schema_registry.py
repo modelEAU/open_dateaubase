@@ -51,6 +51,7 @@ class ColumnMeta:
     description: str
     max_length: int | None = None
     fk_table: str | None = None
+    is_computed: bool = False
 
     @property
     def form_type(self) -> str:
@@ -73,13 +74,15 @@ class TableMeta:
     def form_columns(self) -> list[ColumnMeta]:
         """Columns to include in create/edit forms.
 
-        Excludes PK identity columns, and the columns the database fills from
-        the session: ``OrgId`` and ``OwnerAccount_ID``.
+        Excludes PK identity columns, computed columns, and the columns the
+        database fills from the session: ``OrgId`` and ``OwnerAccount_ID``.
         """
         return [
             c
             for c in self.columns
-            if not (c.is_pk and c.is_identity) and c.name not in ("OrgId", "OwnerAccount_ID")
+            if not (c.is_pk and c.is_identity)
+            and not c.is_computed
+            and c.name not in ("OrgId", "OwnerAccount_ID")
         ]
 
     def build_form_fields(
@@ -197,6 +200,7 @@ def load_table(table_name: str) -> TableMeta:
                 description=col.get("description", ""),
                 max_length=col.get("max_length"),
                 fk_table=fk["table"] if fk else None,
+                is_computed="computed" in col,
             )
         )
 

@@ -93,6 +93,32 @@ _CONSTRAINT_MEANINGS = {
         "An analysis series already exists for this parameter, sampling point, "
         "unit and laboratory."
     ),
+    "CK_Channel_HasOrigin": (
+        "A channel is either published by a signal interface or produced by a processing "
+        "step."
+    ),
+    "CK_Channel_TagIffNotDerived": (
+        "A channel produced by a processing step has no tag name; every other channel "
+        "needs one."
+    ),
+    "UQ_Channel_SignalStream": (
+        "A channel with this signal interface, tag, parameter and provenance already exists."
+    ),
+    "UQ_Channel_StepOutput": (
+        "This processing step already produced a channel for this parameter and kind."
+    ),
+    "UQ_ProcessingLineage_StepStream": (
+        "This stream is already recorded as an input of the processing step."
+    ),
+    "CK_Channel_ParentIsSubSignal": (
+        "Only a Status, Alarm or Uncertainty channel that is not produced by a processing "
+        "step, and has a signal interface, can have a parent channel. What a derived channel "
+        "was made from is recorded by its processing step."
+    ),
+    "FK_Channel_ParentChannel": (
+        "The parent channel must be a Value channel on the same signal interface as the "
+        "Status, Alarm or Uncertainty channel that names it."
+    ),
 }
 
 _CONSTRAINT_NAME = re.compile(r"(?:constraint|unique index) ['\"]([^'\"]+)['\"]")

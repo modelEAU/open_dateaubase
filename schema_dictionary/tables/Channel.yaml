@@ -7,8 +7,8 @@ table:
     Channel is the sensor subtype of Stream (table-per-type inheritance):
     it shares Stream_ID as its own primary key, which is simultaneously a
     foreign key to Stream.Stream_ID. Each row is identified by a unique
-    (SignalInterface, TagName, Parameter, DataProvenance, ProducedByStep)
-    combination. A Channel is created once and never changes — equipment
+    (SignalInterface, TagName, Parameter, DataProvenance) combination when raw,
+    or by (ProducedByStep, Parameter, ChannelKind) when derived. A Channel is created once and never changes — equipment
     swaps and sensor relocations are tracked on the physical Equipment via
     EquipmentWiringHistory and EquipmentLocationHistory, leaving Stream_ID
     stable. The specific SignalInterfacePort carrying the stream is
@@ -18,10 +18,14 @@ table:
     source of truth and no denormalised column to drift.
     Lab sample results are stored in LabAnalysis + LabValue (not in Channel).
 
-    Raw/ingested channels have SignalInterface_ID NOT NULL and ProducedByStep_ID NULL.
-    Derived/processed channels have SignalInterface_ID NULL and ProducedByStep_ID pointing
-    to the ProcessingStep that produced them. Accumulated processing operations applied to
-    a Channel live in the ChannelTrait junction (to be added in a later slice).
+    Raw/ingested channels have SignalInterface_ID and TagName NOT NULL and
+    ProducedByStep_ID NULL. Derived/processed channels have ProducedByStep_ID
+    pointing to the ProcessingStep that produced them and no TagName: a derived
+    channel is not a tag on an interface, so its display name is composed from
+    its Parameter and the name of the producing step. Every channel is either
+    on a SignalInterface or produced by a step. A step produces at most one
+    channel per Parameter and ChannelKind. Accumulated processing operations
+    applied to a Channel live in the ChannelTrait junction.
 
   row_level_security:
     shared_read:
@@ -60,23 +64,27 @@ table:
     - name: TagName
       logical_type: string
       max_length: 200
-      nullable: false
+      nullable: true
       description: >
         Tag string as published by the SignalInterface
         (case-preserved; lookups are case-insensitive trimmed). For
         direct-connect interfaces a synthetic tag such as
         "{equipment_identifier}/{parameter_name}" is auto-generated.
+        NULL exactly when the channel is produced by a ProcessingStep: a derived
+        channel is not published under a tag, and its name is composed from its
+        Parameter and the producing step's name.
 
     - name: ParentChannel_ID
       logical_type: integer
       nullable: true
       description: >
-        For sub-signal Channels (Status, Alarm, Uncertainty), points to the
-        parent value Channel's Stream_ID. NULL for primary value channels and
-        unlinked channels. Self-FK.
-      foreign_key:
-        table: Channel
-        column: Stream_ID
+        Set only on a sub-signal channel (Status, Alarm or Uncertainty): the
+        Value channel it is emitted alongside, on the same SignalInterface.
+        NULL for Value channels, which includes every derived channel;
+        derivation is recorded by ProducedByStep_ID and ProcessingLineage
+        alone. The database rejects a parent on a Value channel or on a channel
+        produced by a ProcessingStep, and a parent that is not a Value channel
+        of the same SignalInterface.
 
     - name: ChannelKind_ID
       logical_type: integer
@@ -84,7 +92,8 @@ table:
       default: 1
       description: >
         Kind of information this Channel carries (1=Value, 2=Status,
-        3=Alarm, 4=Uncertainty).
+        3=Alarm, 4=Uncertainty). Only the three sub-signal kinds may name a
+        ParentChannel_ID.
       foreign_key:
         table: ChannelKind
         column: ChannelKind_ID
@@ -112,8 +121,9 @@ table:
       nullable: true
       description: >
         The ProcessingStep that produced this channel. NULL for raw/ingested channels.
-        Distinguishes independently-processed variants of the same physical signal stream:
-        two users running the same algorithm on the same raw channel each create a separate
+        A derived channel is identified by its step together with its Parameter and
+        ChannelKind, so a step has at most one output per Parameter and kind: two users
+        running the same algorithm on the same raw channel each create a separate
         ProcessingStep row and therefore separate Channel rows.
       foreign_key:
         table: ProcessingStep
@@ -155,18 +165,52 @@ table:
         table: UserAccount
         column: UserAccount_ID
 
+    - name: ParentChannelKind_ID
+      logical_type: integer
+      nullable: true
+      computed: "CASE WHEN [ParentChannel_ID] IS NULL THEN NULL ELSE 1 END"
+      persisted: true
+      description: >
+        Derived, never written: the ChannelKind the parent must have, which is
+        Value (1) whenever a parent is set and NULL otherwise. It lets the
+        composite foreign key to the parent also check the parent's kind.
+
+  foreign_keys:
+    - name: FK_Channel_ParentChannel
+      columns: [ParentChannel_ID, SignalInterface_ID, ParentChannelKind_ID]
+      ref_table: Channel
+      ref_columns: [Stream_ID, SignalInterface_ID, ChannelKind_ID]
+
+  unique_constraints:
+    - name: UQ_Channel_ParentTarget
+      columns: [Stream_ID, SignalInterface_ID, ChannelKind_ID]
+
+  check_constraints:
+    - name: CK_Channel_ParentIsSubSignal
+      expression: "[ParentChannel_ID] IS NULL OR ([ChannelKind_ID] <> 1 AND [ProducedByStep_ID] IS NULL AND [SignalInterface_ID] IS NOT NULL)"
+    - name: CK_Channel_HasOrigin
+      expression: "[SignalInterface_ID] IS NOT NULL OR [ProducedByStep_ID] IS NOT NULL"
+    - name: CK_Channel_TagIffNotDerived
+      expression: "([ProducedByStep_ID] IS NULL AND [TagName] IS NOT NULL) OR ([ProducedByStep_ID] IS NOT NULL AND [TagName] IS NULL)"
+
   indexes:
     - name: UQ_Channel_SignalStream
-      columns: [SignalInterface_ID, TagName, Parameter_ID, DataProvenanceKind_ID, ProducedByStep_ID]
+      columns: [SignalInterface_ID, TagName, Parameter_ID, DataProvenanceKind_ID]
       unique: true
+      filter: "[ProducedByStep_ID] IS NULL"
       description: >
-        Guarantees at most one Channel row per signal stream identity.
-        ProducedByStep_ID is NULL for raw/ingested channels (one raw channel per
-        physical signal stream) and non-NULL for processed variants (each independent
-        processing run produces a distinct Channel row). Processing kind is not part
-        of the identity — it is always derivable via ProducedByStep_ID → ProcessingStep.
-        Filtered: WHERE Parameter_ID IS NOT NULL.
+        Guarantees at most one raw Channel row per signal stream identity: one
+        per (SignalInterface, TagName, Parameter, DataProvenance). Derived channels
+        carry no tag and are identified by UQ_Channel_StepOutput instead.
         Enables the self-configuring INSERT-if-not-exists ingestion pattern.
+    - name: UQ_Channel_StepOutput
+      columns: [ProducedByStep_ID, Parameter_ID, ChannelKind_ID]
+      unique: true
+      filter: "[ProducedByStep_ID] IS NOT NULL"
+      description: >
+        A ProcessingStep produces at most one Channel per Parameter and ChannelKind.
+        Lineage records a step's inputs as a set, so outputs of one step cannot be
+        told apart by anything but what they measure.
     - name: IX_Channel_ParentChannel
       columns: [ParentChannel_ID]
       unique: false

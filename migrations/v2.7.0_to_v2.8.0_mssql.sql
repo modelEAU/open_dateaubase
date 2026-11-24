@@ -227,7 +227,137 @@ EXEC(N'ALTER SECURITY POLICY rls.OrgPolicy
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[CalibrationReading] AFTER UPDATE');
 GO
 
-INSERT INTO [dbo].[SchemaVersion] ([Version], [Description]) VALUES (N'2.8.0', N'Calibration and validation: calibration readings and curves on events; standards and in situ measurements recorded without a sampling point; links from lab analyses to equipment and from lab experiments to events; and reconstructed series identified by their recipe. EventKind gains WeatherEvent (storms, snowmelt) and Failure (unplanned loss of function).');
+INSERT INTO [dbo].[SchemaVersion] ([Version], [Description]) VALUES (N'2.8.0', N'Calibration and validation: calibration readings and curves on events; standards and in situ measurements recorded without a sampling point; links from lab analyses to equipment and from lab experiments to events; and reconstructed series identified by their recipe. A channel''s parent is only ever the value channel that a status, alarm or uncertainty channel accompanies. EventKind gains WeatherEvent (storms, snowmelt) and Failure (unplanned loss of function).');
+GO
+
+-- ----------------------------------------------------------------------------
+-- Channel parents: ParentChannel_ID names only the Value channel that a Status,
+-- Alarm or Uncertainty channel accompanies, on the same signal interface.
+-- Derivation is recorded by ProducedByStep_ID and ProcessingLineage alone, so a
+-- derived channel's parent is cleared once its parent is an input edge of its
+-- step (inserted where missing). Refuses to run while any other channel has a
+-- parent that does not fit; nothing is changed then.
+-- Row-level security is switched off for this block (the edges are written for
+-- every organization) and back on at its end.
+-- ----------------------------------------------------------------------------
+ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = OFF);
+GO
+
+IF EXISTS (
+    SELECT 1 FROM [dbo].[Channel] c
+    WHERE c.[ParentChannel_ID] IS NOT NULL
+      AND c.[ProducedByStep_ID] IS NULL
+      AND NOT (
+          c.[ChannelKind_ID] <> 1
+          AND c.[SignalInterface_ID] IS NOT NULL
+          AND EXISTS (
+              SELECT 1 FROM [dbo].[Channel] p
+              WHERE p.[Stream_ID] = c.[ParentChannel_ID]
+                AND p.[SignalInterface_ID] = c.[SignalInterface_ID]
+                AND p.[ChannelKind_ID] = 1
+          )
+      )
+)
+BEGIN
+    ROLLBACK TRANSACTION;
+    RAISERROR('Channels have a parent but are not sub-signals of a value channel on the same signal interface (a Value channel with a parent and no processing step, or a parent that is not a Value channel of the same interface); v2.8.0 allows a parent only for Status, Alarm and Uncertainty channels. Clear or correct their ParentChannel_ID, then migrate again. Nothing was changed.', 16, 1);
+    SET NOEXEC ON;
+END
+GO
+
+INSERT INTO [dbo].[ProcessingLineage] ([ProcessingStep_ID], [Stream_ID], [OrgId])
+SELECT c.[ProducedByStep_ID], c.[ParentChannel_ID], c.[OrgId]
+FROM [dbo].[Channel] c
+WHERE c.[ProducedByStep_ID] IS NOT NULL
+  AND c.[ParentChannel_ID] IS NOT NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM [dbo].[ProcessingLineage] l
+      WHERE l.[ProcessingStep_ID] = c.[ProducedByStep_ID] AND l.[Stream_ID] = c.[ParentChannel_ID]
+  )
+GROUP BY c.[ProducedByStep_ID], c.[ParentChannel_ID], c.[OrgId];
+
+UPDATE [dbo].[Channel] SET [ParentChannel_ID] = NULL
+WHERE [ProducedByStep_ID] IS NOT NULL AND [ParentChannel_ID] IS NOT NULL;
+GO
+
+ALTER TABLE [dbo].[Channel] ADD [ParentChannelKind_ID] AS (CAST(CASE WHEN [ParentChannel_ID] IS NULL THEN NULL ELSE 1 END AS INT)) PERSISTED;
+GO
+
+ALTER TABLE [dbo].[Channel] DROP CONSTRAINT [FK_Channel_ParentChannel_ID];
+
+ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [UQ_Channel_ParentTarget] UNIQUE ([Stream_ID], [SignalInterface_ID], [ChannelKind_ID]);
+
+ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [CK_Channel_ParentIsSubSignal] CHECK ([ParentChannel_ID] IS NULL OR ([ChannelKind_ID] <> 1 AND [ProducedByStep_ID] IS NULL AND [SignalInterface_ID] IS NOT NULL));
+GO
+
+ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_ParentChannel] FOREIGN KEY ([ParentChannel_ID], [SignalInterface_ID], [ParentChannelKind_ID]) REFERENCES [dbo].[Channel] ([Stream_ID], [SignalInterface_ID], [ChannelKind_ID]);
+GO
+
+ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON);
+GO
+
+-- ----------------------------------------------------------------------------
+-- Channel origin and identity. Every channel is on a signal interface or
+-- produced by a processing step. A produced channel is not a tag: its TagName is
+-- cleared (its name is composed from its parameter and its step's name), and
+-- it is identified by (step, parameter, kind). A step consumes a given stream
+-- once. Refuses to run, changing nothing, while the data breaks one of these.
+-- Row-level security is switched off for this block and back on at its end.
+-- ----------------------------------------------------------------------------
+ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = OFF);
+GO
+
+IF EXISTS (SELECT 1 FROM [dbo].[Channel] WHERE [SignalInterface_ID] IS NULL AND [ProducedByStep_ID] IS NULL)
+BEGIN
+    ROLLBACK TRANSACTION;
+    RAISERROR('Channels exist that are neither on a signal interface nor produced by a processing step; v2.8.0 requires one or the other. Give them a signal interface or delete them, then migrate again. Nothing was changed.', 16, 1);
+    SET NOEXEC ON;
+END
+GO
+
+IF EXISTS (
+    SELECT 1 FROM [dbo].[Channel] WHERE [ProducedByStep_ID] IS NOT NULL
+    GROUP BY [ProducedByStep_ID], [Parameter_ID], [ChannelKind_ID] HAVING COUNT(*) > 1
+)
+BEGIN
+    ROLLBACK TRANSACTION;
+    RAISERROR('A processing step produced several channels for the same parameter and channel kind; v2.8.0 allows one per step, parameter and kind. Delete the duplicates, then migrate again. Nothing was changed.', 16, 1);
+    SET NOEXEC ON;
+END
+GO
+
+IF EXISTS (
+    SELECT 1 FROM [dbo].[ProcessingLineage]
+    GROUP BY [ProcessingStep_ID], [Stream_ID] HAVING COUNT(*) > 1
+)
+BEGIN
+    ROLLBACK TRANSACTION;
+    RAISERROR('A processing step has the same input stream recorded more than once in ProcessingLineage; v2.8.0 allows one edge per step and stream. Delete the duplicate edges, then migrate again. Nothing was changed.', 16, 1);
+    SET NOEXEC ON;
+END
+GO
+
+DROP INDEX [UQ_Channel_SignalStream] ON [dbo].[Channel];
+GO
+
+ALTER TABLE [dbo].[Channel] ALTER COLUMN [TagName] NVARCHAR(200) NULL;
+GO
+
+UPDATE [dbo].[Channel] SET [TagName] = NULL WHERE [ProducedByStep_ID] IS NOT NULL;
+GO
+
+EXEC sp_refreshview N'dbo.vw_ChannelResolved';
+EXEC sp_refreshview N'dbo.vw_UnlinkedChannels';
+GO
+
+ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [CK_Channel_HasOrigin] CHECK ([SignalInterface_ID] IS NOT NULL OR [ProducedByStep_ID] IS NOT NULL);
+ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [CK_Channel_TagIffNotDerived] CHECK (([ProducedByStep_ID] IS NULL AND [TagName] IS NOT NULL) OR ([ProducedByStep_ID] IS NOT NULL AND [TagName] IS NULL));
+CREATE UNIQUE INDEX [UQ_Channel_SignalStream] ON [dbo].[Channel] ([SignalInterface_ID], [TagName], [Parameter_ID], [DataProvenanceKind_ID]) WHERE [ProducedByStep_ID] IS NULL;
+CREATE UNIQUE INDEX [UQ_Channel_StepOutput] ON [dbo].[Channel] ([ProducedByStep_ID], [Parameter_ID], [ChannelKind_ID]) WHERE [ProducedByStep_ID] IS NOT NULL;
+ALTER TABLE [dbo].[ProcessingLineage] ADD CONSTRAINT [UQ_ProcessingLineage_StepStream] UNIQUE ([ProcessingStep_ID], [Stream_ID]);
+GO
+
+ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON);
 GO
 
 COMMIT TRANSACTION;

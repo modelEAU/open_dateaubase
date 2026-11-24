@@ -176,29 +176,54 @@ def find_or_create_sensor_metadata(
     return stream_id
 
 
+def _ensure_lineage_edge(cursor, step_id: int, stream_id: int) -> None:
+    """Record that ``stream_id`` is an input of ``step_id`` unless an edge says so already.
+
+    A derived channel is related to what it was made from only through its
+    step's lineage edges.
+    """
+    cursor.execute(
+        """
+        INSERT INTO [dbo].[ProcessingLineage] ([ProcessingStep_ID], [Stream_ID])
+        SELECT ?, ?
+        WHERE NOT EXISTS (
+            SELECT 1 FROM [dbo].[ProcessingLineage]
+            WHERE [ProcessingStep_ID] = ? AND [Stream_ID] = ?
+        )
+        """,
+        step_id,
+        stream_id,
+        step_id,
+        stream_id,
+    )
+
+
 def find_or_create_derived_metadata(
     conn: pyodbc.Connection,
     *,
     source_channel_id: int,
-    produced_by_step_id: int | None,
+    produced_by_step_id: int,
 ) -> int:
-    """Find or create a Channel row for a processed output stream. Returns Stream_ID.
+    """Find or create the output Channel of a processing step. Returns Stream_ID.
 
-    ``source_channel_id`` is a Stream_ID identifying the input Channel. Inherits
-    TagName and Parameter_ID from the source channel. SignalInterface_ID is set to
-    NULL (derived channels have no physical source). DataProvenanceKind_ID is set
-    to 7 (Derived). ProducedByStep_ID distinguishes independently-processed
-    variants.
+    A step's output is identified by (step, Parameter, ChannelKind); Parameter,
+    ValueKind and Unit are taken from ``source_channel_id``, a Stream_ID naming an
+    input Channel. The channel carries no TagName and no SignalInterface:
+    DataProvenanceKind_ID is set to 7 (Derived) and ProducedByStep_ID names the
+    step.
 
     On creation, a Stream row (StreamKind=Sensor) is inserted to mint the
     Stream_ID, then the Channel row is inserted with that Stream_ID as its PK, and
     the ChannelTrait set is written as the union of the source channel's existing
     traits and the producing ProcessingStep's OperationKind (ADR 0005).
+
+    The channel is related to its source only through ProcessingLineage: the
+    source is recorded as an input of the producing step when not already.
     """
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT [TagName], [Parameter_ID], [ValueKind_ID], [Unit_ID]
+        SELECT [Parameter_ID], [ValueKind_ID], [Unit_ID]
         FROM [dbo].[Channel]
         WHERE [Stream_ID] = ?
         """,
@@ -207,53 +232,45 @@ def find_or_create_derived_metadata(
     row = cursor.fetchone()
     if row is None:
         raise EntityNotFoundError(f"Source channel {source_channel_id} not found.")
-    tag_name, parameter_id, value_kind_id, unit_id = row
+    parameter_id, value_kind_id, unit_id = row
 
     _DERIVED_PROVENANCE_KIND_ID = 7  # "Derived" seed row
-
-    if produced_by_step_id is None:
-        step_filter = "[ProducedByStep_ID] IS NULL"
-        step_params: list = []
-    else:
-        step_filter = "[ProducedByStep_ID] = ?"
-        step_params = [produced_by_step_id]
+    _VALUE_CHANNEL_KIND_ID = 1
 
     cursor.execute(
-        f"""
+        """
         SELECT [Stream_ID] FROM [dbo].[Channel]
-        WHERE [SignalInterface_ID] IS NULL
-          AND [TagName] = ?
-          AND [Parameter_ID] = ?
-          AND [DataProvenanceKind_ID] = ?
-          AND {step_filter}
+        WHERE [ProducedByStep_ID] = ?
+          AND ([Parameter_ID] = ? OR ([Parameter_ID] IS NULL AND ? IS NULL))
+          AND [ChannelKind_ID] = ?
         """,
-        tag_name,
+        produced_by_step_id,
         parameter_id,
-        _DERIVED_PROVENANCE_KIND_ID,
-        *step_params,
+        parameter_id,
+        _VALUE_CHANNEL_KIND_ID,
     )
     existing = cursor.fetchone()
     if existing is not None:
+        _ensure_lineage_edge(cursor, produced_by_step_id, source_channel_id)
+        conn.commit()
         return int(existing[0])
 
     stream_id = _insert_stream(cursor, _STREAM_KIND_SENSOR)
     cursor.execute(
         """
         INSERT INTO [dbo].[Channel]
-            ([Stream_ID], [SignalInterface_ID], [TagName], [Parameter_ID],
-             [DataProvenanceKind_ID], [ProducedByStep_ID], [ValueKind_ID],
-             [Unit_ID], [ParentChannel_ID])
-        VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?)
+            ([Stream_ID], [Parameter_ID], [DataProvenanceKind_ID],
+             [ProducedByStep_ID], [ValueKind_ID], [Unit_ID])
+        VALUES (?, ?, ?, ?, ?, ?)
         """,
         stream_id,
-        tag_name,
         parameter_id,
         _DERIVED_PROVENANCE_KIND_ID,
         produced_by_step_id,
         value_kind_id or 1,
         unit_id,
-        source_channel_id,
     )
+    _ensure_lineage_edge(cursor, produced_by_step_id, source_channel_id)
 
     # Trait set = union(all input channels' traits) ∪ {producing step's OperationKind}.
     # The full input set comes from the step's ProcessingLineage edges (multi-input
@@ -262,18 +279,17 @@ def find_or_create_derived_metadata(
     # correct if lineage edges were not recorded for this step (e.g. the direct
     # provision endpoint), preserving the single-input behaviour as a floor.
     trait_ids = _get_channel_trait_set(cursor, source_channel_id)
-    if produced_by_step_id is not None:
-        trait_ids |= _get_step_input_trait_union(cursor, produced_by_step_id)
-        cursor.execute(
-            """
-            SELECT [OperationKind_ID] FROM [dbo].[ProcessingStep]
-            WHERE [ProcessingStep_ID] = ?
-            """,
-            produced_by_step_id,
-        )
-        step_row = cursor.fetchone()
-        if step_row is not None and step_row[0] is not None:
-            trait_ids.add(int(step_row[0]))
+    trait_ids |= _get_step_input_trait_union(cursor, produced_by_step_id)
+    cursor.execute(
+        """
+        SELECT [OperationKind_ID] FROM [dbo].[ProcessingStep]
+        WHERE [ProcessingStep_ID] = ?
+        """,
+        produced_by_step_id,
+    )
+    step_row = cursor.fetchone()
+    if step_row is not None and step_row[0] is not None:
+        trait_ids.add(int(step_row[0]))
     _write_channel_traits(cursor, stream_id, trait_ids)
 
     conn.commit()

@@ -121,7 +121,8 @@ class CampaignRoleIn(BaseModel):
 
 class CampaignChannelOut(BaseModel):
     channel_id: int
-    tag_name: str
+    tag_name: str | None
+    display_name: str
     parameter_id: int | None
     unit_id: int | None
     value_kind_id: int

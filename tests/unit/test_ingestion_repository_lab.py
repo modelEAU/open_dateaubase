@@ -404,7 +404,7 @@ class TestFindOrCreateSensorMetadata:
 class TestFindOrCreateDerivedMetadata:
     def test_derived_channel_writes_unioned_trait_set(self):
         # fetchone sequence:
-        #   (1) source-channel SELECT -> (TagName, Parameter_ID, ValueKind_ID, Unit_ID)
+        #   (1) source-channel SELECT -> (Parameter_ID, ValueKind_ID, Unit_ID)
         #   (2) find-existing SELECT -> None
         #   (3) _insert_stream OUTPUT -> Stream_ID = 900
         #   (4) source ChannelTrait set -> rows {2, 3}
@@ -412,7 +412,7 @@ class TestFindOrCreateDerivedMetadata:
         conn = MagicMock()
         cursor = MagicMock()
         cursor.fetchone.side_effect = [
-            ("DO-effluent", 7, 1, 5),  # source channel metadata
+            (7, 1, 5),  # source channel metadata
             None,  # derived channel does not yet exist
             (900,),  # minted Stream_ID
             (5,),  # producing step OperationKind_ID = Smoothing
@@ -467,7 +467,7 @@ class TestFindOrCreateDerivedMetadata:
         conn = MagicMock()
         cursor = MagicMock()
         cursor.fetchone.side_effect = [
-            ("pca-out", 7, 1, 5),  # source channel metadata
+            (7, 1, 5),  # source channel metadata
             None,  # derived channel does not yet exist
             (900,),  # minted Stream_ID
             (6,),  # producing step OperationKind_ID = Interpolation

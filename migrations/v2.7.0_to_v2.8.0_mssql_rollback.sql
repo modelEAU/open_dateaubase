@@ -11,8 +11,9 @@
 -- samples that differ only by their identifier. Dropped with the v2.8.0
 -- objects: calibration readings, curves and coefficients, lab analysis
 -- equipment links, sample identifiers and the recipe hash of processing steps.
--- Every other row stays. Also refuses while any event has the WeatherEvent or
--- Failure kind (ids 16 and 17), which are removed with the rest.
+-- Every other row stays, except that derived channels get their parent back and a
+-- tag (their composed name), which v2.7.0 requires. Also refuses while any event
+-- has the WeatherEvent or Failure kind (ids 16 and 17), which are removed with the rest.
 --
 -- One transaction. Row-level security is switched off for the check, which
 -- would otherwise only see the current organization's rows, and back on at the end.
@@ -101,6 +102,43 @@ BEGIN
 END
 GO
 
+-- ----------------------------------------------------------------------------
+-- Channel parents. A derived channel's parent is restored to the one channel
+-- its step took as input (the v2.7.0 meaning of ParentChannel_ID). Refuses when
+-- a step has several channel inputs: which of them was the parent is not
+-- recorded. A derived channel whose step has no channel input keeps no parent.
+-- ----------------------------------------------------------------------------
+IF EXISTS (
+    SELECT 1 FROM [dbo].[Channel] c
+    WHERE c.[ProducedByStep_ID] IS NOT NULL
+      AND (SELECT COUNT(DISTINCT l.[Stream_ID]) FROM [dbo].[ProcessingLineage] l
+           JOIN [dbo].[Channel] i ON i.[Stream_ID] = l.[Stream_ID]
+           WHERE l.[ProcessingStep_ID] = c.[ProducedByStep_ID]) > 1
+)
+BEGIN
+    ROLLBACK TRANSACTION;
+    RAISERROR('Derived channels exist whose processing step took several channels as input; v2.7.0 records one parent per derived channel and v2.8.0 does not say which. Delete those channels, then roll back again. Nothing was changed.', 16, 1);
+    SET NOEXEC ON;
+END
+GO
+
+-- ----------------------------------------------------------------------------
+-- Channel origin and identity. A derived channel gets back a tag, its composed
+-- name (parameter and step name, or the step name alone without a parameter), because v2.7.0 requires one; the tag it had
+-- before the upgrade is not recoverable. Refuses when a step produced two
+-- channels of one parameter (they would share that tag).
+-- ----------------------------------------------------------------------------
+IF EXISTS (
+    SELECT 1 FROM [dbo].[Channel] WHERE [ProducedByStep_ID] IS NOT NULL
+    GROUP BY [ProducedByStep_ID], [Parameter_ID] HAVING COUNT(*) > 1
+)
+BEGIN
+    ROLLBACK TRANSACTION;
+    RAISERROR('A processing step produced several channels for the same parameter with different channel kinds; v2.7.0 cannot tell them apart. Delete the extra channels, then roll back again. Nothing was changed.', 16, 1);
+    SET NOEXEC ON;
+END
+GO
+
 EXEC(N'ALTER SECURITY POLICY rls.OrgPolicy
     DROP FILTER PREDICATE ON dbo.[CalibrationCurve],
     DROP BLOCK PREDICATE ON dbo.[CalibrationCurve] AFTER INSERT,
@@ -121,6 +159,33 @@ DELETE FROM [dbo].[EventKind] WHERE ([EventKind_ID] = 16 AND [Name] = N'WeatherE
 DELETE FROM [dbo].[Procedures] WHERE [Procedure_ID] = 4;
 DELETE FROM [dbo].[ProcedureKind] WHERE [ProcedureKind_ID] = 6;
 DELETE FROM [dbo].[SampleCollectionKind] WHERE [SampleCollectionKind_ID] = 6;
+
+ALTER TABLE [dbo].[Channel] DROP CONSTRAINT [FK_Channel_ParentChannel];
+ALTER TABLE [dbo].[Channel] DROP CONSTRAINT [CK_Channel_ParentIsSubSignal];
+ALTER TABLE [dbo].[Channel] DROP CONSTRAINT [UQ_Channel_ParentTarget];
+ALTER TABLE [dbo].[Channel] DROP COLUMN [ParentChannelKind_ID];
+ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_ParentChannel_ID] FOREIGN KEY ([ParentChannel_ID]) REFERENCES [dbo].[Channel] ([Stream_ID]);
+UPDATE c SET c.[ParentChannel_ID] = (
+    SELECT MIN(l.[Stream_ID]) FROM [dbo].[ProcessingLineage] l
+    JOIN [dbo].[Channel] i ON i.[Stream_ID] = l.[Stream_ID]
+    WHERE l.[ProcessingStep_ID] = c.[ProducedByStep_ID]
+)
+FROM [dbo].[Channel] c
+WHERE c.[ProducedByStep_ID] IS NOT NULL;
+
+ALTER TABLE [dbo].[ProcessingLineage] DROP CONSTRAINT [UQ_ProcessingLineage_StepStream];
+DROP INDEX [UQ_Channel_StepOutput] ON [dbo].[Channel];
+DROP INDEX [UQ_Channel_SignalStream] ON [dbo].[Channel];
+ALTER TABLE [dbo].[Channel] DROP CONSTRAINT [CK_Channel_TagIffNotDerived];
+ALTER TABLE [dbo].[Channel] DROP CONSTRAINT [CK_Channel_HasOrigin];
+UPDATE c SET c.[TagName] = LEFT(CASE WHEN p.[Parameter] IS NULL THEN ps.[Name] ELSE CONCAT(p.[Parameter], N' (', ps.[Name], N')') END, 200)
+FROM [dbo].[Channel] c
+JOIN [dbo].[ProcessingStep] ps ON ps.[ProcessingStep_ID] = c.[ProducedByStep_ID]
+LEFT JOIN [dbo].[Parameter] p ON p.[Parameter_ID] = c.[Parameter_ID];
+ALTER TABLE [dbo].[Channel] ALTER COLUMN [TagName] NVARCHAR(200) NOT NULL;
+EXEC sp_refreshview N'dbo.vw_ChannelResolved';
+EXEC sp_refreshview N'dbo.vw_UnlinkedChannels';
+CREATE UNIQUE INDEX [UQ_Channel_SignalStream] ON [dbo].[Channel] ([SignalInterface_ID], [TagName], [Parameter_ID], [DataProvenanceKind_ID], [ProducedByStep_ID]);
 
 DROP INDEX [UQ_Event_Identity] ON [dbo].[Event];
 
