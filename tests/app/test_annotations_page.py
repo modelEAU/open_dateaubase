@@ -63,3 +63,18 @@ def test_create_handler_uses_stream_anchored_signature():
     assert "channel_id" not in kwargs["data"], (
         f"channel_id should be popped into stream_id, not sent in data; got {captured}"
     )
+
+
+def test_channel_option_names_the_stream_by_its_tag():
+    channel = {"channel_id": 7, "parameter_name": "TSS",
+               "equipment_identifier": "EQ-now", "tag_name": "Plant/TSS"}
+    with (
+        patch(f"{MOD}.list_channels", return_value={"items": [channel]}),
+        patch(f"{MOD}.list_annotations", return_value={"items": []}),
+    ):
+        AppTest.from_file(PAGE).run()
+        from app.pages import annotations as page
+
+        label = page._channel_label(channel)
+    assert label == "TSS - (Plant/TSS)"
+    assert page._channel_label({"channel_id": 9}) == "Channel 9"

@@ -756,18 +756,19 @@ def _render_time_strip(
 def _deployment_trace_label(item: dict) -> str:
     """URI-style label for a sensor channel.
 
-    Deployed:   Campaign › Location / Parameter (Equipment)
-    Undeployed: [undeployed] Parameter (DAS identifier)
+    Deployed:   Campaign › Location / Parameter (stream)
+    Undeployed: [undeployed] Parameter (stream)
+
+    The stream is named by its tag: one channel outlives the equipment wired to
+    it, so equipment is only the fallback for a channel without a tag.
     """
+    stream = item.get("tag_name") or item.get("equipment_identifier") or "?"
+    parameter = item.get("parameter_name") or "?"
     if not item.get("is_deployed", True):
-        parameter = item.get("parameter_name") or "?"
-        identifier = item.get("equipment_identifier") or "?"
-        return f"[undeployed] {parameter} ({identifier})"
+        return f"[undeployed] {parameter} ({stream})"
     campaign = item.get("campaign_name") or "—"
     location = item.get("sampling_point_label") or "?"
-    parameter = item.get("parameter_name") or "?"
-    equipment = item.get("equipment_identifier") or "?"
-    return f"{campaign} › {location} / {parameter} ({equipment})"
+    return f"{campaign} › {location} / {parameter} ({stream})"
 
 
 def _series_label(item: dict) -> str:
