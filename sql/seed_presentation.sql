@@ -14,6 +14,8 @@
 --                                         (the demo's hourly Apr-Jun 2026 run stays)
 --   Channel TEST_Turb-001/Turbidity-FE    2026-07-15 -> 2026-11-20, 2-hourly
 --   Channel ...::fault_flag               0/1 z-score fault flag on the raw channel
+--   Equipment TEST_Sonde-01   multiparameter sonde at the aerobic outlet: one
+--                             wire, three channels (DO, pH, temperature)
 --
 -- plus calibration / cleaning / validation events, events filed on every level
 -- a stream can sit in, one annotation of each kind and point-level quality flags.
@@ -194,6 +196,79 @@ SELECT o.obs_id, f.val, 1 FROM @FeObs o JOIN #fe f ON f.ts = o.ts;
 DROP TABLE #fe;
 
 -- ------------------------------------------------------------
+-- Multiparameter sonde at the aerobic outlet: one probe, one wire, three
+-- channels, hourly 2026-08-01 -> 2026-09-30. On 2026-09-14 03:00-15:00 the
+-- sonde hung and every channel repeated its last reading. The failure is in
+-- the data but not recorded: the labels walkthrough records it.
+-- ------------------------------------------------------------
+DECLARE @EM_Sonde INT, @EQ_Sonde INT, @SI3_ID INT, @CH_SondeDO INT, @CH_SondePH INT, @CH_SondeT INT;
+
+INSERT INTO [dbo].[EquipmentModel] ([EquipmentModel], [Manufacturer], [Method])
+VALUES (N'EXO2', N'YSI', N'Multiparameter sonde: optical dissolved oxygen, pH glass electrode, thermistor');
+SET @EM_Sonde = SCOPE_IDENTITY();
+INSERT INTO [dbo].[EquipmentModelHasParameter] ([EquipmentModel_ID], [Parameter_ID]) VALUES (@EM_Sonde, 8), (@EM_Sonde, 3), (@EM_Sonde, 4);
+
+INSERT INTO [dbo].[Equipment] ([EquipmentModel_ID], [Identifier], [SerialNumber], [Owner], [PurchaseDate])
+VALUES (@EM_Sonde, N'TEST_Sonde-01', N'EXO-2026-17', N'modelEAU Lab', '2026-07-20');
+SET @EQ_Sonde = SCOPE_IDENTITY();
+
+INSERT INTO [dbo].[SignalInterface] ([DataAcquisitionSystem_ID], [Name], [Manufacturer])
+VALUES (@DAS_ID, N'TEST_ basestation-SI-03', N'monEAU');
+SET @SI3_ID = SCOPE_IDENTITY();
+
+INSERT INTO [dbo].[Stream] ([StreamKind_ID]) VALUES (1); SET @CH_SondeDO = SCOPE_IDENTITY();
+INSERT INTO [dbo].[Stream] ([StreamKind_ID]) VALUES (1); SET @CH_SondePH = SCOPE_IDENTITY();
+INSERT INTO [dbo].[Stream] ([StreamKind_ID]) VALUES (1); SET @CH_SondeT = SCOPE_IDENTITY();
+INSERT INTO [dbo].[Channel] ([Stream_ID], [SignalInterface_ID], [TagName], [Parameter_ID], [DataProvenanceKind_ID], [ValueKind_ID], [Unit_ID])
+VALUES (@CH_SondeDO, @SI3_ID, N'TEST_Sonde-01/DO', 8, 1, 1, 1),
+       (@CH_SondePH, @SI3_ID, N'TEST_Sonde-01/pH', 3, 1, 1, 3),
+       (@CH_SondeT,  @SI3_ID, N'TEST_Sonde-01/Temperature', 4, 1, 1, 4);
+INSERT INTO [dbo].[ChannelTrait] ([Stream_ID], [OperationKind_ID])
+VALUES (@CH_SondeDO, 1), (@CH_SondePH, 1), (@CH_SondeT, 1);
+
+INSERT INTO [dbo].[EquipmentWiringHistory] ([Equipment_ID], [SignalInterface_ID], [ValidFrom], [ValidTo], [Note])
+VALUES (@EQ_Sonde, @SI3_ID, '2026-08-01T08:00:00', NULL, N'Commissioned on the third basestation interface');
+INSERT INTO [dbo].[EquipmentLocationHistory] ([Equipment_ID], [SamplingPoint_ID], [ValidFrom], [ValidTo], [Campaign_ID], [Notes])
+VALUES (@EQ_Sonde, @SP_AerobicOut, '2026-08-01T08:00:00', NULL, @CampOpsID, N'Beside TEST_Turb-002 at the aerobic outlet');
+INSERT INTO [dbo].[CampaignEquipment] ([Campaign_ID], [Equipment_ID], [Role])
+VALUES (@CampOpsID, @EQ_Sonde, N'Multiparameter sonde');
+
+CREATE TABLE #sonde (i INT PRIMARY KEY, ts DATETIME2(7) NOT NULL, do_ FLOAT NULL, ph FLOAT NULL, tc FLOAT NULL);
+
+WITH n AS (SELECT 0 AS i UNION ALL SELECT i + 1 FROM n WHERE i < 1454)
+INSERT INTO #sonde (i, ts)
+SELECT i, DATEADD(HOUR, i, '2026-08-01T09:00:00') FROM n OPTION (MAXRECURSION 0);
+
+UPDATE #sonde
+SET do_ = 2.0 + 0.6 * SIN((DATEPART(HOUR, ts) - 4) / 24.0 * 2 * PI())
+            + 0.15 * (SIN(i * 12.9898) * 43758.5453 - FLOOR(SIN(i * 12.9898) * 43758.5453) - 0.5),
+    ph  = 7.1 - 0.08 * SIN((DATEPART(HOUR, ts) - 14) / 24.0 * 2 * PI())
+            + 0.02 * (SIN(i * 78.233) * 43758.5453 - FLOOR(SIN(i * 78.233) * 43758.5453) - 0.5),
+    tc  = 21.0 - 0.06 * DATEDIFF(DAY, '2026-08-01T00:00:00', ts)
+            + 0.4 * SIN((DATEPART(HOUR, ts) - 16) / 24.0 * 2 * PI());
+
+-- the sonde hangs: every channel repeats its 02:00 reading
+UPDATE s
+SET do_ = f.do_, ph = f.ph, tc = f.tc
+FROM #sonde s
+CROSS JOIN (SELECT do_, ph, tc FROM #sonde WHERE ts = '2026-09-14T02:00:00') f
+WHERE s.ts >= '2026-09-14T03:00:00' AND s.ts <= '2026-09-14T15:00:00';
+
+DECLARE @SondeObs TABLE (obs_id INT, ts DATETIME2(7), ch INT);
+INSERT INTO [dbo].[Observation] ([Channel_ID], [LabAnalysis_ID], [Timestamp], [ValueKind_ID])
+OUTPUT INSERTED.[Observation_ID], INSERTED.[Timestamp], INSERTED.[Channel_ID] INTO @SondeObs (obs_id, ts, ch)
+SELECT c.ch, NULL, s.ts, 1
+FROM #sonde s CROSS JOIN (VALUES (@CH_SondeDO), (@CH_SondePH), (@CH_SondeT)) c(ch)
+ORDER BY c.ch, s.i;
+INSERT INTO [dbo].[Value] ([Observation_ID], [Value], [QualityCode])
+SELECT o.obs_id,
+       CASE o.ch WHEN @CH_SondeDO THEN s.do_ WHEN @CH_SondePH THEN s.ph ELSE s.tc END,
+       1
+FROM @SondeObs o JOIN #sonde s ON s.ts = o.ts;
+
+DROP TABLE #sonde;
+
+-- ------------------------------------------------------------
 -- Fault detection (static): z-score flag over the raw channel since the swap.
 -- Derived channel -> ProcessingStep -> ProcessingLineage, like the processing
 -- chain in seed_demo.sql. Value 1 = fault, 0 = fine.
@@ -284,8 +359,8 @@ INSERT INTO [dbo].[Event] ([ProcessUnit_ID], [EventKind_ID], [EventDateTimeStart
 VALUES (@PU_AX220, 3, '2026-02-17T09:00:00', 0, '2026-02-17T12:00:00', @PersonTechID, @PersonTechID, N'Blower B-2 tripped on overload; dissolved oxygen in the aerobic zone fell below 0.5 mg/L until it was restarted.');
 
 INSERT INTO [dbo].[Event] ([Site_ID], [EventKind_ID], [EventDateTimeStart], [IsInstantaneous], [EventDateTimeEnd], [PerformedByPerson_ID], [RecordedByPerson_ID], [Notes])
-VALUES (@SiteID, 15, '2025-09-12T14:00:00', 0, '2025-09-13T06:00:00', @PersonProfID, @PersonTechID, N'Storm event: 38 mm in 6 hours. Plant switched to storm mode, primary bypass open at the peak.'),
-       (@SiteID, 15, '2026-08-20T14:00:00', 0, '2026-08-21T06:00:00', @PersonProfID, @PersonTechID, N'Storm event: 24 mm in 4 hours. Step-feed operation, final effluent turbidity raised for the night.');
+VALUES (@SiteID, 16, '2025-09-12T14:00:00', 0, '2025-09-13T06:00:00', @PersonProfID, @PersonTechID, N'Storm event: 38 mm in 6 hours. Plant switched to storm mode, primary bypass open at the peak.');
+-- The 2026-08-20 storm is in the data but not recorded: the labels walkthrough records it.
 
 INSERT INTO [dbo].[Event] ([Campaign_ID], [EventKind_ID], [EventDateTimeStart], [IsInstantaneous], [EventDateTimeEnd], [PerformedByPerson_ID], [RecordedByPerson_ID], [Notes])
 VALUES (@CampAID, 15, '2025-04-22T08:00:00', 0, '2025-04-24T08:00:00', @PersonPhDID, @PersonPhDID, N'Intensive sampling: autosamplers at the influent and primary effluent, one grab every 2 hours for 48 hours.'),
