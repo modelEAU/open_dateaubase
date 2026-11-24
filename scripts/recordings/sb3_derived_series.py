@@ -15,7 +15,7 @@ def main() -> None:
         # 1. The raw signal, with a few odd spikes.
         r.open_page("Visualize Data", "Add streams")
         r.set_window(*WINDOW)
-        r.add_stream("Turbidity", "Aerobic zone outlet / Turbidity (TEST_Turb-001)")
+        r.add_stream("Turbidity", "Aerobic zone outlet / Turbidity (TEST_Turb-001/Turbidity)")
         r.reveal(r.chart())
         r.shot("1_raw")
         r.pause(3)

@@ -14,7 +14,7 @@ def main() -> None:
         # 1. One turbidity stream over two years.
         r.open_page("Visualize Data", "Add streams")
         r.set_window(*WINDOW)
-        r.add_stream("Turbidity", "Influent / Turbidity (TEST_Turb-001)")
+        r.add_stream("Turbidity", "Influent / Turbidity (TEST_Turb-001/Turbidity)")
         r.reveal(r.chart())
         r.shot("1_stream")
         r.pause(3)

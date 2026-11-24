@@ -14,7 +14,7 @@ def main() -> None:
         # 1a. The swap that already happened, in the stream's story.
         r.open_page("Visualize Data", "Add streams")
         r.set_window(*WINDOW)
-        r.add_stream("Turbidity", "Influent / Turbidity (TEST_Turb-001)")
+        r.add_stream("Turbidity", "Influent / Turbidity (TEST_Turb-001/Turbidity)")
         inspect = page.get_by_role("button", name="🔬").first
         r.reveal(inspect)
         inspect.click()
@@ -72,8 +72,8 @@ def main() -> None:
         # 3. Two streams, one sensor; one stream, two sensors.
         r.open_page("Visualize Data", "Add streams")
         r.set_window(*WINDOW)
-        r.add_stream("Turbidity", "Influent / Turbidity (TEST_Turb-001)")
-        r.add_stream("Turbidity", "Final effluent / Turbidity (TEST_Turb-001)")
+        r.add_stream("Turbidity", "Influent / Turbidity (TEST_Turb-001/Turbidity)")
+        r.add_stream("Turbidity", "Final effluent / Turbidity (TEST_Turb-001/Turbidity-FE)")
         r.reveal(r.chart())
         r.shot("3_two_streams")
         r.pause(4)

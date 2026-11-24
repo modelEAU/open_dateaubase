@@ -20,7 +20,7 @@ def main() -> None:
         window = ("2025-02-10", "2025-03-20")
         r.open_page("Visualize Data", "Add streams")
         r.set_window(*window)
-        r.add_stream("Turbidity", "Influent / Turbidity (TEST_Turb-001)")
+        r.add_stream("Turbidity", "Influent / Turbidity (TEST_Turb-001/Turbidity)")
         r.reveal(r.chart())
         r.shot("1_window")
         r.pause(3)
