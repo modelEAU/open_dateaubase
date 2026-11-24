@@ -66,7 +66,10 @@ def service_principal(token: dict) -> dict:
     return {
         "user_id": 0,
         "email": "service@open-dateaubase",
+        "first_name": None,
+        "last_name": None,
         "full_name": token["label"],
+        "person_id": None,
         "is_active": True,
         "is_verified": True,
         "is_platform_admin": False,
@@ -113,15 +116,16 @@ class AuthService:
             )
 
         org_id = self.repo.first_org_id(user["user_id"])
+        person_id = None
         if org_id is not None:
             self.repo.enter_org(org_id)
-            self.repo.ensure_person(user["email"], user["full_name"])
+            person_id = self.repo.org_membership(user["user_id"], org_id)["person_id"]
         token = self._generate_token(user["user_id"], user["email"], org_id)
 
         return {
             "access_token": token,
             "token_type": "bearer",
-            "user": self._public_user(user),
+            "user": {**self._public_user(user), "person_id": person_id},
             "org_id": org_id,
         }
 
@@ -169,7 +173,9 @@ class AuthService:
             "campaign_role": campaign_role,
         }
 
-    def accept_invite(self, token: str, email: str, password: str, full_name: str | None) -> dict:
+    def accept_invite(
+        self, token: str, email: str, password: str, first_name: str | None, last_name: str | None
+    ) -> dict:
         """Join the invite's organization, creating the account if the e-mail has none.
 
         An existing account proves itself with its password. A campaign invite
@@ -189,12 +195,14 @@ class AuthService:
         user = self.repo.get_user_by_email(email)
         member = False
         if user is None:
-            if not full_name:
+            if not (first_name and last_name):
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    detail="A full name is required to create an account.",
+                    detail="A first name and a last name are required to create an account.",
                 )
-            user = self.repo.create_user(email=email, full_name=full_name, password_hash=self._hash_password(password))
+            user = self.repo.create_user(
+                email=email, first_name=first_name, last_name=last_name, password_hash=self._hash_password(password)
+            )
         elif not self._verify_password(password, user["password_hash"]):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
         elif not user["is_active"]:
@@ -206,37 +214,38 @@ class AuthService:
                 )
             member = True
 
-        if not member:
-            self.repo.add_membership(user["user_id"], org_id, invite["role"])
-        self.repo.set_invite_acceptor(invite["invite_id"], user["user_id"])
         self.repo.enter_org(org_id)
-        self.repo.ensure_person(user["email"], user["full_name"])
+        person_id = self.repo.org_membership(user["user_id"], org_id)["person_id"] if member else None
+        if not member:
+            person_id = self.repo.join_org(user, org_id, invite["role"])
+        self.repo.set_invite_acceptor(invite["invite_id"], user["user_id"])
         if invite.get("campaign_id") is not None:
             self.repo.add_campaign_role(invite["campaign_id"], user["user_id"], invite["campaign_role"])
         return {
             "access_token": self._generate_token(user["user_id"], user["email"], org_id),
             "token_type": "bearer",
-            "user": self._public_user(user),
+            "user": {**self._public_user(user), "person_id": person_id},
             "org_id": org_id,
             "invite_id": invite["invite_id"],
         }
 
-    def set_up(self, email: str, full_name: str, password: str, org_name: str) -> dict:
+    def set_up(self, email: str, first_name: str, last_name: str, password: str, org_name: str) -> dict:
         """Create a new install's first organization and its admin, a platform admin.
 
         Run inside a transaction on an unstamped connection; the connection ends
         stamped with the new organization.
         """
         org_id = self.repo.create_org(org_name)
-        user = self.repo.create_user(email=email, full_name=full_name, password_hash=self._hash_password(password))
+        user = self.repo.create_user(
+            email=email, first_name=first_name, last_name=last_name, password_hash=self._hash_password(password)
+        )
         self.repo.grant_platform_admin(user["user_id"])
-        self.repo.add_membership(user["user_id"], org_id, "admin")
         self.repo.enter_org(org_id)
-        self.repo.ensure_person(user["email"], user["full_name"])
+        person_id = self.repo.join_org(user, org_id, "admin")
         return {
             "access_token": self._generate_token(user["user_id"], user["email"], org_id),
             "token_type": "bearer",
-            "user": self._public_user({**user, "is_platform_admin": True}),
+            "user": {**self._public_user({**user, "is_platform_admin": True}), "person_id": person_id},
             "org_id": org_id,
         }
 
@@ -266,15 +275,21 @@ class AuthService:
         public = self._public_user(user)
         org = payload.get("org")
         org_id = int(org) if org is not None else None
-        role = None
+        role = person_id = None
         if org_id is not None:
-            role = "admin" if public["is_platform_admin"] else self.repo.org_role(public["user_id"], org_id)
-        return {**public, "org_id": org_id, "role": role}
+            membership = self.repo.org_membership(public["user_id"], org_id)
+            if membership:
+                role, person_id = membership["role"], membership["person_id"]
+            if public["is_platform_admin"]:
+                role = "admin"
+        return {**public, "org_id": org_id, "role": role, "person_id": person_id}
 
     def _public_user(self, user: dict) -> dict:
         return {
             "user_id": user["user_id"],
             "email": user["email"],
+            "first_name": user["first_name"],
+            "last_name": user["last_name"],
             "full_name": user["full_name"],
             "is_active": user["is_active"],
             "is_verified": user["is_verified"],

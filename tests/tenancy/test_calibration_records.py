@@ -407,15 +407,21 @@ def _values(offset: float = 0.0) -> list[dict]:
     return [{"timestamp": datetime(2026, 5, d), "value": d + offset} for d in (1, 2, 3)]
 
 
+def _person(db, name: str) -> int:
+    person_id = _scalar(db, "INSERT INTO dbo.Person (FirstName, LastName) OUTPUT INSERTED.Person_ID VALUES (?, N'Test')", name)
+    db.commit()
+    return person_id
+
+
 def _runs(db) -> tuple[int, int]:
     return _count(db, "ProcessingStep"), _count(db, "Channel")
 
 
 def test_saving_the_same_recipe_twice_is_one_run(db, world) -> None:
     recipe = {"events": [{"event_id": 1, "basis": "reported"}]}
-    first = reconstruction_repository.upsert_reconstructed_series(db, world.channel, recipe, _values())
+    first = reconstruction_repository.upsert_reconstructed_series(db, world.channel, recipe, _values(), None)
     counts = _runs(db)
-    second = reconstruction_repository.upsert_reconstructed_series(db, world.channel, recipe, _values())
+    second = reconstruction_repository.upsert_reconstructed_series(db, world.channel, recipe, _values(), None)
     assert (first["status"], second["status"]) == ("created", "unchanged")
     assert second["channel_id"] == first["channel_id"] and second["rows_written"] == 0
     assert _runs(db) == counts
@@ -423,9 +429,9 @@ def test_saving_the_same_recipe_twice_is_one_run(db, world) -> None:
 
 def test_a_changed_history_is_a_new_run_and_the_old_one_stays(db, world) -> None:
     recipe = {"events": [{"event_id": 1, "basis": "reported"}]}
-    first = reconstruction_repository.upsert_reconstructed_series(db, world.channel, recipe, _values())
+    first = reconstruction_repository.upsert_reconstructed_series(db, world.channel, recipe, _values(), None)
     changed = reconstruction_repository.upsert_reconstructed_series(
-        db, world.channel, {"events": [{"event_id": 1, "basis": "estimated"}]}, _values()
+        db, world.channel, {"events": [{"event_id": 1, "basis": "estimated"}]}, _values(), None
     )
     assert changed["status"] == "created"
     assert changed["channel_id"] != first["channel_id"]
@@ -437,21 +443,21 @@ def test_a_changed_history_is_a_new_run_and_the_old_one_stays(db, world) -> None
 
 def test_the_same_parameters_with_other_values_are_a_new_run(db, world) -> None:
     recipe = {"events": []}
-    first = reconstruction_repository.upsert_reconstructed_series(db, world.channel, recipe, _values())
-    other = reconstruction_repository.upsert_reconstructed_series(db, world.channel, recipe, _values(0.5))
+    first = reconstruction_repository.upsert_reconstructed_series(db, world.channel, recipe, _values(), None)
+    other = reconstruction_repository.upsert_reconstructed_series(db, world.channel, recipe, _values(0.5), None)
     assert other["channel_id"] != first["channel_id"]
 
 
 def test_the_key_order_of_a_recipe_does_not_make_a_new_run(db, world) -> None:
-    first = reconstruction_repository.upsert_reconstructed_series(db, world.channel, {"a": 1, "b": 2}, _values())
-    again = reconstruction_repository.upsert_reconstructed_series(db, world.channel, {"b": 2, "a": 1}, _values())
+    first = reconstruction_repository.upsert_reconstructed_series(db, world.channel, {"a": 1, "b": 2}, _values(), None)
+    again = reconstruction_repository.upsert_reconstructed_series(db, world.channel, {"b": 2, "a": 1}, _values(), None)
     assert again["status"] == "unchanged" and again["channel_id"] == first["channel_id"]
 
 
 def test_a_reconstructed_channel_cannot_be_reconstructed(db, world) -> None:
-    run = reconstruction_repository.upsert_reconstructed_series(db, world.channel, {"x": 1}, _values())
+    run = reconstruction_repository.upsert_reconstructed_series(db, world.channel, {"x": 1}, _values(), None)
     with pytest.raises(ValueError, match="itself a reconstruction"):
-        reconstruction_repository.upsert_reconstructed_series(db, run["channel_id"], {"x": 1}, _values())
+        reconstruction_repository.upsert_reconstructed_series(db, run["channel_id"], {"x": 1}, _values(), None)
     db.rollback()
 
 
@@ -487,3 +493,12 @@ def test_a_reconstruction_step_needs_its_recipe(db, columns, values) -> None:
     with pytest.raises(pyodbc.IntegrityError, match="CK_ProcessingStep_ReconstructionRecipe"):
         db.cursor().execute(f"INSERT INTO dbo.ProcessingStep {columns} VALUES {values}")
     db.rollback()
+
+
+def test_a_run_records_the_person_who_ran_it_and_a_repeat_by_another_changes_nothing(db, world) -> None:
+    ada, bo = _person(db, "Ada"), _person(db, "Bo")
+    first = reconstruction_repository.upsert_reconstructed_series(db, world.channel, {"x": 1}, _values(), ada)
+    again = reconstruction_repository.upsert_reconstructed_series(db, world.channel, {"x": 1}, _values(), bo)
+    executor = "SELECT ExecutedByPerson_ID FROM dbo.ProcessingStep WHERE ProcessingStep_ID = ?"
+    assert again["status"] == "unchanged"
+    assert _scalar(db, executor, first["processing_step_id"]) == ada

@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 import pyodbc
 
+from ..display_name import display_name
 from . import temporal_history_repository
 
 _CAMPAIGN_SELECT = """
@@ -224,14 +225,14 @@ def collaborator_role(conn: pyodbc.Connection, campaign_id: int, user_id: int) -
 def list_collaborators(conn: pyodbc.Connection, campaign_id: int) -> list[dict]:
     cursor = conn.cursor()
     rows = cursor.execute(
-        "SELECT ua.[UserAccount_ID], ua.[Email], ua.[FullName], cm.[Role]"
+        "SELECT ua.[UserAccount_ID], ua.[Email], ua.[FirstName], ua.[LastName], cm.[Role]"
         " FROM [dbo].[CampaignMembership] cm"
         " JOIN [dbo].[UserAccount] ua ON ua.[UserAccount_ID] = cm.[UserAccount_ID]"
-        " WHERE cm.[Campaign_ID] = ? ORDER BY ua.[FullName]",
+        " WHERE cm.[Campaign_ID] = ? ORDER BY ua.[LastName], ua.[FirstName]",
         campaign_id,
     ).fetchall()
     cursor.close()
-    return [{"user_id": r[0], "email": r[1], "full_name": r[2], "role": r[3]} for r in rows]
+    return [{"user_id": r[0], "email": r[1], "full_name": display_name(r[2], r[3]), "role": r[4]} for r in rows]
 
 
 def set_collaborator(conn: pyodbc.Connection, campaign_id: int, user_id: int, role: str) -> None:

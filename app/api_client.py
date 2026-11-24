@@ -1587,9 +1587,17 @@ def remove_parameter_unit(parameter_id: int, unit_id: int) -> None:
 # ---------------------------------------------------------------------------
 
 
-def accept_invite(token: str, email: str, password: str, full_name: str | None = None) -> dict:
-    """Join an organization with an invite; ``full_name`` creates a new account."""
-    body = {"token": token, "email": email, "password": password, "full_name": full_name or None}
+def accept_invite(
+    token: str, email: str, password: str, first_name: str | None = None, last_name: str | None = None
+) -> dict:
+    """Join an organization with an invite; first and last name create a new account."""
+    body = {
+        "token": token,
+        "email": email,
+        "password": password,
+        "first_name": (first_name or "").strip() or None,
+        "last_name": (last_name or "").strip() or None,
+    }
     return _request("POST", "/auth/invites/accept", json=body)
 
 
@@ -1601,12 +1609,15 @@ def setup_needed() -> bool:
         return False
 
 
-def complete_setup(code: str, email: str, full_name: str, password: str, org_name: str, load_demo: bool) -> dict:
+def complete_setup(
+    code: str, email: str, first_name: str, last_name: str, password: str, org_name: str, load_demo: bool
+) -> dict:
     """Create the install's first platform admin and organization; returns their bearer token."""
     body = {
         "code": code,
         "email": email,
-        "full_name": full_name,
+        "first_name": first_name,
+        "last_name": last_name,
         "password": password,
         "org_name": org_name,
         "load_demo": load_demo,

@@ -15,11 +15,16 @@ table:
       max_length: 255
       nullable: false
       description: "Unique e-mail address used for login"
-    - name: FullName
+    - name: FirstName
       logical_type: string
       max_length: 255
       nullable: false
-      description: "Display name of the user"
+      description: "First name, asked at sign-up. The person this login is in each organization is created from it. The display name is composed from first and last name."
+    - name: LastName
+      logical_type: string
+      max_length: 100
+      nullable: false
+      description: "Last name, asked at sign-up; see FirstName"
     - name: PasswordHash
       logical_type: string
       max_length: 255

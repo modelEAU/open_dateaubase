@@ -21,7 +21,9 @@ def _user(**kwargs) -> dict:
     return {
         "user_id": 1,
         "email": "alice@example.com",
-        "full_name": "Alice",
+        "first_name": "Alice",
+        "last_name": "Liddell",
+        "full_name": "Alice Liddell",
         "password_hash": "",
         "is_active": True,
         "is_verified": True,
@@ -121,7 +123,7 @@ def test_middleware_puts_token_org_on_request_state():
     assert seen["org"] == 3
 
 
-def test_login_enters_the_org_before_creating_the_person():
+def test_login_enters_the_org_and_writes_no_person():
     repo = MagicMock()
     svc = AuthService(repo)
     repo.get_user_by_email.return_value = _user(password_hash=svc._hash_password("pw"))
@@ -129,12 +131,11 @@ def test_login_enters_the_org_before_creating_the_person():
 
     svc.login("alice@example.com", "pw")
 
-    calls = [c[0] for c in repo.method_calls]
-    assert calls.index("enter_org") < calls.index("ensure_person")
     repo.enter_org.assert_called_once_with(7)
+    repo.join_org.assert_not_called()
 
 
-def test_login_without_membership_creates_no_person():
+def test_login_without_membership_enters_no_org():
     repo = MagicMock()
     svc = AuthService(repo)
     repo.get_user_by_email.return_value = _user(password_hash=svc._hash_password("pw"))
@@ -142,11 +143,12 @@ def test_login_without_membership_creates_no_person():
 
     svc.login("alice@example.com", "pw")
 
-    repo.ensure_person.assert_not_called()
+    repo.join_org.assert_not_called()
     repo.enter_org.assert_not_called()
 
 
-def test_switch_org_endpoint_ensures_person_in_the_new_org(client_with_repo):
+def test_switching_org_writes_no_person(client_with_repo):
+    """A person comes with joining; entering an organization, as a platform admin too, adds none."""
     client, repo = client_with_repo
     repo.is_member.return_value = True
     person_repo = MagicMock()
@@ -159,7 +161,7 @@ def test_switch_org_endpoint_ensures_person_in_the_new_org(client_with_repo):
 
     assert resp.status_code == 200
     get_connection.assert_called_once_with(9, user_id=0)
-    person_repo.ensure_person.assert_called_once()
+    assert person_repo.mock_calls == []
     get_connection.return_value.close.assert_called_once()
 
 
@@ -196,3 +198,15 @@ def test_orgs_for_a_service_token_is_only_its_own(client_with_repo):
     assert [o["org_id"] for o in resp.json()] == [1]
     repo.list_orgs.assert_not_called()
     repo.org_name.assert_called_once_with(1)
+
+
+def test_login_names_the_person_the_user_is_in_the_entered_org():
+    repo = MagicMock()
+    svc = AuthService(repo)
+    repo.get_user_by_email.return_value = _user(password_hash=svc._hash_password("pw"))
+    repo.first_org_id.return_value = 7
+    repo.org_membership.return_value = {"role": "member", "person_id": 12}
+
+    result = svc.login("alice@example.com", "pw")
+
+    assert result["user"]["person_id"] == 12

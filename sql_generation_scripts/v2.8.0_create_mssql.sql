@@ -1,6 +1,6 @@
 -- Baseline CREATE script for schema v2.8.0
 -- Platform: mssql
--- Generated: 2026-11-24 17:42:19 UTC
+-- Generated: 2026-11-24 17:48:26 UTC
 
 CREATE TABLE [dbo].[AnnotationKind] (
     [AnnotationKind_ID] INT NOT NULL,
@@ -186,7 +186,8 @@ CREATE TABLE [dbo].[Unit] (
 CREATE TABLE [dbo].[UserAccount] (
     [UserAccount_ID] INT IDENTITY(1,1) NOT NULL,
     [Email] NVARCHAR(255) NOT NULL,
-    [FullName] NVARCHAR(255) NOT NULL,
+    [FirstName] NVARCHAR(255) NOT NULL,
+    [LastName] NVARCHAR(100) NOT NULL,
     [PasswordHash] NVARCHAR(255) NOT NULL,
     [IsActive] BIT NOT NULL DEFAULT 1,
     [IsVerified] BIT NOT NULL DEFAULT 1,
@@ -678,10 +679,12 @@ CREATE TABLE [dbo].[Membership] (
     [Membership_ID] INT IDENTITY(1,1) NOT NULL,
     [UserAccount_ID] INT NOT NULL,
     [Organization_ID] INT NOT NULL,
+    [Person_ID] INT NOT NULL,
     [Role] NVARCHAR(10) NOT NULL,
     [CreatedAt] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
     CONSTRAINT [PK_Membership] PRIMARY KEY ([Membership_ID]),
     CONSTRAINT [UQ_Membership_User_Org] UNIQUE ([UserAccount_ID], [Organization_ID]),
+    CONSTRAINT [UQ_Membership_Person] UNIQUE ([Person_ID]),
     CONSTRAINT [CK_Membership_Role] CHECK ([Role] IN ('admin', 'member', 'guest'))
 );
 
@@ -719,13 +722,14 @@ CREATE TABLE [dbo].[Person] (
     [Company] NVARCHAR(MAX),
     [Role] NVARCHAR(255),
     [AssignedFunctions] NVARCHAR(MAX),
-    [Email] NVARCHAR(100),
+    [Email] NVARCHAR(255),
     [Phone] NVARCHAR(100),
     [Linkedin] NVARCHAR(100),
     [Website] NVARCHAR(60),
     [IsActive] BIT NOT NULL DEFAULT 1,
     [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
-    CONSTRAINT [PK_Person] PRIMARY KEY ([Person_ID])
+    CONSTRAINT [PK_Person] PRIMARY KEY ([Person_ID]),
+    CONSTRAINT [UQ_Person_Person_Org] UNIQUE ([Person_ID], [OrgId])
 );
 
 CREATE TABLE [dbo].[Procedures] (
@@ -1092,6 +1096,7 @@ CREATE INDEX [IX_Observation_OrgId] ON [dbo].[Observation] ([OrgId]);
 
 
 
+CREATE UNIQUE INDEX [UQ_Person_Org_Email] ON [dbo].[Person] ([OrgId], [Email]) WHERE [Email] IS NOT NULL;
 CREATE INDEX [IX_Person_OrgId] ON [dbo].[Person] ([OrgId]);
 
 
@@ -1284,6 +1289,7 @@ ALTER TABLE [dbo].[Laboratory] ADD CONSTRAINT [FK_Laboratory_Site_ID] FOREIGN KE
 ALTER TABLE [dbo].[LandUse] ADD CONSTRAINT [FK_LandUse_Watershed_ID] FOREIGN KEY ([Watershed_ID]) REFERENCES [dbo].[Watershed] ([Watershed_ID]);
 ALTER TABLE [dbo].[Membership] ADD CONSTRAINT [FK_Membership_UserAccount_ID] FOREIGN KEY ([UserAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
 ALTER TABLE [dbo].[Membership] ADD CONSTRAINT [FK_Membership_Organization_ID] FOREIGN KEY ([Organization_ID]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[Membership] ADD CONSTRAINT [FK_Membership_Person_Org] FOREIGN KEY ([Person_ID], [Organization_ID]) REFERENCES [dbo].[Person] ([Person_ID], [OrgId]);
 ALTER TABLE [dbo].[Observation] ADD CONSTRAINT [FK_Observation_Channel_ID] FOREIGN KEY ([Channel_ID]) REFERENCES [dbo].[Channel] ([Stream_ID]);
 ALTER TABLE [dbo].[Observation] ADD CONSTRAINT [FK_Observation_LabAnalysis_ID] FOREIGN KEY ([LabAnalysis_ID]) REFERENCES [dbo].[LabAnalysis] ([LabAnalysis_ID]);
 ALTER TABLE [dbo].[Observation] ADD CONSTRAINT [FK_Observation_ValueKind_ID] FOREIGN KEY ([ValueKind_ID]) REFERENCES [dbo].[ValueKind] ([ValueKind_ID]);
@@ -1569,4 +1575,4 @@ LEFT JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = elh.[SamplingPoint
 GO
 -- Schema version stamp (from schema_dictionary/version.yaml)
 INSERT INTO [dbo].[SchemaVersion] ([Version], [Description])
-VALUES (N'2.8.0', N'Calibration and validation: calibration readings and curves on events; standards and in situ measurements recorded without a sampling point; links from lab analyses to equipment and from lab experiments to events; and reconstructed series identified by their recipe. A channel''s parent is only ever the value channel that a status, alarm or uncertainty channel accompanies. EventKind gains WeatherEvent (storms, snowmelt) and Failure (unplanned loss of function).');
+VALUES (N'2.8.0', N'Calibration and validation: calibration readings and curves on events; standards and in situ measurements without a sampling point; lab analyses linked to equipment and lab experiments to events; reconstructed series identified by their recipe. A channel''s parent is only the value channel a sub-signal accompanies. EventKind gains WeatherEvent and Failure. Each login is linked to its person in every organization it belongs to.');

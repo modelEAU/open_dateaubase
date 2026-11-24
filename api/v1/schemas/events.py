@@ -68,7 +68,6 @@ class EventIn(BaseModel):
     start_datetime: datetime
     end_datetime: Optional[datetime] = None
     performed_by_person_id: Optional[int] = None
-    recorded_by_person_id: Optional[int] = None
     notes: Optional[str] = None
     # Exclusive-arc target FKs — exactly one must be provided
     channel_id: Optional[int] = None
@@ -101,7 +100,6 @@ class EventPatch(BaseModel):
     start_datetime: Optional[datetime] = None
     end_datetime: Optional[datetime] = None
     performed_by_person_id: Optional[int] = None
-    recorded_by_person_id: Optional[int] = None
     notes: Optional[str] = None
     channel_id: Optional[int] = None
     equipment_id: Optional[int] = None

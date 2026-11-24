@@ -15,7 +15,6 @@ class ReconstructedSeriesIn(BaseModel):
 
     method_parameters: dict
     values: list[ValueItem] = Field(min_length=1)
-    executed_by_person_id: int | None = None
 
 
 class ReconstructedSeriesOut(BaseModel):

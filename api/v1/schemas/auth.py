@@ -22,6 +22,8 @@ class SwitchOrgRequest(BaseModel):
 class UserOut(BaseModel):
     user_id: int
     email: str
+    first_name: str | None = None
+    last_name: str | None = None
     full_name: str
     is_active: bool
     is_verified: bool
@@ -30,6 +32,9 @@ class UserOut(BaseModel):
     updated_at: datetime
     org_id: int | None = None
     role: str | None = None
+    person_id: int | None = Field(
+        default=None, description="The person this login is in the active organization; none for a platform admin who is not a member."
+    )
 
 
 class OrgChoice(BaseModel):
@@ -62,13 +67,14 @@ class InviteOut(BaseModel):
 
 
 class AcceptInviteRequest(BaseModel):
-    """Accept an invite as a new account (give ``full_name``) or as an existing
-    account (its e-mail and password)."""
+    """Accept an invite as a new account (give ``first_name`` and ``last_name``) or as
+    an existing account (its e-mail and password)."""
 
     token: str
     email: str
     password: str = Field(min_length=8, max_length=255)
-    full_name: str | None = Field(default=None, min_length=1, max_length=255)
+    first_name: str | None = Field(default=None, min_length=1, max_length=255)
+    last_name: str | None = Field(default=None, min_length=1, max_length=100)
 
 
 class OrgIn(BaseModel):
@@ -88,7 +94,8 @@ class SetupIn(BaseModel):
 
     code: str
     email: str
-    full_name: str = Field(min_length=1, max_length=255)
+    first_name: str = Field(min_length=1, max_length=255)
+    last_name: str = Field(min_length=1, max_length=100)
     password: str = Field(min_length=8, max_length=255)
     org_name: str = Field(min_length=1, max_length=255)
     load_demo: bool = False

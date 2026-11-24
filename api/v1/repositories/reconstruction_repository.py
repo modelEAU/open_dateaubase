@@ -67,9 +67,11 @@ def upsert_reconstructed_series(
     source_channel_id: int,
     method_parameters: dict,
     values: list[dict],
-    executed_by_person_id: int | None = None,
+    executed_by_person_id: int | None,
 ) -> dict:
     """Record a reconstruction run, or find the run that already has this recipe.
+
+    ``executed_by_person_id`` is the person who ran it; None for an automated run.
 
     Step, channel and values are written in one transaction. When a concurrent
     save records the same recipe first, the unique index rejects this one and

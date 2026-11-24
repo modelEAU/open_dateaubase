@@ -257,3 +257,182 @@ def test_migration_refuses_duplicate_events(scratch_db):  # noqa: F811
 
     assert _schema(old) == before_schema
     assert old.execute("SELECT MAX(Version) FROM dbo.SchemaVersion").fetchone()[0] == "2.7.0"
+
+
+# ---- logins linked to their person -------------------------------------------
+
+LOGIN_ROWS_V270 = """
+INSERT INTO dbo.Organization (Name) VALUES (N'Org'), (N'Other org');
+INSERT INTO dbo.UserAccount (Email, FullName, PasswordHash) VALUES
+    (N'ada@example.org', N'Ada Lovelace', N'x'), (N'grace@example.org', N'Grace Brewster Hopper', N'x');
+EXEC sp_set_session_context N'OrgId', 1;
+INSERT INTO dbo.Person (FirstName, LastName, Email) VALUES (N'Ada', N'Lovelace', N'ada@example.org');
+INSERT INTO dbo.Person (FirstName, LastName, Email) VALUES (N'Grace', N'Hopper', N'grace@example.org');
+INSERT INTO dbo.Person (FirstName, LastName, Email) VALUES (N'Someone', N'Else', N'else@example.org');
+INSERT INTO dbo.Membership (UserAccount_ID, Organization_ID, Role)
+    SELECT UserAccount_ID, 1, N'admin' FROM dbo.UserAccount;
+INSERT INTO dbo.Membership (UserAccount_ID, Organization_ID, Role)
+    SELECT UserAccount_ID, 2, N'member' FROM dbo.UserAccount WHERE Email = N'ada@example.org';
+"""
+LOGIN_QUERY = """
+SELECT ua.Email, ua.FirstName, ua.LastName, m.Organization_ID, p.Person_ID, p.FirstName, p.LastName, p.OrgId
+FROM dbo.Membership m JOIN dbo.UserAccount ua ON ua.UserAccount_ID = m.UserAccount_ID
+JOIN dbo.Person p ON p.Person_ID = m.Person_ID ORDER BY ua.Email, m.Organization_ID
+"""
+
+
+def _persons(db) -> int:
+    return db.execute("SELECT COUNT(*) FROM dbo.Person").fetchone()[0]
+
+
+def test_logins_take_their_person_in_every_organization(scratch_db):  # noqa: F811
+    old = _build(scratch_db, V270)
+    _run(old, LOGIN_ROWS_V270)
+    before_schema = _schema(old)
+    old.execute("ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = OFF)")
+    persons_before = _persons(old)
+    old.execute("ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON)")
+
+    _run(old, FORWARD)
+
+    old.execute("ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = OFF)")
+    rows = [tuple(r) for r in old.execute(LOGIN_QUERY).fetchall()]
+    assert [(r[0], r[1], r[2], r[3], r[5], r[6], r[7]) for r in rows] == [
+        ("ada@example.org", "Ada", "Lovelace", 1, "Ada", "Lovelace", 1),
+        ("ada@example.org", "Ada", "Lovelace", 2, "Ada", "Lovelace", 2),  # no person there yet: made from the account
+        ("grace@example.org", "Grace", "Hopper", 1, "Grace", "Hopper", 1),  # the person is linked, not copied
+    ]
+    assert _persons(old) == persons_before + 1
+    old.execute("ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON)")
+    assert old.execute("SELECT is_enabled FROM sys.security_policies").fetchone()[0]
+    assert _schema(old) == _schema(_build(scratch_db, V280))
+
+    _run(old, ROLLBACK)
+    assert _schema(old) == before_schema
+    old.execute("ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = OFF)")
+    assert _persons(old) == persons_before + 1  # people are kept
+    assert [r[0] for r in old.execute("SELECT FullName FROM dbo.UserAccount ORDER BY Email").fetchall()] == [
+        "Ada Lovelace",
+        "Grace Hopper",
+    ]
+
+
+LOGIN_REFUSALS = {
+    "account_without_a_person": (
+        "INSERT INTO dbo.UserAccount (Email, FullName, PasswordHash) VALUES (N'nobody@example.org', N'No Body', N'x');"
+        "INSERT INTO dbo.Membership (UserAccount_ID, Organization_ID, Role) SELECT UserAccount_ID, 1, N'member' FROM dbo.UserAccount;",
+        "nobody@example.org",
+    ),
+    "person_without_a_last_name": (
+        "INSERT INTO dbo.UserAccount (Email, FullName, PasswordHash) VALUES (N'mono@example.org', N'Mono', N'x');"
+        "INSERT INTO dbo.Person (FirstName, Email) VALUES (N'Mono', N'mono@example.org');"
+        "INSERT INTO dbo.Membership (UserAccount_ID, Organization_ID, Role) SELECT UserAccount_ID, 1, N'member' FROM dbo.UserAccount;",
+        "mono@example.org",
+    ),
+    "two_people_in_two_organizations": (
+        "INSERT INTO dbo.UserAccount (Email, FullName, PasswordHash) VALUES (N'twice@example.org', N'Twice', N'x');"
+        "INSERT INTO dbo.Person (FirstName, LastName, Email) VALUES (N'Tw', N'Ice', N'twice@example.org');"
+        "EXEC sp_set_session_context N'OrgId', 2;"
+        "INSERT INTO dbo.Person (FirstName, LastName, Email) VALUES (N'Twi', N'Ce', N'twice@example.org');"
+        "INSERT INTO dbo.Membership (UserAccount_ID, Organization_ID, Role) SELECT UserAccount_ID, o.Organization_ID, N'member'"
+        " FROM dbo.UserAccount, dbo.Organization o;",
+        "twice@example.org",
+    ),
+    "one_address_on_two_people": (
+        "EXEC sp_set_session_context N'OrgId', 1;"
+        "INSERT INTO dbo.Person (FirstName, LastName, Email) VALUES (N'A', N'One', N'same@example.org'), (N'B', N'Two', N'same@example.org');",
+        "same@example.org",
+    ),
+}
+
+
+@pytest.mark.parametrize("rows, named", LOGIN_REFUSALS.values(), ids=LOGIN_REFUSALS.keys())
+def test_migration_refuses_logins_it_cannot_name(scratch_db, rows, named):  # noqa: F811
+    old = _build(scratch_db, V270)
+    _run(old, "INSERT INTO dbo.Organization (Name) VALUES (N'Org'), (N'Other org'); EXEC sp_set_session_context N'OrgId', 1;" + rows)
+    before_schema = _schema(old)
+
+    with pytest.raises(pyodbc.Error, match=named):
+        _run(old, FORWARD)
+    old.execute("SET NOEXEC OFF")
+
+    assert _schema(old) == before_schema
+    assert old.execute("SELECT MAX(Version) FROM dbo.SchemaVersion").fetchone()[0] == "2.7.0"
+    assert old.execute("SELECT is_enabled FROM sys.security_policies").fetchone()[0]
+
+
+def test_rollback_refuses_addresses_v270_cannot_hold(scratch_db):  # noqa: F811
+    db = _build(scratch_db, V280)
+    _run(
+        db,
+        "INSERT INTO dbo.Organization (Name) VALUES (N'Org'); EXEC sp_set_session_context N'OrgId', 1;"
+        f"INSERT INTO dbo.Person (FirstName, LastName, Email) VALUES (N'A', N'B', N'{'a' * 110}@example.org');",
+    )
+    before_schema = _schema(db)
+
+    with pytest.raises(pyodbc.Error, match="longer than 100 characters"):
+        _run(db, ROLLBACK)
+    db.execute("SET NOEXEC OFF")
+
+    assert _schema(db) == before_schema
+    assert db.execute("SELECT MAX(Version) FROM dbo.SchemaVersion").fetchone()[0] == "2.8.0"
+
+
+LOGIN_SETUP = """
+INSERT INTO dbo.Organization (Name) VALUES (N'Org'), (N'Other org');
+INSERT INTO dbo.UserAccount (Email, FirstName, LastName, PasswordHash) VALUES
+    (N'ada@example.org', N'Ada', N'Lovelace', N'x'), (N'grace@example.org', N'Grace', N'Hopper', N'x');
+EXEC sp_set_session_context N'OrgId', 1;
+INSERT INTO dbo.Person (FirstName, LastName, Email) VALUES
+    (N'Ada', N'Lovelace', N'ada@example.org'), (N'Grace', N'Hopper', N'grace@example.org'), (N'No', N'Address', NULL), (N'Also', N'None', NULL);
+EXEC sp_set_session_context N'OrgId', 2;
+INSERT INTO dbo.Person (FirstName, LastName, Email) VALUES (N'Ada', N'Lovelace', N'ada@example.org');
+"""
+MEMBER = (
+    "INSERT INTO dbo.Membership (UserAccount_ID, Organization_ID, Person_ID, Role)"
+    " SELECT a.UserAccount_ID, {org}, p.Person_ID, N'member' FROM dbo.UserAccount a, dbo.Person p"
+    " WHERE a.Email = N'{account}' AND p.FirstName = N'{first}' AND p.OrgId = {person_org};"
+)
+
+LOGIN_VIOLATIONS = {
+    "person_of_another_organization": [
+        "EXEC sp_set_session_context N'OrgId', 2;",
+        MEMBER.format(org=1, account="ada@example.org", first="Ada", person_org=2),
+    ],
+    "one_person_for_two_logins": [
+        MEMBER.format(org=1, account="ada@example.org", first="Ada", person_org=1),
+        MEMBER.format(org=1, account="grace@example.org", first="Ada", person_org=1),
+    ],
+    "membership_without_a_person": [
+        "INSERT INTO dbo.Membership (UserAccount_ID, Organization_ID, Role) SELECT UserAccount_ID, 1, N'member' FROM dbo.UserAccount;"
+    ],
+    "address_shared_in_an_organization": [
+        "INSERT INTO dbo.Person (FirstName, LastName, Email) VALUES (N'Another', N'Ada', N'ADA@example.org');"
+    ],
+}
+
+
+def _with_logins(scratch_db, scripts):  # noqa: F811
+    db = _build(scratch_db, scripts)
+    if scripts is V270:
+        _run(db, FORWARD)
+    _run(db, LOGIN_SETUP)
+    _run(db, "EXEC sp_set_session_context N'OrgId', 1;")
+    return db
+
+
+@pytest.mark.parametrize("scripts", [V280, V270], ids=["fresh_install", "migrated"])
+@pytest.mark.parametrize("statements", LOGIN_VIOLATIONS.values(), ids=LOGIN_VIOLATIONS.keys())
+def test_a_login_that_breaks_a_rule_is_refused(scratch_db, scripts, statements):  # noqa: F811
+    db = _with_logins(scratch_db, scripts)
+    for statement in statements[:-1]:
+        db.execute(statement)
+    with pytest.raises(pyodbc.IntegrityError):
+        db.execute(statements[-1])
+
+
+@pytest.mark.parametrize("scripts", [V280, V270], ids=["fresh_install", "migrated"])
+def test_people_without_an_address_may_repeat(scratch_db, scripts):  # noqa: F811
+    db = _with_logins(scratch_db, scripts)
+    assert db.execute(MEMBER.format(org=1, account="ada@example.org", first="Ada", person_org=1)).rowcount == 1
+    db.execute("INSERT INTO dbo.Person (FirstName, LastName) VALUES (N'No', N'Address'), (N'No', N'Address');")

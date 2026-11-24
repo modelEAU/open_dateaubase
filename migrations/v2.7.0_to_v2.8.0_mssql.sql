@@ -227,7 +227,7 @@ EXEC(N'ALTER SECURITY POLICY rls.OrgPolicy
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[CalibrationReading] AFTER UPDATE');
 GO
 
-INSERT INTO [dbo].[SchemaVersion] ([Version], [Description]) VALUES (N'2.8.0', N'Calibration and validation: calibration readings and curves on events; standards and in situ measurements recorded without a sampling point; links from lab analyses to equipment and from lab experiments to events; and reconstructed series identified by their recipe. A channel''s parent is only ever the value channel that a status, alarm or uncertainty channel accompanies. EventKind gains WeatherEvent (storms, snowmelt) and Failure (unplanned loss of function).');
+INSERT INTO [dbo].[SchemaVersion] ([Version], [Description]) VALUES (N'2.8.0', N'Calibration and validation: calibration readings and curves on events; standards and in situ measurements without a sampling point; lab analyses linked to equipment and lab experiments to events; reconstructed series identified by their recipe. A channel''s parent is only the value channel a sub-signal accompanies. EventKind gains WeatherEvent and Failure. Each login is linked to its person in every organization it belongs to.');
 GO
 
 -- ----------------------------------------------------------------------------
@@ -355,6 +355,99 @@ ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [CK_Channel_TagIffNotDerived] CHECK (
 CREATE UNIQUE INDEX [UQ_Channel_SignalStream] ON [dbo].[Channel] ([SignalInterface_ID], [TagName], [Parameter_ID], [DataProvenanceKind_ID]) WHERE [ProducedByStep_ID] IS NULL;
 CREATE UNIQUE INDEX [UQ_Channel_StepOutput] ON [dbo].[Channel] ([ProducedByStep_ID], [Parameter_ID], [ChannelKind_ID]) WHERE [ProducedByStep_ID] IS NOT NULL;
 ALTER TABLE [dbo].[ProcessingLineage] ADD CONSTRAINT [UQ_ProcessingLineage_StepStream] UNIQUE ([ProcessingStep_ID], [Stream_ID]);
+GO
+
+ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON);
+GO
+
+-- ============================================================================
+-- Each login is linked to the person it is in every organization it joined.
+-- Self-contained: touches only UserAccount, Person and Membership. Row-level
+-- security filters every login, so the policy is off for this block.
+-- An account takes its first and last name from the one person in its
+-- organizations that carries its e-mail address; an account for which that
+-- cannot be said unambiguously stops the migration, and so do two people of
+-- one organization sharing an address. A membership takes the organization's
+-- person with the account's e-mail, or gets a new person made from the
+-- account's names.
+-- ============================================================================
+ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = OFF);
+GO
+
+IF EXISTS (SELECT 1 FROM [dbo].[Person] WHERE [Email] IS NOT NULL GROUP BY [OrgId], [Email] HAVING COUNT(*) > 1)
+BEGIN
+    DECLARE @shared NVARCHAR(MAX) = (
+        SELECT STRING_AGG(CAST([Email] AS NVARCHAR(MAX)), N', ') FROM (
+            SELECT DISTINCT [Email] FROM [dbo].[Person] WHERE [Email] IS NOT NULL
+            GROUP BY [OrgId], [Email] HAVING COUNT(*) > 1
+        ) d);
+    ROLLBACK TRANSACTION;
+    RAISERROR('More than one person of an organization has the same e-mail address (%s); v2.8.0 allows one. Merge or correct them, then migrate again. Nothing was changed.', 16, 1, @shared);
+    SET NOEXEC ON;
+END
+GO
+
+ALTER TABLE [dbo].[UserAccount] ADD [FirstName] NVARCHAR(255) NULL, [LastName] NVARCHAR(100) NULL;
+
+ALTER TABLE [dbo].[Person] ALTER COLUMN [Email] NVARCHAR(255) NULL;
+GO
+
+UPDATE ua SET [FirstName] = p.[FirstName], [LastName] = p.[LastName]
+FROM [dbo].[UserAccount] ua
+JOIN [dbo].[Membership] m ON m.[UserAccount_ID] = ua.[UserAccount_ID]
+JOIN [dbo].[Person] p ON p.[OrgId] = m.[Organization_ID] AND p.[Email] = ua.[Email]
+WHERE NULLIF(LTRIM(RTRIM(p.[FirstName])), N'') IS NOT NULL
+  AND NULLIF(LTRIM(RTRIM(p.[LastName])), N'') IS NOT NULL
+  AND (
+      SELECT COUNT(*) FROM [dbo].[Membership] m2
+      JOIN [dbo].[Person] p2 ON p2.[OrgId] = m2.[Organization_ID] AND p2.[Email] = ua.[Email]
+      WHERE m2.[UserAccount_ID] = ua.[UserAccount_ID]
+  ) = 1;
+GO
+
+IF EXISTS (SELECT 1 FROM [dbo].[UserAccount] WHERE [FirstName] IS NULL OR [LastName] IS NULL)
+BEGIN
+    DECLARE @unnamed NVARCHAR(MAX) = (
+        SELECT STRING_AGG(CAST([Email] AS NVARCHAR(MAX)), N', ') FROM [dbo].[UserAccount]
+        WHERE [FirstName] IS NULL OR [LastName] IS NULL);
+    ROLLBACK TRANSACTION;
+    RAISERROR('These accounts have no first and last name to take from a person: %s. Give exactly one person in each account''s organizations the account''s e-mail address, a first name and a last name, then migrate again. Nothing was changed.', 16, 1, @unnamed);
+    SET NOEXEC ON;
+END
+GO
+
+ALTER TABLE [dbo].[UserAccount] ALTER COLUMN [FirstName] NVARCHAR(255) NOT NULL;
+
+ALTER TABLE [dbo].[UserAccount] ALTER COLUMN [LastName] NVARCHAR(100) NOT NULL;
+
+ALTER TABLE [dbo].[UserAccount] DROP COLUMN [FullName];
+
+ALTER TABLE [dbo].[Person] ADD CONSTRAINT [UQ_Person_Person_Org] UNIQUE ([Person_ID], [OrgId]);
+
+CREATE UNIQUE INDEX [UQ_Person_Org_Email] ON [dbo].[Person] ([OrgId], [Email]) WHERE [Email] IS NOT NULL;
+
+ALTER TABLE [dbo].[Membership] ADD [Person_ID] INT NULL;
+GO
+
+INSERT INTO [dbo].[Person] ([FirstName], [LastName], [Email], [IsActive], [OrgId])
+SELECT ua.[FirstName], ua.[LastName], ua.[Email], 1, m.[Organization_ID]
+FROM [dbo].[Membership] m
+JOIN [dbo].[UserAccount] ua ON ua.[UserAccount_ID] = m.[UserAccount_ID]
+WHERE NOT EXISTS (
+    SELECT 1 FROM [dbo].[Person] p WHERE p.[OrgId] = m.[Organization_ID] AND p.[Email] = ua.[Email]
+);
+
+UPDATE m SET [Person_ID] = p.[Person_ID]
+FROM [dbo].[Membership] m
+JOIN [dbo].[UserAccount] ua ON ua.[UserAccount_ID] = m.[UserAccount_ID]
+JOIN [dbo].[Person] p ON p.[OrgId] = m.[Organization_ID] AND p.[Email] = ua.[Email];
+GO
+
+ALTER TABLE [dbo].[Membership] ALTER COLUMN [Person_ID] INT NOT NULL;
+
+ALTER TABLE [dbo].[Membership] ADD CONSTRAINT [UQ_Membership_Person] UNIQUE ([Person_ID]);
+
+ALTER TABLE [dbo].[Membership] ADD CONSTRAINT [FK_Membership_Person_Org] FOREIGN KEY ([Person_ID], [Organization_ID]) REFERENCES [dbo].[Person] ([Person_ID], [OrgId]);
 GO
 
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON);

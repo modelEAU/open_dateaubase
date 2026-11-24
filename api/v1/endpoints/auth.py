@@ -62,7 +62,11 @@ def accept_invite(payload: AcceptInviteRequest):
     try:
         with transaction(conn) as tx:
             result = AuthService(AuthRepository(tx)).accept_invite(
-                token=payload.token, email=payload.email, password=payload.password, full_name=payload.full_name
+                token=payload.token,
+                email=payload.email,
+                password=payload.password,
+                first_name=payload.first_name,
+                last_name=payload.last_name,
             )
             AuditRepository(tx).log(
                 action="INVITE_ACCEPT",
@@ -106,12 +110,11 @@ def switch_org(
     """
     result = service.switch_org(current_user, payload.org_id)
     user_id = current_user["user_id"]
-    # This request's session is fixed to the old organization; the Person and
-    # the audit record belong in the new one.
+    # This request's session is fixed to the old organization; the audit record
+    # belongs in the new one.
     conn = get_connection(payload.org_id, user_id=user_id)
     try:
         with transaction(conn) as tx:
-            AuthRepository(tx).ensure_person(current_user["email"], current_user["full_name"])
             AuditRepository(tx).log(
                 action="PLATFORM_ADMIN_ENTRY" if result.pop("platform_admin_entry") else "ORG_SWITCH",
                 resource_type="Organization",

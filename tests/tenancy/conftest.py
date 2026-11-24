@@ -112,3 +112,36 @@ def db(odbc_str):
     master.execute(f"ALTER DATABASE [{name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE")
     master.execute(f"DROP DATABASE [{name}]")
     master.close()
+
+
+def add_login(raw, user_id: int, org_id: int, role: str, first_name: str, last_name: str, email: str) -> int:
+    """Make the account a member of the organization as a new person there; returns the person's id."""
+    raw.execute("EXEC sp_set_session_context N'OrgId', ?", org_id)
+    person_id = raw.execute(
+        "INSERT INTO dbo.Person (FirstName, LastName, Email) OUTPUT INSERTED.Person_ID VALUES (?, ?, ?)",
+        first_name,
+        last_name,
+        email,
+    ).fetchone()[0]
+    raw.execute(
+        "INSERT INTO dbo.Membership (UserAccount_ID, Organization_ID, Person_ID, Role) VALUES (?, ?, ?, ?)",
+        user_id,
+        org_id,
+        person_id,
+        role,
+    )
+    return person_id
+
+
+def remove_memberships(raw, *, user_ids: list[int] | None = None, org_id: int | None = None) -> None:
+    """Delete memberships of the accounts or of the organization, and the people they named."""
+    if user_ids is not None:
+        marks = ", ".join("?" * len(user_ids))
+        where, args = f"UserAccount_ID IN ({marks})", list(user_ids)
+    else:
+        where, args = "Organization_ID = ?", [org_id]
+    rows = raw.execute(f"SELECT Person_ID, Organization_ID FROM dbo.Membership WHERE {where}", *args).fetchall()
+    raw.execute(f"DELETE FROM dbo.Membership WHERE {where}", *args)
+    for person_id, person_org in rows:
+        raw.execute("EXEC sp_set_session_context N'OrgId', ?", person_org)
+        raw.execute("DELETE FROM dbo.Person WHERE Person_ID = ?", person_id)

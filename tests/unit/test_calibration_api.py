@@ -476,3 +476,54 @@ def test_record_that_fails_validation_is_422_and_rolls_back(monkeypatch, repo) -
     conn.rollback.assert_called()
     conn.commit.assert_not_called()
     assert repo.readings == {}
+
+
+def _reconstruction_body():
+    from api.v1.schemas.reconstruction import ReconstructedSeriesIn
+
+    return ReconstructedSeriesIn(method_parameters={"a": 1}, values=[{"timestamp": START, "value": 1.0}])
+
+
+def test_a_reconstruction_is_recorded_as_run_by_the_caller(monkeypatch):
+    from fastapi import Response
+
+    upsert = MagicMock(return_value={"status": "created"})
+    monkeypatch.setattr(endpoints.reconstruction_repository, "upsert_reconstructed_series", upsert)
+
+    endpoints.put_channel_reconstructed(5, _reconstruction_body(), Response(), person_id=12, conn=MagicMock())
+
+    assert upsert.call_args.args[4] == 12
+
+
+def test_a_reconstruction_request_cannot_name_who_ran_it():
+    from api.v1.schemas.reconstruction import ReconstructedSeriesIn
+
+    assert "executed_by_person_id" not in ReconstructedSeriesIn.model_fields
+
+
+def test_the_callers_person_is_the_one_their_membership_names():
+    from api.v1.dependencies import caller_person_id
+
+    assert caller_person_id({"user_id": 1, "person_id": 12}) == 12
+    assert caller_person_id({"user_id": 0, "person_id": None}) is None
+
+
+def test_an_event_is_recorded_as_entered_by_the_caller(monkeypatch):
+    from api.v1.endpoints import events
+    from api.v1.schemas.events import EventIn
+
+    insert = MagicMock(side_effect=lambda conn, data: {"event_id": 1, "event_kind_id": 1, "is_instantaneous": False,
+                                                       "start_datetime": START, **data})
+    monkeypatch.setattr(events.event_repository, "insert_event", insert)
+
+    events.create_event(EventIn(event_kind_id=1, start_datetime=START, site_id=2), person_id=12, conn=MagicMock())
+
+    assert insert.call_args.args[1]["recorded_by_person_id"] == 12
+
+
+def test_who_entered_an_event_is_not_the_requests_to_say():
+    from api.v1.schemas.equipment import EquipmentEventCreate
+    from api.v1.schemas.events import EventIn, EventPatch
+
+    for schema in (EventIn, EventPatch, EquipmentEventCreate):
+        assert "recorded_by_person_id" not in schema.model_fields

@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from api import database
 from api.main import app
 from api.v1.services.auth_service import AuthService
+from tests.tenancy.conftest import add_login, remove_memberships
 
 pytestmark = pytest.mark.no_auth_override
 
@@ -39,13 +40,12 @@ def world(odbc_str, demo_org):
         ("dave", recv, "member"),
     ]:
         user_id = raw.execute(
-            "INSERT INTO dbo.UserAccount (Email, FullName, PasswordHash) OUTPUT INSERTED.UserAccount_ID VALUES (?, ?, '')",
+            "INSERT INTO dbo.UserAccount (Email, FirstName, LastName, PasswordHash) OUTPUT INSERTED.UserAccount_ID VALUES (?, ?, ?, '')",
             f"{name}-{tag}@share.test",
             name.title(),
+            "Test",
         ).fetchone()[0]
-        raw.execute(
-            "INSERT INTO dbo.Membership (UserAccount_ID, Organization_ID, Role) VALUES (?, ?, ?)", user_id, org_id, role
-        )
+        add_login(raw, user_id, org_id, role, name.title(), "Test", f"{name}-{tag}@share.test")
         people[name] = (user_id, org_id)
 
     conn = database.get_connection(demo_org)
@@ -72,7 +72,7 @@ def world(odbc_str, demo_org):
     cur.execute(f"DELETE FROM dbo.AuditLog WHERE UserAccount_ID IN ({marks})", *ids)
     conn.commit()
     conn.close()
-    raw.execute(f"DELETE FROM dbo.Membership WHERE UserAccount_ID IN ({marks})", *ids)
+    remove_memberships(raw, user_ids=ids)
     raw.execute(f"DELETE FROM dbo.UserAccount WHERE UserAccount_ID IN ({marks})", *ids)
     raw.execute("DELETE FROM dbo.Organization WHERE Organization_ID = ?", recv)
     raw.close()

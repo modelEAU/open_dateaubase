@@ -54,6 +54,16 @@ def require_org_admin(user: dict = Depends(get_current_user)) -> dict:
     return user
 
 
+def caller_person_id(user: dict = Depends(get_current_user)) -> int | None:
+    """The person the caller is in the active organization, to record as the author of what they write.
+
+    None when the caller is no person there: a service token acts for automation,
+    and a platform admin who entered an organization without joining it is not one
+    of its people.
+    """
+    return user.get("person_id")
+
+
 def require_platform_admin(user: dict = Depends(get_current_user)) -> dict:
     """Admit platform admins only: they maintain what every organization shares."""
     if not user.get("is_platform_admin"):
@@ -128,6 +138,7 @@ def campaign_role(minimum: str) -> Callable[..., dict]:
 
 
 __all__ = [
+    "caller_person_id",
     "campaign_role",
     "get_audit_repo",
     "get_current_user",

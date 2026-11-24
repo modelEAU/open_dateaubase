@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from api import database
 from api.main import app
 from api.v1.services.auth_service import AuthService
+from tests.tenancy.conftest import add_login, remove_memberships
 
 pytestmark = pytest.mark.no_auth_override
 
@@ -23,19 +24,20 @@ def admin(odbc_str, two_orgs):
     raw = pyodbc.connect(odbc_str, autocommit=True)
     email = f"token-admin-{uuid.uuid4().hex[:8]}@tokens.test"
     user_id = raw.execute(
-        "INSERT INTO dbo.UserAccount (Email, FullName, PasswordHash) OUTPUT INSERTED.UserAccount_ID VALUES (?, ?, '')",
+        "INSERT INTO dbo.UserAccount (Email, FirstName, LastName, PasswordHash) OUTPUT INSERTED.UserAccount_ID VALUES (?, ?, ?, '')",
         email,
-        "Token Admin",
+        "Token",
+        "Admin",
     ).fetchone()[0]
     org_a = two_orgs["a"][0]
-    raw.execute("INSERT INTO dbo.Membership (UserAccount_ID, Organization_ID, Role) VALUES (?, ?, 'admin')", user_id, org_a)
+    add_login(raw, user_id, org_a, "admin", "Token", "Admin", email)
     yield {"Authorization": f"Bearer {TOKENS._generate_token(user_id, email, org_a)}"}
     conn = database.get_connection(org_a)
     conn.cursor().execute("DELETE FROM dbo.AuditLog")
     conn.commit()
     conn.close()
     raw.execute("DELETE FROM dbo.ServiceToken WHERE Organization_ID = ?", org_a)
-    raw.execute("DELETE FROM dbo.Membership WHERE UserAccount_ID = ?", user_id)
+    remove_memberships(raw, user_ids=[user_id])
     raw.execute("DELETE FROM dbo.UserAccount WHERE UserAccount_ID = ?", user_id)
     raw.close()
 
@@ -96,11 +98,12 @@ def test_another_organization_cannot_revoke_the_token(two_orgs, admin, odbc_str)
     raw = pyodbc.connect(odbc_str, autocommit=True)
     email = f"other-admin-{uuid.uuid4().hex[:8]}@tokens.test"
     other = raw.execute(
-        "INSERT INTO dbo.UserAccount (Email, FullName, PasswordHash) OUTPUT INSERTED.UserAccount_ID VALUES (?, ?, '')",
+        "INSERT INTO dbo.UserAccount (Email, FirstName, LastName, PasswordHash) OUTPUT INSERTED.UserAccount_ID VALUES (?, ?, ?, '')",
         email,
-        "Other Admin",
+        "Other",
+        "Admin",
     ).fetchone()[0]
-    raw.execute("INSERT INTO dbo.Membership (UserAccount_ID, Organization_ID, Role) VALUES (?, ?, 'admin')", other, org_b)
+    add_login(raw, other, org_b, "admin", "Other", "Admin", email)
     try:
         with TestClient(app) as client:
             created = client.post("/api/v1/org/service-tokens", json={"label": "a"}, headers=admin).json()
@@ -110,6 +113,6 @@ def test_another_organization_cannot_revoke_the_token(two_orgs, admin, odbc_str)
             assert resp.status_code == 404
             assert client.get("/api/v1/sites", headers=_bearer(created["token"])).status_code == 200
     finally:
-        raw.execute("DELETE FROM dbo.Membership WHERE UserAccount_ID = ?", other)
+        remove_memberships(raw, user_ids=[other])
         raw.execute("DELETE FROM dbo.UserAccount WHERE UserAccount_ID = ?", other)
         raw.close()

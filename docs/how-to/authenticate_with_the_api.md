@@ -27,10 +27,10 @@ Accounts are created from invites. An organization admin creates one with `POST 
 ```bash
 curl -X POST http://localhost:8000/api/v1/auth/invites/accept \
   -H "Content-Type: application/json" \
-  -d '{"token": "...", "email": "you@example.org", "full_name": "Your Name", "password": "at-least-8-chars"}'
+  -d '{"token": "...", "email": "you@example.org", "first_name": "Your", "last_name": "Name", "password": "at-least-8-chars"}'
 ```
 
-Leave out `full_name` if you already have an account; the password must then be that account's. A new install's first platform admin is created by the app's setup wizard (see the deployment guide). Platform admins create organizations with `POST /api/v1/orgs` (`{"name": ...}`), which returns the invite for the organization's first admin.
+Leave out `first_name` and `last_name` if you already have an account; the password must then be that account's. Joining an organization links your login to a person in it: the organization's existing person with your e-mail address when there is exactly one and no other login holds it, otherwise a new person made from your names. A new install's first platform admin is created by the app's setup wizard (see the deployment guide). Platform admins create organizations with `POST /api/v1/orgs` (`{"name": ...}`), which returns the invite for the organization's first admin.
 
 ## Use the token
 

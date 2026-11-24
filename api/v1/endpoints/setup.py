@@ -96,7 +96,11 @@ def complete_setup(body: SetupIn):
                 if not _uninitialized(tx):
                     raise HTTPException(status_code=404, detail="This install is already set up.")
                 result = AuthService(AuthRepository(tx)).set_up(
-                    email=body.email, full_name=body.full_name, password=body.password, org_name=body.org_name
+                    email=body.email,
+                    first_name=body.first_name,
+                    last_name=body.last_name,
+                    password=body.password,
+                    org_name=body.org_name,
                 )
                 if body.load_demo:
                     load_demo(tx)

@@ -16,7 +16,8 @@ from api.v1.services.auth_service import AuthService
 
 BODY = {
     "email": "root@example.com",
-    "full_name": "Root",
+    "first_name": "Root",
+    "last_name": "Admin",
     "password": "password123",
     "org_name": "Acme Water",
 }
@@ -26,7 +27,9 @@ def _user() -> dict:
     return {
         "user_id": 3,
         "email": "root@example.com",
-        "full_name": "Root",
+        "first_name": "Root",
+        "last_name": "Admin",
+        "full_name": "Root Admin",
         "is_active": True,
         "is_verified": True,
         "is_platform_admin": False,
@@ -94,7 +97,7 @@ def test_correct_code_sets_up_once_and_audits(fresh, caplog):
     assert resp.status_code == 201
     assert resp.json()["access_token"] == "tok"
     fresh["service"].set_up.assert_called_once_with(
-        email="root@example.com", full_name="Root", password="password123", org_name="Acme Water"
+        email="root@example.com", first_name="Root", last_name="Admin", password="password123", org_name="Acme Water"
     )
     fresh["load_demo"].assert_not_called()
     assert fresh["audit"].return_value.log.call_args.kwargs["action"] == "SETUP_COMPLETE"
@@ -130,14 +133,14 @@ def test_set_up_makes_a_platform_admin_who_administers_the_first_org():
     repo.create_user.return_value = _user()
 
     result = AuthService(repo).set_up(
-        email="root@example.com", full_name="Root", password="password123", org_name="Acme Water"
+        email="root@example.com", first_name="Root", last_name="Admin", password="password123", org_name="Acme Water"
     )
 
     repo.create_org.assert_called_once_with("Acme Water")
     repo.grant_platform_admin.assert_called_once_with(3)
-    repo.add_membership.assert_called_once_with(3, 9, "admin")
+    repo.join_org.assert_called_once_with(repo.create_user.return_value, 9, "admin")
     calls = [c[0] for c in repo.method_calls]
-    assert calls.index("enter_org") < calls.index("ensure_person")
+    assert calls.index("enter_org") < calls.index("join_org")
     assert result["user"]["is_platform_admin"] is True
     claims = jwt.decode(result["access_token"], settings.auth_secret, algorithms=["HS256"])
     assert claims["org"] == 9
