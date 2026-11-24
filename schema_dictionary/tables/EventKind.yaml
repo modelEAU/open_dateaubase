@@ -44,3 +44,5 @@ table:
     - { EventKind_ID: 13, Name: "PowerOutage",        Description: "Loss of electrical power affecting a device, interface, or site" }
     - { EventKind_ID: 14, Name: "ControllerCrash",    Description: "Unplanned software or hardware fault causing a controller or DAS to stop functioning" }
     - { EventKind_ID: 15, Name: "OperationalChange",  Description: "Any deliberate change in operational configuration, set-point, or procedure not covered by a more specific kind" }
+    - { EventKind_ID: 16, Name: "WeatherEvent",       Description: "Rainfall, snowmelt or other weather affecting the plant's inflow or operation" }
+    - { EventKind_ID: 17, Name: "Failure",            Description: "Unplanned loss of function of a device, interface or system node" }
