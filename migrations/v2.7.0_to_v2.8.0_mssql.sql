@@ -16,7 +16,9 @@
 -- collection kind, the Reference value certification procedure kind with the
 -- Manufacturer certificate procedure, the AdjustmentReversal operation kind,
 -- and reworded Validation and Verification event kinds. Existing rows are
--- unchanged.
+-- unchanged. Also seeds the WeatherEvent and Failure event kinds (ids 16 and
+-- 17), so a storm or a device failure is not filed under a kind that means
+-- something else.
 --
 -- One transaction. The new tables are empty, so they join the row-level
 -- security policy as they are created.
@@ -34,6 +36,13 @@ IF EXISTS (SELECT 1 FROM [dbo].[SampleCollectionKind] WHERE [SampleCollectionKin
    OR EXISTS (SELECT 1 FROM [dbo].[ProcedureKind] WHERE [ProcedureKind_ID] = 6)
 BEGIN
     RAISERROR('SampleCollectionKind 6, Procedures 4, ProcedureKind 6 or OperationKind 8 is already in use; free those ids before migrating to v2.8.0.', 16, 1);
+    SET NOEXEC ON;
+END
+GO
+
+IF EXISTS (SELECT 1 FROM [dbo].[EventKind] WHERE ([EventKind_ID] = 16 AND [Name] <> N'WeatherEvent') OR ([EventKind_ID] = 17 AND [Name] <> N'Failure') OR ([Name] = N'WeatherEvent' AND [EventKind_ID] <> 16) OR ([Name] = N'Failure' AND [EventKind_ID] <> 17))
+BEGIN
+    RAISERROR('EventKind 16 or 17, or the names WeatherEvent or Failure, are already in use by other kinds; resolve them before migrating to v2.8.0.', 16, 1);
     SET NOEXEC ON;
 END
 GO
@@ -195,6 +204,15 @@ UPDATE [dbo].[EventKind] SET [Description] = N'Comparison of a sensor''s output 
 UPDATE [dbo].[EventKind] SET [Description] = N'Functional check of an instrument under controlled conditions (bench test, simulated or injected signal) against its specification, not against a process reference' WHERE [EventKind_ID] = 8;
 
 INSERT INTO [dbo].[OperationKind] ([OperationKind_ID], [Name], [Description]) VALUES (8, N'AdjustmentReversal', N'Adjustments made at calibration undone, restoring the signal as it would have read without them');
+
+SET IDENTITY_INSERT [dbo].[EventKind] ON;
+INSERT INTO [dbo].[EventKind] ([EventKind_ID], [Name], [Description])
+SELECT v.[EventKind_ID], v.[Name], v.[Description] FROM (VALUES
+    (16, N'WeatherEvent', N'Rainfall, snowmelt or other weather affecting the plant''s inflow or operation'),
+    (17, N'Failure', N'Unplanned loss of function of a device, interface or system node')
+) AS v([EventKind_ID], [Name], [Description])
+WHERE NOT EXISTS (SELECT 1 FROM [dbo].[EventKind] e WHERE e.[EventKind_ID] = v.[EventKind_ID]);
+SET IDENTITY_INSERT [dbo].[EventKind] OFF;
 GO
 
 EXEC(N'ALTER SECURITY POLICY rls.OrgPolicy
@@ -209,7 +227,7 @@ EXEC(N'ALTER SECURITY POLICY rls.OrgPolicy
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[CalibrationReading] AFTER UPDATE');
 GO
 
-INSERT INTO [dbo].[SchemaVersion] ([Version], [Description]) VALUES (N'2.8.0', N'Calibration and validation: calibration readings and curves on events; standards and in situ measurements recorded without a sampling point; links from lab analyses to equipment and from lab experiments to events; and reconstructed series identified by their recipe.');
+INSERT INTO [dbo].[SchemaVersion] ([Version], [Description]) VALUES (N'2.8.0', N'Calibration and validation: calibration readings and curves on events; standards and in situ measurements recorded without a sampling point; links from lab analyses to equipment and from lab experiments to events; and reconstructed series identified by their recipe. EventKind gains WeatherEvent (storms, snowmelt) and Failure (unplanned loss of function).');
 GO
 
 COMMIT TRANSACTION;
