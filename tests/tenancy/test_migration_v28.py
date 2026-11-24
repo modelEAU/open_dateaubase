@@ -63,6 +63,17 @@ def test_migration_and_rollback_round_trip(scratch_db):  # noqa: F811
     assert _counts(old, 1) == before_counts
 
 
+
+def test_rollback_leaves_a_v270_database_alone(scratch_db):  # noqa: F811
+    db = _build(scratch_db, V270)
+    _run(db, EXISTING_ROWS)
+    before_schema, before_counts = _schema(db), _counts(db, 1)
+
+    _run(db, ROLLBACK)
+
+    assert _schema(db) == before_schema
+    assert _counts(db, 1) == before_counts
+
 @pytest.mark.parametrize(
     "standards_row",
     [
