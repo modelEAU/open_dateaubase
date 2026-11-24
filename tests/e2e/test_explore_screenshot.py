@@ -29,8 +29,8 @@ SHOT_RECORD = Path("/tmp/explore_recording_dialog.png")
 
 # The demo turbidity deployment (TEST_Turb-001) lives here; the default 30-day
 # window sits after the seed data ends (2026-06-09), so widen it before picking.
-_WINDOW_FROM = "2026/04/01"
-_WINDOW_TO = "2026/06/10"
+_WINDOW_FROM = "2026-04-01"
+_WINDOW_TO = "2026-06-10"
 
 
 # ---------------------------------------------------------------------------
@@ -47,21 +47,24 @@ def _open_explore(page, app_url: str) -> None:
     page.wait_for_timeout(1500)
 
 
-def _set_date(page, idx: int, value: str) -> None:
-    inp = page.locator("[data-testid='stDateInput'] input").nth(idx)
-    inp.click()
-    page.wait_for_timeout(200)
-    page.keyboard.press("Control+A")
-    page.keyboard.press("Backspace")
-    page.keyboard.type(value, delay=35)
-    page.keyboard.press("Enter")  # NOT Escape — Escape reverts the typed value
-    page.wait_for_timeout(1600)
+def _set_date(page, label: str, value: str) -> None:
+    """Type 'YYYY-MM-DD' into the segmented date input named `label`, then pick
+    the highlighted day in the popover, which commits the value."""
+    year = page.get_by_role("spinbutton", name=f"year, {label}").first
+    year.evaluate("el => el.scrollIntoView({block: 'center'})")
+    year.click()
+    page.keyboard.type(value.replace("-", ""), delay=60)
+    page.keyboard.press("Enter")
+    chosen = page.locator("[aria-selected='true']")
+    if chosen.count() == 1:
+        chosen.first.click()
+    page.wait_for_timeout(1800)
 
 
 def _add_first_trace(page) -> None:
     """Widen the window so the picker lists the demo trace, then add it."""
-    _set_date(page, 0, _WINDOW_FROM)
-    _set_date(page, 1, _WINDOW_TO)
+    _set_date(page, "From", _WINDOW_FROM)
+    _set_date(page, "To", _WINDOW_TO)
     picker = page.locator("[data-testid='stExpander']").filter(has_text="Add streams")
     arrow = picker.locator("text=keyboard_arrow_right")
     if arrow.count():
