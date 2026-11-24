@@ -885,29 +885,8 @@ def get_active_campaign_deployment(
 # ---------------------------------------------------------------------------
 
 
-def get_stream_location_at(
-    conn: pyodbc.Connection, stream_id: int, at_time: datetime
-) -> dict | None:
-    """Return the SamplingPoint a Stream was sourced from at ``at_time``.
-
-    Two stream subtypes, two paths:
-      - AnalysisSeries (lab): SamplingPoint_ID is a direct FK, not temporal.
-      - Channel (sensor): Channel -> ChannelPortHistory@t -> port
-        -> EquipmentWiringHistory@t -> Equipment
-        -> EquipmentLocationHistory@t -> SamplingPoint.
-
-    All three channel hops are temporal, so this cannot go through
-    ``vw_ChannelResolved`` — that view pins the port to the *currently* open
-    ChannelPortHistory row, which is wrong for any ``at_time`` in the past.
-
-    ``source`` reports which path resolved: "analysis_series", "wiring", or
-    None when the stream exists but has no location at ``at_time`` (channel
-    never wired, or wired equipment never placed).
-
-    Returns None when ``stream_id`` matches no Channel and no AnalysisSeries.
-    """
-    cursor = conn.cursor()
-
+def _analysis_series_location(cursor, stream_id: int) -> dict | None:
+    """Location of a lab AnalysisSeries (a direct, non-temporal FK), or None if not one."""
     cursor.execute(
         """
         SELECT
@@ -923,49 +902,30 @@ def get_stream_location_at(
         stream_id,
     )
     row = cursor.fetchone()
-    if row is not None:
-        return {
-            "stream_id": stream_id,
-            "source": "analysis_series",
-            "inherited_from_stream_id": None,
-            "sampling_point_id": row[0],
-            "sampling_point_name": row[1],
-            "site_id": row[2],
-            "site_name": row[3],
-            "equipment_id": None,
-            "equipment_identifier": None,
-            "history_id": None,
-            "valid_from": None,
-            "valid_to": None,
-        }
+    if row is None:
+        return None
+    return {
+        "source": "analysis_series",
+        "sampling_point_id": row[0],
+        "sampling_point_name": row[1],
+        "site_id": row[2],
+        "site_name": row[3],
+        "equipment_id": None,
+        "equipment_identifier": None,
+        "history_id": None,
+        "valid_from": None,
+        "valid_to": None,
+    }
 
-    # LEFT JOINs throughout: an unwired channel still returns a row, so a NULL
-    # result here means "no such stream" rather than "no location".
-    #
-    # Derived channels (::outlier_free, ::smoothed, ...) carry no wiring of
-    # their own — they inherit the location of the raw channel they descend
-    # from. The recursive CTE walks ParentChannel_ID up to the root, and the
-    # ORDER BY takes the nearest ancestor that actually resolves to a
-    # SamplingPoint, falling back to the depth-0 row (all NULLs) if none do.
+
+def _channel_location(cursor, stream_id: int, at_time: datetime) -> dict | None:
+    """Location of a sensor Channel through its own wiring at ``at_time``.
+
+    LEFT JOINs throughout: an unwired channel still returns a row, so None
+    means "no such channel" and a NULL sampling point means "no location".
+    """
     cursor.execute(
         """
-        WITH ancestry AS (
-            SELECT
-                c.[Stream_ID],
-                c.[ParentChannel_ID],
-                c.[SignalInterface_ID],
-                0 AS depth
-            FROM [dbo].[Channel] c
-            WHERE c.[Stream_ID] = ?
-            UNION ALL
-            SELECT
-                p.[Stream_ID],
-                p.[ParentChannel_ID],
-                p.[SignalInterface_ID],
-                a.depth + 1
-            FROM [dbo].[Channel] p
-            JOIN ancestry a ON p.[Stream_ID] = a.[ParentChannel_ID]
-        )
         SELECT TOP 1
             ewh.[Equipment_ID],
             e.[Identifier],
@@ -975,9 +935,12 @@ def get_stream_location_at(
             sp.[Site_ID],
             s.[Name],
             elh.[ValidFrom],
-            elh.[ValidTo],
-            ch.[Stream_ID] AS resolved_stream_id
-        FROM ancestry ch
+            elh.[ValidTo]
+        FROM (
+            SELECT [Stream_ID], [SignalInterface_ID]
+            FROM [dbo].[Channel]
+            WHERE [Stream_ID] = ?
+        ) ch
         LEFT JOIN [dbo].[ChannelPortHistory] cph
             ON cph.[Channel_ID] = ch.[Stream_ID]
             AND cph.[ValidFrom] <= ?
@@ -1000,7 +963,6 @@ def get_stream_location_at(
         LEFT JOIN [dbo].[Site] s ON s.[Site_ID] = sp.[Site_ID]
         ORDER BY
             CASE WHEN elh.[SamplingPoint_ID] IS NULL THEN 1 ELSE 0 END,
-            ch.depth,
             CASE WHEN ewh.[SignalInterfacePort_ID] = cph.[SignalInterfacePort_ID]
                  THEN 0 ELSE 1 END,
             elh.[EquipmentLocationHistory_ID] DESC
@@ -1016,14 +978,8 @@ def get_stream_location_at(
     row = cursor.fetchone()
     if row is None:
         return None
-
-    resolved_stream_id = row[9]
     return {
-        "stream_id": stream_id,
         "source": "wiring" if row[3] is not None else None,
-        "inherited_from_stream_id": (
-            resolved_stream_id if row[3] is not None and resolved_stream_id != stream_id else None
-        ),
         "sampling_point_id": row[3],
         "sampling_point_name": row[4],
         "site_id": row[5],
@@ -1033,4 +989,122 @@ def get_stream_location_at(
         "history_id": row[2],
         "valid_from": row[7],
         "valid_to": row[8],
+    }
+
+
+def _lineage_source_ids(cursor, stream_id: int) -> list[int]:
+    """The streams a Channel is ultimately made from, walking ProcessingLineage back.
+
+    A channel produced by a ProcessingStep is replaced by that step's input
+    streams, recursively; what remains are streams nothing was made from (raw
+    sensor channels, lab series). A raw channel is its own source. Empty when
+    ``stream_id`` is not a Channel.
+    """
+    cursor.execute(
+        """
+        WITH walk AS (
+            SELECT c.[Stream_ID]
+            FROM [dbo].[Channel] c
+            WHERE c.[Stream_ID] = ?
+            UNION ALL
+            SELECT pl.[Stream_ID]
+            FROM walk w
+            JOIN [dbo].[Channel] c ON c.[Stream_ID] = w.[Stream_ID]
+            JOIN [dbo].[ProcessingLineage] pl ON pl.[ProcessingStep_ID] = c.[ProducedByStep_ID]
+        )
+        SELECT DISTINCT w.[Stream_ID]
+        FROM walk w
+        WHERE NOT EXISTS (
+            SELECT 1
+            FROM [dbo].[Channel] c
+            JOIN [dbo].[ProcessingLineage] pl ON pl.[ProcessingStep_ID] = c.[ProducedByStep_ID]
+            WHERE c.[Stream_ID] = w.[Stream_ID]
+        )
+        ORDER BY w.[Stream_ID]
+        """,
+        stream_id,
+    )
+    return [int(r[0]) for r in cursor.fetchall()]
+
+
+def get_stream_location_at(
+    conn: pyodbc.Connection, stream_id: int, at_time: datetime
+) -> dict | None:
+    """Return the SamplingPoint a Stream was sourced from at ``at_time``.
+
+    Source paths:
+      - AnalysisSeries (lab): SamplingPoint_ID is a direct FK, not temporal.
+      - Channel (sensor): Channel -> ChannelPortHistory@t -> port
+        -> EquipmentWiringHistory@t -> Equipment
+        -> EquipmentLocationHistory@t -> SamplingPoint.
+      - Derived Channel (ProducedByStep_ID set): has no wiring of its own. Its
+        place is that of the streams it was made from, found by walking
+        ProcessingLineage back to the source streams and resolving each one at
+        ``at_time`` by the two paths above.
+
+    All channel hops are temporal, so this cannot go through
+    ``vw_ChannelResolved`` — that view pins the port to the *currently* open
+    ChannelPortHistory row, which is wrong for any ``at_time`` in the past.
+
+    A derived channel gets a location only when all its sources are at one
+    SamplingPoint; sources at different points, or a source with no location
+    at ``at_time``, leave the location empty rather than choosing one. The
+    equipment is reported only when the sensor sources share a single one.
+    ``source`` is "analysis_series", "wiring" or "lineage" (derived), and None
+    when the stream exists but has no location at ``at_time``.
+
+    Returns None when ``stream_id`` matches no Channel and no AnalysisSeries.
+    """
+    cursor = conn.cursor()
+
+    lab = _analysis_series_location(cursor, stream_id)
+    if lab is not None:
+        return {"stream_id": stream_id, "source_stream_ids": [], **lab}
+
+    source_ids = _lineage_source_ids(cursor, stream_id)
+    if not source_ids:
+        return None
+    if source_ids == [stream_id]:
+        own = _channel_location(cursor, stream_id, at_time)
+        return {"stream_id": stream_id, "source_stream_ids": [], **own}
+
+    locations = []
+    for source_id in source_ids:
+        found = _analysis_series_location(cursor, source_id) or _channel_location(
+            cursor, source_id, at_time
+        )
+        locations.append(found)
+    points = {loc["sampling_point_id"] if loc else None for loc in locations}
+    base = {"stream_id": stream_id, "source": None, "source_stream_ids": source_ids}
+    empty = {
+        "sampling_point_id": None,
+        "sampling_point_name": None,
+        "site_id": None,
+        "site_name": None,
+        "equipment_id": None,
+        "equipment_identifier": None,
+        "history_id": None,
+        "valid_from": None,
+        "valid_to": None,
+    }
+    if len(points) != 1 or None in points:
+        return {**base, **empty}
+
+    shared = next(loc for loc in locations if loc)
+    sensors = {
+        (loc["equipment_id"], loc["equipment_identifier"])
+        for loc in locations
+        if loc["source"] == "wiring" and loc["equipment_id"] is not None
+    }
+    equipment_id, equipment_identifier = sensors.pop() if len(sensors) == 1 else (None, None)
+    return {
+        **base,
+        **empty,
+        "source": "lineage",
+        "sampling_point_id": shared["sampling_point_id"],
+        "sampling_point_name": shared["sampling_point_name"],
+        "site_id": shared["site_id"],
+        "site_name": shared["site_name"],
+        "equipment_id": equipment_id,
+        "equipment_identifier": equipment_identifier,
     }

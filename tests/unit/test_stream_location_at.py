@@ -1,12 +1,11 @@
 """Unit tests for GET /streams/{id}/location-at and its repository query.
 
-The gap this closes: equipment had a location-at endpoint, streams (tags) did
-not — there was no way to ask "where is this stream coming from?".
+A derived channel has no wiring of its own: its place is that of the streams it
+was made from, found by walking ProcessingLineage back. When those sources are
+not at one SamplingPoint the answer is "no single place", never a pick.
 
-No database — pyodbc.Connection is a MagicMock and we assert on the SQL and
-the mapped result. The SQL itself was additionally exercised against the live
-schema; the shape assertions here guard the parts that silently rot (the
-point-in-time predicates and the ancestor walk).
+No database: a fake cursor answers each query by its text, so the tests read as
+a small world of streams (lab series, wired sensors, derived channels).
 """
 
 from __future__ import annotations
@@ -18,123 +17,194 @@ from api.v1.repositories import temporal_history_repository
 
 AT = datetime(2026, 5, 20, 12, 0, tzinfo=timezone.utc)
 
+POINT_A = (8, "Aerobic outlet", 2, "Pilot Plant")
+POINT_B = (9, "Influent", 2, "Pilot Plant")
 
-def _conn(*fetchone_rows):
+
+class World:
+    """Streams keyed by id; answers the location queries from that table."""
+
+    def __init__(self, *, lab=None, wired=None, sources=None):
+        self.lab = lab or {}  # stream_id -> (sp_id, sp_name, site_id, site_name)
+        self.wired = wired or {}  # stream_id -> (equipment_id, identifier, point) | None
+        self.sources = sources or {}  # derived stream_id -> list of source ids
+        self.executed: list[str] = []
+        self._rows: list = []
+
+    def cursor(self):
+        return self
+
+    def execute(self, sql, *params):
+        self.executed.append(sql)
+        stream_id = params[0]
+        if "FROM [dbo].[AnalysisSeries]" in sql:
+            self._rows = [self.lab[stream_id]] if stream_id in self.lab else []
+        elif "WITH walk" in sql:
+            if stream_id in self.sources:
+                self._rows = [(s,) for s in self.sources[stream_id]]
+            elif stream_id in self.wired:
+                self._rows = [(stream_id,)]
+            else:
+                self._rows = []
+        else:
+            if stream_id not in self.wired:
+                self._rows = []
+            elif self.wired[stream_id] is None:
+                self._rows = [(None, None, None, None, None, None, None, None, None)]
+            else:
+                eq, ident, (sp, name, site, site_name) = self.wired[stream_id]
+                self._rows = [(eq, ident, 5, sp, name, site, site_name, AT, None)]
+        return self
+
+    def fetchone(self):
+        return self._rows[0] if self._rows else None
+
+    def fetchall(self):
+        return list(self._rows)
+
+
+def _locate(world, stream_id):
     conn = MagicMock()
-    cursor = MagicMock()
-    cursor.fetchone.side_effect = list(fetchone_rows)
-    conn.cursor.return_value = cursor
-    return conn, cursor
-
-
-def _channel_row(
-    *,
-    equipment_id: int | None = 42,
-    identifier: str | None = "SC1000-A",
-    history_id: int | None = 5,
-    sampling_point_id: int | None = 8,
-    resolved_stream_id: int = 101,
-):
-    """One row of the channel-chain SELECT, in column order."""
-    return (
-        equipment_id,
-        identifier,
-        history_id,
-        sampling_point_id,
-        "Inlet",
-        2,
-        "Pilot Plant",
-        AT,
-        None,
-        resolved_stream_id,
-    )
+    conn.cursor.return_value = world
+    return temporal_history_repository.get_stream_location_at(conn, stream_id, AT)
 
 
 class TestGetStreamLocationAt:
     def test_analysis_series_resolves_via_direct_fk(self):
-        conn, cursor = _conn((8, "Effluent", 2, "Pilot Plant"))
+        world = World(lab={100: POINT_A})
 
-        row = temporal_history_repository.get_stream_location_at(conn, 100, AT)
+        row = _locate(world, 100)
 
-        assert row is not None
         assert row["source"] == "analysis_series"
         assert row["sampling_point_id"] == 8
         assert row["site_name"] == "Pilot Plant"
-        # Lab series short-circuits: the channel chain is never queried.
-        assert cursor.execute.call_count == 1
-        assert "AnalysisSeries" in cursor.execute.call_args_list[0][0][0]
+        assert row["source_stream_ids"] == []
+        # Lab series short-circuits: no channel query is made.
+        assert len(world.executed) == 1
 
-    def test_channel_resolves_through_port_wiring_then_location(self):
-        conn, cursor = _conn(None, _channel_row())
+    def test_raw_channel_resolves_through_wiring(self):
+        world = World(wired={101: (42, "SC1000-A", POINT_A)})
 
-        row = temporal_history_repository.get_stream_location_at(conn, 101, AT)
+        row = _locate(world, 101)
 
-        assert row is not None
         assert row["source"] == "wiring"
         assert row["sampling_point_id"] == 8
         assert row["equipment_id"] == 42
         assert row["equipment_identifier"] == "SC1000-A"
         assert row["history_id"] == 5
-        # Resolved on the channel itself, so nothing was inherited.
-        assert row["inherited_from_stream_id"] is None
+        assert row["source_stream_ids"] == []
 
-        sql = cursor.execute.call_args_list[1][0][0]
-        # All three hops are temporal and must be point-in-time filtered.
-        # vw_ChannelResolved is NOT usable here: it pins the port to the
-        # currently-open ChannelPortHistory row, which is wrong for past times.
+    def test_wiring_query_is_point_in_time_on_every_hop(self):
+        world = World(wired={101: (42, "SC1000-A", POINT_A)})
+        _locate(world, 101)
+
+        sql = world.executed[-1]
+        # vw_ChannelResolved pins the port to the currently open row, which is
+        # wrong for any time in the past.
         assert "vw_ChannelResolved" not in sql
-        assert "ChannelPortHistory" in sql
-        assert "EquipmentWiringHistory" in sql
-        assert "EquipmentLocationHistory" in sql
         assert sql.count("ValidFrom] <= ?") == 3
 
-        # stream_id anchors the recursive CTE first, then at_time twice per hop.
-        params = cursor.execute.call_args_list[1][0][1:]
-        assert params == (101, AT, AT, AT, AT, AT, AT)
-
-    def test_derived_channel_inherits_location_from_ancestor(self):
-        # '::smoothed' has no wiring of its own; the walk up ParentChannel_ID
-        # lands on raw channel 18, whose equipment is at the sampling point.
-        conn, cursor = _conn(None, _channel_row(resolved_stream_id=18))
-
-        row = temporal_history_repository.get_stream_location_at(conn, 22, AT)
-
-        assert row is not None
-        assert row["source"] == "wiring"
-        assert row["sampling_point_id"] == 8
-        assert row["inherited_from_stream_id"] == 18
-
-        sql = cursor.execute.call_args_list[1][0][0]
-        assert "WITH ancestry" in sql
-        assert "ParentChannel_ID" in sql
-        # Nearest ancestor that actually has a location wins.
-        assert "CASE WHEN elh.[SamplingPoint_ID] IS NULL THEN 1 ELSE 0 END" in sql
-
     def test_unwired_channel_returns_row_with_no_source(self):
-        # Channel exists but no wiring/location anywhere up the chain:
-        # LEFT JOINs give the depth-0 row with NULLs.
-        conn, _ = _conn(
-            None,
-            _channel_row(
-                equipment_id=None,
-                identifier=None,
-                history_id=None,
-                sampling_point_id=None,
-            ),
-        )
+        world = World(wired={102: None})
 
-        row = temporal_history_repository.get_stream_location_at(conn, 102, AT)
+        row = _locate(world, 102)
 
-        assert row is not None
         assert row["source"] is None
         assert row["sampling_point_id"] is None
-        # Nothing resolved, so nothing to attribute to an ancestor.
-        assert row["inherited_from_stream_id"] is None
 
     def test_unknown_stream_returns_none(self):
-        conn, _ = _conn(None, None)
+        assert _locate(World(), 999) is None
 
-        assert temporal_history_repository.get_stream_location_at(conn, 999, AT) is None
+
+class TestDerivedChannel:
+    def test_derived_channel_takes_the_place_of_its_source(self):
+        world = World(
+            wired={17: (42, "SC1000-A", POINT_A)},
+            sources={21: [17]},
+        )
+
+        row = _locate(world, 21)
+
+        assert row["source"] == "lineage"
+        assert row["sampling_point_id"] == 8
+        assert row["equipment_identifier"] == "SC1000-A"
+        assert row["source_stream_ids"] == [17]
+
+    def test_sensor_and_lab_input_at_the_same_point_resolve_to_it(self):
+        world = World(
+            lab={30: POINT_A},
+            wired={17: (42, "SC1000-A", POINT_A)},
+            sources={21: [17, 30]},
+        )
+
+        row = _locate(world, 21)
+
+        assert row["sampling_point_id"] == 8
+        # only the sensor source has equipment
+        assert row["equipment_id"] == 42
+        assert row["source_stream_ids"] == [17, 30]
+
+    def test_sources_at_different_points_name_no_place(self):
+        world = World(
+            wired={17: (42, "SC1000-A", POINT_A), 18: (43, "SC1000-B", POINT_B)},
+            sources={21: [17, 18]},
+        )
+
+        row = _locate(world, 21)
+
+        assert row["source"] is None
+        assert row["sampling_point_id"] is None
+        assert row["site_name"] is None
+        assert row["equipment_id"] is None
+        assert row["source_stream_ids"] == [17, 18]
+
+    def test_lab_input_at_another_point_names_no_place(self):
+        world = World(
+            lab={30: POINT_B},
+            wired={17: (42, "SC1000-A", POINT_A)},
+            sources={21: [17, 30]},
+        )
+
+        assert _locate(world, 21)["sampling_point_id"] is None
+
+    def test_a_source_without_location_names_no_place(self):
+        world = World(
+            wired={17: (42, "SC1000-A", POINT_A), 18: None},
+            sources={21: [17, 18]},
+        )
+
+        row = _locate(world, 21)
+
+        assert row["source"] is None
+        assert row["sampling_point_id"] is None
+
+    def test_sensors_sharing_a_point_but_not_equipment_report_the_point_only(self):
+        world = World(
+            wired={17: (42, "SC1000-A", POINT_A), 18: (43, "SC1000-B", POINT_A)},
+            sources={21: [17, 18]},
+        )
+
+        row = _locate(world, 21)
+
+        assert row["sampling_point_id"] == 8
+        assert row["equipment_id"] is None
+
+    def test_derived_channel_without_input_edges_has_no_location(self):
+        # Its own source is itself, and it has no wiring.
+        world = World(wired={21: None}, sources={})
+
+        row = _locate(world, 21)
+
+        assert row["source"] is None
+        assert row["sampling_point_id"] is None
+
+    def test_location_is_never_read_from_a_parent_channel(self):
+        world = World(wired={17: (42, "SC1000-A", POINT_A)}, sources={21: [17]})
+        _locate(world, 21)
+
+        assert not any("ParentChannel_ID" in sql for sql in world.executed)
+        walk = next(sql for sql in world.executed if "WITH walk" in sql)
+        assert "ProcessingLineage" in walk and "ProducedByStep_ID" in walk
 
 
 def test_route_is_registered():

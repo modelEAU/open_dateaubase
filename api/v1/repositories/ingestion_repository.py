@@ -176,6 +176,30 @@ def find_or_create_sensor_metadata(
     return stream_id
 
 
+def _ensure_lineage_edge(cursor, step_id: int | None, stream_id: int) -> None:
+    """Record that ``stream_id`` is an input of ``step_id`` unless an edge says so already.
+
+    A derived channel is related to what it was made from only through its
+    step's lineage edges.
+    """
+    if step_id is None:
+        return
+    cursor.execute(
+        """
+        INSERT INTO [dbo].[ProcessingLineage] ([ProcessingStep_ID], [Stream_ID])
+        SELECT ?, ?
+        WHERE NOT EXISTS (
+            SELECT 1 FROM [dbo].[ProcessingLineage]
+            WHERE [ProcessingStep_ID] = ? AND [Stream_ID] = ?
+        )
+        """,
+        step_id,
+        stream_id,
+        step_id,
+        stream_id,
+    )
+
+
 def find_or_create_derived_metadata(
     conn: pyodbc.Connection,
     *,
@@ -194,6 +218,9 @@ def find_or_create_derived_metadata(
     Stream_ID, then the Channel row is inserted with that Stream_ID as its PK, and
     the ChannelTrait set is written as the union of the source channel's existing
     traits and the producing ProcessingStep's OperationKind (ADR 0005).
+
+    The channel is related to its source only through ProcessingLineage: the
+    source is recorded as an input of the producing step when not already.
     """
     cursor = conn.cursor()
     cursor.execute(
@@ -234,6 +261,8 @@ def find_or_create_derived_metadata(
     )
     existing = cursor.fetchone()
     if existing is not None:
+        _ensure_lineage_edge(cursor, produced_by_step_id, source_channel_id)
+        conn.commit()
         return int(existing[0])
 
     stream_id = _insert_stream(cursor, _STREAM_KIND_SENSOR)
@@ -242,8 +271,8 @@ def find_or_create_derived_metadata(
         INSERT INTO [dbo].[Channel]
             ([Stream_ID], [SignalInterface_ID], [TagName], [Parameter_ID],
              [DataProvenanceKind_ID], [ProducedByStep_ID], [ValueKind_ID],
-             [Unit_ID], [ParentChannel_ID])
-        VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?)
+             [Unit_ID])
+        VALUES (?, NULL, ?, ?, ?, ?, ?, ?)
         """,
         stream_id,
         tag_name,
@@ -252,8 +281,8 @@ def find_or_create_derived_metadata(
         produced_by_step_id,
         value_kind_id or 1,
         unit_id,
-        source_channel_id,
     )
+    _ensure_lineage_edge(cursor, produced_by_step_id, source_channel_id)
 
     # Trait set = union(all input channels' traits) ∪ {producing step's OperationKind}.
     # The full input set comes from the step's ProcessingLineage edges (multi-input
