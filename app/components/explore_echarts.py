@@ -162,8 +162,10 @@ HOVER_COMMENT_CHARS = 240
 
 # The chart sits in an iframe, so a tooltip cannot spill past it: keep it inside
 # and wrap long comments instead of running them off one edge.
+# The formatter hands the item name (prepared HTML) back as-is: a "{b}" template
+# would escape it.
 _MARK_TOOLTIP = {
-    "formatter": "{b}", "confine": True,
+    "formatter": JsCode("function(p){return p.name;}").js_code, "confine": True,
     "extraCssText": "max-width:320px;white-space:normal;",
 }
 
@@ -174,7 +176,7 @@ def _hover_html(row: dict) -> str:
     head = f"<b>{escape(row['category'] or row['kind'])}</b>"
     if row["title"]:
         head += f" — {escape(row['title'])}"
-    when = row["start"] + (f" → {row['end']}" if row["end"] else "")
+    when = row["start"][:19] + (f" → {row['end'][:19]}" if row["end"] else "")
     lines = [head, f"{escape(row['kind'])} · filed on {escape(row['source'])}", escape(when)]
     comment = row["comment"].strip()
     if comment:

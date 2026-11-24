@@ -270,7 +270,8 @@ def test_annotation_bands_and_lines_carry_a_hover_tooltip():
     assert line["markLine"].get("silent", False) is False
     assert line["markArea"]["label"] == {"show": False}  # name is tooltip text only
     for mark in (line["markArea"], line["markLine"]):
-        assert mark["tooltip"]["formatter"] == "{b}"
+        # a function, not a "{b}" template: templates escape the HTML
+        assert "p.name" in mark["tooltip"]["formatter"]
         assert mark["tooltip"]["confine"] is True  # chart lives in an iframe
     areas, lines = _hover_texts(option)
     for tip in (areas[0], lines[0]):
