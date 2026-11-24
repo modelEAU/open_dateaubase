@@ -144,6 +144,16 @@ def test_event_kind_seed_contains_required_vocab() -> None:
     )
 
 
+def test_event_kind_seed_names_weather_and_failure() -> None:
+    """A storm and a device failure each have a kind of their own."""
+    schema = _load_schema()
+    seed = {row["EventKind_ID"]: row["Name"] for row in schema["EventKind"]["table"]["seed_data"]}
+
+    assert seed[16] == "WeatherEvent"
+    assert seed[17] == "Failure"
+    assert len(seed) == len(set(seed.values())), "EventKind names must be unique"
+
+
 # ---------------------------------------------------------------------------
 # Test 6: Schema validator clears (FK refs all resolved)
 # ---------------------------------------------------------------------------

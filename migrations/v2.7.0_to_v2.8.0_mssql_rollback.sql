@@ -11,7 +11,8 @@
 -- samples that differ only by their identifier. Dropped with the v2.8.0
 -- objects: calibration readings, curves and coefficients, lab analysis
 -- equipment links, sample identifiers and the recipe hash of processing steps.
--- Every other row stays.
+-- Every other row stays. Also refuses while any event has the WeatherEvent or
+-- Failure kind (ids 16 and 17), which are removed with the rest.
 --
 -- One transaction. Row-level security is switched off for the check, which
 -- would otherwise only see the current organization's rows, and back on at the end.
@@ -85,6 +86,14 @@ BEGIN
 END
 GO
 
+IF EXISTS (SELECT 1 FROM [dbo].[Event] WHERE [EventKind_ID] IN (16, 17))
+BEGIN
+    ROLLBACK TRANSACTION;
+    RAISERROR('Events of kind WeatherEvent or Failure exist; v2.7.0 has neither kind. Re-file or delete them, then roll back again. Nothing was changed.', 16, 1);
+    SET NOEXEC ON;
+END
+GO
+
 EXEC(N'ALTER SECURITY POLICY rls.OrgPolicy
     DROP FILTER PREDICATE ON dbo.[CalibrationCurve],
     DROP BLOCK PREDICATE ON dbo.[CalibrationCurve] AFTER INSERT,
@@ -101,6 +110,7 @@ DELETE FROM [dbo].[SchemaVersion] WHERE [Version] = N'2.8.0';
 UPDATE [dbo].[EventKind] SET [Description] = N'Formal check confirming that sensor outputs meet defined acceptance criteria' WHERE [EventKind_ID] = 7;
 UPDATE [dbo].[EventKind] SET [Description] = N'Comparison of sensor reading against a reference under controlled conditions (in-situ or bench)' WHERE [EventKind_ID] = 8;
 DELETE FROM [dbo].[OperationKind] WHERE [OperationKind_ID] = 8;
+DELETE FROM [dbo].[EventKind] WHERE ([EventKind_ID] = 16 AND [Name] = N'WeatherEvent') OR ([EventKind_ID] = 17 AND [Name] = N'Failure');
 DELETE FROM [dbo].[Procedures] WHERE [Procedure_ID] = 4;
 DELETE FROM [dbo].[ProcedureKind] WHERE [ProcedureKind_ID] = 6;
 DELETE FROM [dbo].[SampleCollectionKind] WHERE [SampleCollectionKind_ID] = 6;

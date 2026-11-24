@@ -1,6 +1,6 @@
 -- Baseline CREATE script for schema v2.8.0
 -- Platform: mssql
--- Generated: 2026-11-23 06:08:31 UTC
+-- Generated: 2026-11-24 17:22:38 UTC
 
 CREATE TABLE [dbo].[AnnotationKind] (
     [AnnotationKind_ID] INT NOT NULL,
@@ -1562,4 +1562,4 @@ LEFT JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = elh.[SamplingPoint
 GO
 -- Schema version stamp (from schema_dictionary/version.yaml)
 INSERT INTO [dbo].[SchemaVersion] ([Version], [Description])
-VALUES (N'2.8.0', N'Calibration and validation: calibration readings and curves on events; standards and in situ measurements recorded without a sampling point; links from lab analyses to equipment and from lab experiments to events; and reconstructed series identified by their recipe.');
+VALUES (N'2.8.0', N'Calibration and validation: calibration readings and curves on events; standards and in situ measurements recorded without a sampling point; links from lab analyses to equipment and from lab experiments to events; and reconstructed series identified by their recipe. EventKind gains WeatherEvent (storms, snowmelt) and Failure (unplanned loss of function).');

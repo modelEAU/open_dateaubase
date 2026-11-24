@@ -1,6 +1,6 @@
 -- Seed data for schema v2.8.0
 -- Platform: mssql
--- Generated: 2026-11-23 06:08:31 UTC
+-- Generated: 2026-11-24 17:22:38 UTC
 -- AnnotationKind
 INSERT INTO [dbo].[AnnotationKind] ([AnnotationKind_ID], [Name], [Description], [Color]) VALUES (4, N'Anomaly', N'Unexplained behaviour — something happened here that no known event accounts for', N'#FF69B4');
 INSERT INTO [dbo].[AnnotationKind] ([AnnotationKind_ID], [Name], [Description], [Color]) VALUES (7, N'Data Quality', N'Suspect data quality (drift, fouling); cite the Event that caused it if known', N'#AA44FF');
@@ -81,6 +81,8 @@ INSERT INTO [dbo].[EventKind] ([EventKind_ID], [Name], [Description]) VALUES (12
 INSERT INTO [dbo].[EventKind] ([EventKind_ID], [Name], [Description]) VALUES (13, N'PowerOutage', N'Loss of electrical power affecting a device, interface, or site');
 INSERT INTO [dbo].[EventKind] ([EventKind_ID], [Name], [Description]) VALUES (14, N'ControllerCrash', N'Unplanned software or hardware fault causing a controller or DAS to stop functioning');
 INSERT INTO [dbo].[EventKind] ([EventKind_ID], [Name], [Description]) VALUES (15, N'OperationalChange', N'Any deliberate change in operational configuration, set-point, or procedure not covered by a more specific kind');
+INSERT INTO [dbo].[EventKind] ([EventKind_ID], [Name], [Description]) VALUES (16, N'WeatherEvent', N'Rainfall, snowmelt or other weather affecting the plant''s inflow or operation');
+INSERT INTO [dbo].[EventKind] ([EventKind_ID], [Name], [Description]) VALUES (17, N'Failure', N'Unplanned loss of function of a device, interface or system node');
 SET IDENTITY_INSERT [dbo].[EventKind] OFF;
 -- OperationKind
 INSERT INTO [dbo].[OperationKind] ([OperationKind_ID], [Name], [Description]) VALUES (1, N'Unprocessed', N'No operations applied — used for the raw channel trait only');
