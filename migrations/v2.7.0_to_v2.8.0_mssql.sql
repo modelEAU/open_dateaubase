@@ -209,7 +209,73 @@ EXEC(N'ALTER SECURITY POLICY rls.OrgPolicy
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[CalibrationReading] AFTER UPDATE');
 GO
 
-INSERT INTO [dbo].[SchemaVersion] ([Version], [Description]) VALUES (N'2.8.0', N'Calibration and validation: calibration readings and curves on events; standards and in situ measurements recorded without a sampling point; links from lab analyses to equipment and from lab experiments to events; and reconstructed series identified by their recipe.');
+INSERT INTO [dbo].[SchemaVersion] ([Version], [Description]) VALUES (N'2.8.0', N'Calibration and validation: calibration readings and curves on events; standards and in situ measurements recorded without a sampling point; links from lab analyses to equipment and from lab experiments to events; and reconstructed series identified by their recipe. A channel''s parent is only ever the value channel that a status, alarm or uncertainty channel accompanies.');
+GO
+
+-- ----------------------------------------------------------------------------
+-- Channel parents: ParentChannel_ID names only the Value channel that a Status,
+-- Alarm or Uncertainty channel accompanies, on the same signal interface.
+-- Derivation is recorded by ProducedByStep_ID and ProcessingLineage alone, so a
+-- derived channel's parent is cleared once its parent is an input edge of its
+-- step (inserted where missing). Refuses to run while any other channel has a
+-- parent that does not fit; nothing is changed then.
+-- Row-level security is switched off for this block (the edges are written for
+-- every organization) and back on at its end.
+-- ----------------------------------------------------------------------------
+ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = OFF);
+GO
+
+IF EXISTS (
+    SELECT 1 FROM [dbo].[Channel] c
+    WHERE c.[ParentChannel_ID] IS NOT NULL
+      AND c.[ProducedByStep_ID] IS NULL
+      AND NOT (
+          c.[ChannelKind_ID] <> 1
+          AND c.[SignalInterface_ID] IS NOT NULL
+          AND EXISTS (
+              SELECT 1 FROM [dbo].[Channel] p
+              WHERE p.[Stream_ID] = c.[ParentChannel_ID]
+                AND p.[SignalInterface_ID] = c.[SignalInterface_ID]
+                AND p.[ChannelKind_ID] = 1
+          )
+      )
+)
+BEGIN
+    ROLLBACK TRANSACTION;
+    RAISERROR('Channels have a parent but are not sub-signals of a value channel on the same signal interface (a Value channel with a parent and no processing step, or a parent that is not a Value channel of the same interface); v2.8.0 allows a parent only for Status, Alarm and Uncertainty channels. Clear or correct their ParentChannel_ID, then migrate again. Nothing was changed.', 16, 1);
+    SET NOEXEC ON;
+END
+GO
+
+INSERT INTO [dbo].[ProcessingLineage] ([ProcessingStep_ID], [Stream_ID], [OrgId])
+SELECT c.[ProducedByStep_ID], c.[ParentChannel_ID], c.[OrgId]
+FROM [dbo].[Channel] c
+WHERE c.[ProducedByStep_ID] IS NOT NULL
+  AND c.[ParentChannel_ID] IS NOT NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM [dbo].[ProcessingLineage] l
+      WHERE l.[ProcessingStep_ID] = c.[ProducedByStep_ID] AND l.[Stream_ID] = c.[ParentChannel_ID]
+  )
+GROUP BY c.[ProducedByStep_ID], c.[ParentChannel_ID], c.[OrgId];
+
+UPDATE [dbo].[Channel] SET [ParentChannel_ID] = NULL
+WHERE [ProducedByStep_ID] IS NOT NULL AND [ParentChannel_ID] IS NOT NULL;
+GO
+
+ALTER TABLE [dbo].[Channel] ADD [ParentChannelKind_ID] AS (CAST(CASE WHEN [ParentChannel_ID] IS NULL THEN NULL ELSE 1 END AS INT)) PERSISTED;
+GO
+
+ALTER TABLE [dbo].[Channel] DROP CONSTRAINT [FK_Channel_ParentChannel_ID];
+
+ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [UQ_Channel_ParentTarget] UNIQUE ([Stream_ID], [SignalInterface_ID], [ChannelKind_ID]);
+
+ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [CK_Channel_ParentIsSubSignal] CHECK ([ParentChannel_ID] IS NULL OR ([ChannelKind_ID] <> 1 AND [ProducedByStep_ID] IS NULL AND [SignalInterface_ID] IS NOT NULL));
+GO
+
+ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_ParentChannel] FOREIGN KEY ([ParentChannel_ID], [SignalInterface_ID], [ParentChannelKind_ID]) REFERENCES [dbo].[Channel] ([Stream_ID], [SignalInterface_ID], [ChannelKind_ID]);
+GO
+
+ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON);
 GO
 
 COMMIT TRANSACTION;

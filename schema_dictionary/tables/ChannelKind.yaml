@@ -6,7 +6,7 @@ table:
     Controlled vocabulary describing what kind of information a Channel
     carries (Value / Status / Alarm / Uncertainty).
     Sub-signals (Status, Alarm, Uncertainty) attach to their parent value
-    Channel via Channel.ParentChannel_ID.
+    Channel via Channel.ParentChannel_ID; a Value channel never has a parent.
 
   columns:
     - name: ChannelKind_ID

@@ -11,7 +11,7 @@
 -- samples that differ only by their identifier. Dropped with the v2.8.0
 -- objects: calibration readings, curves and coefficients, lab analysis
 -- equipment links, sample identifiers and the recipe hash of processing steps.
--- Every other row stays.
+-- Every other row stays, except that derived channels get their parent back.
 --
 -- One transaction. Row-level security is switched off for the check, which
 -- would otherwise only see the current organization's rows, and back on at the end.
@@ -85,6 +85,26 @@ BEGIN
 END
 GO
 
+-- ----------------------------------------------------------------------------
+-- Channel parents. A derived channel's parent is restored to the one channel
+-- its step took as input (the v2.7.0 meaning of ParentChannel_ID). Refuses when
+-- a step has several channel inputs: which of them was the parent is not
+-- recorded. A derived channel whose step has no channel input keeps no parent.
+-- ----------------------------------------------------------------------------
+IF EXISTS (
+    SELECT 1 FROM [dbo].[Channel] c
+    WHERE c.[ProducedByStep_ID] IS NOT NULL
+      AND (SELECT COUNT(DISTINCT l.[Stream_ID]) FROM [dbo].[ProcessingLineage] l
+           JOIN [dbo].[Channel] i ON i.[Stream_ID] = l.[Stream_ID]
+           WHERE l.[ProcessingStep_ID] = c.[ProducedByStep_ID]) > 1
+)
+BEGIN
+    ROLLBACK TRANSACTION;
+    RAISERROR('Derived channels exist whose processing step took several channels as input; v2.7.0 records one parent per derived channel and v2.8.0 does not say which. Delete those channels, then roll back again. Nothing was changed.', 16, 1);
+    SET NOEXEC ON;
+END
+GO
+
 EXEC(N'ALTER SECURITY POLICY rls.OrgPolicy
     DROP FILTER PREDICATE ON dbo.[CalibrationCurve],
     DROP BLOCK PREDICATE ON dbo.[CalibrationCurve] AFTER INSERT,
@@ -104,6 +124,19 @@ DELETE FROM [dbo].[OperationKind] WHERE [OperationKind_ID] = 8;
 DELETE FROM [dbo].[Procedures] WHERE [Procedure_ID] = 4;
 DELETE FROM [dbo].[ProcedureKind] WHERE [ProcedureKind_ID] = 6;
 DELETE FROM [dbo].[SampleCollectionKind] WHERE [SampleCollectionKind_ID] = 6;
+
+ALTER TABLE [dbo].[Channel] DROP CONSTRAINT [FK_Channel_ParentChannel];
+ALTER TABLE [dbo].[Channel] DROP CONSTRAINT [CK_Channel_ParentIsSubSignal];
+ALTER TABLE [dbo].[Channel] DROP CONSTRAINT [UQ_Channel_ParentTarget];
+ALTER TABLE [dbo].[Channel] DROP COLUMN [ParentChannelKind_ID];
+ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_ParentChannel_ID] FOREIGN KEY ([ParentChannel_ID]) REFERENCES [dbo].[Channel] ([Stream_ID]);
+UPDATE c SET c.[ParentChannel_ID] = (
+    SELECT MIN(l.[Stream_ID]) FROM [dbo].[ProcessingLineage] l
+    JOIN [dbo].[Channel] i ON i.[Stream_ID] = l.[Stream_ID]
+    WHERE l.[ProcessingStep_ID] = c.[ProducedByStep_ID]
+)
+FROM [dbo].[Channel] c
+WHERE c.[ProducedByStep_ID] IS NOT NULL;
 
 DROP INDEX [UQ_Event_Identity] ON [dbo].[Event];
 

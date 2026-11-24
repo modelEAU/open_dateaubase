@@ -58,12 +58,10 @@ class TestChannelSharedPKDictionary:
         assert fk["table"] == "Stream"
         assert fk["column"] == "Stream_ID"
 
-    def test_parent_channel_id_targets_channel_stream_id(self, channel):
-        cols = {c["name"]: c for c in channel["columns"]}
-        fk = cols["ParentChannel_ID"].get("foreign_key")
-        assert fk is not None
-        assert fk["table"] == "Channel"
-        assert fk["column"] == "Stream_ID"
+    def test_parent_channel_targets_channel_stream_id(self, channel):
+        fk = next(f for f in channel["foreign_keys"] if "ParentChannel_ID" in f["columns"])
+        assert fk["ref_table"] == "Channel"
+        assert fk["ref_columns"][0] == "Stream_ID"
 
     def test_subtype_columns_still_present(self, channel):
         names = {c["name"] for c in channel["columns"]}

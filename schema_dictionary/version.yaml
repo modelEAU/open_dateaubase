@@ -3,5 +3,6 @@ description: >
   Calibration and validation: calibration readings and curves on events;
   standards and in situ measurements recorded without a sampling point; links
   from lab analyses to equipment and from lab experiments to events; and
-  reconstructed series identified by their recipe.
+  reconstructed series identified by their recipe. A channel's parent is only
+  ever the value channel that a status, alarm or uncertainty channel accompanies.
 date: "2026-11-22"

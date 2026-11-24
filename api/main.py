@@ -93,6 +93,15 @@ _CONSTRAINT_MEANINGS = {
         "An analysis series already exists for this parameter, sampling point, "
         "unit and laboratory."
     ),
+    "CK_Channel_ParentIsSubSignal": (
+        "Only a Status, Alarm or Uncertainty channel that is not produced by a processing "
+        "step, and has a signal interface, can have a parent channel. What a derived channel "
+        "was made from is recorded by its processing step."
+    ),
+    "FK_Channel_ParentChannel": (
+        "The parent channel must be a Value channel on the same signal interface as the "
+        "Status, Alarm or Uncertainty channel that names it."
+    ),
 }
 
 _CONSTRAINT_NAME = re.compile(r"(?:constraint|unique index) ['\"]([^'\"]+)['\"]")

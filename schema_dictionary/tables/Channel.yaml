@@ -71,12 +71,13 @@ table:
       logical_type: integer
       nullable: true
       description: >
-        For sub-signal Channels (Status, Alarm, Uncertainty), points to the
-        parent value Channel's Stream_ID. NULL for primary value channels and
-        unlinked channels. Self-FK.
-      foreign_key:
-        table: Channel
-        column: Stream_ID
+        Set only on a sub-signal channel (Status, Alarm or Uncertainty): the
+        Value channel it is emitted alongside, on the same SignalInterface.
+        NULL for Value channels, which includes every derived channel;
+        derivation is recorded by ProducedByStep_ID and ProcessingLineage
+        alone. The database rejects a parent on a Value channel or on a channel
+        produced by a ProcessingStep, and a parent that is not a Value channel
+        of the same SignalInterface.
 
     - name: ChannelKind_ID
       logical_type: integer
@@ -84,7 +85,8 @@ table:
       default: 1
       description: >
         Kind of information this Channel carries (1=Value, 2=Status,
-        3=Alarm, 4=Uncertainty).
+        3=Alarm, 4=Uncertainty). Only the three sub-signal kinds may name a
+        ParentChannel_ID.
       foreign_key:
         table: ChannelKind
         column: ChannelKind_ID
@@ -154,6 +156,30 @@ table:
       foreign_key:
         table: UserAccount
         column: UserAccount_ID
+
+    - name: ParentChannelKind_ID
+      logical_type: integer
+      nullable: true
+      computed: "CASE WHEN [ParentChannel_ID] IS NULL THEN NULL ELSE 1 END"
+      persisted: true
+      description: >
+        Derived, never written: the ChannelKind the parent must have, which is
+        Value (1) whenever a parent is set and NULL otherwise. It lets the
+        composite foreign key to the parent also check the parent's kind.
+
+  foreign_keys:
+    - name: FK_Channel_ParentChannel
+      columns: [ParentChannel_ID, SignalInterface_ID, ParentChannelKind_ID]
+      ref_table: Channel
+      ref_columns: [Stream_ID, SignalInterface_ID, ChannelKind_ID]
+
+  unique_constraints:
+    - name: UQ_Channel_ParentTarget
+      columns: [Stream_ID, SignalInterface_ID, ChannelKind_ID]
+
+  check_constraints:
+    - name: CK_Channel_ParentIsSubSignal
+      expression: "[ParentChannel_ID] IS NULL OR ([ChannelKind_ID] <> 1 AND [ProducedByStep_ID] IS NULL AND [SignalInterface_ID] IS NOT NULL)"
 
   indexes:
     - name: UQ_Channel_SignalStream
