@@ -6,7 +6,7 @@ import os
 import re
 import tempfile
 from contextlib import contextmanager
-from datetime import date
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Iterator
 
@@ -135,9 +135,12 @@ class Recorder:
         self.settle(600)
 
     def hover_date(self, day: str, window: tuple[str, str], y_frac: float = 0.5) -> None:
-        """Hover the chart at a calendar date, given the plotted window."""
-        start, end = (date.fromisoformat(d) for d in window)
-        frac = (date.fromisoformat(day) - start).days / (end - start).days
+        """Hover the chart at a date or 'YYYY-MM-DDTHH:MM' instant, given the plotted window.
+
+        The window's last day is plotted in full, so the axis ends at the end of that day."""
+        start = datetime.fromisoformat(window[0])
+        end = datetime.fromisoformat(window[1]) + timedelta(days=1)
+        frac = (datetime.fromisoformat(day) - start) / (end - start)
         self.hover_chart(frac, y_frac)
 
     def highlight(self, locator) -> None:

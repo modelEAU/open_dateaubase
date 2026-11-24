@@ -39,10 +39,10 @@ def main() -> None:
         show_overlay_table(r, "3b_bypass_row")
 
         # 4. The storm, filed on the plant.
-        window = ("2025-09-01", "2025-09-30")
+        window = ("2025-09-08", "2025-09-18")
         r.set_window(*window)
         r.reveal(r.chart())
-        r.hover_date("2025-09-12", window, y_frac=0.3)
+        r.hover_date("2025-09-12T22:00", window, y_frac=0.3)  # middle of the storm band
         r.shot("4a_storm_on_chart")
         r.pause(3)
         show_overlay_table(r, "4b_storm_row")
