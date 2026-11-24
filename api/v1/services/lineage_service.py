@@ -49,8 +49,12 @@ def _resolve_node(conn: pyodbc.Connection, stream_id: int, root_id: int) -> dict
         is_derived = ch.get("produced_by_step_id") is not None
         param = ch.get("parameter_name")
         equip = ch.get("equipment_identifier")
-        tag = ch.get("tag_name")
-        label = f"{param or tag or 'Channel'}" + (f" ({equip})" if equip else "")
+        label = (
+            ch["display_name"]
+            if is_derived
+            else f"{param or ch.get('tag_name') or 'Channel'}"
+            + (f" ({equip})" if equip else "")
+        )
         return {
             "stream_id": stream_id,
             "kind": "channel",

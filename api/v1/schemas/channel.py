@@ -13,7 +13,8 @@ class ChannelOut(BaseModel):
     signal_interface_name: str | None
     signal_interface_port_id: int | None
     signal_interface_port_identifier: str | None
-    tag_name: str
+    tag_name: str | None
+    display_name: str
     parent_channel_id: int | None
     parent_channel_tag_name: str | None
     channel_kind_id: int | None
@@ -35,7 +36,7 @@ class ChannelIn(BaseModel):
     """Channel input schema for create/update operations."""
 
     signal_interface_id: int | None = None
-    tag_name: str
+    tag_name: str | None = None
     signal_interface_port_id: int | None = None
     parent_channel_id: int | None = None
     channel_kind_id: int = 1
@@ -49,7 +50,8 @@ class ChannelLookupOut(BaseModel):
     """Lightweight channel info for dropdowns."""
 
     channel_id: int
-    tag_name: str
+    tag_name: str | None
+    display_name: str
     signal_interface_name: str | None
 
 
@@ -116,7 +118,7 @@ class ChannelListResponse(BaseModel):
 
 class ChannelDerivedIn(BaseModel):
     source_channel_id: int
-    produced_by_step_id: int | None = None
+    produced_by_step_id: int
 
 
 class ChannelDerivedOut(BaseModel):

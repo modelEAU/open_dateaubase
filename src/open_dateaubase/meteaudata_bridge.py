@@ -118,8 +118,9 @@ def record_processing(
     """Insert a ProcessingStep row and its ProcessingLineage input edges.
 
     Idempotent: if a ProcessingStep with the same fingerprint already exists
-    and has the same set of source channels, its ID is returned without inserting
-    duplicates.
+    and has the same set of source streams, its ID is returned without inserting
+    duplicates. The same method run on a different set of inputs is a different
+    step.
 
     Output channels are identified by Channel.ProducedByStep_ID — they are not
     registered as lineage edges here. The caller is responsible for creating the
@@ -153,10 +154,15 @@ def record_processing(
             = ISNULL(CONVERT(NVARCHAR(30), CAST(? AS DATETIME2(7)), 126), '')
     """
     cursor = conn.cursor()
+    sources = set(source_metadata_ids)
     cursor.execute(check_sql, method_name, operation_kind_id, params_json, executed_at)
-    existing = cursor.fetchone()
-    if existing is not None:
-        return existing[0]
+    for (candidate_id,) in cursor.fetchall():
+        cursor.execute(
+            "SELECT [Stream_ID] FROM [dbo].[ProcessingLineage] WHERE [ProcessingStep_ID] = ?",
+            candidate_id,
+        )
+        if {r[0] for r in cursor.fetchall()} == sources:
+            return candidate_id
 
     # ----------------------------------------------------------------
     # Insert ProcessingStep
@@ -184,7 +190,7 @@ def record_processing(
     # ----------------------------------------------------------------
     # Insert ProcessingLineage rows — Inputs only
     # ----------------------------------------------------------------
-    for src_id in source_metadata_ids:
+    for src_id in dict.fromkeys(source_metadata_ids):
         cursor.execute(
             "INSERT INTO [dbo].[ProcessingLineage] ([ProcessingStep_ID], [Stream_ID]) "
             "VALUES (?, ?)",

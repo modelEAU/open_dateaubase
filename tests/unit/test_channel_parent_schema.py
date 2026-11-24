@@ -86,7 +86,7 @@ def test_derived_channel_writer_records_lineage_not_a_parent():
     from unittest.mock import MagicMock
 
     cursor = MagicMock()
-    cursor.fetchone.side_effect = [("tag", 7, 1, 5), None, (900,), (5,)]
+    cursor.fetchone.side_effect = [(7, 1, 5), None, (900,), (5,)]
     cursor.fetchall.return_value = []
     conn = MagicMock()
     conn.cursor.return_value = cursor
@@ -105,7 +105,7 @@ def test_repeated_provisioning_does_not_duplicate_the_lineage_edge():
     from unittest.mock import MagicMock
 
     cursor = MagicMock()
-    cursor.fetchone.side_effect = [("tag", 7, 1, 5), (900,)]
+    cursor.fetchone.side_effect = [(7, 1, 5), (900,)]
     conn = MagicMock()
     conn.cursor.return_value = cursor
 
@@ -131,3 +131,64 @@ def test_computed_columns_are_not_form_fields():
     names = {f["name"] for f in load_table("Channel").build_form_fields()}
     assert "parent_channel_id" in names
     assert "parent_channel_kind_id" not in names
+
+
+def test_a_channel_is_on_an_interface_or_produced_by_a_step_and_only_raw_channels_have_tags(channel, ddl):
+    tag = next(c for c in channel["columns"] if c["name"] == "TagName")
+    assert tag["nullable"] is True
+    checks = {c["name"]: c["expression"] for c in channel["check_constraints"]}
+    assert checks["CK_Channel_HasOrigin"] == "[SignalInterface_ID] IS NOT NULL OR [ProducedByStep_ID] IS NOT NULL"
+    assert checks["CK_Channel_TagIffNotDerived"] == (
+        "([ProducedByStep_ID] IS NULL AND [TagName] IS NOT NULL) "
+        "OR ([ProducedByStep_ID] IS NOT NULL AND [TagName] IS NULL)"
+    )
+    assert "CONSTRAINT [CK_Channel_HasOrigin] CHECK" in ddl
+    assert "CONSTRAINT [CK_Channel_TagIffNotDerived] CHECK" in ddl
+
+
+def test_derived_outputs_are_identified_by_step_parameter_and_kind(ddl):
+    assert (
+        "CREATE UNIQUE INDEX [UQ_Channel_StepOutput] ON [dbo].[Channel] "
+        "([ProducedByStep_ID], [Parameter_ID], [ChannelKind_ID]) WHERE [ProducedByStep_ID] IS NOT NULL;"
+    ) in ddl
+    # raw channels keep their tag identity; a derived channel has no tag to compare
+    assert (
+        "CREATE UNIQUE INDEX [UQ_Channel_SignalStream] ON [dbo].[Channel] "
+        "([SignalInterface_ID], [TagName], [Parameter_ID], [DataProvenanceKind_ID]) WHERE [ProducedByStep_ID] IS NULL;"
+    ) in ddl
+
+
+def test_a_step_consumes_a_stream_once(ddl):
+    assert "CONSTRAINT [UQ_ProcessingLineage_StepStream] UNIQUE ([ProcessingStep_ID], [Stream_ID])" in ddl
+
+
+def test_demo_seed_gives_derived_channels_no_tag():
+    seed = (_ROOT / "sql" / "seed_demo.sql").read_text()
+    inserts = re.findall(r"INSERT INTO \[dbo\]\.\[Channel\][^;]*?VALUES \(@CH_(?:Clean|Smooth|Recon), NULL, (\w+)", seed, re.S)
+    assert inserts == ["NULL", "NULL", "NULL"]
+
+
+def test_a_derived_channel_cannot_be_provisioned_without_its_step():
+    from pydantic import ValidationError
+
+    from api.v1.schemas.channel import ChannelDerivedIn
+
+    with pytest.raises(ValidationError):
+        ChannelDerivedIn(source_channel_id=1)
+
+
+def test_derived_writer_names_no_tag_and_looks_up_by_step_parameter_and_kind():
+    from unittest.mock import MagicMock
+
+    cursor = MagicMock()
+    cursor.fetchone.side_effect = [(7, 1, 5), None, (900,), (5,)]
+    cursor.fetchall.return_value = []
+    conn = MagicMock()
+    conn.cursor.return_value = cursor
+
+    ingestion_repository.find_or_create_derived_metadata(conn, source_channel_id=42, produced_by_step_id=88)
+
+    sqls = [c.args[0] for c in cursor.execute.call_args_list]
+    assert not any("TagName" in s for s in sqls)
+    lookup = next(s for s in sqls if "SELECT [Stream_ID] FROM [dbo].[Channel]" in s)
+    assert "[ProducedByStep_ID] = ?" in lookup and "[ChannelKind_ID] = ?" in lookup

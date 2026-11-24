@@ -269,15 +269,19 @@ def remove_collaborator(conn: pyodbc.Connection, campaign_id: int, user_id: int)
 def list_campaign_channels(conn: pyodbc.Connection, campaign_id: int) -> list[dict]:
     cursor = conn.cursor()
     rows = cursor.execute(
-        "SELECT ch.[Stream_ID], ch.[TagName], ch.[Parameter_ID], ch.[Unit_ID], ch.[ValueKind_ID]"
+        "SELECT ch.[Stream_ID], ch.[TagName], ch.[Parameter_ID], ch.[Unit_ID], ch.[ValueKind_ID],"
+        " COALESCE(ch.[TagName], CASE WHEN p.[Parameter] IS NULL THEN ps.[Name]"
+        " ELSE CONCAT(p.[Parameter], N' (', ps.[Name], N')') END)"
         " FROM [dbo].[CampaignChannel] cc"
         " JOIN [dbo].[Channel] ch ON ch.[Stream_ID] = cc.[Channel_ID]"
+        " LEFT JOIN [dbo].[Parameter] p ON p.[Parameter_ID] = ch.[Parameter_ID]"
+        " LEFT JOIN [dbo].[ProcessingStep] ps ON ps.[ProcessingStep_ID] = ch.[ProducedByStep_ID]"
         " WHERE cc.[Campaign_ID] = ? ORDER BY ch.[Stream_ID]",
         campaign_id,
     ).fetchall()
     cursor.close()
     return [
-        {"channel_id": r[0], "tag_name": r[1], "parameter_id": r[2], "unit_id": r[3], "value_kind_id": r[4]}
+        {"channel_id": r[0], "tag_name": r[1], "parameter_id": r[2], "unit_id": r[3], "value_kind_id": r[4], "display_name": r[5]}
         for r in rows
     ]
 

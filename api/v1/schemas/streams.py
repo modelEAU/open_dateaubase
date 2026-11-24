@@ -16,8 +16,7 @@ class StreamLocationAtTimeResponse(BaseModel):
         Equipment -> EquipmentLocationHistory (sensor tags; every hop is
         temporal).
       - "analysis_series": AnalysisSeries.SamplingPoint_ID (lab series).
-      - "lineage": a derived channel (``::smoothed`` and friends) has no wiring
-        of its own; every stream it was made from, found by walking
+      - "lineage": a derived channel has no wiring of its own; every stream it was made from, found by walking
         ProcessingLineage back, is at the one SamplingPoint reported here.
       - None: no location at ``at_time``. For a derived channel this also covers
         sources at different SamplingPoints or a source with no location, so

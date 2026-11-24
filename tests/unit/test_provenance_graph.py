@@ -115,6 +115,7 @@ def _channel(stream_id, param, *, derived, provenance, equip=None, vkind=1):
         "value_kind_id": vkind,
         "equipment_identifier": equip,
         "tag_name": f"tag-{stream_id}",
+        "display_name": f"tag-{stream_id}",
         "data_provenance_kind_name": provenance,
         "produced_by_step_id": 99 if derived else None,
         "parent_channel_id": None,

@@ -74,7 +74,8 @@ def test_record_processing_writes_operationkind_and_stream_id():
 
     cursor = MagicMock()
     # Idempotency check returns no existing row; then OUTPUT returns the new ID.
-    cursor.fetchone.side_effect = [None, (7,)]
+    cursor.fetchall.return_value = []
+    cursor.fetchone.side_effect = [(7,)]
     conn = MagicMock()
     conn.cursor.return_value = cursor
 

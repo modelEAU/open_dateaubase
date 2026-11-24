@@ -324,7 +324,7 @@ def list_channels(
 def list_channel_lookup() -> list[dict]:
     """The organization's channels for pickers (id + tag name)."""
     items = list_channels(page_size=1000).get("items", [])
-    return [{"channel_id": c["channel_id"], "name": c["tag_name"]} for c in items]
+    return [{"channel_id": c["channel_id"], "name": c["display_name"]} for c in items]
 
 
 def get_channel(channel_id: int) -> dict:

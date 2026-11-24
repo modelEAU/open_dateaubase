@@ -191,7 +191,7 @@ def _invalidate_data_cache() -> None:
 
 
 def _channel_label(ch: dict) -> str:
-    eq = ch.get("equipment_identifier") or ch.get("tag_name") or f"EQ-{ch.get('equipment_id') or '?'}"
+    eq = ch.get("equipment_identifier") or ch.get("display_name") or f"EQ-{ch.get('equipment_id') or '?'}"
     param = ch.get("parameter_name") or f"P-{ch.get('parameter_id', '?')}"
     vtype = ch.get("value_type_name") or VALUE_TYPE_NAMES.get(ch.get("value_kind_id"), "?")
     return f"CH-{ch['channel_id']}: {eq} / {param} [{vtype}]"

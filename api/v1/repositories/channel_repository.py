@@ -32,13 +32,19 @@ _CHANNEL_SELECT = """
         c.[Unit_ID],
         u.[Unit]                     AS UnitName,
         ewh.[Equipment_ID],
-        e.[Identifier]               AS EquipmentIdentifier
+        e.[Identifier]               AS EquipmentIdentifier,
+        COALESCE(
+            c.[TagName],
+            CASE WHEN p.[Parameter] IS NULL THEN ps.[Name]
+                 ELSE CONCAT(p.[Parameter], N' (', ps.[Name], N')') END
+        )                            AS DisplayName
     FROM [dbo].[vw_ChannelResolved] c
     LEFT JOIN [dbo].[SignalInterface]          si  ON si.[SignalInterface_ID]  = c.[SignalInterface_ID]
     LEFT JOIN [dbo].[SignalInterfacePort]      sip ON sip.[SignalInterfacePort_ID] = c.[SignalInterfacePort_ID]
     LEFT JOIN [dbo].[Channel]                  parent ON parent.[Stream_ID] = c.[ParentChannel_ID]
     LEFT JOIN [dbo].[ChannelKind]              cr  ON cr.[ChannelKind_ID]    = c.[ChannelKind_ID]
     LEFT JOIN [dbo].[Parameter]                p   ON p.[Parameter_ID]       = c.[Parameter_ID]
+    LEFT JOIN [dbo].[ProcessingStep]           ps  ON ps.[ProcessingStep_ID] = c.[ProducedByStep_ID]
     LEFT JOIN [dbo].[DataProvenanceKind]       dp  ON dp.[DataProvenanceKind_ID] = c.[DataProvenanceKind_ID]
     LEFT JOIN [dbo].[ValueKind]                vt  ON vt.[ValueKind_ID]      = c.[ValueKind_ID]
     LEFT JOIN [dbo].[Unit]                     u   ON u.[Unit_ID]            = c.[Unit_ID]
@@ -74,13 +80,19 @@ _CHANNEL_SELECT_WITH_CAMPAIGN = """
         c.[Unit_ID],
         u.[Unit]                     AS UnitName,
         ewh.[Equipment_ID],
-        e.[Identifier]               AS EquipmentIdentifier
+        e.[Identifier]               AS EquipmentIdentifier,
+        COALESCE(
+            c.[TagName],
+            CASE WHEN p.[Parameter] IS NULL THEN ps.[Name]
+                 ELSE CONCAT(p.[Parameter], N' (', ps.[Name], N')') END
+        )                            AS DisplayName
     FROM [dbo].[vw_ChannelResolved] c
     LEFT JOIN [dbo].[SignalInterface]          si  ON si.[SignalInterface_ID]  = c.[SignalInterface_ID]
     LEFT JOIN [dbo].[SignalInterfacePort]      sip ON sip.[SignalInterfacePort_ID] = c.[SignalInterfacePort_ID]
     LEFT JOIN [dbo].[Channel]                  parent ON parent.[Stream_ID] = c.[ParentChannel_ID]
     LEFT JOIN [dbo].[ChannelKind]              cr  ON cr.[ChannelKind_ID]    = c.[ChannelKind_ID]
     LEFT JOIN [dbo].[Parameter]                p   ON p.[Parameter_ID]       = c.[Parameter_ID]
+    LEFT JOIN [dbo].[ProcessingStep]           ps  ON ps.[ProcessingStep_ID] = c.[ProducedByStep_ID]
     LEFT JOIN [dbo].[DataProvenanceKind]       dp  ON dp.[DataProvenanceKind_ID] = c.[DataProvenanceKind_ID]
     LEFT JOIN [dbo].[ValueKind]                vt  ON vt.[ValueKind_ID]      = c.[ValueKind_ID]
     LEFT JOIN [dbo].[Unit]                     u   ON u.[Unit_ID]            = c.[Unit_ID]
@@ -119,6 +131,7 @@ def _row_to_dict(row) -> dict:
         "unit_name": row[18],
         "equipment_id": row[19],
         "equipment_identifier": row[20],
+        "display_name": row[21],
     }
 
 
@@ -504,9 +517,15 @@ def get_stream_story(conn: pyodbc.Connection, stream_id: int) -> dict | None:
 
     cur.execute(
         """
-        SELECT p.[Parameter], u.[Unit], vk.[Name] AS value_kind, c.[TagName]
+        SELECT p.[Parameter], u.[Unit], vk.[Name] AS value_kind,
+               COALESCE(
+            c.[TagName],
+            CASE WHEN p.[Parameter] IS NULL THEN ps.[Name]
+                 ELSE CONCAT(p.[Parameter], N' (', ps.[Name], N')') END
+        )
         FROM [dbo].[Channel] c
         LEFT JOIN [dbo].[Parameter] p ON p.[Parameter_ID] = c.[Parameter_ID]
+        LEFT JOIN [dbo].[ProcessingStep] ps ON ps.[ProcessingStep_ID] = c.[ProducedByStep_ID]
         LEFT JOIN [dbo].[Unit] u ON u.[Unit_ID] = c.[Unit_ID]
         LEFT JOIN [dbo].[ValueKind] vk ON vk.[ValueKind_ID] = c.[ValueKind_ID]
         WHERE c.[Stream_ID] = ?
@@ -738,11 +757,17 @@ def get_stream_pedigree(
     # --- Identity (time-invariant) --------------------------------------
     cur.execute(
         """
-        SELECT p.[Parameter], u.[Unit], vk.[Name] AS value_kind, c.[TagName],
+        SELECT p.[Parameter], u.[Unit], vk.[Name] AS value_kind,
+               COALESCE(
+            c.[TagName],
+            CASE WHEN p.[Parameter] IS NULL THEN ps.[Name]
+                 ELSE CONCAT(p.[Parameter], N' (', ps.[Name], N')') END
+        ),
                si.[SignalInterface_ID], si.[Name], das.[DataAcquisitionSystem_ID],
                das.[Name]
         FROM [dbo].[Channel] c
         LEFT JOIN [dbo].[Parameter] p ON p.[Parameter_ID] = c.[Parameter_ID]
+        LEFT JOIN [dbo].[ProcessingStep] ps ON ps.[ProcessingStep_ID] = c.[ProducedByStep_ID]
         LEFT JOIN [dbo].[Unit] u ON u.[Unit_ID] = c.[Unit_ID]
         LEFT JOIN [dbo].[ValueKind] vk ON vk.[ValueKind_ID] = c.[ValueKind_ID]
         LEFT JOIN [dbo].[SignalInterface] si
