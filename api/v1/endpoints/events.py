@@ -10,7 +10,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from api.database import get_db
-from ..dependencies import PLATFORM_ADMIN_ONLY
+from ..dependencies import PLATFORM_ADMIN_ONLY, caller_person_id
 from ..repositories import calibration_repository, event_repository
 from ..services import calibration_rules as rules
 from ..schemas.events import EventIn, EventKindIn, EventKindOut, EventOut, EventPatch
@@ -94,9 +94,12 @@ def list_events(
 
 
 @events_router.post("", response_model=EventOut, status_code=201)
-def create_event(body: EventIn, conn=Depends(get_db)):
-    """Create a new Event (exactly one arc-target FK must be provided)."""
-    row = event_repository.insert_event(conn, body.model_dump())
+def create_event(body: EventIn, person_id: int | None = Depends(caller_person_id), conn=Depends(get_db)):
+    """Create a new Event (exactly one arc-target FK must be provided).
+
+    The caller's person in the organization is recorded as who entered it.
+    """
+    row = event_repository.insert_event(conn, {**body.model_dump(), "recorded_by_person_id": person_id})
     return EventOut(**row)
 
 

@@ -107,7 +107,6 @@ class EquipmentEventCreate(BaseModel):
     start_datetime: datetime
     end_datetime: datetime | None = None
     performed_by_person_id: int | None = None
-    recorded_by_person_id: int | None = None
     notes: str | None = None
 
 

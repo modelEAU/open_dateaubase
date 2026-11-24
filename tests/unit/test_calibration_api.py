@@ -506,3 +506,24 @@ def test_the_callers_person_is_the_one_their_membership_names():
 
     assert caller_person_id({"user_id": 1, "person_id": 12}) == 12
     assert caller_person_id({"user_id": 0, "person_id": None}) is None
+
+
+def test_an_event_is_recorded_as_entered_by_the_caller(monkeypatch):
+    from api.v1.endpoints import events
+    from api.v1.schemas.events import EventIn
+
+    insert = MagicMock(side_effect=lambda conn, data: {"event_id": 1, "event_kind_id": 1, "is_instantaneous": False,
+                                                       "start_datetime": START, **data})
+    monkeypatch.setattr(events.event_repository, "insert_event", insert)
+
+    events.create_event(EventIn(event_kind_id=1, start_datetime=START, site_id=2), person_id=12, conn=MagicMock())
+
+    assert insert.call_args.args[1]["recorded_by_person_id"] == 12
+
+
+def test_who_entered_an_event_is_not_the_requests_to_say():
+    from api.v1.schemas.equipment import EquipmentEventCreate
+    from api.v1.schemas.events import EventIn, EventPatch
+
+    for schema in (EventIn, EventPatch, EquipmentEventCreate):
+        assert "recorded_by_person_id" not in schema.model_fields

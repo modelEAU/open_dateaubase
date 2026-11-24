@@ -7,7 +7,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from api.database import get_db, transaction
-from ..dependencies import PLATFORM_ADMIN_ONLY, owner_or_admin, require_org_admin
+from ..dependencies import PLATFORM_ADMIN_ONLY, caller_person_id, owner_or_admin, require_org_admin
 from ..repositories import org_repository
 from ..repositories.audit_repository import AuditRepository
 from ..schemas.org import OwnerIn, OwnerOut
@@ -218,9 +218,11 @@ def delete_equipment_event_kind(event_type_id: int, conn=Depends(get_db)):
 
 
 @router.post("/events", response_model=EquipmentEventOut, status_code=201)
-def create_equipment_event(body: EquipmentEventCreate, conn=Depends(get_db)):
+def create_equipment_event(
+    body: EquipmentEventCreate, person_id: int | None = Depends(caller_person_id), conn=Depends(get_db)
+):
     """Create a new EquipmentEvent."""
-    return equipment_repository.insert_equipment_event(conn, body.model_dump())
+    return equipment_repository.insert_equipment_event(conn, {**body.model_dump(), "recorded_by_person_id": person_id})
 
 
 @router.get("/{equipment_id}", response_model=EquipmentOut)
