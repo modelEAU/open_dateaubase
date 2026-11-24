@@ -245,7 +245,8 @@ ALTER TABLE [dbo].[Person] ALTER COLUMN [Email] NVARCHAR(100) NULL;
 ALTER TABLE [dbo].[UserAccount] ADD [FullName] NVARCHAR(255) NULL;
 GO
 
-UPDATE [dbo].[UserAccount] SET [FullName] = LEFT([FirstName] + N' ' + [LastName], 255);
+-- Dynamic SQL: FirstName and LastName exist only at v2.8.0 (see the linked-experiment check).
+EXEC(N'UPDATE [dbo].[UserAccount] SET [FullName] = LEFT([FirstName] + N'' '' + [LastName], 255)');
 GO
 
 ALTER TABLE [dbo].[UserAccount] ALTER COLUMN [FullName] NVARCHAR(255) NOT NULL;
