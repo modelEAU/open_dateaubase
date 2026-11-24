@@ -8,7 +8,31 @@ from typing import Optional
 import pyodbc
 
 from api.database import stamp_org
+from ..display_name import display_name
+from ..errors import ConflictError
 from . import campaign_repository
+
+
+def _user_row(row) -> dict:
+    return {
+        "user_id": row[0],
+        "email": row[1],
+        "first_name": row[2],
+        "last_name": row[3],
+        "full_name": display_name(row[2], row[3]),
+        "password_hash": row[4],
+        "is_active": bool(row[5]),
+        "is_verified": bool(row[6]),
+        "created_at": row[7],
+        "updated_at": row[8],
+        "is_platform_admin": bool(row[9]),
+    }
+
+
+_USER_COLUMNS = (
+    "[UserAccount_ID], [Email], [FirstName], [LastName], [PasswordHash], [IsActive], [IsVerified],"
+    " [CreatedAt], [UpdatedAt], [IsPlatformAdmin]"
+)
 
 
 class AuthRepository:
@@ -17,147 +41,41 @@ class AuthRepository:
 
     def get_user_by_email(self, email: str) -> Optional[dict]:
         cursor = self.conn.cursor()
-        cursor.execute(
-            """
-            SELECT
-                [UserAccount_ID],
-                [Email],
-                [FullName],
-                [PasswordHash],
-                [IsActive],
-                [IsVerified],
-                [CreatedAt],
-                [UpdatedAt],
-                [IsPlatformAdmin]
-            FROM dbo.[UserAccount]
-            WHERE [Email] = ?
-            """,
-            email,
-        )
+        cursor.execute(f"SELECT {_USER_COLUMNS} FROM dbo.[UserAccount] WHERE [Email] = ?", email)
         row = cursor.fetchone()
         cursor.close()
-
-        if not row:
-            return None
-
-        return {
-            "user_id": row[0],
-            "email": row[1],
-            "full_name": row[2],
-            "password_hash": row[3],
-            "is_active": bool(row[4]),
-            "is_verified": bool(row[5]),
-            "created_at": row[6],
-            "updated_at": row[7],
-            "is_platform_admin": bool(row[8]),
-        }
+        return _user_row(row) if row else None
 
     def get_user_by_id(self, user_id: int) -> Optional[dict]:
         cursor = self.conn.cursor()
-        cursor.execute(
-            """
-            SELECT
-                [UserAccount_ID],
-                [Email],
-                [FullName],
-                [PasswordHash],
-                [IsActive],
-                [IsVerified],
-                [CreatedAt],
-                [UpdatedAt],
-                [IsPlatformAdmin]
-            FROM dbo.[UserAccount]
-            WHERE [UserAccount_ID] = ?
-            """,
-            user_id,
-        )
+        cursor.execute(f"SELECT {_USER_COLUMNS} FROM dbo.[UserAccount] WHERE [UserAccount_ID] = ?", user_id)
         row = cursor.fetchone()
         cursor.close()
-
-        if not row:
-            return None
-
-        return {
-            "user_id": row[0],
-            "email": row[1],
-            "full_name": row[2],
-            "password_hash": row[3],
-            "is_active": bool(row[4]),
-            "is_verified": bool(row[5]),
-            "created_at": row[6],
-            "updated_at": row[7],
-            "is_platform_admin": bool(row[8]),
-        }
+        return _user_row(row) if row else None
 
     def enter_org(self, org_id: int) -> None:
         """Stamp this still-unstamped connection with ``org_id``."""
         stamp_org(self.conn, org_id)
 
-    def ensure_person(self, email: str, full_name: str) -> None:
-        """Give the account a Person row if no person already carries its e-mail.
-
-        Records name a Person; accounts name an e-mail. The two are joined on the
-        address, so an account with no Person can never be named as an author.
-        Persons belong to an organization: the connection must be stamped.
-        """
+    def create_user(self, email: str, first_name: str, last_name: str, password_hash: str) -> dict:
         cursor = self.conn.cursor()
         cursor.execute(
-            "SELECT TOP 1 [Person_ID] FROM dbo.[Person] WHERE [Email] = ?",
-            email,
-        )
-        if cursor.fetchone() is not None:
-            cursor.close()
-            return
-
-        first, _, last = (full_name or "").strip().partition(" ")
-        cursor.execute(
-            "INSERT INTO dbo.[Person] ([FirstName], [LastName], [Email], [IsActive])"
-            " VALUES (?, ?, ?, 1)",
-            first or email,
-            last or None,
-            email,
-        )
-        self.conn.commit()
-        cursor.close()
-
-    def create_user(self, email: str, full_name: str, password_hash: str) -> dict:
-        cursor = self.conn.cursor()
-        cursor.execute(
-            """
-            INSERT INTO dbo.[UserAccount] (
-                [Email],
-                [FullName],
-                [PasswordHash],
-                [IsActive],
-                [IsVerified]
-            )
-            OUTPUT
-                INSERTED.[UserAccount_ID],
-                INSERTED.[Email],
-                INSERTED.[FullName],
-                INSERTED.[IsActive],
-                INSERTED.[IsVerified],
-                INSERTED.[CreatedAt],
-                INSERTED.[UpdatedAt]
-            VALUES (?, ?, ?, 1, 1)
+            f"""
+            INSERT INTO dbo.[UserAccount] ([Email], [FirstName], [LastName], [PasswordHash], [IsActive], [IsVerified])
+            OUTPUT INSERTED.[UserAccount_ID], INSERTED.[Email], INSERTED.[FirstName], INSERTED.[LastName],
+                   INSERTED.[PasswordHash], INSERTED.[IsActive], INSERTED.[IsVerified],
+                   INSERTED.[CreatedAt], INSERTED.[UpdatedAt], INSERTED.[IsPlatformAdmin]
+            VALUES (?, ?, ?, ?, 1, 1)
             """,
             email,
-            full_name,
+            first_name,
+            last_name,
             password_hash,
         )
         row = cursor.fetchone()
         self.conn.commit()
         cursor.close()
-
-        return {
-            "user_id": row[0],
-            "email": row[1],
-            "full_name": row[2],
-            "is_active": bool(row[3]),
-            "is_verified": bool(row[4]),
-            "created_at": row[5],
-            "updated_at": row[6],
-        }
+        return _user_row(row)
 
     def first_org_id(self, user_id: int) -> Optional[int]:
         """The organization a fresh login lands in: the user's earliest membership."""
@@ -171,17 +89,17 @@ class AuthRepository:
         cursor.close()
         return row[0] if row else None
 
-    def org_role(self, user_id: int, org_id: int) -> Optional[str]:
-        """The user's role in ``org_id``, or None when not a member."""
+    def org_membership(self, user_id: int, org_id: int) -> Optional[dict]:
+        """The user's role and person in ``org_id``, or None when not a member."""
         cursor = self.conn.cursor()
         cursor.execute(
-            "SELECT [Role] FROM dbo.[Membership] WHERE [UserAccount_ID] = ? AND [Organization_ID] = ?",
+            "SELECT [Role], [Person_ID] FROM dbo.[Membership] WHERE [UserAccount_ID] = ? AND [Organization_ID] = ?",
             user_id,
             org_id,
         )
         row = cursor.fetchone()
         cursor.close()
-        return row[0] if row else None
+        return {"role": row[0], "person_id": row[1]} if row else None
 
     def is_member(self, user_id: int, org_id: int) -> bool:
         cursor = self.conn.cursor()
@@ -194,16 +112,63 @@ class AuthRepository:
         cursor.close()
         return row is not None
 
-    def add_membership(self, user_id: int, org_id: int, role: str) -> None:
+    def join_org(self, user: dict, org_id: int, role: str) -> int:
+        """Make the user a member of ``org_id`` and return the person they are there.
+
+        The connection must be stamped with ``org_id``. A login is one person
+        per organization: the organization's own person carrying the account's
+        e-mail address when there is exactly one and no login holds it yet,
+        otherwise a new person made from the account's names. Joining again
+        returns the membership's person without writing anything. An address
+        held by a person who is another login's, or by two people, is refused:
+        which person this is cannot be told.
+        """
         cursor = self.conn.cursor()
-        cursor.execute(
-            "INSERT INTO dbo.[Membership] ([UserAccount_ID], [Organization_ID], [Role]) VALUES (?, ?, ?)",
-            user_id,
+        row = cursor.execute(
+            "SELECT [Person_ID] FROM dbo.[Membership] WHERE [UserAccount_ID] = ? AND [Organization_ID] = ?",
+            user["user_id"],
             org_id,
-            role,
-        )
+        ).fetchone()
+        if row is not None:
+            cursor.close()
+            return row[0]
+        holders = cursor.execute(
+            "SELECT p.[Person_ID], m.[Membership_ID] FROM dbo.[Person] p"
+            " LEFT JOIN dbo.[Membership] m ON m.[Person_ID] = p.[Person_ID]"
+            " WHERE p.[OrgId] = ? AND p.[Email] = ?",
+            org_id,
+            user["email"],
+        ).fetchall()
+        if len(holders) > 1 or (holders and holders[0][1] is not None):
+            cursor.close()
+            raise ConflictError(
+                f"This organization already has a person with the e-mail address {user['email']} that "
+                "cannot be told to be you. Ask an organization admin to correct its people first."
+            )
+        try:
+            if holders:
+                person_id = holders[0][0]
+            else:
+                person_id = cursor.execute(
+                    "INSERT INTO dbo.[Person] ([FirstName], [LastName], [Email], [IsActive])"
+                    " OUTPUT INSERTED.[Person_ID] VALUES (?, ?, ?, 1)",
+                    user["first_name"],
+                    user["last_name"],
+                    user["email"],
+                ).fetchone()[0]
+            cursor.execute(
+                "INSERT INTO dbo.[Membership] ([UserAccount_ID], [Organization_ID], [Person_ID], [Role])"
+                " VALUES (?, ?, ?, ?)",
+                user["user_id"],
+                org_id,
+                person_id,
+                role,
+            )
+        except pyodbc.IntegrityError as exc:
+            raise ConflictError("You are already joining this organization.") from exc
         self.conn.commit()
         cursor.close()
+        return person_id
 
     def list_orgs(self, user_id: int, every_org: bool = False) -> list[dict]:
         """Organizations the user can enter, with their role there (None where not a member)."""

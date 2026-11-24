@@ -25,7 +25,8 @@ def _signed_out() -> AppTest:
 
 def _fill(at: AppTest, code: str) -> None:
     at.text_input(key="setup_code").input(code)
-    at.text_input(key="setup_full_name").input("Root")
+    at.text_input(key="setup_first_name").input("Root")
+    at.text_input(key="setup_last_name").input("Admin")
     at.text_input(key="setup_email").input("root@example.com")
     at.text_input(key="setup_password").input("password123")
     at.text_input(key="setup_org_name").input("Acme Water")
@@ -76,7 +77,8 @@ def test_completed_setup_signs_the_admin_in():
     complete.assert_called_once_with(
         code="code",
         email="root@example.com",
-        full_name="Root",
+        first_name="Root",
+        last_name="Admin",
         password="password123",
         org_name="Acme Water",
         load_demo=True,

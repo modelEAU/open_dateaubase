@@ -52,7 +52,8 @@ class TestListLogs:
         return (
             1,                       # AuditLog_ID
             10,                      # UserAccount_ID
-            "Alice",                 # FullName
+            "Alice",                 # FirstName
+            "Liddell",               # LastName
             "alice@example.com",     # Email
             action,                  # Action
             "UserAccount",           # ResourceType
@@ -67,7 +68,7 @@ class TestListLogs:
         result = repo.list_logs()
         assert len(result) == 1
         assert result[0]["action"] == "LOGIN"
-        assert result[0]["full_name"] == "Alice"
+        assert result[0]["full_name"] == "Alice Liddell"
 
     def test_binds_offset_before_page_size(self):
         repo, conn, cursor = _make_repo()
@@ -94,7 +95,7 @@ class TestListLogs:
     def test_parses_details_json(self):
         repo, conn, cursor = _make_repo()
         row = list(self._make_row())
-        row[7] = '{"key": "value"}'
+        row[8] = '{"key": "value"}'
         cursor.fetchall.return_value = [tuple(row)]
         result = repo.list_logs()
         assert result[0]["details"] == {"key": "value"}

@@ -83,22 +83,12 @@ def org_role() -> str | None:
 
 
 def current_person_id(persons: list[dict]) -> int | None:
-    """The Person in ``persons`` belonging to the signed-in account.
+    """The signed-in account's person in the active organization, when ``persons`` offers it.
 
-    Matched on e-mail; joining an organization and login guarantee the row exists. Forms use it
-    as the default author, still editable for entry on someone else's behalf.
+    Forms use it as the default author, still editable for entry on someone else's behalf.
     """
-    email = ((get_current_user() or {}).get("email") or "").strip().lower()
-    if not email:
-        return None
-    return next(
-        (
-            p["person_id"]
-            for p in persons
-            if (p.get("email") or "").strip().lower() == email
-        ),
-        None,
-    )
+    person_id = (get_current_user() or {}).get("person_id")
+    return person_id if any(p["person_id"] == person_id for p in persons) else None
 
 
 def switch_org(org_id: int) -> None:
@@ -226,10 +216,13 @@ def _show_auth_page() -> None:
                 key="invite_token",
                 help="The one-time code from the invite link an organization admin sent you.",
             )
-            full_name = st.text_input(
-                "Full name",
-                key="invite_full_name",
-                help="Leave empty if you already have an account; then give its email and password.",
+            first_name = st.text_input(
+                "First name",
+                key="invite_first_name",
+                help="Leave first and last name empty if you already have an account; then give its email and password.",
+            )
+            last_name = st.text_input(
+                "Last name", key="invite_last_name", help="Needed only for a new account."
             )
             email = st.text_input(
                 "Email",
@@ -252,7 +245,11 @@ def _show_auth_page() -> None:
             else:
                 try:
                     auth_response = accept_invite(
-                        token=token.strip(), email=email, password=password, full_name=full_name
+                        token=token.strip(),
+                        email=email,
+                        password=password,
+                        first_name=first_name,
+                        last_name=last_name,
                     )
                     _complete_auth(auth_response)
                     st.rerun()
@@ -273,7 +270,8 @@ def _show_setup_wizard() -> None:
             help="Printed in the API logs while the install has no organization; it works once.",
         )
         st.subheader("2. Your platform admin account")
-        full_name = st.text_input("Full name", key="setup_full_name", help="Shown on the records you author.")
+        first_name = st.text_input("First name", key="setup_first_name", help="Shown on the records you author.")
+        last_name = st.text_input("Last name", key="setup_last_name", help="Shown on the records you author.")
         email = st.text_input("Email", key="setup_email", help="You sign in with it.")
         password = st.text_input(
             "Password", type="password", key="setup_password", help="At least 8 characters."
@@ -293,7 +291,7 @@ def _show_setup_wizard() -> None:
         submitted = st.form_submit_button("Finish setup")
 
     if submitted:
-        if not all([code.strip(), full_name, email, password, org_name]):
+        if not all([code.strip(), first_name.strip(), last_name.strip(), email, password, org_name]):
             st.error("Please fill in every field.")
         elif len(password) < 8:
             st.error("Password must be at least 8 characters long.")
@@ -302,7 +300,8 @@ def _show_setup_wizard() -> None:
                 auth_response = complete_setup(
                     code=code.strip(),
                     email=email,
-                    full_name=full_name,
+                    first_name=first_name.strip(),
+                    last_name=last_name.strip(),
                     password=password,
                     org_name=org_name,
                     load_demo=load_demo,

@@ -12,6 +12,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from api.database import get_db, transaction
+from ..dependencies import caller_person_id
 from ..repositories import calibration_repository, event_repository, reconstruction_repository
 from ..schemas.calibration import (
     CalibrationCurveIn,
@@ -190,13 +191,18 @@ def get_channel_calibration_history(
     summary="Record a reconstruction run of the channel",
 )
 def put_channel_reconstructed(
-    channel_id: int, body: ReconstructedSeriesIn, response: Response, conn=Depends(get_db)
+    channel_id: int,
+    body: ReconstructedSeriesIn,
+    response: Response,
+    person_id: int | None = Depends(caller_person_id),
+    conn=Depends(get_db),
 ):
     """The channel with its calibration adjustments undone, as a derived channel.
 
     A run is identified by its recipe. The same recipe again returns the
     existing run (200); a changed recipe or calibration history creates a new
-    run with its own step and channel (201), and earlier runs stay.
+    run with its own step and channel (201), and earlier runs stay. The caller's
+    person in the organization is recorded as who ran it.
     """
     try:
         out = reconstruction_repository.upsert_reconstructed_series(
@@ -204,7 +210,7 @@ def put_channel_reconstructed(
             channel_id,
             body.method_parameters,
             [v.model_dump() for v in body.values],
-            body.executed_by_person_id,
+            person_id,
         )
     except ValueError as exc:
         raise _unprocessable(exc) from exc

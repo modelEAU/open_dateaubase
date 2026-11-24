@@ -19,7 +19,9 @@ def _make_user(**kwargs) -> dict:
     defaults = {
         "user_id": 1,
         "email": "alice@example.com",
-        "full_name": "Alice",
+        "first_name": "Alice",
+        "last_name": "Liddell",
+        "full_name": "Alice Liddell",
         "password_hash": "",
         "is_active": True,
         "is_verified": True,

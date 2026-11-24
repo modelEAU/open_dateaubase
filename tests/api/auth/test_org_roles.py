@@ -21,7 +21,9 @@ def _user(**kwargs) -> dict:
     return {
         "user_id": 1,
         "email": "alice@example.com",
-        "full_name": "Alice",
+        "first_name": "Alice",
+        "last_name": "Liddell",
+        "full_name": "Alice Liddell",
         "password_hash": "",
         "is_active": True,
         "is_verified": True,
@@ -43,19 +45,20 @@ def test_token_user_carries_role_in_active_org():
     repo = MagicMock()
     svc = AuthService(repo)
     repo.get_user_by_id.return_value = _user()
-    repo.org_role.return_value = "member"
+    repo.org_membership.return_value = {"role": "member", "person_id": 12}
 
     user = svc.get_current_user_from_token(svc._generate_token(1, "alice@example.com", 4))
 
     assert (user["org_id"], user["role"]) == (4, "member")
-    repo.org_role.assert_called_once_with(1, 4)
+    repo.org_membership.assert_called_once_with(1, 4)
+    assert user["person_id"] == 12
 
 
 def test_removed_member_keeps_token_but_loses_role():
     repo = MagicMock()
     svc = AuthService(repo)
     repo.get_user_by_id.return_value = _user()
-    repo.org_role.return_value = None
+    repo.org_membership.return_value = None
 
     user = svc.get_current_user_from_token(svc._generate_token(1, "alice@example.com", 4))
 
@@ -66,7 +69,7 @@ def test_platform_admin_is_admin_of_any_org():
     repo = MagicMock()
     svc = AuthService(repo)
     repo.get_user_by_id.return_value = _user(is_platform_admin=True)
-    repo.org_role.return_value = None
+    repo.org_membership.return_value = None
 
     user = svc.get_current_user_from_token(svc._generate_token(1, "alice@example.com", 4))
 

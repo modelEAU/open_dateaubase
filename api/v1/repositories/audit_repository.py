@@ -8,6 +8,8 @@ from typing import Any, Optional
 
 import pyodbc
 
+from ..display_name import display_name
+
 
 class AuditRepository:
     def __init__(self, conn: pyodbc.Connection):
@@ -83,7 +85,8 @@ class AuditRepository:
             SELECT
                 al.[AuditLog_ID],
                 al.[UserAccount_ID],
-                ua.[FullName],
+                ua.[FirstName],
+                ua.[LastName],
                 ua.[Email],
                 al.[Action],
                 al.[ResourceType],
@@ -106,13 +109,13 @@ class AuditRepository:
             {
                 "audit_log_id": r[0],
                 "user_id": r[1],
-                "full_name": r[2],
-                "email": r[3],
-                "action": r[4],
-                "resource_type": r[5],
-                "resource_id": r[6],
-                "details": json.loads(r[7]) if r[7] else None,
-                "timestamp": r[8],
+                "full_name": display_name(r[2], r[3]) if r[2] is not None else None,
+                "email": r[4],
+                "action": r[5],
+                "resource_type": r[6],
+                "resource_id": r[7],
+                "details": json.loads(r[8]) if r[8] else None,
+                "timestamp": r[9],
             }
             for r in rows
         ]
