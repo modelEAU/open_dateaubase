@@ -13,6 +13,7 @@ Playwright scripts that walk the demo stack and record a video of each walkthrou
 
 ## Run
 
+Needs `ffmpeg` on the PATH (the WebM Playwright records is re-encoded as a compressed MP4).
 The demo stack must be up with the demo seed loaded (app on `http://localhost:8521` by default).
 
 ```bash
@@ -21,7 +22,7 @@ uv run python scripts/recordings/sb1_stream_and_tag.py
 
 | Flag | Effect |
 | --- | --- |
-| `--out DIR` | Where the video goes, as `sbN.webm` (default: `<system temp>/dateaubase_recordings`) |
+| `--out DIR` | Where the video goes, as `sbN.mp4` (default: `<system temp>/dateaubase_recordings`) |
 | `--fast` | No slow motion and minimal pauses |
 | `--headless` | No visible browser window |
 | `--shots DIR` | Also save a screenshot at each step |

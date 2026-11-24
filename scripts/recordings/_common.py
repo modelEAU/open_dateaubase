@@ -4,6 +4,8 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shutil
+import subprocess
 import tempfile
 from contextlib import contextmanager
 from datetime import datetime, timedelta
@@ -184,7 +186,20 @@ def session(args: argparse.Namespace, prefix: str) -> Iterator[Recorder]:
         finally:
             ctx.close()  # flushes the video
             browser.close()
-            video = args.out / f"{prefix}.webm"
             assert page.video, "context was opened without video recording"
-            Path(page.video.path()).replace(video)
-            print(video)
+            print(to_mp4(Path(page.video.path()), args.out / f"{prefix}.mp4"))
+
+
+def to_mp4(webm: Path, mp4: Path) -> Path:
+    """Re-encode Playwright's WebM as a compressed H.264 MP4 and drop the WebM."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise SystemExit(f"ffmpeg not found; the raw recording is at {webm}")
+    subprocess.run(
+        [ffmpeg, "-y", "-loglevel", "error", "-i", str(webm),
+         "-c:v", "libx264", "-preset", "slow", "-crf", "26", "-tune", "stillimage",
+         "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-an", str(mp4)],
+        check=True,
+    )
+    webm.unlink()
+    return mp4
