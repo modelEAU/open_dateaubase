@@ -278,6 +278,70 @@ GO
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON);
 GO
 
+-- ----------------------------------------------------------------------------
+-- Channel origin and identity. Every channel is on a signal interface or
+-- produced by a processing step. A produced channel is not a tag: its TagName is
+-- cleared (its name is composed from its parameter and its step's name), and
+-- it is identified by (step, parameter, kind). A step consumes a given stream
+-- once. Refuses to run, changing nothing, while the data breaks one of these.
+-- Row-level security is switched off for this block and back on at its end.
+-- ----------------------------------------------------------------------------
+ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = OFF);
+GO
+
+IF EXISTS (SELECT 1 FROM [dbo].[Channel] WHERE [SignalInterface_ID] IS NULL AND [ProducedByStep_ID] IS NULL)
+BEGIN
+    ROLLBACK TRANSACTION;
+    RAISERROR('Channels exist that are neither on a signal interface nor produced by a processing step; v2.8.0 requires one or the other. Give them a signal interface or delete them, then migrate again. Nothing was changed.', 16, 1);
+    SET NOEXEC ON;
+END
+GO
+
+IF EXISTS (
+    SELECT 1 FROM [dbo].[Channel] WHERE [ProducedByStep_ID] IS NOT NULL
+    GROUP BY [ProducedByStep_ID], [Parameter_ID], [ChannelKind_ID] HAVING COUNT(*) > 1
+)
+BEGIN
+    ROLLBACK TRANSACTION;
+    RAISERROR('A processing step produced several channels for the same parameter and channel kind; v2.8.0 allows one per step, parameter and kind. Delete the duplicates, then migrate again. Nothing was changed.', 16, 1);
+    SET NOEXEC ON;
+END
+GO
+
+IF EXISTS (
+    SELECT 1 FROM [dbo].[ProcessingLineage]
+    GROUP BY [ProcessingStep_ID], [Stream_ID] HAVING COUNT(*) > 1
+)
+BEGIN
+    ROLLBACK TRANSACTION;
+    RAISERROR('A processing step has the same input stream recorded more than once in ProcessingLineage; v2.8.0 allows one edge per step and stream. Delete the duplicate edges, then migrate again. Nothing was changed.', 16, 1);
+    SET NOEXEC ON;
+END
+GO
+
+DROP INDEX [UQ_Channel_SignalStream] ON [dbo].[Channel];
+GO
+
+ALTER TABLE [dbo].[Channel] ALTER COLUMN [TagName] NVARCHAR(200) NULL;
+GO
+
+UPDATE [dbo].[Channel] SET [TagName] = NULL WHERE [ProducedByStep_ID] IS NOT NULL;
+GO
+
+EXEC sp_refreshview N'dbo.vw_ChannelResolved';
+EXEC sp_refreshview N'dbo.vw_UnlinkedChannels';
+GO
+
+ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [CK_Channel_HasOrigin] CHECK ([SignalInterface_ID] IS NOT NULL OR [ProducedByStep_ID] IS NOT NULL);
+ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [CK_Channel_TagIffNotDerived] CHECK (([ProducedByStep_ID] IS NULL AND [TagName] IS NOT NULL) OR ([ProducedByStep_ID] IS NOT NULL AND [TagName] IS NULL));
+CREATE UNIQUE INDEX [UQ_Channel_SignalStream] ON [dbo].[Channel] ([SignalInterface_ID], [TagName], [Parameter_ID], [DataProvenanceKind_ID]) WHERE [ProducedByStep_ID] IS NULL;
+CREATE UNIQUE INDEX [UQ_Channel_StepOutput] ON [dbo].[Channel] ([ProducedByStep_ID], [Parameter_ID], [ChannelKind_ID]) WHERE [ProducedByStep_ID] IS NOT NULL;
+ALTER TABLE [dbo].[ProcessingLineage] ADD CONSTRAINT [UQ_ProcessingLineage_StepStream] UNIQUE ([ProcessingStep_ID], [Stream_ID]);
+GO
+
+ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON);
+GO
+
 COMMIT TRANSACTION;
 GO
 

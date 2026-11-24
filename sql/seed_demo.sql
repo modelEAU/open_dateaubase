@@ -689,7 +689,7 @@ SET @S1 = SCOPE_IDENTITY();
 
 INSERT INTO [dbo].[Stream] ([StreamKind_ID]) VALUES (1); SET @CH_Clean = SCOPE_IDENTITY();
 INSERT INTO [dbo].[Channel] ([Stream_ID],[SignalInterface_ID],[TagName],[Parameter_ID],[DataProvenanceKind_ID],[ProducedByStep_ID],[ValueKind_ID],[Unit_ID])
-VALUES (@CH_Clean, NULL, N'TEST_Turb-001/Turbidity::outlier_free', 9, 7, @S1, 1, 2);
+VALUES (@CH_Clean, NULL, NULL, 9, 7, @S1, 1, 2);
 INSERT INTO [dbo].[ProcessingLineage] ([ProcessingStep_ID],[Stream_ID]) VALUES (@S1, @CH_Turb);
 INSERT INTO [dbo].[ChannelTrait] ([Stream_ID],[OperationKind_ID]) VALUES (@CH_Clean, 2);
 
@@ -700,7 +700,7 @@ SET @S2 = SCOPE_IDENTITY();
 
 INSERT INTO [dbo].[Stream] ([StreamKind_ID]) VALUES (1); SET @CH_Smooth = SCOPE_IDENTITY();
 INSERT INTO [dbo].[Channel] ([Stream_ID],[SignalInterface_ID],[TagName],[Parameter_ID],[DataProvenanceKind_ID],[ProducedByStep_ID],[ValueKind_ID],[Unit_ID])
-VALUES (@CH_Smooth, NULL, N'TEST_Turb-001/Turbidity::smoothed', 9, 7, @S2, 1, 2);
+VALUES (@CH_Smooth, NULL, NULL, 9, 7, @S2, 1, 2);
 INSERT INTO [dbo].[ProcessingLineage] ([ProcessingStep_ID],[Stream_ID]) VALUES (@S2, @CH_Clean);
 INSERT INTO [dbo].[ChannelTrait] ([Stream_ID],[OperationKind_ID]) VALUES (@CH_Smooth, 2), (@CH_Smooth, 5);
 
@@ -733,7 +733,7 @@ SET @S3 = SCOPE_IDENTITY();
 
 INSERT INTO [dbo].[Stream] ([StreamKind_ID]) VALUES (1); SET @CH_Recon = SCOPE_IDENTITY();
 INSERT INTO [dbo].[Channel] ([Stream_ID],[SignalInterface_ID],[TagName],[Parameter_ID],[DataProvenanceKind_ID],[ProducedByStep_ID],[ValueKind_ID],[Unit_ID])
-VALUES (@CH_Recon, NULL, N'TEST_Turb-001/Turbidity::reconstructed', 9, 7, @S3, 1, 2);
+VALUES (@CH_Recon, NULL, NULL, 9, 7, @S3, 1, 2);
 INSERT INTO [dbo].[ProcessingLineage] ([ProcessingStep_ID],[Stream_ID]) VALUES (@S3, @CH_Smooth), (@S3, @AS_TurbLab);
 INSERT INTO [dbo].[ChannelTrait] ([Stream_ID],[OperationKind_ID]) VALUES (@CH_Recon, 2), (@CH_Recon, 5), (@CH_Recon, 6);
 

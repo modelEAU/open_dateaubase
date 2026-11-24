@@ -6,14 +6,12 @@ the v2.8.0 schema, so rows left by one test never touch another.
 
 from __future__ import annotations
 
-import re
 import uuid
 from datetime import datetime
 from unittest.mock import MagicMock
 
 import pytest
 
-from tests.tenancy.test_migration import GEN, _run
 
 pyodbc = pytest.importorskip("pyodbc")
 
@@ -29,31 +27,9 @@ from api.v1.repositories import (  # noqa: E402
 from api.v1.schemas.calibration import EventRecordIn, EventRecordPatch  # noqa: E402
 from api.v1.schemas.events import EventPatch  # noqa: E402
 
-SCRIPTS = [GEN / f"v2.8.0_{part}_mssql.sql" for part in ("create", "seed", "security")]
 AMMONIUM, MG_PER_L, G_PER_L = 11, 1, 2
 CALIBRATION, CLEANING, VALIDATION = 1, 2, 7
 START = datetime(2026, 5, 1, 9, 0)
-
-
-@pytest.fixture(scope="module")
-def db(odbc_str):
-    name = f"records_{uuid.uuid4().hex[:8]}"
-    master = pyodbc.connect(re.sub(r"DATABASE=[^;]*;", "DATABASE=master;", odbc_str), autocommit=True)
-    master.execute(f"CREATE DATABASE [{name}]")
-    conn = pyodbc.connect(re.sub(r"DATABASE=[^;]*;", f"DATABASE={name};", odbc_str), autocommit=True)
-    for script in SCRIPTS:
-        _run(conn, script)
-    _run(
-        conn,
-        "INSERT INTO dbo.Organization (Name) VALUES (N'Org'); EXEC sp_set_session_context N'OrgId', 1;"
-        "INSERT INTO dbo.Site (Name) VALUES (N'Site');",
-    )
-    conn.autocommit = False
-    yield conn
-    conn.close()
-    master.execute(f"ALTER DATABASE [{name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE")
-    master.execute(f"DROP DATABASE [{name}]")
-    master.close()
 
 
 def _scalar(db, sql: str, *params):
@@ -70,9 +46,17 @@ def world(db):
     cur = db.cursor()
     tag = uuid.uuid4().hex[:6]
     stream = ingestion_repository._insert_stream(cur, ingestion_repository._STREAM_KIND_SENSOR)
+    das = cur.execute(
+        "INSERT INTO dbo.DataAcquisitionSystem (Name) OUTPUT INSERTED.DataAcquisitionSystem_ID VALUES (?)",
+        f"DAS-{tag}",
+    ).fetchone()[0]
+    interface = cur.execute(
+        "INSERT INTO dbo.SignalInterface (DataAcquisitionSystem_ID, Name) OUTPUT INSERTED.SignalInterface_ID VALUES (?, ?)",
+        das, f"SI-{tag}",
+    ).fetchone()[0]
     cur.execute(
-        "INSERT INTO dbo.Channel (Stream_ID, TagName, Parameter_ID, Unit_ID) VALUES (?, ?, ?, ?)",
-        stream, f"NH4-{tag}", AMMONIUM, MG_PER_L,
+        "INSERT INTO dbo.Channel (Stream_ID, SignalInterface_ID, TagName, Parameter_ID, Unit_ID) VALUES (?, ?, ?, ?, ?)",
+        stream, interface, f"NH4-{tag}", AMMONIUM, MG_PER_L,
     )
     points = [
         cur.execute(

@@ -1,6 +1,6 @@
 -- Baseline CREATE script for schema v2.8.0
 -- Platform: mssql
--- Generated: 2026-11-23 15:35:52 UTC
+-- Generated: 2026-11-24 12:25:49 UTC
 
 CREATE TABLE [dbo].[AnnotationKind] (
     [AnnotationKind_ID] INT NOT NULL,
@@ -347,7 +347,7 @@ CREATE TABLE [dbo].[CampaignSamplingLocation] (
 CREATE TABLE [dbo].[Channel] (
     [Stream_ID] INT NOT NULL,
     [SignalInterface_ID] INT,
-    [TagName] NVARCHAR(200) NOT NULL,
+    [TagName] NVARCHAR(200),
     [ParentChannel_ID] INT,
     [ChannelKind_ID] INT NOT NULL DEFAULT 1,
     [Parameter_ID] INT,
@@ -360,7 +360,9 @@ CREATE TABLE [dbo].[Channel] (
     [ParentChannelKind_ID] AS (CAST(CASE WHEN [ParentChannel_ID] IS NULL THEN NULL ELSE 1 END AS INT)) PERSISTED,
     CONSTRAINT [PK_Channel] PRIMARY KEY ([Stream_ID]),
     CONSTRAINT [UQ_Channel_ParentTarget] UNIQUE ([Stream_ID], [SignalInterface_ID], [ChannelKind_ID]),
-    CONSTRAINT [CK_Channel_ParentIsSubSignal] CHECK ([ParentChannel_ID] IS NULL OR ([ChannelKind_ID] <> 1 AND [ProducedByStep_ID] IS NULL AND [SignalInterface_ID] IS NOT NULL))
+    CONSTRAINT [CK_Channel_ParentIsSubSignal] CHECK ([ParentChannel_ID] IS NULL OR ([ChannelKind_ID] <> 1 AND [ProducedByStep_ID] IS NULL AND [SignalInterface_ID] IS NOT NULL)),
+    CONSTRAINT [CK_Channel_HasOrigin] CHECK ([SignalInterface_ID] IS NOT NULL OR [ProducedByStep_ID] IS NOT NULL),
+    CONSTRAINT [CK_Channel_TagIffNotDerived] CHECK (([ProducedByStep_ID] IS NULL AND [TagName] IS NOT NULL) OR ([ProducedByStep_ID] IS NOT NULL AND [TagName] IS NULL))
 );
 
 CREATE TABLE [dbo].[ChannelAxis] (
@@ -756,7 +758,8 @@ CREATE TABLE [dbo].[ProcessingLineage] (
     [StartTime] DATETIME2(7),
     [EndTime] DATETIME2(7),
     [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
-    CONSTRAINT [PK_ProcessingLineage] PRIMARY KEY ([ProcessingLineage_ID])
+    CONSTRAINT [PK_ProcessingLineage] PRIMARY KEY ([ProcessingLineage_ID]),
+    CONSTRAINT [UQ_ProcessingLineage_StepStream] UNIQUE ([ProcessingStep_ID], [Stream_ID])
 );
 
 CREATE TABLE [dbo].[ProcessingStep] (
@@ -1014,7 +1017,8 @@ CREATE INDEX [IX_CampaignMembership_User] ON [dbo].[CampaignMembership] ([UserAc
 
 CREATE INDEX [IX_CampaignSamplingLocation_OrgId] ON [dbo].[CampaignSamplingLocation] ([OrgId]);
 
-CREATE UNIQUE INDEX [UQ_Channel_SignalStream] ON [dbo].[Channel] ([SignalInterface_ID], [TagName], [Parameter_ID], [DataProvenanceKind_ID], [ProducedByStep_ID]);
+CREATE UNIQUE INDEX [UQ_Channel_SignalStream] ON [dbo].[Channel] ([SignalInterface_ID], [TagName], [Parameter_ID], [DataProvenanceKind_ID]) WHERE [ProducedByStep_ID] IS NULL;
+CREATE UNIQUE INDEX [UQ_Channel_StepOutput] ON [dbo].[Channel] ([ProducedByStep_ID], [Parameter_ID], [ChannelKind_ID]) WHERE [ProducedByStep_ID] IS NOT NULL;
 CREATE INDEX [IX_Channel_ParentChannel] ON [dbo].[Channel] ([ParentChannel_ID]);
 CREATE INDEX [IX_Channel_OrgId] ON [dbo].[Channel] ([OrgId]);
 

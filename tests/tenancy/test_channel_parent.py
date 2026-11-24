@@ -10,42 +10,9 @@ from __future__ import annotations
 import pyodbc
 import pytest
 
+from tests.tenancy.channel_sql import BASE, VALUE_AND_STATUS, channel, edge
 from tests.tenancy.test_migration import _counts, _run, _schema, scratch_db  # noqa: F401
 from tests.tenancy.test_migration_v28 import FORWARD, ROLLBACK, V270, V280, _build
-
-# Interfaces I1 and I2, a value channel on each, and a step with its inputs.
-BASE = """
-INSERT INTO dbo.Organization (Name) VALUES (N'Org');
-EXEC sp_set_session_context N'OrgId', 1;
-INSERT INTO dbo.DataAcquisitionSystem (Name) VALUES (N'DAS');
-INSERT INTO dbo.SignalInterface (DataAcquisitionSystem_ID, Name) SELECT DataAcquisitionSystem_ID, N'I1' FROM dbo.DataAcquisitionSystem;
-INSERT INTO dbo.SignalInterface (DataAcquisitionSystem_ID, Name) SELECT DataAcquisitionSystem_ID, N'I2' FROM dbo.DataAcquisitionSystem;
-INSERT INTO dbo.ProcessingStep (Name) VALUES (N'S1'), (N'S2');
-"""
-
-
-def channel(name, *, interface=None, kind=1, parent=None, step=None):
-    """INSERT of one channel (and its stream) named ``name`` in a script."""
-    def ref(other):
-        return "NULL" if other is None else f"(SELECT Stream_ID FROM dbo.Channel WHERE TagName = N'{other}')"
-    iface = "NULL" if interface is None else f"(SELECT SignalInterface_ID FROM dbo.SignalInterface WHERE Name = N'{interface}')"
-    stp = "NULL" if step is None else f"(SELECT ProcessingStep_ID FROM dbo.ProcessingStep WHERE Name = N'{step}')"
-    return (
-        "INSERT INTO dbo.Stream (StreamKind_ID) VALUES (1);"
-        "INSERT INTO dbo.Channel (Stream_ID, SignalInterface_ID, TagName, ChannelKind_ID, ParentChannel_ID, ProducedByStep_ID)"
-        f" SELECT MAX(Stream_ID), {iface}, N'{name}', {kind}, {ref(parent)}, {stp} FROM dbo.Stream;"
-    )
-
-
-def edge(step, source):
-    return (
-        "INSERT INTO dbo.ProcessingLineage (ProcessingStep_ID, Stream_ID)"
-        f" SELECT (SELECT ProcessingStep_ID FROM dbo.ProcessingStep WHERE Name = N'{step}'),"
-        f" (SELECT Stream_ID FROM dbo.Channel WHERE TagName = N'{source}');"
-    )
-
-
-VALUE_AND_STATUS = channel("v1", interface="I1") + channel("v2", interface="I2")
 
 VIOLATIONS = {
     "value_channel_with_parent": channel("x", interface="I1", kind=1, parent="v1"),
@@ -53,7 +20,6 @@ VIOLATIONS = {
     "parent_is_not_a_value_channel": channel("s", interface="I1", kind=2, parent="v1")
     + channel("x", interface="I1", kind=3, parent="s"),
     "parent_on_another_interface": channel("x", interface="I1", kind=2, parent="v2"),
-    "sub_signal_without_interface": channel("x", kind=2, parent="v1"),
     "parent_that_does_not_exist": (
         "INSERT INTO dbo.Stream (StreamKind_ID) VALUES (1);"
         "INSERT INTO dbo.Channel (Stream_ID, SignalInterface_ID, TagName, ChannelKind_ID, ParentChannel_ID)"
@@ -82,7 +48,7 @@ def test_sub_signals_of_one_value_channel_and_derived_channels_are_accepted(fres
         + channel("v1_status", interface="I1", kind=2, parent="v1")
         + channel("v1_alarm", interface="I1", kind=3, parent="v1")
         + channel("v1_uncertainty", interface="I1", kind=4, parent="v1")
-        + channel("d", kind=1, step="S1")
+        + channel("", kind=1, step="S1")
         + edge("S1", "v1"),
     )
     cur = fresh.cursor()
@@ -105,8 +71,8 @@ LEGACY = (
     + VALUE_AND_STATUS
     + channel("v1_status", interface="I1", kind=2, parent="v1")
     # derived the v2.7.0 way: the parent is the source, with and without the input edge
-    + channel("d_no_edge", step="S1", parent="v1")
-    + channel("d_with_edge", step="S2", parent="v1")
+    + channel("d_no_edge", step="S1", parent="v1", legacy=True)
+    + channel("d_with_edge", step="S2", parent="v1", legacy=True)
     + edge("S2", "v1")
 )
 
@@ -115,7 +81,9 @@ def _parents(db):
     cur = db.cursor()
     return dict(
         cur.execute(
-            "SELECT c.TagName, p.TagName FROM dbo.Channel c LEFT JOIN dbo.Channel p ON p.Stream_ID = c.ParentChannel_ID"
+            "SELECT COALESCE(c.TagName, N'~' + cs.Name), p.TagName FROM dbo.Channel c"
+            " LEFT JOIN dbo.ProcessingStep cs ON cs.ProcessingStep_ID = c.ProducedByStep_ID"
+            " LEFT JOIN dbo.Channel p ON p.Stream_ID = c.ParentChannel_ID"
         ).fetchall()
     )
 
@@ -128,6 +96,7 @@ def _edges(db):
             "SELECT s.Name, c.TagName FROM dbo.ProcessingLineage l"
             " JOIN dbo.ProcessingStep s ON s.ProcessingStep_ID = l.ProcessingStep_ID"
             " JOIN dbo.Channel c ON c.Stream_ID = l.Stream_ID"
+            " WHERE c.TagName IS NOT NULL"
         ).fetchall()
     )
 
@@ -144,8 +113,8 @@ def test_migration_clears_derivation_parents_into_input_edges_and_rollback_resto
         "v1": None,
         "v2": None,
         "v1_status": "v1",
-        "d_no_edge": None,
-        "d_with_edge": None,
+        "~S1": None,
+        "~S2": None,
     }
     # one edge per derived channel, none duplicated
     assert _edges(old) == [("S1", "v1"), ("S2", "v1")]
@@ -158,8 +127,8 @@ def test_migration_clears_derivation_parents_into_input_edges_and_rollback_resto
         "v1": None,
         "v2": None,
         "v1_status": "v1",
-        "d_no_edge": "v1",
-        "d_with_edge": "v1",
+        "S1": "v1",
+        "S2": "v1",
     }
 
 
@@ -191,7 +160,7 @@ def test_rollback_refuses_when_a_derived_channels_parent_cannot_be_told(fresh):
     _run(
         fresh,
         "EXEC sp_set_session_context N'OrgId', 1;"
-        + channel("d", step="S1")
+        + channel("", step="S1")
         + edge("S1", "v1")
         + edge("S1", "v2"),
     )
@@ -222,12 +191,15 @@ def _lab_edge(step, series):
     )
 
 
-def _locate(db, tag):
+def _locate(db, step):
     from datetime import datetime, timezone
 
     from api.v1.repositories import temporal_history_repository
 
-    stream_id = db.execute("SELECT Stream_ID FROM dbo.Channel WHERE TagName = ?", tag).fetchone()[0]
+    stream_id = db.execute(
+        "SELECT c.Stream_ID FROM dbo.Channel c JOIN dbo.ProcessingStep s ON s.ProcessingStep_ID = c.ProducedByStep_ID WHERE s.Name = ?",
+        step,
+    ).fetchone()[0]
     return temporal_history_repository.get_stream_location_at(db, stream_id, datetime(2026, 5, 20, tzinfo=timezone.utc))
 
 
@@ -240,26 +212,26 @@ def test_location_of_derived_channels_follows_lineage_in_the_database(fresh):
         "INSERT INTO dbo.SamplingPoint (Site_ID, SamplingPoint) SELECT Site_ID, N'P2' FROM dbo.Site;"
         + _lab_series("L1", "P1")
         + _lab_series("L2", "P2")
-        + channel("one_place", step="S1")
+        + channel("", step="S1")
         + _lab_edge("S1", "L1")
-        + channel("two_places", step="S2")
+        + channel("", step="S2")
         + _lab_edge("S2", "L1")
         + _lab_edge("S2", "L2")
         # a second step takes the first derived channel and L1 again: depth 2 with a repeated source
         + "INSERT INTO dbo.ProcessingStep (Name) VALUES (N'S3');"
-        + channel("chained", step="S3")
-        + edge("S3", "one_place")
+        + channel("", step="S3")
+        + edge("S3", "~S1")
         + _lab_edge("S3", "L1"),
     )
 
-    one = _locate(fresh, "one_place")
+    one = _locate(fresh, "S1")
     assert (one["source"], one["sampling_point_name"]) == ("lineage", "P1")
 
-    chained = _locate(fresh, "chained")
+    chained = _locate(fresh, "S3")
     assert (chained["source"], chained["sampling_point_name"]) == ("lineage", "P1")
     assert len(chained["source_stream_ids"]) == 1  # the repeated source is listed once
 
-    two = _locate(fresh, "two_places")
+    two = _locate(fresh, "S2")
     assert two["source"] is None
     assert two["sampling_point_id"] is None
     assert len(two["source_stream_ids"]) == 2

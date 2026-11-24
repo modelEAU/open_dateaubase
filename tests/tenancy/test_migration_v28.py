@@ -158,7 +158,9 @@ INSERT INTO dbo.Site (Name) VALUES (N'Site');
 INSERT INTO dbo.SamplingPoint (Site_ID, SamplingPoint) SELECT Site_ID, N'Inlet' FROM dbo.Site;
 INSERT INTO dbo.Event (EventKind_ID, EventDateTimeStart, Site_ID) SELECT 1, SYSUTCDATETIME(), Site_ID FROM dbo.Site;
 INSERT INTO dbo.Stream (StreamKind_ID) VALUES (1);
-INSERT INTO dbo.Channel (Stream_ID, TagName) SELECT MAX(Stream_ID), N'ch' FROM dbo.Stream;
+INSERT INTO dbo.DataAcquisitionSystem (Name) VALUES (N'DAS');
+INSERT INTO dbo.SignalInterface (DataAcquisitionSystem_ID, Name) SELECT DataAcquisitionSystem_ID, N'SI' FROM dbo.DataAcquisitionSystem;
+INSERT INTO dbo.Channel (Stream_ID, SignalInterface_ID, TagName) SELECT MAX(Stream_ID), (SELECT MIN(SignalInterface_ID) FROM dbo.SignalInterface), N'ch' FROM dbo.Stream;
 """
 T = "SYSUTCDATETIME()"
 

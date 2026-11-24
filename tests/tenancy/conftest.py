@@ -6,13 +6,16 @@ directory skips when the database is unreachable.
 
 from __future__ import annotations
 
+import re
 import uuid
+from pathlib import Path
 
 import pytest
 
 pyodbc = pytest.importorskip("pyodbc")
 
 from api import database  # noqa: E402  (sets pyodbc.pooling before any connect)
+from tests.tenancy.test_migration import _run  # noqa: E402
 
 
 def pytest_collection_modifyitems(items):
@@ -81,3 +84,31 @@ def fresh_org(odbc_str):
     yield org_id
     raw.execute("DELETE FROM dbo.Organization WHERE Organization_ID = ?", org_id)
     raw.close()
+
+
+_V280_SCRIPTS = [
+    Path(__file__).parent.parent.parent / "sql_generation_scripts" / f"v2.8.0_{part}_mssql.sql"
+    for part in ("create", "seed", "security")
+]
+
+
+@pytest.fixture(scope="module")
+def db(odbc_str):
+    """A scratch database holding the v2.8.0 schema, one organization and one site."""
+    name = f"records_{uuid.uuid4().hex[:8]}"
+    master = pyodbc.connect(re.sub(r"DATABASE=[^;]*;", "DATABASE=master;", odbc_str), autocommit=True)
+    master.execute(f"CREATE DATABASE [{name}]")
+    conn = pyodbc.connect(re.sub(r"DATABASE=[^;]*;", f"DATABASE={name};", odbc_str), autocommit=True)
+    for script in _V280_SCRIPTS:
+        _run(conn, script)
+    _run(
+        conn,
+        "INSERT INTO dbo.Organization (Name) VALUES (N'Org'); EXEC sp_set_session_context N'OrgId', 1;"
+        "INSERT INTO dbo.Site (Name) VALUES (N'Site');",
+    )
+    conn.autocommit = False
+    yield conn
+    conn.close()
+    master.execute(f"ALTER DATABASE [{name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE")
+    master.execute(f"DROP DATABASE [{name}]")
+    master.close()

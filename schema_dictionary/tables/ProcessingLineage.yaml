@@ -52,6 +52,8 @@ table:
       description: >
         Start of the data slice that was consumed or produced by this step (UTC).
         NULL means the edge applies to the entire channel from the beginning.
+        A step consumes a given stream once (UQ_ProcessingLineage_StepStream), so the
+        slice qualifies that one edge; consuming two slices of a stream is two steps.
 
     - name: EndTime
       logical_type: timestamp
@@ -70,6 +72,10 @@ table:
         column: Organization_ID
 
   primary_key: [ProcessingLineage_ID]
+
+  unique_constraints:
+    - name: UQ_ProcessingLineage_StepStream
+      columns: [ProcessingStep_ID, Stream_ID]
 
   indexes:
     - name: IX_ProcessingLineage_Stream

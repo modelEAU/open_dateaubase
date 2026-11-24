@@ -83,7 +83,7 @@ class TestChannelSharedPKDictionary:
         names = {c["name"] for c in channel["columns"]}
         assert "SignalInterfacePort_ID" not in names
 
-    def test_uq_signal_stream_index_unchanged(self, channel):
+    def test_uq_signal_stream_index_covers_raw_channels(self, channel):
         idx = {i["name"]: i for i in channel.get("indexes", [])}
         assert "UQ_Channel_SignalStream" in idx
         uq = idx["UQ_Channel_SignalStream"]
@@ -93,8 +93,8 @@ class TestChannelSharedPKDictionary:
             "TagName",
             "Parameter_ID",
             "DataProvenanceKind_ID",
-            "ProducedByStep_ID",
         ]
+        assert uq["filter"] == "[ProducedByStep_ID] IS NULL"
 
 
 class TestChannelSharedPKDDL:
@@ -120,5 +120,5 @@ class TestChannelSharedPKDDL:
         assert (
             "CREATE UNIQUE INDEX [UQ_Channel_SignalStream] ON [dbo].[Channel] "
             "([SignalInterface_ID], [TagName], [Parameter_ID], "
-            "[DataProvenanceKind_ID], [ProducedByStep_ID]);"
+            "[DataProvenanceKind_ID]) WHERE [ProducedByStep_ID] IS NULL;"
         ) in sql
