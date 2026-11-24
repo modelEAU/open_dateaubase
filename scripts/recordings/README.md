@@ -9,7 +9,7 @@ Playwright scripts that walk the demo stack and record a video of each walkthrou
 | `sb3_derived_series.py` | Derived series and the recipe behind each |
 | `sb4_calibration_validation.py` | Calibration and validation history of an ammonium sensor |
 | `sb5_sensor_pedigree.py` | Everything that happened to one turbidity probe |
-| `sb6_labels_vs_comments.py` | Labels and comments, filed at the level they belong to |
+| `sb6_record_once.py` | A storm filed on the plant and a sonde failure filed on the probe, each reaching every stream it concerns. Records both events for real |
 
 ## Run
 
@@ -32,5 +32,12 @@ Record at full pace with a window: no flags. Check a script quickly: `--headless
 
 ## Nothing is saved
 
-The scripts only read. Wizards stop on the review page and the button that would
-save (Confirm, Record, Save as derived series) is highlighted, never clicked.
+The scripts only read, except `sb6_record_once.py`. Wizards stop on the review
+page and the button that would save (Confirm, Record, Save as derived series) is
+highlighted, never clicked.
+
+`sb6_record_once.py` records two events through the app and keeps them. Before
+recording, it deletes any event an earlier run recorded (same notes, same start)
+through the API. It reads the API token from `DEMO_API_TOKEN` or from
+`API_SERVICE_TOKEN` in `.env.docker`; `DEMO_API_URL` sets the API address
+(default `http://localhost:8020/api/v1`).
