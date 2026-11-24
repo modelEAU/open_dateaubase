@@ -13,6 +13,7 @@ from api import database
 from api.main import app
 from api.v1.repositories.audit_repository import AuditRepository
 from api.v1.services.auth_service import AuthService
+from tests.tenancy.conftest import add_login, remove_memberships
 
 pytestmark = pytest.mark.no_auth_override
 
@@ -40,31 +41,27 @@ def org(odbc_str):
     ]:
         email = f"{name}-{tag}@roles.test"
         user_id = raw.execute(
-            "INSERT INTO dbo.UserAccount (Email, FullName, PasswordHash, IsPlatformAdmin) "
-            "OUTPUT INSERTED.UserAccount_ID VALUES (?, ?, ?, ?)",
+            "INSERT INTO dbo.UserAccount (Email, FirstName, LastName, PasswordHash, IsPlatformAdmin) "
+            "OUTPUT INSERTED.UserAccount_ID VALUES (?, ?, ?, ?, ?)",
             email,
-            f"{name.title()} Test",
+            name.title(),
+            "Test",
             TOKENS._hash_password(PASSWORD),
             platform,
         ).fetchone()[0]
         if role:
-            raw.execute(
-                "INSERT INTO dbo.Membership (UserAccount_ID, Organization_ID, Role) VALUES (?, ?, ?)",
-                user_id,
-                org_id,
-                role,
-            )
+            add_login(raw, user_id, org_id, role, name.title(), "Test", email)
         people[name] = (user_id, email)
     yield org_id, people
     conn = database.get_connection(org_id)
     cur = conn.cursor()
-    for table in ("AuditLog", "Site", "Equipment", "Person"):
+    for table in ("AuditLog", "Site", "Equipment"):
         cur.execute(f"DELETE FROM dbo.[{table}]")
     conn.commit()
     conn.close()
     ids = [u for u, _ in people.values()]
     marks = ", ".join("?" * len(ids))
-    raw.execute(f"DELETE FROM dbo.Membership WHERE UserAccount_ID IN ({marks})", *ids)
+    remove_memberships(raw, user_ids=ids)
     raw.execute(f"DELETE FROM dbo.UserAccount WHERE UserAccount_ID IN ({marks})", *ids)
     raw.execute("DELETE FROM dbo.Organization WHERE Organization_ID = ?", org_id)
     raw.close()

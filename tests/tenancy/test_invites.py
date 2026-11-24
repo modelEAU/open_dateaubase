@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from api import database
 from api.main import app
 from api.v1.services.auth_service import AuthService, hash_token
+from tests.tenancy.conftest import add_login, remove_memberships
 
 pytestmark = pytest.mark.no_auth_override
 
@@ -34,10 +35,11 @@ def people(raw):
     def account(name: str, *, platform_admin: bool = False) -> tuple[int, str]:
         email = f"{name}-{tag}@invites.test"
         user_id = raw.execute(
-            "INSERT INTO dbo.UserAccount (Email, FullName, PasswordHash, IsPlatformAdmin) "
-            "OUTPUT INSERTED.UserAccount_ID VALUES (?, ?, ?, ?)",
+            "INSERT INTO dbo.UserAccount (Email, FirstName, LastName, PasswordHash, IsPlatformAdmin) "
+            "OUTPUT INSERTED.UserAccount_ID VALUES (?, ?, ?, ?, ?)",
             email,
-            f"{name.title()} Test",
+            name.title(),
+            "Test",
             TOKENS._hash_password(PASSWORD),
             int(platform_admin),
         ).fetchone()[0]
@@ -50,11 +52,9 @@ def people(raw):
         ).fetchone()[0]
         orgs.append(org_id)
         if admin_id is not None:
-            raw.execute(
-                "INSERT INTO dbo.Membership (UserAccount_ID, Organization_ID, Role) VALUES (?, ?, 'admin')",
-                admin_id,
-                org_id,
-            )
+            add_login(raw, admin_id, org_id, "admin", "Admin", "Test", raw.execute(
+                "SELECT Email FROM dbo.UserAccount WHERE UserAccount_ID = ?", admin_id
+            ).fetchone()[0])
         return org_id
 
     ns = type("People", (), {"account": staticmethod(account), "org": staticmethod(org), "tag": tag, "orgs": orgs})
@@ -63,6 +63,7 @@ def people(raw):
     accounts = f"%-{tag}@invites.test"
     named = raw.execute("SELECT Organization_ID FROM dbo.Organization WHERE Name LIKE ?", f"%{tag}%").fetchall()
     for org_id in set(orgs) | {r[0] for r in named}:
+        remove_memberships(raw, org_id=org_id)
         conn = database.get_connection(org_id)
         cur = conn.cursor()
         for table in ("AuditLog", "Person"):
@@ -70,7 +71,6 @@ def people(raw):
         conn.commit()
         conn.close()
         raw.execute("DELETE FROM dbo.Invite WHERE Organization_ID = ?", org_id)
-        raw.execute("DELETE FROM dbo.Membership WHERE Organization_ID = ?", org_id)
         raw.execute("DELETE FROM dbo.Organization WHERE Organization_ID = ?", org_id)
     raw.execute("DELETE FROM dbo.UserAccount WHERE Email LIKE ?", accounts)
 
@@ -99,7 +99,7 @@ def test_invite_creates_an_account_once(people, raw):
     email = f"newbie-{people.tag}@invites.test"
     with TestClient(app) as client:
         token = _invite(client, admin, org_id)
-        body = {"token": token, "email": email, "full_name": "New Bie", "password": PASSWORD}
+        body = {"token": token, "email": email, "first_name": "New", "last_name": "Bie", "password": PASSWORD}
 
         accepted = client.post("/api/v1/auth/invites/accept", json=body)
         assert accepted.status_code == 200, accepted.text
@@ -122,7 +122,7 @@ def test_expired_invite_is_rejected(people, raw):
         hash_token("stale"),
         admin[0],
     )
-    body = {"token": "stale", "email": f"late-{people.tag}@invites.test", "full_name": "Late", "password": PASSWORD}
+    body = {"token": "stale", "email": f"late-{people.tag}@invites.test", "first_name": "Late", "last_name": "Comer", "password": PASSWORD}
     with TestClient(app) as client:
         assert client.post("/api/v1/auth/invites/accept", json=body).status_code == 400
 
@@ -148,9 +148,7 @@ def test_member_cannot_invite(people, raw):
     admin = people.account("admin")
     org_id = people.org(admin[0])
     member = people.account("member")
-    raw.execute(
-        "INSERT INTO dbo.Membership (UserAccount_ID, Organization_ID, Role) VALUES (?, ?, 'member')", member[0], org_id
-    )
+    add_login(raw, member[0], org_id, "member", "Member", "Test", member[1])
     with TestClient(app) as client:
         resp = client.post("/api/v1/auth/invites", json={"role": "member"}, headers=_auth(*member, org_id))
     assert resp.status_code == 403

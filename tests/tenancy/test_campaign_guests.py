@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from api import database
 from api.main import app
 from api.v1.services.auth_service import AuthService
+from tests.tenancy.conftest import add_login, remove_memberships
 
 pytestmark = pytest.mark.no_auth_override
 
@@ -32,14 +33,13 @@ def world(odbc_str, demo_org):
     for name, role in [("admin", "admin"), ("alice", "member"), ("bob", "member"), ("gus", "guest"), ("gil", "guest")]:
         email = f"{name}-{tag}@campaign.test"
         user_id = raw.execute(
-            "INSERT INTO dbo.UserAccount (Email, FullName, PasswordHash) OUTPUT INSERTED.UserAccount_ID VALUES (?, ?, ?)",
+            "INSERT INTO dbo.UserAccount (Email, FirstName, LastName, PasswordHash) OUTPUT INSERTED.UserAccount_ID VALUES (?, ?, ?, ?)",
             email,
             name.title(),
+            "Test",
             TOKENS._hash_password(PASSWORD),
         ).fetchone()[0]
-        raw.execute(
-            "INSERT INTO dbo.Membership (UserAccount_ID, Organization_ID, Role) VALUES (?, ?, ?)", user_id, demo_org, role
-        )
+        add_login(raw, user_id, demo_org, role, name.title(), "Test", email)
         people[name], emails[name] = user_id, email
 
     conn = database.get_connection(demo_org)
@@ -77,10 +77,11 @@ def world(odbc_str, demo_org):
     cur.execute(f"DELETE FROM dbo.Invite WHERE CreatedByAccount_ID IN ({marks})", *ids)
     cur.execute(f"DELETE FROM dbo.Campaign WHERE OwnerAccount_ID IN ({marks})", *ids)
     cur.execute(f"DELETE FROM dbo.AuditLog WHERE UserAccount_ID IN ({marks})", *ids)
-    cur.execute(f"DELETE FROM dbo.Person WHERE Email LIKE ?", f"%-{tag}@campaign.test")
     conn.commit()
     conn.close()
-    raw.execute(f"DELETE FROM dbo.Membership WHERE UserAccount_ID IN ({marks})", *ids)
+    remove_memberships(raw, user_ids=ids)
+    raw.execute("EXEC sp_set_session_context N'OrgId', ?", demo_org)
+    raw.execute("DELETE FROM dbo.Person WHERE Email LIKE ?", f"%-{tag}@campaign.test")
     raw.execute(f"DELETE FROM dbo.UserAccount WHERE UserAccount_ID IN ({marks})", *ids)
     raw.close()
 
@@ -177,8 +178,9 @@ def test_deleting_a_campaign_drops_its_roles_and_channels(world):
         assert client.get(f"/api/v1/campaigns/{campaign}", headers=_as(world, "alice")).status_code == 404
 
 
-def _accept(client, token: str, email: str, full_name: str | None = None):
-    body = {"token": token, "email": email, "password": PASSWORD, "full_name": full_name}
+def _accept(client, token: str, email: str, names: tuple[str, str] | None = None):
+    first, last = names or (None, None)
+    body = {"token": token, "email": email, "password": PASSWORD, "first_name": first, "last_name": last}
     return client.post("/api/v1/auth/invites/accept", json=body)
 
 
@@ -192,7 +194,7 @@ def test_campaign_admin_invites_a_guest_into_the_campaign(world):
         assert invite.status_code == 201
         assert (invite.json()["role"], invite.json()["campaign_role"]) == ("guest", "editor")
 
-        joined = _accept(client, invite.json()["token"], f"newbie-{world['tag']}@campaign.test", "New Bie")
+        joined = _accept(client, invite.json()["token"], f"newbie-{world['tag']}@campaign.test", ("New", "Bie"))
         assert joined.status_code == 200, joined.text
         world["extra_users"].append(joined.json()["user"]["user_id"])
         headers = {"Authorization": f"Bearer {joined.json()['access_token']}"}
