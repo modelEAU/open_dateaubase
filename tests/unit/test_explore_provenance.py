@@ -80,7 +80,8 @@ def test_descendant_stream_ids_for_mid_chain():
              "input_stream_ids": [3, 18], "output_stream_ids": [22]},
         ],
     }
-    assert explore._descendant_stream_ids(graph, 12) == [3, 18, 22]
+    # Lab series 3 only feeds the gap-fill: an input, not something CH-12 became.
+    assert explore._descendant_stream_ids(graph, 12) == [18, 22]
 
 
 # ---------------------------------------------------------------------------

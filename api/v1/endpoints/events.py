@@ -13,7 +13,7 @@ from api.database import get_db
 from ..dependencies import PLATFORM_ADMIN_ONLY, caller_person_id
 from ..repositories import calibration_repository, event_repository
 from ..services import calibration_rules as rules
-from ..schemas.events import EventIn, EventKindIn, EventKindOut, EventOut, EventPatch
+from ..schemas.events import EventContextQuery, EventIn, EventKindIn, EventKindOut, EventOut, EventPatch
 
 
 # ---------------------------------------------------------------------------
@@ -90,6 +90,19 @@ def list_events(
         process_unit_id=process_unit_id,
         site_id=site_id,
         campaign_id=campaign_id,
+    )
+
+
+@events_router.post("/context", response_model=list[EventOut])
+def list_context_events(body: EventContextQuery, conn=Depends(get_db)):
+    """Events filed on any of the given targets (channel, wire, logger, equipment,
+    sampling point, process unit, site, campaign) while each was in force, within
+    the view window. A read; POST only because the target list is a body."""
+    return event_repository.get_context_events(
+        conn,
+        [t.model_dump() for t in body.targets],
+        window_start=body.window_start,
+        window_end=body.window_end,
     )
 
 

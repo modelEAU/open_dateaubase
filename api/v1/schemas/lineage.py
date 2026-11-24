@@ -69,6 +69,8 @@ class ProvenanceNodeOut(BaseModel):
     sampling_point_label: str | None = None
     campaign_name: str | None = None
     provenance_kind_name: str | None = None
+    channel_kind_name: str | None = None  # Value / Status / Alarm / Uncertainty
+    tag_name: str | None = None
     traits: list[ProvenanceTraitOut] = []
     is_derived: bool = False
     is_root: bool = False

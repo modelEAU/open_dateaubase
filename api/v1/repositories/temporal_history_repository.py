@@ -680,7 +680,8 @@ def list_deployment_traces(
             NULL                        AS campaign_name,
             NULL                        AS ValidFrom,
             NULL                        AS ValidTo,
-            0                           AS is_deployed
+            0                           AS is_deployed,
+            ch.[TagName]            AS tag_name
         FROM [dbo].[vw_ChannelResolved] ch
         JOIN [dbo].[SignalInterface] si ON si.[SignalInterface_ID] = ch.[SignalInterface_ID]
         JOIN [dbo].[Parameter]       p  ON p.[Parameter_ID]        = ch.[Parameter_ID]
@@ -726,7 +727,8 @@ def list_deployment_traces(
             c.[Name]                AS campaign_name,
             elh.[ValidFrom],
             elh.[ValidTo],
-            1                       AS is_deployed
+            1                       AS is_deployed,
+            ch.[TagName]            AS tag_name
         FROM [dbo].[EquipmentLocationHistory] elh
         JOIN [dbo].[Equipment]       e   ON e.[Equipment_ID]      = elh.[Equipment_ID]
         JOIN [dbo].[SamplingPoint]   sp  ON sp.[SamplingPoint_ID] = elh.[SamplingPoint_ID]
@@ -766,6 +768,7 @@ def list_deployment_traces(
             "valid_from": r[11],
             "valid_to": r[12],
             "is_deployed": bool(r[13]),
+            "tag_name": r[14],
         }
         for r in rows
     ]

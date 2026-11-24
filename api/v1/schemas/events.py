@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 
 # ---------------------------------------------------------------------------
@@ -90,6 +90,38 @@ class EventIn(BaseModel):
                 f"(must be exactly 1 of: {', '.join(_ARC_FIELDS)})"
             )
         return self
+
+
+ArcField = Literal[
+    "channel_id",
+    "equipment_id",
+    "signal_interface_id",
+    "data_acquisition_system_id",
+    "sampling_point_id",
+    "process_unit_id",
+    "site_id",
+    "campaign_id",
+]
+
+
+class EventContextTarget(BaseModel):
+    """One thing a stream was part of, and the stretch of time it was part of it.
+
+    ``valid_from``/``valid_to`` bound the membership; an end left out is open."""
+
+    arc: ArcField
+    id: int
+    valid_from: Optional[datetime] = None
+    valid_to: Optional[datetime] = None
+
+
+class EventContextQuery(BaseModel):
+    """Events filed on any of ``targets`` while that target was in force, inside
+    the ``window_start``..``window_end`` view."""
+
+    targets: list[EventContextTarget] = Field(min_length=1, max_length=200)
+    window_start: Optional[datetime] = None
+    window_end: Optional[datetime] = None
 
 
 class EventPatch(BaseModel):

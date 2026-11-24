@@ -44,22 +44,19 @@ except APIError as e:
     st.error(f"Cannot load channels: {e.message}")
     channels = []
 
-# Prepare channel options for dropdown
-channel_options = [
-    {"id": c["channel_id"], "label": f"Channel {c['channel_id']}"} for c in channels
-]
-
-# Also try to get more descriptive labels if available
-for i, opt in enumerate(channel_options):
-    c = channels[i]
-    # Build a more descriptive label if possible
+def _channel_label(c: dict) -> str:
+    """Dropdown label for a channel. A channel outlives the equipment wired to
+    it, so it is named by its tag rather than by the equipment wired now."""
     parts = []
     if c.get("parameter_name"):
         parts.append(c["parameter_name"])
-    if c.get("equipment_identifier"):
-        parts.append(f"({c['equipment_identifier']})")
-    if parts:
-        opt["label"] = " - ".join(parts)
+    stream = c.get("tag_name") or c.get("equipment_identifier")
+    if stream:
+        parts.append(f"({stream})")
+    return " - ".join(parts) or f"Channel {c['channel_id']}"
+
+
+channel_options = [{"id": c["channel_id"], "label": _channel_label(c)} for c in channels]
 
 # Load annotations
 try:

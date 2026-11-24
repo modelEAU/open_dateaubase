@@ -22,6 +22,7 @@ functions.
 from __future__ import annotations
 
 import base64
+from html import escape
 
 from streamlit_echarts import JsCode
 
@@ -31,10 +32,12 @@ from app.components.explore_data import (
     QUALITY_COLORS,
     VIZ_MAX_POINTS,
     _load_annotations,
+    _load_context_events,
     _load_equipment_events,
     _load_series_annotations,
     _load_series_timeseries,
     _load_timeseries,
+    channel_legend_label,
 )
 
 SENSOR_PALETTE = [
@@ -101,6 +104,29 @@ def event_items(events: list[dict]) -> list[dict]:
     ]
 
 
+def context_event_items(events: list[dict]) -> list[dict]:
+    """Normalize events filed on a stream's wider context (sampling point, site,
+    campaign, ...) to overlay items, badged with the level they were filed on."""
+    return [
+        {
+            "start": ev.get("start_datetime"),
+            "end": ev.get("end_datetime"),
+            "category": ev.get("event_kind_name", ""),
+            "title": ev.get("notes"),
+            "source": f"{ev['context']['name']} · {ev['context']['level']}",
+        }
+        for ev in events
+    ]
+
+
+def _unseen_context_events(stream_id: int, drawn: set[int]) -> list[dict]:
+    """This stream's context events, minus any already drawn for another stream
+    (one event can reach several streams but is overlaid once)."""
+    fresh = [e for e in _load_context_events(stream_id) if e["event_id"] not in drawn]
+    drawn.update(e["event_id"] for e in fresh)
+    return fresh
+
+
 def _series_value_label(data: dict | None, meta: dict) -> str:
     """Y-axis label as 'parameter (unit)'. The loaded time-series payload carries
     both fields reliably; the picker meta (DeploymentTraceLookupItem) has no
@@ -109,6 +135,55 @@ def _series_value_label(data: dict | None, meta: dict) -> str:
     param = data.get("parameter") or meta.get("parameter_name") or ""
     unit = data.get("unit") or meta.get("unit_name") or ""
     return f"{param} ({unit})" if param and unit else param or unit or "Value"
+
+
+# Horizontal room (px) each additional right-hand y axis takes.
+EXTRA_AXIS_WIDTH = 64
+
+
+def _value_axis(name: str, index: int) -> dict:
+    """The y axis for one unit; the first sits left, further ones stack on the right."""
+    axis = {
+        "type": "value", "name": name, "scale": True,
+        # Render the parameter (unit) as a proper rotated axis title, like the
+        # old Plotly yaxis_title — not the tiny default label at the axis top.
+        "nameLocation": "middle", "nameGap": 44,
+        "nameTextStyle": {"fontWeight": "bold"},
+    }
+    if index:
+        axis.update(
+            position="right", offset=(index - 1) * EXTRA_AXIS_WIDTH,
+            splitLine={"show": False},
+        )
+    return axis
+
+
+HOVER_COMMENT_CHARS = 240
+
+# The chart sits in an iframe, so a tooltip cannot spill past it: keep it inside
+# and wrap long comments instead of running them off one edge.
+# The formatter hands the item name (prepared HTML) back as-is: a "{b}" template
+# would escape it.
+_MARK_TOOLTIP = {
+    "formatter": JsCode("function(p){return p.name;}").js_code, "confine": True,
+    "extraCssText": "max-width:320px;white-space:normal;",
+}
+
+
+def _hover_html(row: dict) -> str:
+    """Tooltip body for one overlay row: what it is, where it is filed, when, and
+    the comment (truncated). Every free-text field is escaped."""
+    head = f"<b>{escape(row['category'] or row['kind'])}</b>"
+    if row["title"]:
+        head += f" — {escape(row['title'])}"
+    when = row["start"][:19] + (f" → {row['end'][:19]}" if row["end"] else "")
+    lines = [head, f"{escape(row['kind'])} · filed on {escape(row['source'])}", escape(when)]
+    comment = row["comment"].strip()
+    if comment:
+        if len(comment) > HOVER_COMMENT_CHARS:
+            comment = comment[:HOVER_COMMENT_CHARS].rstrip() + "…"
+        lines.append(escape(comment))
+    return "<br/>".join(lines)
 
 
 def _overlay_markers(
@@ -128,16 +203,18 @@ def _overlay_markers(
         t_end = it["end"] or t_start
         ref = len(overlay_rows) + 1
         color = band_color or color_of(it)
-        overlay_rows.append(
-            {
-                "ref": ref, "kind": kind, "source": source,
-                "category": it.get("category", "") or "",
-                "title": it.get("title", "") or "",
-                "start": t_start, "end": it["end"] or "",
-                "comment": it.get("comment", "") or "",
-            }
+        row = {
+            "ref": ref, "kind": kind, "source": it.get("source") or source,
+            "category": it.get("category", "") or "",
+            "title": it.get("title", "") or "",
+            "start": t_start, "end": it["end"] or "",
+            "comment": it.get("comment", "") or "",
+        }
+        overlay_rows.append(row)
+        spans.append(
+            {"ref": ref, "start": t_start, "end": t_end, "color": color,
+             "tip": _hover_html(row)}
         )
-        spans.append({"ref": ref, "start": t_start, "end": t_end, "color": color})
 
 
 def build_scalar_echarts_option(
@@ -162,14 +239,21 @@ def build_scalar_echarts_option(
     echarts_series: list[dict] = []
     series_index_map: list[dict] = []
     overlay_rows: list[dict] = []
-    y_labels: list[str] = []
-    seen_labels: set[str] = set()
+    # One y axis per unit: a 0/1 flag must not share the axis of an NTU signal.
+    axis_of_unit: dict[str, int] = {}
+    axis_labels: list[list[str]] = []
     drawn_eq: set = set()
+    drawn_ctx: set[int] = set()
 
-    def _track_label(lbl: str) -> None:
-        if lbl not in seen_labels:
-            seen_labels.add(lbl)
-            y_labels.append(lbl)
+    def _axis_for(data: dict | None, meta: dict) -> int:
+        unit = (data or {}).get("unit") or meta.get("unit_name") or ""
+        idx = axis_of_unit.setdefault(unit, len(axis_labels))
+        if idx == len(axis_labels):
+            axis_labels.append([])
+        lbl = _series_value_label(data, meta)
+        if lbl not in axis_labels[idx]:
+            axis_labels[idx].append(lbl)
+        return idx
 
     # --- Sensor channels: line+markers ---
     for idx, ch_id in enumerate(active_channels):
@@ -188,8 +272,8 @@ def build_scalar_echarts_option(
         obs_list = [ts_to_obs.get(ts) for ts in ts_list]
 
         meta = channel_meta.get(ch_id, {})
-        _track_label(_series_value_label(data, meta))
-        label = f"CH-{ch_id}: {meta.get('equipment_identifier', '?')} / {meta.get('parameter_name', '?')}"
+        y_idx = _axis_for(data, meta)
+        label = channel_legend_label(ch_id, meta)
         color = SENSOR_PALETTE[idx % len(SENSOR_PALETTE)]
 
         points = [
@@ -215,6 +299,11 @@ def build_scalar_echarts_option(
                 items=event_items(_load_equipment_events(eq_id)),
                 color_of=lambda it: EVENT_BAND, band_color=EVENT_BAND,
             )
+        _overlay_markers(
+            overlay_rows, spans, source=f"CH-{ch_id}", kind="Context Event",
+            items=context_event_items(_unseen_context_events(ch_id, drawn_ctx)),
+            color_of=lambda it: EVENT_BAND, band_color=EVENT_BAND,
+        )
 
         # ECharts line series have no brushSelector — the toolbox brush cannot
         # point-select them. So the line is a decorative (non-selectable) layer
@@ -224,10 +313,13 @@ def build_scalar_echarts_option(
         # placeholder map entry so seriesIndex stays 1:1 with series_index_map.
         line = _line_series(label, color, ec_data, spans)
         line["showSymbol"] = False
+        line["yAxisIndex"] = y_idx
         echarts_series.append(line)
         series_index_map.append({"kind": "decor"})
 
-        echarts_series.append(_sensor_marker_series(label, color, ec_data))
+        marker = _sensor_marker_series(label, color, ec_data)
+        marker["yAxisIndex"] = y_idx
+        echarts_series.append(marker)
         series_index_map.append({"kind": "sensor", "id": ch_id, "points": points})
 
     # --- Lab AnalysisSeries: scatter (diamonds) ---
@@ -242,7 +334,7 @@ def build_scalar_echarts_option(
         obs_list = [r.get("observation_id") for r in rows]
 
         smeta = series_meta.get(s_id, {})
-        _track_label(_series_value_label(data, smeta))
+        y_idx = _axis_for(data, smeta)
         label = (
             f"LAB-{s_id}: {smeta.get('name') or smeta.get('parameter_name', '?')} "
             f"@ {smeta.get('sampling_point_label') or 'no location'}"
@@ -264,29 +356,34 @@ def build_scalar_echarts_option(
             items=annotation_items(_load_series_annotations(s_id)),
             color_of=lambda it: it["color"],
         )
-
-        echarts_series.append(
-            _scatter_series(label, outline, ec_data, spans)
+        _overlay_markers(
+            overlay_rows, spans, source=f"LAB-{s_id}", kind="Context Event",
+            items=context_event_items(_unseen_context_events(s_id, drawn_ctx)),
+            color_of=lambda it: EVENT_BAND, band_color=EVENT_BAND,
         )
+
+        lab = _scatter_series(label, outline, ec_data, spans)
+        lab["yAxisIndex"] = y_idx
+        echarts_series.append(lab)
         series_index_map.append({"kind": "lab", "id": s_id, "points": points})
 
-    y_axis_title = " / ".join(y_labels) if y_labels else "Value"
+    y_axes = [_value_axis(" / ".join(lbls), i) for i, lbls in enumerate(axis_labels)]
+    if not y_axes:
+        y_axes = [_value_axis("Value", 0)]
+    extra_axes = len(y_axes) - 1
 
     option = {
         "tooltip": {"trigger": "item", "axisPointer": {"type": "cross"}},
         "legend": {"top": 0, "type": "scroll"},
-        "grid": {"left": 76, "right": 24, "top": 48, "bottom": 80, "containLabel": True},
+        "grid": {
+            "left": 76, "right": 24 + EXTRA_AXIS_WIDTH * extra_axes,
+            "top": 48, "bottom": 80, "containLabel": True,
+        },
         "xAxis": {
             "type": "time", "name": "Time",
             "nameLocation": "middle", "nameGap": 28,
         },
-        "yAxis": {
-            "type": "value", "name": y_axis_title, "scale": True,
-            # Render the parameter (unit) as a proper rotated axis title, like the
-            # old Plotly yaxis_title — not the tiny default label at the axis top.
-            "nameLocation": "middle", "nameGap": 44,
-            "nameTextStyle": {"fontWeight": "bold"},
-        },
+        "yAxis": y_axes[0] if extra_axes == 0 else y_axes,
         "dataZoom": [
             {"type": "inside", "xAxisIndex": 0},
             {"type": "slider", "xAxisIndex": 0, "bottom": 8},
@@ -308,20 +405,28 @@ def _markarea_markline(spans: list[dict]) -> dict:
     extra: dict = {}
     if not spans:
         return extra
+    # Not silent: hovering a band or line shows its tooltip ({b} is the item name,
+    # which carries the prepared HTML).
     extra["markArea"] = {
-        "silent": True,
+        "silent": False,
+        "tooltip": _MARK_TOOLTIP,
+        # The item name is tooltip text; ECharts would otherwise print it on the band.
+        "label": {"show": False},
         "data": [
             [
-                {"xAxis": s["start"], "itemStyle": {"color": s["color"], "opacity": 0.08}},
-                {"xAxis": s["end"]},
+                {"name": s["tip"], "xAxis": s["start"],
+                 "itemStyle": {"color": s["color"], "opacity": 0.08}},
+                {"name": s["tip"], "xAxis": s["end"]},
             ]
             for s in spans
         ],
     }
     extra["markLine"] = {
         "symbol": "none",
+        "tooltip": _MARK_TOOLTIP,
         "data": [
             {
+                "name": s["tip"],
                 "xAxis": s["start"],
                 "lineStyle": {"color": s["color"], "type": "dashed", "width": 1.5},
                 "label": {"formatter": f"[{s['ref']}]", "color": s["color"]},
@@ -557,6 +662,7 @@ def build_image_timeline_option(
     events: list[dict] | None = None,
     source: str = "",
     equipment_label: str = "",
+    context_events: list[dict] | None = None,
 ) -> tuple[dict, list[dict]]:
     """One vertical tick per image on a time axis; hovering shows the thumbnail.
 
@@ -588,6 +694,11 @@ def build_image_timeline_option(
     _overlay_markers(
         overlay_rows, spans, source=equipment_label or "equipment", kind="Equipment Event",
         items=event_items(events or []),
+        color_of=lambda it: EVENT_BAND, band_color=EVENT_BAND,
+    )
+    _overlay_markers(
+        overlay_rows, spans, source=source or "stream", kind="Context Event",
+        items=context_event_items(context_events or []),
         color_of=lambda it: EVENT_BAND, band_color=EVENT_BAND,
     )
 
