@@ -21,7 +21,7 @@ uv run python scripts/recordings/sb1_stream_and_tag.py
 
 | Flag | Effect |
 | --- | --- |
-| `--out DIR` | Where the video goes (default: `<system temp>/dateaubase_recordings`) |
+| `--out DIR` | Where the video goes, as `sbN.webm` (default: `<system temp>/dateaubase_recordings`) |
 | `--fast` | No slow motion and minimal pauses |
 | `--headless` | No visible browser window |
 | `--shots DIR` | Also save a screenshot at each step |

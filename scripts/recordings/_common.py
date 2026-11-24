@@ -184,3 +184,7 @@ def session(args: argparse.Namespace, prefix: str) -> Iterator[Recorder]:
         finally:
             ctx.close()  # flushes the video
             browser.close()
+            video = args.out / f"{prefix}.webm"
+            assert page.video, "context was opened without video recording"
+            Path(page.video.path()).replace(video)
+            print(video)
