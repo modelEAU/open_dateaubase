@@ -14,7 +14,6 @@ import pytest
 pyodbc = pytest.importorskip("pyodbc")
 
 from api.v1.repositories import ingestion_repository, temporal_history_repository  # noqa: E402
-from tests.tenancy.test_calibration_records import db  # noqa: E402,F401  (scratch database fixture)
 
 TURBIDITY, NTU, CAMPAIGN_KIND = 9, 1, 1
 
