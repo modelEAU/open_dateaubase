@@ -322,3 +322,125 @@ def test_org_admin_sees_and_removes_any_guest(world):
         assert client.get("/api/v1/campaigns", headers=_as(world, "gus")).status_code == 403
         collaborators = client.get(f"/api/v1/campaigns/{campaign}/members", headers=_as(world, "alice")).json()
     assert gus not in {c["user_id"] for c in collaborators}
+
+
+def test_guest_cannot_be_granted_campaign_admin_role(world):
+    gus = world["people"]["gus"]
+    bob = world["people"]["bob"]
+    with TestClient(app) as client:
+        campaign = _campaign(client, world)
+        for caller in ("alice", "admin"):
+            resp = client.put(
+                f"/api/v1/campaigns/{campaign}/members/{gus}",
+                json={"role": "admin"},
+                headers=_as(world, caller),
+            )
+            assert resp.status_code == 422, resp.text
+            inv = client.post(
+                f"/api/v1/campaigns/{campaign}/invites",
+                json={"role": "admin"},
+                headers=_as(world, caller),
+            )
+            assert inv.status_code == 422, inv.text
+
+        # Org members may still receive campaign admin role.
+        promoted = client.put(
+            f"/api/v1/campaigns/{campaign}/members/{bob}",
+            json={"role": "admin"},
+            headers=_as(world, "alice"),
+        )
+        assert promoted.status_code == 200 and promoted.json()["role"] == "admin"
+        collaborators = client.get(f"/api/v1/campaigns/{campaign}/members", headers=_as(world, "alice")).json()
+    assert gus not in {c["user_id"] for c in collaborators}
+
+
+def test_guest_with_legacy_campaign_admin_cannot_manage_channels_or_members(world):
+    gus = world["people"]["gus"]
+    bob = world["people"]["bob"]
+    with TestClient(app) as client:
+        campaign = _campaign(client, world)
+        assert (
+            client.put(
+                f"/api/v1/campaigns/{campaign}/channels/{world['channel']}",
+                headers=_as(world, "alice"),
+            ).status_code
+            == 204
+        )
+        assert (
+            client.put(
+                f"/api/v1/campaigns/{campaign}/members/{bob}",
+                json={"role": "viewer"},
+                headers=_as(world, "alice"),
+            ).status_code
+            == 200
+        )
+
+        conn = database.get_connection(world["org"])
+        cur = conn.cursor()
+        other_channel = cur.execute(
+            "SELECT TOP 1 Stream_ID FROM dbo.Channel WHERE Stream_ID <> ? ORDER BY Stream_ID",
+            world["channel"],
+        ).fetchone()[0]
+        cur.execute(
+            "INSERT INTO dbo.CampaignMembership (Campaign_ID, UserAccount_ID, Role) VALUES (?, ?, N'admin')",
+            campaign,
+            gus,
+        )
+        conn.commit()
+        conn.close()
+
+        assert (
+            client.put(
+                f"/api/v1/campaigns/{campaign}/channels/{other_channel}",
+                headers=_as(world, "gus"),
+            ).status_code
+            == 403
+        )
+        assert (
+            client.delete(
+                f"/api/v1/campaigns/{campaign}/channels/{world['channel']}",
+                headers=_as(world, "gus"),
+            ).status_code
+            == 403
+        )
+        assert (
+            client.put(
+                f"/api/v1/campaigns/{campaign}/members/{bob}",
+                json={"role": "editor"},
+                headers=_as(world, "gus"),
+            ).status_code
+            == 403
+        )
+        assert (
+            client.put(
+                f"/api/v1/campaigns/{campaign}/members/2147483000",
+                json={"role": "viewer"},
+                headers=_as(world, "gus"),
+            ).status_code
+            == 403
+        )
+        assert (
+            client.delete(
+                f"/api/v1/campaigns/{campaign}/members/{bob}",
+                headers=_as(world, "gus"),
+            ).status_code
+            == 403
+        )
+        assert (
+            client.get(
+                f"/api/v1/campaigns/{campaign}/members",
+                headers=_as(world, "gus"),
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                f"/api/v1/campaigns/{campaign}/invites",
+                json={"role": "viewer"},
+                headers=_as(world, "gus"),
+            ).status_code
+            == 403
+        )
+
+        channels = client.get(f"/api/v1/campaigns/{campaign}/channels", headers=_as(world, "alice")).json()
+    assert [c["channel_id"] for c in channels] == [world["channel"]]
