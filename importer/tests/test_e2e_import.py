@@ -22,20 +22,28 @@ Usage:
 
 from __future__ import annotations
 
+import hashlib
 import os
+import re
+import secrets
+import socket
+import sys
+import threading
+import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-import pytest
 import httpx
+import pytest
 
-import sys
 project_root = Path(__file__).parent.parent.parent
 if str(project_root) not in sys.path:
-    sys.path.insert(0, str(project_root))
+    sys.path.append(str(project_root))
 
-from table_import.api_client import DateaubaseClient, ApiError
-from table_import.config import (
+from .conftest import assert_scratch_db_name  # noqa: E402
+from table_import.api_client import DateaubaseClient, ApiError  # noqa: E402
+from table_import.config import (  # noqa: E402
     ApiConfig,
     Config,
     FileStructure,
@@ -52,7 +60,7 @@ from table_import.config import (
     TaglessTsdbVariable,
     TsdbFileStructure,
 )
-from table_import.import_script import main as import_main
+from table_import.import_script import main as import_main  # noqa: E402
 
 # -----------------------------------------------------------------------------
 # Test Data Paths
@@ -63,17 +71,57 @@ RODTOX_DO_PATH = TEST_DATA_DIR / "rodtox" / "DO"
 TSDB_PATH = TEST_DATA_DIR / "basestation"
 SCADA_DB_PATH = TEST_DATA_DIR / "scada_sql" / "float_table.db"
 
+_SCRATCH_SQL_SCRIPTS = [
+    project_root / "sql_generation_scripts" / "v2.8.0_create_mssql.sql",
+    project_root / "sql_generation_scripts" / "v2.8.0_seed_mssql.sql",
+    project_root / "sql" / "seed_demo.sql",
+    project_root / "sql_generation_scripts" / "v2.8.0_security_mssql.sql",
+]
+
 # -----------------------------------------------------------------------------
 # Test Configuration
 # -----------------------------------------------------------------------------
 
-API_BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8000")
-
 TEST_DAS_NAME = "e2e_test_das"
+TEST_SIGNAL_INTERFACE_NAME = "e2e_test_si"
 TEST_TAG = "e2e/test/do"
 TEST_EQUIPMENT_NAME = "e2e_test_equipment"
 TEST_PARAMETER_NAME = "e2e_test_parameter"
 TEST_UNIT_NAME = "e2e_test_unit"
+
+# -----------------------------------------------------------------------------
+# Helpers
+# -----------------------------------------------------------------------------
+
+
+def _run_sql_script(conn, path: Path) -> None:
+    text = path.read_text(encoding="utf-8-sig")
+    cur = conn.cursor()
+    for batch in re.split(r"^\s*GO\s*$", text, flags=re.M | re.I):
+        if batch.strip():
+            cur.execute(batch)
+            while cur.nextset():
+                pass
+    cur.close()
+
+
+def _insert_test_parameter(db_connection, parameter_name: str, unit_name: str) -> None:
+    cur = db_connection.cursor()
+    param_id = cur.execute(
+        "INSERT INTO [dbo].[Parameter] ([Parameter]) OUTPUT INSERTED.[Parameter_ID] VALUES (?)",
+        (parameter_name,),
+    ).fetchone()[0]
+    unit_id = cur.execute(
+        "SELECT [Unit_ID] FROM [dbo].[Unit] WHERE [Unit] = ?",
+        (unit_name,),
+    ).fetchone()[0]
+    cur.execute(
+        "INSERT INTO [dbo].[ParameterHasUnit] ([Parameter_ID], [Unit_ID]) VALUES (?, ?)",
+        (param_id, unit_id),
+    )
+    db_connection.commit()
+    cur.close()
+
 
 # -----------------------------------------------------------------------------
 # Fixtures
@@ -81,28 +129,155 @@ TEST_UNIT_NAME = "e2e_test_unit"
 
 
 @pytest.fixture(scope="module")
-def api_client():
-    with DateaubaseClient(API_BASE_URL) as client:
+def scratch_importer_db(mssql_available):
+    """Create an isolated v2.8.0 scratch database for importer E2E tests."""
+    import pyodbc
+    from api import database
+    from api.config import settings
+
+    scratch_name = assert_scratch_db_name(f"scratch_importer_{uuid.uuid4().hex[:8]}")
+
+    def _build_conn_str(db_name: str) -> str:
+        return (
+            f"DRIVER={{{settings.db_driver}}};"
+            f"SERVER={settings.db_host},{settings.db_port};"
+            f"DATABASE={db_name};"
+            f"UID={settings.db_user};"
+            f"PWD={settings.db_password};"
+            "Encrypt=no;"
+            "TrustServerCertificate=yes;"
+        )
+
+    master_conn_str = _build_conn_str("master")
+    scratch_conn_str = _build_conn_str(scratch_name)
+
+    master = pyodbc.connect(master_conn_str, autocommit=True)
+    master.execute(f"CREATE DATABASE [{scratch_name}]")
+
+    original_db_name = settings.db_name
+    original_auth_secret = settings.auth_secret
+    try:
+        setup_conn = pyodbc.connect(scratch_conn_str, autocommit=True)
+        try:
+            for script in _SCRATCH_SQL_SCRIPTS:
+                _run_sql_script(setup_conn, script)
+
+            org_row = setup_conn.execute(
+                "SELECT [Organization_ID] FROM [dbo].[Organization] WHERE [Name] = N'modelEAU'"
+            ).fetchone()
+            assert org_row is not None, "modelEAU organization missing from seed_demo.sql"
+            org_id = int(org_row[0])
+
+            raw_token = secrets.token_urlsafe(32)
+            token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+            setup_conn.execute(
+                "INSERT INTO [dbo].[ServiceToken] ([Organization_ID], [Label], [TokenHash], [CreatedByAccount_ID]) "
+                "VALUES (?, N'e2e-importer', ?, NULL)",
+                (org_id, token_hash),
+            )
+        finally:
+            setup_conn.close()
+
+        if len(settings.auth_secret) < 32:
+            settings.auth_secret = secrets.token_urlsafe(48)
+        if database._engine is not None:
+            database._engine.dispose()
+            database._engine = None
+        settings.db_name = assert_scratch_db_name(scratch_name)
+
+        yield {
+            "db_name": scratch_name,
+            "db_conn_str": scratch_conn_str,
+            "org_id": org_id,
+            "token": raw_token,
+        }
+    finally:
+        if database._engine is not None:
+            database._engine.dispose()
+            database._engine = None
+        settings.db_name = original_db_name
+        settings.auth_secret = original_auth_secret
+        try:
+            master.execute(
+                f"ALTER DATABASE [{scratch_name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE"
+            )
+            master.execute(f"DROP DATABASE [{scratch_name}]")
+        finally:
+            master.close()
+
+
+@pytest.fixture(scope="module")
+def api_server(scratch_importer_db):
+    """Run the FastAPI app in-process against scratch_importer_<hex> on an ephemeral port."""
+    import uvicorn
+    from api.config import settings
+    from api.main import app
+
+    assert_scratch_db_name(settings.db_name)
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(128)
+    port = sock.getsockname()[1]
+
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+    thread.start()
+
+    base_url = f"http://127.0.0.1:{port}"
+    old_token = os.environ.get("API_SERVICE_TOKEN")
+    os.environ["API_SERVICE_TOKEN"] = scratch_importer_db["token"]
+
+    try:
+        deadline = time.monotonic() + 15.0
+        while time.monotonic() < deadline:
+            if not thread.is_alive():
+                raise RuntimeError("In-process uvicorn server exited unexpectedly")
+            try:
+                resp = httpx.get(f"{base_url}/api/v1/health", timeout=1.0)
+                if resp.status_code == 200:
+                    break
+            except httpx.HTTPError:
+                pass
+            time.sleep(0.05)
+        else:
+            raise TimeoutError(f"In-process API server did not become healthy at {base_url}")
+
+        yield base_url
+    finally:
+        if old_token is None:
+            os.environ.pop("API_SERVICE_TOKEN", None)
+        else:
+            os.environ["API_SERVICE_TOKEN"] = old_token
+        server.should_exit = True
+        thread.join(timeout=5.0)
+        sock.close()
+
+
+@pytest.fixture(scope="module")
+def api_client(api_server, scratch_importer_db):
+    with DateaubaseClient(api_server, token=scratch_importer_db["token"]) as client:
         yield client
 
 
 @pytest.fixture(scope="module")
-def db_connection():
+def db_connection(scratch_importer_db):
     import pyodbc
     from api.config import settings
 
-    conn_str = (
-        f"DRIVER={{{settings.db_driver}}};"
-        f"SERVER={settings.db_host},{settings.db_port};"
-        f"DATABASE={settings.db_name};"
-        f"UID={settings.db_user};"
-        f"PWD={settings.db_password};"
-        "Encrypt=no;"
-        "TrustServerCertificate=yes;"
-    )
-    conn = pyodbc.connect(conn_str)
-    yield conn
-    conn.close()
+    assert_scratch_db_name(scratch_importer_db["db_name"])
+    assert_scratch_db_name(settings.db_name)
+
+    conn = pyodbc.connect(scratch_importer_db["db_conn_str"])
+    cur = conn.cursor()
+    cur.execute("EXEC sp_set_session_context N'OrgId', ?", (scratch_importer_db["org_id"],))
+    cur.close()
+    conn.commit()
+    try:
+        yield conn
+    finally:
+        conn.close()
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -113,11 +288,7 @@ def setup_test_data(db_connection):
     cursor.execute("INSERT INTO Unit (Unit) VALUES (?)", (TEST_UNIT_NAME,))
     db_connection.commit()
 
-    cursor.execute(
-        "INSERT INTO [dbo].[Parameter] ([Parameter]) VALUES (?)",
-        (TEST_PARAMETER_NAME,),
-    )
-    db_connection.commit()
+    _insert_test_parameter(db_connection, TEST_PARAMETER_NAME, TEST_UNIT_NAME)
 
     yield
 
@@ -128,7 +299,7 @@ def setup_test_data(db_connection):
 
 def _das_channels_subquery(das_name_placeholder: str = "?") -> str:
     return f"""
-        SELECT c.Channel_ID FROM Channel c
+        SELECT c.Stream_ID FROM Channel c
         JOIN SignalInterface si ON c.SignalInterface_ID = si.SignalInterface_ID
         JOIN DataAcquisitionSystem das ON si.DataAcquisitionSystem_ID = das.DataAcquisitionSystem_ID
         WHERE das.Name = {das_name_placeholder}
@@ -158,7 +329,10 @@ def cleanup_test_data(cursor):
         DELETE FROM ChannelPortHistory WHERE Channel_ID IN ({_das_channels_subquery()})
     """, (TEST_DAS_NAME,))
     cursor.execute(f"""
-        DELETE FROM Channel WHERE Channel_ID IN ({_das_channels_subquery()})
+        DELETE FROM ChannelTrait WHERE Stream_ID IN ({_das_channels_subquery()})
+    """, (TEST_DAS_NAME,))
+    cursor.execute(f"""
+        DELETE FROM Channel WHERE Stream_ID IN ({_das_channels_subquery()})
     """, (TEST_DAS_NAME,))
     cursor.execute(f"""
         DELETE FROM EquipmentWiringHistory WHERE SignalInterface_ID IN ({_das_signal_interfaces_subquery()})
@@ -172,6 +346,11 @@ def cleanup_test_data(cursor):
         )
     """, (TEST_DAS_NAME,))
     cursor.execute("DELETE FROM DataAcquisitionSystem WHERE Name = ?", (TEST_DAS_NAME,))
+    cursor.execute("""
+        DELETE FROM ParameterHasUnit WHERE Parameter_ID IN (
+            SELECT Parameter_ID FROM Parameter WHERE Parameter = ?
+        )
+    """, (TEST_PARAMETER_NAME,))
     cursor.execute("DELETE FROM Parameter WHERE Parameter = ?", (TEST_PARAMETER_NAME,))
     cursor.execute("DELETE FROM Unit WHERE Unit = ?", (TEST_UNIT_NAME,))
 
@@ -181,27 +360,39 @@ def cleanup_parameter_and_channels(cursor, parameter_name: str) -> None:
     cursor.execute("""
         DELETE FROM Value WHERE Observation_ID IN (
             SELECT o.Observation_ID FROM Observation o
-            JOIN Channel c ON o.Channel_ID = c.Channel_ID
+            JOIN Channel c ON o.Channel_ID = c.Stream_ID
             JOIN Parameter p ON c.Parameter_ID = p.Parameter_ID
             WHERE p.Parameter = ?
         )
     """, (parameter_name,))
     cursor.execute("""
         DELETE FROM Observation WHERE Channel_ID IN (
-            SELECT c.Channel_ID FROM Channel c
+            SELECT c.Stream_ID FROM Channel c
             JOIN Parameter p ON c.Parameter_ID = p.Parameter_ID
             WHERE p.Parameter = ?
         )
     """, (parameter_name,))
     cursor.execute("""
         DELETE FROM ChannelPortHistory WHERE Channel_ID IN (
-            SELECT c.Channel_ID FROM Channel c
+            SELECT c.Stream_ID FROM Channel c
+            JOIN Parameter p ON c.Parameter_ID = p.Parameter_ID
+            WHERE p.Parameter = ?
+        )
+    """, (parameter_name,))
+    cursor.execute("""
+        DELETE FROM ChannelTrait WHERE Stream_ID IN (
+            SELECT c.Stream_ID FROM Channel c
             JOIN Parameter p ON c.Parameter_ID = p.Parameter_ID
             WHERE p.Parameter = ?
         )
     """, (parameter_name,))
     cursor.execute("""
         DELETE FROM Channel WHERE Parameter_ID IN (
+            SELECT Parameter_ID FROM Parameter WHERE Parameter = ?
+        )
+    """, (parameter_name,))
+    cursor.execute("""
+        DELETE FROM ParameterHasUnit WHERE Parameter_ID IN (
             SELECT Parameter_ID FROM Parameter WHERE Parameter = ?
         )
     """, (parameter_name,))
@@ -243,12 +434,13 @@ def resolve_channel_id(api_client: DateaubaseClient, *, mode: str, **kwargs) -> 
 def test_e2e_rodtox_csv_import(api_client, db_connection):
     """Tagless file source: import Rodtox CSV and verify row count."""
     cfg = Config(
-        api_config=ApiConfig(api_url=API_BASE_URL),
+        api_config=ApiConfig(api_url=api_client._base),
         file_configs=[
             TaglessFileConfig(
                 name="rodtox",
                 mode="tagless",
                 das_name=TEST_DAS_NAME,
+                signal_interface_name=TEST_SIGNAL_INTERFACE_NAME,
                 file_structure=FileStructure(
                     extension=".csv",
                     separator=";",
@@ -284,6 +476,7 @@ def test_e2e_rodtox_csv_import(api_client, db_connection):
         api_client,
         mode="tagless",
         das_name=TEST_DAS_NAME,
+        signal_interface_name=TEST_SIGNAL_INTERFACE_NAME,
         equipment_name=TEST_EQUIPMENT_NAME,
         parameter_name=TEST_PARAMETER_NAME,
         unit_name=TEST_UNIT_NAME,
@@ -302,32 +495,17 @@ def test_e2e_rodtox_csv_import(api_client, db_connection):
 def test_e2e_tsdb_import(api_client, db_connection):
     """Tagless TSDB source: import basestation TSDB file and verify row count."""
     test_param = TEST_PARAMETER_NAME + "_tsdb"
-
-    import pyodbc
-    from api.config import settings
-    conn_str = (
-        f"DRIVER={{{settings.db_driver}}};"
-        f"SERVER={settings.db_host},{settings.db_port};"
-        f"DATABASE={settings.db_name};"
-        f"UID={settings.db_user};"
-        f"PWD={settings.db_password};"
-        "Encrypt=no;TrustServerCertificate=yes;"
-    )
-    with pyodbc.connect(conn_str) as conn:
-        conn.cursor().execute(
-            "INSERT INTO [dbo].[Parameter] ([Parameter]) VALUES (?)",
-            (test_param,),
-        )
-        conn.commit()
+    _insert_test_parameter(db_connection, test_param, TEST_UNIT_NAME)
 
     try:
         cfg = Config(
-            api_config=ApiConfig(api_url=API_BASE_URL),
+            api_config=ApiConfig(api_url=api_client._base),
             tsdb_configs=[
                 TaglessTsdbConfig(
                     name="tsdb",
                     mode="tagless",
                     das_name=TEST_DAS_NAME,
+                    signal_interface_name=TEST_SIGNAL_INTERFACE_NAME,
                     tsdb_structure=TsdbFileStructure(timezone="America/Montreal"),
                     variables=[
                         TaglessTsdbVariable(
@@ -349,6 +527,7 @@ def test_e2e_tsdb_import(api_client, db_connection):
             api_client,
             mode="tagless",
             das_name=TEST_DAS_NAME,
+            signal_interface_name=TEST_SIGNAL_INTERFACE_NAME,
             equipment_name=TEST_EQUIPMENT_NAME,
             parameter_name=test_param,
             unit_name=TEST_UNIT_NAME,
@@ -358,10 +537,10 @@ def test_e2e_tsdb_import(api_client, db_connection):
         print(f"✓ TSDB: {count} values imported")
 
     finally:
-        with pyodbc.connect(conn_str) as conn:
-            cur = conn.cursor()
-            cleanup_parameter_and_channels(cur, test_param)
-            conn.commit()
+        cur = db_connection.cursor()
+        cleanup_parameter_and_channels(cur, test_param)
+        db_connection.commit()
+        cur.close()
 
 
 # -----------------------------------------------------------------------------
@@ -373,31 +552,16 @@ def test_e2e_tsdb_import(api_client, db_connection):
 def test_e2e_scada_sql_import(api_client, db_connection):
     """Tagged SCADA SQL source: import from SQLite fixture and verify row count."""
     test_param = TEST_PARAMETER_NAME + "_scada"
-
-    import pyodbc
-    from api.config import settings
-    conn_str = (
-        f"DRIVER={{{settings.db_driver}}};"
-        f"SERVER={settings.db_host},{settings.db_port};"
-        f"DATABASE={settings.db_name};"
-        f"UID={settings.db_user};"
-        f"PWD={settings.db_password};"
-        "Encrypt=no;TrustServerCertificate=yes;"
-    )
-    with pyodbc.connect(conn_str) as conn:
-        conn.cursor().execute(
-            "INSERT INTO [dbo].[Parameter] ([Parameter]) VALUES (?)",
-            (test_param,),
-        )
-        conn.commit()
+    _insert_test_parameter(db_connection, test_param, TEST_UNIT_NAME)
 
     try:
         cfg = Config(
-            api_config=ApiConfig(api_url=API_BASE_URL),
+            api_config=ApiConfig(api_url=api_client._base),
             scada_sql_configs=[
                 PilEAUteSCADAConfig(
                     name="scada",
                     das_name=TEST_DAS_NAME,
+                    signal_interface_name=TEST_SIGNAL_INTERFACE_NAME,
                     scada_structure=PilEAUteSCADAStructure(
                         sqlite_path=str(SCADA_DB_PATH),
                         timezone="America/Montreal",
@@ -421,6 +585,7 @@ def test_e2e_scada_sql_import(api_client, db_connection):
             api_client,
             mode="tagged",
             das_name=TEST_DAS_NAME,
+            signal_interface_name=TEST_SIGNAL_INTERFACE_NAME,
             tag="HMI_DO",
             parameter_name=test_param,
             unit_name=TEST_UNIT_NAME,
@@ -430,10 +595,10 @@ def test_e2e_scada_sql_import(api_client, db_connection):
         print(f"✓ SCADA SQL: {count} values imported")
 
     finally:
-        with pyodbc.connect(conn_str) as conn:
-            cur = conn.cursor()
-            cleanup_parameter_and_channels(cur, test_param)
-            conn.commit()
+        cur = db_connection.cursor()
+        cleanup_parameter_and_channels(cur, test_param)
+        db_connection.commit()
+        cur.close()
 
 
 # -----------------------------------------------------------------------------
@@ -445,32 +610,17 @@ def test_e2e_scada_sql_import(api_client, db_connection):
 def test_e2e_idempotent_import(api_client, db_connection):
     """Importing the same data twice must not create duplicate values."""
     test_param = TEST_PARAMETER_NAME + "_idempotent"
-
-    import pyodbc
-    from api.config import settings
-    conn_str = (
-        f"DRIVER={{{settings.db_driver}}};"
-        f"SERVER={settings.db_host},{settings.db_port};"
-        f"DATABASE={settings.db_name};"
-        f"UID={settings.db_user};"
-        f"PWD={settings.db_password};"
-        "Encrypt=no;TrustServerCertificate=yes;"
-    )
-    with pyodbc.connect(conn_str) as conn:
-        conn.cursor().execute(
-            "INSERT INTO [dbo].[Parameter] ([Parameter]) VALUES (?)",
-            (test_param,),
-        )
-        conn.commit()
+    _insert_test_parameter(db_connection, test_param, TEST_UNIT_NAME)
 
     try:
         cfg = Config(
-            api_config=ApiConfig(api_url=API_BASE_URL),
+            api_config=ApiConfig(api_url=api_client._base),
             file_configs=[
                 TaglessFileConfig(
                     name="rodtox",
                     mode="tagless",
                     das_name=TEST_DAS_NAME,
+                    signal_interface_name=TEST_SIGNAL_INTERFACE_NAME,
                     file_structure=FileStructure(
                         extension=".csv",
                         separator=";",
@@ -506,6 +656,7 @@ def test_e2e_idempotent_import(api_client, db_connection):
             api_client,
             mode="tagless",
             das_name=TEST_DAS_NAME,
+            signal_interface_name=TEST_SIGNAL_INTERFACE_NAME,
             equipment_name=TEST_EQUIPMENT_NAME,
             parameter_name=test_param,
             unit_name=TEST_UNIT_NAME,
@@ -523,10 +674,10 @@ def test_e2e_idempotent_import(api_client, db_connection):
         print(f"✓ Idempotent import: {count_first} values, no duplicates")
 
     finally:
-        with pyodbc.connect(conn_str) as conn:
-            cur = conn.cursor()
-            cleanup_parameter_and_channels(cur, test_param)
-            conn.commit()
+        cur = db_connection.cursor()
+        cleanup_parameter_and_channels(cur, test_param)
+        db_connection.commit()
+        cur.close()
 
 
 if __name__ == "__main__":

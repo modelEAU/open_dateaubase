@@ -142,3 +142,10 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers", "no_auth_override: do not bypass API auth in this test"
     )
+
+
+def pytest_collection_modifyitems(items):
+    """Auto-apply @pytest.mark.db to all tests under tests/integration/."""
+    for item in items:
+        if "/tests/integration/" in str(item.fspath).replace("\\", "/"):
+            item.add_marker(pytest.mark.db)
