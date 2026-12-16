@@ -152,11 +152,12 @@ def scratch_importer_db(mssql_available):
     scratch_conn_str = _build_conn_str(scratch_name)
 
     master = pyodbc.connect(master_conn_str, autocommit=True)
-    master.execute(f"CREATE DATABASE [{scratch_name}]")
-
+    created = False
     original_db_name = settings.db_name
     original_auth_secret = settings.auth_secret
     try:
+        master.execute(f"CREATE DATABASE [{scratch_name}]")
+        created = True
         setup_conn = pyodbc.connect(scratch_conn_str, autocommit=True)
         try:
             for script in _SCRATCH_SQL_SCRIPTS:
@@ -198,10 +199,11 @@ def scratch_importer_db(mssql_available):
         settings.db_name = original_db_name
         settings.auth_secret = original_auth_secret
         try:
-            master.execute(
-                f"ALTER DATABASE [{scratch_name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE"
-            )
-            master.execute(f"DROP DATABASE [{scratch_name}]")
+            if created:
+                master.execute(
+                    f"ALTER DATABASE [{scratch_name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE"
+                )
+                master.execute(f"DROP DATABASE [{scratch_name}]")
         finally:
             master.close()
 

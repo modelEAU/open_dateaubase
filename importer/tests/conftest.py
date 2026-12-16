@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
-_SCRATCH_DB_RE = re.compile(r"^(test_|scratch_)")
+_SCRATCH_DB_RE = re.compile(r"^(test_|scratch_)[A-Za-z0-9_]+$")
 _LIVE_DB_NAMES = {"dateaubase", "open_dateaubase"}
 
 

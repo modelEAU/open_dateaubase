@@ -29,7 +29,7 @@ _INIT_SCRIPTS = [
     _ROOT / "sql_generation_scripts" / "v2.8.0_security_mssql.sql",
 ]
 
-_SAFE_TEST_DB_RE = re.compile(r"^(test_|scratch_|records_|migration_)")
+_SAFE_TEST_DB_RE = re.compile(r"^(test_|scratch_|records_|migration_)[A-Za-z0-9_]+$")
 _LIVE_DB_NAMES = {"dateaubase", "open_dateaubase"}
 
 
@@ -97,9 +97,11 @@ def scratch_tenancy_db() -> str:
     scratch_name = assert_safe_test_db(f"scratch_tenancy_{uuid.uuid4().hex[:8]}")
 
     master = pyodbc.connect(master_str, autocommit=True)
-    master.execute(f"CREATE DATABASE [{scratch_name}]")
+    created = False
     original_db_name = settings.db_name
     try:
+        master.execute(f"CREATE DATABASE [{scratch_name}]")
+        created = True
         scratch_conn_str = re.sub(
             r"DATABASE=[^;]*;", f"DATABASE={scratch_name};", master_str, flags=re.IGNORECASE
         )
@@ -121,8 +123,9 @@ def scratch_tenancy_db() -> str:
         _dispose_api_engine()
         settings.db_name = original_db_name
         try:
-            master.execute(f"ALTER DATABASE [{scratch_name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE")
-            master.execute(f"DROP DATABASE [{scratch_name}]")
+            if created:
+                master.execute(f"ALTER DATABASE [{scratch_name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE")
+                master.execute(f"DROP DATABASE [{scratch_name}]")
         finally:
             master.close()
 
@@ -204,21 +207,30 @@ def db(odbc_str):
     assert_safe_test_db(_extract_db_name(odbc_str))
     name = assert_safe_test_db(f"records_{uuid.uuid4().hex[:8]}")
     master = pyodbc.connect(re.sub(r"DATABASE=[^;]*;", "DATABASE=master;", odbc_str), autocommit=True)
-    master.execute(f"CREATE DATABASE [{name}]")
-    conn = pyodbc.connect(re.sub(r"DATABASE=[^;]*;", f"DATABASE={name};", odbc_str), autocommit=True)
-    for script in _V280_SCRIPTS:
-        _run(conn, script)
-    _run(
-        conn,
-        "INSERT INTO dbo.Organization (Name) VALUES (N'Org'); EXEC sp_set_session_context N'OrgId', 1;"
-        "INSERT INTO dbo.Site (Name) VALUES (N'Site');",
-    )
-    conn.autocommit = False
-    yield conn
-    conn.close()
-    master.execute(f"ALTER DATABASE [{name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE")
-    master.execute(f"DROP DATABASE [{name}]")
-    master.close()
+    created = False
+    conn = None
+    try:
+        master.execute(f"CREATE DATABASE [{name}]")
+        created = True
+        conn = pyodbc.connect(re.sub(r"DATABASE=[^;]*;", f"DATABASE={name};", odbc_str), autocommit=True)
+        for script in _V280_SCRIPTS:
+            _run(conn, script)
+        _run(
+            conn,
+            "INSERT INTO dbo.Organization (Name) VALUES (N'Org'); EXEC sp_set_session_context N'OrgId', 1;"
+            "INSERT INTO dbo.Site (Name) VALUES (N'Site');",
+        )
+        conn.autocommit = False
+        yield conn
+    finally:
+        if conn is not None:
+            conn.close()
+        try:
+            if created:
+                master.execute(f"ALTER DATABASE [{name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE")
+                master.execute(f"DROP DATABASE [{name}]")
+        finally:
+            master.close()
 
 
 def add_login(raw, user_id: int, org_id: int, role: str, first_name: str, last_name: str, email: str) -> int:
