@@ -107,10 +107,11 @@ def _state_value(key: str, default_factory: Callable[[], _T]) -> _T:
     ss = st.session_state
     if key in getattr(ss, "__dict__", ()):
         return ss.__dict__[key]
-    if callable(getattr(ss, "setdefault", None)):
+    if callable(getattr(type(ss), "setdefault", None)) and not hasattr(ss, "_mock_name"):
         return ss.setdefault(key, default_factory())
-    setattr(ss, key, default_factory())
-    return getattr(ss, key)
+    value = default_factory()
+    setattr(ss, key, value)
+    return value
 
 
 def _load_timeseries(channel_id: int) -> dict | None:

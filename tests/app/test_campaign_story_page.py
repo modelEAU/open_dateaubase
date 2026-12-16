@@ -227,6 +227,7 @@ def test_real_builder_runs_without_missing_session_state():
 
 
 def test_state_value_supports_test_doubles_and_dict():
+    from collections import UserDict
     from types import SimpleNamespace
     from unittest.mock import MagicMock
     from app.components import explore_data
@@ -242,9 +243,29 @@ def test_state_value_supports_test_doubles_and_dict():
     mm.explore_data = {"k": "v"}
     with patch.object(explore_data.st, "session_state", mm):
         assert explore_data._state_value("explore_data", dict) == {"k": "v"}
+        # Bare MagicMock without key pre-assigned must store and return a real dict
+        ctx = explore_data._state_value("explore_ctx_events", dict)
+        assert type(ctx) is dict and ctx == {}
+        assert mm.explore_ctx_events is ctx
+        assert explore_data._state_value("explore_ctx_events", dict) is ctx
 
-    real_dict = {"explore_data": {"a": 2}}
-    with patch.object(explore_data.st, "session_state", real_dict):
-        assert explore_data._state_value("explore_data", dict) == {"a": 2}
-        assert explore_data._state_value("explore_ctx_events", dict) == {}
-        assert real_dict["explore_ctx_events"] == {}
+    # Bare MagicMock caches _load_context_events across calls instead of re-calling API
+    bare = MagicMock()
+    with (
+        patch.object(explore_data.st, "session_state", bare),
+        patch.object(
+            explore_data,
+            "get_stream_pedigree",
+            return_value={"kind": "sensor", "stream_id": 7, "deployments": []},
+        ) as ped_mock,
+    ):
+        assert explore_data._load_context_events(7) == []
+        assert explore_data._load_context_events(7) == []
+        ped_mock.assert_called_once()
+        assert bare.explore_ctx_events == {7: []}
+
+    for mapping in ({"explore_data": {"a": 2}}, UserDict({"explore_data": {"a": 2}})):
+        with patch.object(explore_data.st, "session_state", mapping):
+            assert explore_data._state_value("explore_data", dict) == {"a": 2}
+            assert explore_data._state_value("explore_ctx_events", dict) == {}
+            assert mapping["explore_ctx_events"] == {}
