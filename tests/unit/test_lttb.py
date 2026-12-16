@@ -146,3 +146,51 @@ def test_all_none_bucket_and_all_none_series_do_not_raise():
     assert 15 in idx2
     _, v_out = lttb(ts, partial, n_out=6)
     assert 90.0 in v_out
+
+
+def test_inf_values_treated_as_non_finite_gaps_and_spike_preserved():
+    ts = list(range(30))
+    vals: list[float] = [10.0] * 30
+    vals[0] = float("inf")
+    vals[3] = float("-inf")
+    vals[4] = 150.0  # genuine finite spike in same bucket as -inf
+    vals[15] = float("inf")
+    vals[16] = 200.0  # genuine finite spike in middle bucket
+    vals[-1] = float("-inf")
+
+    idx = lttb_indices(ts, vals, n_out=8)
+    assert idx[0] == 0 and idx[-1] == 29
+    assert len(idx) == 8
+    assert all(a < b for a, b in zip(idx, idx[1:]))
+    assert 4 in idx
+    assert 16 in idx
+
+    _, v_out = lttb(ts, vals, n_out=8)
+    # Original endpoint values preserved in output
+    assert v_out[0] == float("inf")
+    assert v_out[-1] == float("-inf")
+    assert 150.0 in v_out and 200.0 in v_out
+
+
+def test_mixed_naive_and_z_iso_strings_do_not_shift_timezone():
+    from app.components.lttb import _to_numeric
+
+    # Naive ISO string and equivalent Z ISO string must normalize identically to UTC
+    assert _to_numeric("2026-05-01T12:00:00") == _to_numeric("2026-05-01T12:00:00Z")
+    assert _to_numeric(datetime(2026, 5, 1, 12, 0, 0)) == _to_numeric(
+        datetime(2026, 5, 1, 12, 0, 0, tzinfo=timezone.utc)
+    )
+
+    # Mixed naive + Z series preserves spike in bucket 1 without timezone jump
+    start = datetime(2026, 5, 1, 0, 0, 0, tzinfo=timezone.utc)
+    ts = [
+        (start + timedelta(minutes=10 * i)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        if i % 2 == 0
+        else (start + timedelta(minutes=10 * i)).replace(tzinfo=None).isoformat()
+        for i in range(60)
+    ]
+    vals = [500.0 if i == 25 else 10.0 for i in range(60)]
+
+    idx = lttb_indices(ts, vals, n_out=10)
+    assert 25 in idx
+    assert idx[0] == 0 and idx[-1] == 59

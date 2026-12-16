@@ -7,16 +7,16 @@ following Steinarsson (2013), "Downsampling Time Series for Visual Representatio
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 import math
 
 
 def _is_valid_value(value) -> bool:
-    """Return True if value is a finite numeric reading (not None or NaN)."""
+    """Return True if value is a finite numeric reading (not None, NaN, or ±inf)."""
     if value is None:
         return False
     try:
-        return not math.isnan(float(value))
+        return math.isfinite(float(value))
     except (TypeError, ValueError):
         return False
 
@@ -154,9 +154,15 @@ def _to_numeric(ts) -> float:
     """Convert a timestamp (ISO-8601 str, datetime-like, or number) to a float."""
     if isinstance(ts, str):
         try:
-            return datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
+            dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return float(dt.timestamp())
         except ValueError:
             pass
+    if isinstance(ts, datetime):
+        dt = ts if ts.tzinfo is not None else ts.replace(tzinfo=timezone.utc)
+        return float(dt.timestamp())
     if hasattr(ts, "timestamp"):
         return float(ts.timestamp())
     try:
