@@ -57,17 +57,37 @@ def _run_sql_script(conn, path: Path) -> None:
 @pytest.fixture(scope="module")
 def scratch_api_env():
     """Create, seed, configure, and tear down a disposable scratch_api_<hex> DB."""
+    if not settings.db_host:
+        pytest.skip("DB_HOST not configured")
+
     base_odbc = database._build_odbc_str()
+    master_odbc = re.sub(
+        r"DATABASE=[^;]*;", "DATABASE=master;", base_odbc, flags=re.IGNORECASE
+    )
+    probe_odbc = re.sub(
+        r"Connection Timeout=[^;]*;",
+        "Connection Timeout=3;",
+        master_odbc,
+        flags=re.IGNORECASE,
+    )
     try:
-        pyodbc.connect(base_odbc, timeout=3).close()
+        pyodbc.connect(probe_odbc, timeout=3).close()
     except pyodbc.Error as exc:
+        sqlstate = exc.args[0] if exc.args else ""
+        msg = str(exc)
+        if sqlstate == "28000" or "18456" in msg or "Login failed" in msg:
+            raise
         pytest.skip(f"SQL Server unreachable: {exc}")
 
     scratch_name = f"scratch_api_{uuid.uuid4().hex[:8]}"
     _assert_disposable_db_name(scratch_name)
 
-    master_odbc = re.sub(r"DATABASE=[^;]*;", "DATABASE=master;", base_odbc)
-    scratch_odbc = re.sub(r"DATABASE=[^;]*;", f"DATABASE={scratch_name};", base_odbc)
+    scratch_odbc = re.sub(
+        r"DATABASE=[^;]*;",
+        f"DATABASE={scratch_name};",
+        base_odbc,
+        flags=re.IGNORECASE,
+    )
 
     master = pyodbc.connect(master_odbc, autocommit=True)
     original_db_name = settings.db_name
