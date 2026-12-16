@@ -9,7 +9,9 @@ explore.py so callers and tests reach them as ``explore.<name>``.
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from collections.abc import Callable
+from datetime import date, datetime, timedelta, timezone
+from typing import TypeVar
 
 import streamlit as st
 
@@ -88,11 +90,33 @@ _VALUE_TYPE_OPTIONS: dict[str, int | None] = {
 # Data loading helpers
 # ---------------------------------------------------------------------------
 
+_T = TypeVar("_T")
+
+
+def _default_start() -> date:
+    return date.today() - timedelta(days=30)
+
+
+def _state_value(key: str, default_factory: Callable[[], _T]) -> _T:
+    """Read a session-state key, initializing it via ``default_factory`` when absent.
+
+    Supports Streamlit's ``SessionStateProxy`` (``setdefault``) as well as test
+    doubles such as ``SimpleNamespace`` and ``MagicMock`` whose attributes live
+    in ``__dict__``.
+    """
+    ss = st.session_state
+    if key in getattr(ss, "__dict__", ()):
+        return ss.__dict__[key]
+    if callable(getattr(ss, "setdefault", None)):
+        return ss.setdefault(key, default_factory())
+    setattr(ss, key, default_factory())
+    return getattr(ss, key)
+
 
 def _load_timeseries(channel_id: int) -> dict | None:
-    start = st.session_state.explore_start
-    end = st.session_state.explore_end
-    cache = st.session_state.explore_data
+    start = _state_value("explore_start", _default_start)
+    end = _state_value("explore_end", date.today)
+    cache = _state_value("explore_data", dict)
     key = (channel_id, str(start), str(end))
     if key not in cache:
         try:
@@ -116,9 +140,9 @@ def _load_series_timeseries(series_id: int) -> dict | None:
 
     Shares the explore_data cache with sensor channels, namespaced by a
     ("series", ...) key so the two id spaces never collide."""
-    start = st.session_state.explore_start
-    end = st.session_state.explore_end
-    cache = st.session_state.explore_data
+    start = _state_value("explore_start", _default_start)
+    end = _state_value("explore_end", date.today)
+    cache = _state_value("explore_data", dict)
     key = ("series", series_id, str(start), str(end))
     if key not in cache:
         try:
@@ -138,7 +162,7 @@ def _load_series_timeseries(series_id: int) -> dict | None:
 
 
 def _fetch_series_stats(series_id: int) -> dict | None:
-    cache = st.session_state.explore_series_stats
+    cache = _state_value("explore_series_stats", dict)
     if series_id not in cache:
         try:
             cache[series_id] = get_analysis_series_stats(series_id)
@@ -186,11 +210,11 @@ def _kind_options(
 
 
 def _load_annotations(channel_id: int) -> list[dict]:
-    cache = st.session_state.explore_annotations
+    cache = _state_value("explore_annotations", dict)
     if channel_id not in cache:
         try:
-            start = st.session_state.explore_start
-            end = st.session_state.explore_end
+            start = _state_value("explore_start", _default_start)
+            end = _state_value("explore_end", date.today)
             cache[channel_id] = _api_list_annotations_for_channel(
                 channel_id, start, end
             )
@@ -227,11 +251,11 @@ def _api_list_annotations_for_channel(
 
 
 def _load_series_annotations(series_id: int) -> list[dict]:
-    cache = st.session_state.explore_series_annotations
+    cache = _state_value("explore_series_annotations", dict)
     if series_id not in cache:
         try:
-            start = st.session_state.explore_start
-            end = st.session_state.explore_end
+            start = _state_value("explore_start", _default_start)
+            end = _state_value("explore_end", date.today)
             cache[series_id] = _api_list_annotations_for_series(
                 series_id, start, end
             )
@@ -328,11 +352,11 @@ def _load_context_events(stream_id: int) -> list[dict]:
     """Events filed on the levels this stream sat in during the visible window
     (its channel, wire, logger, sampling point, unit, site, campaign), each tagged
     with the level's name and plain-words role under ``context``. Cached per stream."""
-    cache = st.session_state.explore_ctx_events
+    cache = _state_value("explore_ctx_events", dict)
     if stream_id in cache:
         return cache[stream_id]
-    start_iso = _local_to_utc_iso(st.session_state.explore_start)
-    end_iso = _local_to_utc_iso(st.session_state.explore_end, end_of_day=True)
+    start_iso = _local_to_utc_iso(_state_value("explore_start", _default_start))
+    end_iso = _local_to_utc_iso(_state_value("explore_end", date.today), end_of_day=True)
     try:
         found = _context_targets(
             get_stream_pedigree(stream_id, start=start_iso, end=end_iso)
@@ -367,10 +391,10 @@ def _load_context_events(stream_id: int) -> list[dict]:
 
 def _load_equipment_events(equipment_id: int) -> list[dict]:
     """Load and cache equipment events for a given equipment over the active time range."""
-    cache = st.session_state.explore_eq_events
+    cache = _state_value("explore_eq_events", dict)
     if equipment_id not in cache:
-        start = st.session_state.explore_start
-        end = st.session_state.explore_end
+        start = _state_value("explore_start", _default_start)
+        end = _state_value("explore_end", date.today)
         try:
             events = get_equipment_events(
                 equipment_id,

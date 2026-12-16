@@ -79,7 +79,8 @@ def _seed_explore_state(start: date, end: date) -> None:
     st.session_state["explore_end"] = end
     for cache in (
         "explore_data", "explore_annotations", "explore_series_annotations",
-        "explore_eq_events", "explore_series_stats", "explore_channel_stats",
+        "explore_eq_events", "explore_ctx_events", "explore_series_stats",
+        "explore_channel_stats",
     ):
         st.session_state.setdefault(cache, {})
 

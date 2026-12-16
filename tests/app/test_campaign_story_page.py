@@ -96,3 +96,155 @@ def test_story_surfaces_key_facts():
     assert "Maintenance" in blob                 # ongoing-event status badge
     assert "Winter influent panel" in blob       # lab panel
     assert "Lamp failure" in blob                # annotation log
+
+
+def _fake_api_client():
+    """Return an httpx.Client backed by MockTransport for all Campaign Story +
+    Explore scalar builder endpoints (no live API, no explore_* mocks)."""
+    import httpx
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/campaigns/lookup":
+            return httpx.Response(200, json=_CAMPAIGNS)
+        if path == "/campaigns/7/overview":
+            return httpx.Response(200, json=_OVERVIEW)
+        if path == "/channels":
+            return httpx.Response(200, json=_CHANNELS)
+        if path == "/timeseries/101":
+            return httpx.Response(
+                200,
+                json={
+                    "channel_id": 101,
+                    "parameter": "pH",
+                    "unit": "pH",
+                    "data_shape": "Scalar",
+                    "row_count": 2,
+                    "data": [
+                        {
+                            "timestamp": "2026-01-06T00:00:00",
+                            "value": 7.1,
+                            "quality_code": 1,
+                            "observation_id": 1,
+                        },
+                        {
+                            "timestamp": "2026-01-07T00:00:00",
+                            "value": 7.2,
+                            "quality_code": 1,
+                            "observation_id": 2,
+                        },
+                    ],
+                },
+            )
+        if path == "/timeseries/101/annotations":
+            return httpx.Response(200, json={"annotations": []})
+        if path == "/equipment/12/lifecycle":
+            return httpx.Response(200, json={"events": []})
+        if path == "/lineage/streams/101/pedigree":
+            return httpx.Response(
+                200,
+                json={
+                    "kind": "sensor",
+                    "stream_id": 101,
+                    "label": "CH-101",
+                    "deployments": [
+                        {
+                            "campaign": {
+                                "campaign_id": 7,
+                                "name": "Verdun CSO Monitoring",
+                            }
+                        }
+                    ],
+                },
+            )
+        if path == "/events/context":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "event_id": 99,
+                        "campaign_id": 7,
+                        "event_kind_name": "Sampling",
+                        "start_datetime": "2026-01-06T12:00:00",
+                        "end_datetime": None,
+                        "notes": "Grab check",
+                    }
+                ],
+            )
+        if path == "/analysis-series/481":
+            return httpx.Response(
+                200,
+                json={
+                    "analysis_series_id": 481,
+                    "name": "COD at Inlet",
+                    "parameter": "COD",
+                    "unit": "mg/L",
+                    "data_shape": "Scalar",
+                    "row_count": 1,
+                    "data": [
+                        {
+                            "timestamp": "2026-02-01T09:00:00",
+                            "value": 420.0,
+                            "quality_code": 1,
+                            "observation_id": 10,
+                        }
+                    ],
+                },
+            )
+        if path == "/analysis-series/481/annotations":
+            return httpx.Response(200, json={"annotations": []})
+        if path == "/lineage/streams/481/pedigree":
+            return httpx.Response(
+                200,
+                json={
+                    "kind": "lab",
+                    "stream_id": 481,
+                    "label": "COD at Inlet",
+                    "deployments": [],
+                },
+            )
+        if path == "/quality-codes":
+            return httpx.Response(
+                200,
+                json=[{"quality_code_id": 1, "name": "Accepted", "is_usable": True}],
+            )
+        raise AssertionError(f"Unexpected API request in test: {request.method} {path}")
+
+    return httpx.Client(transport=httpx.MockTransport(_handler), base_url="http://test")
+
+
+def test_real_builder_runs_without_missing_session_state():
+    """Regression (#91 / UX-01): running Campaign Story in a fresh session with
+    the real (unmocked) build_scalar_echarts_option and explore_data loaders
+    must not fail with AttributeError on explore_ctx_events."""
+    with patch("app.api_client._get_client", side_effect=_fake_api_client):
+        at = AppTest.from_file(PAGE).run()
+
+    assert not at.exception
+    assert "explore_ctx_events" in at.session_state
+    assert 101 in at.session_state["explore_ctx_events"]
+    assert 481 in at.session_state["explore_ctx_events"]
+
+
+def test_state_value_supports_test_doubles_and_dict():
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    from app.components import explore_data
+
+    ns = SimpleNamespace(explore_data={"existing": 1})
+    with patch.object(explore_data.st, "session_state", ns):
+        assert explore_data._state_value("explore_data", dict) == {"existing": 1}
+        ctx = explore_data._state_value("explore_ctx_events", dict)
+        assert ctx == {}
+        assert ns.explore_ctx_events is ctx
+
+    mm = MagicMock()
+    mm.explore_data = {"k": "v"}
+    with patch.object(explore_data.st, "session_state", mm):
+        assert explore_data._state_value("explore_data", dict) == {"k": "v"}
+
+    real_dict = {"explore_data": {"a": 2}}
+    with patch.object(explore_data.st, "session_state", real_dict):
+        assert explore_data._state_value("explore_data", dict) == {"a": 2}
+        assert explore_data._state_value("explore_ctx_events", dict) == {}
+        assert real_dict["explore_ctx_events"] == {}
