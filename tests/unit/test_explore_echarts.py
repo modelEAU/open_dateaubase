@@ -295,3 +295,147 @@ def test_hover_truncates_long_comments():
     option, _, _ = _build(_load_annotations=ann)
     _, lines = _hover_texts(option)
     assert len(lines[0]) < 600 and "…" in lines[0]
+
+
+def test_viz_mode_lttb_aligns_qc_obs_symbols_tooltip_and_qc_legend():
+    from datetime import datetime, timedelta
+
+    base = datetime(2026, 5, 1, 0, 0, 0)
+    n_rows = ee.VIZ_MAX_POINTS + 200  # 1200 rows > VIZ_MAX_POINTS (1000)
+    rows = []
+    for i in range(n_rows):
+        ts = (base + timedelta(minutes=10 * i)).isoformat()
+        # Early rows Accepted (1), late rows (last 300) Rejected (3), mid-bucket spike
+        qc = 1 if i < n_rows - 300 else 3
+        val = 10.0 + (i % 4) * 0.1
+        if i == 555:
+            val = 999.0
+            qc = 2  # Suspect spike in the middle
+        rows.append({
+            "timestamp": ts,
+            "value": val,
+            "quality_code": qc,
+            "observation_id": 10_000 + i,
+        })
+
+    lab_rows = [
+        {"timestamp": "2026-05-01T01:00:00", "value": 15.0, "quality_code": 1, "observation_id": 801},
+        {"timestamp": "2026-05-05T01:00:00", "value": 16.0, "quality_code": 3, "observation_id": 802},
+    ]
+
+    api_qc_rows = [
+        {"quality_code_id": 1, "name": "Accepted", "description": "ok", "is_usable": True},
+        {"quality_code_id": 2, "name": "Suspect", "description": "check", "is_usable": True},
+        {"quality_code_id": 3, "name": "Rejected", "description": "bad", "is_usable": False},
+        {"quality_code_id": 4, "name": "BelowLoD", "description": "lod", "is_usable": False},
+    ]
+
+    with (
+        patch(f"{_MOD}._load_timeseries", return_value={"parameter": "TSS", "unit": "mg/L", "data": rows}),
+        patch(f"{_MOD}._load_series_timeseries", return_value={"parameter": "TSS", "unit": "mg/L", "data": lab_rows}),
+        patch(f"{_MOD}._load_annotations", return_value=[]),
+        patch(f"{_MOD}._load_series_annotations", return_value=[]),
+        patch(f"{_MOD}._load_equipment_events", return_value=[]),
+        patch(f"{_MOD}._load_context_events", return_value=[]),
+        patch("app.api_client.list_quality_codes", return_value=api_qc_rows),
+    ):
+        option, smap, _ = ee.build_scalar_echarts_option([5], _CH_META, "viz", [1], _S_META)
+
+    # Series structure & 1:1 series_index_map preserved (no dummy QC legend series)
+    assert [s["type"] for s in option["series"]] == ["line", "scatter", "scatter"]
+    assert [m["kind"] for m in smap] == ["decor", "sensor", "lab"]
+
+    sensor_pts = smap[1]["points"]
+    sensor_ec_data = option["series"][1]["data"]
+    assert len(sensor_pts) == ee.VIZ_MAX_POINTS
+    assert len(sensor_ec_data) == ee.VIZ_MAX_POINTS
+
+    # Mid-bucket ISO spike is preserved and aligned to its exact obs_id & qc_label
+    spike_pos = next(i for i, p in enumerate(sensor_pts) if p["y"] == 999.0)
+    assert sensor_pts[spike_pos]["obs_id"] == 10_555
+    assert sensor_ec_data[spike_pos]["qc_label"] == "Suspect"
+    assert sensor_ec_data[spike_pos]["itemStyle"]["color"] == ee.QUALITY_COLORS[2]
+    assert sensor_ec_data[spike_pos]["symbol"] != "circle"
+
+    # Early Accepted point keeps circle + Accepted label
+    assert sensor_pts[0]["obs_id"] == 10_000
+    assert sensor_ec_data[0]["qc_label"] == "Accepted"
+    assert sensor_ec_data[0]["symbol"] == "circle"
+    assert sensor_ec_data[0]["itemStyle"]["color"] == ee.QUALITY_COLORS[1]
+
+    # Late Rejected points retain Rejected color, non-circle/non-diamond symbol, and aligned obs_id
+    assert sensor_pts[-1]["obs_id"] == 10_000 + n_rows - 1
+    assert sensor_ec_data[-1]["qc_label"] == "Rejected"
+    assert sensor_ec_data[-1]["itemStyle"]["color"] == ee.QUALITY_COLORS[3]
+    assert sensor_ec_data[-1]["symbol"] not in ("circle", "diamond")
+    # Also verify earlier late-window points (before endpoint) carried Rejected, not Accepted[:1000]
+    late_indices = [i for i, p in enumerate(sensor_pts) if p["obs_id"] >= 10_000 + n_rows - 300]
+    assert len(late_indices) > 5
+    for idx in late_indices:
+        assert sensor_ec_data[idx]["qc_label"] == "Rejected"
+        assert sensor_ec_data[idx]["itemStyle"]["color"] == ee.QUALITY_COLORS[3]
+        assert sensor_ec_data[idx]["symbol"] not in ("circle", "diamond")
+
+    # Lab points: usable stays "diamond", non-usable uses distinct non-circle symbol
+    lab_ec_data = option["series"][2]["data"]
+    assert lab_ec_data[0]["symbol"] == "diamond"
+    assert lab_ec_data[0]["qc_label"] == "Accepted"
+    assert lab_ec_data[1]["symbol"] != "circle"
+    assert lab_ec_data[1]["symbol"] != "diamond"
+    assert lab_ec_data[1]["qc_label"] == "Rejected"
+
+    # Tooltip uses JsCode referencing qc_label
+    assert "p.data.qc_label" in option["tooltip"]["formatter"]
+
+    # Visible qc-legend rendered via graphic from /quality-codes (no overlap with legend/grid)
+    graphics = option.get("graphic", [])
+    qc_legend = next((g for g in graphics if g.get("id") == "qc-legend"), None)
+    assert qc_legend is not None
+    legend_texts = [
+        c["style"]["text"]
+        for item_grp in qc_legend["children"]
+        for c in item_grp.get("children", [])
+        if c.get("type") == "text"
+    ]
+    assert legend_texts == ["Accepted", "Suspect", "Rejected", "BelowLoD"]
+    assert option["grid"]["top"] > qc_legend["top"] > option["legend"]["top"]
+
+
+def test_quality_codes_kwarg_and_fallback_when_api_unreachable():
+    # API unreachable -> falls back to seeded QualityCode map without failing
+    with (
+        patch(f"{_MOD}._load_timeseries", return_value=_CH_TS),
+        patch(f"{_MOD}._load_series_timeseries", return_value={"data": []}),
+        patch(f"{_MOD}._load_annotations", return_value=[]),
+        patch(f"{_MOD}._load_series_annotations", return_value=[]),
+        patch(f"{_MOD}._load_equipment_events", return_value=[]),
+        patch(f"{_MOD}._load_context_events", return_value=[]),
+        patch("app.api_client.list_quality_codes", side_effect=RuntimeError("offline")),
+    ):
+        option, _, _ = ee.build_scalar_echarts_option([5], _CH_META, "extract", [], {})
+
+    qc_legend = next(g for g in option["graphic"] if g.get("id") == "qc-legend")
+    legend_texts = [
+        c["style"]["text"]
+        for grp in qc_legend["children"]
+        for c in grp["children"]
+        if c["type"] == "text"
+    ]
+    assert "Accepted" in legend_texts and "Rejected" in legend_texts
+
+    # Explicit quality_codes kwarg overrides API lookup
+    custom_qc = {1: {"name": "Verified", "is_usable": True}, 2: {"name": "Flagged", "is_usable": False}}
+    with (
+        patch(f"{_MOD}._load_timeseries", return_value=_CH_TS),
+        patch(f"{_MOD}._load_series_timeseries", return_value={"data": []}),
+        patch(f"{_MOD}._load_annotations", return_value=[]),
+        patch(f"{_MOD}._load_series_annotations", return_value=[]),
+        patch(f"{_MOD}._load_equipment_events", return_value=[]),
+        patch(f"{_MOD}._load_context_events", return_value=[]),
+    ):
+        option2, _, _ = ee.build_scalar_echarts_option(
+            [5], _CH_META, "extract", [], {}, quality_codes=custom_qc
+        )
+    assert option2["series"][1]["data"][0]["qc_label"] == "Verified"
+    assert option2["series"][1]["data"][1]["qc_label"] == "Flagged"
+    assert option2["series"][1]["data"][1]["symbol"] not in ("circle", "diamond")

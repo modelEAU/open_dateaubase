@@ -1,10 +1,140 @@
 """Largest-Triangle-Three-Buckets (LTTB) downsampling algorithm.
 
-Reduces a time series to at most n_out points while preserving visual shape.
-No external dependencies required.
+Reduces a time series to at most n_out points while preserving visual shape,
+following Steinarsson (2013), "Downsampling Time Series for Visual Representation"
+(Handle 1946/15343). No external dependencies required.
 """
 
 from __future__ import annotations
+
+from datetime import datetime
+import math
+
+
+def _is_valid_value(value) -> bool:
+    """Return True if value is a finite numeric reading (not None or NaN)."""
+    if value is None:
+        return False
+    try:
+        return not math.isnan(float(value))
+    except (TypeError, ValueError):
+        return False
+
+
+def lttb_indices(timestamps: list, values: list, n_out: int = 1000) -> list[int]:
+    """Return strictly increasing indices selecting at most ``n_out`` points via LTTB.
+
+    Implements Steinarsson (2013, Handle 1946/15343):
+    - Preserves endpoints ``0`` and ``n - 1``.
+    - Splits interior points ``[1, n - 1)`` into ``n_out - 2`` buckets starting
+      from bucket 0 (``int(i * bucket_size) + 1``) and uses the final point as
+      the lookahead reference for the last bucket.
+    - Ignores ``None`` / NaN values during triangle-area and lookahead-average
+      calculations without coercing gaps to ``0.0`` when real readings exist.
+    """
+    n = len(timestamps)
+    if len(values) != n:
+        raise ValueError(
+            f"timestamps and values must have the same length ({n} != {len(values)})"
+        )
+    if n <= n_out or n_out < 3:
+        return list(range(n))
+
+    ts_num = [_to_numeric(ts) for ts in timestamps]
+
+    # Precompute nearest valid numeric values in either direction so None gaps
+    # never bias triangle areas toward 0.0 when numeric data exists.
+    prev_valid: list[float | None] = [None] * n
+    last_val: float | None = None
+    for idx, v in enumerate(values):
+        if _is_valid_value(v):
+            last_val = float(v)
+        prev_valid[idx] = last_val
+
+    next_valid: list[float | None] = [None] * n
+    next_val: float | None = None
+    for idx in range(n - 1, -1, -1):
+        v = values[idx]
+        if _is_valid_value(v):
+            next_val = float(v)
+        next_valid[idx] = next_val
+
+    def _fallback_at(idx: int) -> float:
+        if prev_valid[idx] is not None:
+            return prev_valid[idx]  # type: ignore[return-value]
+        if next_valid[idx] is not None:
+            return next_valid[idx]  # type: ignore[return-value]
+        return 0.0
+
+    indices: list[int] = [0]
+    bucket_size = (n - 2) / (n_out - 2)
+    prev_idx = 0
+
+    for i in range(n_out - 2):
+        bucket_start = int(i * bucket_size) + 1
+        bucket_end = (
+            n - 1
+            if i == n_out - 3
+            else min(int((i + 1) * bucket_size) + 1, n - 1)
+        )
+
+        if i < n_out - 3:
+            next_start = bucket_end
+            next_end = (
+                n - 1
+                if i + 1 == n_out - 3
+                else min(int((i + 2) * bucket_size) + 1, n - 1)
+            )
+            fallback_v = (
+                prev_valid[next_start - 1]
+                if next_start > 0 and prev_valid[next_start - 1] is not None
+                else (
+                    next_valid[next_end]
+                    if next_end < n and next_valid[next_end] is not None
+                    else _fallback_at(prev_idx)
+                )
+            )
+            avg_ts, avg_v = _bucket_avg(
+                ts_num, values, next_start, next_end, fallback_v=fallback_v
+            )
+        else:
+            avg_ts = ts_num[-1]
+            avg_v = float(values[-1]) if _is_valid_value(values[-1]) else _fallback_at(n - 1)
+
+        prev_ts_val = ts_num[prev_idx]
+        prev_v_val = (
+            float(values[prev_idx])
+            if _is_valid_value(values[prev_idx])
+            else _fallback_at(prev_idx)
+        )
+
+        max_area = -1.0
+        max_idx: int | None = None
+        for j in range(bucket_start, bucket_end):
+            v = values[j]
+            if not _is_valid_value(v):
+                continue
+            area = _triangle_area(
+                prev_ts_val,
+                prev_v_val,
+                ts_num[j],
+                float(v),
+                avg_ts,
+                avg_v,
+            )
+            if area > max_area:
+                max_area = area
+                max_idx = j
+
+        if max_idx is None:
+            # All points in this bucket are gaps; keep bucket_start to represent the gap.
+            max_idx = bucket_start
+
+        indices.append(max_idx)
+        prev_idx = max_idx
+
+    indices.append(n - 1)
+    return indices
 
 
 def lttb(timestamps: list, values: list, n_out: int = 1000) -> tuple[list, list]:
@@ -16,77 +146,50 @@ def lttb(timestamps: list, values: list, n_out: int = 1000) -> tuple[list, list]
     n = len(timestamps)
     if n <= n_out or n_out < 3:
         return timestamps, values
-
-    result_ts: list = [timestamps[0]]
-    result_v: list = [values[0]]
-
-    # Split data (excluding first and last) into n_out - 2 equally spaced buckets
-    bucket_size = (n - 2) / (n_out - 2)
-
-    prev_idx = 0  # index of the last selected point
-
-    for i in range(n_out - 2):
-        # Determine bucket boundaries
-        bucket_start = int((i + 1) * bucket_size) + 1
-        bucket_end = int((i + 2) * bucket_size) + 1
-        bucket_end = min(bucket_end, n - 1)
-
-        # Compute average of the NEXT bucket (used as reference point)
-        next_start = bucket_end
-        next_end = min(int((i + 3) * bucket_size) + 1, n - 1)
-        avg_ts, avg_v = _bucket_avg(timestamps, values, next_start, next_end)
-
-        # Find the point in the current bucket that forms the largest triangle
-        # with prev_idx point and the next-bucket average
-        prev_ts_val = _to_numeric(timestamps[prev_idx])
-        prev_v_val = values[prev_idx] if values[prev_idx] is not None else 0.0
-
-        max_area = -1.0
-        max_idx = bucket_start
-        for j in range(bucket_start, bucket_end):
-            area = _triangle_area(
-                prev_ts_val,
-                prev_v_val,
-                _to_numeric(timestamps[j]),
-                values[j] if values[j] is not None else 0.0,
-                avg_ts,
-                avg_v,
-            )
-            if area > max_area:
-                max_area = area
-                max_idx = j
-
-        result_ts.append(timestamps[max_idx])
-        result_v.append(values[max_idx])
-        prev_idx = max_idx
-
-    result_ts.append(timestamps[-1])
-    result_v.append(values[-1])
-    return result_ts, result_v
+    indices = lttb_indices(timestamps, values, n_out)
+    return [timestamps[i] for i in indices], [values[i] for i in indices]
 
 
 def _to_numeric(ts) -> float:
-    """Convert a timestamp to a float for area calculations."""
+    """Convert a timestamp (ISO-8601 str, datetime-like, or number) to a float."""
+    if isinstance(ts, str):
+        try:
+            return datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            pass
     if hasattr(ts, "timestamp"):
-        return ts.timestamp()
+        return float(ts.timestamp())
     try:
         return float(ts)
     except (TypeError, ValueError):
         return 0.0
 
 
-def _bucket_avg(timestamps: list, values: list, start: int, end: int) -> tuple[float, float]:
-    count = 0
+def _bucket_avg(
+    timestamps: list,
+    values: list,
+    start: int,
+    end: int,
+    fallback_v: float = 0.0,
+) -> tuple[float, float]:
+    """Compute average (timestamp, value) across [start, end), ignoring None values."""
+    ts_count = 0
     ts_sum = 0.0
+    v_count = 0
     v_sum = 0.0
     for i in range(start, end):
-        ts_sum += _to_numeric(timestamps[i])
+        ts_val = timestamps[i]
+        ts_sum += float(ts_val) if isinstance(ts_val, (int, float)) else _to_numeric(ts_val)
+        ts_count += 1
         v = values[i]
-        v_sum += v if v is not None else 0.0
-        count += 1
-    if count == 0:
-        return 0.0, 0.0
-    return ts_sum / count, v_sum / count
+        if _is_valid_value(v):
+            v_sum += float(v)
+            v_count += 1
+    if ts_count == 0:
+        return 0.0, fallback_v
+    avg_ts = ts_sum / ts_count
+    avg_v = (v_sum / v_count) if v_count > 0 else fallback_v
+    return avg_ts, avg_v
 
 
 def _triangle_area(
