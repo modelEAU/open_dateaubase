@@ -62,8 +62,9 @@ def _dates(conn, user: dict, campaign_id: int) -> tuple[datetime | None, datetim
 
 
 def _outside(ts: datetime, start: datetime | None, end: datetime | None) -> bool:
-    ts = _utc(ts)
-    return (start is not None and ts < start) or (end is not None and ts > end)
+    norm_ts = _utc(ts)
+    assert norm_ts is not None
+    return (start is not None and norm_ts < start) or (end is not None and norm_ts > end)
 
 
 def _campaign_channel(conn, campaign_id: int, channel_id: int) -> None:

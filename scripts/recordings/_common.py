@@ -12,10 +12,10 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Iterator
 
-from playwright.sync_api import Page, expect, sync_playwright
+from playwright.sync_api import Page, ViewportSize, expect, sync_playwright
 
 APP_URL = os.getenv("DEMO_APP_URL", "http://localhost:8521")
-VIEWPORT = {"width": 1440, "height": 1000}
+VIEWPORT: ViewportSize = {"width": 1440, "height": 1000}
 
 
 class Recorder:
@@ -154,7 +154,7 @@ class Recorder:
         )
 
 
-def parse_args(description: str) -> argparse.Namespace:
+def parse_args(description: str | None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=description)
     p.add_argument("--out", type=Path, default=Path(tempfile.gettempdir()) / "dateaubase_recordings",
                    help="directory for the recorded video")

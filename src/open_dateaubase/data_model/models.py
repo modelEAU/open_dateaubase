@@ -27,7 +27,7 @@ class TablePresence(BaseModel):
     relationship_type: Optional[
         Literal["one-to-one", "one-to-many", "many-to-many"]
     ] = Field(
-        None,
+        default=None,
         description="Type of relationship this FK represents. Set when this field is a foreign key.",
     )
 
@@ -85,7 +85,7 @@ class PartBase(BaseModel):
     part_id: str = Field(..., alias="Part_ID", min_length=1)
     label: str = Field(..., alias="Label", min_length=1)
     description: str = Field(..., alias="Description", min_length=1)
-    sort_order: Optional[int] = Field(None, alias="Sort_order", ge=1)
+    sort_order: Optional[int] = Field(default=None, alias="Sort_order", ge=1)
 
 
 # ============================================================================
@@ -115,10 +115,10 @@ class TablePart(PartBase):
 class FieldPartBase(PartBase):
     """Base for parts that represent table columns."""
 
-    sql_data_type: Optional[str] = Field(None, alias="SQL_data_type")
+    sql_data_type: Optional[str] = Field(default=None, alias="SQL_data_type")
     is_required: bool = Field(default=False, alias="Is_required")
-    default_value: Optional[str] = Field(None, alias="Default_value")
-    value_set_part_id: Optional[str] = Field(None, alias="Value_set_part_ID")
+    default_value: Optional[str] = Field(default=None, alias="Default_value")
+    value_set_part_id: Optional[str] = Field(default=None, alias="Value_set_part_ID")
     table_presence: Dict[str, TablePresence] = Field(
         default_factory=dict, description="Maps table_name -> TablePresence metadata"
     )
@@ -233,7 +233,7 @@ class ViewColumnPart(PartBase):
         alias="Source_field_part_ID",
         description="Part_ID of the source field this column derives from",
     )
-    sql_data_type: Optional[str] = Field(None, alias="SQL_data_type")
+    sql_data_type: Optional[str] = Field(default=None, alias="SQL_data_type")
     description: str = Field(..., alias="Description")
     view_presence: Dict[str, Dict[str, Any]] = Field(
         default_factory=dict, description="Maps view_name -> view metadata (order)"
@@ -253,7 +253,7 @@ class ViewColumnPart(PartBase):
     def validate_source_field(cls, v: str) -> str:
         """Source field should reference an existing field part."""
         if not v:
-            raise ValueError(f"Source field part ID cannot be empty")
+            raise ValueError("Source field part ID cannot be empty")
         return v
 
 
@@ -416,7 +416,7 @@ class Dictionary(BaseModel):
         # Validate foreign key relationships by inferring targets from field names
         for part in self.parts:
             if isinstance(part, FieldPartBase):
-                for table_name, presence in part.table_presence.items():
+                for _table_name, presence in part.table_presence.items():
                     if presence.relationship_type:
                         # Infer FK target from field name (field name ending in _ID references same-named primary key)
                         if part.part_id.endswith("_ID"):

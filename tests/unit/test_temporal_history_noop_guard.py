@@ -9,6 +9,7 @@ ValueError before touching the DB.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Any, cast
 
 import pytest
 
@@ -29,7 +30,7 @@ def _conn_that_must_not_execute(monkeypatch, helper_name, active_row):
         def commit(self):
             raise AssertionError("guard did not short-circuit; commit was called")
 
-    return _Boom()
+    return cast(Any, _Boom())
 
 
 def test_relocate_to_current_sampling_point_raises(monkeypatch):

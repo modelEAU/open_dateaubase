@@ -23,7 +23,7 @@ def parse_parts_json(json_path):
     project_root = Path(json_path).parent.parent
     sys.path.insert(0, str(project_root / "src"))
 
-    from open_dateaubase.data_model.models import Dictionary, ViewPart, ViewColumnPart
+    from open_dateaubase.data_model.models import Dictionary, FieldPartBase
 
     # Load and validate
     with open(json_path, "r", encoding="utf-8") as f:
@@ -63,7 +63,7 @@ def parse_parts_json(json_path):
     # Process fields
     for part in dictionary.parts:
         # Only process field parts that have table_presence
-        if hasattr(part, "table_presence") and part.part_type in [
+        if isinstance(part, FieldPartBase) and part.part_type in [
             "key",
             "property",
             "compositeKeyFirst",
@@ -288,7 +288,6 @@ def generate_views_markdown(data):
 
                 for col in view_info["columns"]:
                     col_name = col["label"]
-                    col_id = col["part_id"]
                     sql_type = col["sql_data_type"] if col["sql_data_type"] else "-"
                     source_field = col.get("source_field_part_id", "-")
                     description = col["description"]
@@ -332,7 +331,7 @@ def main():
     (output_path / "valuesets.md").write_text(value_sets, encoding="utf-8")
     (output_path / "views.md").write_text(views, encoding="utf-8")
 
-    print(f"Generated dictionary reference documentation:")
+    print("Generated dictionary reference documentation:")
     print(f"  Tables: {output_path / 'tables.md'}")
     print(f"  Value sets: {output_path / 'valuesets.md'}")
     print(f"  Views: {output_path / 'views.md'}")

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -315,29 +314,31 @@ def test_an_event_with_readings_refuses_a_kind_change(db, world) -> None:
 
 def test_record_is_all_or_nothing(db, world) -> None:
     before = _count(db, "Event"), _reference_rows(db)
-    body = EventRecordIn(
-        event={"event_kind_id": CALIBRATION, "start_datetime": START, "channel_id": world.channel},
-        readings=[
+    body = EventRecordIn.model_validate({
+        "event": {"event_kind_id": CALIBRATION, "start_datetime": START, "channel_id": world.channel},
+        "readings": [
             {"channel_id": world.channel, "as_found_value": 1.0,
              "reference": _meter(world.sampling_points[0])},
             {"channel_id": world.channel, "as_found_value": 1.0,
              "reference": _bottle("L-bad", date=None)},
         ],
-    )
-    with pytest.raises(Exception):
+    })
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException):
         calibration_endpoints.post_event_record(body, conn=db)
     db.rollback()
     assert (_count(db, "Event"), _reference_rows(db)) == before
 
 
 def test_record_saves_event_readings_references_and_curve_together(db, world) -> None:
-    body = EventRecordIn(
-        event={"event_kind_id": CALIBRATION, "start_datetime": START, "channel_id": world.channel},
-        readings=[{"channel_id": world.channel, "as_found_value": 96.0, "as_left_value": 100.0,
-                   "reference": _bottle(f"L-{uuid.uuid4().hex[:6]}")}],
-        curves=[{"channel_id": world.channel, "input_unit_id": MG_PER_L,
-                 "coefficients": [{"power": 0, "value": 0.4}, {"power": 1, "value": 1.02}]}],
-    )
+    body = EventRecordIn.model_validate({
+        "event": {"event_kind_id": CALIBRATION, "start_datetime": START, "channel_id": world.channel},
+        "readings": [{"channel_id": world.channel, "as_found_value": 96.0, "as_left_value": 100.0,
+                      "reference": _bottle(f"L-{uuid.uuid4().hex[:6]}")}],
+        "curves": [{"channel_id": world.channel, "input_unit_id": MG_PER_L,
+                    "coefficients": [{"power": 0, "value": 0.4}, {"power": 1, "value": 1.02}]}],
+    })
     out = calibration_endpoints.post_event_record(body, conn=db)
     assert len(out.readings) == 1 and len(out.curves) == 1
     replaced = calibration_endpoints.put_event_record(
@@ -385,11 +386,11 @@ def test_moving_an_event_onto_another_ones_identity_is_refused_by_the_index(db, 
 
 
 def test_a_duplicate_event_record_leaves_nothing_behind(db, world) -> None:
-    body = EventRecordIn(
-        event={"event_kind_id": CALIBRATION, "start_datetime": START, "channel_id": world.channel},
-        readings=[{"channel_id": world.channel, "as_found_value": 1.0,
-                   "reference": _meter(world.sampling_points[0])}],
-    )
+    body = EventRecordIn.model_validate({
+        "event": {"event_kind_id": CALIBRATION, "start_datetime": START, "channel_id": world.channel},
+        "readings": [{"channel_id": world.channel, "as_found_value": 1.0,
+                      "reference": _meter(world.sampling_points[0])}],
+    })
     calibration_endpoints.post_event_record(body, conn=db)
     before = _count(db, "Event"), _reference_rows(db)
     with pytest.raises(pyodbc.IntegrityError, match="UQ_Event_Identity"):

@@ -132,7 +132,7 @@ def render_org_sidebar() -> None:
         "Switch organization",
         ids,
         index=ids.index(active) if active in ids else None,
-        format_func=labels.get,
+        format_func=lambda oid: labels.get(oid, str(oid)),
         key="_org_switch",
         help="Each organization's data is separate; switching reloads the app in the one you pick.",
     )

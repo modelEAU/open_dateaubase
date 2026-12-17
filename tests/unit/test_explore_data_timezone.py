@@ -11,7 +11,6 @@ import datetime
 from datetime import date, datetime as dt, timezone
 from unittest.mock import patch
 
-import pytest
 from app.components import explore_data
 
 
@@ -131,7 +130,6 @@ class TestLoadTimeseriesConvertsTimestamps:
     }
 
     def test_timestamps_converted_to_local(self):
-        import streamlit as st
         from unittest.mock import MagicMock
 
         st_mock = MagicMock()

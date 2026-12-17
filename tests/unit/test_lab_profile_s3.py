@@ -9,7 +9,6 @@ Red→green tests that verify:
 from __future__ import annotations
 
 import pandas as pd
-import pytest
 
 from app.components.resolver import EntityResolver
 from app.pages.mapper import _parse_param_header, _resolve_all

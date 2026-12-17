@@ -9,7 +9,6 @@ from datetime import datetime as dt
 from datetime import timezone
 from typing import Any, List
 
-import numpy as np
 import pandas as pd
 
 from table_import.config import (

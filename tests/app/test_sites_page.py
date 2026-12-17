@@ -41,6 +41,7 @@ def test_every_text_field_is_capped_at_its_column_width():
         call.args[0].value
         for call in _calls_named("render_form_field")
         if len(call.args) >= 2
+        and isinstance(call.args[0], ast.Constant)
         and getattr(call.args[1], "value", None) in ("text", "textarea")
         and not any(kw.arg == "max_length" for kw in call.keywords)
     ]

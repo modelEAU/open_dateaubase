@@ -65,7 +65,7 @@ class AnnotationCreate(BaseModel):
     annotation_type: str | int  # Name (str) or AnnotationKind_ID (int)
     start_time: datetime
     end_time: Optional[datetime] = None
-    title: Optional[str] = Field(None, max_length=200)
+    title: Optional[str] = Field(default=None, max_length=200)
     comment: Optional[str] = None
     campaign_id: Optional[int] = None
     event_id: Optional[int] = None
@@ -85,7 +85,7 @@ class AnnotationUpdate(BaseModel):
     annotation_type: Optional[str | int] = None
     start_time: Optional[datetime] = None
     end_time: Optional[datetime] = None
-    title: Optional[str] = Field(None, max_length=200)
+    title: Optional[str] = Field(default=None, max_length=200)
     comment: Optional[str] = None
 
     @field_validator("end_time")

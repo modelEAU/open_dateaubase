@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 import pyodbc
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -18,7 +20,7 @@ DUPLICATE_SAMPLE = (
 
 def _client(error: Exception) -> TestClient:
     app = FastAPI()
-    app.add_exception_handler(pyodbc.IntegrityError, _integrity_error_handler)
+    app.add_exception_handler(pyodbc.IntegrityError, cast(Any, _integrity_error_handler))
 
     @app.get("/boom")
     def boom():

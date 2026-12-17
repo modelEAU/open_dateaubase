@@ -73,7 +73,7 @@ def _reference(prefix: str, i: int, *, channel: dict, lookups: dict, optional: b
             "Observation", list(labels), key=f"{prefix}_r{i}_obs",
             help="The lab result, by sample time and value, to compare the channel against.",
         )
-        return {"mode": mode, "observation_id": labels.get(chosen)}
+        return {"mode": mode, "observation_id": labels.get(chosen) if chosen is not None else None}
 
     parameters = {p["parameter_name"]: p["parameter_id"] for p in lookups["parameters"]}
     units = {u["unit"]: u["unit_id"] for u in lookups["units"]}
@@ -174,7 +174,7 @@ def _curve(prefix: str, channels: dict[str, dict], units: dict[str, int]) -> dic
         )
     return {
         "channel_id": channels[label]["channel_id"] if label else None,
-        "input_unit_id": units.get(unit),
+        "input_unit_id": units.get(unit) if unit is not None else None,
         "input_min": lo,
         "input_max": hi,
         "coefficients": coefficients,
@@ -253,7 +253,10 @@ def render_readings(prefix: str, *, kind_name: str | None, channels: list[dict])
         curve = _curve(prefix, by_label, {u["unit"]: u["unit_id"] for u in lookups["units"]})
     st.session_state[_entry_key(prefix)] = {"readings": rows, "curve": curve}
     st.session_state[_saved_key(prefix)] = {
-        k: v for k, v in st.session_state.items() if k.startswith(f"{prefix}_r") or k.startswith(f"{prefix}_curve") or k == f"{prefix}_n"
+        k: v
+        for k, v in st.session_state.items()
+        if isinstance(k, str)
+        and (k.startswith(f"{prefix}_r") or k.startswith(f"{prefix}_curve") or k == f"{prefix}_n")
     }
 
 

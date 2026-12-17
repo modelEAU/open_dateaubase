@@ -226,7 +226,7 @@ def _guard_owned_references(cursor, event_id: int) -> None:
 def _delete_owned_references(cursor, event_id: int) -> None:
     """Remove the event's meter references. Bottles are not owned and stay."""
     cursor.execute(
-        f"SELECT DISTINCT la.[Sample_ID] FROM [dbo].[LabAnalysis] la "
+        "SELECT DISTINCT la.[Sample_ID] FROM [dbo].[LabAnalysis] la "
         "JOIN [dbo].[LabExperiment] x ON x.[LabExperiment_ID] = la.[LabExperiment_ID] "
         "WHERE x.[Event_ID] = ?",
         event_id,
@@ -448,7 +448,9 @@ class _MeterReferences:
                 self._event["start_datetime"],
                 self._event["event_id"],
             )
-            self._experiment_id = self._cursor.fetchone()[0]
+            exp_id = int(self._cursor.fetchone()[0])
+            self._experiment_id = exp_id
+            return exp_id
         return self._experiment_id
 
     def _sample(self, point_id: int, parameter_id: int) -> int:

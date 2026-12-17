@@ -6,7 +6,7 @@ from pathlib import Path, PurePath
 import yaml
 
 from table_import import config
-from table_import.api_client import ConfigValidationError, DateaubaseClient
+from table_import.api_client import DateaubaseClient
 from table_import.data_file import (
     DataCombiner,
     DataFile,

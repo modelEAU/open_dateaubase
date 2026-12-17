@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import MagicMock, patch
 
 import jwt
@@ -98,7 +99,7 @@ def test_active_org_id_reads_claim_and_rejects_bad_tokens():
 def test_get_db_stamps_the_request_org():
     request = SimpleNamespace(state=SimpleNamespace(org_id=5, db_connect_ms=0.0))
     with patch.object(database, "get_connection") as get_connection:
-        gen = database.get_db(request)
+        gen = database.get_db(cast(Request, request))
         next(gen)
         gen.close()
 

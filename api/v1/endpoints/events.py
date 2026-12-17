@@ -133,7 +133,9 @@ def update_event(event_id: int, body: EventPatch, conn=Depends(get_db)):
         raise HTTPException(status_code=404, detail=f"Event {event_id} not found.")
     changes = body.model_dump(exclude_none=True)
     rules.check_event_change(current, changes, calibration_repository.has_record(conn, event_id))
-    return EventOut(**event_repository.update_event(conn, event_id, changes))
+    updated = event_repository.update_event(conn, event_id, changes)
+    assert updated is not None
+    return EventOut(**updated)
 
 
 @events_router.delete("/{event_id}", status_code=204)

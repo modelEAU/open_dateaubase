@@ -20,6 +20,7 @@ if _project_root not in sys.path:
 
 import io
 from datetime import datetime, timezone
+from typing import Any, SupportsFloat, SupportsIndex, SupportsInt
 
 import pandas as pd
 import streamlit as st
@@ -133,6 +134,25 @@ def _parse_param_header(header: str) -> tuple[str, str]:
     return header.strip(), ""
 
 
+def _to_utc_ts(raw: Any) -> pd.Timestamp:
+    ts = pd.to_datetime(raw)
+    if not isinstance(ts, pd.Timestamp) or bool(pd.isna(ts)):
+        raise ValueError(f"cannot parse datetime {raw!r}")
+    return ts.tz_localize(timezone.utc) if ts.tzinfo is None else ts
+
+
+def _to_float(raw: Any) -> float:
+    if isinstance(raw, (SupportsFloat, SupportsIndex, str)):
+        return float(raw)
+    raise TypeError(f"not numeric: {raw!r}")
+
+
+def _to_int(raw: Any) -> int:
+    if isinstance(raw, (SupportsInt, SupportsIndex, str)):
+        return int(raw)
+    return int(str(raw))
+
+
 def _resolve_all(
     resolver: EntityResolver,
     role_map: dict[str, str],
@@ -183,9 +203,7 @@ def _resolve_all(
         if datetime_cols:
             raw_dt = row[datetime_cols[0]]
             try:
-                dt_val = pd.to_datetime(raw_dt)
-                if dt_val.tzinfo is None:
-                    dt_val = dt_val.replace(tzinfo=timezone.utc)
+                dt_val = _to_utc_ts(raw_dt)
             except Exception:
                 errors.append(f"cannot parse datetime '{raw_dt}'")
 
@@ -202,7 +220,7 @@ def _resolve_all(
         replicate = 1
         if replicate_cols:
             try:
-                replicate = int(row[replicate_cols[0]])
+                replicate = _to_int(row[replicate_cols[0]])
             except Exception:
                 pass  # default to 1 silently
 
@@ -216,7 +234,7 @@ def _resolve_all(
                 continue
             raw_val = row.get(col)
             try:
-                float_val = float(raw_val)
+                float_val = _to_float(raw_val)
             except (TypeError, ValueError):
                 col_errors.append(f"value '{raw_val}' in column '{col}' is not numeric")
                 continue
@@ -239,7 +257,7 @@ def _resolve_all(
             n_unresolved += 1
 
         row_resolutions.append({
-            "row_index": int(idx),
+            "row_index": _to_int(idx),
             "datetime": dt_val,
             "sampling_point": sp,
             "sp_text": sp_text,
@@ -290,9 +308,7 @@ def _resolve_long(
         if datetime_cols:
             raw_dt = row[datetime_cols[0]]
             try:
-                dt_val = pd.to_datetime(raw_dt)
-                if dt_val.tzinfo is None:
-                    dt_val = dt_val.replace(tzinfo=timezone.utc)
+                dt_val = _to_utc_ts(raw_dt)
             except Exception:
                 errors.append(f"cannot parse datetime '{raw_dt}'")
         else:
@@ -313,7 +329,7 @@ def _resolve_long(
         replicate = 1
         if replicate_cols:
             try:
-                replicate = int(row[replicate_cols[0]])
+                replicate = _to_int(row[replicate_cols[0]])
             except Exception:
                 pass  # default to 1 silently
 
@@ -344,7 +360,7 @@ def _resolve_long(
         if value_cols:
             raw_val = row[value_cols[0]]
             try:
-                value = float(raw_val)
+                value = _to_float(raw_val)
             except (TypeError, ValueError):
                 errors.append(f"value '{raw_val}' is not numeric")
         else:
@@ -381,7 +397,7 @@ def _resolve_long(
             n_unresolved += 1
 
         row_resolutions.append({
-            "row_index": int(idx),
+            "row_index": _to_int(idx),
             "datetime": dt_val,
             "sampling_point": sp,
             "sp_text": sp_text,
@@ -431,9 +447,7 @@ def _resolve_sensor(
         if timestamp_cols:
             raw_ts = row[timestamp_cols[0]]
             try:
-                ts_val = pd.to_datetime(raw_ts)
-                if ts_val.tzinfo is None:
-                    ts_val = ts_val.replace(tzinfo=timezone.utc)
+                ts_val = _to_utc_ts(raw_ts)
             except Exception:
                 errors.append(f"cannot parse timestamp '{raw_ts}'")
         else:
@@ -473,7 +487,7 @@ def _resolve_sensor(
         if value_cols:
             raw_val = row[value_cols[0]]
             try:
-                value = float(raw_val)
+                value = _to_float(raw_val)
             except (TypeError, ValueError):
                 errors.append(f"value '{raw_val}' is not numeric")
         else:
@@ -487,7 +501,7 @@ def _resolve_sensor(
             n_unresolved += 1
 
         row_resolutions.append({
-            "row_index": int(idx),
+            "row_index": _to_int(idx),
             "timestamp": ts_val,
             "tag": tag,
             "parameter": param,
@@ -580,15 +594,18 @@ def _resolve_logbook(
             raw_d = row[date_cols[0]]
             try:
                 start_dt = pd.to_datetime(raw_d)
+                assert isinstance(start_dt, pd.Timestamp) and not bool(pd.isna(start_dt))
                 if time_cols:
                     raw_t = row[time_cols[0]]
-                    if pd.notna(raw_t) and str(raw_t).strip():
+                    if bool(pd.notna(raw_t)) and str(raw_t).strip():
                         try:
-                            start_dt = pd.to_datetime(f"{start_dt.date()} {raw_t}")
+                            combined_dt = pd.to_datetime(f"{start_dt.date()} {raw_t}")
+                            if isinstance(combined_dt, pd.Timestamp) and not bool(pd.isna(combined_dt)):
+                                start_dt = combined_dt
                         except Exception:
                             errors.append(f"cannot parse time '{raw_t}' — using date only")
                 if start_dt.tzinfo is None:
-                    start_dt = start_dt.replace(tzinfo=timezone.utc)
+                    start_dt = start_dt.tz_localize(timezone.utc)
             except Exception:
                 start_dt = None
                 errors.append(f"cannot parse date '{raw_d}'")
@@ -599,7 +616,7 @@ def _resolve_logbook(
         notes = ""
         if notes_cols:
             raw_notes = row[notes_cols[0]]
-            notes = "" if pd.isna(raw_notes) else str(raw_notes).strip()
+            notes = "" if bool(pd.isna(raw_notes)) else str(raw_notes).strip()
         title = _derive_title(notes)
 
         # conductor → person (optional FK; unresolved warns, never blocks)
@@ -607,7 +624,7 @@ def _resolve_logbook(
         person_text = ""
         if conductor_cols:
             raw_c = row[conductor_cols[0]]
-            person_text = "" if pd.isna(raw_c) else str(raw_c).strip()
+            person_text = "" if bool(pd.isna(raw_c)) else str(raw_c).strip()
             if person_text:
                 person = resolver.resolve_person(person_text)
                 if person is None:
@@ -630,7 +647,7 @@ def _resolve_logbook(
             n_unresolved += 1
 
         row_resolutions.append({
-            "row_index": int(idx),
+            "row_index": _to_int(idx),
             "start_datetime": start_dt,
             "notes": notes,
             "title": title,
@@ -814,7 +831,7 @@ def _resolve_maintenance(
         notes = ""
         if notes_cols:
             raw_notes = row[notes_cols[0]]
-            notes = "" if pd.isna(raw_notes) else str(raw_notes).strip()
+            notes = "" if bool(pd.isna(raw_notes)) else str(raw_notes).strip()
 
         row_ok = start_dt is not None
         if row_ok:
@@ -823,7 +840,7 @@ def _resolve_maintenance(
             n_unresolved += 1
 
         row_resolutions.append({
-            "row_index": int(idx),
+            "row_index": _to_int(idx),
             "start_datetime": start_dt,
             "end_datetime": end_dt,
             "notes": notes,
@@ -1097,7 +1114,11 @@ def mapper_page() -> None:
                     loaded_profile = loaded.get("profile")
                     if loaded_profile in PROFILES:
                         st.session_state["mapper_profile"] = loaded_profile
-                    valid_roles = PROFILES.get(loaded_profile, active_roles)
+                    valid_roles = (
+                        PROFILES.get(loaded_profile, active_roles)
+                        if isinstance(loaded_profile, str)
+                        else active_roles
+                    )
                     for col_name, role in loaded.get("role_map", {}).items():
                         key = f"mapper_role_{col_name}"
                         if role in valid_roles:
@@ -1357,7 +1378,6 @@ def _do_submit(
         for v in rr["values"]:
             col_name = v["col"]
             param = col_resolutions[col_name]["param"]
-            unit = col_resolutions[col_name]["unit"]
             measurements.append({
                 "parameter_id": v["parameter_id"],
                 "sampling_point_id": sp_id,
@@ -1672,7 +1692,7 @@ def _logbook_resolve_and_submit(
                     )
                 col_apply, col_bulk = st.columns(2)
                 picked = next((o for o in opts if o["label"] == choice), None)
-                if col_apply.button("Apply", key=f"mapper_logbook_apply_{ri}", disabled=picked is None):
+                if col_apply.button("Apply", key=f"mapper_logbook_apply_{ri}", disabled=picked is None) and picked is not None:
                     overrides[ri] = _make_target(level, picked)
                     st.session_state["mapper_logbook_overrides"] = overrides
                     st.rerun()
@@ -1681,7 +1701,7 @@ def _logbook_resolve_and_submit(
                     key=f"mapper_logbook_bulk_{ri}",
                     disabled=picked is None,
                     help="Set this same target on every still-unresolved dated row.",
-                ):
+                ) and picked is not None:
                     for other in fixable:
                         overrides[other["row_index"]] = _make_target(level, picked)
                     st.session_state["mapper_logbook_overrides"] = overrides

@@ -115,6 +115,8 @@ cid = st.selectbox(
     format_func=lambda i: labels[i],
     key="campaign_story_pick",
 )
+if cid is None:
+    st.stop()
 
 try:
     ov = get_campaign_overview(cid)

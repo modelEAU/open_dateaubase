@@ -90,7 +90,7 @@ def test_page_renders_with_unified_picker():
         at = AppTest.from_file(HARNESS).run()
     assert not at.exception
     labels = [e.label for e in at.expander]
-    assert any("Add streams" in (l or "") for l in labels), (
+    assert any("Add streams" in (lbl or "") for lbl in labels), (
         f"Unified picker expander not found; saw: {labels}"
     )
 

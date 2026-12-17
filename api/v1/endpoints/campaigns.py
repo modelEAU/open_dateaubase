@@ -109,7 +109,7 @@ def get_campaign_context(campaign_id: int, conn=Depends(get_db)):
             status_code=404, detail=f"Campaign {campaign_id} not found."
         )
     context = campaign_repository.get_campaign_context(conn, campaign_id)
-    return CampaignContextOut(campaign=campaign, **context)
+    return CampaignContextOut(campaign=CampaignOut(**campaign), **context)
 
 
 @router.get("/{campaign_id}/overview", response_model=CampaignOverviewOut)
@@ -120,7 +120,7 @@ def get_campaign_overview(campaign_id: int, conn=Depends(get_db)):
     if campaign is None:
         raise HTTPException(status_code=404, detail=f"Campaign {campaign_id} not found.")
     overview = campaign_repository.get_campaign_overview(conn, campaign_id)
-    return CampaignOverviewOut(campaign=campaign, **overview)
+    return CampaignOverviewOut(campaign=CampaignOut(**campaign), **overview)
 
 
 @router.get("/{campaign_id}/deployments", response_model=list[DeploymentOut])

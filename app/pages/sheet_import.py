@@ -492,6 +492,7 @@ def _groups_panel(sheet: str, block: SheetBlock, cat, spec) -> None:
                     None,
                 )
                 if source and source[0] == "column" and group_value is None:
+                    assert isinstance(source[1], int)
                     cell.caption(
                         f"**{field.label}** — from column "
                         f"'{labels[columns.index(source[1])]}'"
@@ -611,7 +612,7 @@ def _datetime_panel(sheet, block: SheetBlock, column: int, values, tz, field, la
     fmt = _chosen_format(sheet, column)
     parsed = parse_values(values, fmt) if native or fmt else None
     utc = to_utc(parsed.wall_clock, tz) if parsed is not None else None
-    gaps = dst_gaps(parsed.wall_clock, utc) if parsed is not None else []
+    gaps = dst_gaps(parsed.wall_clock, utc) if parsed is not None and utc is not None else []
 
     with st.expander(
         f"🕒 {field.label} — column '{label}'",
@@ -624,6 +625,7 @@ def _datetime_panel(sheet, block: SheetBlock, column: int, values, tz, field, la
                 "times in the file timezone."
             )
         else:
+            assert detection is not None
             if detection.format is not None:
                 st.success(f"Detected format: {detection.label}")
             else:
@@ -680,7 +682,7 @@ def _datetime_panel(sheet, block: SheetBlock, column: int, values, tz, field, la
                     "row": rows,
                     "value": [str(values.loc[row]) for row in rows],
                     f"local ({tz.key})": [_show(parsed.wall_clock.loc[row]) for row in rows],
-                    "UTC": [_show(utc.loc[row]) for row in rows],
+                    "UTC": [_show(utc.loc[row]) for row in rows] if utc is not None else ["" for _ in rows],
                 }
             ),
             hide_index=True,

@@ -19,7 +19,7 @@ Relocating or rewiring an equipment automatically affects all channels wired to 
 from __future__ import annotations
 
 import sys
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 _project_root = str(Path(__file__).resolve().parent.parent.parent)

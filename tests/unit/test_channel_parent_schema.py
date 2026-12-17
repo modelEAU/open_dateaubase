@@ -174,7 +174,7 @@ def test_a_derived_channel_cannot_be_provisioned_without_its_step():
     from api.v1.schemas.channel import ChannelDerivedIn
 
     with pytest.raises(ValidationError):
-        ChannelDerivedIn(source_channel_id=1)
+        ChannelDerivedIn(source_channel_id=1)  # pyright: ignore[reportCallIssue]
 
 
 def test_derived_writer_names_no_tag_and_looks_up_by_step_parameter_and_kind():

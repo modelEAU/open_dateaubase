@@ -31,8 +31,8 @@ def _persons(org_id: int, email: str) -> list[tuple]:
         conn.close()
 
 
-def _membership_person(raw, email: str, org_id: int) -> int | None:
-    row = raw.execute(
+def _membership_person(raw_conn, email: str, org_id: int) -> int | None:
+    row = raw_conn.execute(
         "SELECT m.Person_ID FROM dbo.Membership m JOIN dbo.UserAccount ua ON ua.UserAccount_ID = m.UserAccount_ID"
         " WHERE ua.Email = ? AND m.Organization_ID = ?",
         email,
@@ -151,7 +151,7 @@ def test_a_returning_member_gets_their_old_person_back(people, raw):  # noqa: F8
         )
         assert join().status_code == 200
         (first,) = _persons(org_id, email)
-        assert client.delete(f"/api/v1/org/members/{user_id}", headers=_auth(*admin, org_id)).status_code == 204
+        assert client.delete(f"/api/v1/org/members/{user_id}", headers=_auth(admin[0], admin[1], org_id)).status_code == 204
         assert join().status_code == 200
     assert _persons(org_id, email) == [first]
     assert _membership_person(raw, email, org_id) == first[0]
@@ -161,7 +161,7 @@ def test_a_platform_admin_entering_an_organization_gets_no_person_there(people, 
     root = people.account("root", platform_admin=True)
     org_id = people.org(people.account("admin")[0])
     with TestClient(app) as client:
-        entered = client.post("/api/v1/auth/switch-org", json={"org_id": org_id}, headers=_auth(*root, None))
+        entered = client.post("/api/v1/auth/switch-org", json={"org_id": org_id}, headers=_auth(root[0], root[1], None))
         assert entered.status_code == 200, entered.text
         me = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {entered.json()['access_token']}"})
     assert me.json()["person_id"] is None

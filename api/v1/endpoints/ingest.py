@@ -908,7 +908,7 @@ def ingest_lab_image(
         img_format = file_ext.upper() or "BIN"
         thumbnail_bytes = None
 
-        if PILLOW_AVAILABLE:
+        if PILLOW_AVAILABLE and PILImage is not None:
             try:
                 pil_img = PILImage.open(io.BytesIO(image_bytes))
                 width, height = pil_img.size
@@ -1236,14 +1236,14 @@ def ingest_sensor_image(
 
     # 2. Read image bytes
     image_bytes = image.file.read()
-    file_ext = Path(image.filename).suffix.lower().lstrip(".") or "bin"
+    file_ext = Path(image.filename or "image.bin").suffix.lower().lstrip(".") or "bin"
 
     # 3. Get image metadata using Pillow
     width, height, n_channels = 0, 0, 0
     img_format = file_ext.upper()
     thumbnail_bytes = None
 
-    if PILLOW_AVAILABLE:
+    if PILLOW_AVAILABLE and PILImage is not None:
         try:
             pil_img = PILImage.open(io.BytesIO(image_bytes))
             width, height = pil_img.size

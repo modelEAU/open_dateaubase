@@ -215,7 +215,7 @@ def new_axis_dialog():
         if st.button("Cancel"):
             # Clear dialog state
             for key in list(st.session_state.keys()):
-                if key.startswith("new_axis_bins_"):
+                if isinstance(key, str) and key.startswith("new_axis_bins_"):
                     del st.session_state[key]
             st.session_state["show_new_axis_dialog"] = False
             st.rerun()
@@ -234,7 +234,7 @@ def new_axis_dialog():
                 create_binning_axis(data)
                 st.success(f"Axis created with {len(bins)} bins!")
                 for key in list(st.session_state.keys()):
-                    if key.startswith("new_axis_bins_"):
+                    if isinstance(key, str) and key.startswith("new_axis_bins_"):
                         del st.session_state[key]
                 st.session_state["show_new_axis_dialog"] = False
                 st.rerun()
@@ -329,7 +329,7 @@ def edit_axis_dialog():
     with submit_col1:
         if st.button("Cancel"):
             for key in list(st.session_state.keys()):
-                if key.startswith(f"edit_axis_bins_{axis_id}"):
+                if isinstance(key, str) and key.startswith(f"edit_axis_bins_{axis_id}"):
                     del st.session_state[key]
             st.session_state["show_edit_axis_dialog"] = False
             st.session_state["axis_to_edit"] = None
@@ -357,7 +357,7 @@ def edit_axis_dialog():
                 update_binning_axis(axis_id, payload)
                 st.success("Axis updated successfully!")
                 for key in list(st.session_state.keys()):
-                    if key.startswith(f"edit_axis_bins_{axis_id}"):
+                    if isinstance(key, str) and key.startswith(f"edit_axis_bins_{axis_id}"):
                         del st.session_state[key]
                 st.session_state["show_edit_axis_dialog"] = False
                 st.session_state["axis_to_edit"] = None

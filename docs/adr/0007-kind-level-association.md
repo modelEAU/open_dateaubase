@@ -8,7 +8,7 @@ accepted (extends [ADR-0006](0006-unified-event-polymorphic-target.md))
 
 [ADR-0006](0006-unified-event-polymorphic-target.md) gave `Event` an
 eight-way exclusive-arc target. The Recording gesture (see `Recording` in
-[CONTEXT.md](../../CONTEXT.md)) asks the user for a **Kind** and never for a
+`CONTEXT.md`) asks the user for a **Kind** and never for a
 table, so *something* has to decide which of the eight targets — the **level** —
 a recording lands on.
 

@@ -82,14 +82,15 @@ _mk_options = [
 _persons = list_persons_lookup()
 _person_options = [{"id": p["person_id"], "label": p["label"]} for p in _persons]
 
-_series_render_fn = lambda ctx: render_series_picker(
-    ctx,
-    series_list=_all_series,
-    campaigns=_campaigns,
-    parameters=_parameters,
-    sampling_points=_sp,
-    units=_units,
-)
+def _series_render_fn(ctx):
+    return render_series_picker(
+        ctx,
+        series_list=_all_series,
+        campaigns=_campaigns,
+        parameters=_parameters,
+        sampling_points=_sp,
+        units=_units,
+    )
 
 # Names guarded against LabPanelCreateRequest; widgets/options overlaid here.
 _PANEL_OVERLAYS = {

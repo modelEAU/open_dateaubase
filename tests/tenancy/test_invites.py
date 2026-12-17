@@ -87,8 +87,8 @@ def _audit_actions(org_id: int) -> list[str]:
         conn.close()
 
 
-def _invite(client, admin, org_id, role="member") -> str:
-    resp = client.post("/api/v1/auth/invites", json={"role": role}, headers=_auth(*admin, org_id))
+def _invite(client, admin: tuple[int, str], org_id: int, role: str = "member") -> str:
+    resp = client.post("/api/v1/auth/invites", json={"role": role}, headers=_auth(admin[0], admin[1], org_id))
     assert resp.status_code == 201, resp.text
     return resp.json()["token"]
 
@@ -150,7 +150,7 @@ def test_member_cannot_invite(people, raw):
     member = people.account("member")
     add_login(raw, member[0], org_id, "member", "Member", "Test", member[1])
     with TestClient(app) as client:
-        resp = client.post("/api/v1/auth/invites", json={"role": "member"}, headers=_auth(*member, org_id))
+        resp = client.post("/api/v1/auth/invites", json={"role": "member"}, headers=_auth(member[0], member[1], org_id))
     assert resp.status_code == 403
 
 
@@ -159,8 +159,8 @@ def test_platform_admin_creates_an_org_and_its_first_admin(people, raw):
     admin = people.account("founder")
     name = f"neworg-{people.tag}"
     with TestClient(app) as client:
-        assert client.post("/api/v1/orgs", json={"name": name}, headers=_auth(*admin, None)).status_code == 403
-        resp = client.post("/api/v1/orgs", json={"name": name}, headers=_auth(*root, None))
+        assert client.post("/api/v1/orgs", json={"name": name}, headers=_auth(admin[0], admin[1], None)).status_code == 403
+        resp = client.post("/api/v1/orgs", json={"name": name}, headers=_auth(root[0], root[1], None))
         assert resp.status_code == 201, resp.text
         org_id = resp.json()["org_id"]
         people.orgs.append(org_id)
@@ -182,6 +182,6 @@ def test_org_admin_cannot_write_shared_vocabulary(people):
     admin = people.account("admin")
     org_id = people.org(admin[0])
     with TestClient(app) as client:
-        assert client.get("/api/v1/quality-codes", headers=_auth(*admin, org_id)).status_code == 200
-        resp = client.post("/api/v1/quality-codes", json={"name": "nope"}, headers=_auth(*admin, org_id))
+        assert client.get("/api/v1/quality-codes", headers=_auth(admin[0], admin[1], org_id)).status_code == 200
+        resp = client.post("/api/v1/quality-codes", json={"name": "nope"}, headers=_auth(admin[0], admin[1], org_id))
     assert resp.status_code == 403

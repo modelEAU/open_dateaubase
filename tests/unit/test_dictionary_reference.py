@@ -231,7 +231,7 @@ class TestEdgeCases:
         # Empty descriptions should not be allowed by validation
         from pydantic import ValidationError
         with pytest.raises(ValidationError):
-            data = parse_parts_json(json_file)
+            parse_parts_json(json_file)
 
     def test_table_with_no_fields(self, tmp_path):
         """Test handling of table with no fields."""

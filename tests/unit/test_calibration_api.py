@@ -452,11 +452,11 @@ def test_record_creates_the_event_and_saves_its_readings(monkeypatch, repo) -> N
     monkeypatch.setattr(
         endpoints.event_repository, "insert_event", lambda conn, data: {**EVENT_ROW, **data, "event_id": 10, "is_instantaneous": False}
     )
-    body = EventRecordIn(
-        event={"event_kind_id": CALIBRATION, "start_datetime": START, "channel_id": 5},
-        readings=[_reading()],
-        curves=[_curve()],
-    )
+    body = EventRecordIn.model_validate({
+        "event": {"event_kind_id": CALIBRATION, "start_datetime": START, "channel_id": 5},
+        "readings": [_reading()],
+        "curves": [_curve()],
+    })
     out = endpoints.post_event_record(body, conn=MagicMock())
     assert out.event.event_id == 10 and len(out.readings) == 1 and len(out.curves) == 1
 
@@ -466,10 +466,10 @@ def test_record_that_fails_validation_is_422_and_rolls_back(monkeypatch, repo) -
         endpoints.event_repository, "insert_event", lambda conn, data: {**EVENT_ROW, **data, "event_id": 10, "is_instantaneous": False}
     )
     conn = MagicMock()
-    body = EventRecordIn(
-        event={"event_kind_id": CALIBRATION, "start_datetime": START, "channel_id": 5},
-        readings=[_reading(reference_observation_id=None)],
-    )
+    body = EventRecordIn.model_validate({
+        "event": {"event_kind_id": CALIBRATION, "start_datetime": START, "channel_id": 5},
+        "readings": [_reading(reference_observation_id=None)],
+    })
     with pytest.raises(HTTPException) as exc:
         endpoints.post_event_record(body, conn=conn)
     assert exc.value.status_code == 422
@@ -481,7 +481,9 @@ def test_record_that_fails_validation_is_422_and_rolls_back(monkeypatch, repo) -
 def _reconstruction_body():
     from api.v1.schemas.reconstruction import ReconstructedSeriesIn
 
-    return ReconstructedSeriesIn(method_parameters={"a": 1}, values=[{"timestamp": START, "value": 1.0}])
+    return ReconstructedSeriesIn.model_validate(
+        {"method_parameters": {"a": 1}, "values": [{"timestamp": START, "value": 1.0}]}
+    )
 
 
 def test_a_reconstruction_is_recorded_as_run_by_the_caller(monkeypatch):

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import re
 from difflib import get_close_matches
-from typing import Any
 
 # The exclusive-arc Event target levels, smallest logical unit first. Maps a
 # level label to the EventIn FK field it sets.

@@ -48,10 +48,12 @@ names = {c["campaign_id"]: c["name"] for c in campaigns}
 campaign_id = st.selectbox(
     "Campaign",
     list(names),
-    format_func=names.get,
+    format_func=lambda cid: names.get(cid, str(cid)),
     key="ca_campaign",
     help="Guests see only the campaigns they were given a role in.",
 )
+if campaign_id is None:
+    st.stop()
 campaign = next(c for c in campaigns if c["campaign_id"] == campaign_id)
 st.caption(f"From {campaign.get('start_date') or 'no start date'} to {campaign.get('end_date') or 'ongoing'}")
 
@@ -101,10 +103,10 @@ role = st.selectbox(
 )
 col_set, col_remove = st.columns(2)
 try:
-    if col_set.button("Give role", key="ca_set", disabled=person is None):
+    if col_set.button("Give role", key="ca_set", disabled=person is None) and person is not None:
         set_campaign_member(campaign_id, int(person), role)
         st.rerun()
-    if col_remove.button("Remove from campaign", key="ca_remove", type="secondary", disabled=person is None):
+    if col_remove.button("Remove from campaign", key="ca_remove", type="secondary", disabled=person is None) and person is not None:
         remove_campaign_member(campaign_id, int(person))
         st.rerun()
     if st.button("Invite a guest with this role", key="ca_invite"):

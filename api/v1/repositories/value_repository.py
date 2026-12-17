@@ -646,7 +646,6 @@ def insert_matrix_values(
 
     total_rows = 0
     for obs in observations:
-        timestamp = obs["timestamp"]
         quality_code = obs.get("quality_code")
         matrix = obs["matrix"]
 

@@ -22,7 +22,9 @@ from __future__ import annotations
 import time
 import urllib.parse
 from contextlib import contextmanager
-from typing import Iterator
+from collections.abc import Generator, Iterator
+
+from typing import cast
 
 import pyodbc
 from fastapi import HTTPException, Request
@@ -104,7 +106,7 @@ def _reset_session(dbapi_conn, _record, reset_state) -> None:
     dbapi_conn.rollback()
 
 
-def get_connection(org_id: int | None = None, user_id: int | None = None):
+def get_connection(org_id: int | None = None, user_id: int | None = None) -> pyodbc.Connection:
     """Return a pooled raw DBAPI (pyodbc-compatible) connection.
 
     The connection is stamped read-only with ``org_id``; without one it sees no
@@ -132,7 +134,7 @@ def get_connection(org_id: int | None = None, user_id: int | None = None):
     except BaseException:
         conn.close()
         raise
-    return conn
+    return cast(pyodbc.Connection, conn)
 
 
 def stamp_org(conn, org_id: int) -> None:
@@ -179,7 +181,7 @@ def transaction(conn) -> Iterator:
     conn.commit()
 
 
-def get_db(request: Request = None) -> Iterator:
+def get_db(request: Request = cast(Request, None)) -> Generator:
     """FastAPI dependency: yield a pooled connection, then return it to the pool.
 
     Records the time spent acquiring the connection on ``request.state``

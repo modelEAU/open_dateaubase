@@ -17,6 +17,8 @@ callable, and it is passed in.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import zoneinfo
 from dataclasses import dataclass
 
@@ -82,7 +84,7 @@ def build_sensor(
     catalogue: Catalogue,
     lookup: LookupFn,
     tz: zoneinfo.ZoneInfo,
-    column_formats: dict[int, str | None],
+    column_formats: Mapping[int, str | None],
 ) -> SensorBuildResult:
     """Build one request per measurement group, or explain why not."""
     errors: list[BuildError] = []
@@ -232,7 +234,7 @@ def _timestamps(
     block: SheetBlock,
     catalogue: Catalogue,
     tz: zoneinfo.ZoneInfo,
-    column_formats: dict[int, str | None],
+    column_formats: Mapping[int, str | None],
     errors: list[BuildError],
 ) -> pd.Series | None:
     """Every row's instant in UTC — the one thing every point needs."""
@@ -275,7 +277,7 @@ def _points(
     for row in block.data.index:
         moment = timestamps.loc[row]
         value = readings.loc[row] if readings is not None else None
-        if pd.isna(moment) or not _present(value):
+        if pd.isna(moment) or value is None or not _present(value):
             continue
         try:
             reading = float(value)
@@ -286,7 +288,7 @@ def _points(
             {
                 "timestamp": moment.isoformat(),
                 "value": reading,
-                "quality_code": int(flag) if _present(flag) else None,
+                "quality_code": int(flag) if flag is not None and _present(flag) else None,
             }
         )
     return points

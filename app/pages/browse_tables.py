@@ -41,6 +41,8 @@ if not names:
 selected = st.selectbox(
     "Table", names, help="Which table of the data model to inspect."
 )
+if selected is None:
+    st.stop()
 limit = st.slider(
     "Max rows",
     min_value=50,

@@ -17,7 +17,6 @@ from app.api_client import (
     add_control_loop_port,
     create_control_loop,
     get_active_application,
-    get_control_loop,
     get_fallback_chain,
     list_analysis_series_lookup,
     list_control_loop_ports,

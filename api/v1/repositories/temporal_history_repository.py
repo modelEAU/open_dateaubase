@@ -1069,6 +1069,8 @@ def get_stream_location_at(
         return None
     if source_ids == [stream_id]:
         own = _channel_location(cursor, stream_id, at_time)
+        if own is None:
+            return None
         return {"stream_id": stream_id, "source_stream_ids": [], **own}
 
     locations = []

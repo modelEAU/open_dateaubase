@@ -31,7 +31,6 @@ import sys
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
@@ -42,7 +41,7 @@ if str(project_root) not in sys.path:
     sys.path.append(str(project_root))
 
 from .conftest import assert_scratch_db_name  # noqa: E402
-from table_import.api_client import DateaubaseClient, ApiError  # noqa: E402
+from table_import.api_client import DateaubaseClient  # noqa: E402
 from table_import.config import (  # noqa: E402
     ApiConfig,
     Config,
@@ -50,10 +49,6 @@ from table_import.config import (  # noqa: E402
     PilEAUteSCADAConfig,
     PilEAUteSCADAStructure,
     PilEAUteSCADAVariable,
-    TaggedFileConfig,
-    TaggedFileVariable,
-    TaggedTsdbConfig,
-    TaggedTsdbVariable,
     TaglessFileConfig,
     TaglessFileVariable,
     TaglessTsdbConfig,

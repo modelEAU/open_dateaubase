@@ -105,7 +105,9 @@ def _write_record(tx, event: dict, readings, curves) -> EventRecordOut:
         tx, event["event_id"], [c.model_dump() for c in curves]
     )
     return EventRecordOut(
-        event=EventOut(**event), readings=saved_readings, curves=saved_curves
+        event=EventOut(**event),
+        readings=[CalibrationReadingOut(**r) for r in saved_readings],
+        curves=[CalibrationCurveOut(**c) for c in saved_curves],
     )
 
 
@@ -129,6 +131,7 @@ def put_event_record(event_id: int, body: EventRecordPatch, conn=Depends(get_db)
             event = event_repository.update_event(
                 tx, event_id, body.event.model_dump(exclude_none=True) if body.event else {}
             )
+            assert event is not None
             return _write_record(tx, event, body.readings, body.curves)
     except ValueError as exc:
         raise _unprocessable(exc) from exc

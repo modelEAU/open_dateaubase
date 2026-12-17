@@ -327,10 +327,6 @@ def scalar_ingest_block(
                 key=f"{key_prefix}_processing",
             )
             _describe_option(processing_options, selected_processing_label)
-            scalar_operation_kind_id = next(
-                (opt["id"] for opt in processing_options if opt["label"] == selected_processing_label),
-                None,
-            )
 
     # Data Input
     with st.container(border=True):
@@ -668,10 +664,6 @@ def vector_ingest_block(
                 help=_HELP_PROCESSING,
             )
             _describe_option(processing_options, selected_processing_label)
-            vector_operation_kind_id = next(
-                (opt["id"] for opt in processing_options if opt["label"] == selected_processing_label),
-                None,
-            )
         with col6:
             axis_options = [
                 {
@@ -1043,10 +1035,6 @@ def matrix_ingest_block(
                 help=_HELP_PROCESSING,
             )
             _describe_option(processing_options, selected_processing_label)
-            matrix_operation_kind_id = next(
-                (opt["id"] for opt in processing_options if opt["label"] == selected_processing_label),
-                None,
-            )
         with col6:
             st.markdown("&nbsp;")
 

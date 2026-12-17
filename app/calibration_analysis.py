@@ -325,7 +325,7 @@ def parameter_history(events: Sequence[Event]) -> list[CurveParameters]:
             history.append(reported)
             continue
         change = estimated_parameters(event)
-        if change is None:
+        if change is None or change.offset is None or change.slope is None:
             continue
         in_effect = Polynomial([change.offset, change.slope])(in_effect)
         history.append(

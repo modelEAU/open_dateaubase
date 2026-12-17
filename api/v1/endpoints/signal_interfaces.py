@@ -232,6 +232,7 @@ def create_signal_interface(body: SignalInterfaceIn, conn=Depends(get_db)):
         ) from exc
 
     row = signal_interface_repository.get_signal_interface_by_id(conn, new_id)
+    assert row is not None
     return _row_to_signal_interface_out(row)
 
 
@@ -258,6 +259,7 @@ def patch_signal_interface(
         signal_interface_id,
         body.model_dump(exclude_none=True),
     )
+    assert row is not None
     return _row_to_signal_interface_out(row)
 
 

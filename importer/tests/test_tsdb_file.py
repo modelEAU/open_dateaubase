@@ -1,9 +1,8 @@
 import os
 import time
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 
-import pytest
 
 from table_import.config import TsdbFileStructure, TaglessTsdbVariable
 from table_import.tables import ValueTable
@@ -12,7 +11,6 @@ from table_import.tsdb_file import (
     _NET_EPOCH,
     _RECORD_SIZE,
     _ticks_to_datetime,
-    _ticks_to_unix_seconds,
 )
 
 TSDB_PATH = str(

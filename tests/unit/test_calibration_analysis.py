@@ -74,6 +74,7 @@ def test_cumulative_adjustment_adds_the_mean_as_left_minus_as_found():
 
 def test_fit_line_slope_and_its_standard_error():
     fit = ca.fit_line([1, 2, 3, 4], [2, 4, 5, 8])
+    assert fit is not None
     assert fit.slope == pytest.approx(1.9)
     assert fit.intercept == pytest.approx(0.0)
     assert fit.se_slope == pytest.approx(0.264575, abs=1e-6)  # sqrt(0.7 / 2 / 5)
@@ -82,7 +83,9 @@ def test_fit_line_slope_and_its_standard_error():
 def test_fit_line_needs_spread_in_x_and_three_points_for_an_error():
     assert ca.fit_line([1], [1]) is None
     assert ca.fit_line([2, 2], [1, 3]) is None
-    assert ca.fit_line([0, 10], [1, 5]).se_slope is None
+    fit_two = ca.fit_line([0, 10], [1, 5])
+    assert fit_two is not None
+    assert fit_two.se_slope is None
 
 
 def test_fouling_points_use_days_since_the_previous_cleaning():
@@ -97,16 +100,19 @@ def test_fouling_points_use_days_since_the_previous_cleaning():
         (3, 20.5, 5.0),
     ]
     rate = ca.fit_drift_rate(points)
+    assert rate is not None
     assert rate.slope == pytest.approx(3 / 10.5)
 
 
 def test_estimate_from_one_reading_is_an_offset():
     est = ca.estimated_parameters(EVENTS[2])
+    assert est is not None
     assert (est.offset, est.slope, est.estimated) == (pytest.approx(-0.1), 1.0, True)
 
 
 def test_estimate_from_two_readings_is_offset_and_slope():
     est = ca.estimated_parameters(EVENTS[1])
+    assert est is not None
     slope = 10.0 / 10.4
     assert est.slope == pytest.approx(slope)
     assert est.offset == pytest.approx(10.0 - slope * 10.5)
@@ -151,10 +157,12 @@ def test_an_action_that_changed_no_value_has_no_estimate():
 
 def test_an_estimate_from_one_reading_says_the_gain_was_assumed():
     one = ca.estimated_parameters(_event(1, "Calibration", "2026-01-01T00:00:00", [_reading(5.0, 5.5)]))
+    assert one is not None
     assert (one.offset, one.slope, one.gain_assumed) == (0.5, 1.0, True)
     two = ca.estimated_parameters(
         _event(1, "Calibration", "2026-01-01T00:00:00", [_reading(5.0, 5.5), _reading(10.0, 11.0)])
     )
+    assert two is not None
     assert two.gain_assumed is False
 
 
@@ -164,6 +172,7 @@ OFFSET_ONLY = {"coefficients": [{"power": 0, "value": 0.4}]}
 def test_an_offset_only_curve_has_gain_one():
     event = _event(1, "Calibration", "2026-01-01T00:00:00", [], OFFSET_ONLY)
     params = ca.reported_parameters(event)
+    assert params is not None
     assert (params.offset, params.slope) == (0.4, 1.0)
     assert ca.curve_polynomial(OFFSET_ONLY)(10.0) == pytest.approx(10.4)
     ((history),) = ca.parameter_history([event])
