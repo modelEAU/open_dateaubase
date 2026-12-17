@@ -20,7 +20,7 @@ if _project_root not in sys.path:
 
 import io
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, SupportsFloat, SupportsIndex, SupportsInt
 
 import pandas as pd
 import streamlit as st
@@ -142,13 +142,13 @@ def _to_utc_ts(raw: Any) -> pd.Timestamp:
 
 
 def _to_float(raw: Any) -> float:
-    if isinstance(raw, (int, float, str)):
+    if isinstance(raw, (SupportsFloat, SupportsIndex, str)):
         return float(raw)
     raise TypeError(f"not numeric: {raw!r}")
 
 
 def _to_int(raw: Any) -> int:
-    if isinstance(raw, (int, float, str)):
+    if isinstance(raw, (SupportsInt, SupportsIndex, str)):
         return int(raw)
     return int(str(raw))
 

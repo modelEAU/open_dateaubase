@@ -12,8 +12,12 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+from decimal import Decimal
 from pathlib import Path
 from unittest import mock
+
+import numpy as np
+import pytest
 
 
 # ---------------------------------------------------------------------------
@@ -160,3 +164,28 @@ def test_save_config_sanitizes_name(tmp_path, monkeypatch):
     # Name should be a valid filename (no slashes or colons)
     assert "/" not in saved_path.name
     assert ":" not in saved_path.name
+
+
+def test_to_float_accepts_numeric_scalars_and_rejects_non_numeric():
+    """_to_float handles stdlib, numpy, and Decimal scalars and rejects non-numeric types."""
+    assert _mapper_mod._to_float(3) == 3.0
+    assert _mapper_mod._to_float(1.5) == 1.5
+    assert _mapper_mod._to_float("2.25") == 2.25
+    assert _mapper_mod._to_float(np.int64(42)) == 42.0
+    assert _mapper_mod._to_float(np.int32(7)) == 7.0
+    assert _mapper_mod._to_float(np.float32(1.5)) == pytest.approx(1.5)
+    assert _mapper_mod._to_float(Decimal("3.75")) == 3.75
+
+    with pytest.raises(TypeError):
+        _mapper_mod._to_float(None)
+    with pytest.raises(TypeError):
+        _mapper_mod._to_float([1, 2])
+
+
+def test_to_int_accepts_numeric_scalars():
+    """_to_int handles int, str, numpy, and Decimal scalars."""
+    assert _mapper_mod._to_int(3) == 3
+    assert _mapper_mod._to_int("4") == 4
+    assert _mapper_mod._to_int(np.int64(42)) == 42
+    assert _mapper_mod._to_int(np.float64(2.0)) == 2
+    assert _mapper_mod._to_int(Decimal("5")) == 5
