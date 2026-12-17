@@ -327,10 +327,10 @@ def test_commission_sets_is_active_and_records_event(db):
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT eet.[Name]
-        FROM [dbo].[EquipmentEvent] ee
-        JOIN [dbo].[EquipmentEventKind] eet ON eet.[EquipmentEventKind_ID] = ee.[EquipmentEventKind_ID]
-        WHERE ee.[EquipmentEvent_ID] = ?
+        SELECT ek.[Name]
+        FROM [dbo].[Event] e
+        JOIN [dbo].[EventKind] ek ON ek.[EventKind_ID] = e.[EventKind_ID]
+        WHERE e.[Event_ID] = ?
         """,
         result["equipment_event_id"],
     )
@@ -369,10 +369,10 @@ def test_decommission_sets_is_active_and_channel_unaffected(db):
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT eet.[Name]
-        FROM [dbo].[EquipmentEvent] ee
-        JOIN [dbo].[EquipmentEventKind] eet ON eet.[EquipmentEventKind_ID] = ee.[EquipmentEventKind_ID]
-        WHERE ee.[EquipmentEvent_ID] = ?
+        SELECT ek.[Name]
+        FROM [dbo].[Event] e
+        JOIN [dbo].[EventKind] ek ON ek.[EventKind_ID] = e.[EventKind_ID]
+        WHERE e.[Event_ID] = ?
         """,
         result["equipment_event_id"],
     )

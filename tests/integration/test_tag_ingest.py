@@ -20,6 +20,8 @@ import warnings
 
 import pytest
 
+pytestmark = pytest.mark.db
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -114,20 +116,23 @@ class TestResolveTag:
             find_or_create_das,
             find_or_create_signal_interface,
             find_parameter_by_name,
+            find_unit_by_name,
         )
 
         conn, _ = db_at_v200
         das_id, _ = find_or_create_das(conn, "SCADA-A")
         si_id, _ = find_or_create_signal_interface(conn, das_id, "TIT-001")
         param_id = find_parameter_by_name(conn, "temperature")
+        unit_id = find_unit_by_name(conn, "°C")
         assert param_id is not None
+        assert unit_id is not None
 
         channel_id = find_or_create_sensor_metadata(
             conn,
             signal_interface_id=si_id,
             tag_name="TIT-001",
             parameter_id=param_id,
-            unit_id=1,
+            unit_id=unit_id,
             data_provenance_id=1,
             value_kind_id=1,
         )
@@ -142,20 +147,23 @@ class TestResolveTag:
             find_or_create_das,
             find_or_create_signal_interface,
             find_parameter_by_name,
+            find_unit_by_name,
         )
 
         conn, _ = db_at_v200
         das_id, _ = find_or_create_das(conn, "SCADA-B")
         si_id, _ = find_or_create_signal_interface(conn, das_id, "PIT-001")
         param_id = find_parameter_by_name(conn, "ph")
+        unit_id = find_unit_by_name(conn, "pH units")
         assert param_id is not None
+        assert unit_id is not None
 
         ch1 = find_or_create_sensor_metadata(
             conn,
             signal_interface_id=si_id,
             tag_name="PIT-001",
             parameter_id=param_id,
-            unit_id=1,
+            unit_id=unit_id,
             data_provenance_id=1,
             value_kind_id=1,
         )
@@ -164,7 +172,7 @@ class TestResolveTag:
             signal_interface_id=si_id,
             tag_name="PIT-001",
             parameter_id=param_id,
-            unit_id=1,
+            unit_id=unit_id,
             data_provenance_id=1,
             value_kind_id=1,
         )
@@ -385,6 +393,7 @@ class TestDeactivation:
             find_or_create_das,
             find_or_create_signal_interface,
             find_parameter_by_name,
+            find_unit_by_name,
             patch_signal_interface,
         )
 
@@ -392,14 +401,16 @@ class TestDeactivation:
         das_id, _ = find_or_create_das(conn, "DAS-Chan-Retain")
         si_id, _ = find_or_create_signal_interface(conn, das_id, "RETIRE-002")
         param_id = find_parameter_by_name(conn, "temperature")
+        unit_id = find_unit_by_name(conn, "°C")
         assert param_id is not None
+        assert unit_id is not None
 
         channel_id = find_or_create_sensor_metadata(
             conn,
             signal_interface_id=si_id,
             tag_name="RETIRE-002",
             parameter_id=param_id,
-            unit_id=1,
+            unit_id=unit_id,
             data_provenance_id=1,
             value_kind_id=1,
         )

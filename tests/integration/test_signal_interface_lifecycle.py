@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from api.v1.repositories.channel_repository import update_channel
+from api.v1.repositories.channel_repository import set_channel_active_port
 from api.v1.repositories.ingestion_repository import find_or_create_sensor_metadata
 from api.v1.repositories.signal_interface_repository import (
     find_or_create_das,
@@ -168,11 +168,7 @@ def _create_interface_and_channel(
     )
     if port_id is not None:
         cursor = conn.cursor()
-        cursor.execute(
-            "UPDATE [dbo].[Channel] SET [SignalInterfacePort_ID] = ? WHERE [Stream_ID] = ?",
-            port_id,
-            channel_id,
-        )
+        set_channel_active_port(cursor, channel_id, port_id)
         conn.commit()
     return si_id, channel_id
 
@@ -180,12 +176,7 @@ def _create_interface_and_channel(
 def _insert_observation_and_value(
     conn, channel_id: int, timestamp: datetime, value: float
 ) -> int:
-    """Insert an Observation + Value and return the Observation_ID.
-
-    Uses direct SQL (not insert_scalar_values) because the db_at_v200
-    fixture does not apply the v3.0.1 QualityCode migration, so dbo.Value
-    lacks the QualityCode column.
-    """
+    """Insert an Observation + Value and return the Observation_ID."""
     cursor = conn.cursor()
     ts_naive = timestamp.replace(tzinfo=None) if timestamp.tzinfo else timestamp
     cursor.execute(
@@ -312,13 +303,9 @@ class TestPortAndEquipmentWired:
         port_id, _ = find_or_create_signal_interface_port(
             conn, si_id, "AI-1")  # AnalogIn
 
-        # Update channel to have the port
+        # Update channel to have the port via ChannelPortHistory
         cursor = conn.cursor()
-        cursor.execute(
-            "UPDATE [dbo].[Channel] SET [SignalInterfacePort_ID] = ? WHERE [Stream_ID] = ?",
-            port_id,
-            channel_id,
-        )
+        set_channel_active_port(cursor, channel_id, port_id)
         conn.commit()
 
         # Wire equipment to the interface+port
@@ -354,7 +341,9 @@ class TestTresCONMux:
             conn, si_id, "MUX-PORT-1")  # Virtual
 
         param_id = find_parameter_by_name(conn, "Temperature")
+        unit_id = find_unit_by_name(conn, "°C")
         assert param_id is not None
+        assert unit_id is not None
 
         # Two channels on the same port, differentiated by TagName
         ch1_id = find_or_create_sensor_metadata(
@@ -362,7 +351,7 @@ class TestTresCONMux:
             signal_interface_id=si_id,
             tag_name="TIT-MUX-01",
             parameter_id=param_id,
-            unit_id=1,
+            unit_id=unit_id,
             data_provenance_id=1,
             value_kind_id=1,
         )
@@ -371,25 +360,21 @@ class TestTresCONMux:
             signal_interface_id=si_id,
             tag_name="TIT-MUX-02",
             parameter_id=param_id,
-            unit_id=1,
+            unit_id=unit_id,
             data_provenance_id=1,
             value_kind_id=1,
         )
-        # Assign the same port to both channels
-        cursor = conn.cursor()
-        cursor.execute(
-            "UPDATE [dbo].[Channel] SET [SignalInterfacePort_ID] = ? WHERE [Stream_ID] IN (?, ?)",
-            port_id,
-            ch1_id,
-            ch2_id,
-        )
-        conn.commit()
-
-        # Gating notes differentiate which channel is active when
+        # Gating notes differentiate which channel is active when on the shared port
         t_gate1 = datetime(2024, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
         t_gate2 = datetime(2024, 2, 1, 0, 0, 0, tzinfo=timezone.utc)
-        _open_channel_port_history(conn, ch1_id, port_id, t_gate1, gating_note="Gate-A")
-        _open_channel_port_history(conn, ch2_id, port_id, t_gate2, gating_note="Gate-B")
+        cursor = conn.cursor()
+        set_channel_active_port(
+            cursor, ch1_id, port_id, valid_from=t_gate1, gating_note="Gate-A"
+        )
+        set_channel_active_port(
+            cursor, ch2_id, port_id, valid_from=t_gate2, gating_note="Gate-B"
+        )
+        conn.commit()
 
         # Ingest values for each channel
         t1 = datetime(2024, 1, 15, 10, 0, 0, tzinfo=timezone.utc)
@@ -420,7 +405,9 @@ class TestTresCONMux:
             conn, si_id, "MUX-PORT-2")  # Virtual
 
         param_id = find_parameter_by_name(conn, "Temperature")
+        unit_id = find_unit_by_name(conn, "°C")
         assert param_id is not None
+        assert unit_id is not None
 
         # Parent measurement channel
         parent_id = find_or_create_sensor_metadata(
@@ -428,7 +415,7 @@ class TestTresCONMux:
             signal_interface_id=si_id,
             tag_name="TIT-MUX-03",
             parameter_id=param_id,
-            unit_id=1,
+            unit_id=unit_id,
             data_provenance_id=1,
             value_kind_id=1,
         )
@@ -446,21 +433,17 @@ class TestTresCONMux:
             signal_interface_id=si_id,
             tag_name="TIT-MUX-03.Status",
             parameter_id=param_id,
-            unit_id=1,
+            unit_id=unit_id,
             data_provenance_id=1,
             value_kind_id=1,
             parent_channel_id=parent_id,
             channel_kind_id=status_kind_id,
         )
 
-        # Assign port to both channels
+        # Assign port to both channels via ChannelPortHistory
         cursor = conn.cursor()
-        cursor.execute(
-            "UPDATE [dbo].[Channel] SET [SignalInterfacePort_ID] = ? WHERE [Stream_ID] IN (?, ?)",
-            port_id,
-            parent_id,
-            child_id,
-        )
+        set_channel_active_port(cursor, parent_id, port_id)
+        set_channel_active_port(cursor, child_id, port_id)
         conn.commit()
 
         # Ingest a status value
@@ -526,13 +509,9 @@ class TestBackfillBlankPort:
         t_wire = datetime(2024, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
         _open_wiring(conn, seed["equip_a_id"], si_id, port_id, t_wire)
 
-        # Backfill: set port on channel via direct update
+        # Backfill: set port on channel via ChannelPortHistory
         cursor = conn.cursor()
-        cursor.execute(
-            "UPDATE [dbo].[Channel] SET [SignalInterfacePort_ID] = ? WHERE [Stream_ID] = ?",
-            port_id,
-            channel_id,
-        )
+        set_channel_active_port(cursor, channel_id, port_id)
         conn.commit()
 
         # Ingest after backfill
@@ -625,13 +604,9 @@ class TestEquipmentSwapHistoricalResolution:
         port_id, _ = find_or_create_signal_interface_port(
             conn, si_id, "AI-4")  # AnalogIn
 
-        # Update channel to have the port
+        # Update channel to have the port via ChannelPortHistory
         cursor = conn.cursor()
-        cursor.execute(
-            "UPDATE [dbo].[Channel] SET [SignalInterfacePort_ID] = ? WHERE [Stream_ID] = ?",
-            port_id,
-            channel_id,
-        )
+        set_channel_active_port(cursor, channel_id, port_id)
         conn.commit()
 
         t_start = datetime(2024, 1, 1, 8, 0, 0, tzinfo=timezone.utc)

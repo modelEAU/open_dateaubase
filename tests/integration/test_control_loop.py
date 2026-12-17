@@ -25,6 +25,8 @@ import pytest
 
 from api.v1.repositories import control_loop_repository
 
+pytestmark = pytest.mark.db
+
 
 # ---------------------------------------------------------------------------
 # Fixture
@@ -33,7 +35,7 @@ from api.v1.repositories import control_loop_repository
 
 @pytest.fixture()
 def db(db_at_v200):  # noqa: F811
-    """Database at v2.0.0 schema with minimal seed data for control loop tests."""
+    """Seeded scratch database with minimal setup for control loop tests."""
     conn, db_name = db_at_v200
 
     from api.v1.repositories.ingestion_repository import find_or_create_sensor_metadata
@@ -424,9 +426,9 @@ class TestCascadeArchitecture:
         outer_ports = control_loop_repository.get_loop_ports(conn, outer_loop_id)
         inner_ports = control_loop_repository.get_loop_ports(conn, inner_loop_id)
 
-        assert outer_ports[0]["Channel_ID"] == channel_map["DO_SP"]
+        assert outer_ports[0]["Stream_ID"] == channel_map["DO_SP"]
         assert outer_ports[0]["role_name"] == "ManipulatedVariable"
-        assert inner_ports[0]["Channel_ID"] == channel_map["DO_SP"]
+        assert inner_ports[0]["Stream_ID"] == channel_map["DO_SP"]
         assert inner_ports[0]["role_name"] == "SetPoint"
 
 
