@@ -165,30 +165,30 @@ class _FakeCursor:
     """Just enough of pyodbc to exercise find-or-create against a dict "table"."""
 
     def __init__(self) -> None:
-        self.series: dict[tuple, int] = {}  # identity tuple -> Stream_ID
+        self.series: dict[tuple, tuple[int, int]] = {}  # identity tuple -> (Stream_ID, Unit_ID)
         self.inserts: list[tuple] = []
         self._next_stream = 100
         self._row: tuple | None = None
 
     def execute(self, sql: str, *params):
         flat = " ".join(sql.split())
-        if flat.startswith("SELECT [Stream_ID] FROM [dbo].[AnalysisSeries]"):
+        if flat.startswith("SELECT [Stream_ID], [Unit_ID] FROM [dbo].[AnalysisSeries]"):
             parameter_id, sampling_point_id, _sp_again, value_kind_id, lab, _lab_again = (
                 params
             )
             key = (parameter_id, sampling_point_id, value_kind_id, lab)
-            found = self.series.get(key)
-            self._row = (found,) if found is not None else None
+            self._row = self.series.get(key)
         elif flat.startswith("INSERT INTO [dbo].[Stream]"):
             self._next_stream += 1
             self._row = (self._next_stream,)
         elif flat.startswith("INSERT INTO [dbo].[AnalysisSeries]"):
-            stream_id, _name, parameter_id, sampling_point_id, value_kind_id = params[
-                :5
+            stream_id, _name, parameter_id, sampling_point_id, value_kind_id, unit_id = params[
+                :6
             ]
             lab = params[6]
             self.series[(parameter_id, sampling_point_id, value_kind_id, lab)] = (
-                stream_id
+                stream_id,
+                unit_id,
             )
             self.inserts.append(params)
             self._row = None

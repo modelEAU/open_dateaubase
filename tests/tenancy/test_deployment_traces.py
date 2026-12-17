@@ -15,7 +15,7 @@ pyodbc = pytest.importorskip("pyodbc")
 
 from api.v1.repositories import ingestion_repository, temporal_history_repository  # noqa: E402
 
-TURBIDITY, NTU, CAMPAIGN_KIND = 9, 1, 1
+TURBIDITY, NTU, CAMPAIGN_KIND = 9, 2, 1
 
 
 def _one(cur, sql: str, *params) -> int:

@@ -34,11 +34,13 @@ from app.api_client import (
     list_site_kinds,
     list_sites_lookup,
     list_process_units_lookup,
+    list_units_lookup,
     register_equipment_at_interface,
 )
 from app.components.kind_select import kind_caption, kind_options
 from app.components.location_picker import render_location_picker
 from app.components.labels import NONE_LABEL
+from app.components.param_unit import unit_select
 from app.components.schema_registry import describe, describe_table
 
 STEPS = [
@@ -143,6 +145,10 @@ def _load_lookups() -> dict | None:
             }
             for si in si_data
         ]
+        try:
+            units = list_units_lookup()
+        except APIError:
+            units = []
         return {
             "campaign_kinds": list_campaign_kinds(),
             "sites": list_sites_lookup(),
@@ -155,6 +161,7 @@ def _load_lookups() -> dict | None:
             "signal_interfaces_flat": signal_interfaces_flat,
             "persons": list_persons_lookup(),
             "process_units": list_process_units_lookup(),
+            "units": units,
         }
     except APIError as e:
         st.error(f"Failed to load lookup data: {e.message}")
@@ -1143,6 +1150,17 @@ def _step_equipment_and_tags(lookups: dict) -> None:
                         )
                     else:
                         st.warning("No parameters found in the database.")
+                    selected_param_id = _resolve_id(
+                        st.session_state.get(f"wiz_tag_{tid}_parameter"), param_opts
+                    )
+                    selected_unit_id = unit_select(
+                        "Unit",
+                        parameter_id=selected_param_id,
+                        all_units=lookups.get("units", []),
+                        key=f"wiz_tag_{tid}_unit",
+                        help=describe("Channel", "unit_id"),
+                    )
+                    st.session_state[f"wiz_tag_{tid}_unit_id"] = selected_unit_id
                     st.selectbox(
                         "Value type *",
                         vt_labels,
@@ -1907,6 +1925,14 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
         # operation-kind selection here is informational only.
         param_label = st.session_state.get(f"wiz_tag_{tid}_parameter")
         vt_label = st.session_state.get(f"wiz_tag_{tid}_value_type")
+        unit_id = st.session_state.get(f"wiz_tag_{tid}_unit_id")
+        if unit_id is None:
+            unit_name = st.session_state.get(f"wiz_tag_{tid}_unit")
+            if unit_name:
+                unit_id = next(
+                    (u["unit_id"] for u in lookups.get("units", []) if u.get("unit") == unit_name),
+                    None,
+                )
         try:
             create_channel(
                 {
@@ -1914,6 +1940,7 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
                     "tag_name": st.session_state.get(f"wiz_tag_{tid}_tag") or "",
                     "parameter_id": _resolve_id(param_label, param_opts),
                     "value_kind_id": _resolve_id(vt_label, _VALUE_TYPES),
+                    "unit_id": unit_id,
                 }
             )
             tag_str = st.session_state.get(f"wiz_tag_{tid}_tag", f"channel {tid + 1}")

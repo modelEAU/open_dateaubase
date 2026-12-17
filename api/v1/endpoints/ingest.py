@@ -82,13 +82,15 @@ def _resolve_tag_inputs(
     unit_name: str,
     signal_interface_name: str,
     strict: bool = False,
+    check_parameter_unit: bool = True,
 ) -> tuple[int, str, int, int, int, list[str]]:
     """Validate names and resolve to IDs.  Returns (signal_interface_id, tag_name, parameter_id, unit_id, channel_kind_id, warnings).
 
     ``signal_interface_name`` is the interface the tag is published on; one interface
     carries many tags, each its own Channel.
 
-    Raises HTTP 422 for unrecognised channel_kind, parameter, or unit — *before* any DB writes.
+    Raises HTTP 422 for unrecognised channel_kind, parameter, unit, or invalid
+    (parameter, unit) pair in ParameterHasUnit — *before* any DB writes.
     When strict=True, also raises 422 for unknown DAS or SignalInterface instead of auto-creating.
     """
     # --- Validation-only lookups first (no writes) ---
@@ -116,6 +118,19 @@ def _resolve_tag_inputs(
             status_code=422,
             detail=f"Unknown unit_name {unit_name!r}. "
             "Add the unit to the Unit table before ingesting.",
+        )
+
+    if (
+        check_parameter_unit
+        and channel_kind_id not in (2, 3)
+        and not channel_repository.is_valid_parameter_unit(conn, param_id, unit_id)
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Unit {unit_name!r} is not valid for parameter "
+                f"{parameter_name!r} (ParameterHasUnit)."
+            ),
         )
 
     # --- DAS resolution ---
@@ -212,6 +227,7 @@ def _resolve_tagless_inputs(
     signal_interface_name: str,
     strict: bool = False,
     wiring_valid_from: datetime | None = None,
+    check_parameter_unit: bool = True,
 ) -> tuple[int, str, int, int, list[str]]:
     """Validate names and resolve tagless ingest inputs to IDs.
 
@@ -223,7 +239,8 @@ def _resolve_tagless_inputs(
     equipment (or many parameters of one), but a given piece of equipment may only be
     actively wired to one interface at a time.
 
-    Raises HTTP 422 for unrecognised parameter_name or unit_name — before any DB writes.
+    Raises HTTP 422 for unrecognised parameter_name, unit_name, or invalid
+    (parameter, unit) pair in ParameterHasUnit — before any DB writes.
     When strict=True, also raises 422 for unknown DAS or Equipment instead of auto-creating.
     Raises HTTP 409 if the equipment is already actively wired to a *different*
     SignalInterface than the one declared here — this looks like an equipment swap or a
@@ -249,6 +266,18 @@ def _resolve_tagless_inputs(
             status_code=422,
             detail=f"Unknown unit_name {unit_name!r}. "
             "Add the unit to the Unit table before ingesting.",
+        )
+
+    if (
+        check_parameter_unit
+        and not channel_repository.is_valid_parameter_unit(conn, param_id, unit_id)
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Unit {unit_name!r} is not valid for parameter "
+                f"{parameter_name!r} (ParameterHasUnit)."
+            ),
         )
 
     # --- DAS resolution ---
@@ -528,6 +557,7 @@ def resolve_channel(data: SensorChannelResolveRequest, conn=Depends(get_db)):
         parameter_name=data.parameter_name,
         unit_name=data.unit_name,
         signal_interface_name=data.signal_interface_name,
+        check_parameter_unit=(data.value_kind_id != 4),
     )
 
     parent_channel_id = _resolve_parent_channel_id(
@@ -573,6 +603,7 @@ def resolve_channel_tagless(
         unit_name=data.unit_name,
         signal_interface_name=data.signal_interface_name,
         wiring_valid_from=data.wiring_valid_from,
+        check_parameter_unit=(data.value_kind_id != 4),
     )
 
     channel_id = ingestion_repository.find_or_create_sensor_metadata(
@@ -722,6 +753,18 @@ def ingest_lab(data: LabIngestRequest, conn=Depends(get_db)):
             status_code=404,
             detail=f"LabExperiment {data.experiment_id} not found.",
         )
+
+    for item in data.measurements:
+        if item.value_kind_id != 4 and not channel_repository.is_valid_parameter_unit(
+            conn, item.parameter_id, item.unit_id
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Unit {item.unit_id} is not valid for parameter "
+                    f"{item.parameter_id} (ParameterHasUnit)."
+                ),
+            )
 
     with transaction(conn) as tx:
         new_sample_ids = ingestion_repository.insert_samples(
@@ -1233,6 +1276,7 @@ def ingest_sensor_image(
             parameter_name=parameter_name,
             unit_name=unit_name,
             signal_interface_name=signal_interface_name,
+            check_parameter_unit=False,
         )
     else:
         assert equipment_name is not None
@@ -1250,6 +1294,7 @@ def ingest_sensor_image(
             unit_name=unit_name,
             signal_interface_name=signal_interface_name,
             wiring_valid_from=ts,
+            check_parameter_unit=False,
         )
         channel_kind_id = (
             signal_interface_repository.find_channel_kind_by_name(conn, "value") or 1

@@ -107,9 +107,41 @@ def get_channel(channel_id: int, conn=Depends(get_db)):
     return channel
 
 
+def _validate_parameter_unit(
+    conn,
+    *,
+    parameter_id: int | None,
+    unit_id: int | None,
+    value_kind_id: int | None,
+    channel_kind_id: int | None,
+) -> None:
+    """Enforce ParameterHasUnit membership for non-image, non-status/alarm channels."""
+    if (
+        parameter_id is not None
+        and unit_id is not None
+        and (value_kind_id or 1) != 4
+        and (channel_kind_id or 1) not in (2, 3)
+        and not channel_repository.is_valid_parameter_unit(conn, parameter_id, unit_id)
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Unit {unit_id} is not valid for parameter {parameter_id} "
+                "(ParameterHasUnit)."
+            ),
+        )
+
+
 @router.post("", response_model=ChannelOut, status_code=201)
 def create_channel(body: ChannelIn, conn=Depends(get_db)):
     """Create a new channel."""
+    _validate_parameter_unit(
+        conn,
+        parameter_id=body.parameter_id,
+        unit_id=body.unit_id,
+        value_kind_id=body.value_kind_id,
+        channel_kind_id=body.channel_kind_id,
+    )
     return channel_repository.insert_channel(conn, body.model_dump())
 
 
@@ -209,6 +241,13 @@ def provision_channel(body: ChannelProvisionIn, conn=Depends(get_db)):
     )
     if existing:
         return existing
+    _validate_parameter_unit(
+        conn,
+        parameter_id=parameter_id,
+        unit_id=unit_id,
+        value_kind_id=body.value_kind_id,
+        channel_kind_id=channel_kind_id,
+    )
     data = {
         "signal_interface_id": body.signal_interface_id,
         "tag_name": body.tag_name,

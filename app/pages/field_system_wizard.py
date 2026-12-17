@@ -18,10 +18,12 @@ from app.api_client import (
     list_equipment_models_lookup,
     list_operation_kinds_lookup,
     list_parameters_lookup,
+    list_units_lookup,
     register_equipment_at_interface,
 )
 from app.components.kind_select import kind_options
 from app.components.labels import NONE_LABEL
+from app.components.param_unit import unit_select
 from app.components.schema_registry import describe
 from app.components.wizard_helpers import (
     clear_wizard,
@@ -83,6 +85,7 @@ def _load_lookups() -> dict | None:
             "parameters": list_parameters_lookup(),
             "operation_kinds": list_operation_kinds_lookup(),
             "das_kinds": list_das_kinds(),
+            "units": list_units_lookup(),
         }
     except APIError as e:
         st.error(f"Failed to load lookup data: {e.message}")
@@ -416,6 +419,22 @@ def _step_channels(lookups: dict) -> None:
                             "lineage is recorded later, in the lineage step."
                         ),
                     )
+                selected_param_label = st.session_state.get(
+                    f"{_WIZ}_ch_{si_id}_{ch_id}_parameter"
+                )
+                selected_param_id = (
+                    resolve_id(selected_param_label, param_opts)
+                    if selected_param_label and selected_param_label != NONE_LABEL
+                    else None
+                )
+                selected_unit_id = unit_select(
+                    "Unit",
+                    parameter_id=selected_param_id,
+                    all_units=lookups.get("units", []),
+                    key=f"{_WIZ}_ch_{si_id}_{ch_id}_unit",
+                    help=describe("Channel", "Unit_ID"),
+                )
+                st.session_state[f"{_WIZ}_ch_{si_id}_{ch_id}_unit_id"] = selected_unit_id
                 if st.button("Remove", key=f"{_WIZ}_ch_{si_id}_{ch_id}_remove_btn"):
                     st.session_state[f"{_WIZ}_ch_{si_id}_ids"].remove(ch_id)
                     st.rerun()
@@ -635,6 +654,14 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
                 if vt_label and vt_label != NONE_LABEL
                 else None
             )
+            unit_id = st.session_state.get(f"{_WIZ}_ch_{si_wiz_id}_{ch_wiz_id}_unit_id")
+            if unit_id is None:
+                unit_name = st.session_state.get(f"{_WIZ}_ch_{si_wiz_id}_{ch_wiz_id}_unit")
+                if unit_name:
+                    unit_id = next(
+                        (u["unit_id"] for u in lookups.get("units", []) if u.get("unit") == unit_name),
+                        None,
+                    )
             # Channel identity does not carry an operation kind (set later via
             # the lineage/processing step); the selector here is informational.
             try:
@@ -644,6 +671,7 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
                         "tag_name": tag,
                         "parameter_id": param_id,
                         "value_kind_id": vt_id,
+                        "unit_id": unit_id,
                     }
                 )
                 ch_id = ch.get("channel_id") if isinstance(ch, dict) else None

@@ -7,7 +7,7 @@ from datetime import datetime
 
 import pyodbc
 
-from api.v1.errors import EntityNotFoundError
+from api.v1.errors import ConflictError, EntityNotFoundError
 
 logger = logging.getLogger(__name__)
 
@@ -117,13 +117,13 @@ def find_or_create_sensor_metadata(
     Stream_ID, then a Channel row is created with that Stream_ID as its primary
     key and Unit_ID stored, followed by a single Unprocessed ChannelTrait.
     On subsequent calls for the same stream, the existing Stream_ID is returned.
-    A warning is logged if the caller provides a unit_id that differs from the
-    stored Channel.Unit_ID — the stored value is authoritative.
+    If the caller provides a ``unit_id`` or ``value_kind_id`` that differs from
+    the stored Channel, ``ConflictError`` (HTTP 409) is raised.
     """
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT [Stream_ID], [Unit_ID] FROM [dbo].[Channel]
+        SELECT [Stream_ID], [Unit_ID], [ValueKind_ID] FROM [dbo].[Channel]
         WHERE [SignalInterface_ID] = ?
           AND [TagName] = ?
           AND [Parameter_ID] = ?
@@ -137,18 +137,20 @@ def find_or_create_sensor_metadata(
     )
     row = cursor.fetchone()
     if row is not None:
-        stream_id, stored_unit_id = int(row[0]), row[1]
-        if (
-            unit_id is not None
-            and stored_unit_id is not None
-            and unit_id != stored_unit_id
+        stream_id = int(row[0])
+        stored_unit_id = row[1]
+        stored_value_kind_id = row[2]
+        if unit_id is not None and (
+            stored_unit_id is None or int(unit_id) != int(stored_unit_id)
         ):
-            logger.warning(
-                "Unit mismatch for Channel %d: stored Unit_ID=%d but caller provided Unit_ID=%d. "
-                "The stored value is authoritative — check your import config.",
-                stream_id,
-                stored_unit_id,
-                unit_id,
+            raise ConflictError(
+                f"Unit mismatch for Channel {stream_id}: stored Unit_ID={stored_unit_id} "
+                f"but ingest provided Unit_ID={unit_id}."
+            )
+        if stored_value_kind_id is not None and int(value_kind_id) != int(stored_value_kind_id):
+            raise ConflictError(
+                f"ValueKind mismatch for Channel {stream_id}: stored ValueKind_ID={stored_value_kind_id} "
+                f"but ingest provided ValueKind_ID={value_kind_id}."
             )
         return stream_id
 
@@ -319,13 +321,14 @@ def find_or_create_analysis_series(
     primary key is a shared Stream_ID. On first measurement, a Stream row
     (StreamKind=Lab) is inserted to mint the Stream_ID, then an AnalysisSeries row
     is created with that Stream_ID as its PK and Unit_ID / Name stored. On
-    subsequent calls for the same series identity, the existing Stream_ID is
-    returned and Unit_ID / Name are NOT updated (immutable for the series).
+    subsequent calls for the same series identity, if ``unit_id`` differs from
+    the stored ``Unit_ID``, ``ConflictError`` (HTTP 409) is raised; otherwise the
+    existing Stream_ID is returned and Unit_ID / Name are NOT updated.
     """
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT [Stream_ID]
+        SELECT [Stream_ID], [Unit_ID]
         FROM [dbo].[AnalysisSeries]
         WHERE [Parameter_ID] = ?
           AND (([SamplingPoint_ID] IS NULL AND ? IS NULL) OR [SamplingPoint_ID] = ?)
@@ -341,7 +344,14 @@ def find_or_create_analysis_series(
     )
     row = cursor.fetchone()
     if row is not None:
-        return int(row[0])
+        stream_id = int(row[0])
+        stored_unit_id = row[1]
+        if stored_unit_id is None or int(unit_id) != int(stored_unit_id):
+            raise ConflictError(
+                f"Unit mismatch for AnalysisSeries {stream_id}: stored Unit_ID={stored_unit_id} "
+                f"but ingest provided Unit_ID={unit_id}."
+            )
+        return stream_id
 
     stream_id = _insert_stream(cursor, _STREAM_KIND_LAB)
     cursor.execute(

@@ -12,6 +12,7 @@ import uuid
 from pathlib import Path
 
 import pytest
+import yaml
 
 pyodbc = pytest.importorskip("pyodbc")
 
@@ -20,13 +21,20 @@ from api.config import settings  # noqa: E402
 from tests.tenancy.test_migration import _run  # noqa: E402
 
 _ROOT = Path(__file__).resolve().parents[2]
+_SCHEMA_VERSION = str(
+    yaml.safe_load((_ROOT / "schema_dictionary" / "version.yaml").read_text())["schema_version"]
+)
+_SCHEMA_SCRIPTS = [
+    _ROOT / "sql_generation_scripts" / f"v{_SCHEMA_VERSION}_{part}_mssql.sql"
+    for part in ("create", "seed", "security")
+]
 _INIT_SCRIPTS = [
-    _ROOT / "sql_generation_scripts" / "v2.8.0_create_mssql.sql",
-    _ROOT / "sql_generation_scripts" / "v2.8.0_seed_mssql.sql",
+    _ROOT / "sql_generation_scripts" / f"v{_SCHEMA_VERSION}_create_mssql.sql",
+    _ROOT / "sql_generation_scripts" / f"v{_SCHEMA_VERSION}_seed_mssql.sql",
     _ROOT / "sql" / "seed_demo.sql",
     _ROOT / "sql" / "seed_presentation.sql",
     _ROOT / "sql" / "seed_calibration_demo.sql",
-    _ROOT / "sql_generation_scripts" / "v2.8.0_security_mssql.sql",
+    _ROOT / "sql_generation_scripts" / f"v{_SCHEMA_VERSION}_security_mssql.sql",
 ]
 
 _SAFE_TEST_DB_RE = re.compile(r"^(test_|scratch_|records_|migration_)[A-Za-z0-9_]+$")
@@ -92,7 +100,7 @@ def pytest_collection_modifyitems(items):
 
 @pytest.fixture(scope="session")
 def scratch_tenancy_db() -> str:
-    """Session-scoped seeded v2.8.0 scratch database for tenancy tests."""
+    """Session-scoped seeded scratch database (current schema version) for tenancy tests."""
     master_str = _ensure_mssql_reachable()
     scratch_name = assert_safe_test_db(f"scratch_tenancy_{uuid.uuid4().hex[:8]}")
 
@@ -195,15 +203,9 @@ def fresh_org(odbc_str):
     raw.close()
 
 
-_V280_SCRIPTS = [
-    Path(__file__).parent.parent.parent / "sql_generation_scripts" / f"v2.8.0_{part}_mssql.sql"
-    for part in ("create", "seed", "security")
-]
-
-
 @pytest.fixture(scope="module")
 def db(odbc_str):
-    """A scratch database holding the v2.8.0 schema, one organization and one site."""
+    """A scratch database holding the current schema version, one organization and one site."""
     assert_safe_test_db(_extract_db_name(odbc_str))
     name = assert_safe_test_db(f"records_{uuid.uuid4().hex[:8]}")
     master = pyodbc.connect(re.sub(r"DATABASE=[^;]*;", "DATABASE=master;", odbc_str), autocommit=True)
@@ -213,7 +215,7 @@ def db(odbc_str):
         master.execute(f"CREATE DATABASE [{name}]")
         created = True
         conn = pyodbc.connect(re.sub(r"DATABASE=[^;]*;", f"DATABASE={name};", odbc_str), autocommit=True)
-        for script in _V280_SCRIPTS:
+        for script in _SCHEMA_SCRIPTS:
             _run(conn, script)
         _run(
             conn,
