@@ -11,6 +11,11 @@ view:
     the equipment-resolution join predicates are otherwise unchanged. The
     filtered unique index UQ_ChannelPortHistory_ActiveRow guarantees at most one
     active row per channel, so this view returns exactly one row per Channel.
+    Note: this is a current-state convenience view that resolves the current
+    port only (ValidTo IS NULL). Historical and point-in-time queries must NOT
+    use vw_ChannelResolved; they must join [dbo].[Channel] directly and bracket
+    [dbo].[ChannelPortHistory] at o.[Timestamp]
+    (cph.[ValidFrom] <= o.[Timestamp] AND (cph.[ValidTo] IS NULL OR cph.[ValidTo] > o.[Timestamp])).
   columns:
     - name: Stream_ID
       sql_data_type: INT

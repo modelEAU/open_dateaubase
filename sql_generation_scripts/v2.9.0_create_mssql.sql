@@ -1,6 +1,6 @@
 -- Baseline CREATE script for schema v2.9.0
 -- Platform: mssql
--- Generated: 2026-12-16 23:59:47 UTC
+-- Generated: 2026-12-17 20:05:04 UTC
 
 CREATE TABLE [dbo].[AnnotationKind] (
     [AnnotationKind_ID] INT NOT NULL,
@@ -1356,6 +1356,52 @@ ALTER TABLE [dbo].[Watershed] ADD CONSTRAINT [FK_Watershed_ParentWatershed_ID] F
 
 -- Views
 GO
+CREATE OR ALTER VIEW [dbo].[vw_ChannelEquipmentAtTime] AS
+WITH channel_wiring AS (
+    SELECT
+        o.[Observation_ID] AS ObservationID,
+        c.[Stream_ID]      AS ChannelID,
+        o.[Timestamp]      AS Timestamp,
+        c.[SignalInterface_ID],
+        cph.[SignalInterfacePort_ID],
+        ewh.[Equipment_ID] AS EquipmentID,
+        ROW_NUMBER() OVER (
+            PARTITION BY o.[Observation_ID]
+            ORDER BY
+                CASE WHEN ewh.[SignalInterfacePort_ID] IS NOT NULL THEN 0 ELSE 1 END,
+                ewh.[ValidFrom] DESC
+        ) AS rn,
+        COUNT(ewh.[EquipmentWiringHistory_ID]) OVER (PARTITION BY o.[Observation_ID]) AS match_count
+    FROM [dbo].[Observation] o
+    JOIN [dbo].[Channel] c                      ON c.[Stream_ID]             = o.[Channel_ID]
+    LEFT JOIN [dbo].[ChannelPortHistory] cph    ON cph.[Channel_ID]          = c.[Stream_ID]
+                                                AND cph.[ValidFrom]          <= o.[Timestamp]
+                                                AND (cph.[ValidTo] IS NULL OR cph.[ValidTo] > o.[Timestamp])
+    LEFT JOIN [dbo].[EquipmentWiringHistory] ewh ON ewh.[SignalInterface_ID] = c.[SignalInterface_ID]
+                                                AND (
+                                                     ewh.[SignalInterfacePort_ID] = cph.[SignalInterfacePort_ID]
+                                                     OR (ewh.[SignalInterfacePort_ID] IS NULL AND cph.[SignalInterfacePort_ID] IS NULL)
+                                                     OR cph.[SignalInterfacePort_ID] IS NULL
+                                                    )
+                                                AND ewh.[ValidFrom] <= o.[Timestamp]
+                                                AND (ewh.[ValidTo] IS NULL OR ewh.[ValidTo] > o.[Timestamp])
+)
+SELECT
+    cw.ObservationID,
+    cw.ChannelID,
+    cw.Timestamp,
+    CASE WHEN cw.match_count > 1 AND cw.[SignalInterfacePort_ID] IS NULL THEN NULL ELSE cw.EquipmentID END AS EquipmentID,
+    CASE WHEN cw.match_count > 1 AND cw.[SignalInterfacePort_ID] IS NULL THEN NULL ELSE e.[Identifier] END AS EquipmentName,
+    CASE
+        WHEN cw.EquipmentID IS NULL AND cw.match_count = 0 THEN N'unlinked'
+        WHEN cw.match_count > 1 AND cw.[SignalInterfacePort_ID] IS NULL THEN N'ambiguous'
+        ELSE N'resolved'
+    END AS Resolution
+FROM channel_wiring cw
+LEFT JOIN [dbo].[Equipment] e ON e.[Equipment_ID] = cw.EquipmentID
+WHERE cw.rn = 1;
+
+GO
 CREATE OR ALTER VIEW [dbo].[vw_ChannelResolved] AS
 SELECT
     c.[Stream_ID],
@@ -1373,6 +1419,58 @@ FROM [dbo].[Channel] c
 LEFT JOIN [dbo].[ChannelPortHistory] cph
     ON cph.[Channel_ID] = c.[Stream_ID]
     AND cph.[ValidTo] IS NULL;
+
+GO
+CREATE OR ALTER VIEW [dbo].[vw_ChannelStatus] AS
+WITH status_wiring AS (
+    SELECT
+        statusC.[Stream_ID]       AS StatusChannelID,
+        valueC.[Stream_ID]        AS MeasurementChannelID,
+        p.[Parameter]             AS MeasurementParameter,
+        o.[Timestamp]             AS Timestamp,
+        CAST(v.[Value] AS INT)    AS StatusCodeID,
+        cph.[SignalInterfacePort_ID],
+        ewh.[Equipment_ID]        AS EquipmentID,
+        ROW_NUMBER() OVER (
+            PARTITION BY o.[Observation_ID]
+            ORDER BY
+                CASE WHEN ewh.[SignalInterfacePort_ID] IS NOT NULL THEN 0 ELSE 1 END,
+                ewh.[ValidFrom] DESC
+        ) AS rn,
+        COUNT(ewh.[EquipmentWiringHistory_ID]) OVER (PARTITION BY o.[Observation_ID]) AS match_count
+    FROM [dbo].[Value] v
+    JOIN [dbo].[Observation]   o       ON o.[Observation_ID]   = v.[Observation_ID]
+    JOIN [dbo].[Channel]       statusC ON statusC.[Stream_ID]  = o.[Channel_ID]
+    JOIN [dbo].[ChannelKind]   role    ON role.[ChannelKind_ID] = statusC.[ChannelKind_ID]
+    JOIN [dbo].[Channel]       valueC  ON valueC.[Stream_ID]   = statusC.[ParentChannel_ID]
+    JOIN [dbo].[Parameter]     p       ON p.[Parameter_ID]     = valueC.[Parameter_ID]
+    LEFT JOIN [dbo].[ChannelPortHistory] cph
+           ON cph.[Channel_ID] = valueC.[Stream_ID]
+          AND cph.[ValidFrom] <= o.[Timestamp]
+          AND (cph.[ValidTo] IS NULL OR cph.[ValidTo] > o.[Timestamp])
+    LEFT JOIN [dbo].[EquipmentWiringHistory] ewh
+           ON ewh.[SignalInterface_ID] = valueC.[SignalInterface_ID]
+          AND (
+               ewh.[SignalInterfacePort_ID] = cph.[SignalInterfacePort_ID]
+               OR (ewh.[SignalInterfacePort_ID] IS NULL AND cph.[SignalInterfacePort_ID] IS NULL)
+               OR cph.[SignalInterfacePort_ID] IS NULL
+              )
+          AND ewh.[ValidFrom] <= o.[Timestamp]
+          AND (ewh.[ValidTo] IS NULL OR ewh.[ValidTo] > o.[Timestamp])
+    WHERE role.[Name] = N'Status'
+      AND statusC.[ParentChannel_ID] IS NOT NULL
+)
+SELECT
+    sw.StatusChannelID,
+    sw.MeasurementChannelID,
+    CASE WHEN sw.match_count > 1 AND sw.[SignalInterfacePort_ID] IS NULL THEN NULL ELSE sw.EquipmentID END AS EquipmentID,
+    CASE WHEN sw.match_count > 1 AND sw.[SignalInterfacePort_ID] IS NULL THEN NULL ELSE e.[Identifier] END AS EquipmentName,
+    sw.MeasurementParameter,
+    sw.Timestamp,
+    sw.StatusCodeID
+FROM status_wiring sw
+LEFT JOIN [dbo].[Equipment] e ON e.[Equipment_ID] = sw.EquipmentID
+WHERE sw.rn = 1;
 
 GO
 CREATE OR ALTER VIEW [dbo].[vw_DeploymentCoherence] AS
@@ -1400,6 +1498,56 @@ LEFT JOIN [dbo].[Site] dsite           ON dsite.[Site_ID] = dlh.[Site_ID]
 LEFT JOIN [dbo].[Site] esite           ON esite.[Site_ID] = sp.[Site_ID]
 WHERE dlh.[ValidTo] IS NULL
   AND sp.[Site_ID] <> dlh.[Site_ID];
+
+GO
+CREATE OR ALTER VIEW [dbo].[vw_DeviceStatus] AS
+WITH device_wiring AS (
+    SELECT
+        statusC.[Stream_ID]        AS StatusChannelID,
+        o.[Timestamp]              AS Timestamp,
+        CAST(v.[Value] AS INT)     AS StatusCodeID,
+        cph.[SignalInterfacePort_ID],
+        ewh.[Equipment_ID]         AS EquipmentID,
+        ROW_NUMBER() OVER (
+            PARTITION BY o.[Observation_ID]
+            ORDER BY
+                CASE WHEN ewh.[SignalInterfacePort_ID] IS NOT NULL THEN 0 ELSE 1 END,
+                ewh.[ValidFrom] DESC
+        ) AS rn,
+        COUNT(ewh.[EquipmentWiringHistory_ID]) OVER (PARTITION BY o.[Observation_ID]) AS match_count
+    FROM [dbo].[Value] v
+    JOIN [dbo].[Observation]  o       ON o.[Observation_ID]   = v.[Observation_ID]
+    JOIN [dbo].[Channel]      statusC ON statusC.[Stream_ID]  = o.[Channel_ID]
+    JOIN [dbo].[ChannelKind]  role    ON role.[ChannelKind_ID] = statusC.[ChannelKind_ID]
+    JOIN [dbo].[Channel]      valueC  ON valueC.[Stream_ID]   = statusC.[ParentChannel_ID]
+    LEFT JOIN [dbo].[ChannelPortHistory] cph
+           ON cph.[Channel_ID] = valueC.[Stream_ID]
+          AND cph.[ValidFrom] <= o.[Timestamp]
+          AND (cph.[ValidTo] IS NULL OR cph.[ValidTo] > o.[Timestamp])
+    LEFT JOIN [dbo].[EquipmentWiringHistory] ewh
+           ON ewh.[SignalInterface_ID] = valueC.[SignalInterface_ID]
+          AND (
+               ewh.[SignalInterfacePort_ID] = cph.[SignalInterfacePort_ID]
+               OR (ewh.[SignalInterfacePort_ID] IS NULL AND cph.[SignalInterfacePort_ID] IS NULL)
+               OR cph.[SignalInterfacePort_ID] IS NULL
+              )
+          AND ewh.[ValidFrom] <= o.[Timestamp]
+          AND (ewh.[ValidTo] IS NULL OR ewh.[ValidTo] > o.[Timestamp])
+    WHERE role.[Name] = N'Status'
+)
+SELECT
+    dw.StatusChannelID,
+    e.[Equipment_ID]           AS EquipmentID,
+    e.[Identifier]             AS EquipmentName,
+    dw.Timestamp,
+    dw.StatusCodeID
+FROM device_wiring dw
+JOIN [dbo].[Equipment] e
+  ON e.[Equipment_ID] = CASE
+         WHEN dw.match_count > 1 AND dw.[SignalInterfacePort_ID] IS NULL THEN NULL
+         ELSE dw.EquipmentID
+     END
+WHERE dw.rn = 1;
 
 GO
 CREATE OR ALTER VIEW [dbo].[vw_InactiveParentReferences] AS
@@ -1460,99 +1608,6 @@ WHERE c.[SignalInterface_ID] IS NOT NULL
         AND ewh.[ValidTo] IS NULL
   )
 GROUP BY c.[Stream_ID], c.[TagName], c.[SignalInterface_ID], si.[Name];
-
-GO
-CREATE OR ALTER VIEW [dbo].[vw_ChannelEquipmentAtTime] AS
-WITH channel_wiring AS (
-    SELECT
-        o.[Observation_ID] AS ObservationID,
-        c.[Stream_ID]      AS ChannelID,
-        o.[Timestamp]      AS Timestamp,
-        c.[SignalInterface_ID],
-        c.[SignalInterfacePort_ID],
-        ewh.[Equipment_ID] AS EquipmentID,
-        ROW_NUMBER() OVER (
-            PARTITION BY o.[Observation_ID]
-            ORDER BY
-                CASE WHEN ewh.[SignalInterfacePort_ID] IS NOT NULL THEN 0 ELSE 1 END,
-                ewh.[ValidFrom] DESC
-        ) AS rn,
-        COUNT(*) OVER (PARTITION BY o.[Observation_ID]) AS match_count
-    FROM [dbo].[Observation] o
-    JOIN [dbo].[vw_ChannelResolved] c           ON c.[Stream_ID]            = o.[Channel_ID]
-    LEFT JOIN [dbo].[EquipmentWiringHistory] ewh ON ewh.[SignalInterface_ID] = c.[SignalInterface_ID]
-                                                AND (
-                                                     ewh.[SignalInterfacePort_ID] = c.[SignalInterfacePort_ID]
-                                                     OR (ewh.[SignalInterfacePort_ID] IS NULL AND c.[SignalInterfacePort_ID] IS NULL)
-                                                     OR c.[SignalInterfacePort_ID] IS NULL
-                                                    )
-                                                AND ewh.[ValidFrom] <= o.[Timestamp]
-                                                AND (ewh.[ValidTo] IS NULL OR ewh.[ValidTo] > o.[Timestamp])
-)
-SELECT
-    cw.ObservationID,
-    cw.ChannelID,
-    cw.Timestamp,
-    CASE WHEN cw.match_count > 1 AND cw.[SignalInterfacePort_ID] IS NULL THEN NULL ELSE cw.EquipmentID END AS EquipmentID,
-    e.[Identifier]     AS EquipmentName,
-    CASE
-        WHEN cw.EquipmentID IS NULL AND cw.match_count = 0 THEN N'unlinked'
-        WHEN cw.match_count > 1 AND cw.[SignalInterfacePort_ID] IS NULL THEN N'ambiguous'
-        ELSE N'resolved'
-    END AS Resolution
-FROM channel_wiring cw
-LEFT JOIN [dbo].[Equipment] e ON e.[Equipment_ID] = cw.EquipmentID
-WHERE cw.rn = 1;
-
-GO
-CREATE OR ALTER VIEW [dbo].[vw_ChannelStatus] AS
-SELECT
-    statusC.[Stream_ID]       AS StatusChannelID,
-    valueC.[Stream_ID]        AS MeasurementChannelID,
-    e.[Equipment_ID]          AS EquipmentID,
-    e.[Identifier]            AS EquipmentName,
-    p.[Parameter]             AS MeasurementParameter,
-    o.[Timestamp],
-    CAST(v.[Value] AS INT)    AS StatusCodeID
-FROM [dbo].[Value] v
-JOIN [dbo].[Observation]   o       ON o.[Observation_ID]   = v.[Observation_ID]
-JOIN [dbo].[Channel]       statusC ON statusC.[Stream_ID]  = o.[Channel_ID]
-JOIN [dbo].[ChannelKind]   role    ON role.[ChannelKind_ID] = statusC.[ChannelKind_ID]
-JOIN [dbo].[vw_ChannelResolved] valueC ON valueC.[Stream_ID] = statusC.[ParentChannel_ID]
-JOIN [dbo].[Parameter]     p       ON p.[Parameter_ID]     = valueC.[Parameter_ID]
-LEFT JOIN [dbo].[EquipmentWiringHistory] ewh
-       ON ewh.[SignalInterface_ID] = valueC.[SignalInterface_ID]
-      AND (
-           ewh.[SignalInterfacePort_ID] = valueC.[SignalInterfacePort_ID]
-           OR valueC.[SignalInterfacePort_ID] IS NULL
-          )
-      AND ewh.[ValidTo] IS NULL
-LEFT JOIN [dbo].[Equipment] e ON e.[Equipment_ID] = ewh.[Equipment_ID]
-WHERE role.[Name] = N'Status'
-  AND statusC.[ParentChannel_ID] IS NOT NULL;
-
-GO
-CREATE OR ALTER VIEW [dbo].[vw_DeviceStatus] AS
-SELECT
-    statusC.[Stream_ID]        AS StatusChannelID,
-    e.[Equipment_ID]           AS EquipmentID,
-    e.[Identifier]             AS EquipmentName,
-    o.[Timestamp],
-    CAST(v.[Value] AS INT)     AS StatusCodeID
-FROM [dbo].[Value] v
-JOIN [dbo].[Observation]  o       ON o.[Observation_ID]   = v.[Observation_ID]
-JOIN [dbo].[Channel]      statusC ON statusC.[Stream_ID]  = o.[Channel_ID]
-JOIN [dbo].[ChannelKind]  role    ON role.[ChannelKind_ID] = statusC.[ChannelKind_ID]
-JOIN [dbo].[vw_ChannelResolved] valueC ON valueC.[Stream_ID] = statusC.[ParentChannel_ID]
-JOIN [dbo].[EquipmentWiringHistory] ewh
-       ON ewh.[SignalInterface_ID] = valueC.[SignalInterface_ID]
-      AND (
-           ewh.[SignalInterfacePort_ID] = valueC.[SignalInterfacePort_ID]
-           OR valueC.[SignalInterfacePort_ID] IS NULL
-          )
-      AND ewh.[ValidTo] IS NULL
-JOIN [dbo].[Equipment]    e       ON e.[Equipment_ID]     = ewh.[Equipment_ID]
-WHERE role.[Name] = N'Status';
 
 GO
 CREATE OR ALTER VIEW [dbo].[vw_ChannelLocationAtTime] AS

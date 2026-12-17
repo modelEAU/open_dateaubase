@@ -7,7 +7,7 @@ Virtual tables defined by SQL queries.
 
 ## vw_ChannelEquipmentAtTime
 
-Resolves, for every Observation, which physical Equipment was wired to the Channel at the time of the observation. Walks EquipmentWiringHistory by matching SignalInterface_ID (and, when the Channel's port is known, SignalInterfacePort_ID) and bracketing (ValidFrom, ValidTo]. When a Channel has no port recorded and multiple Equipment share the interface at the same time, EquipmentID is NULL and Resolution = 'ambiguous'.
+Resolves, for every Observation, which physical Equipment was wired to the Channel at the time of the observation. Temporally brackets both ChannelPortHistory and EquipmentWiringHistory on [ValidFrom, ValidTo) at o.[Timestamp] (matching SignalInterface_ID and, when the Channel's port at o.[Timestamp] is known, SignalInterfacePort_ID). When no wiring row covers o.[Timestamp], EquipmentID and EquipmentName are NULL and Resolution = 'unlinked'. When the Channel has no port at o.[Timestamp] and multiple Equipment share the interface at that time, EquipmentID and EquipmentName are NULL and Resolution = 'ambiguous'.
 
 
 
@@ -20,7 +20,7 @@ WITH channel_wiring AS (
         c.[Stream_ID]      AS ChannelID,
         o.[Timestamp]      AS Timestamp,
         c.[SignalInterface_ID],
-        c.[SignalInterfacePort_ID],
+        cph.[SignalInterfacePort_ID],
         ewh.[Equipment_ID] AS EquipmentID,
         ROW_NUMBER() OVER (
             PARTITION BY o.[Observation_ID]
@@ -28,14 +28,17 @@ WITH channel_wiring AS (
                 CASE WHEN ewh.[SignalInterfacePort_ID] IS NOT NULL THEN 0 ELSE 1 END,
                 ewh.[ValidFrom] DESC
         ) AS rn,
-        COUNT(*) OVER (PARTITION BY o.[Observation_ID]) AS match_count
+        COUNT(ewh.[EquipmentWiringHistory_ID]) OVER (PARTITION BY o.[Observation_ID]) AS match_count
     FROM [dbo].[Observation] o
-    JOIN [dbo].[vw_ChannelResolved] c           ON c.[Stream_ID]            = o.[Channel_ID]
+    JOIN [dbo].[Channel] c                      ON c.[Stream_ID]             = o.[Channel_ID]
+    LEFT JOIN [dbo].[ChannelPortHistory] cph    ON cph.[Channel_ID]          = c.[Stream_ID]
+                                                AND cph.[ValidFrom]          <= o.[Timestamp]
+                                                AND (cph.[ValidTo] IS NULL OR cph.[ValidTo] > o.[Timestamp])
     LEFT JOIN [dbo].[EquipmentWiringHistory] ewh ON ewh.[SignalInterface_ID] = c.[SignalInterface_ID]
                                                 AND (
-                                                     ewh.[SignalInterfacePort_ID] = c.[SignalInterfacePort_ID]
-                                                     OR (ewh.[SignalInterfacePort_ID] IS NULL AND c.[SignalInterfacePort_ID] IS NULL)
-                                                     OR c.[SignalInterfacePort_ID] IS NULL
+                                                     ewh.[SignalInterfacePort_ID] = cph.[SignalInterfacePort_ID]
+                                                     OR (ewh.[SignalInterfacePort_ID] IS NULL AND cph.[SignalInterfacePort_ID] IS NULL)
+                                                     OR cph.[SignalInterfacePort_ID] IS NULL
                                                     )
                                                 AND ewh.[ValidFrom] <= o.[Timestamp]
                                                 AND (ewh.[ValidTo] IS NULL OR ewh.[ValidTo] > o.[Timestamp])
@@ -45,7 +48,7 @@ SELECT
     cw.ChannelID,
     cw.Timestamp,
     CASE WHEN cw.match_count > 1 AND cw.[SignalInterfacePort_ID] IS NULL THEN NULL ELSE cw.EquipmentID END AS EquipmentID,
-    e.[Identifier]     AS EquipmentName,
+    CASE WHEN cw.match_count > 1 AND cw.[SignalInterfacePort_ID] IS NULL THEN NULL ELSE e.[Identifier] END AS EquipmentName,
     CASE
         WHEN cw.EquipmentID IS NULL AND cw.match_count = 0 THEN N'unlinked'
         WHEN cw.match_count > 1 AND cw.[SignalInterfacePort_ID] IS NULL THEN N'ambiguous'
@@ -65,8 +68,8 @@ WHERE cw.rn = 1
 | ObservationID | BIGINT | `ObservationID` | Observation row |
 | ChannelID | INT | `ChannelID` | Channel this observation belongs to |
 | Timestamp | DATETIME2(7) | `Timestamp` | Observation timestamp used for resolution |
-| EquipmentID | INT | `EquipmentID` | Equipment wired at this time (NULL if unresolved / ambiguous) |
-| EquipmentName | NVARCHAR(200) | `EquipmentName` | Identifier of the resolved equipment |
+| EquipmentID | INT | `EquipmentID` | Equipment wired at this time (NULL if unlinked or ambiguous) |
+| EquipmentName | NVARCHAR(200) | `EquipmentName` | Identifier of the resolved equipment (NULL if unlinked or ambiguous) |
 | Resolution | NVARCHAR(20) | `Resolution` | 'resolved' | 'unlinked' | 'ambiguous' |
 
 <span id="vw_ChannelLocationAtTime"></span>
@@ -119,7 +122,7 @@ LEFT JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = elh.[SamplingPoint
 
 ## vw_ChannelResolved
 
-Channel with its current SignalInterfacePort resolved from the active ChannelPortHistory row (ValidTo IS NULL). Replaces the former denormalised Channel.SignalInterfacePort_ID column: there is exactly one source of truth (ChannelPortHistory) so the port can never drift. Every read that needs the current port selects FROM this view instead of FROM the Channel base table; the equipment-resolution join predicates are otherwise unchanged. The filtered unique index UQ_ChannelPortHistory_ActiveRow guarantees at most one active row per channel, so this view returns exactly one row per Channel.
+Channel with its current SignalInterfacePort resolved from the active ChannelPortHistory row (ValidTo IS NULL). Replaces the former denormalised Channel.SignalInterfacePort_ID column: there is exactly one source of truth (ChannelPortHistory) so the port can never drift. Every read that needs the current port selects FROM this view instead of FROM the Channel base table; the equipment-resolution join predicates are otherwise unchanged. The filtered unique index UQ_ChannelPortHistory_ActiveRow guarantees at most one active row per channel, so this view returns exactly one row per Channel. Note: this is a current-state convenience view that resolves the current port only (ValidTo IS NULL). Historical and point-in-time queries must NOT use vw_ChannelResolved; they must join [dbo].[Channel] directly and bracket [dbo].[ChannelPortHistory] at o.[Timestamp] (cph.[ValidFrom] <= o.[Timestamp] AND (cph.[ValidTo] IS NULL OR cph.[ValidTo] > o.[Timestamp])).
 
 
 
@@ -166,37 +169,62 @@ LEFT JOIN [dbo].[ChannelPortHistory] cph
 
 ## vw_ChannelStatus
 
-Per-channel sensor status view. A status channel is a Channel whose ChannelRole = Status and whose ParentChannel_ID points at the measured value Channel. The equipment behind the value channel is resolved via the new EquipmentWiringHistory table (v4.0.0).
+Per-channel sensor status view. A status channel is a Channel whose ChannelKind = Status and whose ParentChannel_ID points at the measured value Channel. For each status observation, resolves the equipment behind the parent value channel temporally at o.[Timestamp] by bracketing both ChannelPortHistory and EquipmentWiringHistory on [ValidFrom, ValidTo). When no wiring covers o.[Timestamp] or wiring is ambiguous across multiple equipment with no recorded port, EquipmentID and EquipmentName are NULL and rows are never duplicated.
 
 
 
 **View Definition:**
 
 ```sql
+WITH status_wiring AS (
+    SELECT
+        statusC.[Stream_ID]       AS StatusChannelID,
+        valueC.[Stream_ID]        AS MeasurementChannelID,
+        p.[Parameter]             AS MeasurementParameter,
+        o.[Timestamp]             AS Timestamp,
+        CAST(v.[Value] AS INT)    AS StatusCodeID,
+        cph.[SignalInterfacePort_ID],
+        ewh.[Equipment_ID]        AS EquipmentID,
+        ROW_NUMBER() OVER (
+            PARTITION BY o.[Observation_ID]
+            ORDER BY
+                CASE WHEN ewh.[SignalInterfacePort_ID] IS NOT NULL THEN 0 ELSE 1 END,
+                ewh.[ValidFrom] DESC
+        ) AS rn,
+        COUNT(ewh.[EquipmentWiringHistory_ID]) OVER (PARTITION BY o.[Observation_ID]) AS match_count
+    FROM [dbo].[Value] v
+    JOIN [dbo].[Observation]   o       ON o.[Observation_ID]   = v.[Observation_ID]
+    JOIN [dbo].[Channel]       statusC ON statusC.[Stream_ID]  = o.[Channel_ID]
+    JOIN [dbo].[ChannelKind]   role    ON role.[ChannelKind_ID] = statusC.[ChannelKind_ID]
+    JOIN [dbo].[Channel]       valueC  ON valueC.[Stream_ID]   = statusC.[ParentChannel_ID]
+    JOIN [dbo].[Parameter]     p       ON p.[Parameter_ID]     = valueC.[Parameter_ID]
+    LEFT JOIN [dbo].[ChannelPortHistory] cph
+           ON cph.[Channel_ID] = valueC.[Stream_ID]
+          AND cph.[ValidFrom] <= o.[Timestamp]
+          AND (cph.[ValidTo] IS NULL OR cph.[ValidTo] > o.[Timestamp])
+    LEFT JOIN [dbo].[EquipmentWiringHistory] ewh
+           ON ewh.[SignalInterface_ID] = valueC.[SignalInterface_ID]
+          AND (
+               ewh.[SignalInterfacePort_ID] = cph.[SignalInterfacePort_ID]
+               OR (ewh.[SignalInterfacePort_ID] IS NULL AND cph.[SignalInterfacePort_ID] IS NULL)
+               OR cph.[SignalInterfacePort_ID] IS NULL
+              )
+          AND ewh.[ValidFrom] <= o.[Timestamp]
+          AND (ewh.[ValidTo] IS NULL OR ewh.[ValidTo] > o.[Timestamp])
+    WHERE role.[Name] = N'Status'
+      AND statusC.[ParentChannel_ID] IS NOT NULL
+)
 SELECT
-    statusC.[Stream_ID]       AS StatusChannelID,
-    valueC.[Stream_ID]        AS MeasurementChannelID,
-    e.[Equipment_ID]          AS EquipmentID,
-    e.[Identifier]            AS EquipmentName,
-    p.[Parameter]             AS MeasurementParameter,
-    o.[Timestamp],
-    CAST(v.[Value] AS INT)    AS StatusCodeID
-FROM [dbo].[Value] v
-JOIN [dbo].[Observation]   o       ON o.[Observation_ID]   = v.[Observation_ID]
-JOIN [dbo].[Channel]       statusC ON statusC.[Stream_ID]  = o.[Channel_ID]
-JOIN [dbo].[ChannelKind]   role    ON role.[ChannelKind_ID] = statusC.[ChannelKind_ID]
-JOIN [dbo].[vw_ChannelResolved] valueC ON valueC.[Stream_ID] = statusC.[ParentChannel_ID]
-JOIN [dbo].[Parameter]     p       ON p.[Parameter_ID]     = valueC.[Parameter_ID]
-LEFT JOIN [dbo].[EquipmentWiringHistory] ewh
-       ON ewh.[SignalInterface_ID] = valueC.[SignalInterface_ID]
-      AND (
-           ewh.[SignalInterfacePort_ID] = valueC.[SignalInterfacePort_ID]
-           OR valueC.[SignalInterfacePort_ID] IS NULL
-          )
-      AND ewh.[ValidTo] IS NULL
-LEFT JOIN [dbo].[Equipment] e ON e.[Equipment_ID] = ewh.[Equipment_ID]
-WHERE role.[Name] = N'Status'
-  AND statusC.[ParentChannel_ID] IS NOT NULL
+    sw.StatusChannelID,
+    sw.MeasurementChannelID,
+    CASE WHEN sw.match_count > 1 AND sw.[SignalInterfacePort_ID] IS NULL THEN NULL ELSE sw.EquipmentID END AS EquipmentID,
+    CASE WHEN sw.match_count > 1 AND sw.[SignalInterfacePort_ID] IS NULL THEN NULL ELSE e.[Identifier] END AS EquipmentName,
+    sw.MeasurementParameter,
+    sw.Timestamp,
+    sw.StatusCodeID
+FROM status_wiring sw
+LEFT JOIN [dbo].[Equipment] e ON e.[Equipment_ID] = sw.EquipmentID
+WHERE sw.rn = 1
 
 ```
 
@@ -207,8 +235,8 @@ WHERE role.[Name] = N'Status'
 |--------|----------|--------------|-------------|
 | StatusChannelID | INT | `StatusChannelID` | Stream_ID of the status time series (Channel PK is now Stream_ID) |
 | MeasurementChannelID | INT | `MeasurementChannelID` | Stream_ID of the measurement channel this status describes |
-| EquipmentID | INT | `EquipmentID` | Equipment ID currently wired to the measurement channel (NULL if unresolved) |
-| EquipmentName | NVARCHAR(200) | `EquipmentName` | Identifier of the currently-linked equipment |
+| EquipmentID | INT | `EquipmentID` | Equipment ID wired to the measurement channel at o.[Timestamp] (NULL if unlinked or ambiguous) |
+| EquipmentName | NVARCHAR(200) | `EquipmentName` | Identifier of the equipment wired to the measurement channel at o.[Timestamp] (NULL if unlinked or ambiguous) |
 | MeasurementParameter | NVARCHAR(100) | `MeasurementParameter` | Name of the measured parameter (TSS, pH, etc.) |
 | Timestamp | DATETIME2(7) | `Timestamp` | Timestamp of the status observation |
 | StatusCodeID | INT | `StatusCodeID` | Raw integer status code stored in the status Channel's Value rows |
@@ -271,33 +299,60 @@ WHERE dlh.[ValidTo] IS NULL
 
 ## vw_DeviceStatus
 
-Device-level status view. Finds status channels through the v4.0.0 SignalInterface + EquipmentWiringHistory chain: a status Channel (ChannelRole = Status) inherits its equipment from the parent value Channel's current wiring. Replaces the port-centric v3.0.0 join.
+Device-level status view. Finds status channels through the SignalInterface + ChannelPortHistory + EquipmentWiringHistory chain: a status Channel (ChannelKind = Status) inherits its equipment from the parent value Channel's wiring temporally at o.[Timestamp] by bracketing both ChannelPortHistory and EquipmentWiringHistory on [ValidFrom, ValidTo). Unlinked or ambiguous observations are excluded so rows are never duplicated or misattributed.
 
 
 
 **View Definition:**
 
 ```sql
+WITH device_wiring AS (
+    SELECT
+        statusC.[Stream_ID]        AS StatusChannelID,
+        o.[Timestamp]              AS Timestamp,
+        CAST(v.[Value] AS INT)     AS StatusCodeID,
+        cph.[SignalInterfacePort_ID],
+        ewh.[Equipment_ID]         AS EquipmentID,
+        ROW_NUMBER() OVER (
+            PARTITION BY o.[Observation_ID]
+            ORDER BY
+                CASE WHEN ewh.[SignalInterfacePort_ID] IS NOT NULL THEN 0 ELSE 1 END,
+                ewh.[ValidFrom] DESC
+        ) AS rn,
+        COUNT(ewh.[EquipmentWiringHistory_ID]) OVER (PARTITION BY o.[Observation_ID]) AS match_count
+    FROM [dbo].[Value] v
+    JOIN [dbo].[Observation]  o       ON o.[Observation_ID]   = v.[Observation_ID]
+    JOIN [dbo].[Channel]      statusC ON statusC.[Stream_ID]  = o.[Channel_ID]
+    JOIN [dbo].[ChannelKind]  role    ON role.[ChannelKind_ID] = statusC.[ChannelKind_ID]
+    JOIN [dbo].[Channel]      valueC  ON valueC.[Stream_ID]   = statusC.[ParentChannel_ID]
+    LEFT JOIN [dbo].[ChannelPortHistory] cph
+           ON cph.[Channel_ID] = valueC.[Stream_ID]
+          AND cph.[ValidFrom] <= o.[Timestamp]
+          AND (cph.[ValidTo] IS NULL OR cph.[ValidTo] > o.[Timestamp])
+    LEFT JOIN [dbo].[EquipmentWiringHistory] ewh
+           ON ewh.[SignalInterface_ID] = valueC.[SignalInterface_ID]
+          AND (
+               ewh.[SignalInterfacePort_ID] = cph.[SignalInterfacePort_ID]
+               OR (ewh.[SignalInterfacePort_ID] IS NULL AND cph.[SignalInterfacePort_ID] IS NULL)
+               OR cph.[SignalInterfacePort_ID] IS NULL
+              )
+          AND ewh.[ValidFrom] <= o.[Timestamp]
+          AND (ewh.[ValidTo] IS NULL OR ewh.[ValidTo] > o.[Timestamp])
+    WHERE role.[Name] = N'Status'
+)
 SELECT
-    statusC.[Stream_ID]        AS StatusChannelID,
+    dw.StatusChannelID,
     e.[Equipment_ID]           AS EquipmentID,
     e.[Identifier]             AS EquipmentName,
-    o.[Timestamp],
-    CAST(v.[Value] AS INT)     AS StatusCodeID
-FROM [dbo].[Value] v
-JOIN [dbo].[Observation]  o       ON o.[Observation_ID]   = v.[Observation_ID]
-JOIN [dbo].[Channel]      statusC ON statusC.[Stream_ID]  = o.[Channel_ID]
-JOIN [dbo].[ChannelKind]  role    ON role.[ChannelKind_ID] = statusC.[ChannelKind_ID]
-JOIN [dbo].[vw_ChannelResolved] valueC ON valueC.[Stream_ID] = statusC.[ParentChannel_ID]
-JOIN [dbo].[EquipmentWiringHistory] ewh
-       ON ewh.[SignalInterface_ID] = valueC.[SignalInterface_ID]
-      AND (
-           ewh.[SignalInterfacePort_ID] = valueC.[SignalInterfacePort_ID]
-           OR valueC.[SignalInterfacePort_ID] IS NULL
-          )
-      AND ewh.[ValidTo] IS NULL
-JOIN [dbo].[Equipment]    e       ON e.[Equipment_ID]     = ewh.[Equipment_ID]
-WHERE role.[Name] = N'Status'
+    dw.Timestamp,
+    dw.StatusCodeID
+FROM device_wiring dw
+JOIN [dbo].[Equipment] e
+  ON e.[Equipment_ID] = CASE
+         WHEN dw.match_count > 1 AND dw.[SignalInterfacePort_ID] IS NULL THEN NULL
+         ELSE dw.EquipmentID
+     END
+WHERE dw.rn = 1
 
 ```
 
@@ -307,8 +362,8 @@ WHERE role.[Name] = N'Status'
 | Column | SQL Type | Source Field | Description |
 |--------|----------|--------------|-------------|
 | StatusChannelID | INT | `StatusChannelID` | Stream_ID of the status time series (Channel PK is now Stream_ID) |
-| EquipmentID | INT | `EquipmentID` | Equipment ID this status describes |
-| EquipmentName | NVARCHAR(200) | `EquipmentName` | Identifier of the equipment |
+| EquipmentID | INT | `EquipmentID` | Equipment ID wired to the parent value channel at o.[Timestamp] |
+| EquipmentName | NVARCHAR(200) | `EquipmentName` | Identifier of the equipment wired at o.[Timestamp] |
 | Timestamp | DATETIME2(7) | `Timestamp` | Timestamp of the status observation |
 | StatusCodeID | INT | `StatusCodeID` | Raw integer status code stored in the status Channel's Value rows |
 

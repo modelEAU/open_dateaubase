@@ -4,12 +4,14 @@ view:
   schema: dbo
   description: >
     Resolves, for every Observation, which physical Equipment was wired to
-    the Channel at the time of the observation. Walks
-    EquipmentWiringHistory by matching SignalInterface_ID (and, when the
-    Channel's port is known, SignalInterfacePort_ID) and bracketing
-    (ValidFrom, ValidTo]. When a Channel has no port recorded and multiple
-    Equipment share the interface at the same time, EquipmentID is NULL
-    and Resolution = 'ambiguous'.
+    the Channel at the time of the observation. Temporally brackets both
+    ChannelPortHistory and EquipmentWiringHistory on [ValidFrom, ValidTo) at
+    o.[Timestamp] (matching SignalInterface_ID and, when the Channel's port
+    at o.[Timestamp] is known, SignalInterfacePort_ID). When no wiring row
+    covers o.[Timestamp], EquipmentID and EquipmentName are NULL and
+    Resolution = 'unlinked'. When the Channel has no port at o.[Timestamp]
+    and multiple Equipment share the interface at that time, EquipmentID and
+    EquipmentName are NULL and Resolution = 'ambiguous'.
   columns:
     - name: ObservationID
       sql_data_type: BIGINT
@@ -22,10 +24,10 @@ view:
       description: "Observation timestamp used for resolution"
     - name: EquipmentID
       sql_data_type: INT
-      description: "Equipment wired at this time (NULL if unresolved / ambiguous)"
+      description: "Equipment wired at this time (NULL if unlinked or ambiguous)"
     - name: EquipmentName
       sql_data_type: NVARCHAR(200)
-      description: "Identifier of the resolved equipment"
+      description: "Identifier of the resolved equipment (NULL if unlinked or ambiguous)"
     - name: Resolution
       sql_data_type: NVARCHAR(20)
       description: "'resolved' | 'unlinked' | 'ambiguous'"
@@ -36,7 +38,7 @@ view:
             c.[Stream_ID]      AS ChannelID,
             o.[Timestamp]      AS Timestamp,
             c.[SignalInterface_ID],
-            c.[SignalInterfacePort_ID],
+            cph.[SignalInterfacePort_ID],
             ewh.[Equipment_ID] AS EquipmentID,
             ROW_NUMBER() OVER (
                 PARTITION BY o.[Observation_ID]
@@ -44,14 +46,17 @@ view:
                     CASE WHEN ewh.[SignalInterfacePort_ID] IS NOT NULL THEN 0 ELSE 1 END,
                     ewh.[ValidFrom] DESC
             ) AS rn,
-            COUNT(*) OVER (PARTITION BY o.[Observation_ID]) AS match_count
+            COUNT(ewh.[EquipmentWiringHistory_ID]) OVER (PARTITION BY o.[Observation_ID]) AS match_count
         FROM [dbo].[Observation] o
-        JOIN [dbo].[vw_ChannelResolved] c           ON c.[Stream_ID]            = o.[Channel_ID]
+        JOIN [dbo].[Channel] c                      ON c.[Stream_ID]             = o.[Channel_ID]
+        LEFT JOIN [dbo].[ChannelPortHistory] cph    ON cph.[Channel_ID]          = c.[Stream_ID]
+                                                    AND cph.[ValidFrom]          <= o.[Timestamp]
+                                                    AND (cph.[ValidTo] IS NULL OR cph.[ValidTo] > o.[Timestamp])
         LEFT JOIN [dbo].[EquipmentWiringHistory] ewh ON ewh.[SignalInterface_ID] = c.[SignalInterface_ID]
                                                     AND (
-                                                         ewh.[SignalInterfacePort_ID] = c.[SignalInterfacePort_ID]
-                                                         OR (ewh.[SignalInterfacePort_ID] IS NULL AND c.[SignalInterfacePort_ID] IS NULL)
-                                                         OR c.[SignalInterfacePort_ID] IS NULL
+                                                         ewh.[SignalInterfacePort_ID] = cph.[SignalInterfacePort_ID]
+                                                         OR (ewh.[SignalInterfacePort_ID] IS NULL AND cph.[SignalInterfacePort_ID] IS NULL)
+                                                         OR cph.[SignalInterfacePort_ID] IS NULL
                                                         )
                                                     AND ewh.[ValidFrom] <= o.[Timestamp]
                                                     AND (ewh.[ValidTo] IS NULL OR ewh.[ValidTo] > o.[Timestamp])
@@ -61,7 +66,7 @@ view:
         cw.ChannelID,
         cw.Timestamp,
         CASE WHEN cw.match_count > 1 AND cw.[SignalInterfacePort_ID] IS NULL THEN NULL ELSE cw.EquipmentID END AS EquipmentID,
-        e.[Identifier]     AS EquipmentName,
+        CASE WHEN cw.match_count > 1 AND cw.[SignalInterfacePort_ID] IS NULL THEN NULL ELSE e.[Identifier] END AS EquipmentName,
         CASE
             WHEN cw.EquipmentID IS NULL AND cw.match_count = 0 THEN N'unlinked'
             WHEN cw.match_count > 1 AND cw.[SignalInterfacePort_ID] IS NULL THEN N'ambiguous'
