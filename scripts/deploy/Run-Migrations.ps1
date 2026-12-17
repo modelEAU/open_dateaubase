@@ -1,4 +1,4 @@
-#Requires -RunAsAdministrator
+﻿#Requires -RunAsAdministrator
 #Requires -Version 5.1
 <#
 .SYNOPSIS
@@ -193,6 +193,13 @@ $MigrationCatalogue = @(
         Script         = 'migrations\v2.7.0_to_v2.8.0_mssql.sql'
         Description    = 'Migration v2.7.0 → v2.8.0'
         RollbackScript = 'migrations\v2.7.0_to_v2.8.0_mssql_rollback.sql'
+    },
+    @{
+        From           = '2.8.0'
+        To             = '2.9.0'
+        Script         = 'migrations\v2.8.0_to_v2.9.0_mssql.sql'
+        Description    = 'Migration v2.8.0 → v2.9.0'
+        RollbackScript = 'migrations\v2.8.0_to_v2.9.0_mssql_rollback.sql'
     }
 )
 

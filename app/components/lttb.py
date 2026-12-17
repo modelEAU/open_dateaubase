@@ -85,14 +85,12 @@ def lttb_indices(timestamps: list, values: list, n_out: int = 1000) -> list[int]
                 if i + 1 == n_out - 3
                 else min(int((i + 2) * bucket_size) + 1, n - 1)
             )
+            prev_v = prev_valid[next_start - 1] if next_start > 0 else None
+            next_v = next_valid[next_end] if next_end < n else None
             fallback_v = (
-                prev_valid[next_start - 1]
-                if next_start > 0 and prev_valid[next_start - 1] is not None
-                else (
-                    next_valid[next_end]
-                    if next_end < n and next_valid[next_end] is not None
-                    else _fallback_at(prev_idx)
-                )
+                prev_v
+                if prev_v is not None
+                else (next_v if next_v is not None else _fallback_at(prev_idx))
             )
             avg_ts, avg_v = _bucket_avg(
                 ts_num, values, next_start, next_end, fallback_v=fallback_v
@@ -163,8 +161,11 @@ def _to_numeric(ts) -> float:
     if isinstance(ts, datetime):
         dt = ts if ts.tzinfo is not None else ts.replace(tzinfo=timezone.utc)
         return float(dt.timestamp())
-    if hasattr(ts, "timestamp"):
-        return float(ts.timestamp())
+    ts_method = getattr(ts, "timestamp", None)
+    if callable(ts_method):
+        raw_ts = ts_method()
+        if isinstance(raw_ts, (int, float)):
+            return float(raw_ts)
     try:
         return float(ts)
     except (TypeError, ValueError):

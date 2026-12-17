@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 import socket
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -99,7 +100,7 @@ def pytest_collection_modifyitems(items):
 
 
 @pytest.fixture(scope="session")
-def scratch_tenancy_db() -> str:
+def scratch_tenancy_db() -> Iterator[str]:
     """Session-scoped seeded scratch database (current schema version) for tenancy tests."""
     master_str = _ensure_mssql_reachable()
     scratch_name = assert_safe_test_db(f"scratch_tenancy_{uuid.uuid4().hex[:8]}")
