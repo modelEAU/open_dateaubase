@@ -78,14 +78,14 @@ class ParameterLookupOut(BaseModel):
 class ParameterIn(BaseModel):
     parameter: str
     description: str | None = None
-    envo_iri: str | None = None
+    ontology_iri: str | None = None
 
 
 class ParameterOut(BaseModel):
     parameter_id: int
     parameter_name: str | None
     description: str | None
-    envo_iri: str | None = None
+    ontology_iri: str | None = None
     value_kind_id: int | None = None
 
 

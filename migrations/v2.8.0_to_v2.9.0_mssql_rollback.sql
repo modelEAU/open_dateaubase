@@ -44,6 +44,47 @@ GO
 ALTER TABLE [dbo].[Channel] DROP COLUMN [UnitParameter_ID];
 GO
 
+-- Revert Parameter seeded ontology IRIs and rename Ontology_IRI -> ENVO_IRI (SCI-01).
+IF COL_LENGTH('dbo.Parameter', 'Ontology_IRI') IS NOT NULL
+BEGIN
+    EXEC sp_executesql N'
+UPDATE [dbo].[Parameter] SET [Ontology_IRI] = N''http://purl.obolibrary.org/obo/ENVO_01001502''
+    WHERE [Parameter_ID] = 1 AND [Ontology_IRI] IS NULL;
+UPDATE [dbo].[Parameter] SET [Ontology_IRI] = N''http://purl.obolibrary.org/obo/ENVO_01000632''
+    WHERE [Parameter_ID] = 2 AND [Ontology_IRI] IS NULL;
+UPDATE [dbo].[Parameter] SET [Ontology_IRI] = N''http://purl.obolibrary.org/obo/ENVO_09200019''
+    WHERE [Parameter_ID] = 3 AND [Ontology_IRI] = N''http://purl.obolibrary.org/obo/PATO_0001842'';
+UPDATE [dbo].[Parameter] SET [Ontology_IRI] = N''http://purl.obolibrary.org/obo/ENVO_01001501''
+    WHERE [Parameter_ID] = 4 AND [Ontology_IRI] = N''http://purl.obolibrary.org/obo/ENVO_09200014'';
+UPDATE [dbo].[Parameter] SET [Ontology_IRI] = N''http://purl.obolibrary.org/obo/ENVO_09200010''
+    WHERE [Parameter_ID] = 5 AND [Ontology_IRI] = N''http://purl.obolibrary.org/obo/PATO_0001757'';
+UPDATE [dbo].[Parameter] SET [Ontology_IRI] = N''http://purl.obolibrary.org/obo/ENVO_01001111''
+    WHERE [Parameter_ID] = 8 AND [Ontology_IRI] = N''http://purl.obolibrary.org/obo/CHEBI_15379'';
+UPDATE [dbo].[Parameter] SET [Ontology_IRI] = N''http://purl.obolibrary.org/obo/ENVO_01001573''
+    WHERE [Parameter_ID] = 9 AND [Ontology_IRI] IS NULL;
+UPDATE [dbo].[Parameter] SET [Ontology_IRI] = N''http://purl.obolibrary.org/obo/CHEBI_49786''
+    WHERE [Parameter_ID] = 11 AND [Ontology_IRI] = N''http://purl.obolibrary.org/obo/CHEBI_28938'';
+UPDATE [dbo].[Parameter] SET [Ontology_IRI] = N''http://purl.obolibrary.org/obo/ENVO_01001020''
+    WHERE [Parameter_ID] = 14 AND [Ontology_IRI] = N''http://purl.obolibrary.org/obo/PATO_0001574'';
+UPDATE [dbo].[Parameter] SET [Ontology_IRI] = NULL
+    WHERE [Parameter_ID] = 15 AND [Ontology_IRI] = N''http://purl.obolibrary.org/obo/PATO_0001595'';
+UPDATE [dbo].[Parameter] SET [Ontology_IRI] = NULL
+    WHERE [Parameter_ID] = 17 AND [Ontology_IRI] = N''http://purl.obolibrary.org/obo/CHEBI_29103'';
+UPDATE [dbo].[Parameter] SET [Ontology_IRI] = NULL
+    WHERE [Parameter_ID] = 19 AND [Ontology_IRI] = N''http://purl.obolibrary.org/obo/CHEBI_16301'';
+UPDATE [dbo].[Parameter] SET [Ontology_IRI] = NULL
+    WHERE [Parameter_ID] = 21 AND [Ontology_IRI] = N''http://purl.obolibrary.org/obo/PATO_0001574'';
+';
+END
+GO
+
+IF COL_LENGTH('dbo.Parameter', 'Ontology_IRI') IS NOT NULL
+   AND COL_LENGTH('dbo.Parameter', 'ENVO_IRI') IS NULL
+BEGIN
+    EXEC sp_rename N'dbo.Parameter.Ontology_IRI', N'ENVO_IRI', N'COLUMN';
+END
+GO
+
 COMMIT TRANSACTION;
 GO
 

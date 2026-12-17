@@ -1,6 +1,6 @@
 -- Baseline CREATE script for schema v2.9.0
 -- Platform: mssql
--- Generated: 2026-12-16 23:59:47 UTC
+-- Generated: 2026-12-17 19:47:11 UTC
 
 CREATE TABLE [dbo].[AnnotationKind] (
     [AnnotationKind_ID] INT NOT NULL,
@@ -705,7 +705,7 @@ CREATE TABLE [dbo].[Parameter] (
     [Parameter_ID] INT IDENTITY(1,1) NOT NULL,
     [Parameter] NVARCHAR(100),
     [Description] NVARCHAR(MAX),
-    [ENVO_IRI] NVARCHAR(256),
+    [Ontology_IRI] NVARCHAR(256),
     [ValueKind_ID] INT NOT NULL DEFAULT 1,
     [QUDT_QuantityKind_IRI] NVARCHAR(256),
     CONSTRAINT [PK_Parameter] PRIMARY KEY ([Parameter_ID])

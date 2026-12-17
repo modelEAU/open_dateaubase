@@ -1065,7 +1065,7 @@ Stores the different water quality or quantity parameters that are measured (e.g
 | Parameter_ID | INT **(PK)** | - | ✓ | <span id="Parameter_ID"></span>Surrogate key. Manually assigned. | - |
 | Parameter | NVARCHAR(100) | - |  | <span id="Parameter"></span>Name of the parameter | - |
 | Description | NVARCHAR(MAX) | - |  | <span id="Description"></span>Description of the parameter | - |
-| ENVO_IRI | NVARCHAR(256) | - |  | <span id="ENVO_IRI"></span>ENVO ontology IRI for the parameter (e.g. http://purl.obolibrary.org/obo/ENVO_01001502) | - |
+| Ontology_IRI | NVARCHAR(256) | - |  | <span id="Ontology_IRI"></span>Verified external ontology concept IRI for the parameter (ChEBI for chemical analytes, verified ENVO/PATO for water/physical properties, or NULL when no exact authoritative concept exists; e.g. http://purl.obolibrary.org/obo/CHEBI_28938 or http://purl.obolibrary.org/obo/ENVO_09200014) | - |
 | ValueKind_ID | INT | - | ✓ | <span id="ValueKind_ID"></span>Shape of the stored value: FK to ValueKind (1=Scalar, 2=Vector, 3=Matrix, 4=Image) | FK → [ValueKind.ValueKind_ID](#ValueKind)<br>Default: `1` |
 | QUDT_QuantityKind_IRI | NVARCHAR(256) | - |  | <span id="QUDT_QuantityKind_IRI"></span>QUDT quantity kind IRI; used at build time to populate ParameterHasUnit. NULL = no physical quantity kind (status codes, images, spectra). | - |
 

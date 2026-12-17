@@ -184,7 +184,7 @@ FORM_FIELD_BUILDERS: dict[str, Callable[[], list[dict]]] = {
         ]
     ),
     # --- need exclude: YAML has columns the API won't accept ----------------
-    # ParameterIn = {parameter, description, envo_iri}; ValueKind_ID and the
+    # ParameterIn = {parameter, description, ontology_iri}; ValueKind_ID and the
     # QUDT IRI are populated at build time, not via the edit form.
     "parameter": _yaml(
         "Parameter", exclude={"qudt_quantity_kind_iri", "value_kind_id"}
