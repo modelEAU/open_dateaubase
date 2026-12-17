@@ -77,3 +77,7 @@ table:
       columns: [OrgId]
 
   primary_key: [ControlLoopApplication_ID]
+
+  check_constraints:
+    - name: CK_ControlLoopApplication_TimeRange
+      expression: "[EndTime] IS NULL OR [EndTime] > [StartTime]"

@@ -801,6 +801,18 @@ def insert_lab_image_value(
         thumbnail,
         quality_code,
     )
+    if quality_code is not None:
+        cursor.execute(
+            """
+            UPDATE [dbo].[LabAnalysis]
+            SET [QualityCode_ID] = ?
+            WHERE [LabAnalysis_ID] = ?
+              AND ([QualityCode_ID] IS NULL OR [QualityCode_ID] <> ?)
+            """,
+            quality_code,
+            lab_analysis_id,
+            quality_code,
+        )
     conn.commit()
     return obs_id
 

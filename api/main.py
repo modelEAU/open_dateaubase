@@ -125,6 +125,42 @@ _CONSTRAINT_MEANINGS = {
     "FK_AnalysisSeries_ParameterHasUnit": (
         "The selected unit is not permitted for this analysis series's parameter (ParameterHasUnit)."
     ),
+    "FK_Value_QualityCode": (
+        "The supplied QualityCode does not exist in the QualityCode dictionary."
+    ),
+    "FK_ValueVector_QualityCode": (
+        "The supplied QualityCode does not exist in the QualityCode dictionary."
+    ),
+    "FK_ValueMatrix_QualityCode": (
+        "The supplied QualityCode does not exist in the QualityCode dictionary."
+    ),
+    "FK_ValueImage_QualityCode": (
+        "The supplied QualityCode does not exist in the QualityCode dictionary."
+    ),
+    "FK_Channel_StreamKind": (
+        "A Channel must reference a Stream row with StreamKind_ID = 1 (Sensor)."
+    ),
+    "FK_AnalysisSeries_StreamKind": (
+        "An AnalysisSeries must reference a Stream row with StreamKind_ID = 2 (Lab)."
+    ),
+    "FK_Value_ObservationKind": (
+        "A scalar Value row must reference an Observation with ValueKind_ID = 1 (Scalar)."
+    ),
+    "FK_ValueVector_ObservationKind": (
+        "A ValueVector row must reference an Observation with ValueKind_ID = 2 (Vector)."
+    ),
+    "FK_ValueMatrix_ObservationKind": (
+        "A ValueMatrix row must reference an Observation with ValueKind_ID = 3 (Matrix)."
+    ),
+    "FK_ValueImage_ObservationKind": (
+        "A ValueImage row must reference an Observation with ValueKind_ID = 4 (Image)."
+    ),
+    "CK_Event_TimeRange": (
+        "EventDateTimeEnd must be greater than or equal to EventDateTimeStart."
+    ),
+    "CK_Event_InstantaneousNoEnd": (
+        "An instantaneous event (IsInstantaneous = 1) must not have an EventDateTimeEnd."
+    ),
 }
 
 _CONSTRAINT_NAME = re.compile(r"(?:constraint|unique index) ['\"]([^'\"]+)['\"]")

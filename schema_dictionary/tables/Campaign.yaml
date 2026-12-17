@@ -63,6 +63,10 @@ table:
 
   primary_key: [Campaign_ID]
 
+  check_constraints:
+    - name: CK_Campaign_DateRange
+      expression: "[CampaignStartDateTime] IS NULL OR [CampaignEndDateTime] IS NULL OR [CampaignEndDateTime] >= [CampaignStartDateTime]"
+
   indexes:
     - name: IX_Campaign_OrgId
       columns: [OrgId]

@@ -7,6 +7,8 @@ Routers registered in api/v1/router.py:
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from api.database import get_db
@@ -132,6 +134,27 @@ def update_event(event_id: int, body: EventPatch, conn=Depends(get_db)):
     if current is None:
         raise HTTPException(status_code=404, detail=f"Event {event_id} not found.")
     changes = body.model_dump(exclude_none=True)
+    merged_inst = changes.get("is_instantaneous", current.get("is_instantaneous"))
+    merged_start = changes.get("start_datetime", current.get("start_datetime"))
+    merged_end = changes.get("end_datetime", current.get("end_datetime"))
+    if merged_inst and merged_end is not None:
+        raise HTTPException(
+            status_code=422,
+            detail="end_datetime must be None when is_instantaneous is True",
+        )
+    if (
+        merged_start is not None
+        and merged_end is not None
+        and isinstance(merged_start, datetime)
+        and isinstance(merged_end, datetime)
+    ):
+        s_cmp = merged_start.astimezone(timezone.utc).replace(tzinfo=None) if merged_start.tzinfo else merged_start
+        e_cmp = merged_end.astimezone(timezone.utc).replace(tzinfo=None) if merged_end.tzinfo else merged_end
+        if e_cmp < s_cmp:
+            raise HTTPException(
+                status_code=422,
+                detail="end_datetime must be greater than or equal to start_datetime",
+            )
     rules.check_event_change(current, changes, calibration_repository.has_record(conn, event_id))
     updated = event_repository.update_event(conn, event_id, changes)
     assert updated is not None

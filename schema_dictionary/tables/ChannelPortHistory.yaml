@@ -76,3 +76,7 @@ table:
       columns: [OrgId]
 
   primary_key: [ChannelPortHistory_ID]
+
+  check_constraints:
+    - name: CK_ChannelPortHistory_ValidRange
+      expression: "[ValidTo] IS NULL OR [ValidTo] > [ValidFrom]"

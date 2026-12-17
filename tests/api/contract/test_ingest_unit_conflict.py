@@ -260,6 +260,7 @@ class TestConflict409OnIngest:
         }
         with (
             patch(f"{_CHAN_REPO}.is_valid_parameter_unit", return_value=True),
+            patch(f"{_ING_REPO}.get_sample_sampling_point_id", return_value=1),
             patch(f"{_ING_REPO}.insert_samples", return_value=[]),
             patch(f"{_ING_REPO}.insert_lab_experiment", return_value=1),
             patch(

@@ -79,3 +79,7 @@ table:
       columns: [OrgId]
 
   primary_key: [DASLocationHistory_ID]
+
+  check_constraints:
+    - name: CK_DASLocationHistory_ValidRange
+      expression: "[ValidTo] IS NULL OR [ValidTo] > [ValidFrom]"

@@ -36,6 +36,8 @@ Review status is a point-level attribute on LabAnalysis (added in a later slice)
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 | UnitParameter_ID | INT | - |  | <span id="UnitParameter_ID"></span>Derived, never written: Parameter_ID for non-image lab series (ValueKind_ID <> 4), and NULL for Image series, allowing a nullable composite FK to ParameterHasUnit.
  | - |
+| StreamKind_ID | INT | - | ✓ | <span id="StreamKind_ID"></span>Derived, never written: constant StreamKind discriminator (2=Lab) paired with Stream_ID in FK_AnalysisSeries_StreamKind to enforce Stream subtype disjointness at the database level.
+ | - |
 
 <span id="AnalysisSeriesAxis"></span>
 
@@ -337,6 +339,8 @@ Raw/ingested channels have SignalInterface_ID and TagName NOT NULL and ProducedB
 | ParentChannelKind_ID | INT | - |  | <span id="ParentChannelKind_ID"></span>Derived, never written: the ChannelKind the parent must have, which is Value (1) whenever a parent is set and NULL otherwise. It lets the composite foreign key to the parent also check the parent's kind.
  | - |
 | UnitParameter_ID | INT | - |  | <span id="UnitParameter_ID"></span>Derived, never written: Parameter_ID for non-image measurement channels (ValueKind_ID <> 4 and ChannelKind_ID NOT IN (2, 3)), and NULL for Image/Status/Alarm channels, allowing a nullable composite FK to ParameterHasUnit.
+ | - |
+| StreamKind_ID | INT | - | ✓ | <span id="StreamKind_ID"></span>Derived, never written: constant StreamKind discriminator (1=Sensor) paired with Stream_ID in FK_Channel_StreamKind to enforce Stream subtype disjointness at the database level.
  | - |
 
 <span id="ChannelAxis"></span>
@@ -1612,7 +1616,9 @@ Scalar payload for a single Observation. One row per Observation of DataType='Sc
 |-------|----------|-----------|----------|-------------|-------------|
 | Observation_ID | INT **(PK)** | - | ✓ | <span id="Observation_ID"></span>Links this scalar value to its Observation (channel + timestamp) | FK → [Observation.Observation_ID](#Observation) |
 | Value | FLOAT | - |  | <span id="Value"></span>Measured scalar value | - |
-| QualityCode | INT | - |  | <span id="QualityCode"></span>Quality flag for this scalar measurement (references QualityCode.QualityCode_ID) | - |
+| QualityCode | INT | - |  | <span id="QualityCode"></span>Quality flag for this scalar measurement (references QualityCode.QualityCode_ID) | FK → [QualityCode.QualityCode_ID](#QualityCode) |
+| ValueKind_ID | INT | - | ✓ | <span id="ValueKind_ID"></span>Derived, never written: constant ValueKind discriminator (1=Scalar) paired with Observation_ID in FK_Value_ObservationKind to enforce ValueKind disjointness at the database level.
+ | - |
 
 <span id="ValueBin"></span>
 
@@ -1673,7 +1679,9 @@ Image measurement payload for a single Observation. One row per Observation of D
 | StorageBackend | NVARCHAR(50) | - | ✓ | <span id="StorageBackend"></span>Storage backend type (e.g. FileSystem, S3, Azure Blob) | Default: `'FileSystem'` |
 | StoragePath | NVARCHAR(1000) | - | ✓ | <span id="StoragePath"></span>Full path or URI to the stored image file | - |
 | Thumbnail | VARBINARY(MAX) | - |  | <span id="Thumbnail"></span>Optional thumbnail image stored inline as binary | - |
-| QualityCode | INT | - |  | <span id="QualityCode"></span>Quality flag for this image | - |
+| QualityCode | INT | - |  | <span id="QualityCode"></span>Quality flag for this image | FK → [QualityCode.QualityCode_ID](#QualityCode) |
+| ValueKind_ID | INT | - | ✓ | <span id="ValueKind_ID"></span>Derived, never written: constant ValueKind discriminator (4=Image) paired with Observation_ID in FK_ValueImage_ObservationKind to enforce ValueKind disjointness at the database level.
+ | - |
 
 <span id="ValueKind"></span>
 
@@ -1706,7 +1714,9 @@ One row per (observation, row-bin, col-bin) for 2D matrix data. Supports joint d
 | RowValueBin_ID | INT **(PK)** | - | ✓ | <span id="RowValueBin_ID"></span>References the bin on the row axis (AxisRole=0) | FK → [ValueBin.ValueBin_ID](#ValueBin) |
 | ColValueBin_ID | INT **(PK)** | - | ✓ | <span id="ColValueBin_ID"></span>References the bin on the column axis (AxisRole=1) | FK → [ValueBin.ValueBin_ID](#ValueBin) |
 | Value | FLOAT | - |  | <span id="Value"></span>Measured value at this (row-bin, col-bin) cell | - |
-| QualityCode | INT | - |  | <span id="QualityCode"></span>Quality flag for this measurement | - |
+| QualityCode | INT | - |  | <span id="QualityCode"></span>Quality flag for this measurement | FK → [QualityCode.QualityCode_ID](#QualityCode) |
+| ValueKind_ID | INT | - | ✓ | <span id="ValueKind_ID"></span>Derived, never written: constant ValueKind discriminator (3=Matrix) paired with Observation_ID in FK_ValueMatrix_ObservationKind to enforce ValueKind disjointness at the database level.
+ | - |
 
 <span id="ValueVector"></span>
 
@@ -1723,7 +1733,9 @@ One row per (observation, bin) for vector (spectral) data. Unifies spectra, part
 | Observation_ID | INT **(PK)** | - | ✓ | <span id="Observation_ID"></span>References the Observation (channel + timestamp) for this measurement | FK → [Observation.Observation_ID](#Observation) |
 | ValueBin_ID | INT **(PK)** | - | ✓ | <span id="ValueBin_ID"></span>References the bin (and through it, the axis) for this value | FK → [ValueBin.ValueBin_ID](#ValueBin) |
 | Value | FLOAT | - |  | <span id="Value"></span>Measured value at this bin | - |
-| QualityCode | INT | - |  | <span id="QualityCode"></span>Quality flag for this measurement | - |
+| QualityCode | INT | - |  | <span id="QualityCode"></span>Quality flag for this measurement | FK → [QualityCode.QualityCode_ID](#QualityCode) |
+| ValueKind_ID | INT | - | ✓ | <span id="ValueKind_ID"></span>Derived, never written: constant ValueKind discriminator (2=Vector) paired with Observation_ID in FK_ValueVector_ObservationKind to enforce ValueKind disjointness at the database level.
+ | - |
 
 <span id="Watershed"></span>
 

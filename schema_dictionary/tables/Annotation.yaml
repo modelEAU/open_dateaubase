@@ -108,6 +108,9 @@ table:
         table: Organization
         column: Organization_ID
   primary_key: [Annotation_ID]
+  check_constraints:
+    - name: CK_Annotation_TimeRange
+      expression: "[EndTime] IS NULL OR [EndTime] >= [StartTime]"
   indexes:
     - name: IX_Annotation_Stream_Time
       columns: [Stream_ID, StartTime, EndTime]

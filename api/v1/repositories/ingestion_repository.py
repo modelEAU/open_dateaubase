@@ -432,10 +432,46 @@ def insert_lab_analysis(
 ) -> int:
     """Insert a LabAnalysis row. Returns LabAnalysis_ID.
 
+    Validates sample-series binding before inserting:
+      - ``Sample.SamplingPoint_ID`` must equal ``AnalysisSeries.SamplingPoint_ID``
+        (both ``None`` for lab standards is valid).
+      - If ``laboratory_id`` is provided, it must equal
+        ``AnalysisSeries.Laboratory_ID``; when omitted (``None``), it is
+        derived from ``AnalysisSeries.Laboratory_ID``.
+
     Uses the column DEFAULT (SYSUTCDATETIME()) when ``analysis_datetime`` is None
     by omitting the column from the INSERT.
     """
     cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT s.[SamplingPoint_ID], a.[Stream_ID], a.[SamplingPoint_ID], a.[Laboratory_ID]
+        FROM [dbo].[Sample] s
+        LEFT JOIN [dbo].[AnalysisSeries] a ON a.[Stream_ID] = ?
+        WHERE s.[Sample_ID] = ?
+        """,
+        analysis_series_id,
+        sample_id,
+    )
+    binding = cursor.fetchone()
+    if binding is None:
+        raise EntityNotFoundError(f"Sample {sample_id} not found.")
+    if binding[1] is None:
+        raise EntityNotFoundError(f"AnalysisSeries {analysis_series_id} not found.")
+
+    sample_sp, series_sp, series_lab = binding[0], binding[2], binding[3]
+    if sample_sp != series_sp:
+        raise ValueError(
+            f"Sample {sample_id} (SamplingPoint_ID={sample_sp}) does not match "
+            f"AnalysisSeries {analysis_series_id} (SamplingPoint_ID={series_sp})."
+        )
+    if laboratory_id is not None and laboratory_id != series_lab:
+        raise ValueError(
+            f"LabAnalysis Laboratory_ID={laboratory_id} does not match "
+            f"AnalysisSeries {analysis_series_id} Laboratory_ID={series_lab}."
+        )
+    effective_laboratory_id = series_lab if laboratory_id is None else laboratory_id
+
     if analysis_datetime is None:
         cursor.execute(
             """
@@ -451,7 +487,7 @@ def insert_lab_analysis(
             sample_id,
             replicate,
             quality_code_id,
-            laboratory_id,
+            effective_laboratory_id,
             analyst_person_id,
             procedure_id,
             equipment_id,
@@ -472,7 +508,7 @@ def insert_lab_analysis(
             sample_id,
             replicate,
             quality_code_id,
-            laboratory_id,
+            effective_laboratory_id,
             analyst_person_id,
             procedure_id,
             equipment_id,
@@ -646,6 +682,19 @@ def insert_lab_observation(
             f"unsupported value_kind_id={value_kind_id} for lab observation"
         )
 
+    if quality_code is not None:
+        cursor.execute(
+            """
+            UPDATE [dbo].[LabAnalysis]
+            SET [QualityCode_ID] = ?
+            WHERE [LabAnalysis_ID] = ?
+              AND ([QualityCode_ID] IS NULL OR [QualityCode_ID] <> ?)
+            """,
+            quality_code,
+            lab_analysis_id,
+            quality_code,
+        )
+
     conn.commit()
     return obs_id
 
@@ -690,6 +739,26 @@ def get_sample_collection_time(
     cursor = conn.cursor()
     cursor.execute(
         "SELECT [SampleDateTimeStart] FROM [dbo].[Sample] WHERE [Sample_ID] = ?",
+        sample_id,
+    )
+    row = cursor.fetchone()
+    if row is None:
+        raise EntityNotFoundError(f"Sample {sample_id} not found.")
+    return row[0]
+
+
+def get_sample_sampling_point_id(
+    conn: pyodbc.Connection,
+    *,
+    sample_id: int,
+) -> int | None:
+    """Return Sample.SamplingPoint_ID for a Sample_ID (may be None for lab standards).
+
+    Raises EntityNotFoundError if the sample does not exist.
+    """
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT [SamplingPoint_ID] FROM [dbo].[Sample] WHERE [Sample_ID] = ?",
         sample_id,
     )
     row = cursor.fetchone()

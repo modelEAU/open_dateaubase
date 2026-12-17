@@ -144,7 +144,7 @@ class TestInsertLabExperiment:
 
 class TestInsertLabAnalysis:
     def test_new_required_fks_in_insert(self):
-        conn, cursor = _conn_with_fetchone([(55,)])
+        conn, cursor = _conn_with_fetchone([(1, 42, 1, 1), (55,)])
         ts = datetime(2026, 5, 20, 10, 0, tzinfo=timezone.utc)
 
         la_id = ingestion_repository.insert_lab_analysis(
@@ -171,7 +171,7 @@ class TestInsertLabAnalysis:
         conn.commit.assert_called_once()
 
     def test_omits_datetime_when_none_to_use_default(self):
-        conn, cursor = _conn_with_fetchone([(56,)])
+        conn, cursor = _conn_with_fetchone([(1, 42, 1, None), (56,)])
 
         ingestion_repository.insert_lab_analysis(
             conn,

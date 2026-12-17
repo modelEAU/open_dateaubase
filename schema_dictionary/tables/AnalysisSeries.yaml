@@ -133,11 +133,25 @@ table:
         (ValueKind_ID <> 4), and NULL for Image series, allowing a nullable
         composite FK to ParameterHasUnit.
 
+    - name: StreamKind_ID
+      logical_type: integer
+      nullable: false
+      computed: "2"
+      persisted: true
+      description: >
+        Derived, never written: constant StreamKind discriminator (2=Lab)
+        paired with Stream_ID in FK_AnalysisSeries_StreamKind to enforce Stream
+        subtype disjointness at the database level.
+
   foreign_keys:
     - name: FK_AnalysisSeries_ParameterHasUnit
       columns: [UnitParameter_ID, Unit_ID]
       ref_table: ParameterHasUnit
       ref_columns: [Parameter_ID, Unit_ID]
+    - name: FK_AnalysisSeries_StreamKind
+      columns: [Stream_ID, StreamKind_ID]
+      ref_table: Stream
+      ref_columns: [Stream_ID, StreamKind_ID]
 
   primary_key: [Stream_ID]
   unique_constraints:
