@@ -29,7 +29,6 @@ from .endpoints.annotations import (
     annotations_router,
     annotation_kinds_router,
 )
-from .endpoints.sensor_status import router as sensor_status_router
 from .endpoints.parameters import router as parameters_router
 from .endpoints.signal_interfaces import router as signal_interfaces_router
 from .endpoints.signal_interface_ports import router as signal_interface_ports_router
@@ -110,7 +109,6 @@ protected.include_router(lineage_router, prefix="/lineage", tags=["lineage"])
 protected.include_router(ingest_router, prefix="/ingest", tags=["ingestion"])
 protected.include_router(lab_router, prefix="/ingest/lab", tags=["ingestion-lab"])
 protected.include_router(annotations_router, prefix="/annotations", tags=["annotations"])
-protected.include_router(sensor_status_router, tags=["sensor-status"])
 protected.include_router(
     signal_interfaces_router, prefix="/signal-interfaces", tags=["signal-interfaces"]
 )

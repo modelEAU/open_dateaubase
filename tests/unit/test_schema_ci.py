@@ -160,3 +160,11 @@ def test_version_yaml_matches_latest_migration_target() -> None:
         f"version.yaml declares schema_version '{current}' but latest migration target is '{latest}'. "
         "Update schema_dictionary/version.yaml to match."
     )
+
+
+def test_api_settings_schema_version_matches_version_yaml() -> None:
+    """api.config.settings.schema_version must match schema_dictionary/version.yaml."""
+    from api.config import settings
+
+    expected = yaml.safe_load(VERSION_YAML.read_text(encoding="utf-8"))["schema_version"]
+    assert settings.schema_version == str(expected)

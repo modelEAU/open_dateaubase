@@ -135,13 +135,18 @@ def get_full_context(
     cursor.execute(
         """
         SELECT c.[Stream_ID], c.[ProducedByStep_ID],
-               COUNT(v.[Timestamp]) AS ValueCount
+               COUNT(o.[Observation_ID]) AS ValueCount
         FROM [dbo].[Channel] c
+        JOIN [dbo].[EquipmentWiringHistory] ewh
+            ON ewh.[SignalInterface_ID] = c.[SignalInterface_ID]
+           AND ewh.[ValidTo] IS NULL
+        LEFT JOIN [dbo].[Observation] o
+            ON o.[Channel_ID] = c.[Stream_ID]
+           AND (? IS NULL OR o.[Timestamp] >= ?)
+           AND (? IS NULL OR o.[Timestamp] <= ?)
         LEFT JOIN [dbo].[Value] v
-            ON v.[Channel_ID] = c.[Stream_ID]
-           AND (? IS NULL OR v.[Timestamp] >= ?)
-           AND (? IS NULL OR v.[Timestamp] <= ?)
-        WHERE c.[Equipment_ID] = ?
+            ON v.[Observation_ID] = o.[Observation_ID]
+        WHERE ewh.[Equipment_ID] = ?
           AND c.[Parameter_ID] = ?
         GROUP BY c.[Stream_ID], c.[ProducedByStep_ID]
         ORDER BY c.[ProducedByStep_ID], c.[Stream_ID]

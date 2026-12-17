@@ -437,7 +437,10 @@ def get_campaign_context(conn: pyodbc.Connection, campaign_id: int) -> dict:
         """
         SELECT DISTINCT p.[Parameter_ID], p.[Parameter]
         FROM [dbo].[Channel] ch
-        JOIN [dbo].[CampaignEquipment] ce ON ce.[Equipment_ID] = ch.[Equipment_ID]
+        JOIN [dbo].[EquipmentWiringHistory] ewh
+            ON ewh.[SignalInterface_ID] = ch.[SignalInterface_ID]
+           AND ewh.[ValidTo] IS NULL
+        JOIN [dbo].[CampaignEquipment] ce ON ce.[Equipment_ID] = ewh.[Equipment_ID]
         JOIN [dbo].[Parameter] p ON p.[Parameter_ID] = ch.[Parameter_ID]
         WHERE ce.[Campaign_ID] = ?
         ORDER BY p.[Parameter_ID]
@@ -446,13 +449,17 @@ def get_campaign_context(conn: pyodbc.Connection, campaign_id: int) -> dict:
     )
     parameters = [{"id": r[0], "name": r[1]} for r in cursor.fetchall()]
 
-    # Channel count and time range (via CampaignEquipment)
+    # Channel count and time range (via CampaignEquipment + EquipmentWiringHistory)
     cursor.execute(
         """
-        SELECT COUNT(DISTINCT ch.[Channel_ID]), MIN(v.[Timestamp]), MAX(v.[Timestamp])
+        SELECT COUNT(DISTINCT ch.[Stream_ID]), MIN(o.[Timestamp]), MAX(o.[Timestamp])
         FROM [dbo].[Channel] ch
-        JOIN [dbo].[CampaignEquipment] ce ON ce.[Equipment_ID] = ch.[Equipment_ID]
-        LEFT JOIN [dbo].[Value] v ON v.[Channel_ID] = ch.[Channel_ID]
+        JOIN [dbo].[EquipmentWiringHistory] ewh
+            ON ewh.[SignalInterface_ID] = ch.[SignalInterface_ID]
+           AND ewh.[ValidTo] IS NULL
+        JOIN [dbo].[CampaignEquipment] ce ON ce.[Equipment_ID] = ewh.[Equipment_ID]
+        LEFT JOIN [dbo].[Observation] o ON o.[Channel_ID] = ch.[Stream_ID]
+        LEFT JOIN [dbo].[Value] v ON v.[Observation_ID] = o.[Observation_ID]
         WHERE ce.[Campaign_ID] = ?
         """,
         campaign_id,
@@ -466,7 +473,7 @@ def get_campaign_context(conn: pyodbc.Connection, campaign_id: int) -> dict:
         "sampling_locations": locations,
         "equipment": equipment,
         "parameters": parameters,
-        "channel_count": channel_count,
+        "metadata_count": channel_count,
         "time_range_start": time_start,
         "time_range_end": time_end,
     }
