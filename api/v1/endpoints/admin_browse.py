@@ -1,9 +1,10 @@
 """Read-only generic table browser for database introspection.
 
-Distinct from the curated CRUD endpoints: this exposes raw table *contents* so a
-data steward can inspect what is actually stored, including columns the edit
-forms deliberately hide. Read-only and whitelisted against the DB catalog;
-sensitive tables (credentials, audit trail) are never exposed.
+Distinct from the curated CRUD endpoints: this exposes raw table *contents* so an
+organization admin can inspect what is actually stored, including columns the
+edit forms deliberately hide. Read-only and restricted to an explicit allow-list
+of RLS-protected domain tables and shared vocabulary tables; sensitive
+tenancy, credential, and audit tables are never exposed.
 """
 
 from __future__ import annotations
@@ -15,12 +16,106 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from api.database import get_db
+from api.v1.dependencies import require_org_admin
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_org_admin)])
 
-# Tables never exposed by the browser: credentials, and the audit trail, whose
-# Details column carries other users' e-mail addresses and login times.
-_BLACKLIST = {"UserAccount", "AuditLog"}
+# Explicit allow-list of browsable dbo tables. All sensitive tenancy, credential,
+# audit, and schema-version tables (Organization, Membership, CampaignMembership,
+# ServiceToken, Invite, UserAccount, AuditLog, SchemaVersion) are excluded.
+_RLS_DOMAIN_TABLES: frozenset[str] = frozenset(
+    {
+        "AnalysisSeries",
+        "AnalysisSeriesAxis",
+        "Annotation",
+        "CalibrationCurve",
+        "CalibrationCurveCoefficient",
+        "CalibrationReading",
+        "Campaign",
+        "CampaignChannel",
+        "CampaignEquipment",
+        "CampaignSamplingLocation",
+        "Channel",
+        "ChannelAxis",
+        "ChannelPortHistory",
+        "ChannelTrait",
+        "ControlLoop",
+        "ControlLoopApplication",
+        "ControlLoopPort",
+        "DASLocationHistory",
+        "DataAcquisitionSystem",
+        "Dataset",
+        "DatasetChannel",
+        "DatasetShare",
+        "Equipment",
+        "EquipmentLocationHistory",
+        "EquipmentWiringHistory",
+        "Event",
+        "LabAnalysis",
+        "LabExperiment",
+        "LabPanel",
+        "LabPanelSeries",
+        "Observation",
+        "Person",
+        "ProcessUnit",
+        "ProcessingLineage",
+        "ProcessingStep",
+        "Sample",
+        "SamplingPoint",
+        "SignalInterface",
+        "SignalInterfacePort",
+        "Site",
+        "Stream",
+        "Value",
+        "ValueImage",
+        "ValueMatrix",
+        "ValueVector",
+    }
+)
+
+_SHARED_VOCAB_TABLES: frozenset[str] = frozenset(
+    {
+        "AnnotationKind",
+        "BinKind",
+        "CampaignKind",
+        "ChannelKind",
+        "ControlLoopPortKind",
+        "ControllerKind",
+        "DataAcquisitionSystemKind",
+        "DataProvenanceKind",
+        "EquipmentKind",
+        "EquipmentModel",
+        "EquipmentModelHasParameter",
+        "EquipmentModelHasProcedures",
+        "EventKind",
+        "HydrologicalCharacteristics",
+        "Laboratory",
+        "LandUse",
+        "OperationKind",
+        "Parameter",
+        "ParameterHasUnit",
+        "ProcedureKind",
+        "Procedures",
+        "ProcessUnitKind",
+        "QualityCode",
+        "ReviewStatus",
+        "SampleCollectionKind",
+        "SampleKind",
+        "SampleKindSamplingPoint",
+        "SampleMaterialKind",
+        "SiteKind",
+        "StreamKind",
+        "TreatmentStage",
+        "Unit",
+        "ValueBin",
+        "ValueBinningAxis",
+        "ValueKind",
+        "Watershed",
+    }
+)
+
+ALLOWED_TABLES: frozenset[str] = _RLS_DOMAIN_TABLES | _SHARED_VOCAB_TABLES
+
 _DEFAULT_LIMIT = 200
 _MAX_LIMIT = 1000
 
@@ -38,14 +133,14 @@ class TableData(BaseModel):
 
 
 def _browsable_tables(conn) -> list[str]:
-    """Base tables in dbo, minus the blacklist — the injection-safe whitelist."""
+    """Base tables in dbo filtered to the explicit allow-list."""
     cur = conn.cursor()
     cur.execute(
         "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES"
         " WHERE TABLE_TYPE = 'BASE TABLE' AND TABLE_SCHEMA = 'dbo'"
         " ORDER BY TABLE_NAME"
     )
-    return [r[0] for r in cur.fetchall() if r[0] not in _BLACKLIST]
+    return [r[0] for r in cur.fetchall() if r[0] in ALLOWED_TABLES]
 
 
 def _cell(value):
@@ -70,8 +165,8 @@ def read_table(
     limit: int = Query(_DEFAULT_LIMIT, ge=1, le=_MAX_LIMIT),
     conn=Depends(get_db),
 ):
-    # Validate against the catalog whitelist before interpolating the name.
-    if table not in _browsable_tables(conn):
+    # Validate against the explicit allow-list and catalog before querying.
+    if table not in ALLOWED_TABLES or table not in _browsable_tables(conn):
         raise HTTPException(status_code=404, detail=f"Table '{table}' is not browsable.")
     cur = conn.cursor()
     cur.execute(f"SELECT TOP (?) * FROM [dbo].[{table}]", limit)
