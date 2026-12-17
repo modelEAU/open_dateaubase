@@ -110,7 +110,7 @@ class TestChannelEndpointsUnitIntegrity:
             "equipment_id": None,
             "equipment_identifier": None,
         }
-        conn, cursor = mock_conn
+        _, cursor = mock_conn
         cursor.fetchone.return_value = (
             10, 1, "SI", "T1-edited", None, None, None, None, 1, "Value",
             9, "Turbidity", 1, "Sensor", None, 1, "Scalar", 2, "NTU", None, None, "T1-edited",

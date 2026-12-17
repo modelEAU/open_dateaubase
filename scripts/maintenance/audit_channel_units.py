@@ -56,7 +56,7 @@ def _org_ids_to_scan(cursor, org_id: int | None) -> list[int | None]:
     if org_id is not None:
         return [org_id]
     cursor.execute("SELECT [Organization_ID] FROM [dbo].[Organization] ORDER BY [Organization_ID]")
-    rows = [int(r[0]) for r in cursor.fetchall()]
+    rows: list[int | None] = [int(r[0]) for r in cursor.fetchall()]
     return rows or [None]
 
 

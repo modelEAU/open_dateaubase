@@ -189,10 +189,6 @@ FORM_FIELD_BUILDERS: dict[str, Callable[[], list[dict]]] = {
     "parameter": _yaml(
         "Parameter", exclude={"qudt_quantity_kind_iri", "value_kind_id"}
     ),
-    # ChannelIn accepts unit_id on creation (immutable once created); the
-    # port is re-added by _channel_fields (dropped from YAML by F3).
-    "channel": _channel_fields,
-    "dataset": _dataset_fields,
     # --- need rename: API name diverges from YAML→snake ---------------------
     # EquipmentIn uses model_id; is_active/storage_location are managed via the
     # commission/decommission lifecycle endpoints, not the edit form.
