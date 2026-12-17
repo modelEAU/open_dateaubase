@@ -1,6 +1,6 @@
 -- Seed data for schema v2.9.0
 -- Platform: mssql
--- Generated: 2026-12-16 23:59:47 UTC
+-- Generated: 2026-12-17 19:54:45 UTC
 -- AnnotationKind
 INSERT INTO [dbo].[AnnotationKind] ([AnnotationKind_ID], [Name], [Description], [Color]) VALUES (4, N'Anomaly', N'Unexplained behaviour — something happened here that no known event accounts for', N'#FF69B4');
 INSERT INTO [dbo].[AnnotationKind] ([AnnotationKind_ID], [Name], [Description], [Color]) VALUES (7, N'Data Quality', N'Suspect data quality (drift, fouling); cite the Event that caused it if known', N'#AA44FF');
@@ -221,7 +221,7 @@ INSERT INTO [dbo].[TreatmentStage] ([TreatmentStage_ID], [SortOrder], [Name], [D
 SET IDENTITY_INSERT [dbo].[TreatmentStage] OFF;
 -- Unit
 SET IDENTITY_INSERT [dbo].[Unit] ON;
-INSERT INTO [dbo].[Unit] ([Unit_ID], [Unit], [QUDT_IRI], [UnitVector], [SI_Multiplier], [SI_Offset]) VALUES (1, N'mg/L', N'https://qudt.org/vocab/unit/MilliGM-PER-L', N'0,1,-3,0,0,0,0', 0.001, NULL);
+INSERT INTO [dbo].[Unit] ([Unit_ID], [Unit], [QUDT_IRI], [UnitVector], [SI_Multiplier], [SI_Offset]) VALUES (1, N'mg/L', N'https://qudt.org/vocab/unit/MilliGM-PER-L', N'-3,1,0,0,0,0,0', 0.001, NULL);
 INSERT INTO [dbo].[Unit] ([Unit_ID], [Unit], [QUDT_IRI], [UnitVector], [SI_Multiplier], [SI_Offset]) VALUES (2, N'NTU', N'https://qudt.org/vocab/unit/NTU', N'0,0,0,0,0,0,0', NULL, NULL);
 INSERT INTO [dbo].[Unit] ([Unit_ID], [Unit], [QUDT_IRI], [UnitVector], [SI_Multiplier], [SI_Offset]) VALUES (3, N'pH units', N'https://qudt.org/vocab/unit/PH', N'0,0,0,0,0,0,0', NULL, NULL);
 INSERT INTO [dbo].[Unit] ([Unit_ID], [Unit], [QUDT_IRI], [UnitVector], [SI_Multiplier], [SI_Offset]) VALUES (4, N'°C', N'https://qudt.org/vocab/unit/DEG_C', N'0,0,0,0,1,0,0', 1.0, 273.15);
@@ -230,13 +230,13 @@ INSERT INTO [dbo].[Unit] ([Unit_ID], [Unit], [QUDT_IRI], [UnitVector], [SI_Multi
 INSERT INTO [dbo].[Unit] ([Unit_ID], [Unit], [QUDT_IRI], [UnitVector], [SI_Multiplier], [SI_Offset]) VALUES (7, N'µm', N'https://qudt.org/vocab/unit/MicroM', N'1,0,0,0,0,0,0', 1e-06, NULL);
 INSERT INTO [dbo].[Unit] ([Unit_ID], [Unit], [QUDT_IRI], [UnitVector], [SI_Multiplier], [SI_Offset]) VALUES (8, N'm/s', N'https://qudt.org/vocab/unit/M-PER-SEC', N'1,0,-1,0,0,0,0', 1.0, NULL);
 INSERT INTO [dbo].[Unit] ([Unit_ID], [Unit], [QUDT_IRI], [UnitVector], [SI_Multiplier], [SI_Offset]) VALUES (9, N'Status Code', NULL, NULL, NULL, NULL);
-INSERT INTO [dbo].[Unit] ([Unit_ID], [Unit], [QUDT_IRI], [UnitVector], [SI_Multiplier], [SI_Offset]) VALUES (10, N'AU', N'https://qudt.org/vocab/unit/ABSORBANCE_UNIT', N'0,0,0,0,0,0,0', NULL, NULL);
+INSERT INTO [dbo].[Unit] ([Unit_ID], [Unit], [QUDT_IRI], [UnitVector], [SI_Multiplier], [SI_Offset]) VALUES (10, N'AU', NULL, N'0,0,0,0,0,0,0', NULL, NULL);
 INSERT INTO [dbo].[Unit] ([Unit_ID], [Unit], [QUDT_IRI], [UnitVector], [SI_Multiplier], [SI_Offset]) VALUES (11, N'-', N'https://qudt.org/vocab/unit/UNITLESS', N'0,0,0,0,0,0,0', 1.0, NULL);
-INSERT INTO [dbo].[Unit] ([Unit_ID], [Unit], [QUDT_IRI], [UnitVector], [SI_Multiplier], [SI_Offset]) VALUES (12, N'm³/h', N'https://qudt.org/vocab/unit/M3-PER-HR', N'3,0,-1,0,0,0,0', 0.000277778, NULL);
+INSERT INTO [dbo].[Unit] ([Unit_ID], [Unit], [QUDT_IRI], [UnitVector], [SI_Multiplier], [SI_Offset]) VALUES (12, N'm³/h', N'https://qudt.org/vocab/unit/M3-PER-HR', N'3,0,-1,0,0,0,0', 0.0002777777777777778, NULL);
 INSERT INTO [dbo].[Unit] ([Unit_ID], [Unit], [QUDT_IRI], [UnitVector], [SI_Multiplier], [SI_Offset]) VALUES (13, N'm', N'https://qudt.org/vocab/unit/M', N'1,0,0,0,0,0,0', 1.0, NULL);
-INSERT INTO [dbo].[Unit] ([Unit_ID], [Unit], [QUDT_IRI], [UnitVector], [SI_Multiplier], [SI_Offset]) VALUES (14, N'Nm³/h', NULL, N'3,0,-1,0,0,0,0', 0.000277778, NULL);
+INSERT INTO [dbo].[Unit] ([Unit_ID], [Unit], [QUDT_IRI], [UnitVector], [SI_Multiplier], [SI_Offset]) VALUES (14, N'Nm³/h', NULL, NULL, NULL, NULL);
 INSERT INTO [dbo].[Unit] ([Unit_ID], [Unit], [QUDT_IRI], [UnitVector], [SI_Multiplier], [SI_Offset]) VALUES (15, N'%', N'https://qudt.org/vocab/unit/PERCENT', N'0,0,0,0,0,0,0', 0.01, NULL);
-INSERT INTO [dbo].[Unit] ([Unit_ID], [Unit], [QUDT_IRI], [UnitVector], [SI_Multiplier], [SI_Offset]) VALUES (16, N'm/h', N'https://qudt.org/vocab/unit/M-PER-HR', N'1,0,-1,0,0,0,0', 0.000277778, NULL);
+INSERT INTO [dbo].[Unit] ([Unit_ID], [Unit], [QUDT_IRI], [UnitVector], [SI_Multiplier], [SI_Offset]) VALUES (16, N'm/h', N'https://qudt.org/vocab/unit/M-PER-HR', N'1,0,-1,0,0,0,0', 0.0002777777777777778, NULL);
 INSERT INTO [dbo].[Unit] ([Unit_ID], [Unit], [QUDT_IRI], [UnitVector], [SI_Multiplier], [SI_Offset]) VALUES (17, N'RU', NULL, NULL, NULL, NULL);
 SET IDENTITY_INSERT [dbo].[Unit] OFF;
 -- ValueKind

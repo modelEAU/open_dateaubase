@@ -44,6 +44,14 @@ GO
 ALTER TABLE [dbo].[Channel] DROP COLUMN [UnitParameter_ID];
 GO
 
+-- Restore pre-v2.9.0 Unit values (DAT-05 rollback)
+UPDATE [dbo].[Unit] SET [UnitVector] = N'0,1,-3,0,0,0,0' WHERE [Unit_ID] = 1 AND [Unit] = N'mg/L';
+UPDATE [dbo].[Unit] SET [QUDT_IRI] = N'https://qudt.org/vocab/unit/ABSORBANCE_UNIT' WHERE [Unit_ID] = 10 AND [Unit] = N'AU';
+UPDATE [dbo].[Unit] SET [SI_Multiplier] = 0.000277778 WHERE [Unit_ID] = 12 AND [Unit] = N'm³/h';
+UPDATE [dbo].[Unit] SET [UnitVector] = N'3,0,-1,0,0,0,0', [SI_Multiplier] = 0.000277778 WHERE [Unit_ID] = 14 AND [Unit] = N'Nm³/h';
+UPDATE [dbo].[Unit] SET [SI_Multiplier] = 0.000277778 WHERE [Unit_ID] = 16 AND [Unit] = N'm/h';
+GO
+
 COMMIT TRANSACTION;
 GO
 
