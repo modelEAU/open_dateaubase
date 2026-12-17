@@ -77,7 +77,7 @@ package-dir = { "" = "src" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-open_dateaubase = ["*.json", "dictionary.json"]
+open_dateaubase = ["*.json"]
 
 [tool.uv.workspace]
 members = ["importer"]

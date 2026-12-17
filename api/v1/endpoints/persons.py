@@ -7,19 +7,11 @@ from pydantic import BaseModel
 
 from api.database import get_db
 from ..repositories import lookup_repository
+from ..schemas._generated import PersonBase
 
 
-class PersonIn(BaseModel):
-    first_name: str | None = None
-    last_name: str | None = None
-    company: str | None = None
-    role: str | None = None
-    assigned_functions: str | None = None
-    email: str | None = None
-    phone: str | None = None
-    linkedin: str | None = None
-    website: str | None = None
-    is_active: bool = True
+class PersonIn(PersonBase):
+    pass
 
 
 class PersonLookupOut(BaseModel):
@@ -34,7 +26,8 @@ class PersonOut(BaseModel):
     first_name: str | None = None
     last_name: str | None = None
     company: str | None = None
-    role: str | None = None
+    person_role_id: int | None = None
+    person_role_name: str | None = None
     assigned_functions: str | None = None
     email: str | None = None
     phone: str | None = None
@@ -50,7 +43,7 @@ _PERSON_COLS = (
     "[FirstName]",
     "[LastName]",
     "[Company]",
-    "[Role]",
+    "[PersonRole_ID]",
     "[AssignedFunctions]",
     "[Email]",
     "[Phone]",
@@ -68,7 +61,7 @@ def _person_values(data: PersonIn) -> tuple:
         data.first_name,
         data.last_name,
         data.company,
-        data.role,
+        data.person_role_id,
         data.assigned_functions,
         data.email,
         data.phone,
@@ -84,7 +77,7 @@ def _row_to_person(row) -> PersonOut:
         first_name=row[1],
         last_name=row[2],
         company=row[3],
-        role=row[4],
+        person_role_id=row[4],
         assigned_functions=row[5],
         email=row[6],
         phone=row[7],

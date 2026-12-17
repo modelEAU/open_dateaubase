@@ -2,14 +2,14 @@
 
 ## Overview
 
-The project uses two schema sources that serve different purposes. Make changes in the right place to keep everything in sync.
+The YAML schema dictionary is the **single canonical source of truth** for the entire database schema, controlled vocabularies, row-level security policies, API base models, and reference documentation.
 
-| Source              | Location                                                              | Drives                                                               |
-|---------------------|-----------------------------------------------------------------------|----------------------------------------------------------------------|
-| YAML files          | `schema_dictionary/tables/*.yaml`, `schema_dictionary/views/*.yaml`   | SQL DDL, interactive ERD, `tables.md`, `views.md`                    |
-| `dictionary.json`   | `src/open_dateaubase/dictionary.json`                                 | Value sets (controlled vocabularies), validated by Pydantic models   |
+| Source | Location | Drives |
+|---|---|---|
+| Table YAML files | `schema_dictionary/tables/*.yaml` | SQL DDL, seed SQL (`seed_data`), RLS policies (`row_level_security`), API base schemas (`api/v1/schemas/_generated.py`), Streamlit form metadata, interactive ERD, `tables.md`, `valuesets.md` |
+| View YAML files | `schema_dictionary/views/*.yaml` | SQL `CREATE OR ALTER VIEW`, interactive ERD, `views.md` |
 
-YAML is the source of truth for table and view structure. `dictionary.json` is only for application-level metadata (allowed values, not schema).
+All YAML files are loaded and validated by `open_dateaubase.schema_dictionary`.
 
 ---
 
@@ -47,13 +47,13 @@ YAML is the source of truth for table and view structure. `dictionary.json` is o
         columns: [OtherTable_ID]
     ```
 
-4. Validate:
+4. Validate and regenerate derived artifacts:
 
     ```bash
     uv run pytest
     ```
 
-5. Generate a migration script (diff the current tables dir against itself at the previous
+5. Generate a migration script (diff the current tables dir against the previous
    snapshot, or provide old/new dirs explicitly):
 
     ```bash
@@ -95,13 +95,15 @@ YAML is the source of truth for table and view structure. `dictionary.json` is o
       primary_key: [NewTable_ID]
     ```
 
-2. Validate:
+2. If the table is tenant-scoped, include the `OrgId` (and optionally `OwnerAccount_ID`) columns and configure `row_level_security:` if shared-read rules apply (see [Schema Dictionary Format](../architecture/schema_dictionary_format.md)).
+
+3. Validate:
 
     ```bash
     uv run pytest
     ```
 
-3. Generate the migration script:
+4. Generate the migration script:
 
     ```bash
     uv run python -m tools.schema_migrate \
@@ -114,7 +116,46 @@ YAML is the source of truth for table and view structure. `dictionary.json` is o
     ```
 
 !!! tip
-    Supported logical types: `integer`, `biginteger`, `smallinteger`, `float64`, `float32`, `boolean`, `timestamp`, `date`, `string` (requires `max_length`), `text`, `decimal` (requires `precision` + `scale`), `binary`, `binary_large`.
+    Supported logical types: `integer`, `biginteger`, `smallinteger`, `float`, `float64`, `float32`, `boolean`, `timestamp`, `timestamptz`, `date`, `string` (requires `max_length`), `text`, `decimal` (requires `precision` + `scale`), `binary`, `binary_large`.
+
+---
+
+## Add a controlled vocabulary (`seed_data`)
+
+Controlled vocabularies are modeled as dedicated lookup tables (for example `CampaignKind`, `SiteKind`, `PersonRole`) with a `seed_data:` list inside the table's YAML file. Seeded rows are emitted into `v{version}_seed_{platform}.sql` and documented automatically in [Value Sets](../reference/valuesets.md).
+
+1. Create or edit `schema_dictionary/tables/<LookupTable>.yaml` and add a `seed_data:` block:
+
+    ```yaml
+    _format_version: "1.0"
+    table:
+      name: MyKind
+      schema: dbo
+      description: "Controlled vocabulary for MyField."
+      columns:
+        - name: MyKind_ID
+          logical_type: integer
+          nullable: false
+          identity: true
+          description: "Surrogate primary key"
+        - name: Name
+          logical_type: string
+          max_length: 100
+          nullable: false
+          description: "Name of the kind"
+        - name: Description
+          logical_type: string
+          max_length: 300
+          nullable: true
+          description: "Explanation of this kind"
+      primary_key: [MyKind_ID]
+      seed_data:
+        - { MyKind_ID: 1, Name: "Option1", Description: "First allowed value." }
+    ```
+
+2. Reference `<LookupTable>(<LookupTable>_ID)` via `foreign_key:` from domain tables.
+
+3. Add `<LookupTable>` to `schema_dictionary/erd_groups.yaml` so it appears in the appropriate thematic group in the ERD.
 
 ---
 
@@ -156,49 +197,25 @@ YAML is the source of truth for table and view structure. `dictionary.json` is o
 
 ---
 
-## Add a value set
+## Regenerate derived artifacts and documentation
 
-Value sets are controlled vocabularies (lists of allowed values for a field). They live in `dictionary.json`, not in YAML.
-
-1. Open `src/open_dateaubase/dictionary.json`.
-
-2. Add a `valueSet` part and its `valueSetMember` children following the existing pattern in the file:
-
-    ```json
-    {
-      "Part_type": "valueSet",
-      "Part_name": "MyValueSet",
-      "description": "Allowed values for MyField."
-    },
-    {
-      "Part_type": "valueSetMember",
-      "Part_name": "Option1",
-      "valueSet": "MyValueSet",
-      "description": "First allowed value."
-    }
-    ```
-
-3. Validate that the Pydantic model accepts the new entries:
-
-    ```bash
-    uv run pytest
-    ```
-
-!!! note
-    Value sets are not table structure. Do not add them to YAML files. The Pydantic models in `src/open_dateaubase/data_model/models.py` validate `dictionary.json` at import time.
-
----
-
-## Regenerate documentation artifacts
-
-After any YAML or `dictionary.json` change, rebuild the docs site to update the ERD, tables reference, and views reference:
+After any YAML change, regenerate the SQL scripts, docs, and Pydantic API base schemas:
 
 ```bash
-uv run mkdocs build
+VERSION=$(uv run python -c "import yaml; print(yaml.safe_load(open('schema_dictionary/version.yaml'))['schema_version'])")
+uv run python scripts/generate_from_yaml.py \
+    schema_dictionary/tables \
+    schema_dictionary/views \
+    docs/reference \
+    docs/assets \
+    sql_generation_scripts \
+    mssql \
+    "$VERSION"
 ```
 
-To preview locally:
+And to build or preview the docs site:
 
 ```bash
+uv run mkdocs build --strict
 uv run mkdocs serve
 ```

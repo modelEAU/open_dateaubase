@@ -10,7 +10,6 @@ Virtual tables defined by SQL queries.
 Resolves, for every Observation, which physical Equipment was wired to the Channel at the time of the observation. Walks EquipmentWiringHistory by matching SignalInterface_ID (and, when the Channel's port is known, SignalInterfacePort_ID) and bracketing (ValidFrom, ValidTo]. When a Channel has no port recorded and multiple Equipment share the interface at the same time, EquipmentID is NULL and Resolution = 'ambiguous'.
 
 
-
 **View Definition:**
 
 ```sql
@@ -67,14 +66,13 @@ WHERE cw.rn = 1
 | Timestamp | DATETIME2(7) | `Timestamp` | Observation timestamp used for resolution |
 | EquipmentID | INT | `EquipmentID` | Equipment wired at this time (NULL if unresolved / ambiguous) |
 | EquipmentName | NVARCHAR(200) | `EquipmentName` | Identifier of the resolved equipment |
-| Resolution | NVARCHAR(20) | `Resolution` | 'resolved' | 'unlinked' | 'ambiguous' |
+| Resolution | NVARCHAR(20) | `Resolution` | 'resolved' \| 'unlinked' \| 'ambiguous' |
 
 <span id="vw_ChannelLocationAtTime"></span>
 
 ## vw_ChannelLocationAtTime
 
 Resolves the SamplingPoint a Channel was sampling at the time of each Observation, by composing vw_ChannelEquipmentAtTime with EquipmentLocationHistory. SamplingPointID is NULL whenever the chain is broken; the Resolution (equipment leg) and LocationResolution (location leg) discriminators say *why*, so NULL-because-broken is distinguishable from NULL-because-genuinely-absent (consistency audit F6).
-
 
 
 **View Definition:**
@@ -110,17 +108,16 @@ LEFT JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = elh.[SamplingPoint
 | ChannelID | INT | `ChannelID` | Channel this observation belongs to |
 | Timestamp | DATETIME2(7) | `Timestamp` | Observation timestamp used for resolution |
 | EquipmentID | INT | `EquipmentID` | Equipment resolved at this time (NULL if unresolved) |
-| Resolution | NVARCHAR(20) | `Resolution` | Equipment leg, passed through from vw_ChannelEquipmentAtTime: 'resolved' | 'unlinked' | 'ambiguous' |
+| Resolution | NVARCHAR(20) | `Resolution` | Equipment leg, passed through from vw_ChannelEquipmentAtTime: 'resolved' \| 'unlinked' \| 'ambiguous' |
 | SamplingPointID | INT | `SamplingPointID` | SamplingPoint where the equipment was installed at this time |
 | SamplingPointName | NVARCHAR(200) | `SamplingPointName` | Name of the SamplingPoint |
-| LocationResolution | NVARCHAR(20) | `LocationResolution` | Location leg: 'resolved' (active ELH row) | 'no-location' (equipment resolved but no covering ELH row) | 'no-equipment' (equipment leg broken upstream, see Resolution) |
+| LocationResolution | NVARCHAR(20) | `LocationResolution` | Location leg: 'resolved' (active ELH row) \| 'no-location' (equipment resolved but no covering ELH row) \| 'no-equipment' (equipment leg broken upstream, see Resolution) |
 
 <span id="vw_ChannelResolved"></span>
 
 ## vw_ChannelResolved
 
 Channel with its current SignalInterfacePort resolved from the active ChannelPortHistory row (ValidTo IS NULL). Replaces the former denormalised Channel.SignalInterfacePort_ID column: there is exactly one source of truth (ChannelPortHistory) so the port can never drift. Every read that needs the current port selects FROM this view instead of FROM the Channel base table; the equipment-resolution join predicates are otherwise unchanged. The filtered unique index UQ_ChannelPortHistory_ActiveRow guarantees at most one active row per channel, so this view returns exactly one row per Channel.
-
 
 
 **View Definition:**
@@ -167,7 +164,6 @@ LEFT JOIN [dbo].[ChannelPortHistory] cph
 ## vw_ChannelStatus
 
 Per-channel sensor status view. A status channel is a Channel whose ChannelRole = Status and whose ParentChannel_ID points at the measured value Channel. The equipment behind the value channel is resolved via the new EquipmentWiringHistory table (v4.0.0).
-
 
 
 **View Definition:**
@@ -218,7 +214,6 @@ WHERE role.[Name] = N'Status'
 ## vw_DeploymentCoherence
 
 Surfaces deployment drift (consistency audit F1): equipment whose active location sits at a Site different from the Site where its connected Data Acquisition System is currently deployed. A DAS is deployed to a Site (DASLocationHistory); equipment is wired to that DAS's SignalInterfaces (EquipmentWiringHistory) and physically placed at a SamplingPoint (EquipmentLocationHistory), and every SamplingPoint belongs to a Site. When a DAS is moved to a new Site, the equipment it feeds does not move with it automatically — this view lists each such stranded equipment so the drift can be corrected (relocate the equipment, or move the DAS back). Only active rows (ValidTo IS NULL) on both histories are considered; a row appears here only while the mismatch is live.
-
 
 
 **View Definition:**
@@ -274,7 +269,6 @@ WHERE dlh.[ValidTo] IS NULL
 Device-level status view. Finds status channels through the v4.0.0 SignalInterface + EquipmentWiringHistory chain: a status Channel (ChannelRole = Status) inherits its equipment from the parent value Channel's current wiring. Replaces the port-centric v3.0.0 join.
 
 
-
 **View Definition:**
 
 ```sql
@@ -319,7 +313,6 @@ WHERE role.[Name] = N'Status'
 Health view (consistency audit F11): live references to soft-deleted parents. The model leans on IsActive soft-deletes for SignalInterface and SignalInterfacePort, but setting IsActive=0 does nothing to the active EquipmentWiringHistory rows still pointing at that interface/port — they keep resolving as if active. This view lists each active wiring row (ValidTo IS NULL) whose referenced SignalInterface or SignalInterfacePort is inactive, so the app can warn before deactivating a parent that still has live children (and operators can reconcile existing orphans). One row per dangling reference; ReferenceType says which leg is stale.
 
 
-
 **View Definition:**
 
 ```sql
@@ -352,7 +345,7 @@ WHERE ewh.[ValidTo] IS NULL
 
 | Column | SQL Type | Source Field | Description |
 |--------|----------|--------------|-------------|
-| ReferenceType | NVARCHAR(40) | `ReferenceType` | 'active-wiring->interface' | 'active-wiring->port' |
+| ReferenceType | NVARCHAR(40) | `ReferenceType` | 'active-wiring->interface' \| 'active-wiring->port' |
 | WiringHistoryID | INT | `WiringHistoryID` | The active EquipmentWiringHistory row holding the stale reference |
 | EquipmentID | INT | `EquipmentID` | Equipment wired by that row |
 | ParentID | INT | `ParentID` | SignalInterface_ID or SignalInterfacePort_ID that is inactive |
@@ -363,7 +356,6 @@ WHERE ewh.[ValidTo] IS NULL
 ## vw_UnclassifiedEquipment
 
 Health view: equipment that cannot be classified, either because it has no EquipmentModel or because its model has no EquipmentKind. Pickers that scope themselves to a kind — the laboratory forms only offer Samplers — silently drop these rows, so "my sampler isn't in the dropdown" is diagnosed here. The Reason column separates the two defects, since they are fixed in different places: attach a model to the equipment, or set the kind on the model. Inactive equipment is included, because the equipment lookup does not filter on IsActive either — any row it can return is a row that can go missing from a picker. Models with no equipment at all are out of scope: they cannot break a picker, and the EquipmentModel form already exposes the kind.
-
 
 
 **View Definition:**
@@ -400,7 +392,6 @@ WHERE e.[EquipmentModel_ID] IS NULL OR m.[EquipmentKind_ID] IS NULL
 ## vw_UnlinkedChannels
 
 Health view (consistency audit F5): raw/ingested channels that carry Observations but have no active EquipmentWiringHistory on their SignalInterface, so every observation resolves as 'unlinked' (see vw_ChannelEquipmentAtTime) with no equipment and no SamplingPoint. These are channels that were ingested but never linked to physical equipment — "N channels need wiring". Only raw channels are considered: derived/ processed channels have SignalInterface_ID NULL by design and are deliberately unwired, not forgotten, so they are excluded. A channel drops off this list the moment an active wiring row exists for its interface.
-
 
 
 **View Definition:**

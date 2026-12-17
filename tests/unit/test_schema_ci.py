@@ -160,3 +160,79 @@ def test_version_yaml_matches_latest_migration_target() -> None:
         f"version.yaml declares schema_version '{current}' but latest migration target is '{latest}'. "
         "Update schema_dictionary/version.yaml to match."
     )
+
+
+# ---------------------------------------------------------------------------
+# Test 4: Retired legacy artifacts & single canonical YAML source guards
+# ---------------------------------------------------------------------------
+
+
+def test_retired_legacy_artifacts_removed() -> None:
+    """dictionary.json, data_model/, scripts/legacy/, and value_set: must stay retired."""
+    import re
+
+    assert not (REPO_ROOT / "src" / "open_dateaubase" / "dictionary.json").exists()
+    assert not (REPO_ROOT / "src" / "open_dateaubase" / "data_model").exists()
+    assert not (REPO_ROOT / "scripts" / "legacy").exists()
+
+    from open_dateaubase.schema_dictionary import load_schema
+
+    schema = load_schema(TABLES_DIR)
+    for table_name, doc in schema.items():
+        for col in doc["table"].get("columns", []):
+            assert "value_set" not in col, (
+                f"{table_name}.{col['name']} still uses retired 'value_set:'"
+            )
+
+    legacy_pattern = re.compile(
+        r"(dictionary\.json|\bscripts\.legacy\b|\bfrom\s+legacy\b|\bimport\s+legacy\b|\bopen_dateaubase\.data_model\b)"
+    )
+    active_dirs = ("src", "scripts", "docs/hooks", "api", "app", "tools")
+    offenders: list[str] = []
+    for rel_dir in active_dirs:
+        base = REPO_ROOT / rel_dir
+        if not base.exists():
+            continue
+        for py_file in sorted(base.rglob("*.py")):
+            text = py_file.read_text(encoding="utf-8")
+            for lineno, line in enumerate(text.splitlines(), start=1):
+                if legacy_pattern.search(line):
+                    offenders.append(f"{py_file.relative_to(REPO_ROOT)}:{lineno}: {line.strip()}")
+
+    assert offenders == [], "Legacy references found in active code:\n" + "\n".join(offenders)
+
+
+def test_logical_to_form_covers_all_yaml_types() -> None:
+    """schema_registry._LOGICAL_TO_FORM must explicitly map every logical_type in YAML."""
+    from app.components.schema_registry import _LOGICAL_TO_FORM
+    from open_dateaubase.schema_dictionary import load_schema
+
+    schema = load_schema(TABLES_DIR)
+    used_types = {
+        col.get("logical_type")
+        for doc in schema.values()
+        for col in doc["table"].get("columns", [])
+        if col.get("logical_type")
+    }
+    missing = sorted(used_types - set(_LOGICAL_TO_FORM))
+    assert missing == [], f"logical_type(s) missing from _LOGICAL_TO_FORM: {missing}"
+
+
+def test_form_specs_has_no_duplicate_keys() -> None:
+    """FORM_FIELD_BUILDERS dict literal in app/components/form_specs.py has no duplicate keys."""
+    import ast
+
+    form_specs_path = REPO_ROOT / "app" / "components" / "form_specs.py"
+    tree = ast.parse(form_specs_path.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            if node.target.id == "FORM_FIELD_BUILDERS" and isinstance(node.value, ast.Dict):
+                keys = [
+                    k.value
+                    for k in node.value.keys
+                    if isinstance(k, ast.Constant) and isinstance(k.value, str)
+                ]
+                dups = sorted({k for k in keys if keys.count(k) > 1})
+                assert dups == [], f"Duplicate keys in FORM_FIELD_BUILDERS: {dups}"
+                return
+    raise AssertionError("FORM_FIELD_BUILDERS dict literal not found in form_specs.py")

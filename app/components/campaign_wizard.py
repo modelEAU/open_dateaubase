@@ -28,6 +28,7 @@ from app.api_client import (
     list_equipment_models_lookup,
     list_parameters_lookup,
     list_operation_kinds_lookup,
+    list_person_role_lookup,
     list_persons_lookup,
     list_signal_interfaces_lookup,
     list_site_sampling_locations,
@@ -152,6 +153,10 @@ def _load_lookups() -> dict | None:
             units = list_units_lookup()
         except APIError:
             units = []
+        try:
+            person_roles = list_person_role_lookup()
+        except APIError:
+            person_roles = []
         return {
             "campaign_kinds": list_campaign_kinds(),
             "sites": list_sites_lookup(),
@@ -163,6 +168,7 @@ def _load_lookups() -> dict | None:
             "das": list_das_lookup(),
             "signal_interfaces_flat": signal_interfaces_flat,
             "persons": list_persons_lookup(),
+            "person_roles": person_roles,
             "process_units": list_process_units_lookup(),
             "units": units,
         }
@@ -398,8 +404,13 @@ def _step_campaign(lookups: dict) -> None:
         st.text_input(
             "Email", key="wiz_s0_person_email", help=describe("Person", "email")
         )
-        st.text_input(
-            "Role / function", key="wiz_s0_person_role", help=describe("Person", "role")
+        role_opts = kind_options(lookups.get("person_roles", []), "person_role_id")
+        role_labels = [NONE_LABEL, *(o["label"] for o in role_opts)]
+        st.selectbox(
+            "Role / function",
+            role_labels,
+            key="wiz_s0_person_role",
+            help=describe("Person", "person_role_id"),
         )
         col_org, col_ph = st.columns(2)
         with col_org:
@@ -1337,6 +1348,8 @@ def _step_review(lookups: dict) -> None:
             first = st.session_state.get("wiz_s0_person_first_name") or ""
             last = st.session_state.get("wiz_s0_person_last_name") or ""
             role_v = st.session_state.get("wiz_s0_person_role") or ""
+            if role_v == NONE_LABEL:
+                role_v = ""
             org_v = st.session_state.get("wiz_s0_person_organization") or ""
             name_part = f"{first} {last}".strip() or "—"
             extra = ", ".join(p for p in [role_v, org_v] if p)
@@ -1682,7 +1695,13 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
         first_name = st.session_state.get("wiz_s0_person_first_name") or None
         last_name = st.session_state.get("wiz_s0_person_last_name") or None
         email = st.session_state.get("wiz_s0_person_email") or None
-        role = st.session_state.get("wiz_s0_person_role") or None
+        role_label = st.session_state.get("wiz_s0_person_role") or None
+        role_opts = kind_options(lookups.get("person_roles", []), "person_role_id")
+        person_role_id = (
+            _resolve_id(role_label, role_opts)
+            if role_label and role_label != NONE_LABEL
+            else None
+        )
         organization = st.session_state.get("wiz_s0_person_organization") or None
         phone = st.session_state.get("wiz_s0_person_phone") or None
         if first_name or last_name:
@@ -1692,7 +1711,7 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
                         "first_name": first_name,
                         "last_name": last_name,
                         "email": email,
-                        "role": role,
+                        "person_role_id": person_role_id,
                         "organization": organization,
                         "phone": phone,
                     }

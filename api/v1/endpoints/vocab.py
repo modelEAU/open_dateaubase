@@ -36,6 +36,7 @@ from ..schemas.metadata import (
     LandUseIn,
     LandUseOut,
     OperationKindOut,
+    PersonRoleOut,
     ProcedureKindIn,
     ProcedureKindOut,
     ProcedureIn,
@@ -70,6 +71,11 @@ def list_equipment_kinds(conn=Depends(get_db)):
 @router.get("/controller-kinds", response_model=list[ControllerKindOut])
 def list_controller_kinds(conn=Depends(get_db)):
     return lookup_repository.get_controller_kinds(conn)
+
+
+@router.get("/person-roles", response_model=list[PersonRoleOut])
+def list_person_roles(conn=Depends(get_db)):
+    return lookup_repository.get_person_roles(conn)
 
 
 # ---------------------------------------------------------------------------

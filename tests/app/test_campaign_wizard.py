@@ -46,6 +46,7 @@ _SIGNAL_INTERFACES = [
     {"signal_interface_id": 1, "name": "AI_01", "das_name": "DAS-001"}
 ]
 _PERSONS = [{"person_id": 1, "label": "Alice Smith"}]
+_PERSON_ROLES = [{"person_role_id": 1, "name": "MSc", "description": "Master of Science student"}]
 _SITE_SLS = [{"id": 1, "name": "Point A"}]
 _PROCESS_UNITS: list[dict] = []
 
@@ -64,6 +65,7 @@ _LOOKUP_SPECS = [
     (f"{MOD}.list_das_lookup", _DAS),
     (f"{MOD}.list_signal_interfaces_lookup", _SIGNAL_INTERFACES),
     (f"{MOD}.list_persons_lookup", _PERSONS),
+    (f"{MOD}.list_person_role_lookup", _PERSON_ROLES),
     (f"{MOD}.list_site_sampling_locations", _SITE_SLS),
     (f"{MOD}.list_process_units_lookup", _PROCESS_UNITS),
 ]
@@ -140,7 +142,7 @@ def _all_new_state() -> dict:
         "wiz_s0_person_first_name": "Alice",
         "wiz_s0_person_last_name": "Smith",
         "wiz_s0_person_email": "alice@example.com",
-        "wiz_s0_person_role": "Engineer",
+        "wiz_s0_person_role": "MSc",
         "wiz_s0_person_organization": "Lab",
         "wiz_s0_person_phone": "",
         # Step 1

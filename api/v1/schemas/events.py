@@ -7,6 +7,8 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, model_validator
 
+from ._generated import EventKindBase
+
 
 # ---------------------------------------------------------------------------
 # EventKind schemas
@@ -19,9 +21,8 @@ class EventKindOut(BaseModel):
     description: Optional[str] = None
 
 
-class EventKindIn(BaseModel):
-    name: str
-    description: Optional[str] = None
+class EventKindIn(EventKindBase):
+    pass
 
 
 # ---------------------------------------------------------------------------

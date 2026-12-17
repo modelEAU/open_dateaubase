@@ -686,10 +686,11 @@ def _pedigree_campaign(cur: pyodbc.Cursor, campaign_id: int | None):
         SELECT c.[Name], ck.[Name] AS campaign_kind,
                c.[CampaignStartDateTime], c.[CampaignEndDateTime],
                per.[Person_ID], per.[FirstName], per.[LastName],
-               per.[Email], per.[Role], per.[Company]
+               per.[Email], pr.[Name] AS role, per.[Company]
         FROM [dbo].[Campaign] c
         LEFT JOIN [dbo].[CampaignKind] ck ON ck.[CampaignKind_ID] = c.[CampaignKind_ID]
         LEFT JOIN [dbo].[Person] per ON per.[Person_ID] = c.[ResponsiblePerson_ID]
+        LEFT JOIN [dbo].[PersonRole] pr ON pr.[PersonRole_ID] = per.[PersonRole_ID]
         WHERE c.[Campaign_ID] = ?
         """,
         campaign_id,

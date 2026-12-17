@@ -6,6 +6,8 @@ from datetime import datetime
 
 from pydantic import BaseModel
 
+from ._generated import EquipmentModelBase
+
 
 class EquipmentOut(BaseModel):
     equipment_id: int
@@ -69,13 +71,8 @@ class EquipmentModelLookupOut(BaseModel):
     manufacturer: str | None = None
 
 
-class EquipmentModelIn(BaseModel):
-    equipment_model: str | None = None
-    method: str | None = None
-    functions: str | None = None
-    manufacturer: str | None = None
-    manual_location: str | None = None
-    equipment_kind_id: int | None = None
+class EquipmentModelIn(EquipmentModelBase):
+    pass
 
 
 class EquipmentModelOut(BaseModel):

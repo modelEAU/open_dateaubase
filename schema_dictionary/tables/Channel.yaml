@@ -16,7 +16,7 @@ table:
     (the active row is the current port). Queries that need the current port
     resolve it through the vw_ChannelResolved view, so there is a single
     source of truth and no denormalised column to drift.
-    Lab sample results are stored in LabAnalysis + LabValue (not in Channel).
+    Lab sample results are stored in LabAnalysis + AnalysisSeries (not in Channel).
 
     Raw/ingested channels have SignalInterface_ID and TagName NOT NULL and
     ProducedByStep_ID NULL. Derived/processed channels have ProducedByStep_ID

@@ -1,6 +1,6 @@
 -- Baseline CREATE script for schema v2.9.0
 -- Platform: mssql
--- Generated: 2026-12-16 23:59:47 UTC
+-- Generated: 2026-12-17 19:29:06 UTC
 
 CREATE TABLE [dbo].[AnnotationKind] (
     [AnnotationKind_ID] INT NOT NULL,
@@ -86,6 +86,13 @@ CREATE TABLE [dbo].[Organization] (
     [CreatedAt] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
     CONSTRAINT [PK_Organization] PRIMARY KEY ([Organization_ID]),
     CONSTRAINT [UQ_Organization_Name] UNIQUE ([Name])
+);
+
+CREATE TABLE [dbo].[PersonRole] (
+    [PersonRole_ID] INT IDENTITY(1,1) NOT NULL,
+    [Name] NVARCHAR(100) NOT NULL,
+    [Description] NVARCHAR(300),
+    CONSTRAINT [PK_PersonRole] PRIMARY KEY ([PersonRole_ID])
 );
 
 CREATE TABLE [dbo].[ProcedureKind] (
@@ -722,7 +729,7 @@ CREATE TABLE [dbo].[Person] (
     [LastName] NVARCHAR(100),
     [FirstName] NVARCHAR(255),
     [Company] NVARCHAR(MAX),
-    [Role] NVARCHAR(255),
+    [PersonRole_ID] INT,
     [AssignedFunctions] NVARCHAR(MAX),
     [Email] NVARCHAR(255),
     [Phone] NVARCHAR(100),
@@ -962,6 +969,7 @@ CREATE TABLE [dbo].[Watershed] (
     [GeometryGeoJSON] NVARCHAR(MAX),
     CONSTRAINT [PK_Watershed] PRIMARY KEY ([Watershed_ID])
 );
+
 
 
 
@@ -1301,6 +1309,7 @@ ALTER TABLE [dbo].[Observation] ADD CONSTRAINT [FK_Observation_OrgId] FOREIGN KE
 ALTER TABLE [dbo].[Parameter] ADD CONSTRAINT [FK_Parameter_ValueKind_ID] FOREIGN KEY ([ValueKind_ID]) REFERENCES [dbo].[ValueKind] ([ValueKind_ID]);
 ALTER TABLE [dbo].[ParameterHasUnit] ADD CONSTRAINT [FK_ParameterHasUnit_Parameter_ID] FOREIGN KEY ([Parameter_ID]) REFERENCES [dbo].[Parameter] ([Parameter_ID]);
 ALTER TABLE [dbo].[ParameterHasUnit] ADD CONSTRAINT [FK_ParameterHasUnit_Unit_ID] FOREIGN KEY ([Unit_ID]) REFERENCES [dbo].[Unit] ([Unit_ID]);
+ALTER TABLE [dbo].[Person] ADD CONSTRAINT [FK_Person_PersonRole_ID] FOREIGN KEY ([PersonRole_ID]) REFERENCES [dbo].[PersonRole] ([PersonRole_ID]);
 ALTER TABLE [dbo].[Person] ADD CONSTRAINT [FK_Person_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
 ALTER TABLE [dbo].[Procedures] ADD CONSTRAINT [FK_Procedures_ProcedureKind_ID] FOREIGN KEY ([ProcedureKind_ID]) REFERENCES [dbo].[ProcedureKind] ([ProcedureKind_ID]);
 ALTER TABLE [dbo].[ProcessUnit] ADD CONSTRAINT [FK_ProcessUnit_Site_ID] FOREIGN KEY ([Site_ID]) REFERENCES [dbo].[Site] ([Site_ID]);

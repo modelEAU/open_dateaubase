@@ -94,6 +94,7 @@ _SHARED_VOCAB_TABLES: frozenset[str] = frozenset(
         "OperationKind",
         "Parameter",
         "ParameterHasUnit",
+        "PersonRole",
         "ProcedureKind",
         "Procedures",
         "ProcessUnitKind",
