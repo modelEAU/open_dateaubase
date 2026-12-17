@@ -67,3 +67,5 @@ out/
 # Agent scratch/planning
 .tasks/
 .planning
+recordings
+.review
