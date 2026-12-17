@@ -134,7 +134,10 @@ protected.include_router(
     deployment_traces_router, prefix="/deployment-traces", tags=["deployment-traces"]
 )
 protected.include_router(
-    admin_browse_router, prefix="/admin/tables", tags=["admin-browse"]
+    admin_browse_router,
+    prefix="/admin/tables",
+    tags=["admin-browse"],
+    dependencies=[Depends(require_org_admin)],
 )
 protected.include_router(
     data_health_router, prefix="/data-health", tags=["data-health"]
