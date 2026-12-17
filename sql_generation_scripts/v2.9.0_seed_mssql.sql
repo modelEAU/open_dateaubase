@@ -1,6 +1,6 @@
 -- Seed data for schema v2.9.0
 -- Platform: mssql
--- Generated: 2026-12-16 23:59:47 UTC
+-- Generated: 2026-12-17 19:29:06 UTC
 -- AnnotationKind
 INSERT INTO [dbo].[AnnotationKind] ([AnnotationKind_ID], [Name], [Description], [Color]) VALUES (4, N'Anomaly', N'Unexplained behaviour — something happened here that no known event accounts for', N'#FF69B4');
 INSERT INTO [dbo].[AnnotationKind] ([AnnotationKind_ID], [Name], [Description], [Color]) VALUES (7, N'Data Quality', N'Suspect data quality (drift, fouling); cite the Event that caused it if known', N'#AA44FF');
@@ -93,6 +93,18 @@ INSERT INTO [dbo].[OperationKind] ([OperationKind_ID], [Name], [Description]) VA
 INSERT INTO [dbo].[OperationKind] ([OperationKind_ID], [Name], [Description]) VALUES (6, N'Interpolation', N'Missing values filled from observations bracketing the gap on both sides');
 INSERT INTO [dbo].[OperationKind] ([OperationKind_ID], [Name], [Description]) VALUES (7, N'Reconstruction', N'Values generated where no bracketing observation existed — from a model, a correlated channel or a seasonal profile');
 INSERT INTO [dbo].[OperationKind] ([OperationKind_ID], [Name], [Description]) VALUES (8, N'AdjustmentReversal', N'Adjustments made at calibration undone, restoring the signal as it would have read without them');
+-- PersonRole
+SET IDENTITY_INSERT [dbo].[PersonRole] ON;
+INSERT INTO [dbo].[PersonRole] ([PersonRole_ID], [Name], [Description]) VALUES (1, N'MSc', N'Master of Science student');
+INSERT INTO [dbo].[PersonRole] ([PersonRole_ID], [Name], [Description]) VALUES (2, N'Postdoc', N'Postdoctoral researcher');
+INSERT INTO [dbo].[PersonRole] ([PersonRole_ID], [Name], [Description]) VALUES (3, N'Intern', N'Student or visiting intern');
+INSERT INTO [dbo].[PersonRole] ([PersonRole_ID], [Name], [Description]) VALUES (4, N'PhD', N'Doctoral student or PhD candidate');
+INSERT INTO [dbo].[PersonRole] ([PersonRole_ID], [Name], [Description]) VALUES (5, N'Professor', N'Faculty professor or principal investigator');
+INSERT INTO [dbo].[PersonRole] ([PersonRole_ID], [Name], [Description]) VALUES (6, N'Research Professional', N'Research associate or research professional');
+INSERT INTO [dbo].[PersonRole] ([PersonRole_ID], [Name], [Description]) VALUES (7, N'Technician', N'Laboratory or field technician');
+INSERT INTO [dbo].[PersonRole] ([PersonRole_ID], [Name], [Description]) VALUES (8, N'Administrator', N'Administrative or facility staff member');
+INSERT INTO [dbo].[PersonRole] ([PersonRole_ID], [Name], [Description]) VALUES (9, N'Guest', N'External guest or visiting collaborator');
+SET IDENTITY_INSERT [dbo].[PersonRole] OFF;
 -- ProcedureKind
 SET IDENTITY_INSERT [dbo].[ProcedureKind] ON;
 INSERT INTO [dbo].[ProcedureKind] ([ProcedureKind_ID], [Name], [Description]) VALUES (1, N'Maintenance and Cleaning Protocol', N'Procedures for routine maintenance, cleaning, and upkeep of equipment');

@@ -1,0 +1,37 @@
+_format_version: "1.0"
+table:
+  name: PersonRole
+  schema: dbo
+  description: "Controlled vocabulary of person roles within an organization or project (MSc, Postdoc, Intern, PhD, Professor, Research Professional, Technician, Administrator, Guest)."
+
+  columns:
+    - name: PersonRole_ID
+      logical_type: integer
+      nullable: false
+      identity: true
+      description: "Surrogate primary key"
+
+    - name: Name
+      logical_type: string
+      max_length: 100
+      nullable: false
+      description: "Name of the person role"
+
+    - name: Description
+      logical_type: string
+      max_length: 300
+      nullable: true
+      description: "Explanation of this person role"
+
+  primary_key: [PersonRole_ID]
+
+  seed_data:
+    - { PersonRole_ID: 1, Name: "MSc",                   Description: "Master of Science student" }
+    - { PersonRole_ID: 2, Name: "Postdoc",               Description: "Postdoctoral researcher" }
+    - { PersonRole_ID: 3, Name: "Intern",                Description: "Student or visiting intern" }
+    - { PersonRole_ID: 4, Name: "PhD",                   Description: "Doctoral student or PhD candidate" }
+    - { PersonRole_ID: 5, Name: "Professor",             Description: "Faculty professor or principal investigator" }
+    - { PersonRole_ID: 6, Name: "Research Professional", Description: "Research associate or research professional" }
+    - { PersonRole_ID: 7, Name: "Technician",            Description: "Laboratory or field technician" }
+    - { PersonRole_ID: 8, Name: "Administrator",         Description: "Administrative or facility staff member" }
+    - { PersonRole_ID: 9, Name: "Guest",                 Description: "External guest or visiting collaborator" }

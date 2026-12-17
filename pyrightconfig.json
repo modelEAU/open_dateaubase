@@ -3,7 +3,7 @@
   "venvPath": ".",
   "venv": ".venv",
   "pythonVersion": "3.13",
-  "extraPaths": [".", "src", "scripts", "scripts/legacy", "importer/src"],
+  "extraPaths": [".", "src", "scripts", "importer/src"],
   "typeCheckingMode": "basic",
   "exclude": [
     "**/__pycache__",

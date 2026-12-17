@@ -27,6 +27,7 @@ _ID_RESOLVERS: dict[str, str] = {
     "parameter_id": "list_parameter_lookup",
     "unit_id": "list_unit_lookup",
     "site_id": "list_site_lookup",
+    "person_role_id": "list_person_role_lookup",
 }
 
 # Sibling label suffixes, highest priority first. "" matches a column named

@@ -276,3 +276,62 @@ def test_erd_html_contains_table_names(tmp_path: Path) -> None:
     assert found >= len(schema) // 2, (
         f"Only {found}/{len(schema)} table names found in ERD HTML"
     )
+
+
+# ---------------------------------------------------------------------------
+# Test 7: Committed docs and _generated.py are fresh (zero diff)
+# ---------------------------------------------------------------------------
+
+
+def test_generated_artifacts_match_committed_files(tmp_path: Path) -> None:
+    """Running generate_all_from_yaml must produce zero diff against committed docs and _generated.py."""
+    import difflib
+    import sys
+
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    from generate_from_yaml import generate_all_from_yaml
+
+    version = _schema_version()
+    docs_dir = tmp_path / "docs"
+    assets_dir = tmp_path / "assets"
+    sql_dir = tmp_path / "sql"
+    schemas_out = tmp_path / "_generated.py"
+
+    generate_all_from_yaml(
+        tables_dir=TABLES_DIR,
+        views_dir=VIEWS_DIR,
+        docs_dir=docs_dir,
+        assets_dir=assets_dir,
+        sql_dir=sql_dir,
+        platform="mssql",
+        version=version,
+        schemas_output=schemas_out,
+    )
+
+    pairs = [
+        (docs_dir / "tables.md", REPO_ROOT / "docs" / "reference" / "tables.md"),
+        (docs_dir / "views.md", REPO_ROOT / "docs" / "reference" / "views.md"),
+        (docs_dir / "valuesets.md", REPO_ROOT / "docs" / "reference" / "valuesets.md"),
+        (docs_dir / "erd.md", REPO_ROOT / "docs" / "reference" / "erd.md"),
+        (schemas_out, REPO_ROOT / "api" / "v1" / "schemas" / "_generated.py"),
+    ]
+    diffs: list[str] = []
+    for generated_path, committed_path in pairs:
+        gen_text = generated_path.read_text(encoding="utf-8")
+        com_text = committed_path.read_text(encoding="utf-8")
+        if gen_text != com_text:
+            diff = "".join(
+                difflib.unified_diff(
+                    com_text.splitlines(keepends=True),
+                    gen_text.splitlines(keepends=True),
+                    fromfile=str(committed_path.relative_to(REPO_ROOT)),
+                    tofile=f"generated/{generated_path.name}",
+                    n=2,
+                )
+            )
+            diffs.append(diff[:2000])
+
+    assert diffs == [], (
+        "Committed generated artifacts are stale — re-run scripts/generate_from_yaml.py:\n"
+        + "\n".join(diffs)
+    )

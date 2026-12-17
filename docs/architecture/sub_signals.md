@@ -145,5 +145,5 @@ Returns `{"parent_port_id": 17, "sub_signals": []}` when no sub-signals exist.
 
 ## See also
 
-- [SignalPortType](../reference/signal_port_types.md)
+- [ChannelKind (Value Sets)](../reference/valuesets.md#channelkind)
 - [Sensor Relocation SOP](../operations/sensor-relocation-sop.md)

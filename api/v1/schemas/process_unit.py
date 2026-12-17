@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from pydantic import BaseModel
 
+from ._generated import ProcessUnitBase, ProcessUnitKindBase
 
-class ProcessUnitKindIn(BaseModel):
-    name: str
-    description: str | None = None
-    category: str | None = None
+
+class ProcessUnitKindIn(ProcessUnitKindBase):
+    pass
 
 
 class ProcessUnitKindOut(BaseModel):
@@ -18,14 +18,8 @@ class ProcessUnitKindOut(BaseModel):
     category: str | None = None
 
 
-class ProcessUnitIn(BaseModel):
-    site_id: int
-    tag: str
-    name: str
-    description: str | None = None
-    process_unit_kind_id: int | None = None
-    treatment_stage_id: int | None = None
-    parent_id: int | None = None
+class ProcessUnitIn(ProcessUnitBase):
+    pass
 
 
 class ProcessUnitOut(BaseModel):

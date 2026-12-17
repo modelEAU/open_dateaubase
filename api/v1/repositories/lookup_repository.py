@@ -461,13 +461,29 @@ def get_persons_lookup(conn: pyodbc.Connection) -> list[dict]:
     ]
 
 
+def get_person_roles(conn: pyodbc.Connection) -> list[dict]:
+    """Return all PersonRole rows for dropdowns."""
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT [PersonRole_ID], [Name], [Description]"
+        " FROM [dbo].[PersonRole] ORDER BY [PersonRole_ID]"
+    )
+    return [
+        {"person_role_id": row[0], "name": row[1], "description": row[2]}
+        for row in cursor.fetchall()
+    ]
+
+
 def get_all_persons(conn: pyodbc.Connection) -> list[dict]:
     """Return all persons with full fields."""
     cursor = conn.cursor()
     cursor.execute(
-        "SELECT [Person_ID], [FirstName], [LastName], [Company], [Role],"
-        " [AssignedFunctions], [Email], [Phone], [Linkedin], [Website], [IsActive]"
-        " FROM [dbo].[Person] ORDER BY [LastName], [FirstName]"
+        "SELECT p.[Person_ID], p.[FirstName], p.[LastName], p.[Company], p.[PersonRole_ID],"
+        " pr.[Name] AS PersonRoleName,"
+        " p.[AssignedFunctions], p.[Email], p.[Phone], p.[Linkedin], p.[Website], p.[IsActive]"
+        " FROM [dbo].[Person] p"
+        " LEFT JOIN [dbo].[PersonRole] pr ON pr.[PersonRole_ID] = p.[PersonRole_ID]"
+        " ORDER BY p.[LastName], p.[FirstName]"
     )
     return [
         {
@@ -475,13 +491,14 @@ def get_all_persons(conn: pyodbc.Connection) -> list[dict]:
             "first_name": row[1],
             "last_name": row[2],
             "company": row[3],
-            "role": row[4],
-            "assigned_functions": row[5],
-            "email": row[6],
-            "phone": row[7],
-            "linkedin": row[8],
-            "website": row[9],
-            "is_active": bool(row[10]),
+            "person_role_id": row[4],
+            "person_role_name": row[5],
+            "assigned_functions": row[6],
+            "email": row[7],
+            "phone": row[8],
+            "linkedin": row[9],
+            "website": row[10],
+            "is_active": bool(row[11]),
         }
         for row in cursor.fetchall()
     ]

@@ -1,7 +1,6 @@
 """Shared pytest configuration and fixtures for open_dateaubase tests."""
 
 import pytest
-import json
 import sys
 from pathlib import Path
 
@@ -11,14 +10,6 @@ sys.path.insert(0, str(project_root))        # api/ package lives here
 sys.path.insert(0, str(project_root / "src"))
 sys.path.insert(0, str(project_root / "scripts"))
 sys.path.insert(0, str(project_root / "tests"))
-
-
-# Import fixtures
-from fixtures.sample_dictionary import (
-    sample_dictionary_data,
-    complex_dictionary_data,
-    edge_case_dictionary_data,
-)
 
 
 @pytest.fixture(autouse=True)
@@ -63,48 +54,6 @@ def _auth_override(request):
     app.dependency_overrides[get_current_user] = lambda: principal
     yield
     app.dependency_overrides.pop(get_current_user, None)
-
-
-@pytest.fixture
-def sample_json_dict():
-    """Return sample dictionary data as Python dict."""
-    return sample_dictionary_data()
-
-
-@pytest.fixture
-def complex_json_dict():
-    """Return complex dictionary data as Python dict."""
-    return complex_dictionary_data()
-
-
-@pytest.fixture
-def edge_case_json_dict():
-    """Return edge case dictionary data as Python dict."""
-    return edge_case_dictionary_data()
-
-
-@pytest.fixture
-def sample_json_file(tmp_path):
-    """Create temporary JSON file with sample dictionary data."""
-    json_file = tmp_path / "sample_dictionary.json"
-    json_file.write_text(json.dumps(sample_dictionary_data(), indent=2))
-    return json_file
-
-
-@pytest.fixture
-def complex_json_file(tmp_path):
-    """Create temporary JSON file with complex dictionary data."""
-    json_file = tmp_path / "complex_dictionary.json"
-    json_file.write_text(json.dumps(complex_dictionary_data(), indent=2))
-    return json_file
-
-
-@pytest.fixture
-def edge_case_json_file(tmp_path):
-    """Create temporary JSON file with edge case dictionary data."""
-    json_file = tmp_path / "edge_case_dictionary.json"
-    json_file.write_text(json.dumps(edge_case_dictionary_data(), indent=2))
-    return json_file
 
 
 @pytest.fixture

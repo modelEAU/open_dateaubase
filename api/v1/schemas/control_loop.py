@@ -5,17 +5,15 @@ from __future__ import annotations
 from datetime import datetime
 from pydantic import BaseModel
 
+from ._generated import ControlLoopBase
+
 # ---------------------------------------------------------------------------
 # ControlLoop
 # ---------------------------------------------------------------------------
 
 
-class ControlLoopCreateRequest(BaseModel):
-    name: str
-    controller_kind_id: int
-    fallback_control_loop_id: int | None = None
-    algorithm_reference: str | None = None
-    description: str | None = None
+class ControlLoopCreateRequest(ControlLoopBase):
+    pass
 
 
 class ControlLoopOut(BaseModel):

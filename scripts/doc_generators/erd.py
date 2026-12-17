@@ -1,190 +1,215 @@
-"""
-Generate ERD (Entity-Relationship Diagram) from dictionary.
+"""Generate interactive JointJS ERD HTML and ERD Markdown from canonical YAML schema."""
 
-This script extracts ERD generation logic from the main generate_docs hook
-to create a modular, testable component.
+from __future__ import annotations
 
-Usage:
-    python generate_erd.py <json_path> <assets_path> <output_path>
-"""
-
-import sys
 import json
-import yaml
+from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Dict, List, Any, Optional
-from dataclasses import dataclass, asdict
+from typing import Any
 
-# Add src to path to import models
-project_root = Path(__file__).parent.parent
-sys.path.insert(0, str(project_root / "src"))
+import yaml
 
-from open_dateaubase.data_model.models import Dictionary, FieldPartBase
+from tools.schema_migrate.render import render_column_type
 
 
-def parse_erd_json(json_path):
-    """
-    Parse dictionary.json using Pydantic validation.
-    Returns same dict structure as parse_parts_table() for compatibility.
-    """
-    # Load and validate
-    with open(json_path, "r", encoding="utf-8") as f:
-        raw_data = json.load(f)
+@dataclass
+class ERDField:
+    """Represents a field in a table for ERD visualization."""
 
-    # Pydantic validation
-    dictionary = Dictionary.model_validate(raw_data)
+    name: str
+    sql_type: str
+    is_pk: bool = False
+    is_fk: bool = False
+    is_required: bool = False
+    fk_target: str | None = None
+    description: str | None = None
 
-    # Transform to legacy format for generators
-    data = {
-        "tables": {},
-        "value_sets": {},
-        "metadata": {},
-        "id_field_locations": {},
-        "views": {},
+
+@dataclass
+class ERDTable:
+    """Represents a table for ERD visualization."""
+
+    id: str
+    label: str
+    description: str
+    fields: list[ERDField]
+
+
+@dataclass
+class ERDView:
+    """Represents a view for ERD visualization."""
+
+    id: str
+    label: str
+    description: str
+    view_definition: str
+    columns: list[ERDField]
+
+
+@dataclass
+class ERDRelationship:
+    """Represents a foreign key relationship from child (FK) to parent (PK)."""
+
+    from_table: str
+    to_table: str
+    from_field: str
+    to_field: str
+    relationship_type: str = "many-to-one"
+
+
+def load_erd_groups(groups_yaml_path: Path) -> dict[str, Any] | None:
+    """Load and normalize ERD group config from a YAML file."""
+    if not groups_yaml_path.exists():
+        return None
+    with groups_yaml_path.open(encoding="utf-8") as fh:
+        raw = yaml.safe_load(fh)
+
+    table_to_group: dict[str, dict[str, str]] = {}
+    groups_list: list[dict[str, str]] = []
+    raw_groups = raw.get("groups", {})
+    for key, info in raw_groups.items():
+        entry = {
+            "key": key,
+            "name": info.get("name", key),
+            "color": info.get("color", "#6b7280"),
+        }
+        groups_list.append(entry)
+        for tname in info.get("tables", []):
+            table_to_group[tname.lower()] = entry
+
+    settings = raw.get("settings", {})
+    return {
+        "table_to_group": table_to_group,
+        "groups": groups_list,
+        "settings": settings,
     }
 
-    # Process tables
-    for part in dictionary.parts:
-        if part.part_type == "table":
-            data["tables"][part.part_id] = {
-                "label": part.label,
-                "description": part.description,
-                "fields": [],
-            }
 
-    # Process views
-    for part in dictionary.parts:
-        if part.part_type == "view":
-            data["views"][part.part_id] = {
-                "label": part.label,
-                "description": part.description,
-                "view_definition": part.view_definition,
-                "columns": [],
-            }
+def generate_erd_data(
+    schema: dict[str, dict[str, Any]],
+    views: dict[str, dict[str, Any]] | None = None,
+    groups_config: dict[str, Any] | None = None,
+    platform: str = "mssql",
+) -> dict[str, Any]:
+    """Transform canonical YAML schema and view dicts into ERD data."""
+    erd_tables: list[ERDTable] = []
+    erd_views: list[ERDView] = []
+    relationships: list[ERDRelationship] = []
 
-    # Process fields
-    for part in dictionary.parts:
-        # Only process field parts that have table_presence
-        if isinstance(part, FieldPartBase) and part.part_type in [
-            "key",
-            "property",
-            "compositeKeyFirst",
-            "compositeKeySecond",
-            "parentKey",
-        ]:
-            for table_name, presence in part.table_presence.items():
-                if table_name not in data["tables"]:
-                    continue
+    for table_name, table_doc in sorted(schema.items()):
+        table = table_doc["table"]
+        primary_keys = set(table.get("primary_key", []))
+        fields: list[ERDField] = []
 
-                # Track ID field locations
-                if part.part_id.endswith("_ID"):
-                    if part.part_id not in data["id_field_locations"]:
-                        data["id_field_locations"][part.part_id] = {}
-                    data["id_field_locations"][part.part_id][table_name] = presence.role
+        for col in table.get("columns", []):
+            col_name = col["name"]
+            is_pk = col_name in primary_keys
+            fk = col.get("foreign_key")
+            is_fk = bool(fk)
+            fk_target = f"{fk['table']}.{fk['column']}" if fk else None
+            sql_type = render_column_type(col, platform) or "unknown"
 
-                # Determine FK target and relationship type from explicit metadata
-                fk_to = ""
-                relationship_type = None
-                if part.part_type == "parentKey":
-                    fk_to = part.ancestor_part_id
-                elif presence.relationship_type:
-                    # Infer FK target from field name (field ending in _ID references same-named primary key)
-                    if part.part_id.endswith("_ID"):
-                        fk_to = part.part_id
-                    relationship_type = presence.relationship_type
+            fields.append(
+                ERDField(
+                    name=col_name,
+                    sql_type=sql_type,
+                    is_pk=is_pk,
+                    is_fk=is_fk,
+                    is_required=not col.get("nullable", True),
+                    fk_target=fk_target,
+                    description=col.get("description", ""),
+                )
+            )
 
-                field_info = {
-                    "part_id": part.part_id,
-                    "label": part.label,
-                    "description": part.description,
-                    "part_type": presence.role,
-                    "sql_data_type": getattr(part, "sql_data_type", None) or "",
-                    "is_required": presence.required,
-                    "default_value": getattr(part, "default_value", None) or "",
-                    "fk_to": fk_to,
-                    "relationship_type": relationship_type,
-                    "value_set": getattr(part, "value_set_part_id", None) or "",
-                    "sort_order": presence.order,
-                }
-                data["tables"][table_name]["fields"].append(field_info)
+            if fk and fk["table"] in schema:
+                relationships.append(
+                    ERDRelationship(
+                        from_table=table_name,
+                        to_table=fk["table"],
+                        from_field=col_name,
+                        to_field=fk["column"],
+                        relationship_type="one-to-many",
+                    )
+                )
 
-    # Process value sets
-    for part in dictionary.parts:
-        if part.part_type == "valueSet":
-            data["value_sets"][part.part_id] = {
-                "label": part.label,
-                "description": part.description,
-                "members": [],
-            }
+        erd_tables.append(
+            ERDTable(
+                id=table_name,
+                label=table_name,
+                description=table.get("description", ""),
+                fields=fields,
+            )
+        )
 
-    for part in dictionary.parts:
-        if part.part_type == "valueSetMember":
-            value_set_id = part.member_of_set_part_id
-            if value_set_id in data["value_sets"]:
-                member_info = {
-                    "part_id": part.part_id,
-                    "label": part.label,
-                    "description": part.description,
-                    "sort_order": part.sort_order if part.sort_order else 999,
-                }
-                data["value_sets"][value_set_id]["members"].append(member_info)
+    for view_name, view_doc in sorted((views or {}).items()):
+        view = view_doc["view"]
+        columns = [
+            ERDField(
+                name=col["name"],
+                sql_type=col.get("sql_data_type") or "unknown",
+                is_pk=False,
+                is_fk=False,
+                is_required=False,
+                fk_target=None,
+                description=col.get("description", ""),
+            )
+            for col in view.get("columns", [])
+        ]
+        erd_views.append(
+            ERDView(
+                id=view_name,
+                label=view_name,
+                description=view.get("description", ""),
+                view_definition=view.get("view_definition", ""),
+                columns=columns,
+            )
+        )
 
-    # Sort fields and members
-    for table in data["tables"].values():
-        table["fields"].sort(key=lambda x: x["sort_order"])
+    table_to_group: dict[str, Any] = {}
+    settings: dict[str, Any] = {}
+    groups_list: list[dict[str, str]] = []
+    if groups_config:
+        table_to_group = groups_config.get("table_to_group", {})
+        settings = groups_config.get("settings", {})
+        groups_list = groups_config.get("groups", [])
 
-    for value_set in data["value_sets"].values():
-        value_set["members"].sort(key=lambda x: x["sort_order"])
+    view_color = settings.get("view_color", "#0284c7")
+    view_group_name = settings.get("view_group_name", "Views")
+    default_color = settings.get("default_color", "#6b7280")
+    default_group_name = settings.get("default_group_name", "Uncategorized")
 
-    # Process view columns
-    for part in dictionary.parts:
-        if part.part_type == "viewColumn":
-            for view_name, view_meta in part.view_presence.items():
-                if view_name not in data["views"]:
-                    continue
+    tables_out = []
+    for t in erd_tables:
+        d = asdict(t)
+        group = table_to_group.get(t.id.lower(), None)
+        d["group_name"] = group["name"] if group else default_group_name
+        d["group_color"] = group["color"] if group else default_color
+        d["group_key"] = group["key"] if group else None
+        tables_out.append(d)
 
-                col_info = {
-                    "part_id": part.part_id,
-                    "label": part.label,
-                    "description": part.description,
-                    "source_field_part_id": part.source_field_part_id,
-                    "sql_data_type": part.sql_data_type or "",
-                    "sort_order": view_meta.get("order", 999),
-                }
-                data["views"][view_name]["columns"].append(col_info)
+    views_out = []
+    for v in erd_views:
+        d = asdict(v)
+        d["group_name"] = view_group_name
+        d["group_color"] = view_color
+        views_out.append(d)
 
-    # Sort columns
-    for view in data["views"].values():
-        view["columns"].sort(key=lambda x: x["sort_order"])
+    return {
+        "tables": tables_out,
+        "views": views_out,
+        "relationships": [asdict(r) for r in relationships],
+        "groups": groups_list,
+        "settings": settings,
+    }
 
-    return data
 
-
-def generate_erd_files(parts_data, assets_path, output_path):
-    """
-    Generate interactive ERD diagram.
-
-    Args:
-        parts_data: Parsed dictionary data
-        assets_path: Path to docs/assets directory
-        output_path: Path to docs/reference directory
-    """
-
-    # Generate ERD data
-    erd_data = generate_erd_data(parts_data)
-
-    # Create assets directory if it doesn't exist
-    assets_path.mkdir(parents=True, exist_ok=True)
-
-    # Generate JointJS (interactive) version only
-    jointjs_path = assets_path / "erd_interactive.html"
-
-    generate_erd_html(erd_data, jointjs_path, library="jointjs")
-
-    print(f"Generated interactive ERD at {jointjs_path}")
-
-    # Create ERD documentation page
-    erd_markdown = f"""# Entity Relationship Diagram (ERD)
+def generate_erd_markdown(
+    schema: dict[str, dict[str, Any]],
+    views: dict[str, dict[str, Any]],
+    erd_data: dict[str, Any],
+) -> str:
+    """Generate the Markdown reference page embedding the interactive ERD."""
+    return f"""# Entity Relationship Diagram (ERD)
 
 This interactive diagram shows all tables, views, and their relationships in datEAUbase schema.
 
@@ -227,307 +252,19 @@ Relationships use standard crow's foot notation:
 ## Statistics
 
 The current schema contains:
-- **{len(parts_data["tables"])}** tables
-- **{len(parts_data.get("views", {}))}** views
+- **{len(schema)}** tables
+- **{len(views)}** views
 - **{len(erd_data["relationships"])}** relationships
 """
 
-    (output_path / "erd.md").write_text(erd_markdown, encoding="utf-8")
-    print(f"Generated ERD documentation page at {output_path / 'erd.md'}")
-
-
-def main():
-    """Main entry point for script."""
-    if len(sys.argv) != 4:
-        print("Usage: python generate_erd.py <json_path> <assets_path> <output_path>")
-        print(
-            "Example: python generate_erd.py dictionary.json docs/assets docs/reference"
-        )
-        sys.exit(1)
-
-    json_path = Path(sys.argv[1])
-    assets_path = Path(sys.argv[2])
-    output_path = Path(sys.argv[3])
-
-    # Ensure directories exist
-    assets_path.mkdir(parents=True, exist_ok=True)
-    output_path.mkdir(parents=True, exist_ok=True)
-
-    # Parse JSON
-    parts_data = parse_erd_json(json_path)
-
-    # Generate ERD files
-    generate_erd_files(parts_data, assets_path, output_path)
-
-
-@dataclass
-class ERDField:
-    """Represents a field in a table for ERD visualization."""
-
-    name: str
-    sql_type: str
-    is_pk: bool = False
-    is_fk: bool = False
-    is_required: bool = False
-    fk_target: Optional[str] = None  # Format: "table_name.field_name"
-    description: Optional[str] = None
-
-
-@dataclass
-class ERDTable:
-    """Represents a table for ERD visualization."""
-
-    id: str
-    label: str
-    description: str
-    fields: List[ERDField]
-
-
-@dataclass
-class ERDView:
-    """Represents a view for ERD visualization."""
-
-    id: str
-    label: str
-    description: str
-    view_definition: str
-    columns: List[ERDField]
-
-
-@dataclass
-class ERDRelationship:
-    """Represents a foreign key relationship from child (FK) to parent (PK)."""
-
-    from_table: str
-    to_table: str
-    from_field: str
-    to_field: str
-    # TODO: Add cardinality information in the future (one-to-one, one-to-many, many-to-many)
-    # This could be inferred from field.is_required and composite key patterns
-    relationship_type: str = (
-        "many-to-one"  # Placeholder for future cardinality implementation
-    )
-
-
-def generate_erd_data(
-    parts_data: Dict[str, Any],
-    groups_config: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
-    """
-    Transform parsed dictionary data into ERD-friendly format.
-
-    Args:
-        parts_data: Parsed data from parse_parts_json() in generate_docs.py
-
-    Returns:
-        Dict with 'tables', 'views', and 'relationships' for ERD rendering
-    """
-    tables = []
-    views = []
-    relationships = []
-
-    # Process each table
-    for table_id, table_info in parts_data["tables"].items():
-        fields = []
-
-        for field in table_info["fields"]:
-            is_pk = field["part_type"] in [
-                "key",
-                "compositeKeyFirst",
-                "compositeKeySecond",
-            ]
-            is_fk = bool(field.get("fk_to"))
-
-            fk_target = None
-            if is_fk and field["fk_to"]:
-                fk_field = field["fk_to"]
-                # Prefer explicit FK ref table when available
-                fk_ref = field.get("fk_ref_table", "")
-                if fk_ref:
-                    fk_target = f"{fk_ref}.{fk_field}"
-                elif fk_field.endswith("_ID"):
-                    target_table = fk_field[:-3].lower()
-                    fk_target = f"{target_table}.{fk_field}"
-
-            erd_field = ERDField(
-                name=field["label"],
-                sql_type=field["sql_data_type"] or "unknown",
-                is_pk=is_pk,
-                is_fk=is_fk,
-                is_required=field["is_required"],
-                fk_target=fk_target,
-                description=field["description"],
-            )
-            fields.append(erd_field)
-
-        erd_table = ERDTable(
-            id=table_id,
-            label=table_info["label"],
-            description=table_info["description"],
-            fields=fields,
-        )
-        tables.append(erd_table)
-
-    # Process each view
-    for view_id, view_info in parts_data.get("views", {}).items():
-        columns = []
-
-        for col in view_info["columns"]:
-            erd_field = ERDField(
-                name=col["label"],
-                sql_type=col["sql_data_type"] or "unknown",
-                is_pk=False,
-                is_fk=False,
-                is_required=False,
-                fk_target=None,
-                description=col["description"],
-            )
-            columns.append(erd_field)
-
-        erd_view = ERDView(
-            id=view_id,
-            label=view_info["label"],
-            description=view_info["description"],
-            view_definition=view_info["view_definition"],
-            columns=columns,
-        )
-        views.append(erd_view)
-
-    # Build a mapping of PK field IDs to their primary tables
-    # A field is a PRIMARY KEY in a table if part_type is 'key' (not compositeKeyFirst/Second)
-    # Composite keys in junction tables should NOT be treated as the primary definition
-    pk_id_to_table = {}
-    for tid, tinfo in parts_data["tables"].items():
-        for f in tinfo["fields"]:
-            # Only consider 'key' as the primary definition of where this field is a PK
-            # compositeKeyFirst/Second means it's part of a composite key in a junction table
-            if f["part_type"] == "key":
-                pk_field_id = f["part_id"]
-                # Store the table where this field is the primary key
-                pk_id_to_table[pk_field_id] = (tid, f["label"])
-
-    # Extract relationships from foreign keys
-    # A relationship exists when a field is:
-    #  - A property (FK) in the source table (indicated by fk_to being set)
-    #  - A primary key in the target table (part_type='key')
-    for table_id, table_info in parts_data["tables"].items():
-        for field in table_info["fields"]:
-            if field.get("fk_to"):
-                target_field_id = field["fk_to"]
-
-                # Prefer explicit FK ref table from YAML (avoids ambiguity
-                # when the same column is a PK in multiple tables, e.g.
-                # Contact_ID is PK in both Contact and ProjectHasContact).
-                fk_ref_table = field.get("fk_ref_table", "")
-                if fk_ref_table and fk_ref_table in parts_data["tables"]:
-                    target_table = fk_ref_table
-                    target_pk_label = target_field_id
-                else:
-                    # Fall back to pk_id_to_table lookup (legacy JSON path)
-                    target_info = pk_id_to_table.get(target_field_id)
-                    if not target_info:
-                        continue
-                    target_table, target_pk_label = target_info
-
-                if target_table in parts_data["tables"]:
-                    rel_type = field.get("relationship_type", "one-to-many")
-
-                    relationship = ERDRelationship(
-                        from_table=table_id,
-                        to_table=target_table,
-                        from_field=field["label"],
-                        to_field=target_pk_label,
-                        relationship_type=rel_type,
-                    )
-                    relationships.append(relationship)
-
-    # Build lookup for group info (case-insensitive on table id)
-    table_to_group: Dict[str, Any] = {}
-    settings: Dict[str, Any] = {}
-    groups_list: List[Dict[str, str]] = []
-    if groups_config:
-        table_to_group = groups_config.get("table_to_group", {})
-        settings = groups_config.get("settings", {})
-        groups_list = groups_config.get("groups", [])
-
-    view_color = settings.get("view_color", "#0284c7")
-    view_group_name = settings.get("view_group_name", "Views")
-    default_color = settings.get("default_color", "#6b7280")
-    default_group_name = settings.get("default_group_name", "Uncategorized")
-
-    # Annotate tables with group info
-    tables_out = []
-    for t in tables:
-        d = asdict(t)
-        group = table_to_group.get(t.id.lower(), None)
-        d["group_name"] = group["name"] if group else default_group_name
-        d["group_color"] = group["color"] if group else default_color
-        d["group_key"] = group["key"] if group else None
-        tables_out.append(d)
-
-    # Annotate views with group info
-    views_out = []
-    for v in views:
-        d = asdict(v)
-        d["group_name"] = view_group_name
-        d["group_color"] = view_color
-        views_out.append(d)
-
-    return {
-        "tables": tables_out,
-        "views": views_out,
-        "relationships": [asdict(r) for r in relationships],
-        "groups": groups_list,
-        "settings": settings,
-    }
-
-
-def load_erd_groups(groups_yaml_path: Path) -> Optional[Dict[str, Any]]:
-    """Load and normalize ERD group config from a YAML file.
-
-    Returns a dict with:
-      - ``table_to_group``: mapping of lowercase table name -> {name, color, key}
-      - ``groups``: ordered list of {key, name, color} for legend rendering
-      - ``settings``: global settings dict
-    Returns None if the file does not exist.
-    """
-    if not groups_yaml_path.exists():
-        return None
-    with groups_yaml_path.open(encoding="utf-8") as fh:
-        raw = yaml.safe_load(fh)
-
-    table_to_group: Dict[str, Dict[str, str]] = {}
-    groups_list: List[Dict[str, str]] = []
-    raw_groups = raw.get("groups", {})
-    for key, info in raw_groups.items():
-        entry = {"key": key, "name": info.get("name", key), "color": info.get("color", "#6b7280")}
-        groups_list.append(entry)
-        for tname in info.get("tables", []):
-            table_to_group[tname.lower()] = entry
-
-    settings = raw.get("settings", {})
-    return {
-        "table_to_group": table_to_group,
-        "groups": groups_list,
-        "settings": settings,
-    }
-
 
 def generate_erd_html(
-    erd_data: Dict[str, Any],
+    erd_data: dict[str, Any],
     output_path: Path,
     library: str = "jointjs",
-    groups_config: Optional[Dict[str, Any]] = None,
+    groups_config: dict[str, Any] | None = None,
 ) -> None:
-    """
-    Generate standalone HTML file with interactive ERD using JointJS.
-
-    Args:
-        erd_data: ERD data from generate_erd_data()
-        output_path: Path to write HTML file
-        library: Deprecated parameter, kept for backward compatibility. Only 'jointjs' is supported.
-        groups_config: Optional groups config from load_erd_groups().
-    """
+    """Generate standalone HTML file with interactive ERD using JointJS."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     if library != "jointjs":
@@ -540,15 +277,12 @@ def generate_erd_html(
 
 
 def _generate_jointjs_html(
-    erd_data: Dict[str, Any],
-    groups_config: Optional[Dict[str, Any]] = None,
+    erd_data: dict[str, Any],
+    groups_config: dict[str, Any] | None = None,
 ) -> str:
     """Generate HTML using JointJS library with custom HTML elements (Lucid-like)."""
-
-    # Serialize ERD data as JSON for embedding
     erd_json = json.dumps(erd_data, indent=2)
 
-    # Build legend HTML from groups
     legend_items_html = ""
     if groups_config:
         for grp in groups_config.get("groups", []):
@@ -558,7 +292,6 @@ def _generate_jointjs_html(
                 f'<span class="legend-label">{grp["name"]}</span>'
                 f"</div>\n"
             )
-        # Views entry
         settings = groups_config.get("settings", {})
         view_color = settings.get("view_color", "#0284c7")
         view_name = settings.get("view_group_name", "Views")
@@ -569,7 +302,6 @@ def _generate_jointjs_html(
             f"</div>\n"
         )
 
-    # Build group filter <option>s for the subset selector
     group_options_html = '<option value="">All tables</option>\n'
     if groups_config:
         for grp in groups_config.get("groups", []):
@@ -1373,15 +1105,6 @@ def _generate_jointjs_html(
             const model = graph.getCell(modelId);
             const pos = model.position();
             
-            // Calculate where we clicked relative to model pos
-            // Mouse (client) -> Graph Coords
-            // But easier: just track delta from mouse down.
-            // Wait, we need to update MODEL position.
-            
-            // Mouse Client X/Y
-            // We'll track MovementX/Y in mousemove? No, that's unreliable.
-            // Let's track absolute start.
-            
             // Store original model position
             dragStartOffset = {{
                 clickX: evt.clientX,
@@ -1823,7 +1546,3 @@ def _generate_jointjs_html(
 </html>"""
 
     return html
-
-
-if __name__ == "__main__":
-    main()

@@ -6,19 +6,31 @@ import re
 from collections.abc import Collection
 from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path
 
-import yaml
+from open_dateaubase.schema_dictionary import (
+    DEFAULT_TABLES_DIR,
+    SchemaLoadError,
+    load_table_doc,
+)
 
-_SCHEMA_DIR = Path(__file__).resolve().parents[2] / "schema_dictionary" / "tables"
+_SCHEMA_DIR = DEFAULT_TABLES_DIR
 
 _LOGICAL_TO_FORM: dict[str, str] = {
     "string": "text",
     "text": "textarea",
     "integer": "number",
+    "biginteger": "number",
+    "smallinteger": "number",
+    "decimal": "number",
     "float": "number",
+    "float32": "number",
+    "float64": "number",
     "boolean": "checkbox",
     "timestamp": "datetime",
+    "timestamptz": "datetime",
+    "date": "date",
+    "binary": "text",
+    "binary_large": "text",
 }
 
 
@@ -146,7 +158,7 @@ def describe(table: str, field: str) -> str:
     """
     try:
         meta = load_table(table)
-    except (FileNotFoundError, KeyError):
+    except (FileNotFoundError, KeyError, SchemaLoadError):
         return ""
     want = _to_snake(field)
     return next((c.description for c in meta.columns if c.field == want), "")
@@ -163,7 +175,7 @@ def max_length(table: str, field: str) -> int | None:
     """
     try:
         meta = load_table(table)
-    except (FileNotFoundError, KeyError):
+    except (FileNotFoundError, KeyError, SchemaLoadError):
         return None
     want = _to_snake(field)
     return next((c.max_length for c in meta.columns if c.field == want), None)
@@ -174,14 +186,13 @@ def describe_table(table: str) -> str:
     """The dictionary's definition of an entity, for a page/section tooltip."""
     try:
         return load_table(table).description.strip()
-    except (FileNotFoundError, KeyError):
+    except (FileNotFoundError, KeyError, SchemaLoadError):
         return ""
 
 
 def load_table(table_name: str) -> TableMeta:
     """Load and parse a YAML table definition into a TableMeta."""
-    yaml_path = _SCHEMA_DIR / f"{table_name}.yaml"
-    raw = yaml.safe_load(yaml_path.read_text())["table"]
+    raw = load_table_doc(table_name, _SCHEMA_DIR)["table"]
 
     pk_cols: set[str] = set(raw.get("primary_key", []))
     columns: list[ColumnMeta] = []

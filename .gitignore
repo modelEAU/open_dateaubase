@@ -58,6 +58,7 @@ uploads/**/*
 # Compiled documentation site
 site
 docs_site
+docs/reference/api/openapi.json
 data
 tools
 # Local L5X exploration artifacts

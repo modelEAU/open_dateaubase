@@ -6,6 +6,8 @@ from datetime import datetime
 
 from pydantic import BaseModel
 
+from ._generated import SignalInterfaceBase, SignalInterfacePortBase
+
 
 # ---------------------------------------------------------------------------
 # SignalInterface CRUD
@@ -26,16 +28,8 @@ class SignalInterfaceOut(BaseModel):
     das_name: str
 
 
-class SignalInterfaceIn(BaseModel):
+class SignalInterfaceIn(SignalInterfaceBase):
     """Payload for creating a new SignalInterface."""
-
-    data_acquisition_system_id: int
-    name: str
-    manufacturer: str | None = None
-    model: str | None = None
-    serial_number: str | None = None
-    description: str | None = None
-    is_active: bool = True
 
 
 class SignalInterfacePatchRequest(BaseModel):
@@ -65,13 +59,8 @@ class SignalInterfacePortOut(BaseModel):
     signal_interface_name: str | None
 
 
-class SignalInterfacePortIn(BaseModel):
+class SignalInterfacePortIn(SignalInterfacePortBase):
     """Payload for creating a new SignalInterfacePort."""
-
-    signal_interface_id: int
-    port_identifier: str
-    description: str | None = None
-    is_active: bool = True
 
 
 class SignalInterfacePortPatchRequest(BaseModel):

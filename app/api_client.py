@@ -953,6 +953,11 @@ def list_controller_kinds() -> list[dict]:
     return _request("GET", "/vocab/controller-kinds")
 
 
+def list_person_roles() -> list[dict]:
+    """Return [{person_role_id, name, description}] for person role dropdowns."""
+    return _request("GET", "/vocab/person-roles")
+
+
 def create_das(data: dict) -> dict:
     """Create a new Data Acquisition System."""
     return _request("POST", "/signal-interfaces/das", json=data)
@@ -1457,6 +1462,10 @@ def list_site_lookup() -> list[dict]:
 
 def list_person_lookup() -> list[dict]:
     return list_persons_lookup()
+
+
+def list_person_role_lookup() -> list[dict]:
+    return list_person_roles()
 
 
 def list_process_unit_kind_lookup() -> list[dict]:
