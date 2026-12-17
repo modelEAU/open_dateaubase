@@ -12,6 +12,7 @@ import uuid
 from pathlib import Path
 
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 pyodbc = pytest.importorskip("pyodbc")
@@ -25,13 +26,18 @@ from api.v1.services.auth_service import AuthService  # noqa: E402
 pytestmark = [pytest.mark.db, pytest.mark.no_auth_override]
 
 ROOT = Path(__file__).resolve().parents[2]
+_SCHEMA_VERSION = str(
+    yaml.safe_load((ROOT / "schema_dictionary" / "version.yaml").read_text(encoding="utf-8"))[
+        "schema_version"
+    ]
+)
 _SQL_SCRIPTS = [
-    ROOT / "sql_generation_scripts" / "v2.8.0_create_mssql.sql",
-    ROOT / "sql_generation_scripts" / "v2.8.0_seed_mssql.sql",
+    ROOT / "sql_generation_scripts" / f"v{_SCHEMA_VERSION}_create_mssql.sql",
+    ROOT / "sql_generation_scripts" / f"v{_SCHEMA_VERSION}_seed_mssql.sql",
     ROOT / "sql" / "seed_demo.sql",
     ROOT / "sql" / "seed_presentation.sql",
     ROOT / "sql" / "seed_calibration_demo.sql",
-    ROOT / "sql_generation_scripts" / "v2.8.0_security_mssql.sql",
+    ROOT / "sql_generation_scripts" / f"v{_SCHEMA_VERSION}_security_mssql.sql",
 ]
 
 _PROTECTED_DB_NAMES = {"open_dateaubase", "dateaubase", "master", "model", "msdb", "tempdb"}
@@ -201,7 +207,7 @@ def test_health(api_client):
     body = r.json()
     assert body["status"] == "ok"
     assert body["db"] == "connected"
-    assert body["schema_version"] == "2.8.0"
+    assert body["schema_version"] == _SCHEMA_VERSION
 
 
 def test_sites_list(api_client):
