@@ -327,10 +327,10 @@ def test_guest_reads_campaign_channels_only_inside_the_campaign_dates(world):
         start, end = _dates(client, world, campaign)
         url = f"/api/v1/campaigns/{campaign}/channels/{world['channel']}/timeseries"
 
-        series = client.get(url, params={"from": first.isoformat(), "to": last.isoformat()}, headers=_as(world, "gus"))
+        series = client.get(url, params={"from": first.isoformat() + "Z", "to": last.isoformat() + "Z"}, headers=_as(world, "gus"))
         assert series.status_code == 200
         stamps = [datetime.fromisoformat(r["timestamp"]).replace(tzinfo=None) for r in series.json()["data"]]
-        assert stamps and all(start <= t <= end for t in stamps)
+        assert stamps and all(start.replace(tzinfo=None) <= t <= end.replace(tzinfo=None) for t in stamps)
         full = client.get(f"/api/v1/timeseries/{world['channel']}", headers=_as(world, "bob")).json()["row_count"]
         assert len(stamps) < full
 

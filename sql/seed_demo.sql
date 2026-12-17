@@ -63,16 +63,16 @@ DECLARE @PersonProfID  INT,
         @PersonPhDID   INT,
         @PersonTechID  INT;
 
-INSERT INTO [dbo].[Person] ([LastName], [FirstName], [Company], [Role], [Email])
-VALUES (N'Vigneron', N'Jean', N'Université Laval — modelEAU', N'Professor', N'jean.vigneron@test.modeleau.ca');
+INSERT INTO [dbo].[Person] ([LastName], [FirstName], [Company], [PersonRole_ID], [Email])
+VALUES (N'Vigneron', N'Jean', N'Université Laval — modelEAU', 5, N'jean.vigneron@test.modeleau.ca');
 SET @PersonProfID = SCOPE_IDENTITY();
 
-INSERT INTO [dbo].[Person] ([LastName], [FirstName], [Company], [Role], [Email])
-VALUES (N'Tremblay', N'Marie', N'Université Laval — modelEAU', N'PhD', N'marie.tremblay@test.modeleau.ca');
+INSERT INTO [dbo].[Person] ([LastName], [FirstName], [Company], [PersonRole_ID], [Email])
+VALUES (N'Tremblay', N'Marie', N'Université Laval — modelEAU', 4, N'marie.tremblay@test.modeleau.ca');
 SET @PersonPhDID = SCOPE_IDENTITY();
 
-INSERT INTO [dbo].[Person] ([LastName], [FirstName], [Company], [Role], [Email])
-VALUES (N'Bergeron', N'Simon', N'Université Laval — modelEAU', N'Technician', N'simon.bergeron@test.modeleau.ca');
+INSERT INTO [dbo].[Person] ([LastName], [FirstName], [Company], [PersonRole_ID], [Email])
+VALUES (N'Bergeron', N'Simon', N'Université Laval — modelEAU', 7, N'simon.bergeron@test.modeleau.ca');
 SET @PersonTechID = SCOPE_IDENTITY();
 
 -- ============================================================

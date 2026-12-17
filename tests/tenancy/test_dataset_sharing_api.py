@@ -95,7 +95,7 @@ def _as(world, name):
 
 def _middle_third(world) -> tuple[str, str]:
     first, last = world["range"]
-    return (first + (last - first) / 3).isoformat(), (first + (last - first) * 2 / 3).isoformat()
+    return (first + (last - first) / 3).isoformat() + "Z", (first + (last - first) * 2 / 3).isoformat() + "Z"
 
 
 def _dataset(client, world, name="alice", dated=True) -> int:
@@ -132,7 +132,7 @@ def test_receiving_org_lists_the_dataset_and_reads_only_its_range(world):
     assert [(d["dataset_id"], d["shared_by"]) for d in listed] == [(dataset_id, "modelEAU")]
     assert {d["dataset_id"]: d["shared_by"] for d in own}[dataset_id] is None
     assert series.status_code == 200
-    stamps = [datetime.fromisoformat(p["timestamp"]).replace(tzinfo=None) for p in series.json()["data"]]
+    stamps = [datetime.fromisoformat(p["timestamp"]) for p in series.json()["data"]]
     lo, hi = datetime.fromisoformat(start), datetime.fromisoformat(end)
     assert stamps and all(lo <= s <= hi for s in stamps)
     assert len(stamps) < series_rows(world)

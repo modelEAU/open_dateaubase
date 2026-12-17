@@ -7,7 +7,7 @@ the v2.8.0 schema, so rows left by one test never touch another.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pytest
 
@@ -28,7 +28,7 @@ from api.v1.schemas.events import EventPatch  # noqa: E402
 
 AMMONIUM, MG_PER_L, G_PER_L = 11, 1, 2
 CALIBRATION, CLEANING, VALIDATION = 1, 2, 7
-START = datetime(2026, 5, 1, 9, 0)
+START = datetime(2026, 5, 1, 9, 0, tzinfo=timezone.utc)
 
 
 def _scalar(db, sql: str, *params):
@@ -85,7 +85,7 @@ def _meter(point: int, value: float = 98.0, **extra) -> dict:
     return {"parameter_id": AMMONIUM, "unit_id": MG_PER_L, "value": value, "sampling_point_id": point, **extra}
 
 
-def _bottle(lot: str, value: float = 100.0, date: datetime | None = datetime(2026, 1, 15), **extra) -> dict:
+def _bottle(lot: str, value: float = 100.0, date: datetime | None = datetime(2026, 1, 15, tzinfo=timezone.utc), **extra) -> dict:
     return {"parameter_id": AMMONIUM, "unit_id": MG_PER_L, "value": value, "lot": lot,
             "certificate_date": date, **extra}
 
@@ -373,7 +373,7 @@ def test_the_same_event_cannot_be_recorded_twice(db, world) -> None:
 def test_moving_an_event_onto_another_ones_identity_is_refused_by_the_index(db, world) -> None:
     taken = world.event(kind=CLEANING)
     moved = world.event(kind=CLEANING, when=datetime(2026, 6, 1, 9, 0))
-    patch = EventPatch(start_datetime=taken["start_datetime"])
+    patch = EventPatch(start_datetime=taken["start_datetime"].replace(tzinfo=timezone.utc))
     with pytest.raises(pyodbc.IntegrityError, match="UQ_Event_Identity"):
         event_endpoints.update_event(moved["event_id"], patch, conn=db)
     db.rollback()
