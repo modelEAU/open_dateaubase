@@ -26,7 +26,8 @@ from html import escape
 
 from streamlit_echarts import JsCode
 
-from app.components.lttb import lttb
+from app import api_client
+from app.components.lttb import lttb, lttb_indices  # noqa: F401
 from app.components.explore_data import (
     DEFAULT_QUALITY_COLOR,
     QUALITY_COLORS,
@@ -74,6 +75,157 @@ CLICK_SELECTED_JS = (
 
 def _qc_color(qc) -> str:
     return QUALITY_COLORS.get(qc, DEFAULT_QUALITY_COLOR)
+
+
+# Seeded QualityCode dictionary fallback (schema_dictionary/tables/QualityCode.yaml)
+# so offline unit tests and API outages still render QC names, symbols, and legend.
+_DEFAULT_QUALITY_CODES: dict[int, dict] = {
+    1: {"quality_code_id": 1, "name": "Accepted", "is_usable": True},
+    2: {"quality_code_id": 2, "name": "Suspect", "is_usable": True},
+    3: {"quality_code_id": 3, "name": "Rejected", "is_usable": False},
+    4: {"quality_code_id": 4, "name": "BelowLoD", "is_usable": False},
+    5: {"quality_code_id": 5, "name": "AboveLoQ", "is_usable": False},
+    6: {"quality_code_id": 6, "name": "Outlier", "is_usable": True},
+}
+
+
+def _load_quality_codes() -> dict[int, dict]:
+    """Load quality codes from ``/quality-codes``, falling back to seeded defaults."""
+    try:
+        rows = api_client.list_quality_codes()
+        if isinstance(rows, list) and rows:
+            loaded: dict[int, dict] = {}
+            for row in rows:
+                qid = row.get("quality_code_id")
+                if qid is not None:
+                    loaded[int(qid)] = {
+                        "quality_code_id": int(qid),
+                        "name": row.get("name") or f"QC-{qid}",
+                        "is_usable": bool(row.get("is_usable", True)),
+                    }
+            if loaded:
+                return loaded
+    except Exception:
+        pass
+    return {k: dict(v) for k, v in _DEFAULT_QUALITY_CODES.items()}
+
+
+def _qc_label(qc, qc_map: dict[int, dict]) -> str:
+    if qc is None:
+        return "Unflagged"
+    info = qc_map.get(qc) or _DEFAULT_QUALITY_CODES.get(qc)
+    if info and info.get("name"):
+        return str(info["name"])
+    return f"QC-{qc}"
+
+
+def _qc_symbol(qc, qc_map: dict[int, dict], *, is_lab: bool = False) -> str:
+    """Return an ECharts marker symbol distinguishing quality & stream kind (WCAG 2.2 SC 1.4.1)."""
+    info = qc_map.get(qc) or _DEFAULT_QUALITY_CODES.get(qc)
+    name = (info or {}).get("name", "")
+    is_usable = True if info is None else bool(info.get("is_usable", True))
+
+    if is_lab:
+        return "diamond" if is_usable else "emptyDiamond"
+
+    if qc is None:
+        return "circle"
+    if not is_usable:
+        if name == "BelowLoD":
+            return "pin"
+        if name == "AboveLoQ":
+            return "roundRect"
+        return "rect"
+    if name in ("Suspect", "Outlier") or qc != 1:
+        return "triangle"
+    return "circle"
+
+
+SCALAR_TOOLTIP_JS = (
+    "function(p){"
+    " var esc=function(s){"
+    "  return String(s==null?'':s)"
+    "   .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');"
+    " };"
+    " var v=(p.data&&p.data.value)?p.data.value:p.value;"
+    " var ts=Array.isArray(v)?v[0]:'';"
+    " var val=Array.isArray(v)?v[1]:v;"
+    " var qc=(p.data&&p.data.qc_label)?p.data.qc_label:'';"
+    " var lines=['<b>'+esc(p.seriesName||'')+'</b>'];"
+    " if(ts!==''&&ts!=null){lines.push(esc(ts));}"
+    " lines.push('Value: '+esc(val==null?'—':val));"
+    " if(qc){lines.push('Quality: '+esc(qc));}"
+    " return lines.join('<br/>');"
+    "}"
+)
+
+
+def _qc_legend_swatch(sym: str, color: str) -> dict:
+    """Return an ECharts graphic primitive matching ``sym`` in a 10x10 box."""
+    if sym == "circle":
+        return {"type": "circle", "shape": {"cx": 5, "cy": 6, "r": 4.5}, "style": {"fill": color}}
+    if sym == "triangle":
+        return {
+            "type": "polygon",
+            "shape": {"points": [[5, 1], [10, 11], [0, 11]]},
+            "style": {"fill": color},
+        }
+    if sym == "pin":
+        return {
+            "type": "polygon",
+            "shape": {"points": [[0, 1], [10, 1], [5, 11]]},
+            "style": {"fill": color},
+        }
+    if sym == "roundRect":
+        return {
+            "type": "rect",
+            "shape": {"x": 0.5, "y": 1.5, "width": 9, "height": 9, "r": 3},
+            "style": {"fill": color},
+        }
+    return {
+        "type": "rect",
+        "shape": {"x": 0.5, "y": 1.5, "width": 9, "height": 9},
+        "style": {"fill": color},
+    }
+
+
+def _build_qc_legend_graphic(qc_map: dict[int, dict]) -> dict:
+    """Build a compact quality-code legend in ``option['graphic']`` (id: 'qc-legend')."""
+    children: list[dict] = []
+    x_cursor = 0
+    for qid in sorted(qc_map):
+        label = _qc_label(qid, qc_map)
+        color = _qc_color(qid)
+        sym = _qc_symbol(qid, qc_map, is_lab=False)
+        children.append(
+            {
+                "type": "group",
+                "left": x_cursor,
+                "top": 0,
+                "children": [
+                    _qc_legend_swatch(sym, color),
+                    {
+                        "type": "text",
+                        "left": 14,
+                        "top": 0,
+                        "style": {
+                            "text": label,
+                            "fill": "#444",
+                            "font": "11px sans-serif",
+                        },
+                    },
+                ],
+            }
+        )
+        x_cursor += 14 + max(len(label) * 7, 32) + 14
+
+    return {
+        "type": "group",
+        "id": "qc-legend",
+        "left": "center",
+        "top": 26,
+        "children": children,
+    }
 
 
 def annotation_items(annotations: list[dict]) -> list[dict]:
@@ -223,6 +375,7 @@ def build_scalar_echarts_option(
     mode: str,
     active_series: list[int] | None = None,
     series_meta: dict[int, dict] | None = None,
+    quality_codes: dict[int, dict] | None = None,
 ) -> tuple[dict, list[dict], list[dict]]:
     """Build the ECharts ``option`` for the scalar view.
 
@@ -235,6 +388,7 @@ def build_scalar_echarts_option(
     """
     active_series = active_series or []
     series_meta = series_meta or {}
+    qc_map = quality_codes if quality_codes is not None else _load_quality_codes()
 
     echarts_series: list[dict] = []
     series_index_map: list[dict] = []
@@ -261,15 +415,20 @@ def build_scalar_echarts_option(
         if not data or not data.get("data"):
             continue
         rows = data["data"]
-        ts_list = [r.get("timestamp") for r in rows]
-        v_list = [r.get("value") for r in rows]
-        qc_list = [r.get("quality_code") for r in rows]
-        ts_to_obs = {r.get("timestamp"): r.get("observation_id") for r in rows}
+        ts_all = [r.get("timestamp") for r in rows]
+        v_all = [r.get("value") for r in rows]
+        qc_all = [r.get("quality_code") for r in rows]
+        obs_all = [r.get("observation_id") for r in rows]
 
         if mode == "viz":
-            ts_list, v_list = lttb(ts_list, v_list, VIZ_MAX_POINTS)
-            qc_list = qc_list[: len(ts_list)]
-        obs_list = [ts_to_obs.get(ts) for ts in ts_list]
+            idx_sel = lttb_indices(ts_all, v_all, VIZ_MAX_POINTS)
+        else:
+            idx_sel = list(range(len(rows)))
+
+        ts_list = [ts_all[i] for i in idx_sel]
+        v_list = [v_all[i] for i in idx_sel]
+        qc_list = [qc_all[i] for i in idx_sel]
+        obs_list = [obs_all[i] for i in idx_sel]
 
         meta = channel_meta.get(ch_id, {})
         y_idx = _axis_for(data, meta)
@@ -279,10 +438,18 @@ def build_scalar_echarts_option(
         points = [
             {"x": x, "y": y, "obs_id": o} for x, y, o in zip(ts_list, v_list, obs_list)
         ]
-        ec_data = [
-            {"value": [x, y], "itemStyle": {"color": _qc_color(qc)}}
-            for x, y, qc in zip(ts_list, v_list, qc_list)
-        ]
+        ec_data: list[dict] = []
+        for x, y, qc in zip(ts_list, v_list, qc_list):
+            sym = _qc_symbol(qc, qc_map, is_lab=False)
+            item: dict = {
+                "value": [x, y],
+                "itemStyle": {"color": _qc_color(qc)},
+                "symbol": sym,
+                "qc_label": _qc_label(qc, qc_map),
+            }
+            if sym != "circle":
+                item["symbolSize"] = 8
+            ec_data.append(item)
 
         spans: list[dict] = []
         _overlay_markers(
@@ -345,8 +512,12 @@ def build_scalar_echarts_option(
             {"x": x, "y": y, "obs_id": o} for x, y, o in zip(ts_list, v_list, obs_list)
         ]
         ec_data = [
-            {"value": [x, y],
-             "itemStyle": {"color": _qc_color(qc), "borderColor": outline, "borderWidth": 1.5}}
+            {
+                "value": [x, y],
+                "itemStyle": {"color": _qc_color(qc), "borderColor": outline, "borderWidth": 1.5},
+                "symbol": _qc_symbol(qc, qc_map, is_lab=True),
+                "qc_label": _qc_label(qc, qc_map),
+            }
             for x, y, qc in zip(ts_list, v_list, qc_list)
         ]
 
@@ -373,11 +544,16 @@ def build_scalar_echarts_option(
     extra_axes = len(y_axes) - 1
 
     option = {
-        "tooltip": {"trigger": "item", "axisPointer": {"type": "cross"}},
+        "tooltip": {
+            "trigger": "item",
+            "axisPointer": {"type": "cross"},
+            "confine": True,
+            "formatter": JsCode(SCALAR_TOOLTIP_JS).js_code,
+        },
         "legend": {"top": 0, "type": "scroll"},
         "grid": {
             "left": 76, "right": 24 + EXTRA_AXIS_WIDTH * extra_axes,
-            "top": 48, "bottom": 80, "containLabel": True,
+            "top": 56, "bottom": 80, "containLabel": True,
         },
         "xAxis": {
             "type": "time", "name": "Time",
@@ -397,6 +573,8 @@ def build_scalar_echarts_option(
         },
         "series": echarts_series,
     }
+    if qc_map:
+        option["graphic"] = [_build_qc_legend_graphic(qc_map)]
     return option, series_index_map, overlay_rows
 
 
