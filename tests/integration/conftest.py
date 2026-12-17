@@ -1,22 +1,75 @@
 """Shared fixtures for database integration tests.
 
-Requires a running MSSQL container (docker compose up -d db).
-Tests are automatically skipped if the container is not available.
+Uses the unified scratch-DB builder and ``api.config.settings`` credentials
+shared with ``tests/tenancy/conftest.py``.  Skips only when ``pyodbc`` is
+missing, ``DB_HOST`` is unset, or SQL Server is genuinely unreachable — SQL
+authentication errors (18456 / SQLSTATE 28000) and schema execution errors fail
+loudly.
 """
 
+from __future__ import annotations
+
+import os
 import re
 import struct
+import sys
 import uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
+import yaml
 
-try:
+if TYPE_CHECKING:
     import pyodbc
+else:
+    try:
+        import pyodbc
+    except ImportError:
+        pyodbc = None
 
-    PYODBC_AVAILABLE = True
-except ImportError:
-    PYODBC_AVAILABLE = False
+PYODBC_AVAILABLE = pyodbc is not None
+
+from api.config import settings
+
+if PYODBC_AVAILABLE:
+    from tests.tenancy.conftest import (
+        _ensure_mssql_reachable,
+        _extract_db_name,
+        assert_safe_test_db,
+    )
+else:
+    _SAFE_TEST_DB_RE = re.compile(r"^(test_|scratch_|records_|migration_)[A-Za-z0-9_]+$")
+    _LIVE_DB_NAMES = {"dateaubase", "open_dateaubase"}
+
+    def assert_safe_test_db(db_name: str) -> str:  # pragma: no cover - fallback when pyodbc missing
+        if (
+            not db_name
+            or db_name.lower() in _LIVE_DB_NAMES
+            or not _SAFE_TEST_DB_RE.match(db_name)
+        ):
+            raise AssertionError(f"Unsafe non-scratch database {db_name!r}")
+        return db_name
+
+    def _extract_db_name(conn_str: str) -> str:  # pragma: no cover
+        match = re.search(r"DATABASE=([^;]*);", conn_str, flags=re.IGNORECASE)
+        return match.group(1) if match else ""
+
+    def _ensure_mssql_reachable() -> str:  # pragma: no cover
+        pytest.skip("pyodbc not installed (install with: uv sync --extra db)")
+        return ""
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_INTEGRATION_SKIPPED: list[str] = []
+
+
+def _schema_version() -> str:
+    """Return the active schema_version from schema_dictionary/version.yaml."""
+    version_file = PROJECT_ROOT / "schema_dictionary" / "version.yaml"
+    data = yaml.safe_load(version_file.read_text(encoding="utf-8"))
+    return str(data["schema_version"]).strip()
 
 
 def _handle_datetimeoffset(dto_value: bytes) -> datetime:
@@ -30,62 +83,34 @@ def _handle_datetimeoffset(dto_value: bytes) -> datetime:
     """
     tup = struct.unpack("<6hI2h", dto_value)
     year, month, day, hour, minute, second = tup[:6]
-    microsecond = tup[6] // 1000  # nanoseconds → microseconds
+    microsecond = tup[6] // 1000  # nanoseconds -> microseconds
     tz_hour, tz_minute = tup[7], tup[8]
     tz = timezone(timedelta(hours=tz_hour, minutes=tz_minute))
     return datetime(year, month, day, hour, minute, second, microsecond, tz)
-
-
-# Connection parameters matching docker-compose.yml
-MSSQL_HOST = "127.0.0.1"
-MSSQL_PORT = 14330
-MSSQL_USER = "SA"
-MSSQL_PASSWORD = "StrongPwd123!"
-MSSQL_DRIVER = "{ODBC Driver 18 for SQL Server}"
-
-# Paths to SQL files (relative to project root)
-from pathlib import Path
-
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-
-SQL_FILES = {
-    "v2.0.0_create": PROJECT_ROOT / "sql_generation_scripts" / "v2.0.0_create_mssql.sql",
-    "v2.0.0_seed": PROJECT_ROOT / "sql_generation_scripts" / "v2.0.0_seed_mssql.sql",
-}
-
-
-def _connect_string(database: str = "master") -> str:
-    return (
-        f"DRIVER={MSSQL_DRIVER};"
-        f"SERVER={MSSQL_HOST},{MSSQL_PORT};"
-        f"DATABASE={database};"
-        f"UID={MSSQL_USER};"
-        f"PWD={MSSQL_PASSWORD};"
-        "TrustServerCertificate=yes;"
-    )
 
 
 def run_sql_file(conn: "pyodbc.Connection", filepath: Path) -> None:
     """Execute a SQL file against the given connection.
 
     Splits on GO batch separators and executes each batch separately,
-    which is required for MSSQL scripts that use DDL mixed with DML.
+    draining result sets as required for MSSQL scripts mixing DDL and DML.
     """
-    sql = filepath.read_text(encoding="utf-8")
-
-    # Split on GO as a standalone batch separator (line by itself or with whitespace)
+    sql = filepath.read_text(encoding="utf-8-sig")
     batches = re.split(r"^\s*GO\s*$", sql, flags=re.MULTILINE | re.IGNORECASE)
 
     cursor = conn.cursor()
-    for batch in batches:
-        batch = batch.strip()
-        if not batch:
-            continue
-        # Skip sqlcmd directives (:r, :setvar, etc.)
-        if batch.startswith(":"):
-            continue
-        cursor.execute(batch)
-    conn.commit()
+    try:
+        for batch in batches:
+            batch = batch.strip()
+            if not batch or batch.startswith(":"):
+                continue
+            cursor.execute(batch)
+            while cursor.nextset():
+                pass
+        if not conn.autocommit:
+            conn.commit()
+    finally:
+        cursor.close()
 
 
 def get_table_row_count(conn: "pyodbc.Connection", table: str) -> int:
@@ -126,72 +151,216 @@ def column_exists(conn: "pyodbc.Connection", table: str, column: str) -> bool:
     return cursor.fetchone() is not None
 
 
+class _RollbackConnectionProxy:
+    """Connection proxy isolating each test inside a rollback-only transaction.
+
+    ``.commit()`` records a SQL Server savepoint (``SAVE TRANSACTION _test_sp``)
+    instead of committing to disk, so ``.rollback()`` rolls back only to the
+    latest savepoint while fixture teardown unconditionally rolls back the outer
+    transaction.  ``.close()`` is a no-op during the test.
+    """
+
+    def __init__(self, conn: "pyodbc.Connection") -> None:
+        self._conn = conn
+        self._has_savepoint = False
+
+    def __getattr__(self, name: str):
+        return getattr(self._conn, name)
+
+    def commit(self) -> None:
+        cur = self._conn.cursor()
+        try:
+            cur.execute(
+                "IF @@TRANCOUNT = 0 BEGIN TRANSACTION; SAVE TRANSACTION _test_sp;"
+            )
+            self._has_savepoint = True
+        finally:
+            cur.close()
+
+    def rollback(self) -> None:
+        if self._has_savepoint:
+            cur = self._conn.cursor()
+            try:
+                cur.execute("ROLLBACK TRANSACTION _test_sp")
+                return
+            except pyodbc.Error:
+                pass
+            finally:
+                cur.close()
+        self._conn.rollback()
+        self._has_savepoint = False
+
+    def close(self) -> None:
+        """No-op during the test; fixture teardown closes the underlying connection."""
+
+
+# ---------------------------------------------------------------------------
+# Pytest hooks (auto-marking & no-skip regression guard)
+# ---------------------------------------------------------------------------
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Ensure every test under tests/integration/ carries the ``db`` marker."""
+    for item in items:
+        if "tests/integration/" in str(item.fspath).replace("\\", "/"):
+            item.add_marker(pytest.mark.db)
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    _INTEGRATION_SKIPPED.clear()
+
+
+def pytest_runtest_logreport(report: pytest.TestReport) -> None:
+    if report.skipped and "tests/integration/" in report.nodeid.replace("\\", "/"):
+        _INTEGRATION_SKIPPED.append(report.nodeid)
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    require_no_skip = os.getenv("INTEGRATION_REQUIRE_NO_SKIP") == "1" or (
+        os.getenv("CI", "").lower() == "true" and bool(settings.db_host)
+    )
+    if require_no_skip and _INTEGRATION_SKIPPED:
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+        sys.stderr.write(
+            f"\nERROR: {len(_INTEGRATION_SKIPPED)} test(s) in tests/integration/ "
+            f"were skipped while INTEGRATION_REQUIRE_NO_SKIP/CI is active: "
+            f"{_INTEGRATION_SKIPPED[:5]}\n"
+        )
+
+
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
 
 
 @pytest.fixture(scope="session")
-def mssql_engine():
-    """Session-scoped fixture that verifies MSSQL connectivity.
-
-    Returns a callable that creates new connections to a given database.
-    Skips the entire session if the container is not reachable.
-    """
+def integration_scratch_db():
+    """Session-scoped scratch DB built dynamically from schema_dictionary/version.yaml."""
     if not PYODBC_AVAILABLE:
         pytest.skip("pyodbc not installed (install with: uv sync --extra db)")
 
+    master_str = _ensure_mssql_reachable()
+    ver = _schema_version()
+    scratch_name = assert_safe_test_db(f"scratch_integration_{uuid.uuid4().hex[:8]}")
+
+    master_conn = pyodbc.connect(master_str, timeout=10, autocommit=True)
+    created = False
     try:
-        conn = pyodbc.connect(_connect_string("master"), timeout=5, autocommit=True)
-        conn.close()
-    except (pyodbc.Error, OSError):
-        pytest.skip("MSSQL container not running (start with: docker compose up -d db)")
+        master_conn.execute(f"CREATE DATABASE [{scratch_name}]")
+        created = True
+        scratch_conn_str = re.sub(
+            r"DATABASE=[^;]*;",
+            f"DATABASE={scratch_name};",
+            master_str,
+            flags=re.IGNORECASE,
+        )
+        assert_safe_test_db(_extract_db_name(scratch_conn_str))
 
-    def connect(database: str = "master") -> "pyodbc.Connection":
-        conn = pyodbc.connect(_connect_string(database), timeout=10, autocommit=True)
-        # pyodbc does not natively support DATETIMEOFFSET (ODBC type -155)
+        setup_conn = pyodbc.connect(scratch_conn_str, timeout=30, autocommit=True)
+        try:
+            for part in ("create", "seed", "security"):
+                script = (
+                    PROJECT_ROOT
+                    / "sql_generation_scripts"
+                    / f"v{ver}_{part}_mssql.sql"
+                )
+                run_sql_file(setup_conn, script)
+            cur = setup_conn.cursor()
+            try:
+                cur.execute(
+                    "INSERT INTO [dbo].[Organization] ([Name])"
+                    " OUTPUT INSERTED.[Organization_ID]"
+                    " VALUES (N'IntegrationTestOrg')"
+                )
+                org_id = int(cur.fetchone()[0])
+            finally:
+                cur.close()
+        finally:
+            setup_conn.close()
+
+        yield scratch_conn_str, scratch_name, org_id
+    finally:
+        try:
+            if created:
+                master_conn.execute(
+                    f"ALTER DATABASE [{scratch_name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE"
+                )
+                master_conn.execute(f"DROP DATABASE [{scratch_name}]")
+        finally:
+            master_conn.close()
+
+
+@pytest.fixture()
+def db_conn(integration_scratch_db):
+    """Function-scoped rollback-isolated connection to the session scratch DB."""
+    scratch_conn_str, db_name, org_id = integration_scratch_db
+    assert_safe_test_db(db_name)
+    assert_safe_test_db(_extract_db_name(scratch_conn_str))
+
+    raw_conn = pyodbc.connect(scratch_conn_str, timeout=10, autocommit=False)
+    raw_conn.add_output_converter(-155, _handle_datetimeoffset)
+    try:
+        cur = raw_conn.cursor()
+        try:
+            cur.execute("EXEC sp_set_session_context N'OrgId', ?", org_id)
+        finally:
+            cur.close()
+        proxy = _RollbackConnectionProxy(raw_conn)
+        proxy.commit()
+        yield proxy, db_name
+    finally:
+        try:
+            raw_conn.rollback()
+        finally:
+            raw_conn.close()
+
+
+@pytest.fixture()
+def db_at_v200(db_conn):
+    """Seeded scratch DB at the active schema version with per-test rollback."""
+    return db_conn
+
+
+@pytest.fixture()
+def fresh_db():
+    """Create a uniquely-named empty scratch database, yield it, then drop it."""
+    if not PYODBC_AVAILABLE:
+        pytest.skip("pyodbc not installed (install with: uv sync --extra db)")
+
+    master_str = _ensure_mssql_reachable()
+    db_name = assert_safe_test_db(f"test_{uuid.uuid4().hex[:8]}")
+
+    master_conn = pyodbc.connect(master_str, timeout=10, autocommit=True)
+    created = False
+    conn = None
+    try:
+        master_conn.execute(f"CREATE DATABASE [{db_name}]")
+        created = True
+        db_str = re.sub(
+            r"DATABASE=[^;]*;",
+            f"DATABASE={db_name};",
+            master_str,
+            flags=re.IGNORECASE,
+        )
+        assert_safe_test_db(_extract_db_name(db_str))
+        conn = pyodbc.connect(db_str, timeout=10, autocommit=True)
         conn.add_output_converter(-155, _handle_datetimeoffset)
-        return conn
-
-    return connect
-
-
-@pytest.fixture()
-def fresh_db(mssql_engine):
-    """Create a uniquely-named test database, yield it, then drop it."""
-    db_name = f"test_{uuid.uuid4().hex[:8]}"
-
-    master_conn = mssql_engine("master")
-    master_conn.execute(f"CREATE DATABASE [{db_name}]")
-
-    db_conn = mssql_engine(db_name)
-    yield db_conn, db_name
-
-    db_conn.close()
-    # Force-close any remaining connections before dropping
-    master_conn.execute(
-        f"ALTER DATABASE [{db_name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE"
-    )
-    master_conn.execute(f"DROP DATABASE [{db_name}]")
-    master_conn.close()
-
-
-def _apply_schema_and_seeds(conn: "pyodbc.Connection", steps: list[str]) -> None:
-    """Apply a sequence of SQL file keys from SQL_FILES."""
-    for key in steps:
-        run_sql_file(conn, SQL_FILES[key])
-
-
-@pytest.fixture()
-def db_at_v200(fresh_db):
-    """Database at v2.0.0 (current schema) with full seed vocabulary."""
-    conn, db_name = fresh_db
-    _apply_schema_and_seeds(conn, ["v2.0.0_create", "v2.0.0_seed"])
-    yield conn, db_name
+        yield conn, db_name
+    finally:
+        if conn is not None:
+            conn.close()
+        try:
+            if created:
+                master_conn.execute(
+                    f"ALTER DATABASE [{db_name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE"
+                )
+                master_conn.execute(f"DROP DATABASE [{db_name}]")
+        finally:
+            master_conn.close()
 
 
 # ---------------------------------------------------------------------------
-# v2.0.0 shared helpers
+# Shared test helpers
 # ---------------------------------------------------------------------------
 
 
@@ -246,8 +415,6 @@ def open_wiring(
     valid_from=None,
 ):
     """Open an EquipmentWiringHistory row. Returns EquipmentWiringHistory_ID."""
-    from datetime import datetime, timezone
-
     if valid_from is None:
         valid_from = datetime.now(timezone.utc)
     cursor = conn.cursor()
@@ -273,8 +440,6 @@ def open_location(
     valid_from=None,
 ):
     """Open an EquipmentLocationHistory row. Returns EquipmentLocationHistory_ID."""
-    from datetime import datetime, timezone
-
     if valid_from is None:
         valid_from = datetime.now(timezone.utc)
     cursor = conn.cursor()
