@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from .common import UtcDatetimeOut
 
 
 class StatusCodeResponse(BaseModel):
@@ -34,7 +35,7 @@ class ChannelStatus(BaseModel):
     status_name: str
     is_operational: bool
     severity: int
-    since: datetime
+    since: UtcDatetimeOut
 
 
 class DeviceStatus(BaseModel):
@@ -44,7 +45,7 @@ class DeviceStatus(BaseModel):
     status_name: str
     is_operational: bool
     severity: int
-    since: datetime
+    since: UtcDatetimeOut
 
 
 class EquipmentStatusResponse(BaseModel):
@@ -52,7 +53,7 @@ class EquipmentStatusResponse(BaseModel):
 
     equipment_id: int
     equipment_name: str
-    queried_at: datetime
+    queried_at: UtcDatetimeOut
     device_status: Optional[DeviceStatus] = None
     channel_statuses: list[ChannelStatus]
     overall_operational: bool
@@ -62,7 +63,7 @@ class EquipmentStatusResponse(BaseModel):
 class StatusTransition(BaseModel):
     """A single status transition event."""
 
-    timestamp: datetime
+    timestamp: UtcDatetimeOut
     status_code: int
     status_name: str
     is_operational: bool
@@ -98,8 +99,8 @@ class StatusInterval(BaseModel):
         },
     )
 
-    from_time: datetime = Field(..., alias="from")
-    to_time: datetime = Field(..., alias="to")
+    from_time: UtcDatetimeOut = Field(..., alias="from")
+    to_time: UtcDatetimeOut = Field(..., alias="to")
     status_code: int
     status_name: str
     is_operational: bool
@@ -129,8 +130,8 @@ class TimeSeriesOut(BaseModel):
     provenance: Optional[str] = None
     processing_degree: Optional[str] = None
     campaign: Optional[str] = None
-    from_timestamp: Optional[datetime] = None
-    to_timestamp: Optional[datetime] = None
+    from_timestamp: Optional[UtcDatetimeOut] = None
+    to_timestamp: Optional[UtcDatetimeOut] = None
     row_count: int
     data: list[dict]
     status_band: Optional[list[StatusInterval]] = None

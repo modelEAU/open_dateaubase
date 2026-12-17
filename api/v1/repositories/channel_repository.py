@@ -6,6 +6,8 @@ from datetime import datetime
 
 import pyodbc
 
+from open_dateaubase.datetime_utils import attach_utc, to_utc_naive
+
 # Channel is the Sensor subtype of Stream (StreamKind discriminator: 1=Sensor,
 # 2=Lab). Minting a Stream row yields the shared Stream_ID used as the Channel PK.
 STREAM_KIND_SENSOR = 1
@@ -269,7 +271,7 @@ def set_channel_active_port(
         return None, active[0] if active else None  # already current — no churn
 
     closed_id: int | None = None
-    ts = valid_from
+    ts = to_utc_naive(valid_from) if isinstance(valid_from, datetime) else valid_from
     if active is not None:
         if ts is None:
             cursor.execute(
@@ -578,7 +580,12 @@ def get_stream_story(conn: pyodbc.Connection, stream_id: int) -> dict | None:
             stream_id,
         )
         locations = [
-            {"location": x[0], "valid_from": x[1], "valid_to": x[2], "equipment": x[3]}
+            {
+                "location": x[0],
+                "valid_from": attach_utc(x[1]) if x[1] is not None else None,
+                "valid_to": attach_utc(x[2]) if x[2] is not None else None,
+                "equipment": x[3],
+            }
             for x in cur.fetchall()
         ]
     else:
@@ -619,8 +626,8 @@ def get_stream_story(conn: pyodbc.Connection, stream_id: int) -> dict | None:
             else []
         )
 
-    record["first_point"] = srow[0] if srow else None
-    record["last_point"] = srow[1] if srow else None
+    record["first_point"] = attach_utc(srow[0]) if srow and srow[0] is not None else None
+    record["last_point"] = attach_utc(srow[1]) if srow and srow[1] is not None else None
     record["point_count"] = (srow[2] if srow else 0) or 0
 
     cur.execute(
@@ -636,7 +643,8 @@ def get_stream_story(conn: pyodbc.Connection, stream_id: int) -> dict | None:
     )
     annotations = [
         {"id": x[0], "kind": x[1], "color": x[2], "title": x[3], "comment": x[4],
-         "start_time": x[5], "end_time": x[6]}
+         "start_time": attach_utc(x[5]) if x[5] is not None else None,
+         "end_time": attach_utc(x[6]) if x[6] is not None else None}
         for x in cur.fetchall()
     ]
 
@@ -814,10 +822,10 @@ def get_stream_pedigree(
         params: list = [stream_id]
         if to_dt is not None:
             where.append("elh.[ValidFrom] <= ?")
-            params.append(to_dt)
+            params.append(to_utc_naive(to_dt))
         if from_dt is not None:
             where.append("(elh.[ValidTo] IS NULL OR elh.[ValidTo] >= ?)")
-            params.append(from_dt)
+            params.append(to_utc_naive(from_dt))
         cur.execute(
             f"""
             SELECT DISTINCT elh.[EquipmentLocationHistory_ID], elh.[ValidFrom],
@@ -834,7 +842,7 @@ def get_stream_pedigree(
             JOIN [dbo].[Equipment] e ON e.[Equipment_ID] = ewh.[Equipment_ID]
             JOIN [dbo].[EquipmentLocationHistory] elh
                 ON elh.[Equipment_ID] = e.[Equipment_ID]
-                AND ewh.[ValidFrom] <= ISNULL(elh.[ValidTo], GETUTCDATE())
+                AND ewh.[ValidFrom] <= ISNULL(elh.[ValidTo], SYSUTCDATETIME())
                 AND (ewh.[ValidTo] IS NULL OR ewh.[ValidTo] >= elh.[ValidFrom])
             WHERE {" AND ".join(where)}
             ORDER BY elh.[ValidFrom]

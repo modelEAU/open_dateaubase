@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import pyodbc
 
+from open_dateaubase.datetime_utils import to_utc_naive
+
 _COLUMNS = {
     "name": "Name",
     "description": "Description",
@@ -75,10 +77,14 @@ def _set_channels(cursor, dataset_id: int, channel_ids: list[int]) -> None:
 
 def create_dataset(conn: pyodbc.Connection, data: dict) -> int:
     cursor = conn.cursor()
+    vals = [
+        to_utc_naive(data.get(k)) if k in ("start_datetime", "end_datetime") else data.get(k)
+        for k in _COLUMNS
+    ]
     dataset_id = cursor.execute(
         "INSERT INTO dbo.[Dataset] ([Name], [Description], [Purpose], [StartDateTime], [EndDateTime]) "
         "OUTPUT INSERTED.[Dataset_ID] VALUES (?, ?, ?, ?, ?)",
-        *(data.get(k) for k in _COLUMNS),
+        *vals,
     ).fetchone()[0]
     _set_channels(cursor, dataset_id, data.get("channel_ids") or [])
     conn.commit()
@@ -90,9 +96,13 @@ def patch_dataset(conn: pyodbc.Connection, dataset_id: int, data: dict) -> None:
     cursor = conn.cursor()
     fields = [k for k in _COLUMNS if k in data]
     if fields:
+        vals = [
+            to_utc_naive(data[k]) if k in ("start_datetime", "end_datetime") else data[k]
+            for k in fields
+        ]
         cursor.execute(
             f"UPDATE dbo.[Dataset] SET {', '.join(f'[{_COLUMNS[k]}] = ?' for k in fields)} WHERE [Dataset_ID] = ?",
-            *(data[k] for k in fields),
+            *vals,
             dataset_id,
         )
     if "channel_ids" in data:

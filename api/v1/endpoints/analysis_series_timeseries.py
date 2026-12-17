@@ -8,11 +8,10 @@ event actions are out of scope (see .tasks/lab_explore_plan.md).
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from api.database import get_db
+from ..schemas.common import UtcDatetime
 from ..schemas.timeseries import AnalysisSeriesTimeseriesOut
 from ..services import timeseries_service
 from ..repositories import value_repository, ingestion_repository
@@ -23,8 +22,8 @@ router = APIRouter()
 @router.get("/{analysis_series_id}", response_model=AnalysisSeriesTimeseriesOut)
 def get_analysis_series_timeseries(
     analysis_series_id: int,
-    from_dt: datetime | None = Query(None, alias="from"),
-    to_dt: datetime | None = Query(None, alias="to"),
+    from_dt: UtcDatetime | None = Query(None, alias="from"),
+    to_dt: UtcDatetime | None = Query(None, alias="to"),
     conn=Depends(get_db),
 ):
     """Return the time series for a lab AnalysisSeries."""

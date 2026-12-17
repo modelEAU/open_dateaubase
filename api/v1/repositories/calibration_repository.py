@@ -18,8 +18,9 @@ from ..vocabulary import (
     SAMPLE_KIND_MASTER_STANDARD,
     VALUE_KIND_SCALAR,
 )
+from open_dateaubase.datetime_utils import to_utc_naive
+
 from . import ingestion_repository
-from .value_repository import _utc_naive
 
 # ---------------------------------------------------------------------------
 # Channels of an equipment
@@ -31,6 +32,7 @@ def get_equipment_channel_ids(
 ) -> set[int]:
     """Channels wired to the equipment at a moment (same match as the channel read model)."""
     cursor = conn.cursor()
+    at_naive = to_utc_naive(at)
     cursor.execute(
         """
         SELECT DISTINCT c.[Stream_ID]
@@ -47,8 +49,8 @@ def get_equipment_channel_ids(
           AND (ewh.[ValidTo] IS NULL OR ewh.[ValidTo] > ?)
         """,
         equipment_id,
-        at,
-        at,
+        at_naive,
+        at_naive,
     )
     return {row[0] for row in cursor.fetchall()}
 
@@ -364,7 +366,7 @@ def _bottle_observation(tx, ref: dict) -> int:
     """The certified observation of a standard bottle, recording the bottle the first time."""
     cursor = tx.cursor()
     lot = ref["lot"]
-    given_date = _utc_naive(ref["certificate_date"]) if ref.get("certificate_date") else None
+    given_date = to_utc_naive(ref["certificate_date"]) if ref.get("certificate_date") else None
     bottle = _find_bottle(cursor, lot)
     if bottle is not None and given_date is not None and given_date != bottle["certificate_date"]:
         raise ValueError(
@@ -445,7 +447,7 @@ class _MeterReferences:
                 VALUES (?, ?, ?)
                 """,
                 f"Reference measurements of event {self._event['event_id']}",
-                self._event["start_datetime"],
+                to_utc_naive(self._event["start_datetime"]),
                 self._event["event_id"],
             )
             exp_id = int(self._cursor.fetchone()[0])
@@ -456,13 +458,14 @@ class _MeterReferences:
     def _sample(self, point_id: int, parameter_id: int) -> int:
         n = self._seen.get((point_id, parameter_id), 0) + 1
         self._seen[(point_id, parameter_id)] = n
+        when = to_utc_naive(self._event["start_datetime"])
         if point_id not in self._base:
             self._cursor.execute(
                 "SELECT ISNULL(MAX([Replicate]), 0) FROM [dbo].[Sample]"
                 " WHERE [SamplingPoint_ID] = ? AND [SampleKind_ID] = ? AND [SampleDateTimeStart] = ?",
                 point_id,
                 SAMPLE_KIND_FIELD,
-                self._event["start_datetime"],
+                when,
             )
             self._base[point_id] = self._cursor.fetchone()[0]
         if (point_id, n) not in self._samples:
@@ -477,7 +480,7 @@ class _MeterReferences:
                 point_id,
                 SAMPLE_KIND_FIELD,
                 SAMPLE_COLLECTION_KIND_IN_SITU,
-                self._event["start_datetime"],
+                when,
                 self._base[point_id] + n,
             )
             self._samples[(point_id, n)] = self._cursor.fetchone()[0]
@@ -491,7 +494,7 @@ class _MeterReferences:
             series_id=series_id,
             sample_id=self._sample(ref["sampling_point_id"], ref["parameter_id"]),
             ref=ref,
-            when=self._event["start_datetime"],
+            when=to_utc_naive(self._event["start_datetime"]),
             procedure_id=None,
         )
 
@@ -671,10 +674,10 @@ def _history_filter(
     params: list = [channel_id, channel_id]
     if start is not None:
         sql += " AND e.[EventDateTimeStart] >= ?"
-        params.append(start)
+        params.append(to_utc_naive(start))
     if end is not None:
         sql += " AND e.[EventDateTimeStart] <= ?"
-        params.append(end)
+        params.append(to_utc_naive(end))
     return sql, params
 
 

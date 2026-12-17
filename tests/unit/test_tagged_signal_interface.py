@@ -56,14 +56,14 @@ def test_declared_interface_is_shared_by_every_tag(repo):
     [
         (
             SensorIngestRequest,
-            {"values": [{"timestamp": "2024-01-01T00:00:00", "value": 1.0}]},
+            {"values": [{"timestamp": "2024-01-01T00:00:00Z", "value": 1.0}]},
         ),
         (SensorChannelResolveRequest, {}),
         (
             VectorSensorIngestRequest,
             {
                 "binning_axis_id": 1,
-                "observations": [{"timestamp": "2024-01-01T00:00:00", "bin_values": [1.0]}],
+                "observations": [{"timestamp": "2024-01-01T00:00:00Z", "bin_values": [1.0]}],
             },
         ),
         (
@@ -72,7 +72,7 @@ def test_declared_interface_is_shared_by_every_tag(repo):
                 "row_axis_id": 1,
                 "col_axis_id": 2,
                 "observations": [
-                    {"timestamp": "2024-01-01T00:00:00", "matrix": [[1.0]]}
+                    {"timestamp": "2024-01-01T00:00:00Z", "matrix": [[1.0]]}
                 ],
             },
         ),
@@ -95,7 +95,7 @@ def test_tagged_requests_carry_the_declared_interface(model, extra):
     [
         (
             SensorIngestRequest,
-            {"values": [{"timestamp": "2024-01-01T00:00:00", "value": 1.0}]},
+            {"values": [{"timestamp": "2024-01-01T00:00:00Z", "value": 1.0}]},
         ),
         (SensorChannelResolveRequest, {}),
     ],

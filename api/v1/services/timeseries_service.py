@@ -11,6 +11,8 @@ from datetime import datetime
 import pyodbc
 from fastapi import HTTPException
 
+from open_dateaubase.datetime_utils import to_utc_naive
+
 from ..repositories import channel_repository, value_repository, ingestion_repository
 
 _VALUE_KIND_NAMES = {1: "Scalar", 2: "Vector", 3: "Matrix", 4: "Image"}
@@ -131,6 +133,8 @@ def get_full_context(
         raise HTTPException(status_code=404, detail=f"Channel {channel_id} not found.")
 
     # All processing variants for same equipment + parameter
+    from_naive = to_utc_naive(from_dt)
+    to_naive = to_utc_naive(to_dt)
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -146,10 +150,10 @@ def get_full_context(
         GROUP BY c.[Stream_ID], c.[ProducedByStep_ID]
         ORDER BY c.[ProducedByStep_ID], c.[Stream_ID]
         """,
-        from_dt,
-        from_dt,
-        to_dt,
-        to_dt,
+        from_naive,
+        from_naive,
+        to_naive,
+        to_naive,
         channel.get("equipment_id"),
         channel.get("parameter_id"),
     )

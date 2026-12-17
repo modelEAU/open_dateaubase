@@ -1,6 +1,6 @@
 -- Baseline CREATE script for schema v2.9.0
 -- Platform: mssql
--- Generated: 2026-12-16 23:59:47 UTC
+-- Generated: 2026-12-17 20:06:21 UTC
 
 CREATE TABLE [dbo].[AnnotationKind] (
     [AnnotationKind_ID] INT NOT NULL,
@@ -144,7 +144,7 @@ CREATE TABLE [dbo].[SampleMaterialKind] (
 CREATE TABLE [dbo].[SchemaVersion] (
     [VersionID] INT IDENTITY(1,1) NOT NULL,
     [Version] NVARCHAR(20) NOT NULL,
-    [AppliedDateTime] DATETIME2(7) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    [AppliedDateTime] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
     [Description] NVARCHAR(500),
     [MigrationScript] NVARCHAR(200),
     CONSTRAINT [PK_SchemaVersion] PRIMARY KEY ([VersionID])
@@ -241,7 +241,7 @@ CREATE TABLE [dbo].[Annotation] (
     [Event_ID] INT,
     [Title] NVARCHAR(200),
     [Comment] NVARCHAR(MAX),
-    [CreatedDateTime] DATETIME2(7) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    [CreatedDateTime] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
     [ModifiedDateTime] DATETIME2(7),
     [Observation_ID] INT,
     [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
@@ -456,7 +456,7 @@ CREATE TABLE [dbo].[Dataset] (
     [Name] NVARCHAR(200) NOT NULL,
     [Description] NVARCHAR(2000),
     [Purpose] NVARCHAR(500),
-    [CreatedOn] DATETIME2(7) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    [CreatedOn] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
     [CreatedByPerson_ID] INT,
     [StartDateTime] DATETIME2(7),
     [EndDateTime] DATETIME2(7),
@@ -645,7 +645,7 @@ CREATE TABLE [dbo].[LabPanel] (
     [DefaultSampleKind_ID] INT,
     [DefaultSampleMaterialKind_ID] INT,
     [DefaultSampleEquipment_ID] INT,
-    [CreatedAt] DATETIME2(7) NOT NULL DEFAULT GETUTCDATE(),
+    [CreatedAt] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
     [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
     CONSTRAINT [PK_LabPanel] PRIMARY KEY ([LabPanel_ID])
 );

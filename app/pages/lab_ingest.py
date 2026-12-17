@@ -1036,6 +1036,8 @@ def _render_sp_sample_section(sess: dict, sample_entry: dict, sp_idx: int) -> No
         sample_start = datetime.combine(start_date, start_time)
         if selected_tz_name := st.session_state.get("lab_exp_tz"):
             sample_start = sample_start.replace(tzinfo=zoneinfo.ZoneInfo(selected_tz_name)).astimezone(timezone.utc)
+        else:
+            sample_start = sample_start.replace(tzinfo=timezone.utc)
     with col_b:
         end_date = st.date_input(
             "End date (optional)",
@@ -1053,6 +1055,8 @@ def _render_sp_sample_section(sess: dict, sample_entry: dict, sp_idx: int) -> No
             sample_end = datetime.combine(end_date, end_time)
             if selected_tz_name := st.session_state.get("lab_exp_tz"):
                 sample_end = sample_end.replace(tzinfo=zoneinfo.ZoneInfo(selected_tz_name)).astimezone(timezone.utc)
+            else:
+                sample_end = sample_end.replace(tzinfo=timezone.utc)
         else:
             sample_end = None
 

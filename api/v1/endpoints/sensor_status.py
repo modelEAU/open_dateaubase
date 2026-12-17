@@ -1,11 +1,11 @@
 """Sensor status API endpoints."""
 
-from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from api.database import get_db
+from ..schemas.common import UtcDatetime
 from ..schemas.sensor_status import (
     EquipmentStatusResponse,
     EquipmentStatusHistoryResponse,
@@ -38,7 +38,7 @@ def list_status_codes(service=Depends(get_status_service)):
 @router.get("/equipment/{equipment_id}/status", response_model=EquipmentStatusResponse)
 def get_equipment_status(
     equipment_id: int,
-    at: Optional[datetime] = Query(
+    at: Optional[UtcDatetime] = Query(
         None, description="Point in time to query (ISO 8601)"
     ),
     service=Depends(get_status_service),
@@ -56,8 +56,8 @@ def get_equipment_status(
 )
 def get_equipment_status_history(
     equipment_id: int,
-    from_dt: datetime = Query(..., description="Start of range (ISO 8601)"),
-    to_dt: datetime = Query(..., description="End of range (ISO 8601)"),
+    from_dt: UtcDatetime = Query(..., description="Start of range (ISO 8601)"),
+    to_dt: UtcDatetime = Query(..., description="End of range (ISO 8601)"),
     channel: Optional[str] = Query(
         None, description="Filter to a specific parameter name"
     ),
@@ -75,8 +75,8 @@ def get_equipment_status_history(
 @router.get("/timeseries/{channel_id}/status", response_model=TimeSeriesStatusBand)
 def get_timeseries_status(
     channel_id: int,
-    from_dt: datetime = Query(..., description="Start of range (ISO 8601)"),
-    to_dt: datetime = Query(..., description="End of range (ISO 8601)"),
+    from_dt: UtcDatetime = Query(..., description="Start of range (ISO 8601)"),
+    to_dt: UtcDatetime = Query(..., description="End of range (ISO 8601)"),
     service=Depends(get_status_service),
 ):
     """Get the status band for a specific measurement channel over a time range."""

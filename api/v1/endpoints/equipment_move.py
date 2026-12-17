@@ -17,14 +17,13 @@ the surrounding window flagged, they record it themselves.
 
 from __future__ import annotations
 
-from datetime import datetime
-
 import pyodbc
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from api.database import get_db
 from ..dependencies import owner_or_admin
 from ..repositories import temporal_history_repository
+from ..schemas.common import UtcDatetime
 from ..schemas.equipment_move import (
     ActiveCampaignDeploymentResponse,
     EquipmentRegisterInterfaceRequest,
@@ -208,7 +207,7 @@ def relocate_equipment_endpoint(
 )
 def get_wiring_at_time_endpoint(
     equipment_id: int,
-    at_time: datetime = Query(..., alias="at", description="ISO 8601 timestamp"),
+    at_time: UtcDatetime = Query(..., alias="at", description="ISO 8601 timestamp"),
     conn=Depends(get_db),
 ):
     """Return the wiring that was active at *at_time*, or None."""
@@ -244,7 +243,7 @@ def get_wiring_at_time_endpoint(
 )
 def get_location_at_time_endpoint(
     equipment_id: int,
-    at_time: datetime = Query(..., alias="at", description="ISO 8601 timestamp"),
+    at_time: UtcDatetime = Query(..., alias="at", description="ISO 8601 timestamp"),
     conn=Depends(get_db),
 ):
     """Return the location that was active at *at_time*, or None."""

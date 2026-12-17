@@ -64,7 +64,7 @@ _BASE_SENSOR_PAYLOAD = {
     "unit_name": "degC",
     "data_provenance_kind_id": 1,
     "processing_kind_id": 1,
-    "values": [{"timestamp": "2024-01-01T00:00:00", "value": 1.0}],
+    "values": [{"timestamp": "2024-01-01T00:00:00Z", "value": 1.0}],
 }
 
 

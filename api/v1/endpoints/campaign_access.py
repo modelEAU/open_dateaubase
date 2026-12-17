@@ -6,7 +6,7 @@ they hold a role in (see ``campaign_role``).
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
@@ -23,6 +23,7 @@ from ..repositories import (
 from ..repositories.audit_repository import AuditRepository
 from ..repositories.auth_repository import AuthRepository
 from ..schemas.auth import InviteOut
+from ..schemas.common import UtcDatetime, to_utc_naive
 from ..schemas.campaigns import (
     CampaignChannelOut,
     CampaignEquipmentOut,
@@ -49,21 +50,16 @@ campaign_admin = campaign_role("admin")
 SCALAR_VALUE_KIND = 1
 
 
-def _utc(ts: datetime | None) -> datetime | None:
-    return ts.astimezone(timezone.utc).replace(tzinfo=None) if ts and ts.tzinfo else ts
-
-
 def _dates(conn, user: dict, campaign_id: int) -> tuple[datetime | None, datetime | None]:
     """The campaign's start and end (None: open). Guests need a start date."""
     campaign = campaign_repository.get_campaign_by_id(conn, campaign_id)
     if user["role"] == "guest" and campaign["start_date"] is None:
         raise HTTPException(status_code=409, detail=f"Campaign {campaign_id} has no start date yet.")
-    return _utc(campaign["start_date"]), _utc(campaign["end_date"])
+    return to_utc_naive(campaign["start_date"]), to_utc_naive(campaign["end_date"])
 
 
 def _outside(ts: datetime, start: datetime | None, end: datetime | None) -> bool:
-    norm_ts = _utc(ts)
-    assert norm_ts is not None
+    norm_ts = to_utc_naive(ts)
     return (start is not None and norm_ts < start) or (end is not None and norm_ts > end)
 
 
@@ -259,15 +255,15 @@ def list_equipment(campaign_id: int, conn=Depends(get_db)):
 def get_channel_timeseries(
     campaign_id: int,
     channel_id: int,
-    from_dt: datetime | None = Query(None, alias="from", description="Start of time range (ISO 8601)"),
-    to_dt: datetime | None = Query(None, alias="to", description="End of time range (ISO 8601)"),
+    from_dt: UtcDatetime | None = Query(None, alias="from", description="Start of time range (ISO 8601)"),
+    to_dt: UtcDatetime | None = Query(None, alias="to", description="End of time range (ISO 8601)"),
     user: dict = Depends(campaign_viewer),
     conn=Depends(get_db),
 ):
     """A campaign channel's time series, never reaching outside the campaign's dates."""
     _campaign_channel(conn, campaign_id, channel_id)
     start, end = _dates(conn, user, campaign_id)
-    from_dt, to_dt = _utc(from_dt), _utc(to_dt)
+    from_dt, to_dt = to_utc_naive(from_dt), to_utc_naive(to_dt)
     from_dt = max(filter(None, (from_dt, start)), default=None)
     to_dt = min(filter(None, (to_dt, end)), default=None)
     return timeseries_service.get_timeseries(conn, channel_id, from_dt, to_dt)

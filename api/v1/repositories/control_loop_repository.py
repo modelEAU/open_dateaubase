@@ -7,6 +7,8 @@ from datetime import datetime
 
 import pyodbc
 
+from open_dateaubase.datetime_utils import to_utc_naive
+
 logger = logging.getLogger(__name__)
 
 
@@ -169,7 +171,7 @@ def open_application(
         " OUTPUT INSERTED.[ControlLoopApplication_ID]"
         " VALUES (?, ?, NULL, ?, ?, ?)",
         loop_id,
-        start_time,
+        to_utc_naive(start_time),
         parameters,
         applied_by_person_id,
         notes,
@@ -192,7 +194,7 @@ def close_application(
         "UPDATE [dbo].[ControlLoopApplication]"
         " SET [EndTime] = ?"
         " WHERE [ControlLoopApplication_ID] = ?",
-        end_time,
+        to_utc_naive(end_time),
         application_id,
     )
     conn.commit()
@@ -214,9 +216,10 @@ def retune(
     active = get_active_application(conn, loop_id)
     closed_id: int | None = None
 
+    start_naive = to_utc_naive(start_time)
     if active is not None:
         closed_id = int(active["ControlLoopApplication_ID"])
-        close_application(conn, closed_id, end_time=start_time)
+        close_application(conn, closed_id, end_time=start_naive)
 
     cursor = conn.cursor()
     cursor.execute(
@@ -226,7 +229,7 @@ def retune(
         " OUTPUT INSERTED.[ControlLoopApplication_ID]"
         " VALUES (?, ?, NULL, ?, ?, ?)",
         loop_id,
-        start_time,
+        start_naive,
         parameters,
         applied_by_person_id,
         notes,
@@ -263,6 +266,7 @@ def get_application_at(
     A row covers *at_time* when ``StartTime <= at_time AND (EndTime IS NULL OR EndTime > at_time)``.
     Returns None when no row covers the requested timestamp.
     """
+    at_naive = to_utc_naive(at_time)
     cursor = conn.cursor()
     cursor.execute(
         "SELECT [ControlLoopApplication_ID], [ControlLoop_ID], [StartTime],"
@@ -272,8 +276,8 @@ def get_application_at(
         "   AND [StartTime] <= ?"
         "   AND ([EndTime] IS NULL OR [EndTime] > ?)",
         loop_id,
-        at_time,
-        at_time,
+        at_naive,
+        at_naive,
     )
     row = cursor.fetchone()
     if row is None:

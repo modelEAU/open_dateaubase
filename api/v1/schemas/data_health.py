@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from pydantic import BaseModel
+
+from .common import UtcDatetimeOut
 
 
 class UnlinkedChannel(BaseModel):
@@ -15,8 +15,8 @@ class UnlinkedChannel(BaseModel):
     signal_interface_id: int | None
     signal_interface_name: str | None
     observation_count: int
-    first_observation: datetime | None
-    last_observation: datetime | None
+    first_observation: UtcDatetimeOut | None
+    last_observation: UtcDatetimeOut | None
 
 
 class UnlinkedChannelsResponse(BaseModel):

@@ -16,6 +16,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from open_dateaubase.datetime_utils import to_utc_naive
+
 
 def get_lineage_forward(stream_id: int, conn) -> list[dict]:
     """Return all processing steps that consumed this Stream as an Input,
@@ -437,7 +439,7 @@ def get_channel_traits(
         ORDER BY c.[Stream_ID]
     """
     cursor = conn.cursor()
-    cursor.execute(sql, from_dt, to_dt, equipment_id, parameter_id)
+    cursor.execute(sql, to_utc_naive(from_dt), to_utc_naive(to_dt), equipment_id, parameter_id)
     rows = cursor.fetchall()
 
     results: list[dict] = []

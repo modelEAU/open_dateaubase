@@ -5,6 +5,8 @@ from typing import Optional
 
 import pyodbc
 
+from open_dateaubase.datetime_utils import to_utc_naive
+
 # Sub-query fragment: given a measurement channel_id (?), find the Channel_ID of its
 # Status sub-signal channel.  Used as an inline scalar subquery.
 # New schema: Status channels are linked via ParentChannel_ID + ChannelKind.Name = 'Status'
@@ -99,7 +101,7 @@ class SensorStatusRepository:
             ORDER BY o.[Timestamp] DESC
             """,
             measurement_channel_id,
-            timestamp,
+            to_utc_naive(timestamp),
         )
         row = cursor.fetchone()
         cursor.close()
@@ -134,8 +136,8 @@ class SensorStatusRepository:
             ORDER BY o.[Timestamp]
             """,
             measurement_channel_id,
-            t1,
-            t2,
+            to_utc_naive(t1),
+            to_utc_naive(t2),
         )
         rows = cursor.fetchall()
         cursor.close()
@@ -183,8 +185,8 @@ class SensorStatusRepository:
             ORDER BY o.[Timestamp]
             """,
             equipment_id,
-            t1,
-            t2,
+            to_utc_naive(t1),
+            to_utc_naive(t2),
         )
         rows = cursor.fetchall()
         cursor.close()
@@ -203,6 +205,8 @@ class SensorStatusRepository:
         self, measurement_channel_id: int, t1: datetime, t2: datetime
     ) -> list[dict]:
         """Get status intervals for rendering (Query 4)."""
+        t1_naive = to_utc_naive(t1)
+        t2_naive = to_utc_naive(t2)
         cursor = self.conn.cursor()
         cursor.execute(
             f"""
@@ -248,16 +252,16 @@ class SensorStatusRepository:
             ORDER BY si.interval_start
             """,
             measurement_channel_id,  # sub-query for first UNION branch
-            t1,
+            t1_naive,
             measurement_channel_id,  # sub-query for second UNION branch
-            t1,
-            t2,
-            t1,
-            t1,
-            t2,
-            t2,
-            t2,
-            t1,
+            t1_naive,
+            t2_naive,
+            t1_naive,
+            t1_naive,
+            t2_naive,
+            t2_naive,
+            t2_naive,
+            t1_naive,
         )
         rows = cursor.fetchall()
         cursor.close()

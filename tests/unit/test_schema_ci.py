@@ -160,3 +160,19 @@ def test_version_yaml_matches_latest_migration_target() -> None:
         f"version.yaml declares schema_version '{current}' but latest migration target is '{latest}'. "
         "Update schema_dictionary/version.yaml to match."
     )
+
+
+def test_timestamp_defaults_use_sysutcdatetime() -> None:
+    """All timestamp columns with defaults must use SYSUTCDATETIME(), never CURRENT_TIMESTAMP/GETDATE()/GETUTCDATE()."""
+    from tools.schema_migrate.loader import load_schema
+
+    forbidden = {"CURRENT_TIMESTAMP", "GETDATE", "GETUTCDATE"}
+    schema = load_schema(TABLES_DIR)
+    offenders: list[str] = []
+    for table_name, doc in schema.items():
+        for col in doc.get("table", {}).get("columns", []) or []:
+            if col.get("logical_type") in ("timestamp", "timestamptz") and col.get("default") is not None:
+                norm = str(col["default"]).strip().upper().rstrip("()")
+                if norm in forbidden:
+                    offenders.append(f"{table_name}.{col['name']}={col['default']!r}")
+    assert offenders == [], f"Disallowed timestamp defaults found: {offenders}"

@@ -19,6 +19,8 @@ from __future__ import annotations
 import json
 from datetime import datetime
 
+from open_dateaubase.datetime_utils import to_utc_naive
+
 
 def load_signal_context(channel_id: int, conn) -> dict:
     """Load the full resolved context for a Channel row.
@@ -153,9 +155,10 @@ def record_processing(
           AND ISNULL(CONVERT(NVARCHAR(30), [ExecutedDateTime], 126), '')
             = ISNULL(CONVERT(NVARCHAR(30), CAST(? AS DATETIME2(7)), 126), '')
     """
+    executed_at_naive = to_utc_naive(executed_at)
     cursor = conn.cursor()
     sources = set(source_metadata_ids)
-    cursor.execute(check_sql, method_name, operation_kind_id, params_json, executed_at)
+    cursor.execute(check_sql, method_name, operation_kind_id, params_json, executed_at_naive)
     for (candidate_id,) in cursor.fetchall():
         cursor.execute(
             "SELECT [Stream_ID] FROM [dbo].[ProcessingLineage] WHERE [ProcessingStep_ID] = ?",
@@ -182,7 +185,7 @@ def record_processing(
         method_version,
         operation_kind_id,
         params_json,
-        executed_at,
+        executed_at_naive,
         executed_by_person_id,
     )
     step_id: int = cursor.fetchone()[0]

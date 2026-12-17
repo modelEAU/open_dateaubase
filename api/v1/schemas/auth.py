@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from pydantic import BaseModel, Field
 
 from .campaigns import CampaignRole
+from .common import UtcDatetimeOut
 from .org import OrgRole
 
 
@@ -28,8 +27,8 @@ class UserOut(BaseModel):
     is_active: bool
     is_verified: bool
     is_platform_admin: bool = False
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcDatetimeOut
+    updated_at: UtcDatetimeOut
     org_id: int | None = None
     role: str | None = None
     person_id: int | None = Field(
@@ -61,7 +60,7 @@ class InviteOut(BaseModel):
     org_id: int
     role: OrgRole
     token: str
-    expires_at: datetime
+    expires_at: UtcDatetimeOut
     campaign_id: int | None = None
     campaign_role: CampaignRole | None = None
 

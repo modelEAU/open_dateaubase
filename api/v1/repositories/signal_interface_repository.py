@@ -7,6 +7,8 @@ from datetime import datetime
 
 import pyodbc
 
+from open_dateaubase.datetime_utils import to_utc_naive
+
 logger = logging.getLogger(__name__)
 
 
@@ -308,7 +310,7 @@ def open_equipment_wiring_history(
         equipment_id,
         signal_interface_id,
         signal_interface_port_id,
-        valid_from,
+        to_utc_naive(valid_from),
     )
     _row = cursor.fetchone()
     assert _row is not None
@@ -327,14 +329,15 @@ def lower_equipment_wiring_valid_from(
     equipment's earliest observation. No-op when the active row already starts at
     or before *valid_from*.
     """
+    valid_from_naive = to_utc_naive(valid_from)
     cursor = conn.cursor()
     cursor.execute(
         "UPDATE [dbo].[EquipmentWiringHistory]"
         " SET [ValidFrom] = ?"
         " WHERE [Equipment_ID] = ? AND [ValidTo] IS NULL AND [ValidFrom] > ?",
-        valid_from,
+        valid_from_naive,
         equipment_id,
-        valid_from,
+        valid_from_naive,
     )
     conn.commit()
 

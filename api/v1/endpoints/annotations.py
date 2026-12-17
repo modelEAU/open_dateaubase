@@ -9,14 +9,13 @@ Router groups registered in api/v1/router.py:
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
 from api.database import get_db
 from ..dependencies import PLATFORM_ADMIN_ONLY
 from ..repositories import annotation_repository
+from ..schemas.common import UtcDatetime
 from ..schemas.annotations import (
     AnnotationCreate,
     AnnotationListResponse,
@@ -46,8 +45,8 @@ timeseries_router = APIRouter()
 )
 def list_annotations_for_timeseries(
     channel_id: int,
-    from_dt: datetime = Query(..., alias="from", description="Start of query range (ISO 8601)"),
-    to_dt: datetime = Query(..., alias="to", description="End of query range (ISO 8601)"),
+    from_dt: UtcDatetime = Query(..., alias="from", description="Start of query range (ISO 8601)"),
+    to_dt: UtcDatetime = Query(..., alias="to", description="End of query range (ISO 8601)"),
     type: str | None = Query(None, description="Filter by annotation type name or ID"),
     conn=Depends(get_db),
 ):
@@ -90,8 +89,8 @@ analysis_series_annotations_router = APIRouter()
 )
 def list_annotations_for_series(
     series_id: int,
-    from_dt: datetime = Query(..., alias="from", description="Start of query range (ISO 8601)"),
-    to_dt: datetime = Query(..., alias="to", description="End of query range (ISO 8601)"),
+    from_dt: UtcDatetime = Query(..., alias="from", description="Start of query range (ISO 8601)"),
+    to_dt: UtcDatetime = Query(..., alias="to", description="End of query range (ISO 8601)"),
     type: str | None = Query(None, description="Filter by annotation type name or ID"),
     conn=Depends(get_db),
 ):
@@ -156,8 +155,8 @@ def get_recent_annotations(
 @annotations_router.get("/by-type/{type_name}", response_model=AnnotationListResponse)
 def get_annotations_by_kind(
     type_name: str,
-    from_dt: datetime = Query(..., alias="from", description="Start of query range (ISO 8601)"),
-    to_dt: datetime = Query(..., alias="to", description="End of query range (ISO 8601)"),
+    from_dt: UtcDatetime = Query(..., alias="from", description="Start of query range (ISO 8601)"),
+    to_dt: UtcDatetime = Query(..., alias="to", description="End of query range (ISO 8601)"),
     conn=Depends(get_db),
 ):
     """All annotations of a given type across all series in a time range."""

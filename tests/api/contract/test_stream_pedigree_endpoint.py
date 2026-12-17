@@ -74,7 +74,7 @@ def test_pedigree_forwards_window_to_repo(client):
     with patch(f"{_REPO}.get_stream_pedigree", return_value=_pedigree()) as m:
         client.get(
             "/api/v1/lineage/streams/42/pedigree",
-            params={"from": "2026-02-01T00:00:00", "to": "2026-03-01T00:00:00"},
+            params={"from": "2026-02-01T00:00:00Z", "to": "2026-03-01T00:00:00Z"},
         )
     _, kwargs = m.call_args
     assert kwargs["from_dt"] is not None

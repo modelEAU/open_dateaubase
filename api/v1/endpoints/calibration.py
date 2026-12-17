@@ -7,13 +7,12 @@ Routers registered in api/v1/router.py:
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from api.database import get_db, transaction
 from ..dependencies import caller_person_id
 from ..repositories import calibration_repository, event_repository, reconstruction_repository
+from ..schemas.common import UtcDatetime
 from ..schemas.calibration import (
     CalibrationCurveIn,
     CalibrationCurveOut,
@@ -175,8 +174,8 @@ def delete_event_curve(event_id: int, channel_id: int = Query(...), conn=Depends
 )
 def get_channel_calibration_history(
     channel_id: int,
-    from_: datetime | None = Query(None, alias="from"),
-    to: datetime | None = Query(None),
+    from_: UtcDatetime | None = Query(None, alias="from"),
+    to: UtcDatetime | None = Query(None),
     conn=Depends(get_db),
 ):
     """Events with readings or a curve for the channel, oldest first, references resolved."""

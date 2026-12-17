@@ -205,7 +205,7 @@ def plan_l5x_load(
 ) -> LoadPlan:
     """Derive a LoadPlan from a parsed L5X root element without any HTTP calls."""
     if valid_from is None:
-        valid_from = datetime.now(tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+        valid_from = datetime.now(tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     io_map = parse_io_mapping(root)
 

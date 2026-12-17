@@ -7,7 +7,7 @@ are computed on load and labelled "estimated from readings".
 from __future__ import annotations
 
 import sys
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
 _project_root = str(Path(__file__).resolve().parent.parent.parent)
@@ -81,8 +81,8 @@ def _reconstruction_panel(
     try:
         recorded = get_channel_timeseries(
             channel_id,
-            start=datetime.combine(start, time.min).isoformat(),
-            end=datetime.combine(end, time.max).isoformat(),
+            start=datetime.combine(start, time.min, tzinfo=timezone.utc).isoformat(),
+            end=datetime.combine(end, time.max, tzinfo=timezone.utc).isoformat(),
         ).get("data", [])
     except APIError as exc:
         st.error(f"Could not load the signal: {exc.message}")

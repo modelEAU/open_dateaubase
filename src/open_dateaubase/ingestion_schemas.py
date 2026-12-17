@@ -8,9 +8,9 @@ stay in ``api/`` since no client builds them.
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from pydantic import BaseModel, field_validator
+
+from open_dateaubase.datetime_utils import UtcDatetime
 
 
 class SampleCreateRequest(BaseModel):
@@ -20,8 +20,8 @@ class SampleCreateRequest(BaseModel):
     identifier: str | None = None
     sampled_by_person_id: int | None = None
     campaign_id: int | None = None
-    sample_datetime_start: datetime
-    sample_datetime_end: datetime | None = None
+    sample_datetime_start: UtcDatetime
+    sample_datetime_end: UtcDatetime | None = None
     sample_collection_kind_id: int | None = None
     sample_kind_id: int | None = None
     sample_material_kind_id: int | None = None
@@ -61,7 +61,7 @@ class LabMeasurementItem(BaseModel):
     analyst_person_id: int | None = None
     procedure_id: int | None = None
     equipment_id: int | None = None
-    analysis_datetime: datetime | None = None
+    analysis_datetime: UtcDatetime | None = None
     replicate: int = 1
     quality_code_id: int | None = None
     notes: str | None = None
@@ -93,7 +93,7 @@ class LabIngestRequest(BaseModel):
 
     experiment_id: int | None = None
     name: str | None = None
-    experiment_datetime: datetime | None = None
+    experiment_datetime: UtcDatetime | None = None
     campaign_id: int | None = None
     description: str | None = None
     created_by_person_id: int | None = None
@@ -125,7 +125,7 @@ class LabIngestRequest(BaseModel):
 
 
 class ValueItem(BaseModel):
-    timestamp: datetime
+    timestamp: UtcDatetime
     value: float | None
     quality_code: int | None = None
 

@@ -47,7 +47,7 @@ table:
       logical_type: timestamp
       precision: 7
       nullable: false
-      default: CURRENT_TIMESTAMP
+      default: "SYSUTCDATETIME()"
       description: "UTC timestamp when this dataset was created"
 
     - name: CreatedByPerson_ID

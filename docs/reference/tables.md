@@ -77,7 +77,7 @@ Human-authored annotations on time series data. Each annotation anchors to a sin
 | Event_ID | INT | - |  | <span id="Event_ID"></span>Event that caused this annotation, if any (causal link: Event=cause, Annotation=effect) | FK → [Event.Event_ID](#Event) |
 | Title | NVARCHAR(200) | - |  | <span id="Title"></span>Short title for the annotation | - |
 | Comment | NVARCHAR(MAX) | - |  | <span id="Comment"></span>Detailed free-text comment | - |
-| CreatedDateTime | DATETIME2(7) | - | ✓ | <span id="CreatedDateTime"></span>When this annotation was created | Default: `CURRENT_TIMESTAMP` |
+| CreatedDateTime | DATETIME2(7) | - | ✓ | <span id="CreatedDateTime"></span>When this annotation was created | Default: `SYSUTCDATETIME()` |
 | ModifiedDateTime | DATETIME2(7) | - |  | <span id="ModifiedDateTime"></span>When this annotation was last modified | - |
 | Observation_ID | INT | - |  | <span id="Observation_ID"></span>Optional link to a specific Observation for point-level annotations (e.g., 'wrong focal length on this image'). Valid for either anchor: for a sensor annotation it pins one Channel Observation; for a lab annotation it pins one Replicate (the Observation backing a single AnalysisSeries reading). When NULL, the annotation applies to the time range [StartTime, EndTime] on the anchored stream. When set, StartTime should match Observation.Timestamp.
  | FK → [Observation.Observation_ID](#Observation) |
@@ -591,7 +591,7 @@ A named collection of Channels assembled for a processing or analysis purpose. A
 | Description | NVARCHAR(2000) | - |  | <span id="Description"></span>Detailed description of the dataset's contents, scope, and intended use | - |
 | Purpose | NVARCHAR(500) | - |  | <span id="Purpose"></span>The analytical or processing objective this dataset was assembled for (e.g. 'Fault detection model training', 'Compliance reporting', 'Gap-filling pipeline').
  | - |
-| CreatedOn | DATETIME2(7) | - | ✓ | <span id="CreatedOn"></span>UTC timestamp when this dataset was created | Default: `CURRENT_TIMESTAMP` |
+| CreatedOn | DATETIME2(7) | - | ✓ | <span id="CreatedOn"></span>UTC timestamp when this dataset was created | Default: `SYSUTCDATETIME()` |
 | CreatedByPerson_ID | INT | - |  | <span id="CreatedByPerson_ID"></span>Person who created this dataset. NULL for automated pipelines. | FK → [Person.Person_ID](#Person) |
 | StartDateTime | DATETIME2(7) | - |  | <span id="StartDateTime"></span>UTC start of the period the dataset covers; a dataset can't be shared until both ends are set | - |
 | EndDateTime | DATETIME2(7) | - |  | <span id="EndDateTime"></span>UTC end of the period the dataset covers (inclusive) | - |
@@ -923,7 +923,7 @@ Named, reusable bundle of AnalysisSeries to run together in a lab session. Copy-
 | DefaultSampleKind_ID | INT | - |  | <span id="DefaultSampleKind_ID"></span>Default sample analytical role pre-filled when this panel is loaded (e.g. Field) | FK → [SampleKind.SampleKind_ID](#SampleKind) |
 | DefaultSampleMaterialKind_ID | INT | - |  | <span id="DefaultSampleMaterialKind_ID"></span>Default sample material/matrix pre-filled when this panel is loaded (e.g. mixed liquor) | FK → [SampleMaterialKind.SampleMaterialKind_ID](#SampleMaterialKind) |
 | DefaultSampleEquipment_ID | INT | - |  | <span id="DefaultSampleEquipment_ID"></span>Default equipment pre-filled when this panel is loaded (e.g. auto-sampler ID) | FK → [Equipment.Equipment_ID](#Equipment) |
-| CreatedAt | DATETIME2(7) | - | ✓ | <span id="CreatedAt"></span>When this panel was created (UTC) | Default: `GETUTCDATE()` |
+| CreatedAt | DATETIME2(7) | - | ✓ | <span id="CreatedAt"></span>When this panel was created (UTC) | Default: `SYSUTCDATETIME()` |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="LabPanelSeries"></span>
@@ -1401,7 +1401,7 @@ Tracks which schema versions have been applied to this database instance
 |-------|----------|-----------|----------|-------------|-------------|
 | VersionID | INT **(PK)** | - | ✓ | <span id="VersionID"></span>Surrogate primary key | - |
 | Version | NVARCHAR(20) | - | ✓ | <span id="Version"></span>Schema version string (e.g. 1.0.1) | - |
-| AppliedDateTime | DATETIME2(7) | - | ✓ | <span id="AppliedDateTime"></span>UTC datetime when this migration was applied (stored in UTC by convention) | Default: `CURRENT_TIMESTAMP` |
+| AppliedDateTime | DATETIME2(7) | - | ✓ | <span id="AppliedDateTime"></span>UTC datetime when this migration was applied (stored in UTC by convention) | Default: `SYSUTCDATETIME()` |
 | Description | NVARCHAR(500) | - |  | <span id="Description"></span>Human-readable description of what this migration does | - |
 | MigrationScript | NVARCHAR(200) | - |  | <span id="MigrationScript"></span>Filename of the migration script that was applied | - |
 

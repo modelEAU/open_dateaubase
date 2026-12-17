@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from api.database import get_db
 from api.v1.dependencies import require_org_admin
+from ..schemas.common import utc_isoformat
 
 router = APIRouter(dependencies=[Depends(require_org_admin)])
 
@@ -145,7 +146,9 @@ def _browsable_tables(conn) -> list[str]:
 
 def _cell(value):
     """Coerce a DB value into something JSON-serializable for display."""
-    if isinstance(value, (datetime.datetime, datetime.date, datetime.time)):
+    if isinstance(value, datetime.datetime):
+        return utc_isoformat(value)
+    if isinstance(value, (datetime.date, datetime.time)):
         return value.isoformat()
     if isinstance(value, Decimal):
         return float(value)

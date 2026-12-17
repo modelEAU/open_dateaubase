@@ -5,7 +5,7 @@ Asserts:
   2. AnnotationCreate accepts event_id as a keyword argument and stores it.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from tools.schema_migrate.loader import load_schema
@@ -31,7 +31,7 @@ def test_annotation_create_accepts_event_id():
     """AnnotationCreate accepts event_id and exposes it correctly."""
     obj = AnnotationCreate(
         annotation_type="Fault",
-        start_time=datetime.now(),
+        start_time=datetime.now(timezone.utc),
         event_id=42,
     )
     assert obj.event_id == 42

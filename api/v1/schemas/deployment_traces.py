@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from pydantic import BaseModel
+
+from .common import UtcDatetimeOut
 
 
 class DeploymentTraceLookupItem(BaseModel):
@@ -27,6 +27,6 @@ class DeploymentTraceLookupItem(BaseModel):
     value_kind_id: int
     campaign_id: int | None = None
     campaign_name: str | None = None
-    valid_from: datetime | None = None
-    valid_to: datetime | None = None
+    valid_from: UtcDatetimeOut | None = None
+    valid_to: UtcDatetimeOut | None = None
     is_deployed: bool = True

@@ -315,6 +315,8 @@ def _value_type(annotation) -> str:
     if typing.get_origin(annotation) in (typing.Union, types.UnionType):
         args = [a for a in typing.get_args(annotation) if a is not type(None)]
         annotation = args[0] if args else str
+    if typing.get_origin(annotation) is typing.Annotated:
+        annotation = typing.get_args(annotation)[0]
     if annotation is dt.datetime:
         return "datetime"
     if annotation is int:

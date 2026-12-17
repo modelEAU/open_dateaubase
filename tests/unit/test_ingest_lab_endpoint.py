@@ -106,7 +106,7 @@ def test_lab_image_written_where_the_read_path_looks_for_it(monkeypatch, tmp_pat
     upload = UploadFile(filename="floc.png", file=BytesIO(b"\x89PNG fake"))
     ingest_module.ingest_lab_image(
         name="Floc microscopy",
-        experiment_datetime="2026-07-14T16:00:00",
+        experiment_datetime="2026-07-14T16:00:00Z",
         sample_id=32,
         parameter_id=16,
         sampling_point_id=6,

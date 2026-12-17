@@ -72,7 +72,7 @@ table:
       precision: 7
       nullable: false
       description: "When this panel was created (UTC)"
-      default: "GETUTCDATE()"
+      default: "SYSUTCDATETIME()"
     - name: OrgId
       logical_type: integer
       nullable: false

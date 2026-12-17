@@ -8,6 +8,8 @@ from typing import Any, Optional
 
 import pyodbc
 
+from open_dateaubase.datetime_utils import to_utc_naive
+
 from ..display_name import display_name
 
 
@@ -71,10 +73,10 @@ class AuditRepository:
             params.append(resource_type)
         if from_dt:
             filters.append("[Timestamp] >= ?")
-            params.append(from_dt)
+            params.append(to_utc_naive(from_dt))
         if to_dt:
             filters.append("[Timestamp] <= ?")
-            params.append(to_dt)
+            params.append(to_utc_naive(to_dt))
 
         where = f"WHERE {' AND '.join(filters)}" if filters else ""
         params += [offset, limit]
@@ -143,10 +145,10 @@ class AuditRepository:
             params.append(resource_type)
         if from_dt:
             filters.append("[Timestamp] >= ?")
-            params.append(from_dt)
+            params.append(to_utc_naive(from_dt))
         if to_dt:
             filters.append("[Timestamp] <= ?")
-            params.append(to_dt)
+            params.append(to_utc_naive(to_dt))
 
         where = f"WHERE {' AND '.join(filters)}" if filters else ""
         cursor = self.conn.cursor()

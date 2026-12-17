@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from fastapi import APIRouter, Depends, Query
 
 from fastapi import HTTPException
 
 from api.database import get_db
 from ..repositories import channel_repository
+from ..schemas.common import UtcDatetime
 from ..schemas.lineage import (
     LineageTreeOut,
     ProcessingStepCreate,
@@ -101,8 +100,8 @@ def get_stream_story(stream_id: int, conn=Depends(get_db)):
 @router.get("/streams/{stream_id}/pedigree", response_model=StreamPedigreeOut)
 def get_stream_pedigree(
     stream_id: int,
-    from_: datetime | None = Query(None, alias="from"),
-    to: datetime | None = Query(None, alias="to"),
+    from_: UtcDatetime | None = Query(None, alias="from"),
+    to: UtcDatetime | None = Query(None, alias="to"),
     conn=Depends(get_db),
 ):
     """Read-only stream pedigree: time-invariant identity plus a time-bound

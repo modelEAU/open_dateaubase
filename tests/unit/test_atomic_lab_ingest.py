@@ -73,8 +73,8 @@ def _measurement(**over) -> dict:
 def _request(**over) -> dict:
     return {
         "name": "Spring 2026",
-        "experiment_datetime": dt.datetime(2026, 4, 1, 9),
-        "samples": [{"sampling_point_id": 2, "sample_datetime_start": dt.datetime(2026, 4, 1, 8)}],
+        "experiment_datetime": dt.datetime(2026, 4, 1, 9, tzinfo=dt.timezone.utc),
+        "samples": [{"sampling_point_id": 2, "sample_datetime_start": dt.datetime(2026, 4, 1, 8, tzinfo=dt.timezone.utc)}],
         "measurements": [_measurement(sample_index=0)],
         **over,
     }

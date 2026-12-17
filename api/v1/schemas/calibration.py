@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from pydantic import BaseModel, Field, model_validator
 
+from .common import UtcDatetime, UtcDatetimeOut
 from .events import EventIn, EventOut, EventPatch
 
 # ---------------------------------------------------------------------------
@@ -25,7 +24,7 @@ class ReferenceIn(BaseModel):
     unit_id: int
     value: float
     lot: str | None = None
-    certificate_date: datetime | None = None
+    certificate_date: UtcDatetime | None = None
     sampling_point_id: int | None = None
     equipment_id: int | None = None
     laboratory_id: int | None = None
@@ -140,12 +139,12 @@ class ResolvedReference(BaseModel):
     sample_id: int | None = None
     sample_kind_name: str | None = None
     sample_identifier: str | None = None
-    sample_datetime: datetime | None = None
+    sample_datetime: UtcDatetimeOut | None = None
     collection_kind_name: str | None = None
     procedure_id: int | None = None
     procedure_name: str | None = None
     analysis_equipment_id: int | None = None
-    analysis_datetime: datetime | None = None
+    analysis_datetime: UtcDatetimeOut | None = None
 
 
 class HistoryReading(BaseModel):
@@ -162,8 +161,8 @@ class HistoryEvent(BaseModel):
     event_id: int
     event_kind_id: int
     event_kind_name: str
-    start_datetime: datetime
-    end_datetime: datetime | None = None
+    start_datetime: UtcDatetimeOut
+    end_datetime: UtcDatetimeOut | None = None
     performed_by_person_id: int | None = None
     performed_by_name: str | None = None
     notes: str | None = None
