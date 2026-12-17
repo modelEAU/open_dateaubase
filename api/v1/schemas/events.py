@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, model_validator
 
 from ._generated import EventKindBase
 from .common import UtcDatetime, UtcDatetimeOut
+
+
+def _cmp_utc(dt: datetime) -> datetime:
+    """Normalize tz-aware datetimes to naive UTC for comparison."""
+    return dt.astimezone(timezone.utc).replace(tzinfo=None) if dt.tzinfo is not None else dt
 
 
 # ---------------------------------------------------------------------------
@@ -92,6 +98,21 @@ class EventIn(BaseModel):
             )
         return self
 
+    @model_validator(mode="after")
+    def valid_interval(self) -> "EventIn":
+        if self.is_instantaneous and self.end_datetime is not None:
+            raise ValueError(
+                "end_datetime must be None when is_instantaneous is True"
+            )
+        if (
+            self.end_datetime is not None
+            and _cmp_utc(self.end_datetime) < _cmp_utc(self.start_datetime)
+        ):
+            raise ValueError(
+                "end_datetime must be greater than or equal to start_datetime"
+            )
+        return self
+
 
 ArcField = Literal[
     "channel_id",
@@ -142,3 +163,19 @@ class EventPatch(BaseModel):
     process_unit_id: Optional[int] = None
     site_id: Optional[int] = None
     campaign_id: Optional[int] = None
+
+    @model_validator(mode="after")
+    def valid_interval(self) -> "EventPatch":
+        if self.is_instantaneous is True and self.end_datetime is not None:
+            raise ValueError(
+                "end_datetime must be None when is_instantaneous is True"
+            )
+        if (
+            self.start_datetime is not None
+            and self.end_datetime is not None
+            and _cmp_utc(self.end_datetime) < _cmp_utc(self.start_datetime)
+        ):
+            raise ValueError(
+                "end_datetime must be greater than or equal to start_datetime"
+            )
+        return self

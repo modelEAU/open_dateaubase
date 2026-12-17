@@ -152,6 +152,8 @@ table:
     # comes from. With a kind, SampleKindSamplingPoint decides.
     - name: CK_Sample_KindOrSamplingPoint
       expression: "[SamplingPoint_ID] IS NOT NULL OR [SampleKind_ID] IS NOT NULL"
+    - name: CK_Sample_TimeRange
+      expression: "[SampleDateTimeEnd] IS NULL OR [SampleDateTimeEnd] >= [SampleDateTimeStart]"
 
   foreign_keys:
     - name: FK_Sample_SampleKindSamplingPoint

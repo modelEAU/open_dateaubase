@@ -277,13 +277,17 @@ def open_channel_port_history(
     UQ_ChannelPortHistory_ActiveRow filtered unique index (previously a 500).
     """
     cursor = conn.cursor()
-    channel_repository.set_channel_active_port(
-        cursor,
-        channel_id,
-        body.signal_interface_port_id,
-        body.valid_from,
-        body.gating_note,
-    )
+    try:
+        channel_repository.set_channel_active_port(
+            cursor,
+            channel_id,
+            body.signal_interface_port_id,
+            body.valid_from,
+            body.gating_note,
+        )
+    except ValueError as exc:
+        conn.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     conn.commit()
     # Return the resulting active row (the just-opened one, or the existing one
     # when the port was already current — set_channel_active_port is a no-op then).

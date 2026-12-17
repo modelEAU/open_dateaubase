@@ -257,6 +257,7 @@ def test_lab_ingest_passes_the_measurement_laboratory_into_series_lookup(monkeyp
     repo.get_sample_collection_time.return_value = datetime(
         2026, 5, 18, 8, 15, tzinfo=timezone.utc
     )
+    repo.get_sample_sampling_point_id.return_value = 2
     monkeypatch.setattr(ingest_module, "ingestion_repository", repo)
 
     def measurement(laboratory_id: int) -> LabMeasurementItem:

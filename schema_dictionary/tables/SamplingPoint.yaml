@@ -75,6 +75,10 @@ table:
 
   primary_key: [SamplingPoint_ID]
 
+  check_constraints:
+    - name: CK_SamplingPoint_ValidRange
+      expression: "[ValidFrom] IS NULL OR [ValidTo] IS NULL OR [ValidTo] >= [ValidFrom]"
+
   indexes:
     - name: IX_SamplingPoint_OrgId
       columns: [OrgId]

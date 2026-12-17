@@ -79,3 +79,7 @@ table:
       columns: [OrgId]
 
   primary_key: [EquipmentLocationHistory_ID]
+
+  check_constraints:
+    - name: CK_EquipmentLocationHistory_ValidRange
+      expression: "[ValidTo] IS NULL OR [ValidTo] > [ValidFrom]"

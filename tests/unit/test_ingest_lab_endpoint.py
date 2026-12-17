@@ -38,6 +38,7 @@ def test_lab_observation_anchored_on_sample_collection_time(monkeypatch):
     repo.find_or_create_analysis_series.return_value = 42
     repo.insert_lab_analysis.return_value = 55
     repo.get_sample_collection_time.return_value = _SAMPLE_TIME
+    repo.get_sample_sampling_point_id.return_value = 1
     repo.insert_lab_observation.return_value = 300
     monkeypatch.setattr(ingest_module, "ingestion_repository", repo)
 
@@ -67,6 +68,7 @@ def test_sample_collection_time_looked_up_once_per_sample(monkeypatch):
     repo.find_or_create_analysis_series.return_value = 42
     repo.insert_lab_analysis.return_value = 55
     repo.get_sample_collection_time.return_value = _SAMPLE_TIME
+    repo.get_sample_sampling_point_id.return_value = 1
     repo.insert_lab_observation.return_value = 300
     monkeypatch.setattr(ingest_module, "ingestion_repository", repo)
 
@@ -98,6 +100,7 @@ def test_lab_image_written_where_the_read_path_looks_for_it(monkeypatch, tmp_pat
     repo.find_or_create_analysis_series.return_value = 22
     repo.insert_lab_analysis.return_value = 30
     repo.get_sample_collection_time.return_value = _SAMPLE_TIME
+    repo.get_sample_sampling_point_id.return_value = 6
     values = MagicMock()
     monkeypatch.setattr(ingest_module, "ingestion_repository", repo)
     monkeypatch.setattr(ingest_module, "value_repository", values)

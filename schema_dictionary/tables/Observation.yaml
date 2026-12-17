@@ -76,6 +76,9 @@ table:
         table: Organization
         column: Organization_ID
   primary_key: [Observation_ID]
+  unique_constraints:
+    - name: UQ_Observation_Obs_Kind
+      columns: [Observation_ID, ValueKind_ID]
   check_constraints:
     - name: CK_Observation_Source
       expression: "(Channel_ID IS NOT NULL AND LabAnalysis_ID IS NULL) OR (Channel_ID IS NULL AND LabAnalysis_ID IS NOT NULL)"

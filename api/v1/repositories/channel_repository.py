@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pyodbc
 
 from open_dateaubase.datetime_utils import attach_utc, to_utc_naive
+from . import temporal_history_repository
 
 # Channel is the Sensor subtype of Stream (StreamKind discriminator: 1=Sensor,
 # 2=Lab). Minting a Stream row yields the shared Stream_ID used as the Channel PK.
@@ -242,6 +243,14 @@ def _insert_stream(cursor: pyodbc.Cursor, stream_kind_id: int) -> int:
     return int(cursor.fetchone()[0])
 
 
+def _coerce_utc_naive(ts: datetime | str) -> datetime:
+    """Parse ISO string or normalize datetime to naive UTC for SQL DATETIME2."""
+    dt = datetime.fromisoformat(ts) if isinstance(ts, str) else ts
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
 def set_channel_active_port(
     cursor: pyodbc.Cursor,
     channel_id: int,
@@ -270,10 +279,15 @@ def set_channel_active_port(
     if active_port == port_id:
         return None, active[0] if active else None  # already current — no churn
 
+    ts_dt: datetime | None = _coerce_utc_naive(valid_from) if valid_from is not None else None
+    if ts_dt is not None:
+        temporal_history_repository._assert_valid_from_ok(
+            cursor, "ChannelPortHistory", "Channel_ID", channel_id, ts_dt
+        )
+
     closed_id: int | None = None
-    ts = to_utc_naive(valid_from) if isinstance(valid_from, datetime) else valid_from
     if active is not None:
-        if ts is None:
+        if ts_dt is None:
             cursor.execute(
                 "UPDATE [dbo].[ChannelPortHistory] SET [ValidTo] = SYSUTCDATETIME() "
                 "OUTPUT DELETED.[ChannelPortHistory_ID] "
@@ -285,14 +299,14 @@ def set_channel_active_port(
                 "UPDATE [dbo].[ChannelPortHistory] SET [ValidTo] = ? "
                 "OUTPUT DELETED.[ChannelPortHistory_ID] "
                 "WHERE [Channel_ID] = ? AND [ValidTo] IS NULL",
-                ts,
+                ts_dt,
                 channel_id,
             )
         closed_id = cursor.fetchone()[0]
 
     new_id: int | None = None
     if port_id is not None:
-        if ts is None:
+        if ts_dt is None:
             cursor.execute(
                 "INSERT INTO [dbo].[ChannelPortHistory] "
                 "([Channel_ID], [SignalInterfacePort_ID], [ValidFrom], [GatingNote]) "
@@ -310,7 +324,7 @@ def set_channel_active_port(
                 "VALUES (?, ?, ?, ?)",
                 channel_id,
                 port_id,
-                ts,
+                ts_dt,
                 gating_note,
             )
         new_id = int(cursor.fetchone()[0])
@@ -397,11 +411,14 @@ def update_channel(conn: pyodbc.Connection, channel_id: int, data: dict) -> dict
 
 
 def delete_channel(conn: pyodbc.Connection, channel_id: int) -> bool:
-    """Delete a channel by ID. Returns True if deleted, False if not found."""
+    """Delete a channel and its parent Stream row. Returns True if deleted, False if not found."""
     cursor = conn.cursor()
     cursor.execute("DELETE FROM [dbo].[Channel] WHERE [Stream_ID]=?", channel_id)
+    deleted = cursor.rowcount > 0
+    if deleted:
+        cursor.execute("DELETE FROM [dbo].[Stream] WHERE [Stream_ID]=?", channel_id)
     conn.commit()
-    return cursor.rowcount > 0
+    return deleted
 
 
 def find_channel_by_signal_interface_tag(

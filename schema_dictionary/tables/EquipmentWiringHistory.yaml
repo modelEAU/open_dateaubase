@@ -81,3 +81,7 @@ table:
       columns: [OrgId]
 
   primary_key: [EquipmentWiringHistory_ID]
+
+  check_constraints:
+    - name: CK_EquipmentWiringHistory_ValidRange
+      expression: "[ValidTo] IS NULL OR [ValidTo] > [ValidFrom]"

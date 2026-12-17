@@ -755,6 +755,7 @@ def ingest_lab(data: LabIngestRequest, conn=Depends(get_db)):
             detail=f"LabExperiment {data.experiment_id} not found.",
         )
 
+    sample_sp_by_id: dict[int, int | None] = {}
     for item in data.measurements:
         if item.value_kind_id != 4 and not channel_repository.is_valid_parameter_unit(
             conn, item.parameter_id, item.unit_id
@@ -764,6 +765,25 @@ def ingest_lab(data: LabIngestRequest, conn=Depends(get_db)):
                 detail=(
                     f"Unit {item.unit_id} is not valid for parameter "
                     f"{item.parameter_id} (ParameterHasUnit)."
+                ),
+            )
+        if item.sample_index is not None:
+            sample_sp = data.samples[item.sample_index].sampling_point_id
+        else:
+            assert item.sample_id is not None
+            if item.sample_id not in sample_sp_by_id:
+                sample_sp_by_id[item.sample_id] = (
+                    ingestion_repository.get_sample_sampling_point_id(
+                        conn, sample_id=item.sample_id
+                    )
+                )
+            sample_sp = sample_sp_by_id[item.sample_id]
+        if sample_sp != item.sampling_point_id:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Sample SamplingPoint_ID ({sample_sp}) does not match "
+                    f"measurement/AnalysisSeries SamplingPoint_ID ({item.sampling_point_id})."
                 ),
             )
 
@@ -804,20 +824,23 @@ def ingest_lab(data: LabIngestRequest, conn=Depends(get_db)):
                 laboratory_id=item.laboratory_id,
             )
 
-            lab_analysis_id = ingestion_repository.insert_lab_analysis(
-                tx,
-                lab_experiment_id=lab_experiment_id,
-                analysis_series_id=analysis_series_id,
-                sample_id=sample_id,
-                laboratory_id=item.laboratory_id,
-                analyst_person_id=item.analyst_person_id,
-                procedure_id=item.procedure_id,
-                equipment_id=item.equipment_id,
-                analysis_datetime=item.analysis_datetime,
-                replicate=item.replicate,
-                quality_code_id=item.quality_code_id,
-                notes=item.notes,
-            )
+            try:
+                lab_analysis_id = ingestion_repository.insert_lab_analysis(
+                    tx,
+                    lab_experiment_id=lab_experiment_id,
+                    analysis_series_id=analysis_series_id,
+                    sample_id=sample_id,
+                    laboratory_id=item.laboratory_id,
+                    analyst_person_id=item.analyst_person_id,
+                    procedure_id=item.procedure_id,
+                    equipment_id=item.equipment_id,
+                    analysis_datetime=item.analysis_datetime,
+                    replicate=item.replicate,
+                    quality_code_id=item.quality_code_id,
+                    notes=item.notes,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
 
             # Observation Timestamp is the sample collection time — the moment the
             # analyte was extracted from the observed system (see ADR 0002), not the
@@ -827,15 +850,18 @@ def ingest_lab(data: LabIngestRequest, conn=Depends(get_db)):
                     ingestion_repository.get_sample_collection_time(tx, sample_id=sample_id)
                 )
 
-            ingestion_repository.insert_lab_observation(
-                tx,
-                lab_analysis_id=lab_analysis_id,
-                analysis_series_id=analysis_series_id,
-                timestamp=sample_times[sample_id],
-                value_kind_id=item.value_kind_id,
-                value=item.value,
-                quality_code=item.quality_code_id,
-            )
+            try:
+                ingestion_repository.insert_lab_observation(
+                    tx,
+                    lab_analysis_id=lab_analysis_id,
+                    analysis_series_id=analysis_series_id,
+                    timestamp=sample_times[sample_id],
+                    value_kind_id=item.value_kind_id,
+                    value=item.value,
+                    quality_code=item.quality_code_id,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
             rows += 1
 
     return LabIngestResponse(lab_experiment_id=lab_experiment_id, rows_written=rows)
@@ -874,6 +900,16 @@ def ingest_lab_image(
             status_code=422,
             detail="experiment_datetime must be ISO-8601 with an explicit timezone offset or 'Z' (UTC)",
         ) from exc
+
+    sample_sp = ingestion_repository.get_sample_sampling_point_id(conn, sample_id=sample_id)
+    if sample_sp != sampling_point_id:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Sample {sample_id} SamplingPoint_ID ({sample_sp}) does not match "
+                f"AnalysisSeries SamplingPoint_ID ({sampling_point_id})."
+            ),
+        )
 
     lab_experiment_id = ingestion_repository.insert_lab_experiment(
         conn,
@@ -924,18 +960,21 @@ def ingest_lab_image(
             except Exception:
                 pass
 
-        lab_analysis_id = ingestion_repository.insert_lab_analysis(
-            conn,
-            lab_experiment_id=lab_experiment_id,
-            analysis_series_id=analysis_series_id,
-            sample_id=sample_id,
-            laboratory_id=laboratory_id,
-            analyst_person_id=analyst_person_id,
-            procedure_id=procedure_id,
-            replicate=replicate,
-            quality_code_id=quality_code,
-            notes=notes,
-        )
+        try:
+            lab_analysis_id = ingestion_repository.insert_lab_analysis(
+                conn,
+                lab_experiment_id=lab_experiment_id,
+                analysis_series_id=analysis_series_id,
+                sample_id=sample_id,
+                laboratory_id=laboratory_id,
+                analyst_person_id=analyst_person_id,
+                procedure_id=procedure_id,
+                replicate=replicate,
+                quality_code_id=quality_code,
+                notes=notes,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
         # StoragePath is stored relative to upload_base_dir and the read endpoints
         # resolve it there, so the file must be written under the same root.

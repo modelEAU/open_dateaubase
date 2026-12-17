@@ -54,6 +54,10 @@ table:
 
   primary_key: [Stream_ID]
 
+  unique_constraints:
+    - name: UQ_Stream_Stream_Kind
+      columns: [Stream_ID, StreamKind_ID]
+
   indexes:
     - name: IX_Stream_OrgId
       columns: [OrgId]

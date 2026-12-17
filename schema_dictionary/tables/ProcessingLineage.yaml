@@ -73,6 +73,10 @@ table:
 
   primary_key: [ProcessingLineage_ID]
 
+  check_constraints:
+    - name: CK_ProcessingLineage_TimeRange
+      expression: "[StartTime] IS NULL OR [EndTime] IS NULL OR [EndTime] >= [StartTime]"
+
   unique_constraints:
     - name: UQ_ProcessingLineage_StepStream
       columns: [ProcessingStep_ID, Stream_ID]
