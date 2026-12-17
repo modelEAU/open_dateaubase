@@ -18,8 +18,8 @@ class _Range(BaseModel):
 
 class DatasetIn(_Range):
     name: str = Field(max_length=200)
-    description: str | None = Field(None, max_length=2000)
-    purpose: str | None = Field(None, max_length=500)
+    description: str | None = Field(default=None, max_length=2000)
+    purpose: str | None = Field(default=None, max_length=500)
     start_datetime: datetime | None = None
     end_datetime: datetime | None = None
     channel_ids: list[int] = []
@@ -28,9 +28,9 @@ class DatasetIn(_Range):
 class DatasetPatch(_Range):
     """Only the fields sent are changed. Channels and dates are frozen while shared."""
 
-    name: str | None = Field(None, max_length=200)
-    description: str | None = Field(None, max_length=2000)
-    purpose: str | None = Field(None, max_length=500)
+    name: str | None = Field(default=None, max_length=200)
+    description: str | None = Field(default=None, max_length=2000)
+    purpose: str | None = Field(default=None, max_length=500)
     start_datetime: datetime | None = None
     end_datetime: datetime | None = None
     channel_ids: list[int] | None = None

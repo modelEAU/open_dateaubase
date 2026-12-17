@@ -12,12 +12,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "scripts"))
 from generate_sql import (
     parse_parts_json,
     generate_sql_schema,
-    generate_field_definition,
-    generate_foreign_key_constraint,
-    validate_no_circular_fks,
     get_db_config,
     extract_field_name,
-    generate_sql_schemas,
 )
 from fixtures.sample_dictionary import sample_dictionary_data
 
@@ -85,7 +81,7 @@ class TestGenerateSQLSchema:
         sql = generate_sql_schema(data)
 
         lines = sql.split("\n")
-        testtable_id_line = next((l for l in lines if "[TestTable_ID]" in l and "PRIMARY KEY" not in l), None)
+        testtable_id_line = next((ln for ln in lines if "[TestTable_ID]" in ln and "PRIMARY KEY" not in ln), None)
         assert testtable_id_line is not None
         assert "NOT NULL" in testtable_id_line
 

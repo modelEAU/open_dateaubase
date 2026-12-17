@@ -11,7 +11,6 @@ These tests run without a database and validate:
 import re
 from pathlib import Path
 
-import pytest
 
 REPO_ROOT = Path(__file__).parent.parent.parent
 TABLES_DIR = REPO_ROOT / "schema_dictionary" / "tables"

@@ -152,7 +152,7 @@ def build_segments(events: Sequence[Event], unit_id: int | None = None) -> list[
             segments.append(Segment(_when(event), event["event_id"], REPORTED, False, steps))
             continue
         change = estimated_parameters(event)
-        if change is None:
+        if change is None or change.offset is None or change.slope is None:
             continue
         step = Undo(Polynomial([change.offset, change.slope]), None, None, label)
         segments.append(
@@ -192,7 +192,7 @@ def reconstruct_rows(
     """Reconstructed ``{timestamp, value}`` rows; rows without a value or outside a curve's range drop out."""
     rows = sorted(rows, key=lambda r: parse_timestamp(r["timestamp"]))
     stamps = [parse_timestamp(r["timestamp"]) for r in rows]
-    starts = [s.start for s in segments[1:]]
+    starts = [s.start for s in segments[1:] if s.start is not None]
     bounds = [bisect_left(stamps, start) for start in starts] + [len(rows)]
     out: list[dict[str, Any]] = []
     for segment, lo, hi in zip(segments, [0, *bounds[:-1]], bounds):
@@ -217,6 +217,8 @@ def estimated_spans(
         if not segment.estimated or segment.start is None:
             continue
         stop = segments[index + 1].start if index + 1 < len(segments) else end
+        if stop is None:
+            stop = end
         if spans and spans[-1][1] == segment.start:
             spans[-1] = (spans[-1][0], stop)
         else:

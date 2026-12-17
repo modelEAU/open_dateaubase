@@ -28,7 +28,7 @@ W1 = datetime(2025, 12, 1, tzinfo=timezone.utc)
 
 
 def _row(event_id: int, **arc: int) -> tuple:
-    cols = {
+    cols: dict[str, int | None] = {
         "channel_id": None, "equipment_id": None, "signal_interface_id": None,
         "data_acquisition_system_id": None, "sampling_point_id": None,
         "process_unit_id": None, "site_id": None, "campaign_id": None,

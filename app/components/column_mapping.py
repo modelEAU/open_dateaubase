@@ -263,6 +263,8 @@ def groups_of(spec: MappingSpec, catalogue: Catalogue) -> tuple[int, ...]:
     """The spec's measurement groups, sorted — one per composed measurement."""
     groups = set()
     for m in spec.mapped():
+        if m.field is None:
+            continue
         try:
             scope = catalogue.by_key(m.field).scope
         except KeyError:
@@ -310,7 +312,9 @@ def row_series(
         raise ValueError(f"{key} is measurement-scoped — use group_series")
     for m in spec.mapped():
         if m.field == key:
-            return block.data[m.column]
+            col = block.data[m.column]
+            assert isinstance(col, pd.Series)
+            return col
     value = constant_for(spec, key)
     if value is None:
         return None
@@ -331,7 +335,9 @@ def group_series(
         return None
     kind, value = source
     if kind == "column":
-        return block.data[value]
+        col = block.data[value]
+        assert isinstance(col, pd.Series)
+        return col
     return pd.Series([value] * len(block.data), index=block.data.index, name=key)
 
 
@@ -383,6 +389,7 @@ def apply_bulk(
             return ColumnMapping(column=m.column, field=catalogue.value_key, group=m.column)
         if action == BULK_VALUE_SAME:
             return ColumnMapping(column=m.column, field=catalogue.value_key, group=shared)
+        assert field is not None
         try:
             scope = catalogue.by_key(field).scope
         except KeyError:

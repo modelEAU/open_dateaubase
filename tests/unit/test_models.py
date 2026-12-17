@@ -11,10 +11,7 @@ from open_dateaubase.data_model.models import (
     Dictionary,
     TablePart,
     KeyPart,
-    PropertyPart,
     TablePresence,
-    ValueSetPart,
-    ValueSetMemberPart,
     ParentKeyPart,
 )
 

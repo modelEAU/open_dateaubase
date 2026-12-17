@@ -30,6 +30,7 @@ from ..schemas.equipment import (
     EquipmentEventKindOut,
     EquipmentEventCreate,
     EquipmentEventOut,
+    InstallationOut,
 )
 from ..schemas.metadata import EquipmentEventKindIn
 
@@ -270,9 +271,9 @@ def get_lifecycle(
     )
 
     return EquipmentLifecycleOut(
-        equipment=equip,
-        installations=installations,
-        events=events,
+        equipment=EquipmentOut(**equip),
+        installations=[InstallationOut(**inst) for inst in installations],
+        events=[EquipmentEventOut(**ev) for ev in events],
     )
 
 

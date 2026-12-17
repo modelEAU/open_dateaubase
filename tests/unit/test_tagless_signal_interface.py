@@ -4,6 +4,8 @@ own endpoints rather than the tagged one."""
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import pytest
 
 from app import api_client
@@ -26,10 +28,12 @@ def test_missing_hint_empty_when_nothing_missing():
 
 
 def test_tagless_matrix_request_requires_signal_interface():
+    from pydantic import ValidationError
+
     from api.v1.schemas.ingestion import TaglessMatrixSensorIngestRequest
 
-    with pytest.raises(Exception):
-        TaglessMatrixSensorIngestRequest(
+    with pytest.raises(ValidationError):
+        TaglessMatrixSensorIngestRequest(  # pyright: ignore[reportCallIssue]
             das_name="d",
             equipment_name="e",
             parameter_name="p",
@@ -41,7 +45,7 @@ def test_tagless_matrix_request_requires_signal_interface():
 
 
 def test_tagless_matrix_request_accepts_signal_interface():
-    from api.v1.schemas.ingestion import TaglessMatrixSensorIngestRequest
+    from api.v1.schemas.ingestion import MatrixObservation, TaglessMatrixSensorIngestRequest
 
     req = TaglessMatrixSensorIngestRequest(
         das_name="d",
@@ -51,7 +55,7 @@ def test_tagless_matrix_request_accepts_signal_interface():
         signal_interface_name="si1",
         row_axis_id=1,
         col_axis_id=2,
-        observations=[{"timestamp": "2024-01-01T00:00:00", "matrix": [[1.0]]}],
+        observations=[MatrixObservation(timestamp=datetime(2024, 1, 1), matrix=[[1.0]])],
     )
     assert req.signal_interface_name == "si1"
 

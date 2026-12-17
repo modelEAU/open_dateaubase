@@ -97,9 +97,10 @@ def test_every_describe_call_resolves():
                 continue
             if node.func.id != "describe" or len(node.args) != 2:
                 continue
-            if not all(isinstance(a, ast.Constant) for a in node.args):
+            a0, a1 = node.args
+            if not (isinstance(a0, ast.Constant) and isinstance(a1, ast.Constant)):
                 continue  # computed args — can't check statically
-            table, field = (a.value for a in node.args)
+            table, field = str(a0.value), str(a1.value)
             if not describe(table, field):
                 rel = path.relative_to(_APP.parent)
                 dead.append(f'{rel}:{node.lineno}: describe("{table}", "{field}") → ""')

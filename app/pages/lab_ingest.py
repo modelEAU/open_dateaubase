@@ -1244,7 +1244,9 @@ def _build_grid_measurements(
 
             replicate = replicates[key] = replicates.get(key, 0) + 1
             qc_label = row.get("quality_code")
-            quality_code_id = _qc_label_to_id.get(qc_label) if _has_value(qc_label) else None
+            quality_code_id = (
+                _qc_label_to_id.get(str(qc_label)) if _has_value(qc_label) and qc_label is not None else None
+            )
             notes = row.get("notes") if _has_value(row.get("notes")) else None
             for col_key, value in populated.items():
                 s = value_cols[col_key]

@@ -60,7 +60,7 @@ class AuthRepository:
     def create_user(self, email: str, first_name: str, last_name: str, password_hash: str) -> dict:
         cursor = self.conn.cursor()
         cursor.execute(
-            f"""
+            """
             INSERT INTO dbo.[UserAccount] ([Email], [FirstName], [LastName], [PasswordHash], [IsActive], [IsVerified])
             OUTPUT INSERTED.[UserAccount_ID], INSERTED.[Email], INSERTED.[FirstName], INSERTED.[LastName],
                    INSERTED.[PasswordHash], INSERTED.[IsActive], INSERTED.[IsVerified],

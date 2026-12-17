@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Any, cast
 
 from api.v1.repositories import calibration_repository, event_repository
 from api.v1.schemas.calibration import CalibrationHistoryOut
@@ -72,8 +73,9 @@ def _history_cursor() -> ScriptedCursor:
 def test_history_attaches_readings_and_curve_to_their_events_in_order() -> None:
     cursor = _history_cursor()
     result = calibration_repository.get_channel_calibration_history(
-        ScriptedConnection(cursor), 5
+        cast(Any, ScriptedConnection(cursor)), 5
     )
+    assert result is not None
     history = CalibrationHistoryOut(**result)
 
     assert (history.channel_id, history.unit_id, history.unit_name) == (5, 3, "pH")
@@ -92,8 +94,9 @@ def test_history_attaches_readings_and_curve_to_their_events_in_order() -> None:
 
 def test_history_resolves_the_reference_observation() -> None:
     result = calibration_repository.get_channel_calibration_history(
-        ScriptedConnection(_history_cursor()), 5
+        cast(Any, ScriptedConnection(_history_cursor())), 5
     )
+    assert result is not None
     reading = CalibrationHistoryOut(**result).events[1].readings[0]
 
     assert (reading.raw_signal, reading.raw_signal_unit_name) == (-170.0, "mV")
@@ -109,7 +112,7 @@ def test_history_resolves_the_reference_observation() -> None:
 def test_history_time_bounds_are_passed_to_the_query() -> None:
     cursor = ScriptedCursor([[(3, "pH")], [], [], []])
     calibration_repository.get_channel_calibration_history(
-        ScriptedConnection(cursor), 5, start=T1, end=T2
+        cast(Any, ScriptedConnection(cursor)), 5, start=T1, end=T2
     )
     sql, params = cursor.statements[1]
     assert "[EventDateTimeStart] >= ?" in sql and "[EventDateTimeStart] <= ?" in sql
@@ -119,7 +122,7 @@ def test_history_time_bounds_are_passed_to_the_query() -> None:
 def test_history_of_unknown_channel_is_none() -> None:
     assert (
         calibration_repository.get_channel_calibration_history(
-            ScriptedConnection(ScriptedCursor([[]])), 5
+            cast(Any, ScriptedConnection(ScriptedCursor([[]]))), 5
         )
         is None
     )
@@ -127,7 +130,7 @@ def test_history_of_unknown_channel_is_none() -> None:
 
 def test_deleting_an_event_removes_its_readings_and_curves_first() -> None:
     cursor = ScriptedCursor([])
-    event_repository.delete_event(ScriptedConnection(cursor), 12)
+    event_repository.delete_event(cast(Any, ScriptedConnection(cursor)), 12)
     statements = [sql for sql, _ in cursor.statements]
     event_delete = next(i for i, s in enumerate(statements) if "DELETE FROM [dbo].[Event]" in s)
     for table in ("CalibrationCurveCoefficient", "CalibrationCurve]", "CalibrationReading"):

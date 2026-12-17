@@ -677,7 +677,7 @@ def build_image_timeline_option(
     data = [
         {
             "value": [str(r.get("timestamp", "")), 0],
-            "img": thumbnails.get(r.get("observation_id")),
+            "img": thumbnails.get(r["observation_id"]) if r.get("observation_id") is not None else None,
             "label": str(r.get("timestamp", ""))[:19],
             "obs": r.get("observation_id"),
         }

@@ -25,7 +25,7 @@ from app.api_client import (
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _mock_response(status_code: int, json_data: dict | None = None, text: str = "") -> MagicMock:
+def _mock_response(status_code: int, json_data: dict | list | None = None, text: str = "") -> MagicMock:
     resp = MagicMock()
     resp.status_code = status_code
     resp.is_success = 200 <= status_code < 300
@@ -309,7 +309,7 @@ class TestIngestLabImage:
                 unit_id=1,
                 series_name="s",
                 image_files=[("a.png", b"x")],
-                processing_kind_id=1,
+                processing_kind_id=1,  # pyright: ignore[reportCallIssue]
             )
 
 

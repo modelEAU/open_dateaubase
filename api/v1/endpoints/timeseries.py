@@ -11,10 +11,6 @@ from fastapi.responses import Response, FileResponse
 from api.config import settings
 from api.database import get_db
 from ..schemas.timeseries import TimeseriesOut, QualityCodePatch, BulkQualityCodeResult
-from ..schemas.sensor_status import (
-    TimeSeriesOut as TimeSeriesOutWithStatus,
-    StatusInterval,
-)
 from ..services import timeseries_service
 from ..services.sensor_status_service import SensorStatusService
 from ..repositories.sensor_status_repository import SensorStatusRepository

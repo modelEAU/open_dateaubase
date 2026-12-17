@@ -49,7 +49,7 @@ def world(odbc_str, demo_org):
         people[name] = (user_id, org_id)
 
     conn = database.get_connection(demo_org)
-    channel_id, first, last = conn.cursor().execute(
+    row = conn.cursor().execute(
         """
         SELECT TOP 1 o.Channel_ID, MIN(o.[Timestamp]), MAX(o.[Timestamp])
         FROM dbo.Observation o JOIN dbo.[Value] v ON v.Observation_ID = o.Observation_ID
@@ -57,6 +57,8 @@ def world(odbc_str, demo_org):
         GROUP BY o.Channel_ID HAVING COUNT(*) >= 10 ORDER BY o.Channel_ID
         """
     ).fetchone()
+    assert row is not None
+    channel_id, first, last = row
     conn.close()
 
     yield {"orgs": {"demo": demo_org, "recv": recv}, "people": people, "channel": channel_id, "range": (first, last)}

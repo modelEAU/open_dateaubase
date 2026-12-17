@@ -57,15 +57,15 @@ def build_matrix_timeslice_option(data: dict, timestamp: str) -> dict:
         return {}
     df = pd.DataFrame(rows)
     df["timestamp"] = df["timestamp"].astype(str)
-    slice_df = df[df["timestamp"] == timestamp]
+    slice_df = df[df["timestamp"] == timestamp].copy()
+    assert isinstance(slice_df, pd.DataFrame)
     if slice_df.empty:
         st.warning(f"No data at {timestamp}")
         return {}
     row_labels = _matrix_axis_label_map(df, "row")
     col_labels = _matrix_axis_label_map(df, "col")
-    slice_df = slice_df.copy()
-    slice_df["row_label"] = slice_df["row_bin_index"].map(row_labels)
-    slice_df["col_label"] = slice_df["col_bin_index"].map(col_labels)
+    slice_df["row_label"] = pd.Series(slice_df["row_bin_index"]).map(row_labels)
+    slice_df["col_label"] = pd.Series(slice_df["col_bin_index"]).map(col_labels)
     pivot = slice_df.pivot_table(
         index="row_label", columns="col_label", values="value", aggfunc="first"
     )
@@ -91,6 +91,7 @@ def build_matrix_slice_line_option(data: dict, axis: str, bin_idx: int) -> dict:
     else:
         slice_df = df[df["col_bin_index"] == bin_idx]
         name = f"Col {bin_label}"
+    assert isinstance(slice_df, pd.DataFrame)
     slice_df = slice_df.sort_values("timestamp")
     return line_option(
         slice_df["timestamp"].astype(str).tolist(),

@@ -55,7 +55,7 @@ def _bearer(token: str) -> dict:
 
 
 def test_token_is_confined_to_its_organization(two_orgs, admin):
-    (org_a, site_a), (_, site_b) = two_orgs["a"], two_orgs["b"]
+    (_, site_a), (_, site_b) = two_orgs["a"], two_orgs["b"]
     with TestClient(app) as client:
         created = client.post("/api/v1/org/service-tokens", json={"label": "importer"}, headers=admin)
         assert created.status_code == 201, created.text

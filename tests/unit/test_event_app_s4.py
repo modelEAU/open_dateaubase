@@ -6,7 +6,7 @@ pages exist with correct imports.
 
 from __future__ import annotations
 
-import importlib
+import importlib.util
 
 
 def test_get_form_fields_event_kind_has_name_and_description() -> None:

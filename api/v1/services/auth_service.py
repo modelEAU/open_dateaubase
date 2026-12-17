@@ -8,6 +8,7 @@ import hmac
 import os
 import secrets
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 import jwt
 from fastapi import HTTPException, status
@@ -96,8 +97,8 @@ def active_user_id(authorization: str | None) -> int | None:
 class AuthService:
     """Business logic for invites, login, and token validation."""
 
-    def __init__(self, repo: AuthRepository):
-        self.repo = repo
+    def __init__(self, repo: Any):
+        self.repo: AuthRepository = repo
         self.secret = settings.auth_secret
         self.token_ttl_hours = int(os.getenv("APP_AUTH_TOKEN_TTL_HOURS", "24"))
 

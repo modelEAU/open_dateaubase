@@ -44,7 +44,7 @@ def world(odbc_str, demo_org):
 
     conn = database.get_connection(demo_org)
     cur = conn.cursor()
-    channel_id, first, last = cur.execute(
+    row = cur.execute(
         """
         SELECT TOP 1 o.Channel_ID, MIN(o.[Timestamp]), MAX(o.[Timestamp])
         FROM dbo.Observation o JOIN dbo.[Value] v ON v.Observation_ID = o.Observation_ID
@@ -53,6 +53,8 @@ def world(odbc_str, demo_org):
         GROUP BY o.Channel_ID HAVING COUNT(*) >= 10 ORDER BY o.Channel_ID
         """
     ).fetchone()
+    assert row is not None
+    channel_id, first, last = row
     point = cur.execute("SELECT TOP 1 SamplingPoint_ID FROM dbo.SamplingPoint ORDER BY SamplingPoint_ID").fetchone()[0]
     conn.close()
 

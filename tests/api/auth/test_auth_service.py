@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-from unittest.mock import MagicMock, patch
+from typing import cast
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -102,9 +101,11 @@ class TestTokens:
         assert exc_info.value.status_code == 401
 
     def test_expired_token_raises(self):
-        from datetime import datetime, timezone
         from fastapi import HTTPException
-        import json, base64, hmac, hashlib
+        import json
+        import base64
+        import hmac
+        import hashlib
 
         svc = _make_service()
         payload = {"sub": 1, "email": "a@b.com", "exp": 0.0}  # epoch = expired
@@ -128,8 +129,8 @@ class TestLogin:
         svc = _make_service()
         password = "correct-password"
         user = _make_user(password_hash=svc._hash_password(password))
-        svc.repo.get_user_by_email.return_value = user
-        svc.repo.first_org_id.return_value = None
+        cast(MagicMock, svc.repo.get_user_by_email).return_value = user
+        cast(MagicMock, svc.repo.first_org_id).return_value = None
 
         result = svc.login("alice@example.com", password)
 
@@ -142,7 +143,7 @@ class TestLogin:
 
         svc = _make_service()
         user = _make_user(password_hash=svc._hash_password("correct"))
-        svc.repo.get_user_by_email.return_value = user
+        cast(MagicMock, svc.repo.get_user_by_email).return_value = user
 
         with pytest.raises(HTTPException) as exc_info:
             svc.login("alice@example.com", "wrong")
@@ -152,7 +153,7 @@ class TestLogin:
         from fastapi import HTTPException
 
         svc = _make_service()
-        svc.repo.get_user_by_email.return_value = None
+        cast(MagicMock, svc.repo.get_user_by_email).return_value = None
 
         with pytest.raises(HTTPException) as exc_info:
             svc.login("nobody@example.com", "pass")
@@ -164,7 +165,7 @@ class TestLogin:
         svc = _make_service()
         password = "mypass"
         user = _make_user(password_hash=svc._hash_password(password), is_active=False)
-        svc.repo.get_user_by_email.return_value = user
+        cast(MagicMock, svc.repo.get_user_by_email).return_value = user
 
         with pytest.raises(HTTPException) as exc_info:
             svc.login("alice@example.com", password)
@@ -179,7 +180,7 @@ class TestGetCurrentUser:
     def test_valid_token_returns_user(self):
         svc = _make_service()
         user = _make_user()
-        svc.repo.get_user_by_id.return_value = user
+        cast(MagicMock, svc.repo.get_user_by_id).return_value = user
         token = svc._generate_token(user["user_id"], user["email"])
 
         result = svc.get_current_user_from_token(token)
@@ -191,7 +192,7 @@ class TestGetCurrentUser:
         from fastapi import HTTPException
 
         svc = _make_service()
-        svc.repo.get_user_by_id.return_value = None
+        cast(MagicMock, svc.repo.get_user_by_id).return_value = None
         token = svc._generate_token(99, "ghost@example.com")
 
         with pytest.raises(HTTPException) as exc_info:
@@ -203,7 +204,7 @@ class TestGetCurrentUser:
 
         svc = _make_service()
         user = _make_user(is_active=False)
-        svc.repo.get_user_by_id.return_value = user
+        cast(MagicMock, svc.repo.get_user_by_id).return_value = user
         token = svc._generate_token(user["user_id"], user["email"])
 
         with pytest.raises(HTTPException) as exc_info:

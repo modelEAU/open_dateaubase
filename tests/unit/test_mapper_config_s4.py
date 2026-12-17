@@ -15,7 +15,6 @@ import sys
 from pathlib import Path
 from unittest import mock
 
-import pytest
 
 # ---------------------------------------------------------------------------
 # Module-level load (once per process) — avoids the "numpy loaded twice" error

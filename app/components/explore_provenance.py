@@ -12,7 +12,8 @@ working.
 from __future__ import annotations
 
 import json
-from typing import Callable
+from collections.abc import Callable
+from typing import Any
 
 import streamlit as st
 
@@ -154,8 +155,11 @@ def _build_dag_dot(graph: dict, nodes: dict[int, dict], root_id: int) -> str:
         'node [shape=box style="rounded,filled" fontname="Helvetica" fontsize=10];',
     ]
     for sid, node in nodes.items():
-        color = PROVENANCE_COLORS.get(
-            node.get("provenance_kind_name"), DEFAULT_PROVENANCE_COLOR
+        pk_name = node.get("provenance_kind_name")
+        color = (
+            PROVENANCE_COLORS.get(pk_name, DEFAULT_PROVENANCE_COLOR)
+            if isinstance(pk_name, str)
+            else DEFAULT_PROVENANCE_COLOR
         )
         label = (node.get("label") or str(sid)).replace('"', "'")
         pen = ' penwidth=2 color="#1f2733"' if sid == root_id else ""
@@ -342,7 +346,7 @@ def _render_prov_steps(graph: dict) -> None:
 
 
 def _render_provenance_panel(
-    add_node_to_plot: Callable[..., None],
+    add_node_to_plot: Callable[..., Any],
     inspect_stream: Callable[[str, int], None],
 ) -> None:
     """Right-hand Provenance inspector for the stream at the top of the trail."""

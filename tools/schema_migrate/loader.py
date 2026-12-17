@@ -57,7 +57,7 @@ def load_views(views_dir: Path) -> dict[str, dict]:
         view_name: str | None = view_dict.get("name")
         stem = yaml_path.stem
 
-        if view_name != stem:
+        if not view_name or view_name != stem:
             raise SchemaLoadError(
                 f"{yaml_path.name}: view.name '{view_name}' does not match "
                 f"filename stem '{stem}' (case-sensitive)."
@@ -112,7 +112,7 @@ def load_schema(tables_dir: Path) -> dict[str, dict]:
         table_name: str | None = table_dict.get("name")
         stem = yaml_path.stem  # filename without extension
 
-        if table_name != stem:
+        if not table_name or table_name != stem:
             raise SchemaLoadError(
                 f"{yaml_path.name}: table.name '{table_name}' does not match "
                 f"filename stem '{stem}' (case-sensitive)."

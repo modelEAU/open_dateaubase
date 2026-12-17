@@ -32,13 +32,25 @@ def list_audit_logs(
     audit_repo: AuditRepository = Depends(get_audit_repo),
 ):
     """Return a paginated list of audit log entries. Requires authentication."""
-    filters = dict(
+    items = audit_repo.list_logs(
+        limit=limit,
+        offset=offset,
         user_id=user_id,
         action=action,
         resource_type=resource_type,
         from_dt=from_dt,
         to_dt=to_dt,
     )
-    items = audit_repo.list_logs(limit=limit, offset=offset, **filters)
-    total = audit_repo.count_logs(**filters)
-    return AuditLogPage(total=total, limit=limit, offset=offset, items=items)
+    total = audit_repo.count_logs(
+        user_id=user_id,
+        action=action,
+        resource_type=resource_type,
+        from_dt=from_dt,
+        to_dt=to_dt,
+    )
+    return AuditLogPage(
+        total=total,
+        limit=limit,
+        offset=offset,
+        items=[AuditLogEntry(**item) for item in items],
+    )

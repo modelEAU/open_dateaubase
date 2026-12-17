@@ -27,7 +27,6 @@ def list_metadata(
         conn,
         parameter_id=parameter_id,
         data_provenance_id=data_provenance_id,
-        processing_degree=processing_degree,
         equipment_id=equipment_id,
         page=page,
         page_size=page_size,

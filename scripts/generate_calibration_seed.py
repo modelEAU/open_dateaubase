@@ -273,6 +273,7 @@ def fit_fouling_rate(run: SensorRun) -> float:
         if event.kind != "cleaning":
             continue
         reading = event.readings[0]
+        assert reading.as_left is not None
         interval = _days(event.when) - _days(previous)
         num += (reading.as_left - reading.as_found) * interval
         den += interval * interval

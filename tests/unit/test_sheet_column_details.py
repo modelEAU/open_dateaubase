@@ -72,7 +72,7 @@ def test_both_mapped_date_columns_get_their_own_format_and_preview():
     assert formats == {"sheet_dt_fmt::S::0": DAY_FIRST, "sheet_dt_fmt::S::2": ISO}
 
     by_value = {
-        row["value"]: row for preview in _previews(at) for _, row in preview.iterrows()
+        str(row["value"]): row.to_dict() for preview in _previews(at) for _, row in preview.iterrows()
     }
     # the same 3 April, read day-first in one column and ISO in the other
     assert by_value["03/04/2026"]["local (America/Toronto)"] == "2026-04-03 00:00"

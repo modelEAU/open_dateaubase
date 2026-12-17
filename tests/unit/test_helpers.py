@@ -2,7 +2,6 @@
 
 import pytest
 import json
-import tempfile
 from pathlib import Path
 import sys
 
@@ -11,12 +10,11 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).parent.parent / "fixtures"))
 
 from open_dateaubase.data_model.helpers import DictionaryManager
-from open_dateaubase.data_model.models import Dictionary
-from sample_dictionary import (
+from open_dateaubase.data_model.models import FieldPartBase, ValueSetMemberPart
+from tests.fixtures.sample_dictionary import (
     sample_dictionary_data,
     complex_dictionary_data,
     edge_case_dictionary_data,
-    invalid_dictionary_data,
 )
 
 
@@ -125,7 +123,7 @@ class TestValueSetOperations:
         assert new_member.part_id == "suspended"
         assert new_member.label == "Suspended"
         assert (
-            hasattr(new_member, "member_of_set_part_id")
+            isinstance(new_member, ValueSetMemberPart)
             and new_member.member_of_set_part_id == "StatusSet"
         )
         assert new_member.sort_order == 4
@@ -542,6 +540,6 @@ class TestEdgeCasesAndErrorHandling:
         # Verify specific relationships
         priority_field = manager._find_part("Priority")
         assert (
-            hasattr(priority_field, "value_set_part_id")
+            isinstance(priority_field, FieldPartBase)
             and priority_field.value_set_part_id == "PrioritySet"
         )

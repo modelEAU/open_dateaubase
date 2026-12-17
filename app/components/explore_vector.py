@@ -61,7 +61,9 @@ def _vector_pivot(data: dict):
     bin_label_map = (
         df.drop_duplicates("bin_index").set_index("bin_index").apply(_bin_label, axis=1)
     )
-    df["bin_label"] = df["bin_index"].map(bin_label_map)
+    assert isinstance(bin_label_map, pd.Series)
+    label_dict = bin_label_map.to_dict()
+    df["bin_label"] = pd.Series(df["bin_index"]).map(label_dict)
     return df.pivot_table(
         index="bin_label", columns="timestamp", values="value", aggfunc="first"
     )
@@ -100,8 +102,12 @@ def build_vector_slice_time_option(data: dict, timestamp: str) -> dict:
     bin_label_map = (
         df.drop_duplicates("bin_index").set_index("bin_index").apply(_bin_label, axis=1)
     )
-    df["bin_label"] = df["bin_index"].map(bin_label_map)
-    slice_df = df[df["timestamp"].astype(str) == timestamp].sort_values("bin_label")
+    assert isinstance(bin_label_map, pd.Series)
+    label_dict = bin_label_map.to_dict()
+    df["bin_label"] = pd.Series(df["bin_index"]).map(label_dict)
+    filtered = df[df["timestamp"].astype(str) == timestamp]
+    assert isinstance(filtered, pd.DataFrame)
+    slice_df = filtered.sort_values("bin_label")
     return line_option(
         slice_df["bin_label"].tolist(), slice_df["value"].tolist(),
         _bin_axis_label(data), _vector_value_label(data),
@@ -114,7 +120,9 @@ def build_vector_slice_bin_option(data: dict, bin_idx: int) -> dict:
     if not rows:
         return {}
     df = pd.DataFrame(rows)
-    slice_df = df[df["bin_index"] == bin_idx].sort_values("timestamp")
+    filtered = df[df["bin_index"] == bin_idx]
+    assert isinstance(filtered, pd.DataFrame)
+    slice_df = filtered.sort_values("timestamp")
     return line_option(
         slice_df["timestamp"].astype(str).tolist(),
         slice_df["value"].tolist(),

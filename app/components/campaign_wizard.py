@@ -98,9 +98,12 @@ def clear_wizard() -> None:
     to_del = [
         k
         for k in list(st.session_state.keys())
-        if k.startswith("wiz_")
-        or k.startswith("_snap_s")
-        or k in ("wizard_active", "wizard_step")
+        if isinstance(k, str)
+        and (
+            k.startswith("wiz_")
+            or k.startswith("_snap_s")
+            or k in ("wizard_active", "wizard_step")
+        )
     ]
     for k in to_del:
         del st.session_state[k]
@@ -948,7 +951,6 @@ def _step_equipment_and_tags(lookups: dict) -> None:
             and (st.session_state.get(f"wiz_sl_{sl_id}_name_store") or "").strip()
         )
     ]
-    sl_labels = [_sl_display_label(sl_id) for sl_id in sl_named_ids]
 
     st.write(
         "Add equipment and/or channels for each Data Acquisition System. "
@@ -1157,9 +1159,9 @@ def _step_equipment_and_tags(lookups: dict) -> None:
                             # index= (index= conflicts with session-state restore)
                             _raw = next(
                                 (
-                                    l
-                                    for l in _pd_all
-                                    if l.lower() in ("unprocessed", "raw")
+                                    lbl
+                                    for lbl in _pd_all
+                                    if lbl.lower() in ("unprocessed", "raw")
                                 ),
                                 _pd_all[0],
                             )
@@ -1615,8 +1617,10 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
                                 pu_id = new_pu["id"]
                             except APIError as e:
                                 errors.append(f"Process unit '{pu_name}': {e.message}")
+                    assert isinstance(campaign_site_id, int)
+                    site_id = campaign_site_id
                     sl = create_sampling_location(
-                        campaign_site_id,
+                        site_id,
                         {
                             "name": name,
                             "description": st.session_state.get(
@@ -1636,7 +1640,7 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
                             from app.api_client import upload_sampling_point_picture
 
                             upload_sampling_point_picture(
-                                campaign_site_id,
+                                site_id,
                                 sl["id"],
                                 photo_file.read(),
                                 photo_file.name,

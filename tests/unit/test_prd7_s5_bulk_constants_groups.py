@@ -26,7 +26,6 @@ from app.components.column_mapping import (
     BULK_VALUE_EACH,
     BULK_VALUE_SAME,
     ConstantMapping,
-    GroupConstant,
     MappingSpec,
     apply_bulk,
     build_spec,
@@ -192,6 +191,7 @@ def test_bulk_apply_is_index_based_and_leaves_the_rest_untouched(ct_block):
 def test_file_scope_constant_applies_to_every_row(ct_block):
     spec = with_constant(empty_spec(ct_block), "batch.name", "Spring 2022 campaign")
     values = row_series(spec, ct_block, catalogue(), "batch.name")
+    assert values is not None
     assert len(values) == len(ct_block.data)
     assert (values == "Spring 2022 campaign").all()
 
@@ -199,6 +199,7 @@ def test_file_scope_constant_applies_to_every_row(ct_block):
 def test_row_scope_constant_applies_to_every_row(ct_block):
     spec = with_constant(empty_spec(ct_block), "sample.sample_kind_id", "Field")
     values = row_series(spec, ct_block, catalogue(), "sample.sample_kind_id")
+    assert values is not None
     assert len(values) == len(ct_block.data)
     assert (values == "Field").all()
 
@@ -206,6 +207,7 @@ def test_row_scope_constant_applies_to_every_row(ct_block):
 def test_column_source_yields_the_columns_values(ct_block):
     spec = build_spec(ct_block, catalogue(), {0: "sample.sample_datetime_start"})
     values = row_series(spec, ct_block, catalogue(), "sample.sample_datetime_start")
+    assert values is not None
     assert list(values) == list(ct_block.data[0])
 
 
@@ -214,6 +216,7 @@ def test_measurement_scope_constant_applies_to_every_group_every_row(ct_block):
     spec = with_constant(spec, "measurement.unit_id", "mg/L")
     for group in (1, 2):
         values = group_series(spec, ct_block, catalogue(), "measurement.unit_id", group)
+        assert values is not None
         assert len(values) == len(ct_block.data)
         assert (values == "mg/L").all()
 
@@ -303,8 +306,11 @@ def test_tss_two_laboratories_on_the_real_fixture(wq_block):
     two = identity_for_group(spec, catalogue(), 6)
     assert {k for k in one if one[k] != two[k]} == {"measurement.laboratory_id"}
     # the value columns really carry data row by row
-    assert group_series(spec, wq_block, catalogue(), "measurement.value", 5).notna().sum() > 300
-    assert group_series(spec, wq_block, catalogue(), "measurement.value", 6).notna().sum() > 300
+    s5 = group_series(spec, wq_block, catalogue(), "measurement.value", 5)
+    s6 = group_series(spec, wq_block, catalogue(), "measurement.value", 6)
+    assert s5 is not None and s6 is not None
+    assert s5.notna().sum() > 300
+    assert s6.notna().sum() > 300
 
 
 # --- the editor frame carries groups and preserves constants ---------------------

@@ -11,7 +11,7 @@ Tests run without a live database using dependency_overrides and patch.
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient

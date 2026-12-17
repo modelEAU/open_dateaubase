@@ -113,6 +113,7 @@ def create_control_loop(
         description=body.description,
     )
     row = control_loop_repository.get_control_loop(conn, loop_id)
+    assert row is not None
     return _row_to_loop_out(row)
 
 
@@ -241,7 +242,7 @@ def open_application(
         raise HTTPException(status_code=404, detail=f"ControlLoop {loop_id} not found.")
 
     try:
-        app_id = control_loop_repository.open_application(
+        control_loop_repository.open_application(
             conn,
             loop_id=loop_id,
             start_time=body.start_time,
@@ -253,6 +254,7 @@ def open_application(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     row = control_loop_repository.get_active_application(conn, loop_id)
+    assert row is not None
     return _row_to_app_out(row)
 
 

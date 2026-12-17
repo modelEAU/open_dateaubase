@@ -88,10 +88,7 @@ def render_crud_page(
         st.stop()
         return
 
-    if not embedded:
-        col_new, col_edit, col_del, _ = st.columns([2, 2, 2, 6])
-    else:
-        new_btn_col, edit_btn_col, del_btn_col, _ = st.columns([1, 1, 1, 7])
+    col_new, col_edit, col_del, _ = st.columns([2, 2, 2, 6] if not embedded else [1, 1, 1, 7])
 
     session_key = f"_crud_sel_{pk_field}"
     if session_key not in st.session_state:
@@ -122,46 +119,28 @@ def render_crud_page(
 
     item_label = selected.get(label_field, "") if selected else ""
 
-    if not embedded:
-        with col_new:
-            if create_fn and st.button(
-                "➕ New", type="primary", use_container_width=True
-            ):
-                create_form_dialog(
-                    fields=resolved_fields,
-                    on_submit=lambda data: _handle_create(create_fn, data, title),
-                    title=f"Create {title}",
-                )
-        with col_edit:
-            btn = update_fn and st.button(
-                "✏️ Edit", disabled=selected is None, use_container_width=True
+    with col_new:
+        if create_fn and st.button(
+            "➕ New", type="primary", use_container_width=True
+        ):
+            create_form_dialog(
+                fields=resolved_fields,
+                on_submit=lambda data: _handle_create(create_fn, data, title),
+                title=f"Create {title}",
             )
-        with col_del:
-            btn_del = delete_fn and st.button(
-                "🗑️ Delete",
-                disabled=selected is None,
-                type="secondary",
-                use_container_width=True,
-            )
-    else:
-        with new_btn_col:
-            if create_fn and st.button(
-                "➕ New", type="primary", use_container_width=True
-            ):
-                create_form_dialog(
-                    fields=resolved_fields,
-                    on_submit=lambda data: _handle_create(create_fn, data, title),
-                    title=f"Create {title}",
-                )
-        with edit_btn_col:
-            btn = update_fn and st.button("✏️", disabled=selected is None, use_container_width=True)
-        with del_btn_col:
-            btn_del = delete_fn and st.button(
-                "🗑️",
-                disabled=selected is None,
-                type="secondary",
-                use_container_width=True,
-            )
+    with col_edit:
+        btn = update_fn and st.button(
+            "✏️ Edit" if not embedded else "✏️",
+            disabled=selected is None,
+            use_container_width=True,
+        )
+    with col_del:
+        btn_del = delete_fn and st.button(
+            "🗑️ Delete" if not embedded else "🗑️",
+            disabled=selected is None,
+            type="secondary",
+            use_container_width=True,
+        )
 
     # Edit action (shared layout)
     if update_fn and btn and selected:

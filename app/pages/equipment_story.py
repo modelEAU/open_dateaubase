@@ -230,6 +230,8 @@ eid = st.selectbox(
     key="equipment_story_pick",
     help="Which piece of equipment to tell the story of.",
 )
+if eid is None:
+    st.stop()
 
 try:
     s = get_equipment_story(eid)

@@ -197,7 +197,8 @@ def _invalidate_data_cache() -> None:
 def _channel_label(ch: dict) -> str:
     eq = ch.get("equipment_identifier") or ch.get("display_name") or f"EQ-{ch.get('equipment_id') or '?'}"
     param = ch.get("parameter_name") or f"P-{ch.get('parameter_id', '?')}"
-    vtype = ch.get("value_type_name") or VALUE_TYPE_NAMES.get(ch.get("value_kind_id"), "?")
+    vk = ch.get("value_kind_id")
+    vtype = ch.get("value_type_name") or (VALUE_TYPE_NAMES.get(vk, "?") if isinstance(vk, int) else "?")
     return f"CH-{ch['channel_id']}: {eq} / {param} [{vtype}]"
 
 
@@ -292,7 +293,7 @@ def _plot_move_control(col, kind: str, sid: int) -> None:
         return
     current = _plot_of(kind, sid)
     labels = {f"Plot {p}": p for p in plots}
-    cur_label = next((l for l, v in labels.items() if v == current), list(labels)[0])
+    cur_label = next((lbl for lbl, v in labels.items() if v == current), list(labels)[0])
     sel = col.selectbox(
         "Plot", list(labels), index=list(labels).index(cur_label),
         key=f"move_{kind}_{sid}", label_visibility="collapsed",
@@ -976,7 +977,7 @@ def _render_unified_picker(
             help: str | None = None,
         ) -> int | None:
             labels = list(opts.keys())
-            cur_label = next((l for l, v in opts.items() if v == current), labels[0])
+            cur_label = next((lbl for lbl, v in opts.items() if v == current), labels[0])
             sel = col.selectbox(
                 label, labels, index=labels.index(cur_label), key=key, help=help
             )
@@ -1004,7 +1005,7 @@ def _render_unified_picker(
 
         vtype_labels = list(_VALUE_TYPE_OPTIONS.keys())
         cur_vtype_label = next(
-            (l for l, v in _VALUE_TYPE_OPTIONS.items() if v == vtype_id), vtype_labels[0]
+            (lbl for lbl, v in _VALUE_TYPE_OPTIONS.items() if v == vtype_id), vtype_labels[0]
         )
         new_vtype = _VALUE_TYPE_OPTIONS[
             c5.selectbox(
@@ -1055,24 +1056,19 @@ def _render_unified_picker(
         # --- Filter both lists ---
         filtered_traces, filtered_series = _apply_picker_filters(
             deployment_traces, series_list,
-            new_campaign, new_location, new_parameter, new_equipment, new_vtype, new_search,
+            new_campaign, new_location, new_parameter, new_equipment, new_vtype, new_search or "",
         )
 
         # Build merged option dict: label -> ("channel"|"series", item)
         options: dict[str, tuple[str, dict]] = {}
         for dt in filtered_traces:
             lbl = _deployment_trace_label(dt)
-            # Deduplicate: same channel in same deployment shows once
-            key = f"dt_{dt['equipment_location_history_id']}_{dt['channel_id']}"
             if lbl not in options:
                 options[lbl] = ("channel", dt)
         for s in filtered_series:
             lbl = _series_label(s)
             if lbl not in options:
                 options[lbl] = ("series", s)
-
-        active_channels: list[int] = st.session_state.explore_active_channels
-        active_series: list[int] = st.session_state.explore_active_series
 
         sel_kind: str | None = None
         sel_item: dict | None = None
@@ -1499,7 +1495,7 @@ def _render_vector_view(
             .set_index("bin_index")
             .apply(_bin_label, axis=1)
         )
-        bin_options = {str(lbl): idx for idx, lbl in sorted(bin_label_map.items())}
+        bin_options = {str(lbl): int(str(idx)) for idx, lbl in sorted(bin_label_map.items())}
         sel_bin_label = st.select_slider("Bin", options=list(bin_options.keys()), key="vec_slice_bin")
         sel_bin_idx = bin_options[sel_bin_label]
         st_echarts(
@@ -2084,7 +2080,7 @@ def _render_campaign_filter(campaigns: list[dict]) -> None:
 
     current = st.session_state.explore_campaign_filter_id
     labels = list(opts.keys())
-    cur_label = next((l for l, v in opts.items() if v == current), labels[0])
+    cur_label = next((lbl for lbl, v in opts.items() if v == current), labels[0])
 
     sel = st.selectbox(
         "Campaign filter",

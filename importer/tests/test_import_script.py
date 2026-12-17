@@ -4,7 +4,6 @@ from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
 import pandas as pd
-import pytest
 
 from table_import.import_script import (
     build_api_payload,

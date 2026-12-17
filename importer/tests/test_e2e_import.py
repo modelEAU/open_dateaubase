@@ -23,18 +23,16 @@ Usage:
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
-import httpx
 
 import sys
 project_root = Path(__file__).parent.parent.parent
 if str(project_root) not in sys.path:
     sys.path.insert(0, str(project_root))
 
-from table_import.api_client import DateaubaseClient, ApiError
+from table_import.api_client import DateaubaseClient
 from table_import.config import (
     ApiConfig,
     Config,
@@ -42,10 +40,6 @@ from table_import.config import (
     PilEAUteSCADAConfig,
     PilEAUteSCADAStructure,
     PilEAUteSCADAVariable,
-    TaggedFileConfig,
-    TaggedFileVariable,
-    TaggedTsdbConfig,
-    TaggedTsdbVariable,
     TaglessFileConfig,
     TaglessFileVariable,
     TaglessTsdbConfig,

@@ -171,7 +171,7 @@ def main() -> None:
 
     left, right = st.columns(2)
     equipment_id = left.selectbox(
-        "Equipment", equipment_ids, format_func=names.get, key=_EQUIPMENT_KEY
+        "Equipment", equipment_ids, format_func=lambda eid: names.get(eid, str(eid)), key=_EQUIPMENT_KEY
     )
     if equipment_id is None:
         st.info("No equipment yet.")
@@ -312,7 +312,7 @@ def main() -> None:
     others = st.multiselect(
         "Overlay other sensors",
         list(siblings),
-        format_func=siblings.get,
+        format_func=lambda cid: siblings.get(cid, str(cid)),
         key="calibration_fouling_overlay",
         help="Other channels measuring the same parameter in the same unit, drawn on the "
         "parameter plot.",

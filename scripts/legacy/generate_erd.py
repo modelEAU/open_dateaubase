@@ -19,7 +19,7 @@ from dataclasses import dataclass, asdict
 project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root / "src"))
 
-from open_dateaubase.data_model.models import Dictionary, ViewPart, ViewColumnPart
+from open_dateaubase.data_model.models import Dictionary, FieldPartBase
 
 
 def parse_erd_json(json_path):
@@ -65,7 +65,7 @@ def parse_erd_json(json_path):
     # Process fields
     for part in dictionary.parts:
         # Only process field parts that have table_presence
-        if hasattr(part, "table_presence") and part.part_type in [
+        if isinstance(part, FieldPartBase) and part.part_type in [
             "key",
             "property",
             "compositeKeyFirst",

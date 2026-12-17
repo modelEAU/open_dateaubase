@@ -166,7 +166,7 @@ def test_known_fields_carry_dictionary_backed_metadata():
 def test_scope_is_data_not_a_choice():
     field = catalogue().by_key("sample.sampling_point_id")
     with pytest.raises(dataclasses.FrozenInstanceError):
-        field.scope = "file"
+        field.scope = "file"  # pyright: ignore[reportAttributeAccessIssue]
 
 
 def test_the_two_replicates_are_distinct_fields():
@@ -361,7 +361,9 @@ def test_mapping_table_renders_all_ignored_with_banner_context():
     at = _run_synthetic_sheet()
     assert not at.exception
     frames = [
-        el.value for el in at.get("dataframe") if "Maps to" in el.value.columns
+        val
+        for el in at.get("dataframe")
+        if (val := getattr(el, "value", None)) is not None and "Maps to" in val.columns
     ]
     assert len(frames) == 1
     frame = frames[0]

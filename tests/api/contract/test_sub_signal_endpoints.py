@@ -132,10 +132,6 @@ class TestParentTagIngest:
         # the parent is another tag on the same interface: only one interface lookup
         assert mock_find_si.call_count == 1
         mock_find_chan.assert_called_once()
-        # find_or_create_sensor_metadata receives parent_channel_id=99
-        call_kwargs = (
-            resp.json() if False else None
-        )  # we just assert the endpoint succeeds
 
     def test_parent_tag_channel_not_found_returns_422(self, client, mock_conn):
         payload = {**_BASE_SENSOR_PAYLOAD, "parent_tag": "TIT-101"}

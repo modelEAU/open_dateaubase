@@ -15,6 +15,7 @@ from typing import Optional, Literal
 import json
 from .models import (
     Dictionary,
+    FieldPartBase,
     TablePart,
     KeyPart,
     PropertyPart,
@@ -41,13 +42,13 @@ class DictionaryManager:
         if path is None:
             # Default path when no path specified
             from importlib.resources import files
-            path = files('open_dateaubase').joinpath('dictionary.json')
-        
-        path = Path(path) if isinstance(path, str) else path
-        with open(path, "r", encoding="utf-8") as f:
+            resolved_path = Path(str(files('open_dateaubase').joinpath('dictionary.json')))
+        else:
+            resolved_path = Path(path)
+        with open(resolved_path, "r", encoding="utf-8") as f:
             raw_data = json.load(f)
         dictionary = Dictionary.model_validate(raw_data)
-        return cls(dictionary, path)
+        return cls(dictionary, resolved_path)
 
     def save(self, path: Optional[Path] = None) -> None:
         """Save dictionary to JSON file."""
@@ -160,7 +161,7 @@ class DictionaryManager:
 
         if existing_part:
             # Field exists - update its table_presence
-            if not hasattr(existing_part, "table_presence"):
+            if not isinstance(existing_part, FieldPartBase):
                 raise ValueError(f"Part '{field_id}' exists but is not a field type")
 
             # Add table presence
@@ -300,7 +301,7 @@ class DictionaryManager:
         members = []
         for part in self.dictionary.parts:
             if (
-                hasattr(part, "member_of_set_part_id")
+                isinstance(part, ValueSetMemberPart)
                 and part.member_of_set_part_id == value_set_id
             ):
                 members.append(
@@ -328,7 +329,7 @@ class DictionaryManager:
         columns = []
         for part in self.dictionary.parts:
             # Only field parts have table_presence
-            if hasattr(part, "table_presence") and part.table_presence:
+            if isinstance(part, FieldPartBase) and part.table_presence:
                 if table_id in part.table_presence:
                     presence = part.table_presence[table_id]
                     columns.append(
@@ -356,7 +357,7 @@ class DictionaryManager:
             List of dictionaries with table and role information
         """
         field = self._find_part(field_id)
-        if not field or not hasattr(field, "table_presence"):
+        if not isinstance(field, FieldPartBase):
             return []
 
         tables = []
@@ -383,7 +384,7 @@ class DictionaryManager:
             if part.part_type == "key":
                 # Find which table this key belongs to
                 tables = []
-                if hasattr(part, "table_presence") and part.table_presence:
+                if isinstance(part, FieldPartBase) and part.table_presence:
                     for table_id, presence in part.table_presence.items():
                         if presence.role == "key":
                             tables.append(table_id)
@@ -408,7 +409,7 @@ class DictionaryManager:
         shared_fields = []
         for part in self.dictionary.parts:
             if (
-                hasattr(part, "table_presence")
+                isinstance(part, FieldPartBase)
                 and part.table_presence
                 and len(part.table_presence) > 1
             ):

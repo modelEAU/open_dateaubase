@@ -334,11 +334,6 @@ def build_columns_for_table(
         #    (i.e. not the primary key of THIS table — unless it references another table)
         # We look across ALL table_presence for this part to find where role == "key"
         # and that table is different from the current table.
-        is_pk_of_this_table = role == "key" and not any(
-            tbl != table_id and pr2.get("role") == "key"
-            for tbl, pr2 in part.get("table_presence", {}).items()
-        )
-
         fk_target: tuple[str, str] | None = None
         if part_id.upper().endswith("_ID"):
             # Find table where this part is the primary key (role=="key").
