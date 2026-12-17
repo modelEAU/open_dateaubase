@@ -59,10 +59,15 @@ pythonpath = ["."]
 # the root pytest run. Run their suites from inside the member dir:
 #   uv run --package table-import pytest
 norecursedirs = ["importer", ".git", ".venv", ".claude", "build", "dist", "site"]
+addopts = "-m 'not db and not tenancy and not browser'"
 markers = [
     "db: requires running MSSQL Docker container",
     "browser: requires running app+API+seeded DB (tests/e2e, opt-in via -m browser)",
     "tenancy: row-level security checks against the dev SQL Server container (tests/tenancy)",
+    "unit: mark test as unit test (fast, isolated)",
+    "integration: mark test as integration test (slower, uses multiple modules)",
+    "slow: mark test as slow running",
+    "no_auth_override: do not bypass API auth in this test",
 ]
 
 [tool.setuptools]

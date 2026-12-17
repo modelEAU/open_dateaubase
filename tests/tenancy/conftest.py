@@ -7,6 +7,7 @@ directory skips when the database is unreachable.
 from __future__ import annotations
 
 import re
+import socket
 import uuid
 from pathlib import Path
 
@@ -15,7 +16,72 @@ import pytest
 pyodbc = pytest.importorskip("pyodbc")
 
 from api import database  # noqa: E402  (sets pyodbc.pooling before any connect)
+from api.config import settings  # noqa: E402
 from tests.tenancy.test_migration import _run  # noqa: E402
+
+_ROOT = Path(__file__).resolve().parents[2]
+_INIT_SCRIPTS = [
+    _ROOT / "sql_generation_scripts" / "v2.8.0_create_mssql.sql",
+    _ROOT / "sql_generation_scripts" / "v2.8.0_seed_mssql.sql",
+    _ROOT / "sql" / "seed_demo.sql",
+    _ROOT / "sql" / "seed_presentation.sql",
+    _ROOT / "sql" / "seed_calibration_demo.sql",
+    _ROOT / "sql_generation_scripts" / "v2.8.0_security_mssql.sql",
+]
+
+_SAFE_TEST_DB_RE = re.compile(r"^(test_|scratch_|records_|migration_)[A-Za-z0-9_]+$")
+_LIVE_DB_NAMES = {"dateaubase", "open_dateaubase"}
+
+
+def assert_safe_test_db(db_name: str) -> str:
+    """Guard against running tenancy tests against a live/persistent database."""
+    if (
+        not db_name
+        or db_name.lower() in _LIVE_DB_NAMES
+        or not _SAFE_TEST_DB_RE.match(db_name)
+    ):
+        raise AssertionError(
+            f"Refusing to run tenancy tests against non-scratch database {db_name!r}; "
+            "expected prefix test_, scratch_, records_, or migration_."
+        )
+    return db_name
+
+
+def _extract_db_name(conn_str: str) -> str:
+    match = re.search(r"DATABASE=([^;]*);", conn_str, flags=re.IGNORECASE)
+    return match.group(1) if match else ""
+
+
+def _dispose_api_engine() -> None:
+    if database._engine is not None:
+        database._engine.dispose()
+        database._engine = None
+
+
+def _ensure_mssql_reachable() -> str:
+    """Verify SQL Server is reachable on master; skip on connection/driver unavailability."""
+    if not settings.db_host:
+        pytest.skip("SQL Server not configured (DB_HOST unset)")
+    try:
+        with socket.create_connection((settings.db_host, int(settings.db_port)), timeout=3):
+            pass
+    except OSError as exc:
+        pytest.skip(f"SQL Server unreachable: {exc}")
+
+    base_str = database._build_odbc_str()
+    master_str = re.sub(r"DATABASE=[^;]*;", "DATABASE=master;", base_str, flags=re.IGNORECASE)
+    master_check_str = re.sub(
+        r"Connection Timeout=\d+;", "Connection Timeout=3;", master_str, flags=re.IGNORECASE
+    )
+    try:
+        pyodbc.connect(master_check_str, timeout=3, autocommit=True).close()
+    except pyodbc.Error as exc:
+        sqlstate = str(exc.args[0]) if exc.args else ""
+        msg = str(exc)
+        if sqlstate == "28000" or "18456" in msg or "Login failed" in msg:
+            raise
+        pytest.skip(f"SQL Server unreachable: {exc}")
+    return master_str
 
 
 def pytest_collection_modifyitems(items):
@@ -25,18 +91,57 @@ def pytest_collection_modifyitems(items):
 
 
 @pytest.fixture(scope="session")
-def odbc_str() -> str:
-    conn_str = database._build_odbc_str()
+def scratch_tenancy_db() -> str:
+    """Session-scoped seeded v2.8.0 scratch database for tenancy tests."""
+    master_str = _ensure_mssql_reachable()
+    scratch_name = assert_safe_test_db(f"scratch_tenancy_{uuid.uuid4().hex[:8]}")
+
+    master = pyodbc.connect(master_str, autocommit=True)
+    created = False
+    original_db_name = settings.db_name
     try:
-        pyodbc.connect(conn_str, timeout=3).close()
-    except pyodbc.Error as exc:
-        pytest.skip(f"SQL Server unreachable: {exc}")
-    return conn_str
+        master.execute(f"CREATE DATABASE [{scratch_name}]")
+        created = True
+        scratch_conn_str = re.sub(
+            r"DATABASE=[^;]*;", f"DATABASE={scratch_name};", master_str, flags=re.IGNORECASE
+        )
+        assert_safe_test_db(_extract_db_name(scratch_conn_str))
+        conn = pyodbc.connect(scratch_conn_str, autocommit=True)
+        try:
+            for script in _INIT_SCRIPTS:
+                _run(conn, script)
+        finally:
+            conn.close()
+
+        _dispose_api_engine()
+        settings.db_name = scratch_name
+        assert_safe_test_db(settings.db_name)
+        live_conn_str = database._build_odbc_str()
+        assert_safe_test_db(_extract_db_name(live_conn_str))
+        yield live_conn_str
+    finally:
+        _dispose_api_engine()
+        settings.db_name = original_db_name
+        try:
+            if created:
+                master.execute(f"ALTER DATABASE [{scratch_name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE")
+                master.execute(f"DROP DATABASE [{scratch_name}]")
+        finally:
+            master.close()
+
+
+@pytest.fixture(scope="session")
+def odbc_str(scratch_tenancy_db: str) -> str:
+    assert_safe_test_db(_extract_db_name(scratch_tenancy_db))
+    assert_safe_test_db(settings.db_name)
+    return scratch_tenancy_db
 
 
 @pytest.fixture
 def two_orgs(odbc_str):
     """Two fresh organizations, each owning one Site: ``{"a": (org, site), "b": ...}``."""
+    assert_safe_test_db(_extract_db_name(odbc_str))
+    assert_safe_test_db(settings.db_name)
     tag = uuid.uuid4().hex[:8]
     raw = pyodbc.connect(odbc_str, autocommit=True)
     orgs = {}
@@ -65,6 +170,8 @@ def two_orgs(odbc_str):
 @pytest.fixture
 def demo_org(odbc_str) -> int:
     """The organization the demo seed lands in."""
+    assert_safe_test_db(_extract_db_name(odbc_str))
+    assert_safe_test_db(settings.db_name)
     raw = pyodbc.connect(odbc_str, autocommit=True)
     row = raw.execute("SELECT Organization_ID FROM dbo.Organization WHERE Name = N'modelEAU'").fetchone()
     raw.close()
@@ -76,6 +183,8 @@ def demo_org(odbc_str) -> int:
 @pytest.fixture
 def fresh_org(odbc_str):
     """An organization that owns nothing."""
+    assert_safe_test_db(_extract_db_name(odbc_str))
+    assert_safe_test_db(settings.db_name)
     raw = pyodbc.connect(odbc_str, autocommit=True)
     org_id = raw.execute(
         "INSERT INTO dbo.Organization (Name) OUTPUT INSERTED.Organization_ID VALUES (?)",
@@ -95,23 +204,33 @@ _V280_SCRIPTS = [
 @pytest.fixture(scope="module")
 def db(odbc_str):
     """A scratch database holding the v2.8.0 schema, one organization and one site."""
-    name = f"records_{uuid.uuid4().hex[:8]}"
+    assert_safe_test_db(_extract_db_name(odbc_str))
+    name = assert_safe_test_db(f"records_{uuid.uuid4().hex[:8]}")
     master = pyodbc.connect(re.sub(r"DATABASE=[^;]*;", "DATABASE=master;", odbc_str), autocommit=True)
-    master.execute(f"CREATE DATABASE [{name}]")
-    conn = pyodbc.connect(re.sub(r"DATABASE=[^;]*;", f"DATABASE={name};", odbc_str), autocommit=True)
-    for script in _V280_SCRIPTS:
-        _run(conn, script)
-    _run(
-        conn,
-        "INSERT INTO dbo.Organization (Name) VALUES (N'Org'); EXEC sp_set_session_context N'OrgId', 1;"
-        "INSERT INTO dbo.Site (Name) VALUES (N'Site');",
-    )
-    conn.autocommit = False
-    yield conn
-    conn.close()
-    master.execute(f"ALTER DATABASE [{name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE")
-    master.execute(f"DROP DATABASE [{name}]")
-    master.close()
+    created = False
+    conn = None
+    try:
+        master.execute(f"CREATE DATABASE [{name}]")
+        created = True
+        conn = pyodbc.connect(re.sub(r"DATABASE=[^;]*;", f"DATABASE={name};", odbc_str), autocommit=True)
+        for script in _V280_SCRIPTS:
+            _run(conn, script)
+        _run(
+            conn,
+            "INSERT INTO dbo.Organization (Name) VALUES (N'Org'); EXEC sp_set_session_context N'OrgId', 1;"
+            "INSERT INTO dbo.Site (Name) VALUES (N'Site');",
+        )
+        conn.autocommit = False
+        yield conn
+    finally:
+        if conn is not None:
+            conn.close()
+        try:
+            if created:
+                master.execute(f"ALTER DATABASE [{name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE")
+                master.execute(f"DROP DATABASE [{name}]")
+        finally:
+            master.close()
 
 
 def add_login(raw, user_id: int, org_id: int, role: str, first_name: str, last_name: str, email: str) -> int:
