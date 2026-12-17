@@ -5,9 +5,19 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import yaml
 from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).parent.parent / ".env.local")
+
+
+def _load_schema_version() -> str:
+    """Read the canonical schema_version from schema_dictionary/version.yaml."""
+    version_file = (
+        Path(__file__).resolve().parent.parent / "schema_dictionary" / "version.yaml"
+    )
+    data = yaml.safe_load(version_file.read_text(encoding="utf-8"))
+    return str(data["schema_version"])
 
 
 class Settings:
@@ -29,7 +39,7 @@ class Settings:
         "ingestion routes, and processing lineage."
     )
     api_version: str = "1.0.0"
-    schema_version: str = "4.1.0"
+    schema_version: str = _load_schema_version()
 
     upload_dir: str = "./uploads/images"
 

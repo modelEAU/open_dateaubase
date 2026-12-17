@@ -12,12 +12,7 @@ from tools.schema_migrate.loader import load_schema, load_views
 
 ROOT = Path(__file__).resolve().parents[2]
 
-KNOWN_DRIFTED_FILES = {
-    "api/v1/services/timeseries_service.py",
-    "api/v1/repositories/campaign_repository.py",
-    "api/v1/repositories/sensor_status_repository.py",
-    "api/v1/repositories/metadata_repository.py",
-}
+KNOWN_DRIFTED_FILES: set[str] = set()
 
 _SQL_KEYWORDS = {
     "AND",

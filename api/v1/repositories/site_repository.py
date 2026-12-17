@@ -96,13 +96,14 @@ def update_site(conn: pyodbc.Connection, site_id: int, data: dict) -> dict | Non
     cursor.execute(
         """
         UPDATE [dbo].[Site]
-        SET [Name]=?, [SiteKind_ID]=?, [Description]=?,
+        SET [Name]=?, [SiteKind_ID]=?, [Watershed_ID]=?, [Description]=?,
             [LatitudeWGS84]=?, [LongitudeWGS84]=?,
             [City]=?, [Province]=?, [Country]=?
         WHERE [Site_ID]=?
         """,
         data["name"],
         data.get("site_kind_id"),
+        data.get("watershed_id"),
         data.get("description"),
         data.get("lat_wgs84"),
         data.get("long_wgs84"),

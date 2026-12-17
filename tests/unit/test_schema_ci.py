@@ -252,3 +252,11 @@ def test_timestamp_defaults_use_sysutcdatetime() -> None:
                 if norm in forbidden:
                     offenders.append(f"{table_name}.{col['name']}={col['default']!r}")
     assert offenders == [], f"Disallowed timestamp defaults found: {offenders}"
+
+
+def test_api_settings_schema_version_matches_version_yaml() -> None:
+    """api.config.settings.schema_version must match schema_dictionary/version.yaml."""
+    from api.config import settings
+
+    expected = yaml.safe_load(VERSION_YAML.read_text(encoding="utf-8"))["schema_version"]
+    assert settings.schema_version == str(expected)

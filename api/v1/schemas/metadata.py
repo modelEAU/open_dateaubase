@@ -307,24 +307,3 @@ class WatershedIn(BaseModel):
     @classmethod
     def validate_geojson(cls, v: str | None) -> str | None:
         return _validate_geojson_polygon(v)
-
-
-class MetadataOut(BaseModel):
-    """Full metadata record with all resolved foreign keys."""
-
-    metadata_id: int
-    parameter_id: int | None
-    parameter_name: str | None
-    unit_id: int | None
-    unit_name: str | None
-    equipment_id: int | None
-    equipment_identifier: str | None
-    data_provenance_kind_id: int | None
-    data_provenance: str | None
-    processing_degree: str | None
-    laboratory_id: int | None
-    laboratory_name: str | None
-    analyst_id: int | None
-    analyst_name: str | None
-    value_kind_id: int | None
-    value_kind_name: str | None

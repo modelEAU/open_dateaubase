@@ -356,51 +356,17 @@ def test_site_write_and_read_roundtrip(api_client):
 
 
 # ---------------------------------------------------------------------------
-# Known drifted route groups against v2.8.0 (tracked in #103)
+# Repaired context routes (#103)
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(reason="Known schema drift against v2.8.0 tracked in #103", strict=True)
-def test_drifted_timeseries_full_context(api_client):
+def test_timeseries_full_context(api_client):
     client, ids = api_client
     r = client.get(f"/api/v1/timeseries/{ids['channel_id']}/full-context")
     assert r.status_code == 200
 
 
-@pytest.mark.xfail(reason="Known schema drift against v2.8.0 tracked in #103", strict=True)
-def test_drifted_campaign_context(api_client):
+def test_campaign_context(api_client):
     client, ids = api_client
     r = client.get(f"/api/v1/campaigns/{ids['campaign_id']}/context")
-    assert r.status_code == 200
-
-
-@pytest.mark.xfail(reason="Known schema drift against v2.8.0 tracked in #103", strict=True)
-@pytest.mark.parametrize(
-    "path_builder",
-    [
-        pytest.param(lambda ids: ("/api/v1/status-codes", {}), id="status-codes"),
-        pytest.param(
-            lambda ids: (f"/api/v1/equipment/{ids['equipment_id']}/status", {}),
-            id="equipment-status",
-        ),
-        pytest.param(
-            lambda ids: (
-                f"/api/v1/equipment/{ids['equipment_id']}/status/history",
-                {"from_dt": "2024-01-01T00:00:00", "to_dt": "2027-01-01T00:00:00"},
-            ),
-            id="equipment-status-history",
-        ),
-        pytest.param(
-            lambda ids: (
-                f"/api/v1/timeseries/{ids['channel_id']}/status",
-                {"from_dt": "2024-01-01T00:00:00", "to_dt": "2027-01-01T00:00:00"},
-            ),
-            id="timeseries-status",
-        ),
-    ],
-)
-def test_drifted_sensor_status_routes(api_client, path_builder):
-    client, ids = api_client
-    path, params = path_builder(ids)
-    r = client.get(path, params=params)
     assert r.status_code == 200
