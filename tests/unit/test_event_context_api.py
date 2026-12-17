@@ -67,7 +67,16 @@ class TestGetContextEvents:
         assert "e.[SamplingPoint_ID] = ?" in sql and "e.[Campaign_ID] = ?" in sql
         assert " OR " in sql
         # sampling point: id, span hi/lo, window hi/lo; campaign: id, window hi/lo
-        assert params == [7, T1, T0, W1, W0, 3, W1, W0]
+        assert params == [
+            7,
+            T1.replace(tzinfo=None),
+            T0.replace(tzinfo=None),
+            W1.replace(tzinfo=None),
+            W0.replace(tzinfo=None),
+            3,
+            W1.replace(tzinfo=None),
+            W0.replace(tzinfo=None),
+        ]
 
     def test_open_ended_target_and_window_add_no_time_predicates(self):
         conn, cursor = _conn([])

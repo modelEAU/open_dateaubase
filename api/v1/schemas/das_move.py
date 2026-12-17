@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from pydantic import BaseModel
+
+from .common import UtcDatetime, UtcDatetimeOut
 
 
 class DASDeployRequest(BaseModel):
     """Deploy a DAS to a site, closing any existing active deployment."""
 
     site_id: int
-    valid_from: datetime
+    valid_from: UtcDatetime
     campaign_id: int | None = None
     notes: str | None = None
 
@@ -29,8 +29,8 @@ class DASActiveDeploymentResponse(BaseModel):
     site_name: str | None
     campaign_id: int | None
     campaign_name: str | None
-    valid_from: datetime | None
-    valid_to: datetime | None
+    valid_from: UtcDatetimeOut | None
+    valid_to: UtcDatetimeOut | None
     notes: str | None
 
 

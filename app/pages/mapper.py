@@ -1346,6 +1346,8 @@ def _do_submit(
 
     try:
         exp_dt = datetime.fromisoformat(exp_datetime_str)
+        if exp_dt.tzinfo is None:
+            exp_dt = exp_dt.replace(tzinfo=timezone.utc)
     except Exception:
         st.error(f"Invalid experiment datetime: '{exp_datetime_str}'. Use ISO format.")
         return

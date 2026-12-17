@@ -49,6 +49,7 @@ from ..schemas.ingestion import (
     VectorSensorIngestRequest,
 )
 from ..schemas.channel import UnitIn
+from ..schemas.common import parse_utc_datetime, utc_isoformat
 from ..schemas.metadata import LaboratoryIn
 from ..services import lineage_service
 
@@ -527,7 +528,7 @@ def get_last_timestamp(
     ts = ingestion_repository.get_last_timestamp_for_channel(
         conn, channel_id=channel_id
     )
-    return {"last_timestamp": ts.isoformat() if ts is not None else None}
+    return {"last_timestamp": utc_isoformat(ts)}
 
 
 # ---------------------------------------------------------------------------
@@ -867,10 +868,11 @@ def ingest_lab_image(
     Files are stored under {upload_dir}/lab_images/{lab_experiment_id}/.
     """
     try:
-        ts = datetime.fromisoformat(experiment_datetime)
+        ts = parse_utc_datetime(experiment_datetime)
     except ValueError as exc:
         raise HTTPException(
-            status_code=400, detail="experiment_datetime must be ISO format (YYYY-MM-DDTHH:MM:SS)"
+            status_code=422,
+            detail="experiment_datetime must be ISO-8601 with an explicit timezone offset or 'Z' (UTC)",
         ) from exc
 
     lab_experiment_id = ingestion_repository.insert_lab_experiment(
@@ -1228,10 +1230,11 @@ def ingest_sensor_image(
 
     # 1. Parse timestamp
     try:
-        ts = datetime.fromisoformat(timestamp)
+        ts = parse_utc_datetime(timestamp)
     except ValueError as exc:
         raise HTTPException(
-            status_code=400, detail="timestamp must be ISO format (YYYY-MM-DDTHH:MM:SS)"
+            status_code=422,
+            detail="timestamp must be ISO-8601 with an explicit timezone offset or 'Z' (UTC)",
         ) from exc
 
     # 2. Read image bytes

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Any, Optional
 
 from pydantic import BaseModel
+
+from .common import UtcDatetimeOut
 
 
 class AuditLogEntry(BaseModel):
@@ -17,7 +18,7 @@ class AuditLogEntry(BaseModel):
     resource_type: str
     resource_id: Optional[str]
     details: Optional[Any]
-    timestamp: datetime
+    timestamp: UtcDatetimeOut
 
 
 class AuditLogPage(BaseModel):

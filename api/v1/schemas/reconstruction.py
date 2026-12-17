@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from open_dateaubase.ingestion_schemas import ValueItem
+from .common import UtcDatetimeOut
 
 
 class ReconstructedSeriesIn(BaseModel):
@@ -27,5 +27,5 @@ class ReconstructedSeriesOut(BaseModel):
 class ReconstructedRunOut(BaseModel):
     channel_id: int
     processing_step_id: int
-    executed_datetime: datetime | None = None
+    executed_datetime: UtcDatetimeOut | None = None
     method_parameters: dict

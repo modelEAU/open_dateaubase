@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from pydantic import BaseModel
 
 from ._generated import ControlLoopBase
+from .common import UtcDatetime, UtcDatetimeOut
 
 # ---------------------------------------------------------------------------
 # ControlLoop
@@ -67,7 +67,7 @@ class ApplicationOpenRequest(BaseModel):
     ``parameters`` should be a JSON string (e.g. ``'{"Kp": 1.2, "Ki": 0.05}'``).
     """
 
-    start_time: datetime
+    start_time: UtcDatetime
     parameters: str | None = None
     applied_by_person_id: int | None = None
     notes: str | None = None
@@ -80,7 +80,7 @@ class RetuneRequest(BaseModel):
     ``parameters`` should be a JSON string.
     """
 
-    start_time: datetime
+    start_time: UtcDatetime
     parameters: str | None = None
     applied_by_person_id: int | None = None
     notes: str | None = None
@@ -89,8 +89,8 @@ class RetuneRequest(BaseModel):
 class ControlLoopApplicationOut(BaseModel):
     control_loop_application_id: int
     control_loop_id: int
-    start_time: datetime
-    end_time: datetime | None
+    start_time: UtcDatetimeOut
+    end_time: UtcDatetimeOut | None
     parameters: str | None
     applied_by_person_id: int | None
     notes: str | None
@@ -104,7 +104,7 @@ class RetuneResponse(BaseModel):
 
 class ApplicationAtTimeResponse(BaseModel):
     control_loop_id: int
-    at_time: datetime
+    at_time: UtcDatetimeOut
     application: ControlLoopApplicationOut | None
 
 

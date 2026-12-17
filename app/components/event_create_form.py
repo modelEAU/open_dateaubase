@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 
 import streamlit as st
 
@@ -42,6 +43,17 @@ def _target_channels(target_type: str, target_id: int) -> list[dict]:
     except APIError as e:
         st.error(f"Could not load the channels of the target: {e.message}")
     return []
+
+
+def _ensure_iso_utc(raw: str) -> str:
+    """Attach UTC if the entered ISO datetime lacks a timezone offset."""
+    try:
+        dt = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return raw
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc).isoformat()
 
 
 def create_event_form(event_kind_options: dict[str, int]) -> None:
@@ -94,11 +106,11 @@ def create_event_form(event_kind_options: dict[str, int]) -> None:
             return
         payload: dict = {
             "event_kind_id": event_kind_options[kind_name],
-            "start_datetime": start_dt,
+            "start_datetime": _ensure_iso_utc(start_dt),
             target_type: int(target_id),
         }
         if end_dt:
-            payload["end_datetime"] = end_dt
+            payload["end_datetime"] = _ensure_iso_utc(end_dt)
         if notes:
             payload["notes"] = notes
         readings, curves = record_body(_READINGS)

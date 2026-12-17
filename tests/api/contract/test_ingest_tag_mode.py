@@ -68,7 +68,7 @@ _VALID_PAYLOAD = {
     "unit_name": "degC",
     "data_provenance_kind_id": 1,
     "processing_kind_id": 1,
-    "values": [{"timestamp": "2024-01-01T00:00:00", "value": 22.5}],
+    "values": [{"timestamp": "2024-01-01T00:00:00Z", "value": 22.5}],
 }
 
 
@@ -282,7 +282,7 @@ class TestSignalInterfaceRequired:
                 {
                     "binning_axis_id": 1,
                     "observations": [
-                        {"timestamp": "2024-01-01T00:00:00", "bin_values": [1.0]}
+                        {"timestamp": "2024-01-01T00:00:00Z", "bin_values": [1.0]}
                     ],
                 },
             ),
@@ -292,7 +292,7 @@ class TestSignalInterfaceRequired:
                     "row_axis_id": 1,
                     "col_axis_id": 2,
                     "observations": [
-                        {"timestamp": "2024-01-01T00:00:00", "matrix": [[1.0]]}
+                        {"timestamp": "2024-01-01T00:00:00Z", "matrix": [[1.0]]}
                     ],
                 },
             ),
@@ -315,7 +315,7 @@ class TestSignalInterfaceRequired:
                 "tag": "CAM-1",
                 "parameter_name": "floc",
                 "unit_name": "-",
-                "timestamp": "2024-01-01T00:00:00",
+                "timestamp": "2024-01-01T00:00:00Z",
             },
             files={"image": ("a.png", b"x")},
         )

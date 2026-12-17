@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from api.database import get_db, transaction
 from ..dependencies import PLATFORM_ADMIN_ONLY, caller_person_id, owner_or_admin, require_org_admin
 from ..repositories import org_repository
 from ..repositories.audit_repository import AuditRepository
+from ..schemas.common import UtcDatetime
 from ..schemas.org import OwnerIn, OwnerOut
 from ..repositories import equipment_repository
 from ..schemas.equipment import (
@@ -252,8 +251,8 @@ def get_equipment_story(equipment_id: int, conn=Depends(get_db)):
 @router.get("/{equipment_id}/lifecycle", response_model=EquipmentLifecycleOut)
 def get_lifecycle(
     equipment_id: int,
-    from_dt: datetime | None = Query(None, alias="from"),
-    to_dt: datetime | None = Query(None, alias="to"),
+    from_dt: UtcDatetime | None = Query(None, alias="from"),
+    to_dt: UtcDatetime | None = Query(None, alias="to"),
     conn=Depends(get_db),
 ):
     """Return the full lifecycle: installation history and all events."""

@@ -8,6 +8,7 @@ from datetime import datetime
 import pyodbc
 
 from api.v1.errors import ConflictError, EntityNotFoundError
+from open_dateaubase.datetime_utils import attach_utc, to_utc_naive
 
 logger = logging.getLogger(__name__)
 
@@ -405,7 +406,7 @@ def insert_lab_experiment(
         """,
         name,
         campaign_id,
-        experiment_datetime,
+        to_utc_naive(experiment_datetime),
         description,
         created_by_person_id,
         lab_panel_id,
@@ -476,7 +477,7 @@ def insert_lab_analysis(
             analyst_person_id,
             procedure_id,
             equipment_id,
-            analysis_datetime,
+            to_utc_naive(analysis_datetime),
             notes,
         )
     new_id: int = cursor.fetchone()[0]
@@ -571,7 +572,7 @@ def insert_lab_observation(
         VALUES (NULL, ?, ?, ?)
         """,
         lab_analysis_id,
-        timestamp,
+        to_utc_naive(timestamp),
         value_kind_id,
     )
     obs_id: int = cursor.fetchone()[0]
@@ -715,7 +716,7 @@ def get_last_timestamp_for_channel(
         channel_id,
     )
     row = cursor.fetchone()
-    return row[0] if row else None
+    return attach_utc(row[0]) if row and row[0] is not None else None
 
 
 def insert_sample(
@@ -754,8 +755,8 @@ def insert_sample(
         sampling_point_id,
         sampled_by_person_id,
         campaign_id,
-        sample_datetime_start,
-        sample_datetime_end,
+        to_utc_naive(sample_datetime_start),
+        to_utc_naive(sample_datetime_end),
         sample_collection_kind_id,
         sample_kind_id,
         sample_material_kind_id,
@@ -782,9 +783,11 @@ def insert_samples(conn: pyodbc.Connection, samples: list[dict]) -> list[int]:
     ids: list[int] = []
     seen: dict[tuple, int] = {}
     for s in samples:
+        start_dt = to_utc_naive(s["sample_datetime_start"])
+        end_dt = to_utc_naive(s.get("sample_datetime_end"))
         key = (
             s["sampling_point_id"],
-            s["sample_datetime_start"],
+            start_dt,
             s.get("sample_kind_id"),
             s.get("replicate", 1),
             s.get("identifier"),
@@ -803,8 +806,8 @@ def insert_samples(conn: pyodbc.Connection, samples: list[dict]) -> list[int]:
                 s["sampling_point_id"],
                 s.get("sampled_by_person_id"),
                 s.get("campaign_id"),
-                s["sample_datetime_start"],
-                s.get("sample_datetime_end"),
+                start_dt,
+                end_dt,
                 s.get("sample_collection_kind_id"),
                 s.get("sample_kind_id"),
                 s.get("sample_material_kind_id"),

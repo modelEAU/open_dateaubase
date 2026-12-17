@@ -147,3 +147,34 @@ class TestStringRequiresMaxLength:
         }
         errors = validate_schema(schema)
         assert not any("max_length" in e for e in errors)
+
+
+class TestTimestampDefaults:
+    @pytest.mark.parametrize("bad_default", ["CURRENT_TIMESTAMP", "GETDATE()", "GETUTCDATE()"])
+    def test_non_utc_timestamp_default_is_rejected(self, bad_default):
+        schema = {
+            "T": _table(
+                "T",
+                [
+                    _col("ID"),
+                    _col("CreatedAt", "timestamp", default=bad_default),
+                ],
+                primary_key=["ID"],
+            ),
+        }
+        errors = validate_schema(schema)
+        assert any("SYSUTCDATETIME()" in e for e in errors)
+
+    def test_sysutcdatetime_default_is_valid(self):
+        schema = {
+            "T": _table(
+                "T",
+                [
+                    _col("ID"),
+                    _col("CreatedAt", "timestamp", default="SYSUTCDATETIME()"),
+                ],
+                primary_key=["ID"],
+            ),
+        }
+        errors = validate_schema(schema)
+        assert errors == []

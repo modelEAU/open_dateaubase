@@ -96,5 +96,5 @@ class TestOpenLocationForCampaign:
         insert_args = cursor.execute.call_args_list[2][0][1:]
         assert 42 in insert_args  # equipment_id
         assert 8 in insert_args   # sampling_point_id
-        assert start in insert_args  # start_time
+        assert start.replace(tzinfo=None) in insert_args  # start_time
         assert 99 in insert_args  # campaign_id

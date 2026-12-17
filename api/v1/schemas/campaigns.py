@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, model_validator
+
+from .common import UtcDatetime, UtcDatetimeOut
 
 
 class CampaignOut(BaseModel):
@@ -17,8 +18,8 @@ class CampaignOut(BaseModel):
     site_names: list[str] = []
     name: str
     description: str | None
-    start_date: datetime | None
-    end_date: datetime | None
+    start_date: UtcDatetimeOut | None
+    end_date: UtcDatetimeOut | None
     responsible_person_id: int | None = None
     responsible_person_name: str | None = None
 
@@ -59,8 +60,8 @@ class CampaignContextOut(BaseModel):
     equipment: list[dict]
     parameters: list[dict]
     metadata_count: int
-    time_range_start: datetime | None
-    time_range_end: datetime | None
+    time_range_start: UtcDatetimeOut | None
+    time_range_end: UtcDatetimeOut | None
 
 
 class CampaignOverviewOut(BaseModel):
@@ -85,7 +86,7 @@ class DeploymentOut(BaseModel):
     sampling_point_id: int | None
     sampling_point_name: str | None
     installation_id: int | None
-    installed_date: datetime | None
+    installed_date: UtcDatetimeOut | None
 
 
 class DeploymentCreateIn(BaseModel):
@@ -93,7 +94,7 @@ class DeploymentCreateIn(BaseModel):
 
     equipment_id: int
     sampling_point_id: int
-    valid_from: datetime | None = None
+    valid_from: UtcDatetime | None = None
     notes: str | None = None
 
 
@@ -145,8 +146,8 @@ class CampaignSampleIn(BaseModel):
     """A sample taken for the campaign, at one of its sampling points and inside its dates."""
 
     sampling_point_id: int
-    sample_datetime_start: datetime
-    sample_datetime_end: datetime | None = None
+    sample_datetime_start: UtcDatetime
+    sample_datetime_end: UtcDatetime | None = None
     sampled_by_person_id: int | None = None
     sample_collection_kind_id: int | None = None
     sample_kind_id: int | None = None
@@ -159,8 +160,8 @@ class CampaignSampleIn(BaseModel):
 class CampaignSamplePatch(BaseModel):
     """Partial update of a campaign's sample; it stays at its sampling point and in its campaign."""
 
-    sample_datetime_start: datetime | None = None
-    sample_datetime_end: datetime | None = None
+    sample_datetime_start: UtcDatetime | None = None
+    sample_datetime_end: UtcDatetime | None = None
     sampled_by_person_id: int | None = None
     sample_collection_kind_id: int | None = None
     sample_kind_id: int | None = None
@@ -179,8 +180,8 @@ class CampaignSamplePatch(BaseModel):
 class CampaignSampleOut(BaseModel):
     sample_id: int
     sampling_point_id: int
-    sample_datetime_start: datetime
-    sample_datetime_end: datetime | None
+    sample_datetime_start: UtcDatetimeOut
+    sample_datetime_end: UtcDatetimeOut | None
     sampled_by_person_id: int | None
     sample_collection_kind_id: int | None
     sample_kind_id: int | None

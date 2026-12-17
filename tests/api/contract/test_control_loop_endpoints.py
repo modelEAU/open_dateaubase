@@ -230,7 +230,7 @@ class TestOpenApplication:
             resp = client.post(
                 "/api/v1/control-loops/1/applications",
                 json={
-                    "start_time": "2025-01-01T00:00:00",
+                    "start_time": "2025-01-01T00:00:00Z",
                     "parameters": '{"Kp": 1.2}',
                 },
             )
@@ -248,7 +248,7 @@ class TestOpenApplication:
             resp = client.post(
                 "/api/v1/control-loops/1/applications",
                 json={
-                    "start_time": "2025-06-01T00:00:00",
+                    "start_time": "2025-06-01T00:00:00Z",
                 },
             )
         assert resp.status_code == 409
@@ -268,7 +268,7 @@ class TestRetune:
             resp = client.post(
                 "/api/v1/control-loops/1/retune",
                 json={
-                    "start_time": "2025-06-01T00:00:00",
+                    "start_time": "2025-06-01T00:00:00Z",
                     "parameters": '{"Kp": 2.0}',
                 },
             )
@@ -285,7 +285,7 @@ class TestRetune:
             resp = client.post(
                 "/api/v1/control-loops/1/retune",
                 json={
-                    "start_time": "2025-06-01T00:00:00",
+                    "start_time": "2025-06-01T00:00:00Z",
                 },
             )
         assert resp.status_code == 201
@@ -330,7 +330,7 @@ class TestGetApplicationAt:
         ):
             resp = client.get(
                 "/api/v1/control-loops/1/application-at",
-                params={"at": "2025-03-01T12:00:00"},
+                params={"at": "2025-03-01T12:00:00Z"},
             )
         assert resp.status_code == 200
         data = resp.json()

@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from pydantic import BaseModel
 
 from ._generated import EquipmentModelBase
+from .common import UtcDatetime, UtcDatetimeOut
 
 
 class EquipmentOut(BaseModel):
@@ -25,8 +24,8 @@ class EquipmentEventOut(BaseModel):
     event_type_id: int
     event_type_name: str | None
     is_instantaneous: bool
-    start_datetime: datetime
-    end_datetime: datetime | None
+    start_datetime: UtcDatetimeOut
+    end_datetime: UtcDatetimeOut | None
     performed_by_person_id: int | None
     performed_by_name: str | None
     recorded_by_person_id: int | None
@@ -38,8 +37,8 @@ class InstallationOut(BaseModel):
     installation_id: int
     sampling_location_id: int
     location_name: str | None
-    installed_date: datetime
-    removed_date: datetime | None
+    installed_date: UtcDatetimeOut
+    removed_date: UtcDatetimeOut | None
     campaign_id: int | None
     campaign_name: str | None
     notes: str | None
@@ -101,8 +100,8 @@ class EquipmentEventCreate(BaseModel):
     equipment_id: int
     event_type_id: int
     is_instantaneous: bool = False
-    start_datetime: datetime
-    end_datetime: datetime | None = None
+    start_datetime: UtcDatetime
+    end_datetime: UtcDatetime | None = None
     performed_by_person_id: int | None = None
     notes: str | None = None
 

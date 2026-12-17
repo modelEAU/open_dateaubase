@@ -236,3 +236,19 @@ def test_form_specs_has_no_duplicate_keys() -> None:
                 assert dups == [], f"Duplicate keys in FORM_FIELD_BUILDERS: {dups}"
                 return
     raise AssertionError("FORM_FIELD_BUILDERS dict literal not found in form_specs.py")
+
+
+def test_timestamp_defaults_use_sysutcdatetime() -> None:
+    """All timestamp columns with defaults must use SYSUTCDATETIME(), never CURRENT_TIMESTAMP/GETDATE()/GETUTCDATE()."""
+    from tools.schema_migrate.loader import load_schema
+
+    forbidden = {"CURRENT_TIMESTAMP", "GETDATE", "GETUTCDATE"}
+    schema = load_schema(TABLES_DIR)
+    offenders: list[str] = []
+    for table_name, doc in schema.items():
+        for col in doc.get("table", {}).get("columns", []) or []:
+            if col.get("logical_type") in ("timestamp", "timestamptz") and col.get("default") is not None:
+                norm = str(col["default"]).strip().upper().rstrip("()")
+                if norm in forbidden:
+                    offenders.append(f"{table_name}.{col['name']}={col['default']!r}")
+    assert offenders == [], f"Disallowed timestamp defaults found: {offenders}"

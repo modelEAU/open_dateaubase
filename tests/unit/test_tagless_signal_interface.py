@@ -4,7 +4,7 @@ own endpoints rather than the tagged one."""
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pytest
 
@@ -40,7 +40,7 @@ def test_tagless_matrix_request_requires_signal_interface():
             unit_name="u",
             row_axis_id=1,
             col_axis_id=2,
-            observations=[{"timestamp": "2024-01-01T00:00:00", "matrix": [[1.0]]}],
+            observations=[{"timestamp": "2024-01-01T00:00:00Z", "matrix": [[1.0]]}],
         )
 
 
@@ -55,7 +55,7 @@ def test_tagless_matrix_request_accepts_signal_interface():
         signal_interface_name="si1",
         row_axis_id=1,
         col_axis_id=2,
-        observations=[MatrixObservation(timestamp=datetime(2024, 1, 1), matrix=[[1.0]])],
+        observations=[MatrixObservation(timestamp=datetime(2024, 1, 1, tzinfo=timezone.utc), matrix=[[1.0]])],
     )
     assert req.signal_interface_name == "si1"
 

@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, model_validator
 
 from ._generated import EventKindBase
+from .common import UtcDatetime, UtcDatetimeOut
 
 
 # ---------------------------------------------------------------------------
@@ -47,8 +47,8 @@ class EventOut(BaseModel):
     event_kind_id: int
     event_kind_name: Optional[str] = None
     is_instantaneous: bool
-    start_datetime: datetime
-    end_datetime: Optional[datetime] = None
+    start_datetime: UtcDatetimeOut
+    end_datetime: Optional[UtcDatetimeOut] = None
     performed_by_person_id: Optional[int] = None
     recorded_by_person_id: Optional[int] = None
     notes: Optional[str] = None
@@ -66,8 +66,8 @@ class EventOut(BaseModel):
 class EventIn(BaseModel):
     event_kind_id: int
     is_instantaneous: bool = False
-    start_datetime: datetime
-    end_datetime: Optional[datetime] = None
+    start_datetime: UtcDatetime
+    end_datetime: Optional[UtcDatetime] = None
     performed_by_person_id: Optional[int] = None
     notes: Optional[str] = None
     # Exclusive-arc target FKs — exactly one must be provided
@@ -112,8 +112,8 @@ class EventContextTarget(BaseModel):
 
     arc: ArcField
     id: int
-    valid_from: Optional[datetime] = None
-    valid_to: Optional[datetime] = None
+    valid_from: Optional[UtcDatetime] = None
+    valid_to: Optional[UtcDatetime] = None
 
 
 class EventContextQuery(BaseModel):
@@ -121,8 +121,8 @@ class EventContextQuery(BaseModel):
     the ``window_start``..``window_end`` view."""
 
     targets: list[EventContextTarget] = Field(min_length=1, max_length=200)
-    window_start: Optional[datetime] = None
-    window_end: Optional[datetime] = None
+    window_start: Optional[UtcDatetime] = None
+    window_end: Optional[UtcDatetime] = None
 
 
 class EventPatch(BaseModel):
@@ -130,8 +130,8 @@ class EventPatch(BaseModel):
 
     event_kind_id: Optional[int] = None
     is_instantaneous: Optional[bool] = None
-    start_datetime: Optional[datetime] = None
-    end_datetime: Optional[datetime] = None
+    start_datetime: Optional[UtcDatetime] = None
+    end_datetime: Optional[UtcDatetime] = None
     performed_by_person_id: Optional[int] = None
     notes: Optional[str] = None
     channel_id: Optional[int] = None

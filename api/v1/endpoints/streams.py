@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from api.database import get_db
 from ..repositories import temporal_history_repository
+from ..schemas.common import UtcDatetime
 from ..schemas.streams import StreamLocationAtTimeResponse
 
 router = APIRouter()
@@ -21,7 +22,7 @@ router = APIRouter()
 @router.get("/{stream_id}/location-at", response_model=StreamLocationAtTimeResponse)
 def get_stream_location_at_time(
     stream_id: int,
-    at_time: datetime | None = Query(
+    at_time: UtcDatetime | None = Query(
         None, alias="at", description="ISO 8601 timestamp; defaults to now (UTC)"
     ),
     conn=Depends(get_db),

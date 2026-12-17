@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from pydantic import BaseModel, field_validator
+
+from .common import UtcDatetime, UtcDatetimeOut
 
 from open_dateaubase.ingestion_schemas import (
     LabIngestRequest,
@@ -30,7 +30,7 @@ class ProcessingInfo(BaseModel):
     method_version: str | None = None
     operation_kind_id: int
     method_parameters: dict = {}
-    executed_at: datetime | None = None
+    executed_at: UtcDatetime | None = None
     executed_by_person_id: int | None = None
 
 
@@ -110,7 +110,7 @@ class LabExperimentLookupItem(BaseModel):
 
     lab_experiment_id: int
     name: str
-    experiment_datetime: datetime
+    experiment_datetime: UtcDatetimeOut
     series_count: int
 
 
@@ -179,7 +179,7 @@ class SampleCreateResponse(BaseModel):
 
 
 class VectorObservation(BaseModel):
-    timestamp: datetime
+    timestamp: UtcDatetime
     bin_values: list[float | None]  # length must equal axis.number_of_bins
     quality_code: int | None = None
 
@@ -205,7 +205,7 @@ class VectorSensorIngestRequest(BaseModel):
 
 
 class MatrixObservation(BaseModel):
-    timestamp: datetime
+    timestamp: UtcDatetime
     matrix: list[
         list[float | None]
     ]  # [row][col], ragged rows allowed (padded with None)
@@ -315,7 +315,7 @@ class TaglessSensorChannelResolveRequest(BaseModel):
     # Backdate a newly-opened EquipmentWiringHistory row to this timestamp (e.g.
     # the importer's min_timestamp floor) so location/equipment views cover the
     # data that will be ingested, rather than starting at the resolve moment.
-    wiring_valid_from: datetime | None = None
+    wiring_valid_from: UtcDatetime | None = None
 
 
 class ChannelResolveResponse(BaseModel):

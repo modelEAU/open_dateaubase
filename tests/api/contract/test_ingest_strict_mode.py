@@ -54,7 +54,7 @@ _VALID_PAYLOAD = {
     "unit_name": "degC",
     "data_provenance_kind_id": 1,
     "strict": True,
-    "values": [{"timestamp": "2024-01-01T00:00:00", "value": 22.5}],
+    "values": [{"timestamp": "2024-01-01T00:00:00Z", "value": 22.5}],
 }
 
 

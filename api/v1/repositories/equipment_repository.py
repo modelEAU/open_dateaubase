@@ -6,6 +6,8 @@ from datetime import datetime
 
 import pyodbc
 
+from open_dateaubase.datetime_utils import attach_utc, to_utc_naive
+
 
 def list_equipment(conn: pyodbc.Connection) -> list[dict]:
     cursor = conn.cursor()
@@ -296,10 +298,10 @@ def get_equipment_events(
     where = "WHERE ee.[Equipment_ID] = ?"
     if from_dt:
         where += " AND ee.[EventDateTimeStart] >= ?"
-        params.append(from_dt)
+        params.append(to_utc_naive(from_dt))
     if to_dt:
         where += " AND ee.[EventDateTimeStart] <= ?"
-        params.append(to_dt)
+        params.append(to_utc_naive(to_dt))
 
     cursor = conn.cursor()
     cursor.execute(
@@ -353,10 +355,10 @@ def get_equipment_installations(
     where = "WHERE elh.[Equipment_ID] = ?"
     if from_dt:
         where += " AND (elh.[ValidTo] IS NULL OR elh.[ValidTo] >= ?)"
-        params.append(from_dt)
+        params.append(to_utc_naive(from_dt))
     if to_dt:
         where += " AND elh.[ValidFrom] <= ?"
-        params.append(to_dt)
+        params.append(to_utc_naive(to_dt))
 
     cursor = conn.cursor()
     cursor.execute(
@@ -469,8 +471,8 @@ def insert_equipment_event(conn: pyodbc.Connection, data: dict) -> dict:
         data["equipment_id"],
         data["event_type_id"],
         int(data.get("is_instantaneous", False)),
-        data["start_datetime"],
-        data.get("end_datetime"),
+        to_utc_naive(data["start_datetime"]),
+        to_utc_naive(data.get("end_datetime")),
         data.get("performed_by_person_id"),
         data.get("recorded_by_person_id"),
         data.get("notes"),
@@ -783,7 +785,8 @@ def get_equipment_story(conn: pyodbc.Connection, equipment_id: int) -> dict | No
     )
     campaigns = [
         {"id": x[0], "name": x[1], "kind": x[2], "role": x[3],
-         "start": x[4], "end": x[5]}
+         "start": attach_utc(x[4]) if x[4] is not None else None,
+         "end": attach_utc(x[5]) if x[5] is not None else None}
         for x in cur.fetchall()
     ]
 
@@ -801,7 +804,9 @@ def get_equipment_story(conn: pyodbc.Connection, equipment_id: int) -> dict | No
         equipment_id,
     )
     locations = [
-        {"location": x[0], "valid_from": x[1], "valid_to": x[2],
+        {"location": x[0],
+         "valid_from": attach_utc(x[1]) if x[1] is not None else None,
+         "valid_to": attach_utc(x[2]) if x[2] is not None else None,
          "campaign": x[3], "notes": x[4]}
         for x in cur.fetchall()
     ]
@@ -820,7 +825,9 @@ def get_equipment_story(conn: pyodbc.Connection, equipment_id: int) -> dict | No
         equipment_id,
     )
     events = [
-        {"id": x[0], "kind": x[1], "start": x[2], "end": x[3],
+        {"id": x[0], "kind": x[1],
+         "start": attach_utc(x[2]) if x[2] is not None else None,
+         "end": attach_utc(x[3]) if x[3] is not None else None,
          "instantaneous": bool(x[4]), "notes": x[5]}
         for x in cur.fetchall()
     ]
@@ -865,7 +872,9 @@ def get_equipment_story(conn: pyodbc.Connection, equipment_id: int) -> dict | No
     )
     annotations = [
         {"id": x[0], "kind": x[1], "color": x[2], "title": x[3], "comment": x[4],
-         "start_time": x[5], "end_time": x[6], "anchor": x[7]}
+         "start_time": attach_utc(x[5]) if x[5] is not None else None,
+         "end_time": attach_utc(x[6]) if x[6] is not None else None,
+         "anchor": x[7]}
         for x in cur.fetchall()
     ]
 

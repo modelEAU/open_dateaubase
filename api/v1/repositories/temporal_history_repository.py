@@ -18,6 +18,8 @@ from datetime import datetime
 
 import pyodbc
 
+from open_dateaubase.datetime_utils import to_utc_naive
+
 
 def _assert_valid_from_ok(
     cursor: pyodbc.Cursor,
@@ -37,6 +39,7 @@ def _assert_valid_from_ok(
 
     ``table``/``entity_col`` are fixed internal identifiers (never user input).
     """
+    valid_from_naive = to_utc_naive(valid_from)
     cursor.execute(
         f"""
         SELECT TOP 1 [ValidFrom], [ValidTo]
@@ -48,9 +51,9 @@ def _assert_valid_from_ok(
               )
         """,
         entity_id,
-        valid_from,
-        valid_from,
-        valid_from,
+        valid_from_naive,
+        valid_from_naive,
+        valid_from_naive,
     )
     row = cursor.fetchone()
     if row is not None:
@@ -138,9 +141,11 @@ def rewire_equipment(
     cursor = conn.cursor()
     closed_id: int | None = None
 
+    swap_naive = to_utc_naive(swap_time)
+
     # F7: a backdated swap_time must not overlap or invert existing history.
     _assert_valid_from_ok(
-        cursor, "EquipmentWiringHistory", "Equipment_ID", equipment_id, swap_time
+        cursor, "EquipmentWiringHistory", "Equipment_ID", equipment_id, swap_naive
     )
 
     # Close the active row, if any.
@@ -151,7 +156,7 @@ def rewire_equipment(
         OUTPUT DELETED.[EquipmentWiringHistory_ID]
         WHERE [Equipment_ID] = ? AND [ValidTo] IS NULL
         """,
-        swap_time,
+        swap_naive,
         equipment_id,
     )
     row = cursor.fetchone()
@@ -169,7 +174,7 @@ def rewire_equipment(
         equipment_id,
         new_signal_interface_id,
         new_signal_interface_port_id,
-        swap_time,
+        swap_naive,
         note,
     )
     new_id: int = cursor.fetchone()[0]
@@ -218,9 +223,10 @@ def register_equipment_at_interface(
             note,
         )
     else:
+        start_naive = to_utc_naive(start_time)
         # F7: a backdated first row must not land inside any closed interval.
         _assert_valid_from_ok(
-            cursor, "EquipmentWiringHistory", "Equipment_ID", equipment_id, start_time
+            cursor, "EquipmentWiringHistory", "Equipment_ID", equipment_id, start_naive
         )
         cursor.execute(
             """
@@ -232,7 +238,7 @@ def register_equipment_at_interface(
             equipment_id,
             signal_interface_id,
             signal_interface_port_id,
-            start_time,
+            start_naive,
             note,
         )
     new_id: int = cursor.fetchone()[0]
@@ -244,6 +250,7 @@ def get_wiring_at_time(
     conn: pyodbc.Connection, equipment_id: int, at_time: datetime
 ) -> dict | None:
     """Return the wiring that was active at ``at_time``, or None."""
+    at_naive = to_utc_naive(at_time)
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -264,8 +271,8 @@ def get_wiring_at_time(
           AND (ewh.[ValidTo] IS NULL OR ewh.[ValidTo] > ?)
         """,
         equipment_id,
-        at_time,
-        at_time,
+        at_naive,
+        at_naive,
     )
     row = cursor.fetchone()
     if row is None:
@@ -349,9 +356,11 @@ def relocate_equipment(
     cursor = conn.cursor()
     closed_id: int | None = None
 
+    start_naive = to_utc_naive(start_time)
+
     # F7: a backdated start_time must not overlap or invert existing history.
     _assert_valid_from_ok(
-        cursor, "EquipmentLocationHistory", "Equipment_ID", equipment_id, start_time
+        cursor, "EquipmentLocationHistory", "Equipment_ID", equipment_id, start_naive
     )
 
     # Close the active row, if any.
@@ -362,7 +371,7 @@ def relocate_equipment(
         OUTPUT DELETED.[EquipmentLocationHistory_ID]
         WHERE [Equipment_ID] = ? AND [ValidTo] IS NULL
         """,
-        start_time,
+        start_naive,
         equipment_id,
     )
     row = cursor.fetchone()
@@ -379,7 +388,7 @@ def relocate_equipment(
         """,
         equipment_id,
         new_sampling_point_id,
-        start_time,
+        start_naive,
         campaign_id,
         notes,
     )
@@ -411,9 +420,11 @@ def open_location_for_campaign(
     cursor = conn.cursor()
     closed_id: int | None = None
 
+    start_naive = to_utc_naive(start_time)
+
     # F7: a backdated start_time must not overlap or invert existing history.
     _assert_valid_from_ok(
-        cursor, "EquipmentLocationHistory", "Equipment_ID", equipment_id, start_time
+        cursor, "EquipmentLocationHistory", "Equipment_ID", equipment_id, start_naive
     )
 
     cursor.execute(
@@ -423,7 +434,7 @@ def open_location_for_campaign(
         OUTPUT DELETED.[EquipmentLocationHistory_ID]
         WHERE [Equipment_ID] = ? AND [ValidTo] IS NULL
         """,
-        start_time,
+        start_naive,
         equipment_id,
     )
     row = cursor.fetchone()
@@ -439,7 +450,7 @@ def open_location_for_campaign(
         """,
         equipment_id,
         sampling_point_id,
-        start_time,
+        start_naive,
         campaign_id,
         notes,
     )
@@ -451,6 +462,7 @@ def get_location_at_time(
     conn: pyodbc.Connection, equipment_id: int, at_time: datetime
 ) -> dict | None:
     """Return the SamplingPoint that was active at ``at_time``, or None."""
+    at_naive = to_utc_naive(at_time)
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -469,8 +481,8 @@ def get_location_at_time(
           AND (elh.[ValidTo] IS NULL OR elh.[ValidTo] > ?)
         """,
         equipment_id,
-        at_time,
-        at_time,
+        at_naive,
+        at_naive,
     )
     row = cursor.fetchone()
     if row is None:
@@ -557,9 +569,11 @@ def deploy_das(
     cursor = conn.cursor()
     closed_id: int | None = None
 
+    valid_from_naive = to_utc_naive(valid_from)
+
     # F7: a backdated valid_from must not overlap or invert existing history.
     _assert_valid_from_ok(
-        cursor, "DASLocationHistory", "DataAcquisitionSystem_ID", das_id, valid_from
+        cursor, "DASLocationHistory", "DataAcquisitionSystem_ID", das_id, valid_from_naive
     )
 
     # Close the active row, if any.
@@ -570,7 +584,7 @@ def deploy_das(
         OUTPUT DELETED.[DASLocationHistory_ID]
         WHERE [DataAcquisitionSystem_ID] = ? AND [ValidTo] IS NULL
         """,
-        valid_from,
+        valid_from_naive,
         das_id,
     )
     row = cursor.fetchone()
@@ -588,7 +602,7 @@ def deploy_das(
         das_id,
         site_id,
         campaign_id,
-        valid_from,
+        valid_from_naive,
         notes,
     )
     new_id: int = cursor.fetchone()[0]
@@ -635,10 +649,10 @@ def list_deployment_traces(
         params.append(value_kind_id)
     if to_dt is not None:
         deployed_where_parts.append("elh.[ValidFrom] <= ?")
-        params.append(to_dt)
+        params.append(to_utc_naive(to_dt))
     if from_dt is not None:
         deployed_where_parts.append("(elh.[ValidTo] IS NULL OR elh.[ValidTo] >= ?)")
-        params.append(from_dt)
+        params.append(to_utc_naive(from_dt))
 
     deployed_where = " AND ".join(deployed_where_parts)
 
@@ -735,7 +749,7 @@ def list_deployment_traces(
         JOIN [dbo].[Campaign]        c   ON c.[Campaign_ID]       = elh.[Campaign_ID]
         JOIN [dbo].[EquipmentWiringHistory] ewh
             ON ewh.[Equipment_ID] = elh.[Equipment_ID]
-            AND ewh.[ValidFrom]  <= ISNULL(elh.[ValidTo], GETUTCDATE())
+            AND ewh.[ValidFrom]  <= ISNULL(elh.[ValidTo], SYSUTCDATETIME())
             AND (ewh.[ValidTo] IS NULL OR ewh.[ValidTo] >= elh.[ValidFrom])
         JOIN [dbo].[vw_ChannelResolved] ch
             ON ch.[SignalInterface_ID] = ewh.[SignalInterface_ID]
@@ -927,6 +941,7 @@ def _channel_location(cursor, stream_id: int, at_time: datetime) -> dict | None:
     LEFT JOINs throughout: an unwired channel still returns a row, so None
     means "no such channel" and a NULL sampling point means "no location".
     """
+    at_naive = to_utc_naive(at_time)
     cursor.execute(
         """
         SELECT TOP 1
@@ -971,12 +986,12 @@ def _channel_location(cursor, stream_id: int, at_time: datetime) -> dict | None:
             elh.[EquipmentLocationHistory_ID] DESC
         """,
         stream_id,
-        at_time,
-        at_time,
-        at_time,
-        at_time,
-        at_time,
-        at_time,
+        at_naive,
+        at_naive,
+        at_naive,
+        at_naive,
+        at_naive,
+        at_naive,
     )
     row = cursor.fetchone()
     if row is None:

@@ -1,7 +1,7 @@
 """Tests for sensor status API endpoints contract."""
 
 import pytest
-from datetime import datetime
+from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
 
@@ -181,8 +181,8 @@ class TestSensorStatusSchemas:
             "severity": 0,
         }
         model = StatusInterval(**data)
-        assert model.from_time == datetime(2025, 2, 1)
-        assert model.to_time == datetime(2025, 2, 15)
+        assert model.from_time == datetime(2025, 2, 1, tzinfo=timezone.utc)
+        assert model.to_time == datetime(2025, 2, 15, tzinfo=timezone.utc)
 
     def test_status_interval_json_serialization(self):
         """StatusInterval should serialize to JSON with 'from' and 'to' keys."""

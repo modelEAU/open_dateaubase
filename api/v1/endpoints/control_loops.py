@@ -14,13 +14,12 @@ Covers:
 
 from __future__ import annotations
 
-from datetime import datetime
-
 import pyodbc
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from api.database import get_db
 from ..repositories import control_loop_repository
+from ..schemas.common import UtcDatetime
 from ..schemas.control_loop import (
     ApplicationAtTimeResponse,
     ApplicationOpenRequest,
@@ -312,7 +311,7 @@ def get_active_application(loop_id: int, conn=Depends(get_db)):
 )
 def get_application_at(
     loop_id: int,
-    at: datetime = Query(..., description="UTC datetime for the point-in-time query"),
+    at: UtcDatetime = Query(..., description="UTC datetime for the point-in-time query"),
     conn=Depends(get_db),
 ):
     """Return the Application that was active at the given timestamp.

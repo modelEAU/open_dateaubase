@@ -1778,7 +1778,9 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
         # Record the DAS deployment against the campaign site and start date.
         if campaign_site_id is not None:
             deploy_valid_from = (
-                datetime(start_date.year, start_date.month, start_date.day).isoformat()
+                datetime(
+                    start_date.year, start_date.month, start_date.day, tzinfo=timezone.utc
+                ).isoformat()
                 if start_date
                 else datetime.now(timezone.utc).isoformat()
             )
@@ -1877,7 +1879,9 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
             "sampling_point_id": sampling_point_id,
         }
         if start_date:
-            deployment_payload["valid_from"] = start_date.isoformat()
+            deployment_payload["valid_from"] = datetime(
+                start_date.year, start_date.month, start_date.day, tzinfo=timezone.utc
+            ).isoformat()
         try:
             create_campaign_deployment(campaign_id, deployment_payload)
             created.append({"label": f"Deployment for {_eq_display_label(eid)}", "detail": None})

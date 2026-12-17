@@ -6,6 +6,8 @@ from datetime import datetime
 
 import pyodbc
 
+from open_dateaubase.datetime_utils import to_utc_naive
+
 # ---------------------------------------------------------------------------
 # AnnotationKind queries
 # ---------------------------------------------------------------------------
@@ -159,7 +161,7 @@ def get_annotations_for_stream(
         "  AND a.[StartTime] <= ?"
         "  AND (a.[EndTime] IS NULL OR a.[EndTime] >= ?)"
     )
-    params: list = [stream_id, to_dt, from_dt]
+    params: list = [stream_id, to_utc_naive(to_dt), to_utc_naive(from_dt)]
 
     if annotation_kind_id is not None:
         where += "  AND a.[AnnotationKind_ID] = ?"
@@ -295,7 +297,9 @@ def get_annotations_by_kind(
         + "\nORDER BY [StartTime]"
     )
     # Params repeat once per half (sensor first, then lab).
-    params = [annotation_kind_id, to_dt, from_dt, annotation_kind_id, to_dt, from_dt]
+    to_naive = to_utc_naive(to_dt)
+    from_naive = to_utc_naive(from_dt)
+    params = [annotation_kind_id, to_naive, from_naive, annotation_kind_id, to_naive, from_naive]
     cursor = conn.cursor()
     cursor.execute(sql, *params)
     return [_feed_row(row) for row in cursor.fetchall()]
@@ -441,8 +445,8 @@ def create_annotation(
         """,
         stream_id,
         annotation_kind_id,
-        start_time,
-        end_time,
+        to_utc_naive(start_time),
+        to_utc_naive(end_time),
         author_person_id,
         campaign_id,
         event_id,
@@ -478,10 +482,10 @@ def update_annotation(
         params.append(annotation_kind_id)
     if start_time is not None:
         set_parts.append("[StartTime] = ?")
-        params.append(start_time)
+        params.append(to_utc_naive(start_time))
     if end_time is not None:
         set_parts.append("[EndTime] = ?")
-        params.append(end_time)
+        params.append(to_utc_naive(end_time))
     if title is not None:
         set_parts.append("[Title] = ?")
         params.append(title)

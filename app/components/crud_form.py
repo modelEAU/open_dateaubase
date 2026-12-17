@@ -152,7 +152,7 @@ def render_form_field(
         # Handle case where date_input returns None (no value selected)
         if date_val is None:
             return None
-        return datetime.datetime.combine(date_val, time_val)
+        return datetime.datetime.combine(date_val, time_val, tzinfo=datetime.timezone.utc)
     elif field_type == "checkbox":
         return st.checkbox(label, value=bool(value), help=help_text)
     elif field_type == "textarea":

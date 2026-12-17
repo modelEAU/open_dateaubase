@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
@@ -11,6 +10,7 @@ from api.database import get_db
 from ..endpoints.auth import get_current_user
 from ..repositories.audit_repository import AuditRepository
 from ..schemas.audit import AuditLogEntry, AuditLogPage
+from ..schemas.common import UtcDatetime
 
 router = APIRouter()
 
@@ -24,8 +24,8 @@ def list_audit_logs(
     user_id: Optional[int] = Query(None, description="Filter by user ID"),
     action: Optional[str] = Query(None, description="Filter by action (CREATE, UPDATE, DELETE, LOGIN, SIGNUP)"),
     resource_type: Optional[str] = Query(None, description="Filter by resource type"),
-    from_dt: Optional[datetime] = Query(None, description="Start of time range (ISO 8601)"),
-    to_dt: Optional[datetime] = Query(None, description="End of time range (ISO 8601)"),
+    from_dt: Optional[UtcDatetime] = Query(None, description="Start of time range (ISO 8601)"),
+    to_dt: Optional[UtcDatetime] = Query(None, description="End of time range (ISO 8601)"),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
     _current_user=Depends(get_current_user),

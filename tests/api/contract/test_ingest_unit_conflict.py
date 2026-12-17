@@ -49,7 +49,7 @@ _SENSOR_PAYLOAD = {
     "parameter_name": "temperature",
     "unit_name": "degC",
     "data_provenance_kind_id": 1,
-    "values": [{"timestamp": "2024-01-01T00:00:00", "value": 22.5}],
+    "values": [{"timestamp": "2024-01-01T00:00:00Z", "value": 22.5}],
 }
 
 _TAGLESS_PAYLOAD = {
@@ -59,7 +59,7 @@ _TAGLESS_PAYLOAD = {
     "parameter_name": "temperature",
     "unit_name": "degC",
     "data_provenance_kind_id": 1,
-    "values": [{"timestamp": "2024-01-01T00:00:00", "value": 22.5}],
+    "values": [{"timestamp": "2024-01-01T00:00:00Z", "value": 22.5}],
 }
 
 
@@ -107,7 +107,7 @@ class TestParameterHasUnit422OnIngest:
             "unit_name": "mg/L",
             "data_provenance_kind_id": 1,
             "binning_axis_id": 1,
-            "observations": [{"timestamp": "2024-01-01T00:00:00", "bin_values": [0.1]}],
+            "observations": [{"timestamp": "2024-01-01T00:00:00Z", "bin_values": [0.1]}],
         }
         with (
             patch(f"{_REPO}.find_channel_kind_by_name", return_value=1),
@@ -186,7 +186,7 @@ class TestParameterHasUnit422OnIngest:
                     "tag": "CAM-01",
                     "parameter_name": "floc_morphology",
                     "unit_name": "-",
-                    "timestamp": "2026-01-01T00:00:00",
+                    "timestamp": "2026-01-01T00:00:00Z",
                 },
                 files={"image": ("img.bin", io.BytesIO(b"1234"), "application/octet-stream")},
             )
@@ -223,7 +223,7 @@ class TestConflict409OnIngest:
             "unit_name": "degC",
             "data_provenance_kind_id": 1,
             "binning_axis_id": 1,
-            "observations": [{"timestamp": "2024-01-01T00:00:00", "bin_values": [1.0]}],
+            "observations": [{"timestamp": "2024-01-01T00:00:00Z", "bin_values": [1.0]}],
         }
         with (
             patch(f"{_REPO}.find_channel_kind_by_name", return_value=1),

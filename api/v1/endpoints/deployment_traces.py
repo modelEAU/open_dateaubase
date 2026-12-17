@@ -7,12 +7,11 @@ EquipmentLocationHistory period at one SamplingPoint under one Campaign.
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from fastapi import APIRouter, Depends, Query
 
 from api.database import get_db
 from ..repositories import temporal_history_repository
+from ..schemas.common import UtcDatetime
 from ..schemas.deployment_traces import DeploymentTraceLookupItem
 
 router = APIRouter()
@@ -24,8 +23,8 @@ def list_deployment_traces_lookup(
     campaign_id: int | None = Query(default=None),
     parameter_id: int | None = Query(default=None),
     value_kind_id: int | None = Query(default=None),
-    from_dt: datetime | None = Query(default=None),
-    to_dt: datetime | None = Query(default=None),
+    from_dt: UtcDatetime | None = Query(default=None),
+    to_dt: UtcDatetime | None = Query(default=None),
     conn=Depends(get_db),
 ):
     """Return Deployment Traces for the Data Explorer picker.

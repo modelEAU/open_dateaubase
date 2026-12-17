@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel
+
+from .common import UtcDatetimeOut
 
 
 class StreamLocationAtTimeResponse(BaseModel):
@@ -28,7 +29,7 @@ class StreamLocationAtTimeResponse(BaseModel):
     """
 
     stream_id: int
-    at_time: datetime
+    at_time: UtcDatetimeOut
     source: Literal["wiring", "analysis_series", "lineage"] | None = None
     source_stream_ids: list[int] = []
     sampling_point_id: int | None = None
@@ -38,5 +39,5 @@ class StreamLocationAtTimeResponse(BaseModel):
     equipment_id: int | None = None
     equipment_identifier: str | None = None
     history_id: int | None = None
-    valid_from: datetime | None = None
-    valid_to: datetime | None = None
+    valid_from: UtcDatetimeOut | None = None
+    valid_to: UtcDatetimeOut | None = None

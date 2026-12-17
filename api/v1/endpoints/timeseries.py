@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -10,6 +9,7 @@ from fastapi.responses import Response, FileResponse
 
 from api.config import settings
 from api.database import get_db
+from ..schemas.common import UtcDatetime
 from ..schemas.timeseries import TimeseriesOut, QualityCodePatch, BulkQualityCodeResult
 from ..services import timeseries_service
 from ..services.sensor_status_service import SensorStatusService
@@ -22,10 +22,10 @@ router = APIRouter()
 @router.get("/{channel_id}", response_model=TimeseriesOut)
 def get_timeseries(
     channel_id: int,
-    from_dt: datetime | None = Query(
+    from_dt: UtcDatetime | None = Query(
         None, alias="from", description="Start of time range (ISO 8601)"
     ),
-    to_dt: datetime | None = Query(
+    to_dt: UtcDatetime | None = Query(
         None, alias="to", description="End of time range (ISO 8601)"
     ),
     include_status: bool = Query(False, description="Include status band in response"),
@@ -74,8 +74,8 @@ def get_channel_stats(
 @router.get("/{channel_id}/full-context")
 def get_full_context(
     channel_id: int,
-    from_dt: datetime | None = Query(None, alias="from"),
-    to_dt: datetime | None = Query(None, alias="to"),
+    from_dt: UtcDatetime | None = Query(None, alias="from"),
+    to_dt: UtcDatetime | None = Query(None, alias="to"),
     conn=Depends(get_db),
 ):
     """Return the full context: all processing degrees, equipment events, lineage."""
@@ -86,8 +86,8 @@ def get_full_context(
 def get_timeseries_by_context(
     equipment_id: int | None = Query(None, description="Equipment ID"),
     parameter_id: int | None = Query(None, description="Parameter ID"),
-    from_dt: datetime | None = Query(None, alias="from"),
-    to_dt: datetime | None = Query(None, alias="to"),
+    from_dt: UtcDatetime | None = Query(None, alias="from"),
+    to_dt: UtcDatetime | None = Query(None, alias="to"),
     conn=Depends(get_db),
 ):
     """Find all time series matching equipment + parameter."""

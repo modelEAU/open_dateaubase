@@ -9,26 +9,19 @@ ValueKind_ID mapping (from schema seed data):
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 
 import pyodbc
+
+from open_dateaubase.datetime_utils import attach_utc, to_utc_naive
 
 _VALUE_TYPE_SCALAR = 1
 _VALUE_TYPE_VECTOR = 2
 _VALUE_TYPE_MATRIX = 3
 _VALUE_TYPE_IMAGE = 4
 
-
-def _utc_naive(dt: datetime) -> datetime:
-    """Convert any datetime to a naive UTC datetime for MSSQL DATETIME2 columns.
-
-    MSSQL DATETIME2 has no timezone concept. Passing a tz-aware Python datetime
-    to pyodbc with MSSQL ODBC 18 can produce incorrect stored values. We always
-    convert to UTC then strip tzinfo so the stored value is unambiguously UTC.
-    """
-    if dt.tzinfo is not None:
-        return dt.astimezone(timezone.utc).replace(tzinfo=None)
-    return dt
+# Kept as module alias for existing internal callers.
+_utc_naive = to_utc_naive
 
 
 # ---------------------------------------------------------------------------
@@ -90,10 +83,10 @@ def _scalar_values_by_source(
     where = f"WHERE {source_where}"
     if from_dt:
         where += " AND o.[Timestamp] >= ?"
-        params.append(from_dt)
+        params.append(to_utc_naive(from_dt))
     if to_dt:
         where += " AND o.[Timestamp] <= ?"
-        params.append(to_dt)
+        params.append(to_utc_naive(to_dt))
 
     if operational_only:
         # Navigate to the status channel via ChannelKind (v4.0.0 pattern).
@@ -137,7 +130,7 @@ def _scalar_values_by_source(
         *params,
     )
     return [
-        {"timestamp": row[0], "value": row[1], "quality_code": row[2], "observation_id": row[3]}
+        {"timestamp": attach_utc(row[0]), "value": row[1], "quality_code": row[2], "observation_id": row[3]}
         for row in cursor.fetchall()
     ]
 
@@ -176,10 +169,10 @@ def _vector_values_by_source(
     where = f"WHERE {source_where}"
     if from_dt:
         where += " AND o.[Timestamp] >= ?"
-        params.append(from_dt)
+        params.append(to_utc_naive(from_dt))
     if to_dt:
         where += " AND o.[Timestamp] <= ?"
-        params.append(to_dt)
+        params.append(to_utc_naive(to_dt))
 
     cursor = conn.cursor()
     cursor.execute(
@@ -200,7 +193,7 @@ def _vector_values_by_source(
     )
     return [
         {
-            "timestamp": row[0],
+            "timestamp": attach_utc(row[0]),
             "bin_index": row[1],
             "lower_bound": row[2],
             "upper_bound": row[3],
@@ -245,10 +238,10 @@ def _matrix_values_by_source(
     where = f"WHERE {source_where}"
     if from_dt:
         where += " AND o.[Timestamp] >= ?"
-        params.append(from_dt)
+        params.append(to_utc_naive(from_dt))
     if to_dt:
         where += " AND o.[Timestamp] <= ?"
-        params.append(to_dt)
+        params.append(to_utc_naive(to_dt))
 
     cursor = conn.cursor()
     cursor.execute(
@@ -277,7 +270,7 @@ def _matrix_values_by_source(
     )
     return [
         {
-            "timestamp": row[0],
+            "timestamp": attach_utc(row[0]),
             "row_bin_index": row[1],
             "row_lower_bound": row[2],
             "row_upper_bound": row[3],
@@ -328,10 +321,10 @@ def _image_values_by_source(
     where = f"WHERE {source_where}"
     if from_dt:
         where += " AND o.[Timestamp] >= ?"
-        params.append(from_dt)
+        params.append(to_utc_naive(from_dt))
     if to_dt:
         where += " AND o.[Timestamp] <= ?"
-        params.append(to_dt)
+        params.append(to_utc_naive(to_dt))
 
     cursor = conn.cursor()
     cursor.execute(
@@ -350,7 +343,7 @@ def _image_values_by_source(
     return [
         {
             "observation_id": row[0],
-            "timestamp": row[1],
+            "timestamp": attach_utc(row[1]),
             "image_width": row[2],
             "image_height": row[3],
             "number_of_channels": row[4],
@@ -876,7 +869,11 @@ def _stats_by_source(
         *params,
     )
     row = cursor.fetchone()
-    return (row[0], row[1], row[2] or 0) if row else (None, None, 0)
+    if not row:
+        return (None, None, 0)
+    min_ts = attach_utc(row[0]) if row[0] is not None else None
+    max_ts = attach_utc(row[1]) if row[1] is not None else None
+    return (min_ts, max_ts, row[2] or 0)
 
 
 def get_channel_stats(
@@ -930,7 +927,7 @@ def bulk_set_quality_code(
     """
     vt = value_kind_id if value_kind_id in _BULK_QC_SQL else _VALUE_TYPE_SCALAR
     cursor = conn.cursor()
-    cursor.execute(_BULK_QC_SQL[vt], quality_code, channel_id, from_dt, to_dt)
+    cursor.execute(_BULK_QC_SQL[vt], quality_code, channel_id, to_utc_naive(from_dt), to_utc_naive(to_dt))
     updated = cursor.rowcount
     conn.commit()
     return updated

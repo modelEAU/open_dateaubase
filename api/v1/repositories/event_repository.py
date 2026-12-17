@@ -7,6 +7,7 @@ from datetime import datetime
 import pyodbc
 
 from api.database import transaction
+from open_dateaubase.datetime_utils import to_utc_naive
 
 from . import calibration_repository
 
@@ -224,10 +225,10 @@ def get_context_events(
         ):
             if hi is not None:
                 parts.append("e.[EventDateTimeStart] <= ?")
-                params.append(hi)
+                params.append(to_utc_naive(hi))
             if lo is not None:
                 parts.append(f"{end_expr} >= ?")
-                params.append(lo)
+                params.append(to_utc_naive(lo))
         clauses.append("(" + " AND ".join(parts) + ")")
     if not clauses:
         return []
@@ -277,8 +278,8 @@ def insert_event(conn: pyodbc.Connection, data: dict) -> dict:
             """,
             data.get("event_kind_id"),
             data.get("is_instantaneous", False),
-            data.get("start_datetime"),
-            data.get("end_datetime"),
+            to_utc_naive(data.get("start_datetime")),
+            to_utc_naive(data.get("end_datetime")),
             data.get("performed_by_person_id"),
             data.get("recorded_by_person_id"),
             data.get("notes"),
@@ -324,7 +325,8 @@ def update_event(conn: pyodbc.Connection, event_id: int, data: dict) -> dict | N
     for key, col in column_map.items():
         if key in data and data[key] is not None:
             set_parts.append(f"{col} = ?")
-            params.append(data[key])
+            val = to_utc_naive(data[key]) if key in ("start_datetime", "end_datetime") else data[key]
+            params.append(val)
 
     if not set_parts:
         return get_event_by_id(conn, event_id)

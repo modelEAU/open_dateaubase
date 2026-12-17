@@ -140,6 +140,15 @@ def validate_schema(schema: dict[str, dict]) -> list[str]:
                         f"logical_type is 'decimal'."
                     )
 
+            # Check 8: timestamp columns must not use local/non-standard defaults
+            if logical_type in ("timestamp", "timestamptz") and col.get("default") is not None:
+                default_norm = str(col["default"]).strip().upper().rstrip("()")
+                if default_norm in ("CURRENT_TIMESTAMP", "GETDATE", "GETUTCDATE"):
+                    errors.append(
+                        f"{table_name}.{col_name}: timestamp default '{col['default']}' "
+                        "is disallowed; use 'SYSUTCDATETIME()'."
+                    )
+
             # Check 1 & 2: FK table and column references
             fk = col.get("foreign_key")
             if fk:

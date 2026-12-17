@@ -686,7 +686,7 @@ class TestIngestionRequestValidation:
             "tag": "TIT-1",
             "parameter_name": "temperature",
             "unit_name": "degC",
-            "values": [{"timestamp": "2025-01-01T00:00:00", "value": 24.5}],
+            "values": [{"timestamp": "2025-01-01T00:00:00Z", "value": 24.5}],
         }
         r = c.post("/api/v1/ingest/sensor", json=payload)
         assert r.status_code == 422
@@ -695,7 +695,7 @@ class TestIngestionRequestValidation:
         c, conn, cursor = patched_client
         payload = {
             "name": "empty-session",
-            "experiment_datetime": "2026-05-20T10:00:00",
+            "experiment_datetime": "2026-05-20T10:00:00Z",
             "measurements": [],
         }
         r = c.post("/api/v1/ingest/lab", json=payload)
@@ -711,7 +711,7 @@ class TestIngestionRequestValidation:
             },
             "output": {
                 "processing_kind_id": 2,
-                "values": [{"timestamp": "2025-01-01T00:00:00", "value": 24.5}],
+                "values": [{"timestamp": "2025-01-01T00:00:00Z", "value": 24.5}],
             },
         }
         r = c.post("/api/v1/ingest/processed", json=payload)
@@ -884,8 +884,8 @@ class TestObservationAwareIngest:
                     "data_provenance_kind_id": 1,
                     "processing_kind_id": 1,
                     "values": [
-                        {"timestamp": "2024-01-01T10:00:00", "value": 7.2},
-                        {"timestamp": "2024-01-01T10:05:00", "value": 7.3},
+                        {"timestamp": "2024-01-01T10:00:00Z", "value": 7.2},
+                        {"timestamp": "2024-01-01T10:05:00Z", "value": 7.3},
                     ],
                 },
             )

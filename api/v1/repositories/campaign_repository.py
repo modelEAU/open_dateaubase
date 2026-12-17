@@ -6,8 +6,25 @@ from datetime import datetime, timezone
 
 import pyodbc
 
+from open_dateaubase.datetime_utils import attach_utc, to_utc_naive
+
 from ..display_name import display_name
 from . import temporal_history_repository
+
+
+def _campaign_dt(value: datetime | str | None) -> datetime | str | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return to_utc_naive(value)
+    # Calendar date strings ("YYYY-MM-DD") pass through; ISO datetimes normalize to naive UTC.
+    if "T" in value or " " in value:
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            return to_utc_naive(parsed)
+        except ValueError:
+            return value
+    return value
 
 _CAMPAIGN_SELECT = """
     SELECT
@@ -114,8 +131,8 @@ def insert_campaign(conn: pyodbc.Connection, data: dict) -> dict | None:
         data.get("name"),
         data.get("campaign_kind_id"),
         data.get("description"),
-        data.get("start_date"),
-        data.get("end_date"),
+        _campaign_dt(data.get("start_date")),
+        _campaign_dt(data.get("end_date")),
         data.get("responsible_person_id"),
     )
     cursor.execute("SELECT @@IDENTITY")
@@ -145,8 +162,8 @@ def update_campaign(
         data.get("name"),
         data.get("campaign_kind_id"),
         data.get("description"),
-        data.get("start_date"),
-        data.get("end_date"),
+        _campaign_dt(data.get("start_date")),
+        _campaign_dt(data.get("end_date")),
         data.get("responsible_person_id"),
         campaign_id,
     )
@@ -185,10 +202,10 @@ def patch_campaign(
         values.append(data.get("description"))
     if "start_date" in data:
         fields.append("[CampaignStartDateTime]=?")
-        values.append(data.get("start_date"))
+        values.append(_campaign_dt(data.get("start_date")))
     if "end_date" in data:
         fields.append("[CampaignEndDateTime]=?")
-        values.append(data.get("end_date"))
+        values.append(_campaign_dt(data.get("end_date")))
     if "responsible_person_id" in data:
         fields.append("[ResponsiblePerson_ID]=?")
         values.append(data.get("responsible_person_id"))
@@ -383,10 +400,14 @@ def list_campaign_samples(conn: pyodbc.Connection, campaign_id: int, sample_id: 
 def patch_sample(conn: pyodbc.Connection, sample_id: int, data: dict) -> None:
     if not data:
         return
+    vals = [
+        to_utc_naive(data[k]) if k in ("sample_datetime_start", "sample_datetime_end") else data[k]
+        for k in data
+    ]
     cursor = conn.cursor()
     cursor.execute(
         f"UPDATE [dbo].[Sample] SET {', '.join(f'[{_SAMPLE_COLUMNS[k]}] = ?' for k in data)} WHERE [Sample_ID] = ?",
-        *data.values(),
+        *vals,
         sample_id,
     )
     conn.commit()
@@ -757,7 +778,8 @@ def get_campaign_overview(conn: pyodbc.Connection, campaign_id: int) -> dict:
         campaign_id,
     )
     das = [
-        {"id": r[0], "name": r[1], "kind": r[2], "valid_from": r[3]}
+        {"id": r[0], "name": r[1], "kind": r[2],
+         "valid_from": attach_utc(r[3]) if r[3] is not None else None}
         for r in cur.fetchall()
     ]
 
@@ -871,7 +893,10 @@ def get_campaign_overview(conn: pyodbc.Connection, campaign_id: int) -> dict:
     annotations = [
         {
             "id": r[0], "kind": r[1], "color": r[2], "title": r[3],
-            "comment": r[4], "start_time": r[5], "end_time": r[6], "anchor": r[7],
+            "comment": r[4],
+            "start_time": attach_utc(r[5]) if r[5] is not None else None,
+            "end_time": attach_utc(r[6]) if r[6] is not None else None,
+            "anchor": r[7],
         }
         for r in cur.fetchall()
     ]
@@ -898,7 +923,8 @@ def get_campaign_overview(conn: pyodbc.Connection, campaign_id: int) -> dict:
     )
     freshness = [
         {"stream_id": r[0], "kind": "sensor", "label": r[1],
-         "first_point": r[2], "last_point": r[3]}
+         "first_point": attach_utc(r[2]) if r[2] is not None else None,
+         "last_point": attach_utc(r[3]) if r[3] is not None else None}
         for r in cur.fetchall()
     ]
     cur.execute(
@@ -915,7 +941,8 @@ def get_campaign_overview(conn: pyodbc.Connection, campaign_id: int) -> dict:
     )
     freshness += [
         {"stream_id": r[0], "kind": "lab", "label": r[1],
-         "first_point": r[2], "last_point": r[3]}
+         "first_point": attach_utc(r[2]) if r[2] is not None else None,
+         "last_point": attach_utc(r[3]) if r[3] is not None else None}
         for r in cur.fetchall()
     ]
 
