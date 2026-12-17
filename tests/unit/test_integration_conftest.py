@@ -107,7 +107,7 @@ class TestScratchDbGuardAndProxy:
 
     def test_rollback_proxy_savepoint_and_noop_close(self):
         raw = _FakeConn()
-        proxy = integration_conftest._RollbackConnectionProxy(raw)
+        proxy = integration_conftest._RollbackConnectionProxy(raw)  # type: ignore[arg-type]
 
         proxy.rollback()
         assert raw.outer_rollbacks == 1
@@ -132,7 +132,7 @@ class TestNoSkipGuard:
         )
         session = SimpleNamespace(exitstatus=0)
         try:
-            integration_conftest.pytest_sessionfinish(session, 0)
+            integration_conftest.pytest_sessionfinish(session, 0)  # type: ignore[arg-type]
             assert session.exitstatus == pytest.ExitCode.TESTS_FAILED
         finally:
             integration_conftest._INTEGRATION_SKIPPED.clear()

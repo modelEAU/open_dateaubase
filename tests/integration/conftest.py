@@ -16,17 +16,20 @@ import sys
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 import yaml
 
-try:
+if TYPE_CHECKING:
     import pyodbc
+else:
+    try:
+        import pyodbc
+    except ImportError:
+        pyodbc = None
 
-    PYODBC_AVAILABLE = True
-except ImportError:
-    pyodbc = None  # type: ignore[assignment]
-    PYODBC_AVAILABLE = False
+PYODBC_AVAILABLE = pyodbc is not None
 
 from api.config import settings
 
