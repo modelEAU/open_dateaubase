@@ -138,6 +138,7 @@ table:
     - name: UQ_Sample_Identity
       columns:
         [
+          OrgId,
           SamplingPoint_ID,
           SampleDateTimeStart,
           SampleKind_ID,
@@ -160,7 +161,7 @@ table:
 
   indexes:
     - name: UQ_Sample_MasterStandardLot
-      columns: [Identifier, SampleKind_ID]
+      columns: [OrgId, Identifier, SampleKind_ID]
       unique: true
       filter: "[SampleKind_ID] = 3 AND [Identifier] IS NOT NULL"
       description: "A master standard lot is one sample. Filtered index."

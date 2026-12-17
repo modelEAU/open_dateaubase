@@ -154,7 +154,7 @@ def test_derived_outputs_are_identified_by_step_parameter_and_kind(ddl):
     # raw channels keep their tag identity; a derived channel has no tag to compare
     assert (
         "CREATE UNIQUE INDEX [UQ_Channel_SignalStream] ON [dbo].[Channel] "
-        "([SignalInterface_ID], [TagName], [Parameter_ID], [DataProvenanceKind_ID]) WHERE [ProducedByStep_ID] IS NULL;"
+        "([OrgId], [SignalInterface_ID], [TagName], [Parameter_ID], [DataProvenanceKind_ID]) WHERE [ProducedByStep_ID] IS NULL;"
     ) in ddl
 
 

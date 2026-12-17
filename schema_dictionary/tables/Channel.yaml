@@ -210,7 +210,7 @@ table:
 
   indexes:
     - name: UQ_Channel_SignalStream
-      columns: [SignalInterface_ID, TagName, Parameter_ID, DataProvenanceKind_ID]
+      columns: [OrgId, SignalInterface_ID, TagName, Parameter_ID, DataProvenanceKind_ID]
       unique: true
       filter: "[ProducedByStep_ID] IS NULL"
       description: >

@@ -160,7 +160,7 @@ table:
   indexes:
     - name: UQ_Event_Identity
       columns:
-        [EventKind_ID, Channel_ID, Equipment_ID, SignalInterface_ID, DataAcquisitionSystem_ID,
+        [OrgId, EventKind_ID, Channel_ID, Equipment_ID, SignalInterface_ID, DataAcquisitionSystem_ID,
          SamplingPoint_ID, ProcessUnit_ID, Site_ID, Campaign_ID, EventDateTimeStart]
       unique: true
       description: >

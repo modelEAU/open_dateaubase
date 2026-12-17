@@ -107,7 +107,7 @@ table:
 
   indexes:
     - name: UQ_ProcessingStep_Reconstruction
-      columns: [MethodName, MethodParametersHash]
+      columns: [OrgId, MethodName, MethodParametersHash]
       unique: true
       filter: "[OperationKind_ID] = 8"
       description: >
