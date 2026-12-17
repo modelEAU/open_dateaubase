@@ -33,7 +33,11 @@ class ChannelOut(BaseModel):
 
 
 class ChannelIn(BaseModel):
-    """Channel input schema for create/update operations."""
+    """Channel input schema for create/update operations.
+
+    ``unit_id`` is accepted on creation and ignored on update (``Channel.Unit_ID``
+    is strictly immutable once created).
+    """
 
     signal_interface_id: int | None = None
     tag_name: str | None = None
@@ -44,6 +48,7 @@ class ChannelIn(BaseModel):
     data_provenance_kind_id: int | None = None
     produced_by_step_id: int | None = None
     value_kind_id: int | None = None
+    unit_id: int | None = None
 
 
 class ChannelLookupOut(BaseModel):

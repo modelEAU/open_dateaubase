@@ -11,6 +11,7 @@ import uuid
 from pathlib import Path
 
 import pytest
+import yaml
 
 pyodbc = pytest.importorskip("pyodbc")
 
@@ -86,20 +87,24 @@ def fresh_org(odbc_str):
     raw.close()
 
 
-_V280_SCRIPTS = [
-    Path(__file__).parent.parent.parent / "sql_generation_scripts" / f"v2.8.0_{part}_mssql.sql"
+_ROOT = Path(__file__).parent.parent.parent
+_SCHEMA_VERSION = str(
+    yaml.safe_load((_ROOT / "schema_dictionary" / "version.yaml").read_text())["schema_version"]
+)
+_INIT_SCRIPTS = [
+    _ROOT / "sql_generation_scripts" / f"v{_SCHEMA_VERSION}_{part}_mssql.sql"
     for part in ("create", "seed", "security")
 ]
 
 
 @pytest.fixture(scope="module")
 def db(odbc_str):
-    """A scratch database holding the v2.8.0 schema, one organization and one site."""
+    """A scratch database holding the current schema version, one organization and one site."""
     name = f"records_{uuid.uuid4().hex[:8]}"
     master = pyodbc.connect(re.sub(r"DATABASE=[^;]*;", "DATABASE=master;", odbc_str), autocommit=True)
     master.execute(f"CREATE DATABASE [{name}]")
     conn = pyodbc.connect(re.sub(r"DATABASE=[^;]*;", f"DATABASE={name};", odbc_str), autocommit=True)
-    for script in _V280_SCRIPTS:
+    for script in _INIT_SCRIPTS:
         _run(conn, script)
     _run(
         conn,

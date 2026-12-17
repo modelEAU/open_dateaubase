@@ -350,13 +350,30 @@ def insert_channel(conn: pyodbc.Connection, data: dict) -> dict | None:
     return get_channel_by_id(conn, new_id)
 
 
+def is_valid_parameter_unit(
+    conn: pyodbc.Connection, parameter_id: int, unit_id: int
+) -> bool:
+    """Return True if *(parameter_id, unit_id)* is permitted in ParameterHasUnit."""
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT 1 FROM [dbo].[ParameterHasUnit]"
+        " WHERE [Parameter_ID] = ? AND [Unit_ID] = ?",
+        parameter_id,
+        unit_id,
+    )
+    return cursor.fetchone() is not None
+
+
 def update_channel(conn: pyodbc.Connection, channel_id: int, data: dict) -> dict | None:
-    """Update an existing channel and return the updated record."""
+    """Update an existing channel and return the updated record.
+
+    ``Unit_ID`` is strictly immutable after creation and is never modified here.
+    """
     cursor = conn.cursor()
     cursor.execute(
         "UPDATE [dbo].[Channel]"
         " SET [SignalInterface_ID]=?, [TagName]=?, [ParentChannel_ID]=?, "
-        "[ChannelKind_ID]=?, [Parameter_ID]=?, [DataProvenanceKind_ID]=?, [ProducedByStep_ID]=?, [ValueKind_ID]=?, [Unit_ID]=?"
+        "[ChannelKind_ID]=?, [Parameter_ID]=?, [DataProvenanceKind_ID]=?, [ProducedByStep_ID]=?, [ValueKind_ID]=?"
         " WHERE [Stream_ID]=?",
         data.get("signal_interface_id"),
         data.get("tag_name"),
@@ -366,7 +383,6 @@ def update_channel(conn: pyodbc.Connection, channel_id: int, data: dict) -> dict
         data.get("data_provenance_kind_id"),
         data.get("produced_by_step_id"),
         data.get("value_kind_id") or 1,
-        data.get("unit_id"),
         channel_id,
     )
     # The port is no longer a Channel column (F3): reflect a provided port change

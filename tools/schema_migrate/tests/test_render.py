@@ -559,3 +559,36 @@ def test_composite_foreign_key_is_one_constraint_and_diffed():
     old = {"Child": _table("Child", child["table"]["columns"])}
     diff = diff_schemas(old, {"Child": child})
     assert [fk["constraint_name"] for fk in diff.new_fks["Child"]] == ["FK_Child_Parent"]
+
+
+def test_added_computed_column_with_composite_fk_separates_batch_with_go_and_drops_fk_before_column():
+    old = {
+        "Parent": _table("Parent", [_col("A", nullable=False), _col("B", nullable=False)]),
+        "Child": _table("Child", [_col("ID", nullable=False), _col("A"), _col("B")]),
+    }
+    new = {
+        "Parent": old["Parent"],
+        "Child": _table(
+            "Child",
+            [
+                _col("ID", nullable=False),
+                _col("A"),
+                _col("B"),
+                _col("CompA", computed="CASE WHEN [A] IS NULL THEN NULL ELSE [A] END", persisted=True),
+            ],
+        ),
+    }
+    new["Child"]["table"]["foreign_keys"] = [
+        {"name": "FK_Child_Parent", "columns": ["CompA", "B"], "ref_table": "Parent", "ref_columns": ["A", "B"]}
+    ]
+    diff = diff_schemas(old, new)
+    fwd, rbk = render_migration(diff, new, "1.0.0", "1.1.0", "mssql", old_schema=old)
+
+    add_col_pos = fwd.index("ALTER TABLE [dbo].[Child] ADD [CompA]")
+    add_fk_pos = fwd.index("ADD CONSTRAINT [FK_Child_Parent]")
+    between = fwd[add_col_pos:add_fk_pos]
+    assert "\nGO\n" in between
+
+    drop_fk_pos = rbk.index("DROP CONSTRAINT [FK_Child_Parent]")
+    drop_col_pos = rbk.index("DROP COLUMN [CompA]")
+    assert drop_fk_pos < drop_col_pos

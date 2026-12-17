@@ -123,6 +123,22 @@ table:
         table: Organization
         column: Organization_ID
 
+    - name: UnitParameter_ID
+      logical_type: integer
+      nullable: true
+      computed: "CASE WHEN [ValueKind_ID] = 4 THEN NULL ELSE [Parameter_ID] END"
+      persisted: true
+      description: >
+        Derived, never written: Parameter_ID for non-image lab series
+        (ValueKind_ID <> 4), and NULL for Image series, allowing a nullable
+        composite FK to ParameterHasUnit.
+
+  foreign_keys:
+    - name: FK_AnalysisSeries_ParameterHasUnit
+      columns: [UnitParameter_ID, Unit_ID]
+      ref_table: ParameterHasUnit
+      ref_columns: [Parameter_ID, Unit_ID]
+
   primary_key: [Stream_ID]
   unique_constraints:
     - name: UQ_AnalysisSeries_Identity

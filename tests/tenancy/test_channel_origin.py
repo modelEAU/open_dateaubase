@@ -20,7 +20,7 @@ pyodbc = pytest.importorskip("pyodbc")
 from api.v1.repositories import channel_repository, ingestion_repository  # noqa: E402
 from open_dateaubase.meteaudata_bridge import record_processing  # noqa: E402
 
-TURBIDITY, AMMONIUM, MG_PER_L, SENSOR = 9, 11, 1, 1
+TURBIDITY, AMMONIUM, NTU, MG_PER_L, SENSOR = 9, 11, 2, 1, 1
 
 
 class Bench:
@@ -49,7 +49,7 @@ class Bench:
             signal_interface_id=interface or self.interface(),
             tag_name=tag,
             parameter_id=parameter,
-            unit_id=MG_PER_L,
+            unit_id=NTU if parameter == TURBIDITY else MG_PER_L,
             data_provenance_id=SENSOR,
         )
 

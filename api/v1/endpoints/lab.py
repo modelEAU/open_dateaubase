@@ -9,7 +9,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 
 from api.database import get_db
-from ..repositories import ingestion_repository
+from ..repositories import channel_repository, ingestion_repository
 from ..schemas.ingestion import (
     AnalysisSeriesCreateRequest,
     AnalysisSeriesLookupItem,
@@ -74,6 +74,16 @@ def create_analysis_series(
     The identity constraint is (Parameter_ID, SamplingPoint_ID, ValueKind_ID,
     Laboratory_ID).
     """
+    if body.value_kind_id != 4 and not channel_repository.is_valid_parameter_unit(
+        conn, body.parameter_id, body.unit_id
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Unit {body.unit_id} is not valid for parameter "
+                f"{body.parameter_id} (ParameterHasUnit)."
+            ),
+        )
     try:
         series_id = ingestion_repository.create_analysis_series(
             conn,

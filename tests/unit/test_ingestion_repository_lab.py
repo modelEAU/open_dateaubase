@@ -33,8 +33,8 @@ def _executed_sql(cursor: MagicMock) -> str:
 
 class TestFindOrCreateAnalysisSeries:
     def test_returns_existing_stream_id_when_series_found(self):
-        # find SELECT returns the existing Stream_ID (AnalysisSeries PK).
-        conn, cursor = _conn_with_fetchone([(42,)])
+        # find SELECT returns the existing (Stream_ID, Unit_ID) row.
+        conn, cursor = _conn_with_fetchone([(42, 5)])
 
         series_id = ingestion_repository.find_or_create_analysis_series(
             conn,
@@ -381,8 +381,8 @@ class TestFindOrCreateSensorMetadata:
         conn.commit.assert_called_once()
 
     def test_returns_existing_stream_id_without_inserting(self):
-        # find SELECT returns an existing (Stream_ID, Unit_ID) row.
-        conn, cursor = _conn_with_fetchone([(777, 5)])
+        # find SELECT returns an existing (Stream_ID, Unit_ID, ValueKind_ID) row.
+        conn, cursor = _conn_with_fetchone([(777, 5, 1)])
 
         stream_id = ingestion_repository.find_or_create_sensor_metadata(
             conn,

@@ -20,6 +20,7 @@ from app.api_client import (
     list_channel_roles,
     list_parameters_lookup,
     list_signal_interfaces_lookup,
+    list_units_lookup,
     update_channel,
 )
 from app.components.form_dialog import create_form_dialog, edit_form_dialog
@@ -36,6 +37,7 @@ try:
         signal_interfaces_lookup = list_signal_interfaces_lookup()
         parameters_lookup = list_parameters_lookup()
         channel_roles_lookup = list_channel_roles()
+        units_lookup = list_units_lookup()
 except APIError as e:
     st.error(f"Cannot load lookup data: {e.message}")
     st.stop()
@@ -53,6 +55,9 @@ parameter_options = [
 ]
 channel_role_options = [
     {"id": cr["channel_kind_id"], "label": cr["name"]} for cr in channel_roles_lookup
+]
+unit_options = [
+    {"id": u["unit_id"], "label": u["unit"]} for u in units_lookup
 ]
 
 # Filter section
@@ -175,6 +180,8 @@ _OVERLAYS = {
         "help": "Processing step that produced this channel (for derived channels)"},
     "value_kind_id": {"type": "number", "label": "Value Kind",
         "help": "Shape of stored values (1=Scalar, 2=Vector, 3=Matrix, 4=Image)"},
+    "unit_id": {"type": "select", "options": unit_options, "label": "Unit",
+        "help": "Unit of measurement for values stored in this channel (immutable once created)"},
 }
 _FORM_FIELDS = []
 for _f in get_form_fields("channel"):
@@ -182,6 +189,7 @@ for _f in get_form_fields("channel"):
     _f.pop("options_fn", None)
     _f.update(_OVERLAYS.get(_f["name"], {}))
     _FORM_FIELDS.append(_f)
+_EDIT_FORM_FIELDS = [f for f in _FORM_FIELDS if f["name"] != "unit_id"]
 
 # Action buttons
 col1, col2, col3 = st.columns([1, 1, 8])
@@ -229,7 +237,7 @@ with col2:
         if selected_item:
             edit_form_dialog(
                 item_data=selected_item,
-                fields=_FORM_FIELDS,
+                fields=_EDIT_FORM_FIELDS,
                 on_submit=lambda data: handle_update_channel(
                     selected_item["channel_id"], data
                 ),

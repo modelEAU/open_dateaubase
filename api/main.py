@@ -119,6 +119,12 @@ _CONSTRAINT_MEANINGS = {
         "The parent channel must be a Value channel on the same signal interface as the "
         "Status, Alarm or Uncertainty channel that names it."
     ),
+    "FK_Channel_ParameterHasUnit": (
+        "The selected unit is not permitted for this channel's parameter (ParameterHasUnit)."
+    ),
+    "FK_AnalysisSeries_ParameterHasUnit": (
+        "The selected unit is not permitted for this analysis series's parameter (ParameterHasUnit)."
+    ),
 }
 
 _CONSTRAINT_NAME = re.compile(r"(?:constraint|unique index) ['\"]([^'\"]+)['\"]")

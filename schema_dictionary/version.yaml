@@ -1,9 +1,7 @@
-schema_version: "2.8.0"
+schema_version: "2.9.0"
 description: >
-  Calibration and validation: calibration readings and curves on events;
-  standards and in situ measurements without a sampling point; lab analyses
-  linked to equipment and lab experiments to events; reconstructed series
-  identified by their recipe. A channel's parent is only the value channel a
-  sub-signal accompanies. EventKind gains WeatherEvent and Failure. Each login
-  is linked to its person in every organization it belongs to.
-date: "2026-11-22"
+  Channel and AnalysisSeries unit integrity: composite foreign keys
+  (UnitParameter_ID, Unit_ID) -> ParameterHasUnit enforce permitted
+  parameter-unit pairs for non-image measurement streams while exempting
+  Image streams (ValueKind_ID = 4) and Status/Alarm channels (ChannelKind_ID IN (2, 3)).
+date: "2026-12-16"

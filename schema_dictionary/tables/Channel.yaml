@@ -175,11 +175,26 @@ table:
         Value (1) whenever a parent is set and NULL otherwise. It lets the
         composite foreign key to the parent also check the parent's kind.
 
+    - name: UnitParameter_ID
+      logical_type: integer
+      nullable: true
+      computed: "CASE WHEN [ValueKind_ID] = 4 OR [ChannelKind_ID] IN (2, 3) THEN NULL ELSE [Parameter_ID] END"
+      persisted: true
+      description: >
+        Derived, never written: Parameter_ID for non-image measurement channels
+        (ValueKind_ID <> 4 and ChannelKind_ID NOT IN (2, 3)), and NULL for
+        Image/Status/Alarm channels, allowing a nullable composite FK to
+        ParameterHasUnit.
+
   foreign_keys:
     - name: FK_Channel_ParentChannel
       columns: [ParentChannel_ID, SignalInterface_ID, ParentChannelKind_ID]
       ref_table: Channel
       ref_columns: [Stream_ID, SignalInterface_ID, ChannelKind_ID]
+    - name: FK_Channel_ParameterHasUnit
+      columns: [UnitParameter_ID, Unit_ID]
+      ref_table: ParameterHasUnit
+      ref_columns: [Parameter_ID, Unit_ID]
 
   unique_constraints:
     - name: UQ_Channel_ParentTarget

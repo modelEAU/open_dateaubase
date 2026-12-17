@@ -44,7 +44,7 @@ def _channel_fields() -> list[dict]:
     longer in the YAML, so re-add it explicitly to keep the form↔schema contract.
     """
     fields = load_table("Channel").build_form_fields(
-        exclude={"unit_id"}
+        overrides={"unit_id": {"options_fn": "list_units_lookup"}}
     )
     fields.append(
         {
@@ -119,7 +119,7 @@ FORM_FIELD_BUILDERS: dict[str, Callable[[], list[dict]]] = {
             }
         },
     ),
-    # ChannelIn carries no unit (a channel's unit follows its parameter);
+    # ChannelIn accepts unit_id on creation (immutable once created);
     # produced_by_step_id is included (manual link to a derived channel's step).
     "channel": _channel_fields,
     "dataset": _dataset_fields,
@@ -189,7 +189,7 @@ FORM_FIELD_BUILDERS: dict[str, Callable[[], list[dict]]] = {
     "parameter": _yaml(
         "Parameter", exclude={"qudt_quantity_kind_iri", "value_kind_id"}
     ),
-    # ChannelIn carries no unit (a channel's unit follows its parameter); the
+    # ChannelIn accepts unit_id on creation (immutable once created); the
     # port is re-added by _channel_fields (dropped from YAML by F3).
     "channel": _channel_fields,
     "dataset": _dataset_fields,

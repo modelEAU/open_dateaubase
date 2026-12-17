@@ -34,6 +34,8 @@ Review status is a point-level attribute on LabAnalysis (added in a later slice)
 | Campaign_ID | INT | - |  | <span id="Campaign_ID"></span>Campaign this series belongs to; scopes the series to a specific monitoring campaign | FK → [Campaign.Campaign_ID](#Campaign) |
 | Description | NVARCHAR(MAX) | - |  | <span id="Description"></span>Free-text notes about this analysis series | - |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
+| UnitParameter_ID | INT | - |  | <span id="UnitParameter_ID"></span>Derived, never written: Parameter_ID for non-image lab series (ValueKind_ID <> 4), and NULL for Image series, allowing a nullable composite FK to ParameterHasUnit.
+ | - |
 
 <span id="AnalysisSeriesAxis"></span>
 
@@ -333,6 +335,8 @@ Raw/ingested channels have SignalInterface_ID and TagName NOT NULL and ProducedB
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 | OwnerAccount_ID | INT | - |  | <span id="OwnerAccount_ID"></span>User account that owns the row and may edit it besides org admins; defaults to the creating user, changed only by an org admin | FK → [UserAccount.UserAccount_ID](#UserAccount)<br>Default: `CAST(SESSION_CONTEXT(N'UserId') AS int)` |
 | ParentChannelKind_ID | INT | - |  | <span id="ParentChannelKind_ID"></span>Derived, never written: the ChannelKind the parent must have, which is Value (1) whenever a parent is set and NULL otherwise. It lets the composite foreign key to the parent also check the parent's kind.
+ | - |
+| UnitParameter_ID | INT | - |  | <span id="UnitParameter_ID"></span>Derived, never written: Parameter_ID for non-image measurement channels (ValueKind_ID <> 4 and ChannelKind_ID NOT IN (2, 3)), and NULL for Image/Status/Alarm channels, allowing a nullable composite FK to ParameterHasUnit.
  | - |
 
 <span id="ChannelAxis"></span>

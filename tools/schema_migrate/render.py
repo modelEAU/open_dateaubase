@@ -470,6 +470,8 @@ def render_migration(
                 fwd.append(f"ALTER TABLE [{schema}].[{table_name}] ADD {col_def};")
             else:
                 fwd.append(f'ALTER TABLE "{schema}"."{table_name}" ADD COLUMN {col_def};')
+    if platform == "mssql" and diff.new_columns:
+        fwd.append("GO")
 
     # ── ALTER COLUMN ─────────────────────────────────────────────────────────
     for table_name, alterations in diff.altered_columns.items():
