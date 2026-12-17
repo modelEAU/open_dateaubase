@@ -61,7 +61,7 @@
     Hostname or IP the self-signed TLS cert is issued for (defaults to this
     machine's hostname). Set this to whatever address browsers actually use to
     reach the box (e.g. its LAN/public IP) so the cert matches, e.g.
-    -SslCommonName 132.203.190.77.
+    -SslCommonName 203.0.113.10.
 
 .PARAMETER LogViewerPort
     Local port OpenObserve (the log viewer) binds to on 127.0.0.1; exposed only

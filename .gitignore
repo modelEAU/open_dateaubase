@@ -1,8 +1,7 @@
-# Environment files
+# Environment files (ignore all .env* secrets, keep *.example templates)
 .env
-.env.local
-.env.docker
-.env.staging
+.env.*
+!.env*.example
 
 # Generated importer launcher — contains the API_SERVICE_TOKEN secret
 scripts/deploy/run-importer-*.cmd
