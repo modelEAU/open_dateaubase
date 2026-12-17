@@ -108,6 +108,47 @@ GO
 ALTER TABLE [dbo].[Person] DROP COLUMN [Role];
 GO
 
+-- Rename Parameter.ENVO_IRI -> Ontology_IRI and update seeded ontology IRIs (SCI-01).
+IF COL_LENGTH('dbo.Parameter', 'ENVO_IRI') IS NOT NULL
+   AND COL_LENGTH('dbo.Parameter', 'Ontology_IRI') IS NULL
+BEGIN
+    EXEC sp_rename N'dbo.Parameter.ENVO_IRI', N'Ontology_IRI', N'COLUMN';
+END
+GO
+
+IF COL_LENGTH('dbo.Parameter', 'Ontology_IRI') IS NOT NULL
+BEGIN
+    EXEC sp_executesql N'
+UPDATE [dbo].[Parameter] SET [Ontology_IRI] = NULL
+    WHERE [Parameter_ID] = 1 AND [Ontology_IRI] = N''http://purl.obolibrary.org/obo/ENVO_01001502'';
+UPDATE [dbo].[Parameter] SET [Ontology_IRI] = NULL
+    WHERE [Parameter_ID] = 2 AND [Ontology_IRI] = N''http://purl.obolibrary.org/obo/ENVO_01000632'';
+UPDATE [dbo].[Parameter] SET [Ontology_IRI] = N''http://purl.obolibrary.org/obo/PATO_0001842''
+    WHERE [Parameter_ID] = 3 AND [Ontology_IRI] = N''http://purl.obolibrary.org/obo/ENVO_09200019'';
+UPDATE [dbo].[Parameter] SET [Ontology_IRI] = N''http://purl.obolibrary.org/obo/ENVO_09200014''
+    WHERE [Parameter_ID] = 4 AND [Ontology_IRI] = N''http://purl.obolibrary.org/obo/ENVO_01001501'';
+UPDATE [dbo].[Parameter] SET [Ontology_IRI] = N''http://purl.obolibrary.org/obo/PATO_0001757''
+    WHERE [Parameter_ID] = 5 AND [Ontology_IRI] = N''http://purl.obolibrary.org/obo/ENVO_09200010'';
+UPDATE [dbo].[Parameter] SET [Ontology_IRI] = N''http://purl.obolibrary.org/obo/CHEBI_15379''
+    WHERE [Parameter_ID] = 8 AND [Ontology_IRI] = N''http://purl.obolibrary.org/obo/ENVO_01001111'';
+UPDATE [dbo].[Parameter] SET [Ontology_IRI] = NULL
+    WHERE [Parameter_ID] = 9 AND [Ontology_IRI] = N''http://purl.obolibrary.org/obo/ENVO_01001573'';
+UPDATE [dbo].[Parameter] SET [Ontology_IRI] = N''http://purl.obolibrary.org/obo/CHEBI_28938''
+    WHERE [Parameter_ID] = 11 AND [Ontology_IRI] = N''http://purl.obolibrary.org/obo/CHEBI_49786'';
+UPDATE [dbo].[Parameter] SET [Ontology_IRI] = N''http://purl.obolibrary.org/obo/PATO_0001574''
+    WHERE [Parameter_ID] = 14 AND [Ontology_IRI] = N''http://purl.obolibrary.org/obo/ENVO_01001020'';
+UPDATE [dbo].[Parameter] SET [Ontology_IRI] = N''http://purl.obolibrary.org/obo/PATO_0001595''
+    WHERE [Parameter_ID] = 15 AND [Ontology_IRI] IS NULL;
+UPDATE [dbo].[Parameter] SET [Ontology_IRI] = N''http://purl.obolibrary.org/obo/CHEBI_29103''
+    WHERE [Parameter_ID] = 17 AND [Ontology_IRI] IS NULL;
+UPDATE [dbo].[Parameter] SET [Ontology_IRI] = N''http://purl.obolibrary.org/obo/CHEBI_16301''
+    WHERE [Parameter_ID] = 19 AND [Ontology_IRI] IS NULL;
+UPDATE [dbo].[Parameter] SET [Ontology_IRI] = N''http://purl.obolibrary.org/obo/PATO_0001574''
+    WHERE [Parameter_ID] = 21 AND [Ontology_IRI] IS NULL;
+';
+END
+GO
+
 INSERT INTO [dbo].[SchemaVersion] ([Version], [Description]) VALUES (N'2.9.0', N'Channel and AnalysisSeries unit integrity: composite foreign keys (UnitParameter_ID, Unit_ID) -> ParameterHasUnit enforce permitted parameter-unit pairs for non-image measurement streams while exempting Image streams (ValueKind_ID = 4) and Status/Alarm channels (ChannelKind_ID IN (2, 3)).');
 GO
 

@@ -1,0 +1,175 @@
+_format_version: "1.0"
+# Pinned verified-label manifest for every non-null ontology IRI referenced in
+# schema_dictionary/tables/Parameter.yaml and schema_dictionary/tables/Unit.yaml.
+# Re-verify live with: python scripts/verify_ontology_manifest.py
+iris:
+  # --- OBO Terms (EBI OLS4) ---
+  "http://purl.obolibrary.org/obo/CHEBI_15379":
+    label: "dioxygen"
+    ontology: "chebi"
+    verified_date: "2026-12-17"
+    status: "verified"
+  "http://purl.obolibrary.org/obo/CHEBI_16301":
+    label: "nitrite"
+    ontology: "chebi"
+    verified_date: "2026-12-17"
+    status: "verified"
+  "http://purl.obolibrary.org/obo/CHEBI_17632":
+    label: "nitrate"
+    ontology: "chebi"
+    verified_date: "2026-12-17"
+    status: "verified"
+  "http://purl.obolibrary.org/obo/CHEBI_28938":
+    label: "ammonium"
+    ontology: "chebi"
+    verified_date: "2026-12-17"
+    status: "verified"
+  "http://purl.obolibrary.org/obo/CHEBI_29103":
+    label: "potassium(1+)"
+    ontology: "chebi"
+    verified_date: "2026-12-17"
+    status: "verified"
+  "http://purl.obolibrary.org/obo/ENVO_09200014":
+    label: "temperature of water"
+    ontology: "envo"
+    verified_date: "2026-12-17"
+    status: "verified"
+  "http://purl.obolibrary.org/obo/PATO_0001574":
+    label: "flow rate"
+    ontology: "pato"
+    verified_date: "2026-12-17"
+    status: "verified"
+  "http://purl.obolibrary.org/obo/PATO_0001595":
+    label: "depth"
+    ontology: "pato"
+    verified_date: "2026-12-17"
+    status: "verified"
+  "http://purl.obolibrary.org/obo/PATO_0001757":
+    label: "electrical conductivity"
+    ontology: "pato"
+    verified_date: "2026-12-17"
+    status: "verified"
+  "http://purl.obolibrary.org/obo/PATO_0001842":
+    label: "acidity"
+    ontology: "pato"
+    verified_date: "2026-12-17"
+    status: "verified"
+
+  # --- QUDT QuantityKinds ---
+  "http://qudt.org/vocab/quantitykind/Absorbance":
+    label: "Absorbance"
+    ontology: "qudt_quantitykind"
+    verified_date: "2026-12-17"
+    status: "verified"
+  "http://qudt.org/vocab/quantitykind/DimensionlessRatio":
+    label: "Dimensionless Ratio"
+    ontology: "qudt_quantitykind"
+    verified_date: "2026-12-17"
+    status: "verified"
+  "http://qudt.org/vocab/quantitykind/ElectricConductivity":
+    label: "Electric Conductivity"
+    ontology: "qudt_quantitykind"
+    verified_date: "2026-12-17"
+    status: "verified"
+  "http://qudt.org/vocab/quantitykind/Length":
+    label: "Length"
+    ontology: "qudt_quantitykind"
+    verified_date: "2026-12-17"
+    status: "verified"
+  "http://qudt.org/vocab/quantitykind/MassConcentration":
+    label: "Mass Concentration"
+    ontology: "qudt_quantitykind"
+    verified_date: "2026-12-17"
+    status: "verified"
+  "http://qudt.org/vocab/quantitykind/PH":
+    label: "PH"
+    ontology: "qudt_quantitykind"
+    verified_date: "2026-12-17"
+    status: "verified"
+  "http://qudt.org/vocab/quantitykind/Temperature":
+    label: "Temperature"
+    ontology: "qudt_quantitykind"
+    verified_date: "2026-12-17"
+    status: "verified"
+  "http://qudt.org/vocab/quantitykind/Turbidity":
+    label: "Turbidity"
+    ontology: "qudt_quantitykind"
+    verified_date: "2026-12-17"
+    status: "verified"
+  "http://qudt.org/vocab/quantitykind/VolumeFlowRate":
+    label: "Volume Flow Rate"
+    ontology: "qudt_quantitykind"
+    verified_date: "2026-12-17"
+    status: "verified"
+
+  # --- QUDT Units ---
+  "https://qudt.org/vocab/unit/ABSORBANCE_UNIT":
+    label: "Absorbance Unit (404 in QUDT; tracked by #98 DAT-05)"
+    ontology: "qudt_unit"
+    verified_date: "2026-12-17"
+    status: "unresolved_pending_dat05"
+  "https://qudt.org/vocab/unit/DEG_C":
+    label: "Degree Celsius"
+    ontology: "qudt_unit"
+    verified_date: "2026-12-17"
+    status: "verified"
+  "https://qudt.org/vocab/unit/M":
+    label: "Meter"
+    ontology: "qudt_unit"
+    verified_date: "2026-12-17"
+    status: "verified"
+  "https://qudt.org/vocab/unit/M-PER-HR":
+    label: "Meter per Hour"
+    ontology: "qudt_unit"
+    verified_date: "2026-12-17"
+    status: "verified"
+  "https://qudt.org/vocab/unit/M-PER-SEC":
+    label: "Meter per Second"
+    ontology: "qudt_unit"
+    verified_date: "2026-12-17"
+    status: "verified"
+  "https://qudt.org/vocab/unit/M3-PER-HR":
+    label: "Cubic Meter per Hour"
+    ontology: "qudt_unit"
+    verified_date: "2026-12-17"
+    status: "verified"
+  "https://qudt.org/vocab/unit/MicroM":
+    label: "Micrometer"
+    ontology: "qudt_unit"
+    verified_date: "2026-12-17"
+    status: "verified"
+  "https://qudt.org/vocab/unit/MilliGM-PER-L":
+    label: "Milligram per Liter"
+    ontology: "qudt_unit"
+    verified_date: "2026-12-17"
+    status: "verified"
+  "https://qudt.org/vocab/unit/MilliS-PER-CentiM":
+    label: "Millisiemens per Centimeter"
+    ontology: "qudt_unit"
+    verified_date: "2026-12-17"
+    status: "verified"
+  "https://qudt.org/vocab/unit/NTU":
+    label: "Nephelometry Turbidity Unit"
+    ontology: "qudt_unit"
+    verified_date: "2026-12-17"
+    status: "verified"
+  "https://qudt.org/vocab/unit/NanoM":
+    label: "Nanometer"
+    ontology: "qudt_unit"
+    verified_date: "2026-12-17"
+    status: "verified"
+  "https://qudt.org/vocab/unit/PERCENT":
+    label: "Percent"
+    ontology: "qudt_unit"
+    verified_date: "2026-12-17"
+    status: "verified"
+  "https://qudt.org/vocab/unit/PH":
+    label: "Acidity"
+    ontology: "qudt_unit"
+    verified_date: "2026-12-17"
+    status: "verified"
+  "https://qudt.org/vocab/unit/UNITLESS":
+    label: "Unitless"
+    ontology: "qudt_unit"
+    verified_date: "2026-12-17"
+    status: "verified"

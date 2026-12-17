@@ -122,7 +122,7 @@ def list_parameters(conn: pyodbc.Connection) -> list[dict]:
     """Return all parameters (full rows)."""
     cursor = conn.cursor()
     cursor.execute(
-        "SELECT [Parameter_ID], [Parameter], [Description], [ENVO_IRI]"
+        "SELECT [Parameter_ID], [Parameter], [Description], [Ontology_IRI]"
         " FROM [dbo].[Parameter] ORDER BY [Parameter_ID]"
     )
     return [
@@ -130,7 +130,7 @@ def list_parameters(conn: pyodbc.Connection) -> list[dict]:
             "parameter_id": row[0],
             "parameter_name": row[1],
             "description": row[2],
-            "envo_iri": row[3],
+            "ontology_iri": row[3],
         }
         for row in cursor.fetchall()
     ]
@@ -139,7 +139,7 @@ def list_parameters(conn: pyodbc.Connection) -> list[dict]:
 def get_parameter_by_id(conn: pyodbc.Connection, param_id: int) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
-        "SELECT [Parameter_ID], [Parameter], [Description], [ENVO_IRI]"
+        "SELECT [Parameter_ID], [Parameter], [Description], [Ontology_IRI]"
         " FROM [dbo].[Parameter] WHERE [Parameter_ID]=?",
         param_id,
     )
@@ -150,14 +150,14 @@ def get_parameter_by_id(conn: pyodbc.Connection, param_id: int) -> dict | None:
         "parameter_id": row[0],
         "parameter_name": row[1],
         "description": row[2],
-        "envo_iri": row[3],
+        "ontology_iri": row[3],
     }
 
 
 def get_parameter_by_name(conn: pyodbc.Connection, name: str) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
-        "SELECT [Parameter_ID], [Parameter], [Description], [ENVO_IRI], [ValueKind_ID]"
+        "SELECT [Parameter_ID], [Parameter], [Description], [Ontology_IRI], [ValueKind_ID]"
         " FROM [dbo].[Parameter] WHERE [Parameter]=?",
         name,
     )
@@ -168,7 +168,7 @@ def get_parameter_by_name(conn: pyodbc.Connection, name: str) -> dict | None:
         "parameter_id": row[0],
         "parameter_name": row[1],
         "description": row[2],
-        "envo_iri": row[3],
+        "ontology_iri": row[3],
         "value_kind_id": row[4],
     }
 
@@ -176,10 +176,10 @@ def get_parameter_by_name(conn: pyodbc.Connection, name: str) -> dict | None:
 def insert_parameter(conn: pyodbc.Connection, data: dict) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
-        "INSERT INTO [dbo].[Parameter] ([Parameter], [Description], [ENVO_IRI]) VALUES (?, ?, ?)",
+        "INSERT INTO [dbo].[Parameter] ([Parameter], [Description], [Ontology_IRI]) VALUES (?, ?, ?)",
         data.get("parameter"),
         data.get("description"),
-        data.get("envo_iri"),
+        data.get("ontology_iri"),
     )
     cursor.execute("SELECT @@IDENTITY")
     _row = cursor.fetchone()
@@ -193,11 +193,11 @@ def update_parameter(conn: pyodbc.Connection, param_id: int, data: dict) -> dict
     cursor = conn.cursor()
     cursor.execute(
         "UPDATE [dbo].[Parameter]"
-        " SET [Parameter]=?, [Description]=?, [ENVO_IRI]=?"
+        " SET [Parameter]=?, [Description]=?, [Ontology_IRI]=?"
         " WHERE [Parameter_ID]=?",
         data.get("parameter"),
         data.get("description"),
-        data.get("envo_iri"),
+        data.get("ontology_iri"),
         param_id,
     )
     conn.commit()
