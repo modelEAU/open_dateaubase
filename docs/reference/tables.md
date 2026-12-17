@@ -1486,7 +1486,7 @@ Stores the SI units of measurement (or other relevant units) corresponding to th
 | Unit_ID | INT **(PK)** | - | ✓ | <span id="Unit_ID"></span>A unique ID is generated automatically by the database | - |
 | Unit | NVARCHAR(100) | - |  | <span id="Unit"></span>SI-units only | - |
 | QUDT_IRI | NVARCHAR(256) | - |  | <span id="QUDT_IRI"></span>QUDT ontology IRI for the unit (e.g. https://qudt.org/vocab/unit/MilliGM-PER-L) | - |
-| UnitVector | NVARCHAR(64) | - |  | <span id="UnitVector"></span>SI unit dimension vector [m, kg, s, A, K, mol, cd] as a comma-separated string (e.g. 0,1,-3,0,0,0,0) | - |
+| UnitVector | NVARCHAR(64) | - |  | <span id="UnitVector"></span>SI unit dimension vector [m, kg, s, A, K, mol, cd] as a comma-separated string (e.g. -3,1,0,0,0,0,0) | - |
 | SI_Multiplier | FLOAT | - |  | <span id="SI_Multiplier"></span>Multiply value by this to obtain SI quantity (e.g. 0.001 for mg/L → kg/m³). NULL = no linear SI conversion. | - |
 | SI_Offset | FLOAT | - |  | <span id="SI_Offset"></span>Add this after applying SI_Multiplier (e.g. 273.15 for °C → K). NULL treated as 0. | - |
 

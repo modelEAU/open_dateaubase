@@ -152,6 +152,14 @@ GO
 INSERT INTO [dbo].[SchemaVersion] ([Version], [Description]) VALUES (N'2.9.0', N'Channel and AnalysisSeries unit integrity: composite foreign keys (UnitParameter_ID, Unit_ID) -> ParameterHasUnit enforce permitted parameter-unit pairs for non-image measurement streams while exempting Image streams (ValueKind_ID = 4) and Status/Alarm channels (ChannelKind_ID IN (2, 3)).');
 GO
 
+-- Fix Unit dimension vectors, QUDT IRI, and SI conversion factors (DAT-05)
+UPDATE [dbo].[Unit] SET [UnitVector] = N'-3,1,0,0,0,0,0' WHERE [Unit_ID] = 1 AND [Unit] = N'mg/L';
+UPDATE [dbo].[Unit] SET [QUDT_IRI] = NULL WHERE [Unit_ID] = 10 AND [Unit] = N'AU';
+UPDATE [dbo].[Unit] SET [SI_Multiplier] = 0.0002777777777777778 WHERE [Unit_ID] = 12 AND [Unit] = N'm³/h';
+UPDATE [dbo].[Unit] SET [UnitVector] = NULL, [SI_Multiplier] = NULL WHERE [Unit_ID] = 14 AND [Unit] = N'Nm³/h';
+UPDATE [dbo].[Unit] SET [SI_Multiplier] = 0.0002777777777777778 WHERE [Unit_ID] = 16 AND [Unit] = N'm/h';
+GO
+
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON);
 GO
 
