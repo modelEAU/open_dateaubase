@@ -60,6 +60,7 @@ class TestSampleReplicateDictionary:
 
     def test_sample_identity_constraint_columns(self, schema):
         assert _unique(schema["Sample"]["table"], "UQ_Sample_Identity") == [
+            "OrgId",
             "SamplingPoint_ID",
             "SampleDateTimeStart",
             "SampleKind_ID",
@@ -89,21 +90,21 @@ class TestAnalysisSeriesLaboratoryDictionary:
     def test_laboratory_joins_series_identity(self, schema):
         assert _unique(
             schema["AnalysisSeries"]["table"], "UQ_AnalysisSeries_Identity"
-        ) == ["Parameter_ID", "SamplingPoint_ID", "ValueKind_ID", "Laboratory_ID"]
+        ) == ["OrgId", "Parameter_ID", "SamplingPoint_ID", "ValueKind_ID", "Laboratory_ID"]
 
 
 class TestGeneratedDDL:
     def test_sample_replicate_column_and_constraint_are_emitted(self, ddl):
         assert "[Replicate] INT NOT NULL DEFAULT 1" in ddl
         assert (
-            "CONSTRAINT [UQ_Sample_Identity] UNIQUE ([SamplingPoint_ID], "
+            "CONSTRAINT [UQ_Sample_Identity] UNIQUE ([OrgId], [SamplingPoint_ID], "
             "[SampleDateTimeStart], [SampleKind_ID], [Replicate], "
             "[ParentSample_ID], [Identifier])" in ddl
         )
 
     def test_analysis_series_identity_includes_laboratory(self, ddl):
         assert (
-            "CONSTRAINT [UQ_AnalysisSeries_Identity] UNIQUE ([Parameter_ID], "
+            "CONSTRAINT [UQ_AnalysisSeries_Identity] UNIQUE ([OrgId], [Parameter_ID], "
             "[SamplingPoint_ID], [ValueKind_ID], [Laboratory_ID])" in ddl
         )
 

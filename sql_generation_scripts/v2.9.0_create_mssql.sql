@@ -1,6 +1,6 @@
 -- Baseline CREATE script for schema v2.9.0
 -- Platform: mssql
--- Generated: 2026-12-16 23:59:47 UTC
+-- Generated: 2026-12-17 19:57:45 UTC
 
 CREATE TABLE [dbo].[AnnotationKind] (
     [AnnotationKind_ID] INT NOT NULL,
@@ -218,7 +218,7 @@ CREATE TABLE [dbo].[AnalysisSeries] (
     [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
     [UnitParameter_ID] AS (CAST(CASE WHEN [ValueKind_ID] = 4 THEN NULL ELSE [Parameter_ID] END AS INT)) PERSISTED,
     CONSTRAINT [PK_AnalysisSeries] PRIMARY KEY ([Stream_ID]),
-    CONSTRAINT [UQ_AnalysisSeries_Identity] UNIQUE ([Parameter_ID], [SamplingPoint_ID], [ValueKind_ID], [Laboratory_ID])
+    CONSTRAINT [UQ_AnalysisSeries_Identity] UNIQUE ([OrgId], [Parameter_ID], [SamplingPoint_ID], [ValueKind_ID], [Laboratory_ID])
 );
 
 CREATE TABLE [dbo].[AnalysisSeriesAxis] (
@@ -803,7 +803,7 @@ CREATE TABLE [dbo].[Sample] (
     [HasSamplingPoint] AS (CAST(CASE WHEN [SamplingPoint_ID] IS NULL THEN 0 ELSE 1 END AS BIT)) PERSISTED NOT NULL,
     [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
     CONSTRAINT [PK_Sample] PRIMARY KEY ([Sample_ID]),
-    CONSTRAINT [UQ_Sample_Identity] UNIQUE ([SamplingPoint_ID], [SampleDateTimeStart], [SampleKind_ID], [Replicate], [ParentSample_ID], [Identifier]),
+    CONSTRAINT [UQ_Sample_Identity] UNIQUE ([OrgId], [SamplingPoint_ID], [SampleDateTimeStart], [SampleKind_ID], [Replicate], [ParentSample_ID], [Identifier]),
     CONSTRAINT [CK_Sample_KindOrSamplingPoint] CHECK ([SamplingPoint_ID] IS NOT NULL OR [SampleKind_ID] IS NOT NULL)
 );
 
@@ -1023,7 +1023,7 @@ CREATE INDEX [IX_CampaignMembership_User] ON [dbo].[CampaignMembership] ([UserAc
 
 CREATE INDEX [IX_CampaignSamplingLocation_OrgId] ON [dbo].[CampaignSamplingLocation] ([OrgId]);
 
-CREATE UNIQUE INDEX [UQ_Channel_SignalStream] ON [dbo].[Channel] ([SignalInterface_ID], [TagName], [Parameter_ID], [DataProvenanceKind_ID]) WHERE [ProducedByStep_ID] IS NULL;
+CREATE UNIQUE INDEX [UQ_Channel_SignalStream] ON [dbo].[Channel] ([OrgId], [SignalInterface_ID], [TagName], [Parameter_ID], [DataProvenanceKind_ID]) WHERE [ProducedByStep_ID] IS NULL;
 CREATE UNIQUE INDEX [UQ_Channel_StepOutput] ON [dbo].[Channel] ([ProducedByStep_ID], [Parameter_ID], [ChannelKind_ID]) WHERE [ProducedByStep_ID] IS NOT NULL;
 CREATE INDEX [IX_Channel_ParentChannel] ON [dbo].[Channel] ([ParentChannel_ID]);
 CREATE INDEX [IX_Channel_OrgId] ON [dbo].[Channel] ([OrgId]);
@@ -1071,7 +1071,7 @@ CREATE UNIQUE INDEX [UQ_EquipmentWiringHistory_ActiveRow] ON [dbo].[EquipmentWir
 CREATE INDEX [IX_EquipmentWiringHistory_Interface] ON [dbo].[EquipmentWiringHistory] ([SignalInterface_ID], [ValidFrom]);
 CREATE INDEX [IX_EquipmentWiringHistory_OrgId] ON [dbo].[EquipmentWiringHistory] ([OrgId]);
 
-CREATE UNIQUE INDEX [UQ_Event_Identity] ON [dbo].[Event] ([EventKind_ID], [Channel_ID], [Equipment_ID], [SignalInterface_ID], [DataAcquisitionSystem_ID], [SamplingPoint_ID], [ProcessUnit_ID], [Site_ID], [Campaign_ID], [EventDateTimeStart]);
+CREATE UNIQUE INDEX [UQ_Event_Identity] ON [dbo].[Event] ([OrgId], [EventKind_ID], [Channel_ID], [Equipment_ID], [SignalInterface_ID], [DataAcquisitionSystem_ID], [SamplingPoint_ID], [ProcessUnit_ID], [Site_ID], [Campaign_ID], [EventDateTimeStart]);
 CREATE INDEX [IX_Event_Equipment_Start] ON [dbo].[Event] ([Equipment_ID], [EventDateTimeStart]);
 CREATE INDEX [IX_Event_Channel_Start] ON [dbo].[Event] ([Channel_ID], [EventDateTimeStart]);
 CREATE INDEX [IX_Event_Site_Start] ON [dbo].[Event] ([Site_ID], [EventDateTimeStart]);
@@ -1108,10 +1108,10 @@ CREATE INDEX [IX_ProcessingLineage_Stream] ON [dbo].[ProcessingLineage] ([Stream
 CREATE INDEX [IX_Lineage_Step] ON [dbo].[ProcessingLineage] ([ProcessingStep_ID]);
 CREATE INDEX [IX_ProcessingLineage_OrgId] ON [dbo].[ProcessingLineage] ([OrgId]);
 
-CREATE UNIQUE INDEX [UQ_ProcessingStep_Reconstruction] ON [dbo].[ProcessingStep] ([MethodName], [MethodParametersHash]) WHERE [OperationKind_ID] = 8;
+CREATE UNIQUE INDEX [UQ_ProcessingStep_Reconstruction] ON [dbo].[ProcessingStep] ([OrgId], [MethodName], [MethodParametersHash]) WHERE [OperationKind_ID] = 8;
 CREATE INDEX [IX_ProcessingStep_OrgId] ON [dbo].[ProcessingStep] ([OrgId]);
 
-CREATE UNIQUE INDEX [UQ_Sample_MasterStandardLot] ON [dbo].[Sample] ([Identifier], [SampleKind_ID]) WHERE [SampleKind_ID] = 3 AND [Identifier] IS NOT NULL;
+CREATE UNIQUE INDEX [UQ_Sample_MasterStandardLot] ON [dbo].[Sample] ([OrgId], [Identifier], [SampleKind_ID]) WHERE [SampleKind_ID] = 3 AND [Identifier] IS NOT NULL;
 CREATE INDEX [IX_Sample_OrgId] ON [dbo].[Sample] ([OrgId]);
 
 

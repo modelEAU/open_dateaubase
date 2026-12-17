@@ -1,5 +1,43 @@
 """Schema validator: checks referential integrity and type constraints."""
 
+import re
+
+
+def _is_tenant_scoped(
+    columns: list[str],
+    col_by_name: dict[str, dict],
+    table_columns: dict[str, set[str]],
+    filter_expr: str = "",
+) -> bool:
+    """Return True if a unique key on an OrgId table is scoped to one organization.
+
+    Passes when ``OrgId`` is in ``columns`` or at least one key column is a
+    guaranteed-non-null FK to another table that owns an ``OrgId`` column.
+    """
+    if "OrgId" in columns:
+        return True
+
+    for col_name in columns:
+        col_def = col_by_name.get(col_name)
+        if not col_def:
+            continue
+        fk = col_def.get("foreign_key")
+        if not fk:
+            continue
+        ref_table = fk.get("table")
+        if "OrgId" not in table_columns.get(ref_table, set()):
+            continue
+        if col_def.get("nullable", True) is False:
+            return True
+        if filter_expr and re.search(
+            rf"(?:\[{re.escape(col_name)}\]|\b{re.escape(col_name)}\b)\s+IS\s+NOT\s+NULL",
+            filter_expr,
+            re.IGNORECASE,
+        ):
+            return True
+
+    return False
+
 
 def validate_views(views: dict[str, dict]) -> list[str]:
     """Validate a loaded views dict and return a list of error strings.
@@ -48,6 +86,8 @@ def validate_schema(schema: dict[str, dict]) -> list[str]:
     5. ``identity: true`` only on ``integer`` or ``biginteger`` columns.
     6. ``max_length`` present when ``logical_type`` is ``string``.
     7. ``precision`` and ``scale`` present when ``logical_type`` is ``decimal``.
+    8. Every unique constraint and unique index on an ``OrgId`` table is
+       tenant-scoped (contains ``OrgId`` or a non-null FK to an ``OrgId`` table).
 
     Args:
         schema: Schema dict returned by :func:`~tools.schema_migrate.loader.load_schema`.
@@ -166,6 +206,34 @@ def validate_schema(schema: dict[str, dict]) -> list[str]:
                     errors.append(
                         f"{table_name}: unique_constraint '{uq_name}' references "
                         f"column '{uq_col}' which does not exist in the table's columns list."
+                    )
+
+        # ── Check 8: tenant-scoped uniqueness on OrgId tables ────────────────
+        if "OrgId" in col_names:
+            col_by_name = {c["name"]: c for c in columns if "name" in c}
+            unique_entries = [
+                *(tbl.get("unique_constraints", []) or []),
+                *[c for c in (tbl.get("constraints", []) or []) if c.get("type") == "unique"],
+            ]
+            for uq in unique_entries:
+                uq_name = uq.get("name", "<unnamed>")
+                uq_cols = uq.get("columns", []) or []
+                if not _is_tenant_scoped(uq_cols, col_by_name, table_columns):
+                    errors.append(
+                        f"{table_name}: unique constraint '{uq_name}' must include 'OrgId' "
+                        f"(or a guaranteed non-null FK to an OrgId table)."
+                    )
+
+            for idx in tbl.get("indexes", []) or []:
+                if not idx.get("unique"):
+                    continue
+                idx_name = idx.get("name", "<unnamed>")
+                idx_cols = idx.get("columns", []) or []
+                filter_expr = idx.get("filter") or ""
+                if not _is_tenant_scoped(idx_cols, col_by_name, table_columns, filter_expr):
+                    errors.append(
+                        f"{table_name}: unique index '{idx_name}' must include 'OrgId' "
+                        f"(or a guaranteed non-null FK to an OrgId table)."
                     )
 
     return errors

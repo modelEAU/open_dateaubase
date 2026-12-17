@@ -104,7 +104,7 @@ def test_ddl_carries_uniqueness_and_range_rules(schema: dict) -> None:
     assert "UQ_CalibrationReading_Reference] UNIQUE ([Event_ID], [Channel_ID], [ReferenceObservation_ID])" in sql
     assert "CK_CalibrationCurve_Range] CHECK ([InputMin] IS NULL OR [InputMax] IS NULL OR [InputMin] < [InputMax])" in sql
     assert "[UQ_LabExperiment_Event] ON [dbo].[LabExperiment] ([Event_ID]) WHERE [Event_ID] IS NOT NULL" in sql
-    assert "[UQ_Sample_MasterStandardLot] ON [dbo].[Sample] ([Identifier], [SampleKind_ID])" in sql
+    assert "[UQ_Sample_MasterStandardLot] ON [dbo].[Sample] ([OrgId], [Identifier], [SampleKind_ID])" in sql
 
 
 def test_a_reconstruction_run_is_identified_by_its_recipe(schema: dict) -> None:
@@ -114,7 +114,7 @@ def test_a_reconstruction_run_is_identified_by_its_recipe(schema: dict) -> None:
     sql = render_create_script(schema, version="0.0.0", platform="mssql")
     assert (
         "[UQ_ProcessingStep_Reconstruction] ON [dbo].[ProcessingStep] "
-        "([MethodName], [MethodParametersHash]) WHERE [OperationKind_ID] = 8"
+        "([OrgId], [MethodName], [MethodParametersHash]) WHERE [OperationKind_ID] = 8"
     ) in sql
     assert "[MethodParametersHash] AS (CAST(HASHBYTES('SHA2_256', [MethodParameters]) AS VARBINARY(32))) PERSISTED" in sql
     assert "CK_ProcessingStep_ReconstructionRecipe] CHECK ([OperationKind_ID] <> 8 OR ([MethodName] IS NOT NULL AND [MethodParameters] IS NOT NULL))" in sql

@@ -67,6 +67,7 @@ class TestAnalysisSeriesSharedPKDictionary:
         uqs = {u["name"]: u for u in analysis_series.get("unique_constraints", [])}
         assert "UQ_AnalysisSeries_Identity" in uqs
         assert uqs["UQ_AnalysisSeries_Identity"]["columns"] == [
+            "OrgId",
             "Parameter_ID",
             "SamplingPoint_ID",
             "ValueKind_ID",
@@ -102,7 +103,7 @@ class TestAnalysisSeriesSharedPKDDL:
         # and plus Laboratory_ID (v2.4.0).
         assert (
             "CONSTRAINT [UQ_AnalysisSeries_Identity] UNIQUE "
-            "([Parameter_ID], [SamplingPoint_ID], [ValueKind_ID], [Laboratory_ID])"
+            "([OrgId], [Parameter_ID], [SamplingPoint_ID], [ValueKind_ID], [Laboratory_ID])"
         ) in sql
 
         # ProcessingKind_ID is gone from the AnalysisSeries DDL entirely.

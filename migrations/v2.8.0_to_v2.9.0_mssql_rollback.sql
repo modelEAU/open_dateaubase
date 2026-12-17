@@ -44,6 +44,32 @@ GO
 ALTER TABLE [dbo].[Channel] DROP COLUMN [UnitParameter_ID];
 GO
 
+-- Restore v2.8.0 unique constraints and indexes (without leading [OrgId]).
+IF EXISTS (SELECT 1 FROM sys.key_constraints WHERE [name] = N'UQ_AnalysisSeries_Identity' AND [parent_object_id] = OBJECT_ID(N'dbo.AnalysisSeries'))
+    ALTER TABLE [dbo].[AnalysisSeries] DROP CONSTRAINT [UQ_AnalysisSeries_Identity];
+ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT [UQ_AnalysisSeries_Identity] UNIQUE ([Parameter_ID], [SamplingPoint_ID], [ValueKind_ID], [Laboratory_ID]);
+
+IF EXISTS (SELECT 1 FROM sys.key_constraints WHERE [name] = N'UQ_Sample_Identity' AND [parent_object_id] = OBJECT_ID(N'dbo.Sample'))
+    ALTER TABLE [dbo].[Sample] DROP CONSTRAINT [UQ_Sample_Identity];
+ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [UQ_Sample_Identity] UNIQUE ([SamplingPoint_ID], [SampleDateTimeStart], [SampleKind_ID], [Replicate], [ParentSample_ID], [Identifier]);
+
+IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Sample_MasterStandardLot' AND [object_id] = OBJECT_ID(N'dbo.Sample'))
+    DROP INDEX [UQ_Sample_MasterStandardLot] ON [dbo].[Sample];
+CREATE UNIQUE INDEX [UQ_Sample_MasterStandardLot] ON [dbo].[Sample] ([Identifier], [SampleKind_ID]) WHERE [SampleKind_ID] = 3 AND [Identifier] IS NOT NULL;
+
+IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_ProcessingStep_Reconstruction' AND [object_id] = OBJECT_ID(N'dbo.ProcessingStep'))
+    DROP INDEX [UQ_ProcessingStep_Reconstruction] ON [dbo].[ProcessingStep];
+CREATE UNIQUE INDEX [UQ_ProcessingStep_Reconstruction] ON [dbo].[ProcessingStep] ([MethodName], [MethodParametersHash]) WHERE [OperationKind_ID] = 8;
+
+IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Event_Identity' AND [object_id] = OBJECT_ID(N'dbo.Event'))
+    DROP INDEX [UQ_Event_Identity] ON [dbo].[Event];
+CREATE UNIQUE INDEX [UQ_Event_Identity] ON [dbo].[Event] ([EventKind_ID], [Channel_ID], [Equipment_ID], [SignalInterface_ID], [DataAcquisitionSystem_ID], [SamplingPoint_ID], [ProcessUnit_ID], [Site_ID], [Campaign_ID], [EventDateTimeStart]);
+
+IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Channel_SignalStream' AND [object_id] = OBJECT_ID(N'dbo.Channel'))
+    DROP INDEX [UQ_Channel_SignalStream] ON [dbo].[Channel];
+CREATE UNIQUE INDEX [UQ_Channel_SignalStream] ON [dbo].[Channel] ([SignalInterface_ID], [TagName], [Parameter_ID], [DataProvenanceKind_ID]) WHERE [ProducedByStep_ID] IS NULL;
+GO
+
 COMMIT TRANSACTION;
 GO
 

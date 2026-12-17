@@ -89,6 +89,7 @@ class TestChannelSharedPKDictionary:
         uq = idx["UQ_Channel_SignalStream"]
         assert uq["unique"] is True
         assert uq["columns"] == [
+            "OrgId",
             "SignalInterface_ID",
             "TagName",
             "Parameter_ID",
@@ -119,6 +120,6 @@ class TestChannelSharedPKDDL:
         # The descriptor uniqueness constraint still survives the rewrite.
         assert (
             "CREATE UNIQUE INDEX [UQ_Channel_SignalStream] ON [dbo].[Channel] "
-            "([SignalInterface_ID], [TagName], [Parameter_ID], "
+            "([OrgId], [SignalInterface_ID], [TagName], [Parameter_ID], "
             "[DataProvenanceKind_ID]) WHERE [ProducedByStep_ID] IS NULL;"
         ) in sql
