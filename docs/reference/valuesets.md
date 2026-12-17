@@ -189,29 +189,29 @@ Controlled vocabulary of data-transformation operations. It serves two roles: (1
 Stores the different water quality or quantity parameters that are measured (e.g., pH, TSS, N-components)
 
 
-| Parameter_ID | Parameter | Description | ENVO_IRI | ValueKind_ID | QUDT_QuantityKind_IRI |
+| Parameter_ID | Parameter | Description | Ontology_IRI | ValueKind_ID | QUDT_QuantityKind_IRI |
 |-------|-------|-------|-------|-------|-------|
-| 1 | TSS concentration | Total suspended solids | http://purl.obolibrary.org/obo/ENVO_01001502 | 1 | http://qudt.org/vocab/quantitykind/MassConcentration |
-| 2 | COD concentration | Chemical oxygen demand | http://purl.obolibrary.org/obo/ENVO_01000632 | 1 | http://qudt.org/vocab/quantitykind/MassConcentration |
-| 3 | pH | Hydrogen ion concentration | http://purl.obolibrary.org/obo/ENVO_09200019 | 1 | http://qudt.org/vocab/quantitykind/PH |
-| 4 | Temperature | Water temperature | http://purl.obolibrary.org/obo/ENVO_01001501 | 1 | http://qudt.org/vocab/quantitykind/Temperature |
-| 5 | Conductivity | Electrical conductivity | http://purl.obolibrary.org/obo/ENVO_09200010 | 1 | http://qudt.org/vocab/quantitykind/ElectricConductivity |
+| 1 | TSS concentration | Total suspended solids | - | 1 | http://qudt.org/vocab/quantitykind/MassConcentration |
+| 2 | COD concentration | Chemical oxygen demand | - | 1 | http://qudt.org/vocab/quantitykind/MassConcentration |
+| 3 | pH | Hydrogen ion concentration | http://purl.obolibrary.org/obo/PATO_0001842 | 1 | http://qudt.org/vocab/quantitykind/PH |
+| 4 | Temperature | Water temperature | http://purl.obolibrary.org/obo/ENVO_09200014 | 1 | http://qudt.org/vocab/quantitykind/Temperature |
+| 5 | Conductivity | Electrical conductivity | http://purl.obolibrary.org/obo/PATO_0001757 | 1 | http://qudt.org/vocab/quantitykind/ElectricConductivity |
 | 6 | Sensor Status | Per-channel operational status code | - | 1 | - |
 | 7 | Device Status | Overall equipment health status code | - | 1 | - |
-| 8 | Dissolved oxygen concentration | Dissolved oxygen concentration in water | http://purl.obolibrary.org/obo/ENVO_01001111 | 1 | http://qudt.org/vocab/quantitykind/MassConcentration |
-| 9 | Turbidity | Water turbidity measured by nephelometry | http://purl.obolibrary.org/obo/ENVO_01001573 | 1 | http://qudt.org/vocab/quantitykind/Turbidity |
+| 8 | Dissolved oxygen concentration | Dissolved oxygen concentration in water | http://purl.obolibrary.org/obo/CHEBI_15379 | 1 | http://qudt.org/vocab/quantitykind/MassConcentration |
+| 9 | Turbidity | Water turbidity measured by nephelometry | - | 1 | http://qudt.org/vocab/quantitykind/Turbidity |
 | 10 | Absorbance spectrum | UV-Vis spectral absorbance (per-wavelength vector, unit AU) | - | 2 | - |
-| 11 | Ammonium-N concentration | Ammonium nitrogen concentration (NH4-N) | http://purl.obolibrary.org/obo/CHEBI_49786 | 1 | http://qudt.org/vocab/quantitykind/MassConcentration |
+| 11 | Ammonium-N concentration | Ammonium nitrogen concentration (NH4-N) | http://purl.obolibrary.org/obo/CHEBI_28938 | 1 | http://qudt.org/vocab/quantitykind/MassConcentration |
 | 12 | Nitrate-N concentration | Nitrate nitrogen concentration as NO3-N equivalent | http://purl.obolibrary.org/obo/CHEBI_17632 | 1 | http://qudt.org/vocab/quantitykind/MassConcentration |
 | 13 | COD filtered concentration | Filtered COD (CODf) — soluble fraction of chemical oxygen demand | - | 1 | http://qudt.org/vocab/quantitykind/MassConcentration |
-| 14 | Flow | Volumetric flow rate | http://purl.obolibrary.org/obo/ENVO_01001020 | 1 | http://qudt.org/vocab/quantitykind/VolumeFlowRate |
-| 15 | Level | Water level / depth | - | 1 | http://qudt.org/vocab/quantitykind/Length |
+| 14 | Flow | Volumetric flow rate | http://purl.obolibrary.org/obo/PATO_0001574 | 1 | http://qudt.org/vocab/quantitykind/VolumeFlowRate |
+| 15 | Level | Water level / depth | http://purl.obolibrary.org/obo/PATO_0001595 | 1 | http://qudt.org/vocab/quantitykind/Length |
 | 16 | floc_morphology | Activated sludge floc morphology image from inline microscope | - | 4 | - |
-| 17 | Potassium concentration | Potassium concentration (K) | - | 1 | http://qudt.org/vocab/quantitykind/MassConcentration |
+| 17 | Potassium concentration | Potassium concentration (K) | http://purl.obolibrary.org/obo/CHEBI_29103 | 1 | http://qudt.org/vocab/quantitykind/MassConcentration |
 | 18 | Light Absorbance | Scalar light absorbance measurement | - | 1 | http://qudt.org/vocab/quantitykind/Absorbance |
-| 19 | Nitrite-N concentration | Nitrite nitrogen concentration (NO2-N) | - | 1 | http://qudt.org/vocab/quantitykind/MassConcentration |
+| 19 | Nitrite-N concentration | Nitrite nitrogen concentration (NO2-N) | http://purl.obolibrary.org/obo/CHEBI_16301 | 1 | http://qudt.org/vocab/quantitykind/MassConcentration |
 | 20 | NOx-N concentration | Total oxidized nitrogen (NO3-N + NO2-N) | - | 1 | http://qudt.org/vocab/quantitykind/MassConcentration |
-| 21 | Air flow | Volumetric air/gas flow rate | - | 1 | http://qudt.org/vocab/quantitykind/VolumeFlowRate |
+| 21 | Air flow | Volumetric air/gas flow rate | http://purl.obolibrary.org/obo/PATO_0001574 | 1 | http://qudt.org/vocab/quantitykind/VolumeFlowRate |
 | 22 | Valve position | Control valve analog output position (0-100%) | - | 1 | - |
 | 23 | TSS mass fraction | Fraction of total suspended-solids mass in a settling-velocity class (ViCAs distribution, vector over m/h axis) | - | 2 | http://qudt.org/vocab/quantitykind/DimensionlessRatio |
 | 24 | Fluorescence | Fluorescence excitation-emission matrix (EEM) intensity, matrix over excitation-nm x emission-nm axes | - | 3 | - |
@@ -476,7 +476,7 @@ Stores the SI units of measurement (or other relevant units) corresponding to th
 
 | Unit_ID | Unit | QUDT_IRI | UnitVector | SI_Multiplier | SI_Offset |
 |-------|-------|-------|-------|-------|-------|
-| 1 | mg/L | https://qudt.org/vocab/unit/MilliGM-PER-L | 0,1,-3,0,0,0,0 | 0.001 | - |
+| 1 | mg/L | https://qudt.org/vocab/unit/MilliGM-PER-L | -3,1,0,0,0,0,0 | 0.001 | - |
 | 2 | NTU | https://qudt.org/vocab/unit/NTU | 0,0,0,0,0,0,0 | - | - |
 | 3 | pH units | https://qudt.org/vocab/unit/PH | 0,0,0,0,0,0,0 | - | - |
 | 4 | °C | https://qudt.org/vocab/unit/DEG_C | 0,0,0,0,1,0,0 | 1.0 | 273.15 |
@@ -485,13 +485,13 @@ Stores the SI units of measurement (or other relevant units) corresponding to th
 | 7 | µm | https://qudt.org/vocab/unit/MicroM | 1,0,0,0,0,0,0 | 1e-06 | - |
 | 8 | m/s | https://qudt.org/vocab/unit/M-PER-SEC | 1,0,-1,0,0,0,0 | 1.0 | - |
 | 9 | Status Code | - | - | - | - |
-| 10 | AU | https://qudt.org/vocab/unit/ABSORBANCE_UNIT | 0,0,0,0,0,0,0 | - | - |
+| 10 | AU | - | 0,0,0,0,0,0,0 | - | - |
 | 11 | - | https://qudt.org/vocab/unit/UNITLESS | 0,0,0,0,0,0,0 | 1.0 | - |
-| 12 | m³/h | https://qudt.org/vocab/unit/M3-PER-HR | 3,0,-1,0,0,0,0 | 0.000277778 | - |
+| 12 | m³/h | https://qudt.org/vocab/unit/M3-PER-HR | 3,0,-1,0,0,0,0 | 0.0002777777777777778 | - |
 | 13 | m | https://qudt.org/vocab/unit/M | 1,0,0,0,0,0,0 | 1.0 | - |
-| 14 | Nm³/h | - | 3,0,-1,0,0,0,0 | 0.000277778 | - |
+| 14 | Nm³/h | - | - | - | - |
 | 15 | % | https://qudt.org/vocab/unit/PERCENT | 0,0,0,0,0,0,0 | 0.01 | - |
-| 16 | m/h | https://qudt.org/vocab/unit/M-PER-HR | 1,0,-1,0,0,0,0 | 0.000277778 | - |
+| 16 | m/h | https://qudt.org/vocab/unit/M-PER-HR | 1,0,-1,0,0,0,0 | 0.0002777777777777778 | - |
 | 17 | RU | - | - | - | - |
 
 <span id="valuekind"></span>

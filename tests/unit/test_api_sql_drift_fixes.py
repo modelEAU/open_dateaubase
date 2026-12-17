@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
@@ -60,8 +60,8 @@ def test_get_campaign_context_uses_v29_sql_and_maps_into_response_model():
     assert model.equipment == [{"id": 20, "identifier": "SENSOR-A"}]
     assert model.parameters == [{"id": 30, "name": "TSS"}]
     assert model.metadata_count == 2
-    assert model.time_range_start == t_start
-    assert model.time_range_end == t_end
+    assert model.time_range_start == t_start.replace(tzinfo=timezone.utc)
+    assert model.time_range_end == t_end.replace(tzinfo=timezone.utc)
 
 
 def test_get_full_context_uses_v29_sql_and_maps_rows():

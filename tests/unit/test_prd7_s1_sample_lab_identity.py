@@ -123,7 +123,7 @@ class TestVersionAndMigration:
         version = yaml.safe_load(
             (_ROOT / "schema_dictionary" / "version.yaml").read_text()
         )
-        assert version["schema_version"] >= "2.4.0"
+        assert tuple(int(p) for p in str(version["schema_version"]).split(".")) >= (2, 4, 0)
 
     def test_generated_scripts_exist_and_init_points_at_them(self):
         current = yaml.safe_load(

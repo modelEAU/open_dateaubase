@@ -11,9 +11,9 @@ from tools.schema_migrate.validate import validate_schema
 
 REPO_ROOT = Path(__file__).parent.parent.parent
 TABLES_DIR = REPO_ROOT / "schema_dictionary" / "tables"
-CREATE_SQL = REPO_ROOT / "sql_generation_scripts" / "v2.9.0_create_mssql.sql"
-FWD_MIGRATION = REPO_ROOT / "migrations" / "v2.8.0_to_v2.9.0_mssql.sql"
-RBK_MIGRATION = REPO_ROOT / "migrations" / "v2.8.0_to_v2.9.0_mssql_rollback.sql"
+CREATE_SQL = REPO_ROOT / "sql_generation_scripts" / "v2.10.0_create_mssql.sql"
+FWD_MIGRATION = REPO_ROOT / "migrations" / "v2.9.0_to_v2.10.0_mssql.sql"
+RBK_MIGRATION = REPO_ROOT / "migrations" / "v2.9.0_to_v2.10.0_mssql_rollback.sql"
 
 
 def _col(name: str, logical_type: str = "integer", **kwargs) -> dict:

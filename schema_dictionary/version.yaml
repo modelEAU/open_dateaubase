@@ -1,7 +1,7 @@
-schema_version: "2.9.0"
+schema_version: "2.10.0"
 description: >
-  Channel and AnalysisSeries unit integrity: composite foreign keys
-  (UnitParameter_ID, Unit_ID) -> ParameterHasUnit enforce permitted
-  parameter-unit pairs for non-image measurement streams while exempting
-  Image streams (ValueKind_ID = 4) and Status/Alarm channels (ChannelKind_ID IN (2, 3)).
-date: "2026-12-16"
+  Wave 1 canonical dictionary and schema integrity: PersonRole lookup table,
+  Parameter.Ontology_IRI with verified IRIs, Unit SI dimension fixes,
+  tenant-scoped OrgId unique constraints, unified SYSUTCDATETIME() defaults,
+  QualityCode/interval/TPT relational constraints, and temporal pedigree/status views.
+date: "2026-12-17"

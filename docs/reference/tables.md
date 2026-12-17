@@ -30,6 +30,7 @@ Review status is a point-level attribute on LabAnalysis (added in a later slice)
 | Description | NVARCHAR(MAX) | - |  | <span id="Description"></span>Free-text notes about this analysis series | - |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 | UnitParameter_ID | INT | - |  | <span id="UnitParameter_ID"></span>Derived, never written: Parameter_ID for non-image lab series (ValueKind_ID <> 4), and NULL for Image series, allowing a nullable composite FK to ParameterHasUnit. | - |
+| StreamKind_ID | INT | - | ✓ | <span id="StreamKind_ID"></span>Derived, never written: constant StreamKind discriminator (2=Lab) paired with Stream_ID in FK_AnalysisSeries_StreamKind to enforce Stream subtype disjointness at the database level. | - |
 
 <span id="AnalysisSeriesAxis"></span>
 
@@ -68,7 +69,7 @@ Human-authored annotations on time series data. Each annotation anchors to a sin
 | Event_ID | INT | - |  | <span id="Event_ID"></span>Event that caused this annotation, if any (causal link: Event=cause, Annotation=effect) | FK → [Event.Event_ID](#Event) |
 | Title | NVARCHAR(200) | - |  | <span id="Title"></span>Short title for the annotation | - |
 | Comment | NVARCHAR(MAX) | - |  | <span id="Comment"></span>Detailed free-text comment | - |
-| CreatedDateTime | DATETIME2(7) | - | ✓ | <span id="CreatedDateTime"></span>When this annotation was created | Default: `CURRENT_TIMESTAMP` |
+| CreatedDateTime | DATETIME2(7) | - | ✓ | <span id="CreatedDateTime"></span>When this annotation was created | Default: `SYSUTCDATETIME()` |
 | ModifiedDateTime | DATETIME2(7) | - |  | <span id="ModifiedDateTime"></span>When this annotation was last modified | - |
 | Observation_ID | INT | - |  | <span id="Observation_ID"></span>Optional link to a specific Observation for point-level annotations (e.g., 'wrong focal length on this image'). Valid for either anchor: for a sensor annotation it pins one Channel Observation; for a lab annotation it pins one Replicate (the Observation backing a single AnalysisSeries reading). When NULL, the annotation applies to the time range [StartTime, EndTime] on the anchored stream. When set, StartTime should match Observation.Timestamp. | FK → [Observation.Observation_ID](#Observation) |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
@@ -307,6 +308,7 @@ Raw/ingested channels have SignalInterface_ID and TagName NOT NULL and ProducedB
 | OwnerAccount_ID | INT | - |  | <span id="OwnerAccount_ID"></span>User account that owns the row and may edit it besides org admins; defaults to the creating user, changed only by an org admin | FK → [UserAccount.UserAccount_ID](#UserAccount)<br>Default: `CAST(SESSION_CONTEXT(N'UserId') AS int)` |
 | ParentChannelKind_ID | INT | - |  | <span id="ParentChannelKind_ID"></span>Derived, never written: the ChannelKind the parent must have, which is Value (1) whenever a parent is set and NULL otherwise. It lets the composite foreign key to the parent also check the parent's kind. | - |
 | UnitParameter_ID | INT | - |  | <span id="UnitParameter_ID"></span>Derived, never written: Parameter_ID for non-image measurement channels (ValueKind_ID <> 4 and ChannelKind_ID NOT IN (2, 3)), and NULL for Image/Status/Alarm channels, allowing a nullable composite FK to ParameterHasUnit. | - |
+| StreamKind_ID | INT | - | ✓ | <span id="StreamKind_ID"></span>Derived, never written: constant StreamKind discriminator (1=Sensor) paired with Stream_ID in FK_Channel_StreamKind to enforce Stream subtype disjointness at the database level. | - |
 
 <span id="ChannelAxis"></span>
 
@@ -546,7 +548,7 @@ A named collection of Channels assembled for a processing or analysis purpose. A
 | Name | NVARCHAR(200) | - | ✓ | <span id="Name"></span>Human-readable name for the dataset (e.g. 'WWTP Influent Q1-2024 Multivariate') | - |
 | Description | NVARCHAR(2000) | - |  | <span id="Description"></span>Detailed description of the dataset's contents, scope, and intended use | - |
 | Purpose | NVARCHAR(500) | - |  | <span id="Purpose"></span>The analytical or processing objective this dataset was assembled for (e.g. 'Fault detection model training', 'Compliance reporting', 'Gap-filling pipeline'). | - |
-| CreatedOn | DATETIME2(7) | - | ✓ | <span id="CreatedOn"></span>UTC timestamp when this dataset was created | Default: `CURRENT_TIMESTAMP` |
+| CreatedOn | DATETIME2(7) | - | ✓ | <span id="CreatedOn"></span>UTC timestamp when this dataset was created | Default: `SYSUTCDATETIME()` |
 | CreatedByPerson_ID | INT | - |  | <span id="CreatedByPerson_ID"></span>Person who created this dataset. NULL for automated pipelines. | FK → [Person.Person_ID](#Person) |
 | StartDateTime | DATETIME2(7) | - |  | <span id="StartDateTime"></span>UTC start of the period the dataset covers; a dataset can't be shared until both ends are set | - |
 | EndDateTime | DATETIME2(7) | - |  | <span id="EndDateTime"></span>UTC end of the period the dataset covers (inclusive) | - |
@@ -863,7 +865,7 @@ Named, reusable bundle of AnalysisSeries to run together in a lab session. Copy-
 | DefaultSampleKind_ID | INT | [SampleKind](valuesets.md#samplekind) |  | <span id="DefaultSampleKind_ID"></span>Default sample analytical role pre-filled when this panel is loaded (e.g. Field) | FK → [SampleKind.SampleKind_ID](#SampleKind) |
 | DefaultSampleMaterialKind_ID | INT | [SampleMaterialKind](valuesets.md#samplematerialkind) |  | <span id="DefaultSampleMaterialKind_ID"></span>Default sample material/matrix pre-filled when this panel is loaded (e.g. mixed liquor) | FK → [SampleMaterialKind.SampleMaterialKind_ID](#SampleMaterialKind) |
 | DefaultSampleEquipment_ID | INT | - |  | <span id="DefaultSampleEquipment_ID"></span>Default equipment pre-filled when this panel is loaded (e.g. auto-sampler ID) | FK → [Equipment.Equipment_ID](#Equipment) |
-| CreatedAt | DATETIME2(7) | - | ✓ | <span id="CreatedAt"></span>When this panel was created (UTC) | Default: `GETUTCDATE()` |
+| CreatedAt | DATETIME2(7) | - | ✓ | <span id="CreatedAt"></span>When this panel was created (UTC) | Default: `SYSUTCDATETIME()` |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="LabPanelSeries"></span>
@@ -997,7 +999,7 @@ Stores the different water quality or quantity parameters that are measured (e.g
 | Parameter_ID | INT **(PK)** | - | ✓ | <span id="Parameter_ID"></span>Surrogate key. Manually assigned. | - |
 | Parameter | NVARCHAR(100) | - |  | <span id="Parameter"></span>Name of the parameter | - |
 | Description | NVARCHAR(MAX) | - |  | <span id="Description"></span>Description of the parameter | - |
-| ENVO_IRI | NVARCHAR(256) | - |  | <span id="ENVO_IRI"></span>ENVO ontology IRI for the parameter (e.g. http://purl.obolibrary.org/obo/ENVO_01001502) | - |
+| Ontology_IRI | NVARCHAR(256) | - |  | <span id="Ontology_IRI"></span>Verified external ontology concept IRI for the parameter (ChEBI for chemical analytes, verified ENVO/PATO for water/physical properties, or NULL when no exact authoritative concept exists; e.g. http://purl.obolibrary.org/obo/CHEBI_28938 or http://purl.obolibrary.org/obo/ENVO_09200014) | - |
 | ValueKind_ID | INT | [ValueKind](valuesets.md#valuekind) | ✓ | <span id="ValueKind_ID"></span>Shape of the stored value: FK to ValueKind (1=Scalar, 2=Vector, 3=Matrix, 4=Image) | FK → [ValueKind.ValueKind_ID](#ValueKind)<br>Default: `1` |
 | QUDT_QuantityKind_IRI | NVARCHAR(256) | - |  | <span id="QUDT_QuantityKind_IRI"></span>QUDT quantity kind IRI; used at build time to populate ParameterHasUnit. NULL = no physical quantity kind (status codes, images, spectra). | - |
 
@@ -1322,7 +1324,7 @@ Tracks which schema versions have been applied to this database instance
 |-------|----------|-----------|----------|-------------|-------------|
 | VersionID | INT **(PK)** | - | ✓ | <span id="VersionID"></span>Surrogate primary key | - |
 | Version | NVARCHAR(20) | - | ✓ | <span id="Version"></span>Schema version string (e.g. 1.0.1) | - |
-| AppliedDateTime | DATETIME2(7) | - | ✓ | <span id="AppliedDateTime"></span>UTC datetime when this migration was applied (stored in UTC by convention) | Default: `CURRENT_TIMESTAMP` |
+| AppliedDateTime | DATETIME2(7) | - | ✓ | <span id="AppliedDateTime"></span>UTC datetime when this migration was applied (stored in UTC by convention) | Default: `SYSUTCDATETIME()` |
 | Description | NVARCHAR(500) | - |  | <span id="Description"></span>Human-readable description of what this migration does | - |
 | MigrationScript | NVARCHAR(200) | - |  | <span id="MigrationScript"></span>Filename of the migration script that was applied | - |
 
@@ -1525,7 +1527,8 @@ Scalar payload for a single Observation. One row per Observation of DataType='Sc
 |-------|----------|-----------|----------|-------------|-------------|
 | Observation_ID | INT **(PK)** | - | ✓ | <span id="Observation_ID"></span>Links this scalar value to its Observation (channel + timestamp) | FK → [Observation.Observation_ID](#Observation) |
 | Value | FLOAT | - |  | <span id="Value"></span>Measured scalar value | - |
-| QualityCode | INT | - |  | <span id="QualityCode"></span>Quality flag for this scalar measurement (references QualityCode.QualityCode_ID) | - |
+| QualityCode | INT | [QualityCode](valuesets.md#qualitycode) |  | <span id="QualityCode"></span>Quality flag for this scalar measurement (references QualityCode.QualityCode_ID) | FK → [QualityCode.QualityCode_ID](#QualityCode) |
+| ValueKind_ID | INT | - | ✓ | <span id="ValueKind_ID"></span>Derived, never written: constant ValueKind discriminator (1=Scalar) paired with Observation_ID in FK_Value_ObservationKind to enforce ValueKind disjointness at the database level. | - |
 
 <span id="ValueBin"></span>
 
@@ -1583,7 +1586,8 @@ Image measurement payload for a single Observation. One row per Observation of D
 | StorageBackend | NVARCHAR(50) | - | ✓ | <span id="StorageBackend"></span>Storage backend type (e.g. FileSystem, S3, Azure Blob) | Default: `'FileSystem'` |
 | StoragePath | NVARCHAR(1000) | - | ✓ | <span id="StoragePath"></span>Full path or URI to the stored image file | - |
 | Thumbnail | VARBINARY(MAX) | - |  | <span id="Thumbnail"></span>Optional thumbnail image stored inline as binary | - |
-| QualityCode | INT | - |  | <span id="QualityCode"></span>Quality flag for this image | - |
+| QualityCode | INT | [QualityCode](valuesets.md#qualitycode) |  | <span id="QualityCode"></span>Quality flag for this image | FK → [QualityCode.QualityCode_ID](#QualityCode) |
+| ValueKind_ID | INT | - | ✓ | <span id="ValueKind_ID"></span>Derived, never written: constant ValueKind discriminator (4=Image) paired with Observation_ID in FK_ValueImage_ObservationKind to enforce ValueKind disjointness at the database level. | - |
 
 <span id="ValueKind"></span>
 
@@ -1615,7 +1619,8 @@ One row per (observation, row-bin, col-bin) for 2D matrix data. Supports joint d
 | RowValueBin_ID | INT **(CK-2)** | - | ✓ | <span id="RowValueBin_ID"></span>References the bin on the row axis (AxisRole=0) | FK → [ValueBin.ValueBin_ID](#ValueBin) |
 | ColValueBin_ID | INT **(CK-3)** | - | ✓ | <span id="ColValueBin_ID"></span>References the bin on the column axis (AxisRole=1) | FK → [ValueBin.ValueBin_ID](#ValueBin) |
 | Value | FLOAT | - |  | <span id="Value"></span>Measured value at this (row-bin, col-bin) cell | - |
-| QualityCode | INT | - |  | <span id="QualityCode"></span>Quality flag for this measurement | - |
+| QualityCode | INT | [QualityCode](valuesets.md#qualitycode) |  | <span id="QualityCode"></span>Quality flag for this measurement | FK → [QualityCode.QualityCode_ID](#QualityCode) |
+| ValueKind_ID | INT | - | ✓ | <span id="ValueKind_ID"></span>Derived, never written: constant ValueKind discriminator (3=Matrix) paired with Observation_ID in FK_ValueMatrix_ObservationKind to enforce ValueKind disjointness at the database level. | - |
 
 <span id="ValueVector"></span>
 
@@ -1631,7 +1636,8 @@ One row per (observation, bin) for vector (spectral) data. Unifies spectra, part
 | Observation_ID | INT **(CK-1)** | - | ✓ | <span id="Observation_ID"></span>References the Observation (channel + timestamp) for this measurement | FK → [Observation.Observation_ID](#Observation) |
 | ValueBin_ID | INT **(CK-2)** | - | ✓ | <span id="ValueBin_ID"></span>References the bin (and through it, the axis) for this value | FK → [ValueBin.ValueBin_ID](#ValueBin) |
 | Value | FLOAT | - |  | <span id="Value"></span>Measured value at this bin | - |
-| QualityCode | INT | - |  | <span id="QualityCode"></span>Quality flag for this measurement | - |
+| QualityCode | INT | [QualityCode](valuesets.md#qualitycode) |  | <span id="QualityCode"></span>Quality flag for this measurement | FK → [QualityCode.QualityCode_ID](#QualityCode) |
+| ValueKind_ID | INT | - | ✓ | <span id="ValueKind_ID"></span>Derived, never written: constant ValueKind discriminator (2=Vector) paired with Observation_ID in FK_ValueVector_ObservationKind to enforce ValueKind disjointness at the database level. | - |
 
 <span id="Watershed"></span>
 

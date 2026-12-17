@@ -50,9 +50,9 @@ from tools.schema_migrate.validate import validate_schema
 
 _ROOT = Path(__file__).resolve().parents[2]
 _TABLES_DIR = _ROOT / "schema_dictionary" / "tables"
-_GEN_SQL = _ROOT / "sql_generation_scripts" / "v2.9.0_create_mssql.sql"
-_MIG_FWD = _ROOT / "migrations" / "v2.8.0_to_v2.9.0_mssql.sql"
-_MIG_RBK = _ROOT / "migrations" / "v2.8.0_to_v2.9.0_mssql_rollback.sql"
+_GEN_SQL = _ROOT / "sql_generation_scripts" / "v2.10.0_create_mssql.sql"
+_MIG_FWD = _ROOT / "migrations" / "v2.9.0_to_v2.10.0_mssql.sql"
+_MIG_RBK = _ROOT / "migrations" / "v2.9.0_to_v2.10.0_mssql_rollback.sql"
 
 
 @pytest.fixture(scope="module")

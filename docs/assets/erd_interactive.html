@@ -498,6 +498,15 @@
           "is_required": false,
           "fk_target": null,
           "description": "Derived, never written: Parameter_ID for non-image lab series (ValueKind_ID <> 4), and NULL for Image series, allowing a nullable composite FK to ParameterHasUnit.\n"
+        },
+        {
+          "name": "StreamKind_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": true,
+          "fk_target": null,
+          "description": "Derived, never written: constant StreamKind discriminator (2=Lab) paired with Stream_ID in FK_AnalysisSeries_StreamKind to enforce Stream subtype disjointness at the database level.\n"
         }
       ],
       "group_name": "Streams & Channels",
@@ -1512,6 +1521,15 @@
           "is_required": false,
           "fk_target": null,
           "description": "Derived, never written: Parameter_ID for non-image measurement channels (ValueKind_ID <> 4 and ChannelKind_ID NOT IN (2, 3)), and NULL for Image/Status/Alarm channels, allowing a nullable composite FK to ParameterHasUnit.\n"
+        },
+        {
+          "name": "StreamKind_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": true,
+          "fk_target": null,
+          "description": "Derived, never written: constant StreamKind discriminator (1=Sensor) paired with Stream_ID in FK_Channel_StreamKind to enforce Stream subtype disjointness at the database level.\n"
         }
       ],
       "group_name": "Streams & Channels",
@@ -3982,13 +4000,13 @@
           "description": "Description of the parameter"
         },
         {
-          "name": "ENVO_IRI",
+          "name": "Ontology_IRI",
           "sql_type": "NVARCHAR(256)",
           "is_pk": false,
           "is_fk": false,
           "is_required": false,
           "fk_target": null,
-          "description": "ENVO ontology IRI for the parameter (e.g. http://purl.obolibrary.org/obo/ENVO_01001502)"
+          "description": "Verified external ontology concept IRI for the parameter (ChEBI for chemical analytes, verified ENVO/PATO for water/physical properties, or NULL when no exact authoritative concept exists; e.g. http://purl.obolibrary.org/obo/CHEBI_28938 or http://purl.obolibrary.org/obo/ENVO_09200014)"
         },
         {
           "name": "ValueKind_ID",
@@ -5725,7 +5743,7 @@
           "is_fk": false,
           "is_required": false,
           "fk_target": null,
-          "description": "SI unit dimension vector [m, kg, s, A, K, mol, cd] as a comma-separated string (e.g. 0,1,-3,0,0,0,0)"
+          "description": "SI unit dimension vector [m, kg, s, A, K, mol, cd] as a comma-separated string (e.g. -3,1,0,0,0,0,0)"
         },
         {
           "name": "SI_Multiplier",
@@ -5877,10 +5895,19 @@
           "name": "QualityCode",
           "sql_type": "INT",
           "is_pk": false,
-          "is_fk": false,
+          "is_fk": true,
           "is_required": false,
-          "fk_target": null,
+          "fk_target": "QualityCode.QualityCode_ID",
           "description": "Quality flag for this scalar measurement (references QualityCode.QualityCode_ID)"
+        },
+        {
+          "name": "ValueKind_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": true,
+          "fk_target": null,
+          "description": "Derived, never written: constant ValueKind discriminator (1=Scalar) paired with Observation_ID in FK_Value_ObservationKind to enforce ValueKind disjointness at the database level.\n"
         }
       ],
       "group_name": "Observations & Values",
@@ -6105,10 +6132,19 @@
           "name": "QualityCode",
           "sql_type": "INT",
           "is_pk": false,
-          "is_fk": false,
+          "is_fk": true,
           "is_required": false,
-          "fk_target": null,
+          "fk_target": "QualityCode.QualityCode_ID",
           "description": "Quality flag for this image"
+        },
+        {
+          "name": "ValueKind_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": true,
+          "fk_target": null,
+          "description": "Derived, never written: constant ValueKind discriminator (4=Image) paired with Observation_ID in FK_ValueImage_ObservationKind to enforce ValueKind disjointness at the database level.\n"
         }
       ],
       "group_name": "Observations & Values",
@@ -6197,10 +6233,19 @@
           "name": "QualityCode",
           "sql_type": "INT",
           "is_pk": false,
-          "is_fk": false,
+          "is_fk": true,
           "is_required": false,
-          "fk_target": null,
+          "fk_target": "QualityCode.QualityCode_ID",
           "description": "Quality flag for this measurement"
+        },
+        {
+          "name": "ValueKind_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": true,
+          "fk_target": null,
+          "description": "Derived, never written: constant ValueKind discriminator (3=Matrix) paired with Observation_ID in FK_ValueMatrix_ObservationKind to enforce ValueKind disjointness at the database level.\n"
         }
       ],
       "group_name": "Observations & Values",
@@ -6243,10 +6288,19 @@
           "name": "QualityCode",
           "sql_type": "INT",
           "is_pk": false,
-          "is_fk": false,
+          "is_fk": true,
           "is_required": false,
-          "fk_target": null,
+          "fk_target": "QualityCode.QualityCode_ID",
           "description": "Quality flag for this measurement"
+        },
+        {
+          "name": "ValueKind_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": true,
+          "fk_target": null,
+          "description": "Derived, never written: constant ValueKind discriminator (2=Vector) paired with Observation_ID in FK_ValueVector_ObservationKind to enforce ValueKind disjointness at the database level.\n"
         }
       ],
       "group_name": "Observations & Values",
@@ -6340,8 +6394,8 @@
     {
       "id": "vw_ChannelEquipmentAtTime",
       "label": "vw_ChannelEquipmentAtTime",
-      "description": "Resolves, for every Observation, which physical Equipment was wired to the Channel at the time of the observation. Walks EquipmentWiringHistory by matching SignalInterface_ID (and, when the Channel's port is known, SignalInterfacePort_ID) and bracketing (ValidFrom, ValidTo]. When a Channel has no port recorded and multiple Equipment share the interface at the same time, EquipmentID is NULL and Resolution = 'ambiguous'.\n",
-      "view_definition": "WITH channel_wiring AS (\n    SELECT\n        o.[Observation_ID] AS ObservationID,\n        c.[Stream_ID]      AS ChannelID,\n        o.[Timestamp]      AS Timestamp,\n        c.[SignalInterface_ID],\n        c.[SignalInterfacePort_ID],\n        ewh.[Equipment_ID] AS EquipmentID,\n        ROW_NUMBER() OVER (\n            PARTITION BY o.[Observation_ID]\n            ORDER BY\n                CASE WHEN ewh.[SignalInterfacePort_ID] IS NOT NULL THEN 0 ELSE 1 END,\n                ewh.[ValidFrom] DESC\n        ) AS rn,\n        COUNT(*) OVER (PARTITION BY o.[Observation_ID]) AS match_count\n    FROM [dbo].[Observation] o\n    JOIN [dbo].[vw_ChannelResolved] c           ON c.[Stream_ID]            = o.[Channel_ID]\n    LEFT JOIN [dbo].[EquipmentWiringHistory] ewh ON ewh.[SignalInterface_ID] = c.[SignalInterface_ID]\n                                                AND (\n                                                     ewh.[SignalInterfacePort_ID] = c.[SignalInterfacePort_ID]\n                                                     OR (ewh.[SignalInterfacePort_ID] IS NULL AND c.[SignalInterfacePort_ID] IS NULL)\n                                                     OR c.[SignalInterfacePort_ID] IS NULL\n                                                    )\n                                                AND ewh.[ValidFrom] <= o.[Timestamp]\n                                                AND (ewh.[ValidTo] IS NULL OR ewh.[ValidTo] > o.[Timestamp])\n)\nSELECT\n    cw.ObservationID,\n    cw.ChannelID,\n    cw.Timestamp,\n    CASE WHEN cw.match_count > 1 AND cw.[SignalInterfacePort_ID] IS NULL THEN NULL ELSE cw.EquipmentID END AS EquipmentID,\n    e.[Identifier]     AS EquipmentName,\n    CASE\n        WHEN cw.EquipmentID IS NULL AND cw.match_count = 0 THEN N'unlinked'\n        WHEN cw.match_count > 1 AND cw.[SignalInterfacePort_ID] IS NULL THEN N'ambiguous'\n        ELSE N'resolved'\n    END AS Resolution\nFROM channel_wiring cw\nLEFT JOIN [dbo].[Equipment] e ON e.[Equipment_ID] = cw.EquipmentID\nWHERE cw.rn = 1\n",
+      "description": "Resolves, for every Observation, which physical Equipment was wired to the Channel at the time of the observation. Temporally brackets both ChannelPortHistory and EquipmentWiringHistory on [ValidFrom, ValidTo) at o.[Timestamp] (matching SignalInterface_ID and, when the Channel's port at o.[Timestamp] is known, SignalInterfacePort_ID). When no wiring row covers o.[Timestamp], EquipmentID and EquipmentName are NULL and Resolution = 'unlinked'. When the Channel has no port at o.[Timestamp] and multiple Equipment share the interface at that time, EquipmentID and EquipmentName are NULL and Resolution = 'ambiguous'.\n",
+      "view_definition": "WITH channel_wiring AS (\n    SELECT\n        o.[Observation_ID] AS ObservationID,\n        c.[Stream_ID]      AS ChannelID,\n        o.[Timestamp]      AS Timestamp,\n        c.[SignalInterface_ID],\n        cph.[SignalInterfacePort_ID],\n        ewh.[Equipment_ID] AS EquipmentID,\n        ROW_NUMBER() OVER (\n            PARTITION BY o.[Observation_ID]\n            ORDER BY\n                CASE WHEN ewh.[SignalInterfacePort_ID] IS NOT NULL THEN 0 ELSE 1 END,\n                ewh.[ValidFrom] DESC\n        ) AS rn,\n        COUNT(ewh.[EquipmentWiringHistory_ID]) OVER (PARTITION BY o.[Observation_ID]) AS match_count\n    FROM [dbo].[Observation] o\n    JOIN [dbo].[Channel] c                      ON c.[Stream_ID]             = o.[Channel_ID]\n    LEFT JOIN [dbo].[ChannelPortHistory] cph    ON cph.[Channel_ID]          = c.[Stream_ID]\n                                                AND cph.[ValidFrom]          <= o.[Timestamp]\n                                                AND (cph.[ValidTo] IS NULL OR cph.[ValidTo] > o.[Timestamp])\n    LEFT JOIN [dbo].[EquipmentWiringHistory] ewh ON ewh.[SignalInterface_ID] = c.[SignalInterface_ID]\n                                                AND (\n                                                     ewh.[SignalInterfacePort_ID] = cph.[SignalInterfacePort_ID]\n                                                     OR (ewh.[SignalInterfacePort_ID] IS NULL AND cph.[SignalInterfacePort_ID] IS NULL)\n                                                     OR cph.[SignalInterfacePort_ID] IS NULL\n                                                    )\n                                                AND ewh.[ValidFrom] <= o.[Timestamp]\n                                                AND (ewh.[ValidTo] IS NULL OR ewh.[ValidTo] > o.[Timestamp])\n)\nSELECT\n    cw.ObservationID,\n    cw.ChannelID,\n    cw.Timestamp,\n    CASE WHEN cw.match_count > 1 AND cw.[SignalInterfacePort_ID] IS NULL THEN NULL ELSE cw.EquipmentID END AS EquipmentID,\n    CASE WHEN cw.match_count > 1 AND cw.[SignalInterfacePort_ID] IS NULL THEN NULL ELSE e.[Identifier] END AS EquipmentName,\n    CASE\n        WHEN cw.EquipmentID IS NULL AND cw.match_count = 0 THEN N'unlinked'\n        WHEN cw.match_count > 1 AND cw.[SignalInterfacePort_ID] IS NULL THEN N'ambiguous'\n        ELSE N'resolved'\n    END AS Resolution\nFROM channel_wiring cw\nLEFT JOIN [dbo].[Equipment] e ON e.[Equipment_ID] = cw.EquipmentID\nWHERE cw.rn = 1\n",
       "columns": [
         {
           "name": "ObservationID",
@@ -6377,7 +6431,7 @@
           "is_fk": false,
           "is_required": false,
           "fk_target": null,
-          "description": "Equipment wired at this time (NULL if unresolved / ambiguous)"
+          "description": "Equipment wired at this time (NULL if unlinked or ambiguous)"
         },
         {
           "name": "EquipmentName",
@@ -6386,7 +6440,7 @@
           "is_fk": false,
           "is_required": false,
           "fk_target": null,
-          "description": "Identifier of the resolved equipment"
+          "description": "Identifier of the resolved equipment (NULL if unlinked or ambiguous)"
         },
         {
           "name": "Resolution",
@@ -6486,7 +6540,7 @@
     {
       "id": "vw_ChannelResolved",
       "label": "vw_ChannelResolved",
-      "description": "Channel with its current SignalInterfacePort resolved from the active ChannelPortHistory row (ValidTo IS NULL). Replaces the former denormalised Channel.SignalInterfacePort_ID column: there is exactly one source of truth (ChannelPortHistory) so the port can never drift. Every read that needs the current port selects FROM this view instead of FROM the Channel base table; the equipment-resolution join predicates are otherwise unchanged. The filtered unique index UQ_ChannelPortHistory_ActiveRow guarantees at most one active row per channel, so this view returns exactly one row per Channel.\n",
+      "description": "Channel with its current SignalInterfacePort resolved from the active ChannelPortHistory row (ValidTo IS NULL). Replaces the former denormalised Channel.SignalInterfacePort_ID column: there is exactly one source of truth (ChannelPortHistory) so the port can never drift. Every read that needs the current port selects FROM this view instead of FROM the Channel base table; the equipment-resolution join predicates are otherwise unchanged. The filtered unique index UQ_ChannelPortHistory_ActiveRow guarantees at most one active row per channel, so this view returns exactly one row per Channel. Note: this is a current-state convenience view that resolves the current port only (ValidTo IS NULL). Historical and point-in-time queries must NOT use vw_ChannelResolved; they must join [dbo].[Channel] directly and bracket [dbo].[ChannelPortHistory] at o.[Timestamp] (cph.[ValidFrom] <= o.[Timestamp] AND (cph.[ValidTo] IS NULL OR cph.[ValidTo] > o.[Timestamp])).\n",
       "view_definition": "SELECT\n    c.[Stream_ID],\n    c.[SignalInterface_ID],\n    c.[TagName],\n    cph.[SignalInterfacePort_ID],\n    c.[ParentChannel_ID],\n    c.[ChannelKind_ID],\n    c.[Parameter_ID],\n    c.[DataProvenanceKind_ID],\n    c.[ProducedByStep_ID],\n    c.[ValueKind_ID],\n    c.[Unit_ID]\nFROM [dbo].[Channel] c\nLEFT JOIN [dbo].[ChannelPortHistory] cph\n    ON cph.[Channel_ID] = c.[Stream_ID]\n    AND cph.[ValidTo] IS NULL\n",
       "columns": [
         {
@@ -6595,8 +6649,8 @@
     {
       "id": "vw_ChannelStatus",
       "label": "vw_ChannelStatus",
-      "description": "Per-channel sensor status view. A status channel is a Channel whose ChannelRole = Status and whose ParentChannel_ID points at the measured value Channel. The equipment behind the value channel is resolved via the new EquipmentWiringHistory table (v4.0.0).\n",
-      "view_definition": "SELECT\n    statusC.[Stream_ID]       AS StatusChannelID,\n    valueC.[Stream_ID]        AS MeasurementChannelID,\n    e.[Equipment_ID]          AS EquipmentID,\n    e.[Identifier]            AS EquipmentName,\n    p.[Parameter]             AS MeasurementParameter,\n    o.[Timestamp],\n    CAST(v.[Value] AS INT)    AS StatusCodeID\nFROM [dbo].[Value] v\nJOIN [dbo].[Observation]   o       ON o.[Observation_ID]   = v.[Observation_ID]\nJOIN [dbo].[Channel]       statusC ON statusC.[Stream_ID]  = o.[Channel_ID]\nJOIN [dbo].[ChannelKind]   role    ON role.[ChannelKind_ID] = statusC.[ChannelKind_ID]\nJOIN [dbo].[vw_ChannelResolved] valueC ON valueC.[Stream_ID] = statusC.[ParentChannel_ID]\nJOIN [dbo].[Parameter]     p       ON p.[Parameter_ID]     = valueC.[Parameter_ID]\nLEFT JOIN [dbo].[EquipmentWiringHistory] ewh\n       ON ewh.[SignalInterface_ID] = valueC.[SignalInterface_ID]\n      AND (\n           ewh.[SignalInterfacePort_ID] = valueC.[SignalInterfacePort_ID]\n           OR valueC.[SignalInterfacePort_ID] IS NULL\n          )\n      AND ewh.[ValidTo] IS NULL\nLEFT JOIN [dbo].[Equipment] e ON e.[Equipment_ID] = ewh.[Equipment_ID]\nWHERE role.[Name] = N'Status'\n  AND statusC.[ParentChannel_ID] IS NOT NULL\n",
+      "description": "Per-channel sensor status view. A status channel is a Channel whose ChannelKind = Status and whose ParentChannel_ID points at the measured value Channel. For each status observation, resolves the equipment behind the parent value channel temporally at o.[Timestamp] by bracketing both ChannelPortHistory and EquipmentWiringHistory on [ValidFrom, ValidTo). When no wiring covers o.[Timestamp] or wiring is ambiguous across multiple equipment with no recorded port, EquipmentID and EquipmentName are NULL and rows are never duplicated.\n",
+      "view_definition": "WITH status_wiring AS (\n    SELECT\n        statusC.[Stream_ID]       AS StatusChannelID,\n        valueC.[Stream_ID]        AS MeasurementChannelID,\n        p.[Parameter]             AS MeasurementParameter,\n        o.[Timestamp]             AS Timestamp,\n        CAST(v.[Value] AS INT)    AS StatusCodeID,\n        cph.[SignalInterfacePort_ID],\n        ewh.[Equipment_ID]        AS EquipmentID,\n        ROW_NUMBER() OVER (\n            PARTITION BY o.[Observation_ID]\n            ORDER BY\n                CASE WHEN ewh.[SignalInterfacePort_ID] IS NOT NULL THEN 0 ELSE 1 END,\n                ewh.[ValidFrom] DESC\n        ) AS rn,\n        COUNT(ewh.[EquipmentWiringHistory_ID]) OVER (PARTITION BY o.[Observation_ID]) AS match_count\n    FROM [dbo].[Value] v\n    JOIN [dbo].[Observation]   o       ON o.[Observation_ID]   = v.[Observation_ID]\n    JOIN [dbo].[Channel]       statusC ON statusC.[Stream_ID]  = o.[Channel_ID]\n    JOIN [dbo].[ChannelKind]   role    ON role.[ChannelKind_ID] = statusC.[ChannelKind_ID]\n    JOIN [dbo].[Channel]       valueC  ON valueC.[Stream_ID]   = statusC.[ParentChannel_ID]\n    JOIN [dbo].[Parameter]     p       ON p.[Parameter_ID]     = valueC.[Parameter_ID]\n    LEFT JOIN [dbo].[ChannelPortHistory] cph\n           ON cph.[Channel_ID] = valueC.[Stream_ID]\n          AND cph.[ValidFrom] <= o.[Timestamp]\n          AND (cph.[ValidTo] IS NULL OR cph.[ValidTo] > o.[Timestamp])\n    LEFT JOIN [dbo].[EquipmentWiringHistory] ewh\n           ON ewh.[SignalInterface_ID] = valueC.[SignalInterface_ID]\n          AND (\n               ewh.[SignalInterfacePort_ID] = cph.[SignalInterfacePort_ID]\n               OR (ewh.[SignalInterfacePort_ID] IS NULL AND cph.[SignalInterfacePort_ID] IS NULL)\n               OR cph.[SignalInterfacePort_ID] IS NULL\n              )\n          AND ewh.[ValidFrom] <= o.[Timestamp]\n          AND (ewh.[ValidTo] IS NULL OR ewh.[ValidTo] > o.[Timestamp])\n    WHERE role.[Name] = N'Status'\n      AND statusC.[ParentChannel_ID] IS NOT NULL\n)\nSELECT\n    sw.StatusChannelID,\n    sw.MeasurementChannelID,\n    CASE WHEN sw.match_count > 1 AND sw.[SignalInterfacePort_ID] IS NULL THEN NULL ELSE sw.EquipmentID END AS EquipmentID,\n    CASE WHEN sw.match_count > 1 AND sw.[SignalInterfacePort_ID] IS NULL THEN NULL ELSE e.[Identifier] END AS EquipmentName,\n    sw.MeasurementParameter,\n    sw.Timestamp,\n    sw.StatusCodeID\nFROM status_wiring sw\nLEFT JOIN [dbo].[Equipment] e ON e.[Equipment_ID] = sw.EquipmentID\nWHERE sw.rn = 1\n",
       "columns": [
         {
           "name": "StatusChannelID",
@@ -6623,7 +6677,7 @@
           "is_fk": false,
           "is_required": false,
           "fk_target": null,
-          "description": "Equipment ID currently wired to the measurement channel (NULL if unresolved)"
+          "description": "Equipment ID wired to the measurement channel at o.[Timestamp] (NULL if unlinked or ambiguous)"
         },
         {
           "name": "EquipmentName",
@@ -6632,7 +6686,7 @@
           "is_fk": false,
           "is_required": false,
           "fk_target": null,
-          "description": "Identifier of the currently-linked equipment"
+          "description": "Identifier of the equipment wired to the measurement channel at o.[Timestamp] (NULL if unlinked or ambiguous)"
         },
         {
           "name": "MeasurementParameter",
@@ -6768,8 +6822,8 @@
     {
       "id": "vw_DeviceStatus",
       "label": "vw_DeviceStatus",
-      "description": "Device-level status view. Finds status channels through the v4.0.0 SignalInterface + EquipmentWiringHistory chain: a status Channel (ChannelRole = Status) inherits its equipment from the parent value Channel's current wiring. Replaces the port-centric v3.0.0 join.\n",
-      "view_definition": "SELECT\n    statusC.[Stream_ID]        AS StatusChannelID,\n    e.[Equipment_ID]           AS EquipmentID,\n    e.[Identifier]             AS EquipmentName,\n    o.[Timestamp],\n    CAST(v.[Value] AS INT)     AS StatusCodeID\nFROM [dbo].[Value] v\nJOIN [dbo].[Observation]  o       ON o.[Observation_ID]   = v.[Observation_ID]\nJOIN [dbo].[Channel]      statusC ON statusC.[Stream_ID]  = o.[Channel_ID]\nJOIN [dbo].[ChannelKind]  role    ON role.[ChannelKind_ID] = statusC.[ChannelKind_ID]\nJOIN [dbo].[vw_ChannelResolved] valueC ON valueC.[Stream_ID] = statusC.[ParentChannel_ID]\nJOIN [dbo].[EquipmentWiringHistory] ewh\n       ON ewh.[SignalInterface_ID] = valueC.[SignalInterface_ID]\n      AND (\n           ewh.[SignalInterfacePort_ID] = valueC.[SignalInterfacePort_ID]\n           OR valueC.[SignalInterfacePort_ID] IS NULL\n          )\n      AND ewh.[ValidTo] IS NULL\nJOIN [dbo].[Equipment]    e       ON e.[Equipment_ID]     = ewh.[Equipment_ID]\nWHERE role.[Name] = N'Status'\n",
+      "description": "Device-level status view. Finds status channels through the SignalInterface + ChannelPortHistory + EquipmentWiringHistory chain: a status Channel (ChannelKind = Status) inherits its equipment from the parent value Channel's wiring temporally at o.[Timestamp] by bracketing both ChannelPortHistory and EquipmentWiringHistory on [ValidFrom, ValidTo). Unlinked or ambiguous observations are excluded so rows are never duplicated or misattributed.\n",
+      "view_definition": "WITH device_wiring AS (\n    SELECT\n        statusC.[Stream_ID]        AS StatusChannelID,\n        o.[Timestamp]              AS Timestamp,\n        CAST(v.[Value] AS INT)     AS StatusCodeID,\n        cph.[SignalInterfacePort_ID],\n        ewh.[Equipment_ID]         AS EquipmentID,\n        ROW_NUMBER() OVER (\n            PARTITION BY o.[Observation_ID]\n            ORDER BY\n                CASE WHEN ewh.[SignalInterfacePort_ID] IS NOT NULL THEN 0 ELSE 1 END,\n                ewh.[ValidFrom] DESC\n        ) AS rn,\n        COUNT(ewh.[EquipmentWiringHistory_ID]) OVER (PARTITION BY o.[Observation_ID]) AS match_count\n    FROM [dbo].[Value] v\n    JOIN [dbo].[Observation]  o       ON o.[Observation_ID]   = v.[Observation_ID]\n    JOIN [dbo].[Channel]      statusC ON statusC.[Stream_ID]  = o.[Channel_ID]\n    JOIN [dbo].[ChannelKind]  role    ON role.[ChannelKind_ID] = statusC.[ChannelKind_ID]\n    JOIN [dbo].[Channel]      valueC  ON valueC.[Stream_ID]   = statusC.[ParentChannel_ID]\n    LEFT JOIN [dbo].[ChannelPortHistory] cph\n           ON cph.[Channel_ID] = valueC.[Stream_ID]\n          AND cph.[ValidFrom] <= o.[Timestamp]\n          AND (cph.[ValidTo] IS NULL OR cph.[ValidTo] > o.[Timestamp])\n    LEFT JOIN [dbo].[EquipmentWiringHistory] ewh\n           ON ewh.[SignalInterface_ID] = valueC.[SignalInterface_ID]\n          AND (\n               ewh.[SignalInterfacePort_ID] = cph.[SignalInterfacePort_ID]\n               OR (ewh.[SignalInterfacePort_ID] IS NULL AND cph.[SignalInterfacePort_ID] IS NULL)\n               OR cph.[SignalInterfacePort_ID] IS NULL\n              )\n          AND ewh.[ValidFrom] <= o.[Timestamp]\n          AND (ewh.[ValidTo] IS NULL OR ewh.[ValidTo] > o.[Timestamp])\n    WHERE role.[Name] = N'Status'\n)\nSELECT\n    dw.StatusChannelID,\n    e.[Equipment_ID]           AS EquipmentID,\n    e.[Identifier]             AS EquipmentName,\n    dw.Timestamp,\n    dw.StatusCodeID\nFROM device_wiring dw\nJOIN [dbo].[Equipment] e\n  ON e.[Equipment_ID] = CASE\n         WHEN dw.match_count > 1 AND dw.[SignalInterfacePort_ID] IS NULL THEN NULL\n         ELSE dw.EquipmentID\n     END\nWHERE dw.rn = 1\n",
       "columns": [
         {
           "name": "StatusChannelID",
@@ -6787,7 +6841,7 @@
           "is_fk": false,
           "is_required": false,
           "fk_target": null,
-          "description": "Equipment ID this status describes"
+          "description": "Equipment ID wired to the parent value channel at o.[Timestamp]"
         },
         {
           "name": "EquipmentName",
@@ -6796,7 +6850,7 @@
           "is_fk": false,
           "is_required": false,
           "fk_target": null,
-          "description": "Identifier of the equipment"
+          "description": "Identifier of the equipment wired at o.[Timestamp]"
         },
         {
           "name": "Timestamp",
@@ -8436,6 +8490,13 @@
       "relationship_type": "one-to-many"
     },
     {
+      "from_table": "Value",
+      "to_table": "QualityCode",
+      "from_field": "QualityCode",
+      "to_field": "QualityCode_ID",
+      "relationship_type": "one-to-many"
+    },
+    {
       "from_table": "ValueBin",
       "to_table": "ValueBinningAxis",
       "from_field": "ValueBinningAxis_ID",
@@ -8464,6 +8525,13 @@
       "relationship_type": "one-to-many"
     },
     {
+      "from_table": "ValueImage",
+      "to_table": "QualityCode",
+      "from_field": "QualityCode",
+      "to_field": "QualityCode_ID",
+      "relationship_type": "one-to-many"
+    },
+    {
       "from_table": "ValueMatrix",
       "to_table": "Observation",
       "from_field": "Observation_ID",
@@ -8485,6 +8553,13 @@
       "relationship_type": "one-to-many"
     },
     {
+      "from_table": "ValueMatrix",
+      "to_table": "QualityCode",
+      "from_field": "QualityCode",
+      "to_field": "QualityCode_ID",
+      "relationship_type": "one-to-many"
+    },
+    {
       "from_table": "ValueVector",
       "to_table": "Observation",
       "from_field": "Observation_ID",
@@ -8496,6 +8571,13 @@
       "to_table": "ValueBin",
       "from_field": "ValueBin_ID",
       "to_field": "ValueBin_ID",
+      "relationship_type": "one-to-many"
+    },
+    {
+      "from_table": "ValueVector",
+      "to_table": "QualityCode",
+      "from_field": "QualityCode",
+      "to_field": "QualityCode_ID",
       "relationship_type": "one-to-many"
     },
     {

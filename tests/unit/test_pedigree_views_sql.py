@@ -16,9 +16,9 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[2]
 VIEWS_DIR = REPO_ROOT / "schema_dictionary" / "views"
 V280_CREATE_SQL = REPO_ROOT / "sql_generation_scripts" / "v2.8.0_create_mssql.sql"
-V290_CREATE_SQL = REPO_ROOT / "sql_generation_scripts" / "v2.9.0_create_mssql.sql"
-MIG_FORWARD = REPO_ROOT / "migrations" / "v2.8.0_to_v2.9.0_mssql.sql"
-MIG_ROLLBACK = REPO_ROOT / "migrations" / "v2.8.0_to_v2.9.0_mssql_rollback.sql"
+V290_CREATE_SQL = REPO_ROOT / "sql_generation_scripts" / "v2.10.0_create_mssql.sql"
+MIG_FORWARD = REPO_ROOT / "migrations" / "v2.9.0_to_v2.10.0_mssql.sql"
+MIG_ROLLBACK = REPO_ROOT / "migrations" / "v2.9.0_to_v2.10.0_mssql_rollback.sql"
 VIEWS_DOC = REPO_ROOT / "docs" / "reference" / "views.md"
 
 TEMPORAL_PEDIGREE_VIEWS = (

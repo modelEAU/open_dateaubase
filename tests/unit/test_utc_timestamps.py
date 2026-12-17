@@ -226,13 +226,15 @@ class TestEndpointUtcBoundary:
         # 1. insert_samples -> Sample_ID
         # 2. insert_lab_experiment -> LabExperiment_ID
         # 3. find_or_create_analysis_series SELECT -> existing (Stream_ID, Unit_ID)
-        # 4. insert_lab_analysis -> LabAnalysis_ID
-        # 5. get_sample_collection_time -> (naive UTC SampleDateTimeStart,)
-        # 6. insert_lab_observation -> Observation_ID
+        # 4. insert_lab_analysis binding check -> (sample_sp, series_id, series_sp, series_lab)
+        # 5. insert_lab_analysis -> LabAnalysis_ID
+        # 6. get_sample_collection_time -> (naive UTC SampleDateTimeStart,)
+        # 7. insert_lab_observation -> Observation_ID
         cursor.fetchone.side_effect = [
             (77,),
             (11,),
             (42, 3),
+            (2, 42, 2, None),
             (55,),
             (EXPECTED_NAIVE_UTC,),
             (300,),

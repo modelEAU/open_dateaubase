@@ -220,6 +220,7 @@ def validate_schema(schema: dict[str, dict]) -> list[str]:
         # ── Check 8: tenant-scoped uniqueness on OrgId tables ────────────────
         if "OrgId" in col_names:
             col_by_name = {c["name"]: c for c in columns if "name" in c}
+            pk_set = set(primary_key)
             unique_entries = [
                 *(tbl.get("unique_constraints", []) or []),
                 *[c for c in (tbl.get("constraints", []) or []) if c.get("type") == "unique"],
@@ -227,6 +228,8 @@ def validate_schema(schema: dict[str, dict]) -> list[str]:
             for uq in unique_entries:
                 uq_name = uq.get("name", "<unnamed>")
                 uq_cols = uq.get("columns", []) or []
+                if pk_set and pk_set.issubset(uq_cols):
+                    continue
                 if not _is_tenant_scoped(uq_cols, col_by_name, table_columns):
                     errors.append(
                         f"{table_name}: unique constraint '{uq_name}' must include 'OrgId' "
@@ -238,6 +241,8 @@ def validate_schema(schema: dict[str, dict]) -> list[str]:
                     continue
                 idx_name = idx.get("name", "<unnamed>")
                 idx_cols = idx.get("columns", []) or []
+                if pk_set and pk_set.issubset(idx_cols):
+                    continue
                 filter_expr = idx.get("filter") or ""
                 if not _is_tenant_scoped(idx_cols, col_by_name, table_columns, filter_expr):
                     errors.append(

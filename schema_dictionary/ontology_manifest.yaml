@@ -103,11 +103,6 @@ iris:
     status: "verified"
 
   # --- QUDT Units ---
-  "https://qudt.org/vocab/unit/ABSORBANCE_UNIT":
-    label: "Absorbance Unit (404 in QUDT; tracked by #98 DAT-05)"
-    ontology: "qudt_unit"
-    verified_date: "2026-12-17"
-    status: "unresolved_pending_dat05"
   "https://qudt.org/vocab/unit/DEG_C":
     label: "Degree Celsius"
     ontology: "qudt_unit"

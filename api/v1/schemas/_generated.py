@@ -542,7 +542,7 @@ class ParameterBase(BaseModel):
 
     parameter: str | None = Field(default=None, max_length=100, description='Name of the parameter')
     description: str | None = Field(default=None, description='Description of the parameter')
-    envo_iri: str | None = Field(default=None, max_length=256, description='ENVO ontology IRI for the parameter (e.g. http://purl.obolibrary.org/obo/ENVO_01001502)')
+    ontology_iri: str | None = Field(default=None, max_length=256, description='Verified external ontology concept IRI for the parameter (ChEBI for chemical analytes, verified ENVO/PATO for water/physical properties, or NULL when no exact authoritative concept exists; e.g. http://purl.obolibrary.org/obo/CHEBI_28938 or http://purl.obolibrary.org/obo/ENVO_09200014)')
     value_kind_id: int = Field(default=1, description='Shape of the stored value: FK to ValueKind (1=Scalar, 2=Vector, 3=Matrix, 4=Image)')
     qudt_quantity_kind_iri: str | None = Field(default=None, max_length=256, description='QUDT quantity kind IRI; used at build time to populate ParameterHasUnit. NULL = no physical quantity kind (status codes, images, spectra).')
 
@@ -805,7 +805,7 @@ class UnitBase(BaseModel):
 
     unit: str | None = Field(default=None, max_length=100, description='SI-units only')
     qudt_iri: str | None = Field(default=None, max_length=256, description='QUDT ontology IRI for the unit (e.g. https://qudt.org/vocab/unit/MilliGM-PER-L)')
-    unit_vector: str | None = Field(default=None, max_length=64, description='SI unit dimension vector [m, kg, s, A, K, mol, cd] as a comma-separated string (e.g. 0,1,-3,0,0,0,0)')
+    unit_vector: str | None = Field(default=None, max_length=64, description='SI unit dimension vector [m, kg, s, A, K, mol, cd] as a comma-separated string (e.g. -3,1,0,0,0,0,0)')
     si_multiplier: float | None = Field(default=None, description='Multiply value by this to obtain SI quantity (e.g. 0.001 for mg/L → kg/m³). NULL = no linear SI conversion.')
     si_offset: float | None = Field(default=None, description='Add this after applying SI_Multiplier (e.g. 273.15 for °C → K). NULL treated as 0.')
 
