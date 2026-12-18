@@ -69,9 +69,7 @@ def patch_campaign(campaign_id: int, body: CampaignPatch, conn=Depends(get_db)):
 @router.get("/lookup")
 def get_campaigns_lookup(conn=Depends(get_db)):
     """Return lightweight campaigns list for dropdowns."""
-    cursor = conn.cursor()
-    cursor.execute("SELECT Campaign_ID, Name FROM [dbo].[Campaign] ORDER BY Name")
-    return [{"campaign_id": row[0], "name": row[1]} for row in cursor.fetchall()]
+    return campaign_repository.get_campaigns_lookup(conn)
 
 
 @router.get("/types", response_model=list[CampaignKindOut])

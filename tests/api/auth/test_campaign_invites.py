@@ -5,8 +5,8 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 import pytest
-from fastapi import HTTPException
 
+from api.v1.errors import ConflictError
 from api.v1.services.auth_service import AuthService
 
 CAMPAIGN_INVITE = {"invite_id": 1, "org_id": 4, "role": "guest", "campaign_id": 7, "campaign_role": "editor"}
@@ -73,8 +73,7 @@ def test_existing_member_is_refused_an_organization_invite():
     svc = AuthService(repo)
     repo.get_user_by_email.return_value = _existing(svc)
 
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(ConflictError):
         svc.accept_invite("t", "bob@example.com", "pw", None, None)
 
-    assert exc.value.status_code == 409
     repo.add_campaign_role.assert_not_called()

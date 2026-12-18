@@ -9,8 +9,8 @@ import pyodbc
 
 from api.database import transaction
 
+from ..calibration_constants import READING_KINDS
 from ..errors import ConflictError
-from ..services.calibration_rules import READING_KINDS
 from ..vocabulary import (
     PROCEDURE_MANUFACTURER_CERTIFICATE,
     SAMPLE_COLLECTION_KIND_IN_SITU,

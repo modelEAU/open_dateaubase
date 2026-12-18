@@ -31,6 +31,8 @@ from api.main import app
 from api.v1.endpoints import channels as channels_endpoint
 from api.v1.endpoints import events as events_endpoint
 from api.v1.endpoints import ingest as ingest_endpoint
+from api.v1.errors import ValidationError as DomainValidationError
+from api.v1.services import ingestion_service
 from api.v1.repositories import (
     channel_repository,
     ingestion_repository,
@@ -360,9 +362,9 @@ class TestEventValidation:
 class TestLabBindingConsistency:
     def test_ingest_lab_rejects_mismatched_new_sample_sampling_point(self, monkeypatch):
         repo = MagicMock()
-        monkeypatch.setattr(ingest_endpoint, "ingestion_repository", repo)
+        monkeypatch.setattr(ingestion_service, "ingestion_repository", repo)
         monkeypatch.setattr(
-            ingest_endpoint.channel_repository,
+            ingestion_service.channel_repository,
             "is_valid_parameter_unit",
             lambda conn, pid, uid: True,
         )
@@ -388,19 +390,18 @@ class TestLabBindingConsistency:
             ],
         )
 
-        with pytest.raises(HTTPException) as exc:
+        with pytest.raises(DomainValidationError) as exc:
             ingest_endpoint.ingest_lab(req, conn=MagicMock())
-        assert exc.value.status_code == 422
-        assert "SamplingPoint_ID" in exc.value.detail
+        assert "SamplingPoint_ID" in str(exc.value)
         repo.insert_samples.assert_not_called()
         repo.insert_lab_experiment.assert_not_called()
 
     def test_ingest_lab_rejects_mismatched_existing_sample_sampling_point(self, monkeypatch):
         repo = MagicMock()
         repo.get_sample_sampling_point_id.return_value = 99
-        monkeypatch.setattr(ingest_endpoint, "ingestion_repository", repo)
+        monkeypatch.setattr(ingestion_service, "ingestion_repository", repo)
         monkeypatch.setattr(
-            ingest_endpoint.channel_repository,
+            ingestion_service.channel_repository,
             "is_valid_parameter_unit",
             lambda conn, pid, uid: True,
         )
@@ -420,18 +421,17 @@ class TestLabBindingConsistency:
             ],
         )
 
-        with pytest.raises(HTTPException) as exc:
+        with pytest.raises(DomainValidationError):
             ingest_endpoint.ingest_lab(req, conn=MagicMock())
-        assert exc.value.status_code == 422
         repo.insert_lab_experiment.assert_not_called()
 
     def test_ingest_lab_image_rejects_mismatched_sample_sampling_point(self, monkeypatch):
         repo = MagicMock()
         repo.get_sample_sampling_point_id.return_value = 10
-        monkeypatch.setattr(ingest_endpoint, "ingestion_repository", repo)
+        monkeypatch.setattr(ingestion_service, "ingestion_repository", repo)
 
         upload = UploadFile(filename="floc.png", file=io.BytesIO(b"\x89PNG"))
-        with pytest.raises(HTTPException) as exc:
+        with pytest.raises(DomainValidationError):
             ingest_endpoint.ingest_lab_image(
                 name="Floc",
                 experiment_datetime="2026-07-14T16:00:00",
@@ -443,7 +443,6 @@ class TestLabBindingConsistency:
                 images=[upload],
                 conn=MagicMock(),
             )
-        assert exc.value.status_code == 422
         repo.insert_lab_experiment.assert_not_called()
 
     def test_insert_lab_analysis_rejects_sampling_point_mismatch(self):

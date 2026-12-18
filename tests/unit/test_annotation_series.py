@@ -28,8 +28,8 @@ from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
 import pytest
-from fastapi import HTTPException
 
+from api.v1.errors import EntityNotFoundError, ValidationError
 from api.v1.repositories import annotation_repository as repo
 from api.v1.services import annotation_service as svc
 from api.v1.schemas.annotations import AnnotationCreate, AnnotationUpdate
@@ -287,9 +287,8 @@ class TestServiceCreate:
     def test_create_for_missing_series_404(self, monkeypatch):
         _patch_series_exists(monkeypatch, False)
         data = AnnotationCreate(annotation_type="Fault", start_time=FROM)
-        with pytest.raises(HTTPException) as exc:
+        with pytest.raises(EntityNotFoundError):
             svc.create_annotation_for_series(MagicMock(), 999, data)
-        assert exc.value.status_code == 404
 
 
 class TestPinIntegrityGuard:
@@ -307,9 +306,8 @@ class TestPinIntegrityGuard:
         data = AnnotationCreate(
             annotation_type="Fault", start_time=FROM, observation_id=50
         )
-        with pytest.raises(HTTPException) as exc:
+        with pytest.raises(ValidationError):
             svc.create_annotation_for_series(MagicMock(), 7, data)
-        assert exc.value.status_code == 422
 
     def test_series_pin_matching_stream_persists_observation(self, monkeypatch):
         _patch_series_exists(monkeypatch, True)
@@ -333,9 +331,8 @@ class TestPinIntegrityGuard:
         data = AnnotationCreate(
             annotation_type="Fault", start_time=FROM, observation_id=999
         )
-        with pytest.raises(HTTPException) as exc:
+        with pytest.raises(ValidationError):
             svc.create_annotation_for_series(MagicMock(), 7, data)
-        assert exc.value.status_code == 422
 
     # --- sensor arm --------------------------------------------------------
     def test_channel_pin_from_different_stream_422(self, monkeypatch):
@@ -347,9 +344,8 @@ class TestPinIntegrityGuard:
         data = AnnotationCreate(
             annotation_type="Fault", start_time=FROM, observation_id=70
         )
-        with pytest.raises(HTTPException) as exc:
+        with pytest.raises(ValidationError):
             svc.create_annotation(MagicMock(), 42, data)
-        assert exc.value.status_code == 422
 
     def test_channel_pin_matching_stream_persists_observation(self, monkeypatch):
         _patch_channel_exists(monkeypatch, True)
@@ -411,9 +407,8 @@ class TestServiceRead:
 
     def test_get_for_missing_series_404(self, monkeypatch):
         _patch_series_exists(monkeypatch, False)
-        with pytest.raises(HTTPException) as exc:
+        with pytest.raises(EntityNotFoundError):
             svc.get_annotations_for_series(MagicMock(), 999, FROM, TO)
-        assert exc.value.status_code == 404
 
 
 # ---------------------------------------------------------------------------
@@ -489,9 +484,8 @@ class TestServiceUpdateDelete:
 
     def test_update_missing_annotation_404(self, monkeypatch):
         self._patch_get_by_id(monkeypatch, None)
-        with pytest.raises(HTTPException) as exc:
+        with pytest.raises(EntityNotFoundError):
             svc.update_annotation(MagicMock(), 999, AnnotationUpdate(comment="x"))
-        assert exc.value.status_code == 404
 
     def test_delete_stream_anchored_annotation(self, monkeypatch):
         existing = repo._row_to_annotation(_stream_row(7, LAB))
@@ -507,9 +501,8 @@ class TestServiceUpdateDelete:
 
     def test_delete_missing_annotation_404(self, monkeypatch):
         self._patch_get_by_id(monkeypatch, None)
-        with pytest.raises(HTTPException) as exc:
+        with pytest.raises(EntityNotFoundError):
             svc.delete_annotation(MagicMock(), 999)
-        assert exc.value.status_code == 404
 
 
 # ---------------------------------------------------------------------------

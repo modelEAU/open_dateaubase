@@ -249,6 +249,7 @@ class TestFindOrCreateAnalysisSeriesKeysOnLaboratory:
 def test_lab_ingest_passes_the_measurement_laboratory_into_series_lookup(monkeypatch):
     from api.v1.endpoints import ingest as ingest_module
     from api.v1.schemas.ingestion import LabIngestRequest, LabMeasurementItem
+    from api.v1.services import ingestion_service
 
     repo = MagicMock()
     repo.insert_lab_experiment.return_value = 11
@@ -258,7 +259,7 @@ def test_lab_ingest_passes_the_measurement_laboratory_into_series_lookup(monkeyp
         2026, 5, 18, 8, 15, tzinfo=timezone.utc
     )
     repo.get_sample_sampling_point_id.return_value = 2
-    monkeypatch.setattr(ingest_module, "ingestion_repository", repo)
+    monkeypatch.setattr(ingestion_service, "ingestion_repository", repo)
 
     def measurement(laboratory_id: int) -> LabMeasurementItem:
         return LabMeasurementItem(
@@ -301,10 +302,11 @@ def test_lab_ingest_passes_the_measurement_laboratory_into_series_lookup(monkeyp
 def test_create_sample_round_trips_a_non_default_replicate(monkeypatch):
     from api.v1.endpoints import ingest as ingest_module
     from api.v1.schemas.ingestion import SampleCreateRequest
+    from api.v1.services import ingestion_service
 
     repo = MagicMock()
     repo.insert_sample.return_value = 99
-    monkeypatch.setattr(ingest_module, "ingestion_repository", repo)
+    monkeypatch.setattr(ingestion_service, "ingestion_repository", repo)
 
     response = ingest_module.create_sample(
         SampleCreateRequest(
@@ -322,10 +324,11 @@ def test_create_sample_round_trips_a_non_default_replicate(monkeypatch):
 def test_create_sample_defaults_the_replicate_to_one(monkeypatch):
     from api.v1.endpoints import ingest as ingest_module
     from api.v1.schemas.ingestion import SampleCreateRequest
+    from api.v1.services import ingestion_service
 
     repo = MagicMock()
     repo.insert_sample.return_value = 99
-    monkeypatch.setattr(ingest_module, "ingestion_repository", repo)
+    monkeypatch.setattr(ingestion_service, "ingestion_repository", repo)
 
     ingest_module.create_sample(
         SampleCreateRequest(

@@ -11,10 +11,16 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import jwt
-from fastapi import HTTPException, status
 
 from ...config import settings
 from ...database import get_connection
+from ..errors import (
+    AuthenticationError,
+    BadRequestError,
+    ConflictError,
+    ForbiddenError,
+    ValidationError,
+)
 from ..repositories.auth_repository import AuthRepository
 
 INVITE_TTL_DAYS = 7
@@ -105,16 +111,10 @@ class AuthService:
     def login(self, email: str, password: str) -> dict:
         user = self.repo.get_user_by_email(email)
         if user is None or not self._verify_password(password, user["password_hash"]):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid email or password.",
-            )
+            raise AuthenticationError("Invalid email or password.")
 
         if not user["is_active"]:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="This account is inactive.",
-            )
+            raise ForbiddenError("This account is inactive.")
 
         org_id = self.repo.first_org_id(user["user_id"])
         person_id = None
@@ -138,10 +138,7 @@ class AuthService:
         """
         member = self.repo.is_member(user["user_id"], org_id)
         if not member and not user.get("is_platform_admin"):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="You are not a member of this organization.",
-            )
+            raise ForbiddenError("You are not a member of this organization.")
         return {
             "access_token": self._generate_token(user["user_id"], user["email"], org_id),
             "token_type": "bearer",
@@ -187,32 +184,26 @@ class AuthService:
         """
         invite = self.repo.consume_invite(hash_token(token))
         if invite is None:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="This invite is invalid, already used or expired.",
-            )
+            raise BadRequestError("This invite is invalid, already used or expired.")
         org_id = invite["org_id"]
 
         user = self.repo.get_user_by_email(email)
         member = False
         if user is None:
             if not (first_name and last_name):
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    detail="A first name and a last name are required to create an account.",
+                raise ValidationError(
+                    "A first name and a last name are required to create an account."
                 )
             user = self.repo.create_user(
                 email=email, first_name=first_name, last_name=last_name, password_hash=self._hash_password(password)
             )
         elif not self._verify_password(password, user["password_hash"]):
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
+            raise AuthenticationError("Invalid email or password.")
         elif not user["is_active"]:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This account is inactive.")
+            raise ForbiddenError("This account is inactive.")
         elif self.repo.is_member(user["user_id"], org_id):
             if invite.get("campaign_id") is None:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT, detail="You are already a member of this organization."
-                )
+                raise ConflictError("You are already a member of this organization.")
             member = True
 
         self.repo.enter_org(org_id)
@@ -255,23 +246,14 @@ class AuthService:
 
         user_id = payload.get("sub")
         if user_id is None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid authentication token.",
-            )
+            raise AuthenticationError("Invalid authentication token.")
 
         user = self.repo.get_user_by_id(int(user_id))
         if user is None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="User not found.",
-            )
+            raise AuthenticationError("User not found.")
 
         if not user["is_active"]:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="This account is inactive.",
-            )
+            raise ForbiddenError("This account is inactive.")
 
         public = self._public_user(user)
         org = payload.get("org")
@@ -342,12 +324,6 @@ class AuthService:
         try:
             return jwt.decode(token, self.secret, algorithms=["HS256"])
         except jwt.ExpiredSignatureError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Authentication token has expired.",
-            ) from exc
+            raise AuthenticationError("Authentication token has expired.") from exc
         except jwt.InvalidTokenError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid authentication token.",
-            ) from exc
+            raise AuthenticationError("Invalid authentication token.") from exc

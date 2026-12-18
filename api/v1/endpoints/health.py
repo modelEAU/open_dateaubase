@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 
 from api.config import settings
 from api.database import get_db
+from ..repositories import health_repository
 
 router = APIRouter()
 
@@ -15,12 +16,7 @@ router = APIRouter()
 def health(conn=Depends(get_db)):
     """Returns API and database health status."""
     try:
-        cursor = conn.cursor()
-        cursor.execute(
-            "SELECT TOP 1 [Version] FROM [dbo].[SchemaVersion] ORDER BY [AppliedDateTime] DESC"
-        )
-        row = cursor.fetchone()
-        schema_version = row[0] if row else "unknown"
+        schema_version = health_repository.get_schema_version(conn)
         return {
             "status": "ok",
             "db": "connected",

@@ -856,7 +856,7 @@ class TestObservationAwareIngest:
         from unittest.mock import patch
 
         client, _conn, _cursor = patched_client
-        _REPO = "api.v1.endpoints.ingest.signal_interface_repository"
+        _REPO = "api.v1.services.ingestion_service.signal_interface_repository"
         with (
             patch(f"{_REPO}.find_channel_kind_by_name", return_value=1),
             patch(f"{_REPO}.find_parameter_by_name", return_value=1),
@@ -864,11 +864,11 @@ class TestObservationAwareIngest:
             patch(f"{_REPO}.find_or_create_das", return_value=(5, False)),
             patch(f"{_REPO}.find_signal_interface_by_das_and_name", return_value=10),
             patch(
-                "api.v1.endpoints.ingest.ingestion_repository.find_or_create_sensor_metadata",
+                "api.v1.services.ingestion_service.ingestion_repository.find_or_create_sensor_metadata",
                 return_value=42,
             ),
             patch(
-                "api.v1.endpoints.ingest.value_repository.insert_scalar_values",
+                "api.v1.services.ingestion_service.value_repository.insert_scalar_values",
                 return_value=2,
             ),
         ):
@@ -901,7 +901,7 @@ class TestObservationAwareIngest:
 
         client, _conn, _cursor = patched_client
         with patch(
-            "api.v1.endpoints.ingest.ingestion_repository.get_last_timestamp_for_channel",
+            "api.v1.services.ingestion_service.ingestion_repository.get_last_timestamp_for_channel",
             return_value=datetime(2024, 1, 1, 10, 5, 0),
         ):
             resp = client.get("/api/v1/ingest/last-timestamp", params={"channel_id": 1})

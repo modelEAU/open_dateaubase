@@ -105,6 +105,35 @@ def test_record_processing_writes_operationkind_and_stream_id():
     # operation_kind_id (5) is bound on the INSERT of the step.
     insert_call = cursor.execute.call_args_list[1]
     assert 5 in insert_call.args
+    # Caller owns transaction boundaries: record_processing must not commit.
+    conn.commit.assert_not_called()
+
+
+def test_record_processing_serializes_parameters_deterministically():
+    from open_dateaubase.meteaudata_bridge import record_processing
+
+    def _run(params: dict) -> str:
+        cursor = MagicMock()
+        cursor.fetchall.return_value = []
+        cursor.fetchone.side_effect = [(1,)]
+        conn = MagicMock()
+        conn.cursor.return_value = cursor
+        record_processing(
+            source_metadata_ids=[1],
+            method_name="smooth",
+            method_version=None,
+            operation_kind_id=2,
+            method_parameters=params,
+            executed_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            executed_by_person_id=None,
+            conn=conn,
+        )
+        conn.commit.assert_not_called()
+        return cursor.execute.call_args_list[0].args[3]
+
+    json_ab = _run({"b": 2, "a": 1})
+    json_ba = _run({"a": 1, "b": 2})
+    assert json_ab == json_ba == '{"a": 1, "b": 2}'
 
 
 def test_record_processing_has_no_processing_kind_id_param():

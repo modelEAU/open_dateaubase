@@ -165,7 +165,7 @@ jobs:
       - name: Pyright typecheck
         run: uv run pyright
 
-      - name: Import Linter boundary check
+      - name: Architectural import boundaries
         run: uv run lint-imports
 
   docs:

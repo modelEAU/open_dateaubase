@@ -15,9 +15,9 @@ from api.database import get_db
 from api.main import app
 from api.v1.errors import ConflictError
 
-_REPO = "api.v1.endpoints.ingest.signal_interface_repository"
-_CHAN_REPO = "api.v1.endpoints.ingest.channel_repository"
-_ING_REPO = "api.v1.endpoints.ingest.ingestion_repository"
+_REPO = "api.v1.services.ingestion_service.signal_interface_repository"
+_CHAN_REPO = "api.v1.services.ingestion_service.channel_repository"
+_ING_REPO = "api.v1.services.ingestion_service.ingestion_repository"
 _LAB_CHAN_REPO = "api.v1.endpoints.lab.channel_repository"
 
 
@@ -176,7 +176,7 @@ class TestParameterHasUnit422OnIngest:
             patch(f"{_REPO}.find_or_create_das", return_value=(1, False)),
             patch(f"{_REPO}.find_signal_interface_by_das_and_name", return_value=2),
             patch(f"{_ING_REPO}.find_or_create_sensor_metadata", return_value=42),
-            patch("api.v1.endpoints.ingest.value_repository.insert_image_value", return_value=99),
+            patch("api.v1.services.ingestion_service.value_repository.insert_image_value", return_value=99),
         ):
             resp = client.post(
                 "/api/v1/ingest/sensor-image",

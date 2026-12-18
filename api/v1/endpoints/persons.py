@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from api.database import get_db
-from ..repositories import lookup_repository
+from ..repositories import lookup_repository, person_repository
 from ..schemas._generated import PersonBase
 
 
@@ -38,24 +38,6 @@ class PersonOut(BaseModel):
 
 router = APIRouter()
 
-# Editable Person columns, in the order returned by OUTPUT/_row_to_person.
-_PERSON_COLS = (
-    "[FirstName]",
-    "[LastName]",
-    "[Company]",
-    "[PersonRole_ID]",
-    "[AssignedFunctions]",
-    "[Email]",
-    "[Phone]",
-    "[Linkedin]",
-    "[Website]",
-    "[IsActive]",
-)
-_PERSON_OUTPUT = "inserted.[Person_ID], " + ", ".join(
-    f"inserted.{c}" for c in _PERSON_COLS
-)
-
-
 def _person_values(data: PersonIn) -> tuple:
     return (
         data.first_name,
@@ -68,22 +50,6 @@ def _person_values(data: PersonIn) -> tuple:
         data.linkedin,
         data.website,
         data.is_active,
-    )
-
-
-def _row_to_person(row) -> PersonOut:
-    return PersonOut(
-        person_id=row[0],
-        first_name=row[1],
-        last_name=row[2],
-        company=row[3],
-        person_role_id=row[4],
-        assigned_functions=row[5],
-        email=row[6],
-        phone=row[7],
-        linkedin=row[8],
-        website=row[9],
-        is_active=bool(row[10]),
     )
 
 
@@ -102,61 +68,21 @@ def list_persons_lookup(conn=Depends(get_db)):
 @router.post("/", response_model=PersonOut, status_code=201)
 def create_person(data: PersonIn, conn=Depends(get_db)):
     """Create a new person."""
-    cursor = conn.cursor()
-    try:
-        cursor.execute(
-            f"INSERT INTO [dbo].[Person] ({', '.join(_PERSON_COLS)})"
-            f" OUTPUT {_PERSON_OUTPUT}"
-            f" VALUES ({', '.join(['?'] * len(_PERSON_COLS))})",
-            *_person_values(data),
-        )
-        row = cursor.fetchone()
-        conn.commit()
-        return _row_to_person(row)
-    except Exception as e:
-        conn.rollback()
-        raise HTTPException(status_code=500, detail=f"Failed to create person: {e}")
+    row = person_repository.create_person(conn, _person_values(data))
+    return PersonOut(**row)
 
 
 @router.put("/{person_id}", response_model=PersonOut)
 def update_person(person_id: int, data: PersonIn, conn=Depends(get_db)):
     """Update an existing person."""
-    cursor = conn.cursor()
-    try:
-        cursor.execute(
-            f"UPDATE [dbo].[Person]"
-            f" SET {', '.join(f'{c}=?' for c in _PERSON_COLS)}"
-            f" OUTPUT {_PERSON_OUTPUT}"
-            f" WHERE [Person_ID]=?",
-            *_person_values(data),
-            person_id,
-        )
-        row = cursor.fetchone()
-        conn.commit()
-        if row is None:
-            raise HTTPException(status_code=404, detail=f"Person {person_id} not found.")
-        return _row_to_person(row)
-    except HTTPException:
-        raise
-    except Exception as e:
-        conn.rollback()
-        raise HTTPException(status_code=500, detail=f"Failed to update person: {e}")
+    row = person_repository.update_person(conn, person_id, _person_values(data))
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"Person {person_id} not found.")
+    return PersonOut(**row)
 
 
 @router.delete("/{person_id}", status_code=204)
 def delete_person(person_id: int, conn=Depends(get_db)):
     """Delete a person by ID."""
-    cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "DELETE FROM [dbo].[Person] WHERE [Person_ID]=?",
-            person_id,
-        )
-        conn.commit()
-        if cursor.rowcount == 0:
-            raise HTTPException(status_code=404, detail=f"Person {person_id} not found.")
-    except HTTPException:
-        raise
-    except Exception as e:
-        conn.rollback()
-        raise HTTPException(status_code=500, detail=f"Failed to delete person: {e}")
+    if not person_repository.delete_person(conn, person_id):
+        raise HTTPException(status_code=404, detail=f"Person {person_id} not found.")

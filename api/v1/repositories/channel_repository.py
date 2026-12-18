@@ -898,3 +898,97 @@ def get_stream_pedigree(
         ]
 
     return {"stream_id": stream_id, **record, "deployments": deployments}
+
+
+def get_processing_degrees(
+    conn: pyodbc.Connection,
+    equipment_id: int | None,
+    parameter_id: int | None,
+    from_dt: datetime | None,
+    to_dt: datetime | None,
+) -> list[dict]:
+    """Return all processing variants for an equipment + parameter pair."""
+    from_naive = to_utc_naive(from_dt)
+    to_naive = to_utc_naive(to_dt)
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT c.[Stream_ID], c.[ProducedByStep_ID],
+               COUNT(o.[Observation_ID]) AS ValueCount
+        FROM [dbo].[Channel] c
+        JOIN [dbo].[EquipmentWiringHistory] ewh
+            ON ewh.[SignalInterface_ID] = c.[SignalInterface_ID]
+           AND ewh.[ValidTo] IS NULL
+        LEFT JOIN [dbo].[Observation] o
+            ON o.[Channel_ID] = c.[Stream_ID]
+           AND (? IS NULL OR o.[Timestamp] >= ?)
+           AND (? IS NULL OR o.[Timestamp] <= ?)
+        LEFT JOIN [dbo].[Value] v
+            ON v.[Observation_ID] = o.[Observation_ID]
+        WHERE ewh.[Equipment_ID] = ?
+          AND c.[Parameter_ID] = ?
+        GROUP BY c.[Stream_ID], c.[ProducedByStep_ID]
+        ORDER BY c.[ProducedByStep_ID], c.[Stream_ID]
+        """,
+        from_naive,
+        from_naive,
+        to_naive,
+        to_naive,
+        equipment_id,
+        parameter_id,
+    )
+    return [
+        {"channel_id": r[0], "produced_by_step_id": r[1], "value_count": r[2]}
+        for r in cursor.fetchall()
+    ]
+
+
+def open_channel_port_history(
+    conn: pyodbc.Connection,
+    channel_id: int,
+    signal_interface_port_id: int | None,
+    valid_from: datetime | str,
+    gating_note: str | None = None,
+) -> dict:
+    """Switch a channel's active port and return the resulting active ChannelPortHistory row."""
+    cursor = conn.cursor()
+    try:
+        set_channel_active_port(
+            cursor,
+            channel_id,
+            signal_interface_port_id,
+            valid_from,
+            gating_note,
+        )
+    except ValueError:
+        conn.rollback()
+        raise
+    conn.commit()
+    cursor.execute(
+        "SELECT [ChannelPortHistory_ID], [Channel_ID], [SignalInterfacePort_ID],"
+        "   CONVERT(VARCHAR(50), [ValidFrom], 127), [GatingNote]"
+        " FROM [dbo].[ChannelPortHistory]"
+        " WHERE [Channel_ID] = ? AND [ValidTo] IS NULL",
+        channel_id,
+    )
+    row = cursor.fetchone()
+    return {
+        "channel_port_history_id": row[0],
+        "channel_id": row[1],
+        "signal_interface_port_id": row[2],
+        "valid_from": str(row[3]),
+        "gating_note": row[4],
+    }
+
+
+def set_produced_by_step(
+    conn: pyodbc.Connection, channel_id: int, step_id: int
+) -> None:
+    """Link an output Channel to the ProcessingStep that produced it."""
+    cursor = conn.cursor()
+    cursor.execute(
+        "UPDATE [dbo].[Channel] SET [ProducedByStep_ID] = ? WHERE [Stream_ID] = ?",
+        step_id,
+        channel_id,
+    )
+    conn.commit()

@@ -963,3 +963,10 @@ def get_campaign_overview(conn: pyodbc.Connection, campaign_id: int) -> dict:
         "annotations": annotations,
         "freshness": freshness,
     }
+
+
+def get_campaigns_lookup(conn: pyodbc.Connection) -> list[dict]:
+    """Return lightweight campaigns list for dropdowns."""
+    cursor = conn.cursor()
+    cursor.execute("SELECT Campaign_ID, Name FROM [dbo].[Campaign] ORDER BY Name")
+    return [{"campaign_id": row[0], "name": row[1]} for row in cursor.fetchall()]

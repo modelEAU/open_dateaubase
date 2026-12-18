@@ -2,50 +2,16 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi import APIRouter, Depends
 
 from api.database import get_connection, get_db, transaction
+from ..dependencies import get_auth_repo, get_auth_service, get_current_user
 from ..repositories.audit_repository import AuditRepository
 from ..repositories.auth_repository import AuthRepository
 from ..schemas.auth import AcceptInviteRequest, AuthResponse, LoginRequest, OrgChoice, SwitchOrgRequest, UserOut
-from ..services.auth_service import AuthService, service_principal
+from ..services.auth_service import AuthService
 
 router = APIRouter()
-
-
-def get_auth_repo(conn=Depends(get_db)):
-    return AuthRepository(conn)
-
-
-def get_auth_service(repo=Depends(get_auth_repo)):
-    return AuthService(repo)
-
-
-def get_current_user(
-    request: Request,
-    authorization: str | None = Header(default=None),
-    service: AuthService = Depends(get_auth_service),
-):
-    """Extract and validate bearer token from Authorization header."""
-    if authorization is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing Authorization header.",
-        )
-
-    scheme, _, token = authorization.partition(" ")
-    if scheme.lower() != "bearer" or not token:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid Authorization header.",
-        )
-
-    # Resolved once per request by the middleware, which stamps the session too.
-    service_token = getattr(request.state, "service_token", None)
-    if service_token is not None:
-        return service_principal(service_token)
-
-    return service.get_current_user_from_token(token)
 
 
 @router.post("/invites/accept", response_model=AuthResponse)

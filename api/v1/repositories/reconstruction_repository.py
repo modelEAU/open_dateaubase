@@ -154,7 +154,7 @@ def _record(
         _assert_reconstructable_cursor(cursor, source_channel_id)
 
         recipe = _recipe(source_channel_id, method_parameters, values)
-        recipe_text = json.dumps(recipe, default=str)
+        recipe_text = json.dumps(recipe, sort_keys=True, default=str)
         found = _find_run(cursor, method_name, recipe_text)
         if found is not None:
             return {

@@ -5,8 +5,8 @@ from __future__ import annotations
 from datetime import datetime
 
 import pyodbc
-from fastapi import HTTPException
 
+from ..errors import EntityNotFoundError, ValidationError
 from ..repositories import (
     annotation_repository,
     channel_repository,
@@ -27,10 +27,7 @@ def _resolve_annotation_type(conn: pyodbc.Connection, annotation_type: str | int
         at = annotation_repository.get_annotation_kind_by_name(conn, annotation_type)
 
     if at is None:
-        raise HTTPException(
-            status_code=404,
-            detail=f"AnnotationKind '{annotation_type}' not found.",
-        )
+        raise EntityNotFoundError(f"AnnotationKind '{annotation_type}' not found.")
     return at
 
 
@@ -43,22 +40,15 @@ def _assert_pin_in_anchor(
 
     The Observation resolves to a single Stream_ID (sensor via Channel, lab via
     LabAnalysis → AnalysisSeries); it must equal the annotation's ``stream_id``.
-    Raises HTTPException 422 on a missing Observation or a cross-stream mismatch.
+    Raises ValidationError on a missing Observation or a cross-stream mismatch.
     """
     obs_stream_id = annotation_repository.get_observation_anchor(conn, observation_id)
     if obs_stream_id is None:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Observation {observation_id} not found.",
-        )
+        raise ValidationError(f"Observation {observation_id} not found.")
 
     if obs_stream_id != stream_id:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"Observation {observation_id} does not belong to "
-                f"Stream {stream_id}."
-            ),
+        raise ValidationError(
+            f"Observation {observation_id} does not belong to Stream {stream_id}."
         )
 
 
@@ -121,7 +111,7 @@ def get_annotations_for_timeseries(
 ) -> dict:
     ch = channel_repository.get_channel_by_id(conn, channel_id)
     if ch is None:
-        raise HTTPException(status_code=404, detail=f"Channel {channel_id} not found.")
+        raise EntityNotFoundError(f"Channel {channel_id} not found.")
 
     annotation_kind_id: int | None = None
     if type_filter is not None:
@@ -146,7 +136,7 @@ def create_annotation(
 ) -> dict:
     ch = channel_repository.get_channel_by_id(conn, channel_id)
     if ch is None:
-        raise HTTPException(status_code=404, detail=f"Channel {channel_id} not found.")
+        raise EntityNotFoundError(f"Channel {channel_id} not found.")
 
     at = _resolve_annotation_type(conn, data.annotation_type)
 
@@ -189,9 +179,7 @@ def _require_series(conn: pyodbc.Connection, series_id: int) -> dict:
     """Resolve an AnalysisSeries or raise 404 (mirrors the channel guard)."""
     series = ingestion_repository.get_analysis_series_by_id(conn, series_id)
     if series is None:
-        raise HTTPException(
-            status_code=404, detail=f"AnalysisSeries {series_id} not found."
-        )
+        raise EntityNotFoundError(f"AnalysisSeries {series_id} not found.")
     return series
 
 
@@ -271,7 +259,7 @@ def update_annotation(
 ) -> dict:
     existing = annotation_repository.get_annotation_by_id(conn, annotation_id)
     if existing is None:
-        raise HTTPException(status_code=404, detail=f"Annotation {annotation_id} not found.")
+        raise EntityNotFoundError(f"Annotation {annotation_id} not found.")
 
     annotation_kind_id: int | None = None
     if data.annotation_type is not None:
@@ -288,7 +276,7 @@ def update_annotation(
         comment=data.comment,
     )
     if updated is None:
-        raise HTTPException(status_code=404, detail=f"Annotation {annotation_id} not found after update.")
+        raise EntityNotFoundError(f"Annotation {annotation_id} not found after update.")
 
     return _build_annotation_response(updated)
 
@@ -296,7 +284,7 @@ def update_annotation(
 def delete_annotation(conn: pyodbc.Connection, annotation_id: int) -> None:
     existing = annotation_repository.get_annotation_by_id(conn, annotation_id)
     if existing is None:
-        raise HTTPException(status_code=404, detail=f"Annotation {annotation_id} not found.")
+        raise EntityNotFoundError(f"Annotation {annotation_id} not found.")
     annotation_repository.delete_annotation(conn, annotation_id)
 
 
@@ -343,7 +331,7 @@ def get_annotations_by_kind(
 ) -> dict:
     at = annotation_repository.get_annotation_kind_by_name(conn, type_name)
     if at is None:
-        raise HTTPException(status_code=404, detail=f"AnnotationKind '{type_name}' not found.")
+        raise EntityNotFoundError(f"AnnotationKind '{type_name}' not found.")
 
     rows = annotation_repository.get_annotations_by_kind(
         conn, at["annotation_kind_id"], from_dt, to_dt

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Query
 
 from fastapi import HTTPException
 
-from api.database import get_db
+from api.database import get_db, transaction
 from ..repositories import channel_repository
 from ..schemas.common import UtcDatetime
 from ..schemas.lineage import (
@@ -37,23 +37,18 @@ def record_processing_step(
     - A QC algorithm ran but produced no output values.
     - You need to retry lineage recording independently of data ingestion.
     """
-    step_id = lineage_service.persist_processing(
-        conn,
-        source_metadata_ids=body.source_channel_ids,
-        method_name=body.method_name,
-        method_version=body.method_version,
-        operation_kind_id=body.operation_kind_id,
-        method_parameters=body.method_parameters,
-        executed_at=body.executed_at,
-        executed_by_person_id=body.executed_by_person_id,
-    )
-    cursor = conn.cursor()
-    cursor.execute(
-        "UPDATE [dbo].[Channel] SET [ProducedByStep_ID] = ? WHERE [Stream_ID] = ?",
-        step_id,
-        body.output_channel_id,
-    )
-    conn.commit()
+    with transaction(conn) as tx:
+        step_id = lineage_service.persist_processing(
+            tx,
+            source_metadata_ids=body.source_channel_ids,
+            method_name=body.method_name,
+            method_version=body.method_version,
+            operation_kind_id=body.operation_kind_id,
+            method_parameters=body.method_parameters,
+            executed_at=body.executed_at,
+            executed_by_person_id=body.executed_by_person_id,
+        )
+        channel_repository.set_produced_by_step(tx, body.output_channel_id, step_id)
     return ProcessingStepOut(processing_step_id=step_id)
 
 
