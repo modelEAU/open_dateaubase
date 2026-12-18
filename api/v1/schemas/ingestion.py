@@ -69,12 +69,14 @@ class ImageIngestResponse(BaseModel):
     channel_id: int
     value_image_id: int
     storage_path: str
+    sha256: str | None = None
 
 
 class LabImageIngestResponse(BaseModel):
     lab_experiment_id: int
     rows_written: int
     storage_paths: list[str]
+    sha256_digests: list[str] | None = None
 
 
 class AnalysisSeriesLookupItem(BaseModel):

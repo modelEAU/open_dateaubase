@@ -33,7 +33,7 @@ from ..schemas.ingestion import (
     VectorSensorIngestRequest,
 )
 from ..schemas.metadata import LaboratoryIn
-from ..services import ingestion_service
+from ..services import image_storage, ingestion_service
 
 router = APIRouter()
 # Units and laboratories every organization shares.
@@ -244,7 +244,9 @@ def ingest_lab_image(
     conn=Depends(get_db),
 ):
     """Ingest one or more lab images (multiple files = replicates of the same measurement)."""
-    image_payloads = [(img.filename, img.file.read()) for img in images]
+    image_payloads = [
+        (img.filename, image_storage.read_upload_stream(img.file)) for img in images
+    ]
     result = ingestion_service.ingest_lab_image(
         conn,
         name=name,
@@ -326,7 +328,7 @@ def ingest_sensor_image(
         quality_code=quality_code,
         data_provenance_kind_id=data_provenance_kind_id,
         filename=image.filename,
-        image_bytes=image.file.read(),
+        image_bytes=image_storage.read_upload_stream(image.file),
     )
     return ImageIngestResponse(**result)
 

@@ -93,6 +93,7 @@ def test_lab_image_written_where_the_read_path_looks_for_it(monkeypatch, tmp_pat
     from io import BytesIO
 
     from fastapi import UploadFile
+    from PIL import Image as PILImage
 
     from api.config import settings
 
@@ -107,7 +108,10 @@ def test_lab_image_written_where_the_read_path_looks_for_it(monkeypatch, tmp_pat
     monkeypatch.setattr(ingestion_service, "value_repository", values)
     monkeypatch.setattr(settings, "upload_dir", str(tmp_path / "uploads" / "images"))
 
-    upload = UploadFile(filename="floc.png", file=BytesIO(b"\x89PNG fake"))
+    buf = BytesIO()
+    PILImage.new("RGB", (2, 2), color="blue").save(buf, format="PNG")
+    buf.seek(0)
+    upload = UploadFile(filename="floc.png", file=buf)
     ingest_module.ingest_lab_image(
         name="Floc microscopy",
         experiment_datetime="2026-07-14T16:00:00Z",

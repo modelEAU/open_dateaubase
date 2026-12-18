@@ -11,7 +11,7 @@ from api.config import settings
 from api.database import get_db
 from ..schemas.common import UtcDatetime
 from ..schemas.timeseries import TimeseriesOut, QualityCodePatch, BulkQualityCodeResult
-from ..services import timeseries_service
+from ..services import image_storage, timeseries_service
 from ..repositories import value_repository, channel_repository
 
 router = APIRouter()
@@ -113,7 +113,11 @@ def get_image_thumbnail(
     thumbnail = value_repository.get_image_thumbnail(conn, observation_id)
     if thumbnail is None:
         raise HTTPException(status_code=404, detail="Image not found")
-    return Response(content=thumbnail, media_type="image/jpeg")
+    return Response(
+        content=thumbnail,
+        media_type="image/jpeg",
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
 
 
 @router.get("/images/{observation_id}/file")
@@ -127,18 +131,15 @@ def get_image_file(
         raise HTTPException(status_code=404, detail="Image not found")
 
     # storage_path is relative to upload_base_dir (e.g., "images/{channel_id}/{filename}")
-    abs_path = Path(settings.upload_base_dir) / meta["storage_path"]
-    if not abs_path.exists():
+    abs_path = image_storage.resolve_safe_upload_path(
+        Path(settings.upload_base_dir), meta["storage_path"]
+    )
+    if not abs_path.is_file():
         raise HTTPException(status_code=404, detail="Image file not found on disk")
 
-    fmt = (meta["image_format"] or "jpeg").lower()
-    media_type_map = {
-        "jpg": "image/jpeg",
-        "jpeg": "image/jpeg",
-        "png": "image/png",
-        "tiff": "image/tiff",
-        "bmp": "image/bmp",
-        "gif": "image/gif",
-    }
-    media_type = media_type_map.get(fmt, "application/octet-stream")
-    return FileResponse(str(abs_path), media_type=media_type)
+    media_type = image_storage.media_type_for_format(meta.get("image_format"))
+    return FileResponse(
+        str(abs_path),
+        media_type=media_type,
+        headers={"X-Content-Type-Options": "nosniff"},
+    )

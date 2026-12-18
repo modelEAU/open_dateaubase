@@ -17,6 +17,7 @@ from api.v1.errors import (
     ConflictError,
     EntityNotFoundError,
     ForbiddenError,
+    PayloadTooLargeError,
     ValidationError,
 )
 
@@ -46,6 +47,11 @@ def _raise_conflict_error():
     raise ConflictError("already exists")
 
 
+@app.get("/_test_payload_too_large")
+def _raise_payload_too_large():
+    raise PayloadTooLargeError("too large")
+
+
 @app.get("/_test_validation_error")
 def _raise_validation_error():
     raise ValidationError("invalid unit")
@@ -59,6 +65,7 @@ def _raise_validation_error():
         ("/_test_forbidden_error", 403, "not allowed"),
         ("/_test_entity_not_found", 404, "widget 5 not found"),
         ("/_test_conflict_error", 409, "already exists"),
+        ("/_test_payload_too_large", 413, "too large"),
         ("/_test_validation_error", 422, "invalid unit"),
     ],
 )

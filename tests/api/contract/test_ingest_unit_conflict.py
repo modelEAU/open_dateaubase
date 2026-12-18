@@ -167,7 +167,18 @@ class TestParameterHasUnit422OnIngest:
         assert resp.status_code == 422
         mock_create.assert_not_called()
 
-    def test_sensor_image_exempt_from_parameter_has_unit_check(self, client, mock_conn):
+    def test_sensor_image_exempt_from_parameter_has_unit_check(
+        self, client, mock_conn, monkeypatch, tmp_path
+    ):
+        from PIL import Image as PILImage
+
+        from api.config import settings
+
+        monkeypatch.setattr(settings, "upload_dir", str(tmp_path / "uploads" / "images"))
+        img_buf = io.BytesIO()
+        PILImage.new("RGB", (2, 2), color="green").save(img_buf, format="PNG")
+        img_buf.seek(0)
+
         with (
             patch(f"{_REPO}.find_channel_kind_by_name", return_value=1),
             patch(f"{_REPO}.find_parameter_by_name", return_value=16),
@@ -188,7 +199,7 @@ class TestParameterHasUnit422OnIngest:
                     "unit_name": "-",
                     "timestamp": "2026-01-01T00:00:00Z",
                 },
-                files={"image": ("img.bin", io.BytesIO(b"1234"), "application/octet-stream")},
+                files={"image": ("img.png", img_buf, "image/png")},
             )
         assert resp.status_code == 201
         mock_check.assert_not_called()

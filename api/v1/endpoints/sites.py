@@ -12,6 +12,7 @@ from api.config import settings
 from api.database import get_db
 from ..dependencies import PLATFORM_ADMIN_ONLY, owner_or_admin
 from ..repositories import site_repository
+from ..services import image_storage
 from ..schemas.metadata import (
     SamplingLocationIn,
     SamplingLocationOut,
@@ -166,18 +167,17 @@ def create_sampling_location(
     return site_repository.insert_sampling_location(conn, site_id, body.model_dump())
 
 
-_ALLOWED_EXTENSIONS = {"jpg", "jpeg", "png"}
-_MEDIA_TYPES = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png"}
-
-
-@router.post("/{site_id}/sampling-locations/{sp_id}/picture", status_code=200)
+@router.post(
+    "/{site_id}/sampling-locations/{sp_id}/picture",
+    status_code=200,
+    dependencies=[Depends(_site_owner)],
+)
 def upload_sampling_location_picture(
     site_id: int, sp_id: int, picture: UploadFile, conn=Depends(get_db)
 ):
     """Upload or replace the reference photo for a sampling location."""
-    ext = (picture.filename or "").rsplit(".", 1)[-1].lower()
-    if ext not in _ALLOWED_EXTENSIONS:
-        raise HTTPException(status_code=422, detail="Only jpg, jpeg, or png files are accepted.")
+    image_bytes = image_storage.read_upload_stream(picture.file)
+    meta = image_storage.extract_image_metadata(image_bytes, generate_thumbnail=False)
 
     # Fetch existing record to delete old file if present
     rows = site_repository.get_sampling_locations_for_site(conn, site_id)
@@ -185,17 +185,18 @@ def upload_sampling_location_picture(
     if sp is None:
         raise HTTPException(status_code=404, detail=f"Sampling location {sp_id} not found.")
 
+    base_dir = Path(settings.upload_base_dir)
     if sp.get("picture_path"):
-        old_file = Path(settings.upload_base_dir) / sp["picture_path"]
+        old_file = image_storage.resolve_safe_upload_path(base_dir, sp["picture_path"])
         old_file.unlink(missing_ok=True)
 
-    filename = f"{sp_id}_{uuid.uuid4().hex}.{ext}"
+    filename = f"{sp_id}_{uuid.uuid4().hex}.{meta.file_ext}"
     relative_path = f"sampling_points/{filename}"
-    abs_path = Path(settings.upload_base_dir) / relative_path
-    abs_path.write_bytes(picture.file.read())
+    abs_path = image_storage.resolve_safe_upload_path(base_dir, relative_path)
+    image_storage.write_upload_bytes(abs_path, image_bytes)
 
     site_repository.update_sampling_location_picture(conn, sp_id, relative_path)
-    return {"picture_path": relative_path}
+    return {"picture_path": relative_path, "sha256": meta.sha256}
 
 
 @router.get("/{site_id}/sampling-locations/{sp_id}/picture")
@@ -210,16 +211,25 @@ def get_sampling_location_picture(site_id: int, sp_id: int, conn=Depends(get_db)
     if not picture_path:
         raise HTTPException(status_code=404, detail="No picture set for this sampling location.")
 
-    abs_path = Path(settings.upload_base_dir) / picture_path
-    if not abs_path.exists():
+    abs_path = image_storage.resolve_safe_upload_path(
+        Path(settings.upload_base_dir), picture_path
+    )
+    if not abs_path.is_file():
         raise HTTPException(status_code=404, detail="Picture file not found on disk.")
 
-    ext = picture_path.rsplit(".", 1)[-1].lower()
-    media_type = _MEDIA_TYPES.get(ext, "application/octet-stream")
-    return FileResponse(str(abs_path), media_type=media_type)
+    media_type = image_storage.media_type_for_path(abs_path)
+    return FileResponse(
+        str(abs_path),
+        media_type=media_type,
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
 
 
-@router.delete("/{site_id}/sampling-locations/{sp_id}/picture", status_code=204)
+@router.delete(
+    "/{site_id}/sampling-locations/{sp_id}/picture",
+    status_code=204,
+    dependencies=[Depends(_site_owner)],
+)
 def delete_sampling_location_picture(site_id: int, sp_id: int, conn=Depends(get_db)):
     """Delete the reference photo for a sampling location."""
     rows = site_repository.get_sampling_locations_for_site(conn, site_id)
@@ -231,7 +241,9 @@ def delete_sampling_location_picture(site_id: int, sp_id: int, conn=Depends(get_
     if not picture_path:
         raise HTTPException(status_code=404, detail="No picture set for this sampling location.")
 
-    abs_path = Path(settings.upload_base_dir) / picture_path
+    abs_path = image_storage.resolve_safe_upload_path(
+        Path(settings.upload_base_dir), picture_path
+    )
     abs_path.unlink(missing_ok=True)
 
     site_repository.update_sampling_location_picture(conn, sp_id, None)

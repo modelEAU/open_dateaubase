@@ -20,6 +20,7 @@ from .v1.errors import (
     ConflictError,
     EntityNotFoundError,
     ForbiddenError,
+    PayloadTooLargeError,
     ValidationError,
 )
 from .v1.router import router as v1_router
@@ -94,6 +95,12 @@ def _entity_not_found_handler(_: Request, exc: EntityNotFoundError) -> JSONRespo
 def _conflict_handler(_: Request, exc: ConflictError) -> JSONResponse:
     """Map writes that clash with stored data to HTTP 409."""
     return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+
+@app.exception_handler(PayloadTooLargeError)
+def _payload_too_large_handler(_: Request, exc: PayloadTooLargeError) -> JSONResponse:
+    """Map oversized upload errors to HTTP 413."""
+    return JSONResponse(status_code=413, content={"detail": str(exc)})
 
 
 @app.exception_handler(ValidationError)
