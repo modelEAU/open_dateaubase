@@ -20,9 +20,9 @@ from typing import Callable
 import pandas as pd
 import streamlit as st
 
-import app.api_client as _api
 from app.api_client import APIError
 from app.auth import is_platform_admin
+from app.components.fk_options import resolve_fk_options as _resolve_fk_options
 from app.components.form_dialog import create_form_dialog, edit_form_dialog
 from app.components.id_format import humanize_id_columns
 
@@ -189,50 +189,6 @@ def selected_row(items: list[dict], pk_field: str, rows: list[int]) -> dict | No
     ordered = display_order(items, pk_field)
     idx = rows[0]
     return ordered[idx] if 0 <= idx < len(ordered) else None
-
-
-def _resolve_fk_options(form_fields: list[dict]) -> list[dict]:
-    """Replace ``options_fn`` keys with live ``options`` lists from api_client."""
-    resolved = []
-    for field in form_fields:
-        f = dict(field)
-        fn_name = f.pop("options_fn", None)
-        if fn_name:
-            fn = getattr(_api, fn_name, None)
-            if fn:
-                try:
-                    f["options"] = _normalize_options(fn())
-                except Exception:
-                    f["options"] = []
-            else:
-                f["options"] = []
-        resolved.append(f)
-    return resolved
-
-
-def _normalize_options(raw: list[dict]) -> list[dict]:
-    """Coerce a lookup list to [{"id": …, "label": …, "description": …}] for select fields."""
-    if not raw:
-        return []
-    sample = raw[0]
-    id_keys = [k for k in sample if k.endswith("_id")]
-    label_keys = [
-        k for k in sample if k in ("name", "label", "unit", "identifier", "code", "tag")
-    ]
-    has_desc = "description" in sample
-    if id_keys and label_keys:
-        return [
-            {
-                "id": r[id_keys[0]],
-                "label": str(r[label_keys[0]]),
-                **({"description": r.get("description") or ""} if has_desc else {}),
-            }
-            for r in raw
-        ]
-    keys = list(sample.keys())
-    if len(keys) >= 2:
-        return [{"id": r[keys[0]], "label": str(r[keys[1]])} for r in raw]
-    return [{"id": r[keys[0]], "label": str(r[keys[0]])} for r in raw]
 
 
 def _handle_create(fn: Callable, data: dict, title: str) -> bool:

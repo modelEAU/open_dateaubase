@@ -7,17 +7,19 @@ from typing import Any, Callable
 
 import streamlit as st
 
+from app import api_client as api
+from app.components.fk_options import can_create_from_name, create_from_name
+from app.components.kind_select import NONE_LABEL, kind_select
+from app.components.schema_registry import fk_lookup_fn
+
 
 def _offer_add_new(field_name: str, fk_table: str) -> int | None:
     """"+ Add new" affordance for a vocabulary-backed select.
 
-    Reuses the entity's own CRUD form via ``entity_picker`` — same registry the
+    Reuses the entity's own CRUD form via ``fk_options`` — same registry the
     sheet-mapper's inline create uses — so a value missing from the vocabulary
-    doesn't force a detour to its admin page. Local import: ``entity_picker``
-    imports this module, so importing it at module scope would be circular.
+    doesn't force a detour to its admin page.
     """
-    from app.components.entity_picker import can_create_from_name, create_from_name
-    from app.components.schema_registry import fk_lookup_fn
 
     if not can_create_from_name(fk_table):
         return None
@@ -38,8 +40,6 @@ def _offer_add_new(field_name: str, fk_table: str) -> int | None:
         return None
 
     def _lookup(table: str) -> list[dict]:
-        import app.api_client as api
-
         return getattr(api, fk_lookup_fn(table))()
 
     new_id = create_from_name(fk_table, new_name.strip(), _lookup)
@@ -80,8 +80,6 @@ def render_form_field(
         selected = st.multiselect(label, options=labels, default=current_labels, help=help_text)
         return [option_map[lbl] for lbl in selected]
     elif field_type == "select":
-        from app.components.kind_select import NONE_LABEL, kind_select
-
         # This widget owns the empty choice; drop any sentinel row the caller
         # prepended so it can't show up twice.
         options = [opt for opt in (options or []) if opt.get("id") is not None]

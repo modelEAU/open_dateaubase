@@ -1,0 +1,885 @@
+"""Shared pure helpers and reusable UI building blocks for sensor and lab ingest.
+
+Contains:
+- Streamlit-free CSV parsers (scalar / vector / matrix) and API payload builders
+- Pure lab-ingest grid / sample / payload helpers
+- Shared Streamlit UI selectors (DAS / equipment / signal-interface / channel identity,
+  processing degree, binning axis, CSV input block, submit-and-clear handler)
+"""
+
+from __future__ import annotations
+
+import csv
+from collections.abc import Callable
+from datetime import datetime, timezone
+from io import StringIO
+from typing import Any
+
+import pandas as pd
+import streamlit as st
+
+try:
+    import zoneinfo
+except ImportError:
+    from backports import zoneinfo  # type: ignore[no-retype]
+
+from app.api_client import APIError
+from app.components.kind_select import kind_options, select_or_none
+from app.components.schema_registry import describe
+
+# Mode labels shared across ingest blocks
+MODE_TAGLESS = "Tagless (equipment + interface)"
+MODE_TAGGED = "Tagged (SCADA tag)"
+
+# Tooltips shared across ingest blocks
+HELP_INGEST_MODE = (
+    "Tagless channels are named by their Equipment and the signal interface it's "
+    "wired to; tagged channels are named by a SCADA tag."
+)
+HELP_INPUT_METHOD = (
+    "Paste rows into a text box, or upload a .csv file — both are parsed the "
+    "same way and previewed below."
+)
+HELP_CSV_UPLOAD = (
+    "The .csv is parsed in the browser session only; nothing is stored until "
+    "you click Submit to Database."
+)
+HELP_DAS = describe("DataAcquisitionSystem", "name")
+HELP_TAG = describe("Channel", "tag_name")
+HELP_CHANNEL_ROLE = describe("Channel", "channel_kind_id")
+HELP_PROCESSING = describe("ChannelTrait", "operation_kind_id")
+HELP_AXIS = describe("ChannelAxis", "value_binning_axis_id")
+HELP_SIGNAL_INTERFACE = describe("SignalInterface", "name")
+
+VALUE_KIND_LABELS: dict[int, str] = {1: "Scalar", 2: "Vector", 3: "Matrix", 4: "Image"}
+
+SAMPLE_META_DTYPES: dict[str, str] = {
+    "sample_label": "object",
+    "sample_kind": "object",
+    "sample_material": "object",
+    "start": "datetime64[ns]",
+    "end": "datetime64[ns]",
+    "collection_kind": "object",
+    "equipment": "object",
+}
+
+
+# ---------------------------------------------------------------------------
+# Pure (Streamlit-free) sensor CSV parsing & payload helpers
+# ---------------------------------------------------------------------------
+
+
+def missing_hint(required: dict[str, Any]) -> str:
+    """'Missing: X, Y.' naming only the empty fields, or '' if none are."""
+    missing = [label for label, value in required.items() if not value]
+    return f"Missing: {', '.join(missing)}." if missing else ""
+
+
+def _read_csv_rows(csv_text: str) -> list[list[str]]:
+    cleaned = csv_text.lstrip("\ufeff")
+    return list(csv.reader(StringIO(cleaned)))
+
+
+def parse_scalar_csv(csv_text: str) -> tuple[list[dict], list[dict]]:
+    """Parse scalar CSV text (timestamp, value[, quality_code]) into rows and error dicts."""
+    valid_rows: list[dict] = []
+    errors: list[dict] = []
+    if not csv_text.strip():
+        return valid_rows, errors
+    try:
+        rows = _read_csv_rows(csv_text)
+        if not rows:
+            return valid_rows, errors
+        start_idx = 0
+        first_cell = rows[0][0].strip().lower() if rows[0] else ""
+        if first_cell in {"timestamp", "datetime", "time", "date"}:
+            start_idx = 1
+        for idx, row in enumerate(rows[start_idx:], start=start_idx + 1):
+            if not row or all(cell.strip() == "" for cell in row):
+                continue
+            try:
+                if len(row) < 2:
+                    errors.append(
+                        {"row": idx, "error": "Insufficient columns (need at least timestamp, value)"}
+                    )
+                    continue
+                timestamp_str = row[0].strip()
+                value_str = row[1].strip()
+                quality_code_str = row[2].strip() if len(row) > 2 else ""
+                try:
+                    timestamp = datetime.fromisoformat(timestamp_str)
+                except ValueError:
+                    errors.append({"row": idx, "error": f"Invalid timestamp format: {timestamp_str}"})
+                    continue
+                if value_str == "":
+                    value: float | None = None
+                else:
+                    try:
+                        value = float(value_str)
+                    except ValueError:
+                        errors.append({"row": idx, "error": f"Invalid numeric value: {value_str}"})
+                        continue
+                if quality_code_str == "":
+                    quality_code: int | None = None
+                else:
+                    try:
+                        quality_code = int(quality_code_str)
+                    except ValueError:
+                        errors.append({"row": idx, "error": f"Invalid quality code: {quality_code_str}"})
+                        continue
+                valid_rows.append({"timestamp": timestamp, "value": value, "quality_code": quality_code})
+            except Exception as e:
+                errors.append({"row": idx, "error": str(e)})
+    except Exception as e:
+        errors.append({"row": 0, "error": f"CSV parsing error: {str(e)}"})
+    return valid_rows, errors
+
+
+def _parse_numeric_row_cells(row: list[str], idx: int, errors: list[str]) -> list[float | None]:
+    values: list[float | None] = []
+    for val_str in row[1:]:
+        val_str = val_str.strip()
+        if val_str == "":
+            values.append(None)
+        else:
+            try:
+                values.append(float(val_str))
+            except ValueError:
+                errors.append(f"Row {idx}: Invalid numeric value: {val_str}")
+                values.append(None)
+    return values
+
+
+def _iter_iso_csv_rows(csv_text: str) -> tuple[list[tuple[int, datetime, list[str]]], list[str]]:
+    """Parse CSV rows whose first column is an ISO timestamp, auto-skipping a header row."""
+    parsed: list[tuple[int, datetime, list[str]]] = []
+    errors: list[str] = []
+    if not csv_text.strip():
+        return parsed, errors
+    try:
+        rows = _read_csv_rows(csv_text)
+        if not rows:
+            return parsed, errors
+        start_idx = 0
+        first_cell = rows[0][0].strip() if rows[0] else ""
+        try:
+            datetime.fromisoformat(first_cell)
+        except ValueError:
+            start_idx = 1
+        for idx, row in enumerate(rows[start_idx:], start=start_idx + 1):
+            if not row or all(cell.strip() == "" for cell in row):
+                continue
+            timestamp_str = row[0].strip()
+            try:
+                timestamp = datetime.fromisoformat(timestamp_str)
+            except ValueError:
+                errors.append(f"Row {idx}: Invalid timestamp format: {timestamp_str}")
+                continue
+            parsed.append((idx, timestamp, row))
+    except Exception as e:
+        errors.append(f"CSV parsing error: {str(e)}")
+    return parsed, errors
+
+
+def parse_vector_csv(csv_text: str, expected_bins: int) -> tuple[list[dict], list[str]]:
+    """Parse vector/spectral CSV text into observations and error strings."""
+    observations: list[dict] = []
+    rows, errors = _iter_iso_csv_rows(csv_text)
+    for idx, timestamp, row in rows:
+        try:
+            values = _parse_numeric_row_cells(row, idx, errors)
+            while len(values) < expected_bins:
+                values.append(None)
+            if len(values) > expected_bins:
+                values = values[:expected_bins]
+                errors.append(f"Row {idx}: Extra values truncated to {expected_bins} bins")
+            observations.append({"timestamp": timestamp, "bin_values": values, "quality_code": None})
+        except Exception as e:
+            errors.append(f"Row {idx}: {str(e)}")
+    return observations, errors
+
+
+def parse_matrix_csv(csv_text: str, n_rows: int, n_cols: int) -> tuple[list[dict], list[str]]:
+    """Parse flattened row-major matrix CSV text into observations and error strings."""
+    observations: list[dict] = []
+    expected_values = n_rows * n_cols
+    rows, errors = _iter_iso_csv_rows(csv_text)
+    for idx, timestamp, row in rows:
+        try:
+            values = _parse_numeric_row_cells(row, idx, errors)
+            if len(values) < expected_values:
+                while len(values) < expected_values:
+                    values.append(None)
+                errors.append(f"Row {idx}: Padded with None to reach {expected_values} values")
+            elif len(values) > expected_values:
+                values = values[:expected_values]
+                errors.append(f"Row {idx}: Truncated to {expected_values} values")
+            matrix = [values[i * n_cols : (i + 1) * n_cols] for i in range(n_rows)]
+            observations.append({"timestamp": timestamp, "matrix": matrix, "quality_code": None})
+        except Exception as e:
+            errors.append(f"Row {idx}: {str(e)}")
+    return observations, errors
+
+
+def to_utc_iso(ts: datetime, source_tz: Any) -> str:
+    """Attach ``source_tz`` to a naive datetime and format as UTC ISO 8601."""
+    return ts.replace(tzinfo=source_tz).astimezone(timezone.utc).isoformat()
+
+
+def build_scalar_values_payload(rows: list[dict], source_tz: Any) -> list[dict]:
+    """Convert parsed scalar rows into API ``values`` dicts."""
+    return [
+        {
+            "timestamp": to_utc_iso(r["timestamp"], source_tz),
+            "value": r["value"],
+            "quality_code": r["quality_code"],
+        }
+        for r in rows
+    ]
+
+
+def build_vector_observations_payload(observations: list[dict], source_tz: Any) -> list[dict]:
+    """Convert parsed vector observations into API ``observations`` dicts."""
+    return [
+        {
+            "timestamp": to_utc_iso(obs["timestamp"], source_tz),
+            "bin_values": obs["bin_values"],
+            "quality_code": obs["quality_code"],
+        }
+        for obs in observations
+    ]
+
+
+def build_matrix_observations_payload(observations: list[dict], source_tz: Any) -> list[dict]:
+    """Convert parsed matrix observations into API ``observations`` dicts."""
+    return [
+        {
+            "timestamp": to_utc_iso(obs["timestamp"], source_tz),
+            "matrix": obs["matrix"],
+            "quality_code": obs["quality_code"],
+        }
+        for obs in observations
+    ]
+
+
+def build_sensor_ingest_payload(
+    *,
+    mode_key: str,
+    identity: dict[str, Any],
+    parameter_name: str | None,
+    unit_name: str | None,
+    data_provenance_kind_id: int,
+    strict: bool,
+    items_key: str,
+    items: list[dict],
+    extra_fields: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build a tagged or tagless sensor ingest API payload."""
+    payload: dict[str, Any] = {
+        "das_name": identity["das_name"],
+        "signal_interface_name": identity["signal_interface_name"],
+        "parameter_name": parameter_name,
+        "unit_name": unit_name,
+        "data_provenance_kind_id": data_provenance_kind_id,
+        "strict": strict,
+    }
+    if mode_key == "tagless":
+        payload["equipment_name"] = identity["equipment_name"]
+    else:
+        payload["tag"] = identity["tag"]
+        payload["channel_kind"] = identity["channel_role"]
+    if extra_fields:
+        payload.update(extra_fields)
+    payload[items_key] = items
+    return payload
+
+
+# ---------------------------------------------------------------------------
+# Pure (Streamlit-free) lab ingest helpers
+# ---------------------------------------------------------------------------
+
+
+def auto_series_name(param: str | None, sp_label: str | None) -> str:
+    """Default ``AnalysisSeries.name`` from parameter and sampling point labels."""
+    if param and sp_label:
+        return f"{param}@{sp_label}"
+    return ""
+
+
+def lookup_series_parts(
+    series_item: dict,
+    parameters: list[dict],
+    sampling_points: list[dict],
+    units: list[dict],
+) -> tuple[str, str, str, str]:
+    """Resolve ``(parameter_name, sp_label, unit_name, value_kind_label)`` for a series."""
+    pk = next(
+        (p["parameter_name"] for p in parameters if p["parameter_id"] == series_item.get("parameter_id")),
+        "?",
+    )
+    sp_label = next(
+        (sp["label"] for sp in sampling_points if sp["sampling_point_id"] == series_item.get("sampling_point_id")),
+        "?",
+    )
+    unit = next(
+        (u["unit"] for u in units if u["unit_id"] == series_item.get("unit_id")),
+        "?",
+    )
+    vk = VALUE_KIND_LABELS.get(series_item.get("value_kind_id", 1), "?")
+    return pk, sp_label, unit, vk
+
+
+def series_short_label(
+    s: dict,
+    parameters: list[dict],
+    sampling_points: list[dict],
+    units: list[dict],
+) -> str:
+    """Short label for a series tab."""
+    pk, sp_label, unit, vk = lookup_series_parts(s, parameters, sampling_points, units)
+    return f"{pk}@{sp_label} ({unit}, {vk})"
+
+
+def has_value(v: Any) -> bool:
+    """Return True when a grid cell holds a non-empty, non-NaN value."""
+    if v is None:
+        return False
+    if isinstance(v, str):
+        return bool(v.strip())
+    try:
+        if pd.isna(v):
+            return False
+    except (TypeError, ValueError):
+        pass
+    return True
+
+
+def localize_to_utc(dt_val: Any, tz_name: str | None) -> str | None:
+    """Convert a grid DatetimeColumn cell to a UTC ISO string."""
+    if not has_value(dt_val):
+        return None
+    if hasattr(dt_val, "to_pydatetime"):
+        dt_val = dt_val.to_pydatetime()
+    if dt_val.tzinfo is None:
+        dt_val = dt_val.replace(tzinfo=zoneinfo.ZoneInfo(tz_name or "UTC"))
+    return dt_val.astimezone(timezone.utc).isoformat()
+
+
+def image_series(sess: dict) -> list[dict]:
+    """Return image-kind series assigned to the lab session."""
+    return [s for s in sess.get("series", []) if s.get("value_kind_id") == 4]
+
+
+def grid_series(sess: dict) -> list[dict]:
+    """Return non-image series assigned to the lab session."""
+    return [s for s in sess.get("series", []) if s.get("value_kind_id") != 4]
+
+
+def grid_groups(sess: dict) -> dict[int, list[dict]]:
+    """Non-image series grouped by sampling point, in first-seen order."""
+    groups: dict[int, list[dict]] = {}
+    for s in grid_series(sess):
+        sp_id = s.get("sampling_point_id")
+        if sp_id is not None:
+            groups.setdefault(sp_id, []).append(s)
+    return groups
+
+
+def grid_value_columns(series_list: list[dict]) -> dict[str, dict]:
+    """Map data_editor column key -> series dict, for a group's value columns."""
+    return {f"val_{s['analysis_series_id']}": s for s in series_list}
+
+
+def coerce_grid_df(df: pd.DataFrame, dtypes: dict[str, str]) -> pd.DataFrame:
+    """Coerce ``df`` to the given per-column dtypes so empty grids render cleanly."""
+    out = df.reindex(columns=list(dtypes.keys()))
+    for col, dt in dtypes.items():
+        if dt == "datetime64[ns]":
+            out[col] = pd.to_datetime(out[col], errors="coerce")
+        elif dt == "float64":
+            out[col] = pd.to_numeric(out[col], errors="coerce")
+        else:
+            out[col] = out[col].astype(object).where(out[col].notna(), None)
+    return out
+
+
+def grid_dtypes(value_cols: dict[str, dict]) -> dict[str, str]:
+    """Build per-column dtype mapping for a sampling-point results grid."""
+    d: dict[str, str] = dict(SAMPLE_META_DTYPES)
+    for col_key, s in value_cols.items():
+        d[col_key] = "float64" if s.get("value_kind_id", 1) == 1 else "object"
+    d["quality_code"] = "object"
+    d["notes"] = "object"
+    return d
+
+
+def sample_key(row: dict, idx: int) -> Any:
+    """Group rows into physical samples by non-blank label (else per-row key)."""
+    label = row.get("sample_label")
+    if has_value(label) and str(label).strip():
+        return str(label).strip()
+    return ("__row__", idx)
+
+
+def unique_sps_from_series(
+    series_list: list[dict],
+    sampling_points: list[dict],
+) -> list[tuple[int, str]]:
+    """Return ordered list of ``(sampling_point_id, label)`` deduplicated from series."""
+    seen: dict[int, str] = {}
+    for s in series_list:
+        sp_id = s.get("sampling_point_id")
+        if sp_id and sp_id not in seen:
+            label = next(
+                (sp["label"] for sp in sampling_points if sp["sampling_point_id"] == sp_id),
+                f"SP {sp_id}",
+            )
+            seen[sp_id] = label
+    return list(seen.items())
+
+
+def build_lab_ingest_payload(
+    sess: dict,
+    measurements: list[dict],
+    *,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Build the LabIngestRequest payload for existing vs new/panel mode."""
+    if sess["mode"] == "existing":
+        return {
+            "experiment_id": sess["experiment_id"],
+            "measurements": measurements,
+        }
+    ts = now or datetime.now(timezone.utc)
+    exp_name = sess.get("name", "")
+    return {
+        "name": exp_name or f"Lab-{ts.strftime('%Y%m%d-%H%M%S')}",
+        "experiment_datetime": sess.get("datetime", ts).isoformat(),
+        "campaign_id": sess.get("campaign_id"),
+        "description": sess.get("description") or None,
+        "created_by_person_id": sess.get("created_by_person_id"),
+        "lab_panel_id": sess.get("template_id") if sess["mode"] == "panel" else None,
+        "measurements": measurements,
+    }
+
+
+def build_grid_measurements_pure(
+    sess: dict,
+    grid_state: dict[int, pd.DataFrame],
+    *,
+    tz_name: str | None,
+    ck_label_to_id: dict[Any, Any],
+    sk_name_to_id: dict[Any, Any],
+    mk_name_to_id: dict[Any, Any],
+    eq_label_to_id: dict[Any, Any],
+    qc_label_to_id: dict[Any, Any],
+    create_sample_fn: Callable[[dict], dict],
+    on_error: Callable[[str], Any],
+) -> list[dict]:
+    """Create one Sample per populated row group and return LabMeasurementItem dicts."""
+    measurements: list[dict] = []
+    for sp_id, series_list in grid_groups(sess).items():
+        value_cols = grid_value_columns(series_list)
+        df = grid_state.get(sp_id)
+        if df is None:
+            continue
+
+        created: dict[object, int] = {}
+        replicates: dict[object, int] = {}
+        blocked: set[object] = set()
+
+        for idx, row in enumerate(df.to_dict("records")):
+            populated = {k: row.get(k) for k in value_cols if has_value(row.get(k))}
+            if not populated:
+                continue
+            key = sample_key(row, idx)
+            if key in blocked:
+                continue
+            label = row.get("sample_label")
+            name = str(label).strip() if has_value(label) else f"row {idx + 1}"
+            if key not in created:
+                start_iso = localize_to_utc(row.get("start"), tz_name)
+                if not start_iso:
+                    on_error(f"Sample '{name}' has no start time (sampling point {sp_id}).")
+                    blocked.add(key)
+                    continue
+                kind_label = row.get("sample_kind")
+                material_label = row.get("sample_material")
+                try:
+                    result = create_sample_fn(
+                        {
+                            "sampling_point_id": sp_id,
+                            "campaign_id": sess.get("campaign_id"),
+                            "sample_datetime_start": start_iso,
+                            "sample_datetime_end": localize_to_utc(row.get("end"), tz_name),
+                            "sample_collection_kind_id": ck_label_to_id.get(
+                                row.get("collection_kind")
+                            ),
+                            "sample_kind_id": sk_name_to_id.get(kind_label)
+                            if has_value(kind_label)
+                            else None,
+                            "sample_material_kind_id": mk_name_to_id.get(material_label)
+                            if has_value(material_label)
+                            else None,
+                            "sample_equipment_id": eq_label_to_id.get(row.get("equipment")),
+                            "description": label if has_value(label) else None,
+                            "sampled_by_person_id": sess.get("created_by_person_id"),
+                        }
+                    )
+                except APIError as e:
+                    on_error(f"Failed to create sample '{name}': {e.message}")
+                    blocked.add(key)
+                    continue
+                created[key] = result["sample_id"]
+            sample_id = created[key]
+
+            replicate = replicates[key] = replicates.get(key, 0) + 1
+            qc_label = row.get("quality_code")
+            quality_code_id = (
+                qc_label_to_id.get(str(qc_label))
+                if has_value(qc_label) and qc_label is not None
+                else None
+            )
+            notes = row.get("notes") if has_value(row.get("notes")) else None
+            for col_key, value in populated.items():
+                s = value_cols[col_key]
+                measurements.append(
+                    {
+                        "parameter_id": s["parameter_id"],
+                        "sampling_point_id": sp_id,
+                        "unit_id": s["unit_id"],
+                        "value_kind_id": s.get("value_kind_id", 1),
+                        "series_name": s.get("name", ""),
+                        "sample_id": sample_id,
+                        "value": value,
+                        "replicate": replicate,
+                        "quality_code_id": quality_code_id,
+                        "notes": notes,
+                    }
+                )
+    return measurements
+
+
+# ---------------------------------------------------------------------------
+# Shared Streamlit UI helpers
+# ---------------------------------------------------------------------------
+
+
+def ensure_state(key_prefix: str, *suffixes: str) -> None:
+    for s in suffixes:
+        key = f"{key_prefix}_{s}"
+        if key not in st.session_state:
+            st.session_state[key] = [] if s.endswith(("_rows", "_errors", "parsed")) else ""
+
+
+def describe_option(options: list[dict], label: str | None) -> None:
+    """Caption the picked option's definition (options come from ``kind_options``)."""
+    desc = next(
+        (o.get("description") for o in options if o["label"] == label and o.get("description")),
+        "",
+    )
+    if desc:
+        st.caption(desc)
+
+
+def sensor_provenance_name(lookups: dict) -> str:
+    provenance_lookup = lookups.get("provenance", [])
+    sensor_provenance = next(
+        (p for p in provenance_lookup if p.get("data_provenance_kind_id") == 1),
+        {"name": "Sensor"},
+    )
+    return sensor_provenance["name"]
+
+
+def signal_interface_field(
+    key_prefix: str, suffix: str, das_lookup: list[dict], si_lookup: list[dict], das_name: str
+) -> str | None:
+    """The signal interface a tagless/tagged channel is wired to, scoped to the chosen DAS."""
+    if das_lookup:
+        names = [s["name"] for s in si_lookup if s.get("das_name") == das_name]
+        return select_or_none(
+            "Signal interface",
+            names,
+            key=f"{key_prefix}_signal_interface_{suffix}",
+            help=HELP_SIGNAL_INTERFACE,
+        )
+    return st.text_input(
+        "Signal interface",
+        value="",
+        placeholder="e.g. pileaute_plc",
+        key=f"{key_prefix}_signal_interface_{suffix}",
+        help=HELP_SIGNAL_INTERFACE,
+    )
+
+
+def das_field(
+    key: str,
+    das_lookup: list[dict],
+    *,
+    default_value: str = "",
+    placeholder: str = "",
+) -> str:
+    """Render DAS selectbox (when lookup exists) or fallback text_input."""
+    if das_lookup:
+        das_names = [d["name"] for d in das_lookup]
+        selected = select_or_none("DAS", das_names, key=key, help=HELP_DAS)
+        return selected or ""
+    kwargs: dict[str, Any] = {"value": default_value, "key": key, "help": HELP_DAS}
+    if placeholder:
+        kwargs["placeholder"] = placeholder
+    return st.text_input("DAS name", **kwargs) or ""
+
+
+def equipment_field(key: str, equipment_lookup: list[dict]) -> tuple[str | None, int | None]:
+    """Render Equipment selectbox and return ``(equipment_identifier, model_id)``."""
+    equipment_options = [
+        {"id": e["equipment_id"], "label": e["identifier"], "model_id": e.get("model_id")}
+        for e in equipment_lookup
+    ]
+    equipment_labels = [opt["label"] for opt in equipment_options]
+    selected_label = select_or_none(
+        "Equipment",
+        equipment_labels,
+        key=key,
+        help="Physical instrument this channel is directly connected to",
+    )
+    model_id = next(
+        (o["model_id"] for o in equipment_options if o["label"] == selected_label),
+        None,
+    )
+    return selected_label, model_id
+
+
+def render_channel_identity_header(
+    *,
+    key_prefix: str,
+    lookups: dict,
+    tag_placeholder: str = "e.g. PLC1.pH_sensor",
+    image_layout: bool = False,
+) -> dict[str, Any]:
+    """Render the tagged/tagless mode radio and DAS / equipment / tag / signal-interface row.
+
+    Preserves exact widget keys and layouts across scalar/vector/matrix and image blocks.
+    """
+    das_lookup = lookups.get("das", [])
+    si_lookup = lookups.get("signal_interfaces", [])
+    equipment_lookup = lookups["equipment"]
+
+    if image_layout:
+        mode = st.radio(
+            "Ingest mode",
+            [MODE_TAGGED, MODE_TAGLESS],
+            horizontal=True,
+            key=f"{key_prefix}_ingest_mode",
+            help=HELP_INGEST_MODE,
+        )
+        mode_key = "tagged" if mode == MODE_TAGGED else "tagless"
+        col_das, col_id, col_si = st.columns(3)
+        with col_das:
+            das_name = das_field(
+                f"{key_prefix}_das",
+                das_lookup,
+                default_value="",
+                placeholder="e.g. SCADA_OPC",
+            )
+        with col_id:
+            if mode == MODE_TAGGED:
+                tag = st.text_input(
+                    "Tag",
+                    value="",
+                    placeholder=tag_placeholder,
+                    key=f"{key_prefix}_tag",
+                    help=HELP_TAG,
+                )
+                equipment_name = None
+                model_id = None
+            else:
+                equipment_name, model_id = equipment_field(
+                    f"{key_prefix}_equipment", equipment_lookup
+                )
+                tag = None
+        with col_si:
+            signal_interface_name = signal_interface_field(
+                key_prefix, "img", das_lookup, si_lookup, das_name
+            )
+        return {
+            "mode": mode,
+            "mode_key": mode_key,
+            "das_name": das_name,
+            "equipment_name": equipment_name,
+            "model_id": model_id,
+            "tag": tag,
+            "channel_role": "value",
+            "signal_interface_name": signal_interface_name,
+        }
+
+    mode = st.radio(
+        "Ingest mode",
+        [MODE_TAGLESS, MODE_TAGGED],
+        horizontal=True,
+        key=f"{key_prefix}_ingest_mode",
+        help=HELP_INGEST_MODE,
+    )
+    mode_key = "tagless" if mode == MODE_TAGLESS else "tagged"
+    if mode == MODE_TAGLESS:
+        col_das, col_equip, col_si = st.columns(3)
+        with col_das:
+            das_name = das_field(
+                f"{key_prefix}_das_name_tagless",
+                das_lookup,
+                default_value="DirectConnect",
+            )
+        with col_equip:
+            equipment_name, model_id = equipment_field(
+                f"{key_prefix}_equipment_tagless", equipment_lookup
+            )
+        with col_si:
+            signal_interface_name = signal_interface_field(
+                key_prefix, "tagless", das_lookup, si_lookup, das_name
+            )
+        tag = None
+        channel_role = None
+    else:
+        col_das, col_tag, col_spt = st.columns(3)
+        with col_das:
+            das_name = das_field(
+                f"{key_prefix}_das_name_tagged",
+                das_lookup,
+                default_value="",
+                placeholder="e.g. SCADA_OPC",
+            )
+        with col_tag:
+            tag = st.text_input(
+                "Tag",
+                value="",
+                placeholder=tag_placeholder,
+                key=f"{key_prefix}_tag",
+                help=HELP_TAG,
+            )
+        with col_spt:
+            channel_role = st.selectbox(
+                "Channel role",
+                options=["value", "status", "alarm", "uncertainty"],
+                index=0,
+                key=f"{key_prefix}_channel_role",
+                help=HELP_CHANNEL_ROLE,
+            )
+        equipment_name = None
+        signal_interface_name = signal_interface_field(
+            key_prefix, "tagged", das_lookup, si_lookup, das_name
+        )
+        model_id = None
+
+    return {
+        "mode": mode,
+        "mode_key": mode_key,
+        "das_name": das_name,
+        "equipment_name": equipment_name,
+        "model_id": model_id,
+        "tag": tag,
+        "channel_role": channel_role,
+        "signal_interface_name": signal_interface_name,
+    }
+
+
+def render_processing_degree_select(
+    key_prefix: str,
+    processing_degrees_lookup: list[dict],
+    *,
+    help_text: str | None = None,
+) -> str:
+    """Render the Processing Degree selectbox + option description caption."""
+    processing_options = kind_options(processing_degrees_lookup, "operation_kind_id")
+    processing_labels = [opt["label"] for opt in processing_options]
+    selected_label = st.selectbox(
+        "Processing Degree",
+        options=processing_labels,
+        index=0,
+        key=f"{key_prefix}_processing",
+        help=help_text if help_text is not None else HELP_PROCESSING,
+    )
+    describe_option(processing_options, selected_label)
+    return selected_label or ""
+
+
+def render_axis_select(
+    label: str,
+    key: str,
+    axes_lookup: list[dict],
+) -> tuple[int | None, int]:
+    """Render a binning axis selectbox and return ``(axis_id, number_of_bins)``."""
+    axis_options = [
+        {
+            "id": a["value_binning_axis_id"],
+            "label": f"{a['name']} ({a['number_of_bins']} bins)",
+        }
+        for a in axes_lookup
+    ]
+    axis_labels = [opt["label"] for opt in axis_options]
+    selected_label = select_or_none(label, axis_labels, key=key, help=HELP_AXIS)
+    axis_id = next(
+        (opt["id"] for opt in axis_options if opt["label"] == selected_label),
+        None,
+    )
+    n_bins = next(
+        (a["number_of_bins"] for a in axes_lookup if a["value_binning_axis_id"] == axis_id),
+        0,
+    )
+    return axis_id, n_bins
+
+
+def render_csv_input_block(
+    *,
+    key_prefix: str,
+    placeholder: str,
+    text_help: str,
+    caption: str | None = None,
+) -> str:
+    """Render the Paste CSV / Upload CSV file container and return raw CSV text."""
+    with st.container(border=True):
+        st.subheader("Data")
+        input_mode = st.radio(
+            "Input method",
+            ["Paste CSV", "Upload CSV file"],
+            horizontal=True,
+            key=f"{key_prefix}_input_mode",
+            help=HELP_INPUT_METHOD,
+        )
+        raw_csv = ""
+        if input_mode == "Paste CSV":
+            raw_csv = st.text_area(
+                "Paste CSV data",
+                placeholder=placeholder,
+                height=200,
+                key=f"{key_prefix}_text_area",
+                help=text_help,
+            )
+            if caption:
+                st.caption(caption)
+        else:
+            uploaded = st.file_uploader(
+                "Choose CSV file",
+                type=["csv"],
+                key=f"{key_prefix}_file_uploader",
+                help=HELP_CSV_UPLOAD,
+            )
+            if uploaded is not None:
+                raw_csv = uploaded.read().decode("utf-8")
+    return raw_csv
+
+
+def browser_timezone_input(key: str) -> zoneinfo.ZoneInfo:
+    """Show the browser's timezone (read-only) and record it under ``key``."""
+    tz_name = st.context.timezone or "UTC"
+    try:
+        tz = zoneinfo.ZoneInfo(tz_name)
+    except Exception:  # unknown/legacy zone name -> safe default
+        tz_name, tz = "UTC", zoneinfo.ZoneInfo("UTC")
+    st.session_state[key] = tz_name
+    st.text_input(
+        "Timezone",
+        value=tz_name,
+        disabled=True,
+        help="Timezone inferred from your browser. Timestamps are converted to UTC on submit.",
+    )
+    return tz
