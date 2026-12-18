@@ -199,6 +199,17 @@ class AuthRepository:
         self.conn.commit()
         cursor.close()
 
+    def update_password_hash(self, user_id: int, password_hash: str) -> None:
+        cursor = self.conn.cursor()
+        cursor.execute(
+            "UPDATE dbo.[UserAccount] SET [PasswordHash] = ?, [UpdatedAt] = SYSUTCDATETIME() "
+            "WHERE [UserAccount_ID] = ?",
+            password_hash,
+            user_id,
+        )
+        self.conn.commit()
+        cursor.close()
+
     def create_org(self, name: str) -> int:
         cursor = self.conn.cursor()
         row = cursor.execute(

@@ -72,6 +72,9 @@ class AuthResource(_Resource):
     def login(self, email: str, password: str) -> dict[str, Any]:
         return self._request("POST", "/auth/login", json={"email": email, "password": password})
 
+    def logout(self) -> dict[str, Any] | None:
+        return self._request("POST", "/auth/logout")
+
     def me(self) -> dict[str, Any]:
         return self._request("GET", "/auth/me")
 

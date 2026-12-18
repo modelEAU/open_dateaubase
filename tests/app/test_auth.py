@@ -63,6 +63,8 @@ class TestEnsureAuthState:
         monkeypatch.setenv("APP_DEV_AUTO_LOGIN", "1")
         monkeypatch.setenv("API_SERVICE_TOKEN", "dev-service-token")
         monkeypatch.setattr(auth, "get_me", MagicMock(return_value=ME))
+        api_logout = MagicMock()
+        monkeypatch.setattr(auth, "api_logout", api_logout)
 
         auth._ensure_auth_state()
         assert fake_st.session_state["authenticated"] is True
@@ -70,6 +72,7 @@ class TestEnsureAuthState:
         with pytest.raises(RuntimeError, match="st.rerun"):
             auth.logout()
 
+        api_logout.assert_called_once()
         assert fake_st.session_state["authenticated"] is False
         assert fake_st.session_state["access_token"] is None
         assert fake_st.session_state["user"] is None
@@ -159,6 +162,7 @@ class TestRefreshCurrentUser:
         monkeypatch.setattr(
             auth, "get_me", MagicMock(side_effect=auth.APIError(401, "nope"))
         )
+        monkeypatch.setattr(auth, "api_logout", MagicMock())
 
         with pytest.raises(RuntimeError, match="st.rerun"):
             auth.refresh_current_user()

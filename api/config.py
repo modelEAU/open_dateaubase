@@ -31,6 +31,7 @@ class Settings:
     # Signs user JWTs. Anyone who knows it can forge a login, so there is no
     # default: the API refuses to start without one (see require_auth_secret).
     auth_secret: str = os.getenv("APP_AUTH_SECRET", "")
+    auth_token_ttl_hours: int = int(os.getenv("APP_AUTH_TOKEN_TTL_HOURS", "4"))
 
     api_title: str = "open_datEAUbase API"
     api_description: str = (
