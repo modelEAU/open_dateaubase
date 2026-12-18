@@ -141,7 +141,11 @@ def record_processing(
     Returns:
         The ProcessingStep_ID of the (new or existing) row.
     """
-    params_json = json.dumps(method_parameters, default=str) if method_parameters else None
+    params_json = (
+        json.dumps(method_parameters, sort_keys=True, default=str)
+        if method_parameters
+        else None
+    )
 
     # ----------------------------------------------------------------
     # Idempotency check: look for an existing step with identical fingerprint.
@@ -201,5 +205,4 @@ def record_processing(
             src_id,
         )
 
-    conn.commit()
     return step_id

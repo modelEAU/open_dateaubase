@@ -11,14 +11,50 @@ from __future__ import annotations
 
 from typing import Callable
 
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, Header, HTTPException, Request, status
 
 from api.database import get_db
-from .endpoints.auth import get_current_user
-from .repositories import campaign_repository
+from .repositories import campaign_repository, ownership_repository
 from .repositories.audit_repository import AuditRepository
+from .repositories.auth_repository import AuthRepository
+from .services.auth_service import AuthService, service_principal
 
 CAMPAIGN_ROLES = ("viewer", "editor", "admin")
+
+
+def get_auth_repo(conn=Depends(get_db)) -> AuthRepository:
+    return AuthRepository(conn)
+
+
+def get_auth_service(repo: AuthRepository = Depends(get_auth_repo)) -> AuthService:
+    return AuthService(repo)
+
+
+def get_current_user(
+    request: Request,
+    authorization: str | None = Header(default=None),
+    service: AuthService = Depends(get_auth_service),
+):
+    """Extract and validate bearer token from Authorization header."""
+    if authorization is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing Authorization header.",
+        )
+
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid Authorization header.",
+        )
+
+    # Resolved once per request by the middleware, which stamps the session too.
+    service_token = getattr(request.state, "service_token", None)
+    if service_token is not None:
+        return service_principal(service_token)
+
+    return service.get_current_user_from_token(token)
 
 
 def get_audit_repo(conn=Depends(get_db)) -> AuditRepository:
@@ -93,12 +129,9 @@ def owner_or_admin(table: str, key_column: str, path_param: str) -> Callable[...
     ) -> None:
         if user["role"] == "admin":
             return
-        cursor = conn.cursor()
-        row = cursor.execute(
-            f"SELECT [OwnerAccount_ID] FROM dbo.[{table}] WHERE [{key_column}] = ?",
-            request.path_params[path_param],
-        ).fetchone()
-        cursor.close()
+        row = ownership_repository.get_row_owner(
+            conn, table, key_column, request.path_params[path_param]
+        )
         if row is not None and row[0] != user["user_id"]:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -141,6 +174,8 @@ __all__ = [
     "caller_person_id",
     "campaign_role",
     "get_audit_repo",
+    "get_auth_repo",
+    "get_auth_service",
     "get_current_user",
     "owner_or_admin",
     "PLATFORM_ADMIN_ONLY",

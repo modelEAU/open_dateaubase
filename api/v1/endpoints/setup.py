@@ -16,6 +16,7 @@ import pyodbc
 from fastapi import APIRouter, HTTPException
 
 from api.database import get_connection, transaction
+from ..repositories import setup_repository
 from ..repositories.audit_repository import AuditRepository
 from ..repositories.auth_repository import AuthRepository
 from ..schemas.auth import AuthResponse, SetupIn, SetupStatus
@@ -33,12 +34,7 @@ _lock = threading.Lock()
 
 
 def _uninitialized(conn) -> bool:
-    cursor = conn.cursor()
-    row = cursor.execute(
-        "SELECT CASE WHEN EXISTS (SELECT 1 FROM dbo.[Organization] WITH (UPDLOCK, HOLDLOCK)) THEN 0 ELSE 1 END"
-    ).fetchone()
-    cursor.close()
-    return row[0] == 1
+    return setup_repository.is_uninitialized(conn)
 
 
 def _setup_code() -> str | None:
@@ -68,11 +64,7 @@ def _require_code() -> str:
 
 def load_demo(conn) -> None:
     """Load the demo data into the organization ``conn`` is stamped with."""
-    cursor = conn.cursor()
-    cursor.execute(DEMO_SEED.read_text(encoding="utf-8"))
-    while cursor.nextset():
-        pass
-    cursor.close()
+    setup_repository.load_demo_sql(conn, DEMO_SEED.read_text(encoding="utf-8"))
 
 
 @router.get("", response_model=SetupStatus)

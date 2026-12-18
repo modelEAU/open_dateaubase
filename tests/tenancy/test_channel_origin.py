@@ -168,7 +168,7 @@ def test_a_derived_channel_is_named_from_its_parameter_and_step(bench):
 
 
 def _record(bench, sources, params):
-    return record_processing(
+    step_id = record_processing(
         source_metadata_ids=sources,
         method_name="smooth",
         method_version=None,
@@ -178,6 +178,8 @@ def _record(bench, sources, params):
         executed_by_person_id=None,
         conn=bench.db,
     )
+    bench.db.commit()
+    return step_id
 
 
 def test_the_same_method_on_other_inputs_is_another_step(bench):

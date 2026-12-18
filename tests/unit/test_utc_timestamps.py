@@ -132,13 +132,13 @@ class TestEndpointUtcBoundary:
         _install_mock_db(cursor)
         try:
             with (
-                patch("api.v1.endpoints.ingest.signal_interface_repository.find_channel_kind_by_name", return_value=1),
-                patch("api.v1.endpoints.ingest.signal_interface_repository.find_parameter_by_name", return_value=1),
-                patch("api.v1.endpoints.ingest.signal_interface_repository.find_unit_by_name", return_value=1),
-                patch("api.v1.endpoints.ingest.channel_repository.is_valid_parameter_unit", return_value=True),
-                patch("api.v1.endpoints.ingest.signal_interface_repository.find_or_create_das", return_value=(10, False)),
-                patch("api.v1.endpoints.ingest.signal_interface_repository.find_or_create_signal_interface", return_value=(20, False)),
-                patch("api.v1.endpoints.ingest.ingestion_repository.find_or_create_sensor_metadata", return_value=42),
+                patch("api.v1.services.ingestion_service.signal_interface_repository.find_channel_kind_by_name", return_value=1),
+                patch("api.v1.services.ingestion_service.signal_interface_repository.find_parameter_by_name", return_value=1),
+                patch("api.v1.services.ingestion_service.signal_interface_repository.find_unit_by_name", return_value=1),
+                patch("api.v1.services.ingestion_service.channel_repository.is_valid_parameter_unit", return_value=True),
+                patch("api.v1.services.ingestion_service.signal_interface_repository.find_or_create_das", return_value=(10, False)),
+                patch("api.v1.services.ingestion_service.signal_interface_repository.find_or_create_signal_interface", return_value=(20, False)),
+                patch("api.v1.services.ingestion_service.ingestion_repository.find_or_create_sensor_metadata", return_value=42),
             ):
                 resp = api_client.post(
                     "/api/v1/ingest/sensor",
@@ -242,7 +242,7 @@ class TestEndpointUtcBoundary:
         _install_mock_db(cursor)
         try:
             with patch(
-                "api.v1.endpoints.ingest.channel_repository.is_valid_parameter_unit",
+                "api.v1.services.ingestion_service.channel_repository.is_valid_parameter_unit",
                 return_value=True,
             ):
                 resp = api_client.post(

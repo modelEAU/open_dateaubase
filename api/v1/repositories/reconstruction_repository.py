@@ -110,7 +110,7 @@ def _record(
             raise ValueError(f"Channel {source_channel_id} is itself a reconstruction.")
 
         recipe = _recipe(source_channel_id, method_parameters, values)
-        recipe_text = json.dumps(recipe, default=str)
+        recipe_text = json.dumps(recipe, sort_keys=True, default=str)
         found = _find_run(cursor, recipe_text)
         if found is not None:
             return {

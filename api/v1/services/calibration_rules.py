@@ -5,29 +5,14 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import datetime, timezone
 
+from ..calibration_constants import (
+    CURVE_KINDS,
+    LOCKED_EVENT_FIELDS,
+    READING_KINDS,
+    REFERENCE_REQUIRED_KINDS,
+)
 from ..errors import ConflictError
 from ..schemas.calibration import CalibrationCurveIn, CalibrationReadingIn
-from ..vocabulary import EVENT_KIND_CALIBRATION as CALIBRATION
-from ..vocabulary import EVENT_KIND_CLEANING as CLEANING
-from ..vocabulary import EVENT_KIND_VALIDATION as VALIDATION
-
-#: Event columns a recorded calibration depends on.
-LOCKED_EVENT_FIELDS = (
-    "event_kind_id",
-    "start_datetime",
-    "channel_id",
-    "equipment_id",
-    "signal_interface_id",
-    "data_acquisition_system_id",
-    "sampling_point_id",
-    "process_unit_id",
-    "site_id",
-    "campaign_id",
-)
-
-READING_KINDS = frozenset({CALIBRATION, CLEANING, VALIDATION})
-CURVE_KINDS = frozenset({CALIBRATION})
-REFERENCE_REQUIRED_KINDS = frozenset({CALIBRATION, VALIDATION})
 
 
 def check_readings_allowed(event_kind_id: int) -> None:

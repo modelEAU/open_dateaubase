@@ -84,6 +84,7 @@ members = ["importer"]
 
 [dependency-groups]
 dev = [
+    "import-linter>=2.0",
     "mkdocs-swagger-ui-tag>=0.8.0",
     "pyright>=1.1.400",
     "ruff>=0.8",
@@ -110,3 +111,33 @@ ignore = ["E501", "E402", "B008", "B904", "B905"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/integration/*.py" = ["F401", "F841", "B017"]
+
+[tool.importlinter]
+root_packages = ["api"]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Dependencies must not import endpoints"
+type = "forbidden"
+source_modules = ["api.v1.dependencies"]
+forbidden_modules = ["api.v1.endpoints"]
+
+[[tool.importlinter.contracts]]
+name = "Repositories must not import services"
+type = "forbidden"
+source_modules = ["api.v1.repositories"]
+forbidden_modules = ["api.v1.services"]
+
+[[tool.importlinter.contracts]]
+name = "Services must not depend on FastAPI"
+type = "forbidden"
+source_modules = ["api.v1.services"]
+forbidden_modules = ["fastapi"]
+ignored_imports = ["api.database -> fastapi"]
+
+[[tool.importlinter.contracts]]
+name = "Repositories must not depend on FastAPI"
+type = "forbidden"
+source_modules = ["api.v1.repositories"]
+forbidden_modules = ["fastapi"]
+ignored_imports = ["api.database -> fastapi"]

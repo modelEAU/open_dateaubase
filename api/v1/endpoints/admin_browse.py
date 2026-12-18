@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from api.database import get_db
 from api.v1.dependencies import require_org_admin
+from ..repositories import admin_browse_repository
 from ..schemas.common import utc_isoformat
 
 router = APIRouter(dependencies=[Depends(require_org_admin)])
@@ -136,13 +137,7 @@ class TableData(BaseModel):
 
 def _browsable_tables(conn) -> list[str]:
     """Base tables in dbo filtered to the explicit allow-list."""
-    cur = conn.cursor()
-    cur.execute(
-        "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES"
-        " WHERE TABLE_TYPE = 'BASE TABLE' AND TABLE_SCHEMA = 'dbo'"
-        " ORDER BY TABLE_NAME"
-    )
-    return [r[0] for r in cur.fetchall() if r[0] in ALLOWED_TABLES]
+    return admin_browse_repository.list_browsable_tables(conn, ALLOWED_TABLES)
 
 
 def _cell(value):
@@ -172,10 +167,8 @@ def read_table(
     # Validate against the explicit allow-list and catalog before querying.
     if table not in ALLOWED_TABLES or table not in _browsable_tables(conn):
         raise HTTPException(status_code=404, detail=f"Table '{table}' is not browsable.")
-    cur = conn.cursor()
-    cur.execute(f"SELECT TOP (?) * FROM [dbo].[{table}]", limit)
-    columns = [d[0] for d in cur.description]
-    rows = [{c: _cell(v) for c, v in zip(columns, row)} for row in cur.fetchall()]
+    columns, raw_rows = admin_browse_repository.read_table(conn, table, limit)
+    rows = [{c: _cell(v) for c, v in zip(columns, row)} for row in raw_rows]
     return TableData(
         table=table,
         columns=columns,

@@ -253,11 +253,11 @@ class TestGetAnnotationsForTimeseries:
 
     def test_channel_404_propagates(self, patched_client):
         c, conn, cursor = patched_client
-        from fastapi import HTTPException
+        from api.v1.errors import EntityNotFoundError
 
         with patch(
             "api.v1.services.annotation_service.get_annotations_for_timeseries",
-            side_effect=HTTPException(status_code=404, detail="Channel 999 not found."),
+            side_effect=EntityNotFoundError("Channel 999 not found."),
         ):
             r = c.get("/api/v1/timeseries/999/annotations?from=2025-02-01T00:00:00Z&to=2025-02-28T23:59:59Z")
         assert r.status_code == 404
@@ -406,11 +406,11 @@ class TestGetAnnotationsForSeries:
 
     def test_series_404_propagates(self, patched_client):
         c, conn, cursor = patched_client
-        from fastapi import HTTPException
+        from api.v1.errors import EntityNotFoundError
 
         with patch(
             "api.v1.services.annotation_service.get_annotations_for_series",
-            side_effect=HTTPException(status_code=404, detail="AnalysisSeries 999 not found."),
+            side_effect=EntityNotFoundError("AnalysisSeries 999 not found."),
         ):
             r = c.get("/api/v1/analysis-series/999/annotations?from=2026-01-01T00:00:00Z&to=2026-02-28T23:59:59Z")
         assert r.status_code == 404
@@ -460,11 +460,11 @@ class TestCreateAnnotationForSeries:
 
     def test_series_404_propagates(self, patched_client):
         c, conn, cursor = patched_client
-        from fastapi import HTTPException
+        from api.v1.errors import EntityNotFoundError
 
         with patch(
             "api.v1.services.annotation_service.create_annotation_for_series",
-            side_effect=HTTPException(status_code=404, detail="AnalysisSeries 999 not found."),
+            side_effect=EntityNotFoundError("AnalysisSeries 999 not found."),
         ):
             r = c.post("/api/v1/analysis-series/999/annotations", json=self._valid_payload())
         assert r.status_code == 404
@@ -621,11 +621,11 @@ class TestUpdateAnnotation:
 
     def test_not_found_returns_404(self, patched_client):
         c, conn, cursor = patched_client
-        from fastapi import HTTPException
+        from api.v1.errors import EntityNotFoundError
 
         with patch(
             "api.v1.services.annotation_service.update_annotation",
-            side_effect=HTTPException(status_code=404, detail="Annotation 999 not found."),
+            side_effect=EntityNotFoundError("Annotation 999 not found."),
         ):
             r = c.put("/api/v1/annotations/999", json={"title": "X"})
         assert r.status_code == 404
@@ -679,11 +679,11 @@ class TestDeleteAnnotation:
 
     def test_not_found_returns_404(self, patched_client):
         c, conn, cursor = patched_client
-        from fastapi import HTTPException
+        from api.v1.errors import EntityNotFoundError
 
         with patch(
             "api.v1.services.annotation_service.delete_annotation",
-            side_effect=HTTPException(status_code=404, detail="Annotation 999 not found."),
+            side_effect=EntityNotFoundError("Annotation 999 not found."),
         ):
             r = c.delete("/api/v1/annotations/999")
         assert r.status_code == 404
@@ -779,11 +779,11 @@ class TestAnnotationsByType:
 
     def test_not_found_type_returns_404(self, patched_client):
         c, conn, cursor = patched_client
-        from fastapi import HTTPException
+        from api.v1.errors import EntityNotFoundError
 
         with patch(
             "api.v1.services.annotation_service.get_annotations_by_kind",
-            side_effect=HTTPException(status_code=404, detail="AnnotationType 'DoesNotExist' not found."),
+            side_effect=EntityNotFoundError("AnnotationType 'DoesNotExist' not found."),
         ):
             r = c.get("/api/v1/annotations/by-type/DoesNotExist?from=2025-01-01T00:00:00Z&to=2025-12-31T23:59:59Z")
         assert r.status_code == 404

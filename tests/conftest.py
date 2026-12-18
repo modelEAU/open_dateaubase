@@ -44,7 +44,7 @@ def _auth_override(request):
         return
     try:
         from api.main import app
-        from api.v1.endpoints.auth import get_current_user
+        from api.v1.dependencies import get_current_user
         from api.v1.services.auth_service import service_principal
     except Exception:
         yield

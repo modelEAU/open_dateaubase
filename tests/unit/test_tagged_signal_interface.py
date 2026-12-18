@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 import pytest
 from pydantic import ValidationError
 
-from api.v1.endpoints import ingest
+from api.v1.services import ingestion_service
 from api.v1.schemas.ingestion import (
     MatrixSensorIngestRequest,
     SensorChannelResolveRequest,
@@ -27,12 +27,12 @@ def repo(monkeypatch):
     r.find_or_create_das.return_value = (10, False)
     r.find_signal_interface_by_das_and_name.return_value = None
     r.find_or_create_signal_interface.return_value = (20, False)
-    monkeypatch.setattr(ingest, "signal_interface_repository", r)
+    monkeypatch.setattr(ingestion_service, "signal_interface_repository", r)
     return r
 
 
 def _resolve(tag, **kw):
-    return ingest._resolve_tag_inputs(
+    return ingestion_service._resolve_tag_inputs(
         MagicMock(),
         das_name="das",
         tag=tag,

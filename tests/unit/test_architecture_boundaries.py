@@ -1,0 +1,139 @@
+"""AST-based architectural boundary regression guards (ARC-07 / Issue #109).
+
+Verifies:
+- Services and repositories do not import FastAPI.
+- ``api/v1/dependencies.py`` does not import ``api/v1/endpoints``.
+- ``api/v1/repositories`` do not import ``api/v1/services``.
+- ``api/v1/endpoints``, ``api/v1/services``, and ``api/v1/dependencies.py``
+  never call ``.cursor()`` directly.
+- Importing ``api.main`` has no startup side effects (no auth secret check or
+  directory creation at import time).
+"""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+API_V1 = REPO_ROOT / "api" / "v1"
+
+
+def _iter_py_files(directory: Path) -> list[Path]:
+    return sorted(p for p in directory.glob("*.py") if p.is_file())
+
+
+def _parse(path: Path) -> ast.Module:
+    return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+
+
+def _imported_targets(tree: ast.Module) -> list[str]:
+    targets: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            targets.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            prefix = "." * node.level
+            module = node.module or ""
+            targets.append(f"{prefix}{module}")
+            for alias in node.names:
+                if module:
+                    targets.append(f"{prefix}{module}.{alias.name}")
+                else:
+                    targets.append(f"{prefix}{alias.name}")
+    return targets
+
+
+def _cursor_call_lines(tree: ast.Module) -> list[int]:
+    lines: list[int] = []
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "cursor"
+        ):
+            lines.append(node.lineno)
+    return lines
+
+
+def test_services_do_not_import_fastapi() -> None:
+    offenders: list[str] = []
+    for path in _iter_py_files(API_V1 / "services"):
+        for target in _imported_targets(_parse(path)):
+            if target == "fastapi" or target.startswith("fastapi."):
+                offenders.append(f"{path.relative_to(REPO_ROOT)}: {target}")
+    assert not offenders, f"Services must not import fastapi: {offenders}"
+
+
+def test_repositories_do_not_import_fastapi() -> None:
+    offenders: list[str] = []
+    for path in _iter_py_files(API_V1 / "repositories"):
+        for target in _imported_targets(_parse(path)):
+            if target == "fastapi" or target.startswith("fastapi."):
+                offenders.append(f"{path.relative_to(REPO_ROOT)}: {target}")
+    assert not offenders, f"Repositories must not import fastapi: {offenders}"
+
+
+def test_dependencies_do_not_import_endpoints() -> None:
+    dep_file = API_V1 / "dependencies.py"
+    offenders = [
+        target
+        for target in _imported_targets(_parse(dep_file))
+        if target.startswith("api.v1.endpoints")
+        or target.startswith(".endpoints")
+    ]
+    assert not offenders, f"dependencies.py must not import endpoints: {offenders}"
+
+
+def test_repositories_do_not_import_services() -> None:
+    offenders: list[str] = []
+    for path in _iter_py_files(API_V1 / "repositories"):
+        for target in _imported_targets(_parse(path)):
+            if (
+                target.startswith("api.v1.services")
+                or target.startswith("..services")
+            ):
+                offenders.append(f"{path.relative_to(REPO_ROOT)}: {target}")
+    assert not offenders, f"Repositories must not import services: {offenders}"
+
+
+def test_no_direct_cursor_calls_outside_repositories() -> None:
+    files = [
+        *_iter_py_files(API_V1 / "endpoints"),
+        *_iter_py_files(API_V1 / "services"),
+        API_V1 / "dependencies.py",
+    ]
+    offenders: list[str] = []
+    for path in files:
+        lines = _cursor_call_lines(_parse(path))
+        if lines:
+            offenders.append(f"{path.relative_to(REPO_ROOT)}:{lines}")
+    assert not offenders, (
+        "Direct .cursor() calls belong in repositories only, found in: "
+        f"{offenders}"
+    )
+
+
+def test_importing_api_main_has_no_startup_side_effects() -> None:
+    """`api/main.py` must keep startup side effects inside `lifespan`, not module scope."""
+    import api.main
+
+    main_path = REPO_ROOT / "api" / "main.py"
+    tree = _parse(main_path)
+
+    top_level_calls: list[str] = []
+    for stmt in tree.body:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        for node in ast.walk(stmt):
+            if isinstance(node, ast.Call):
+                if isinstance(node.func, ast.Name):
+                    top_level_calls.append(node.func.id)
+                elif isinstance(node.func, ast.Attribute):
+                    top_level_calls.append(node.func.attr)
+
+    for forbidden in ("configure_logging", "require_auth_secret", "mkdir"):
+        assert forbidden not in top_level_calls, (
+            f"{forbidden}() must run in lifespan, not at api/main.py module scope"
+        )
+    assert api.main.app.router.lifespan_context is not None

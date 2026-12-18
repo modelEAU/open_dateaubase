@@ -276,36 +276,17 @@ def open_channel_port_history(
     new one, so a second post no longer collides with the
     UQ_ChannelPortHistory_ActiveRow filtered unique index (previously a 500).
     """
-    cursor = conn.cursor()
     try:
-        channel_repository.set_channel_active_port(
-            cursor,
+        row = channel_repository.open_channel_port_history(
+            conn,
             channel_id,
             body.signal_interface_port_id,
             body.valid_from,
             body.gating_note,
         )
     except ValueError as exc:
-        conn.rollback()
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    conn.commit()
-    # Return the resulting active row (the just-opened one, or the existing one
-    # when the port was already current — set_channel_active_port is a no-op then).
-    cursor.execute(
-        "SELECT [ChannelPortHistory_ID], [Channel_ID], [SignalInterfacePort_ID],"
-        "   CONVERT(VARCHAR(50), [ValidFrom], 127), [GatingNote]"
-        " FROM [dbo].[ChannelPortHistory]"
-        " WHERE [Channel_ID] = ? AND [ValidTo] IS NULL",
-        channel_id,
-    )
-    row = cursor.fetchone()
-    return ChannelPortHistoryOut(
-        channel_port_history_id=row[0],
-        channel_id=row[1],
-        signal_interface_port_id=row[2],
-        valid_from=str(row[3]),
-        gating_note=row[4],
-    )
+    return ChannelPortHistoryOut(**row)
 
 
 @router.get("/lookup/equipment", response_model=list[EquipmentLookupOut])

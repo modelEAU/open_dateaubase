@@ -7,7 +7,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query
 
 from api.database import get_db
-from ..endpoints.auth import get_current_user
+from ..dependencies import get_current_user
 from ..repositories.audit_repository import AuditRepository
 from ..schemas.audit import AuditLogEntry, AuditLogPage
 from ..schemas.common import UtcDatetime

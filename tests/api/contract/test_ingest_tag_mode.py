@@ -19,9 +19,9 @@ from fastapi.testclient import TestClient
 from api.database import get_db
 from api.main import app
 
-_REPO = "api.v1.endpoints.ingest.signal_interface_repository"
-_ING_REPO = "api.v1.endpoints.ingest.ingestion_repository"
-_VAL_REPO = "api.v1.endpoints.ingest.value_repository"
+_REPO = "api.v1.services.ingestion_service.signal_interface_repository"
+_ING_REPO = "api.v1.services.ingestion_service.ingestion_repository"
+_VAL_REPO = "api.v1.services.ingestion_service.value_repository"
 
 
 # ---------------------------------------------------------------------------

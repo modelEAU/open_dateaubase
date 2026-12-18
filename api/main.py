@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pyodbc
@@ -13,17 +14,27 @@ from starlette.concurrency import run_in_threadpool
 from .config import require_auth_secret, settings
 from .logging_config import configure_logging
 from .observability import RequestTimingMiddleware
-from .v1.errors import ConflictError, EntityNotFoundError
+from .v1.errors import (
+    AuthenticationError,
+    BadRequestError,
+    ConflictError,
+    EntityNotFoundError,
+    ForbiddenError,
+    ValidationError,
+)
 from .v1.router import router as v1_router
 from .v1.services.auth_service import active_org_id, active_user_id, service_token_for
 
-configure_logging()
 
-require_auth_secret(settings.auth_secret)
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Run startup side effects (logging, secret check, upload dirs) on app boot."""
+    configure_logging()
+    require_auth_secret(settings.auth_secret)
+    Path(settings.upload_dir).mkdir(parents=True, exist_ok=True)
+    Path(settings.upload_base_dir, "sampling_points").mkdir(parents=True, exist_ok=True)
+    yield
 
-# Create upload directories on startup
-Path(settings.upload_dir).mkdir(parents=True, exist_ok=True)
-Path(settings.upload_base_dir, "sampling_points").mkdir(parents=True, exist_ok=True)
 
 app = FastAPI(
     title=settings.api_title,
@@ -32,6 +43,7 @@ app = FastAPI(
     docs_url="/docs",
     redoc_url="/redoc",
     openapi_url="/openapi.json",
+    lifespan=lifespan,
 )
 
 # Emit one structured JSON timing line per request (consumed by Vector ->
@@ -54,9 +66,27 @@ async def _active_org(request: Request, call_next):
 app.include_router(v1_router, prefix="/api/v1")
 
 
+@app.exception_handler(BadRequestError)
+def _bad_request_handler(_: Request, exc: BadRequestError) -> JSONResponse:
+    """Map domain bad-request errors to HTTP 400."""
+    return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+
+@app.exception_handler(AuthenticationError)
+def _authentication_error_handler(_: Request, exc: AuthenticationError) -> JSONResponse:
+    """Map domain authentication errors to HTTP 401."""
+    return JSONResponse(status_code=401, content={"detail": str(exc)})
+
+
+@app.exception_handler(ForbiddenError)
+def _forbidden_error_handler(_: Request, exc: ForbiddenError) -> JSONResponse:
+    """Map domain authorization errors to HTTP 403."""
+    return JSONResponse(status_code=403, content={"detail": str(exc)})
+
+
 @app.exception_handler(EntityNotFoundError)
 def _entity_not_found_handler(_: Request, exc: EntityNotFoundError) -> JSONResponse:
-    """Map repository-layer not-found errors to HTTP 404."""
+    """Map repository/service-layer not-found errors to HTTP 404."""
     return JSONResponse(status_code=404, content={"detail": str(exc)})
 
 
@@ -64,6 +94,12 @@ def _entity_not_found_handler(_: Request, exc: EntityNotFoundError) -> JSONRespo
 def _conflict_handler(_: Request, exc: ConflictError) -> JSONResponse:
     """Map writes that clash with stored data to HTTP 409."""
     return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+
+@app.exception_handler(ValidationError)
+def _validation_error_handler(_: Request, exc: ValidationError) -> JSONResponse:
+    """Map domain semantic validation errors to HTTP 422."""
+    return JSONResponse(status_code=422, content={"detail": str(exc)})
 
 
 #: Constraint name -> what violating it means to whoever sent the request. A
