@@ -15,7 +15,7 @@ from ..repositories import (
     signal_interface_repository,
     value_repository,
 )
-from ..schemas.common import parse_utc_datetime, utc_isoformat
+from ..schemas.common import parse_utc_datetime, to_utc_naive, utc_isoformat
 from ..schemas.ingestion import (
     LabIngestRequest,
     MatrixSensorIngestRequest,
@@ -620,15 +620,9 @@ def ingest_lab_image(
     for _filename, image_bytes in images:
         meta = image_storage.extract_image_metadata(image_bytes)
         validated_images.append((image_bytes, meta))
-
-    lab_experiment_id = ingestion_repository.insert_lab_experiment(
-        conn,
-        name=name,
-        experiment_datetime=ts,
-        campaign_id=campaign_id,
-        description=description,
-        created_by_person_id=created_by_person_id,
-    )
+    digests = [bytes.fromhex(meta.sha256) for _, meta in validated_images]
+    if len(set(digests)) != len(digests):
+        raise ValidationError("The same image was provided more than once.")
 
     analysis_series_id = ingestion_repository.find_or_create_analysis_series(
         conn,
@@ -640,58 +634,141 @@ def ingest_lab_image(
         laboratory_id=laboratory_id,
     )
 
+    recorded = value_repository.find_lab_images_by_digest(
+        conn,
+        analysis_series_id=analysis_series_id,
+        sample_id=sample_id,
+        digests=digests,
+    )
+    if recorded:
+        return _replay_lab_image_upload(
+            conn,
+            recorded=recorded,
+            digests=digests,
+            name=name,
+            experiment_datetime=ts,
+            analysis_series_id=analysis_series_id,
+            sample_id=sample_id,
+        )
+
     obs_timestamp = ingestion_repository.get_sample_collection_time(
         conn, sample_id=sample_id
     )
 
-    storage_paths: list[str] = []
-    sha256_digests: list[str] = []
-    for replicate, (image_bytes, meta) in enumerate(validated_images, start=1):
-        try:
-            lab_analysis_id = ingestion_repository.insert_lab_analysis(
-                conn,
-                lab_experiment_id=lab_experiment_id,
-                analysis_series_id=analysis_series_id,
-                sample_id=sample_id,
-                laboratory_id=laboratory_id,
-                analyst_person_id=analyst_person_id,
-                procedure_id=procedure_id,
-                replicate=replicate,
-                quality_code_id=quality_code,
-                notes=notes,
+    written_paths: list[str] = []
+    try:
+        with transaction(conn) as tx:
+            lab_experiment_id = ingestion_repository.insert_lab_experiment(
+                tx,
+                name=name,
+                experiment_datetime=ts,
+                campaign_id=campaign_id,
+                description=description,
+                created_by_person_id=created_by_person_id,
             )
-        except ValueError as exc:
-            raise ValidationError(str(exc)) from exc
+            for replicate, (image_bytes, meta) in enumerate(validated_images, start=1):
+                try:
+                    lab_analysis_id = ingestion_repository.insert_lab_analysis(
+                        tx,
+                        lab_experiment_id=lab_experiment_id,
+                        analysis_series_id=analysis_series_id,
+                        sample_id=sample_id,
+                        laboratory_id=laboratory_id,
+                        analyst_person_id=analyst_person_id,
+                        procedure_id=procedure_id,
+                        replicate=replicate,
+                        quality_code_id=quality_code,
+                        notes=notes,
+                    )
+                except ValueError as exc:
+                    raise ValidationError(str(exc)) from exc
 
-        rel_path = image_storage.save_lab_image(
-            image_bytes,
-            lab_experiment_id=lab_experiment_id,
-            replicate=replicate,
-            timestamp=ts,
-            file_ext=meta.file_ext,
-        )
+                rel_path = image_storage.save_lab_image(
+                    image_bytes,
+                    lab_experiment_id=lab_experiment_id,
+                    replicate=replicate,
+                    timestamp=ts,
+                    file_ext=meta.file_ext,
+                )
+                written_paths.append(rel_path)
 
-        value_repository.insert_lab_image_value(
-            conn,
-            lab_analysis_id=lab_analysis_id,
-            timestamp=obs_timestamp,
-            image_width=meta.width,
-            image_height=meta.height,
-            number_of_channels=meta.n_channels,
-            image_format=meta.image_format,
-            file_size_bytes=len(image_bytes),
-            storage_path=rel_path,
-            quality_code=quality_code,
-            thumbnail=meta.thumbnail_bytes,
-        )
-        storage_paths.append(rel_path)
-        sha256_digests.append(meta.sha256)
+                value_repository.insert_lab_image_value(
+                    tx,
+                    lab_analysis_id=lab_analysis_id,
+                    analysis_series_id=analysis_series_id,
+                    sample_id=sample_id,
+                    timestamp=obs_timestamp,
+                    image_width=meta.width,
+                    image_height=meta.height,
+                    number_of_channels=meta.n_channels,
+                    image_format=meta.image_format,
+                    file_size_bytes=len(image_bytes),
+                    storage_path=rel_path,
+                    image_sha256=bytes.fromhex(meta.sha256),
+                    quality_code=quality_code,
+                    thumbnail=meta.thumbnail_bytes,
+                )
+    except BaseException as exc:
+        for rel_path in written_paths:
+            image_storage.delete_upload(rel_path)
+        if isinstance(exc, pyodbc.IntegrityError) and "UQ_ValueImage_LabImage" in str(exc):
+            raise ConflictError(
+                "These images were recorded for this sample and series by a concurrent upload."
+            ) from exc
+        raise
 
     return {
         "lab_experiment_id": lab_experiment_id,
         "rows_written": len(validated_images),
-        "storage_paths": storage_paths,
-        "sha256_digests": sha256_digests,
+        "storage_paths": written_paths,
+        "sha256_digests": [meta.sha256 for _, meta in validated_images],
+    }
+
+
+def _replay_lab_image_upload(
+    conn: pyodbc.Connection,
+    *,
+    recorded: list[dict],
+    digests: list[bytes],
+    name: str,
+    experiment_datetime: datetime,
+    analysis_series_id: int,
+    sample_id: int,
+) -> dict:
+    """Answer an upload whose images are already recorded with the experiment holding them.
+
+    Only an exact repeat is a replay: every image recorded, all in one
+    experiment that holds no others for this sample and series, under the same
+    name and experiment time. Anything else overlaps existing data and is refused.
+    """
+    by_digest = {row["image_sha256"]: row for row in recorded}
+    experiment_ids = {row["lab_experiment_id"] for row in recorded}
+    first = recorded[0]
+    exact = (
+        len(by_digest) == len(digests)
+        and len(experiment_ids) == 1
+        and first["name"] == name
+        and first["experiment_datetime"] == to_utc_naive(experiment_datetime)
+        and value_repository.count_lab_images(
+            conn,
+            lab_experiment_id=first["lab_experiment_id"],
+            analysis_series_id=analysis_series_id,
+            sample_id=sample_id,
+        )
+        == len(digests)
+    )
+    if not exact:
+        ids = ", ".join(str(i) for i in sorted(experiment_ids))
+        raise ConflictError(
+            f"{len(by_digest)} of the {len(digests)} images are already recorded for "
+            f"sample {sample_id} in this series (lab experiment {ids}). Re-upload the "
+            "experiment exactly as recorded, or leave out the images it already holds."
+        )
+    return {
+        "lab_experiment_id": first["lab_experiment_id"],
+        "rows_written": 0,
+        "storage_paths": [by_digest[d]["storage_path"] for d in digests],
+        "sha256_digests": [d.hex() for d in digests],
     }
 
 
@@ -1013,6 +1090,7 @@ def ingest_sensor_image(
         image_format=meta.image_format,
         file_size_bytes=len(image_bytes),
         storage_path=rel_path,
+        image_sha256=bytes.fromhex(meta.sha256),
         quality_code=quality_code,
         thumbnail=meta.thumbnail_bytes,
     )

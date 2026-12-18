@@ -7,7 +7,7 @@ Thin HTTP router delegating ingestion orchestration to
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 
 from api.database import get_db
 from ..dependencies import PLATFORM_ADMIN_ONLY
@@ -225,6 +225,7 @@ def ingest_lab(data: LabIngestRequest, conn=Depends(get_db)):
 
 @router.post("/lab-image", response_model=LabImageIngestResponse, status_code=201)
 def ingest_lab_image(
+    response: Response,
     name: str = Form(...),
     experiment_datetime: str = Form(...),
     sample_id: int = Form(...),
@@ -243,7 +244,13 @@ def ingest_lab_image(
     images: list[UploadFile] = File(...),
     conn=Depends(get_db),
 ):
-    """Ingest one or more lab images (multiple files = replicates of the same measurement)."""
+    """Ingest one or more lab images (multiple files = replicates of the same measurement).
+
+    Uploading an experiment that is already recorded, with the same images, name
+    and experiment time, writes nothing and answers 200 with the recorded
+    experiment. Uploading images already recorded under another experiment is a
+    409 conflict.
+    """
     image_payloads = [
         (img.filename, image_storage.read_upload_stream(img.file)) for img in images
     ]
@@ -266,6 +273,8 @@ def ingest_lab_image(
         notes=notes,
         images=image_payloads,
     )
+    if result["rows_written"] == 0:
+        response.status_code = 200
     return LabImageIngestResponse(**result)
 
 

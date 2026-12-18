@@ -211,6 +211,11 @@ def write_upload_bytes(abs_path: Path, data: bytes) -> None:
     abs_path.write_bytes(data)
 
 
+def delete_upload(relative_path: str) -> None:
+    """Remove a stored upload under ``upload_base_dir``; a missing file is not an error."""
+    resolve_safe_upload_path(Path(settings.upload_base_dir), relative_path).unlink(missing_ok=True)
+
+
 def save_lab_image(
     image_bytes: bytes,
     *,

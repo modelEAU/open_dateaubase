@@ -698,6 +698,7 @@ def insert_image_value(
     image_format: str,
     file_size_bytes: int,
     storage_path: str,
+    image_sha256: bytes,
     quality_code: int | None,
     thumbnail: bytes | None = None,
 ) -> int:
@@ -729,8 +730,8 @@ def insert_image_value(
         INSERT INTO [dbo].[ValueImage]
             ([Observation_ID], [ImageWidth], [ImageHeight], [NumberOfChannels],
              [ImageFormat], [FileSizeBytes], [StorageBackend], [StoragePath],
-             [Thumbnail], [QualityCode])
-        VALUES (?, ?, ?, ?, ?, ?, 'FileSystem', ?, ?, ?)
+             [ImageSha256], [Thumbnail], [QualityCode])
+        VALUES (?, ?, ?, ?, ?, ?, 'FileSystem', ?, ?, ?, ?)
         """,
         obs_id,
         image_width,
@@ -739,6 +740,7 @@ def insert_image_value(
         image_format,
         file_size_bytes,
         storage_path,
+        image_sha256,
         thumbnail,
         quality_code,
     )
@@ -750,6 +752,8 @@ def insert_lab_image_value(
     conn: pyodbc.Connection,
     *,
     lab_analysis_id: int,
+    analysis_series_id: int,
+    sample_id: int,
     timestamp: datetime,
     image_width: int,
     image_height: int,
@@ -757,6 +761,7 @@ def insert_lab_image_value(
     image_format: str,
     file_size_bytes: int,
     storage_path: str,
+    image_sha256: bytes,
     quality_code: int | None,
     thumbnail: bytes | None = None,
 ) -> int:
@@ -781,8 +786,9 @@ def insert_lab_image_value(
         INSERT INTO [dbo].[ValueImage]
             ([Observation_ID], [ImageWidth], [ImageHeight], [NumberOfChannels],
              [ImageFormat], [FileSizeBytes], [StorageBackend], [StoragePath],
+             [ImageSha256], [LabAnalysis_ID], [AnalysisSeries_ID], [Sample_ID],
              [Thumbnail], [QualityCode])
-        VALUES (?, ?, ?, ?, ?, ?, 'FileSystem', ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, 'FileSystem', ?, ?, ?, ?, ?, ?, ?)
         """,
         obs_id,
         image_width,
@@ -791,6 +797,10 @@ def insert_lab_image_value(
         image_format,
         file_size_bytes,
         storage_path,
+        image_sha256,
+        lab_analysis_id,
+        analysis_series_id,
+        sample_id,
         thumbnail,
         quality_code,
     )
@@ -809,6 +819,69 @@ def insert_lab_image_value(
     conn.commit()
     return obs_id
 
+
+
+def find_lab_images_by_digest(
+    conn: pyodbc.Connection,
+    *,
+    analysis_series_id: int,
+    sample_id: int,
+    digests: list[bytes],
+) -> list[dict]:
+    """Return the lab images of one sample in one series whose digest is in ``digests``."""
+    if not digests:
+        return []
+    placeholders = ", ".join("?" for _ in digests)
+    cursor = conn.cursor()
+    cursor.execute(
+        f"""
+        SELECT la.[LabExperiment_ID], le.[Name], le.[ExperimentDateTime],
+               la.[Replicate], vi.[StoragePath], vi.[ImageSha256]
+        FROM [dbo].[ValueImage] vi
+        JOIN [dbo].[LabAnalysis] la ON la.[LabAnalysis_ID] = vi.[LabAnalysis_ID]
+        JOIN [dbo].[LabExperiment] le ON le.[LabExperiment_ID] = la.[LabExperiment_ID]
+        WHERE vi.[AnalysisSeries_ID] = ? AND vi.[Sample_ID] = ?
+          AND vi.[ImageSha256] IN ({placeholders})
+        ORDER BY la.[Replicate]
+        """,
+        analysis_series_id,
+        sample_id,
+        *digests,
+    )
+    return [
+        {
+            "lab_experiment_id": row[0],
+            "name": row[1],
+            "experiment_datetime": row[2],
+            "replicate": row[3],
+            "storage_path": row[4],
+            "image_sha256": bytes(row[5]),
+        }
+        for row in cursor.fetchall()
+    ]
+
+
+def count_lab_images(
+    conn: pyodbc.Connection,
+    *,
+    lab_experiment_id: int,
+    analysis_series_id: int,
+    sample_id: int,
+) -> int:
+    """Count the images one lab experiment holds for one sample in one series."""
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT COUNT(*)
+        FROM [dbo].[ValueImage] vi
+        JOIN [dbo].[LabAnalysis] la ON la.[LabAnalysis_ID] = vi.[LabAnalysis_ID]
+        WHERE la.[LabExperiment_ID] = ? AND vi.[AnalysisSeries_ID] = ? AND vi.[Sample_ID] = ?
+        """,
+        lab_experiment_id,
+        analysis_series_id,
+        sample_id,
+    )
+    return int(cursor.fetchone()[0])
 
 _BULK_QC_SQL: dict[int, str] = {
     _VALUE_TYPE_SCALAR: """
