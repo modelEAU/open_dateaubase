@@ -1515,6 +1515,7 @@ Application user accounts for API authentication.
 | IsActive | BIT | - | ✓ | <span id="IsActive"></span>Whether the account is enabled | Default: `True` |
 | IsVerified | BIT | - | ✓ | <span id="IsVerified"></span>Whether the e-mail address has been verified | Default: `True` |
 | IsPlatformAdmin | BIT | - | ✓ | <span id="IsPlatformAdmin"></span>Whether the user may create organizations and enter any organization as its admin | Default: `False` |
+| TokenVersion | INT | - | ✓ | <span id="TokenVersion"></span>Counter stamped into every bearer token issued to the account; incrementing it (logout, password change) invalidates all tokens issued before | Default: `0` |
 | CreatedAt | DATETIME2(7) | - | ✓ | <span id="CreatedAt"></span>UTC timestamp when the account was created | Default: `SYSUTCDATETIME()` |
 | UpdatedAt | DATETIME2(7) | - | ✓ | <span id="UpdatedAt"></span>UTC timestamp of the last profile update | Default: `SYSUTCDATETIME()` |
 

@@ -824,6 +824,7 @@ class UserAccountBase(BaseModel):
     is_active: bool = Field(default=True, description='Whether the account is enabled')
     is_verified: bool = Field(default=True, description='Whether the e-mail address has been verified')
     is_platform_admin: bool = Field(default=False, description='Whether the user may create organizations and enter any organization as its admin')
+    token_version: int = Field(default=0, description='Counter stamped into every bearer token issued to the account; incrementing it (logout, password change) invalidates all tokens issued before')
     created_at: datetime = Field(description='UTC timestamp when the account was created')
     updated_at: datetime = Field(description='UTC timestamp of the last profile update')
 

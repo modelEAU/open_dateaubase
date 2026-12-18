@@ -5882,6 +5882,15 @@
           "description": "Whether the user may create organizations and enter any organization as its admin"
         },
         {
+          "name": "TokenVersion",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": true,
+          "fk_target": null,
+          "description": "Counter stamped into every bearer token issued to the account; incrementing it (logout, password change) invalidates all tokens issued before"
+        },
+        {
           "name": "CreatedAt",
           "sql_type": "DATETIME2(7)",
           "is_pk": false,

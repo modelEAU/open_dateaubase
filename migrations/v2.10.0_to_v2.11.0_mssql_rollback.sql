@@ -16,6 +16,21 @@ GO
 DELETE FROM [dbo].[SchemaVersion] WHERE [Version] = N'2.11.0';
 GO
 
+IF OBJECT_ID(N'dbo.CK_UserAccount_TokenVersion', N'C') IS NOT NULL
+    ALTER TABLE [dbo].[UserAccount] DROP CONSTRAINT [CK_UserAccount_TokenVersion];
+GO
+
+DECLARE @df NVARCHAR(200);
+SELECT @df = dc.name FROM sys.default_constraints dc
+JOIN sys.columns c ON c.default_object_id = dc.object_id AND c.object_id = dc.parent_object_id
+WHERE dc.parent_object_id = OBJECT_ID('dbo.UserAccount') AND c.name = 'TokenVersion';
+IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[UserAccount] DROP CONSTRAINT [' + @df + ']');
+GO
+
+IF COL_LENGTH(N'dbo.UserAccount', N'TokenVersion') IS NOT NULL
+    ALTER TABLE [dbo].[UserAccount] DROP COLUMN [TokenVersion];
+GO
+
 IF COL_LENGTH(N'dbo.ProcessingStep', N'OutputSuffix') IS NOT NULL
     ALTER TABLE [dbo].[ProcessingStep] DROP COLUMN [OutputSuffix];
 GO
