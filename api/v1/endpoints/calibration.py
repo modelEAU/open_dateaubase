@@ -7,7 +7,7 @@ Routers registered in api/v1/router.py:
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 
 from api.database import get_db, transaction
 from ..dependencies import caller_person_id
@@ -26,6 +26,7 @@ from ..schemas.calibration import (
 from ..schemas.events import EventOut
 from ..schemas.reconstruction import ReconstructedRunOut, ReconstructedSeriesIn, ReconstructedSeriesOut
 from ..services import calibration_rules as rules
+from ..services import reconstruction_service
 
 router = APIRouter()
 channel_history_router = APIRouter()
@@ -194,12 +195,12 @@ def get_channel_calibration_history(
 )
 def put_channel_reconstructed(
     channel_id: int,
-    body: ReconstructedSeriesIn,
     response: Response,
+    body: ReconstructedSeriesIn = Body(default_factory=ReconstructedSeriesIn),
     person_id: int | None = Depends(caller_person_id),
     conn=Depends(get_db),
 ):
-    """The channel with its calibration adjustments undone, as a derived channel.
+    """Reconstruct the channel server-side with its calibration adjustments undone.
 
     A run is identified by its recipe. The same recipe again returns the
     existing run (200); a changed recipe or calibration history creates a new
@@ -207,12 +208,14 @@ def put_channel_reconstructed(
     person in the organization is recorded as who ran it.
     """
     try:
-        out = reconstruction_repository.upsert_reconstructed_series(
+        out = reconstruction_service.reconstruct_channel(
             conn,
             channel_id,
-            body.method_parameters,
-            [v.model_dump() for v in body.values],
-            person_id,
+            method_name=body.method_name,
+            method_version=body.method_version,
+            start=body.start,
+            end=body.end,
+            executed_by_person_id=person_id,
         )
     except ValueError as exc:
         raise _unprocessable(exc) from exc

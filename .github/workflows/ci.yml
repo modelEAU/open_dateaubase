@@ -165,6 +165,9 @@ jobs:
       - name: Pyright typecheck
         run: uv run pyright
 
+      - name: Import Linter boundary check
+        run: uv run lint-imports
+
   docs:
     runs-on: ubuntu-latest
     steps:

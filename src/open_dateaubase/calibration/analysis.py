@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from math import sqrt
 from typing import Any
 
@@ -108,7 +108,14 @@ class ErrorSummary:
 
 
 def _when(event: Event) -> datetime:
-    return datetime.fromisoformat(str(event["start_datetime"]))
+    raw = event["start_datetime"]
+    if isinstance(raw, datetime):
+        dt = raw
+    else:
+        dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
 
 
 def _chronological(events: Sequence[Event]) -> list[Event]:

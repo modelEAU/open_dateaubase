@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
-from app.calibration_analysis import (
+from open_dateaubase.calibration.analysis import (
     Adjustment,
     CurveParameters,
     FoulingPoint,

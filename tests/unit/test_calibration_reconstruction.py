@@ -7,8 +7,8 @@ from datetime import datetime, timedelta
 import numpy as np
 import pytest
 
-from app import calibration_analysis as ca
-from app import calibration_reconstruction as cr
+from open_dateaubase.calibration import analysis as ca
+from open_dateaubase.calibration import reconstruction as cr
 
 START = datetime(2026, 1, 1)
 UNIT = 1

@@ -1,7 +1,5 @@
-schema_version: "2.10.0"
+schema_version: "2.11.0"
 description: >
-  Wave 1 canonical dictionary and schema integrity: PersonRole lookup table,
-  Parameter.Ontology_IRI with verified IRIs, Unit SI dimension fixes,
-  tenant-scoped OrgId unique constraints, unified SYSUTCDATETIME() defaults,
-  QualityCode/interval/TPT relational constraints, and temporal pedigree/status views.
-date: "2026-12-17"
+  Add metEAUdata-aligned FunctionInfo provenance columns (MethodAuthor,
+  MethodReference, RequiresCalibration, OutputSuffix) to ProcessingStep.
+date: "2026-12-18"

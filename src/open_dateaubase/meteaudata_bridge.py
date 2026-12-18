@@ -116,6 +116,12 @@ def record_processing(
     executed_at: datetime,
     executed_by_person_id: int | None,
     conn,
+    *,
+    description: str | None = None,
+    method_author: str | None = None,
+    method_reference: str | None = None,
+    requires_calibration: bool | None = None,
+    output_suffix: str | None = None,
 ) -> int:
     """Insert a ProcessingStep row and its ProcessingLineage input edges.
 
@@ -137,6 +143,11 @@ def record_processing(
         executed_at: UTC datetime when the processing ran.
         executed_by_person_id: Person_ID of the operator, or None.
         conn: A pyodbc connection to open_dateaubase.
+        description: Optional free-text description of the processing step.
+        method_author: Optional author/organization of the processing function.
+        method_reference: Optional URL or citation for the processing function.
+        requires_calibration: Optional flag indicating whether the method depends on calibration history.
+        output_suffix: Optional short suffix tag for derived series naming.
 
     Returns:
         The ProcessingStep_ID of the (new or existing) row.
@@ -172,21 +183,27 @@ def record_processing(
     # ----------------------------------------------------------------
     insert_step_sql = """
         INSERT INTO [dbo].[ProcessingStep]
-            ([Name], [MethodName], [MethodVersion], [OperationKind_ID],
-             [MethodParameters], [ExecutedDateTime], [ExecutedByPerson_ID])
+            ([Name], [Description], [MethodName], [MethodVersion], [OperationKind_ID],
+             [MethodParameters], [ExecutedDateTime], [ExecutedByPerson_ID],
+             [MethodAuthor], [MethodReference], [RequiresCalibration], [OutputSuffix])
         OUTPUT INSERTED.[ProcessingStep_ID]
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """
     name = method_name or "Processing step"
     cursor.execute(
         insert_step_sql,
         name,
+        description,
         method_name,
         method_version,
         operation_kind_id,
         params_json,
         executed_at_naive,
         executed_by_person_id,
+        method_author,
+        method_reference,
+        requires_calibration,
+        output_suffix,
     )
     step_id: int = cursor.fetchone()[0]
 

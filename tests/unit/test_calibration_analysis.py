@@ -6,7 +6,7 @@ from datetime import datetime
 
 import pytest
 
-from app import calibration_analysis as ca
+from open_dateaubase.calibration import analysis as ca
 
 
 def _reading(found, left=None, reference=None):
