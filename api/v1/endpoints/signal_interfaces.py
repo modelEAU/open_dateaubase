@@ -15,7 +15,7 @@ from __future__ import annotations
 import pyodbc
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from api.database import get_db, transaction
+from api.database import get_db
 from ..dependencies import get_current_user
 from ..repositories import channel_repository, signal_interface_repository
 from ..repositories.audit_repository import AuditRepository, audit_actor_kwargs
@@ -83,7 +83,7 @@ def list_signal_interfaces(
     ),
     page: int = Query(default=1, ge=1, description="1-based page number"),
     page_size: int = Query(default=100, ge=1, le=1000, description="Rows per page"),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Return a paginated list of SignalInterfaces with optional filters."""
     items, total = signal_interface_repository.list_signal_interfaces(
@@ -104,7 +104,7 @@ def list_signal_interfaces(
 
 
 @router.get("/lookup", response_model=list[SignalInterfaceLookupOut])
-def list_signal_interfaces_lookup(conn=Depends(get_db)):
+def list_signal_interfaces_lookup(conn=Depends(get_db, scope="function")):
     """Return a lightweight ``[{signal_interface_id, name}]`` list for dropdown use."""
     return signal_interface_repository.list_signal_interfaces_lookup(conn)
 
@@ -115,7 +115,7 @@ def list_signal_interfaces_lookup(conn=Depends(get_db)):
 
 
 @router.get("/das/lookup", response_model=list[DasLookupOut])
-def list_das_lookup(conn=Depends(get_db)):
+def list_das_lookup(conn=Depends(get_db, scope="function")):
     """Return a lightweight ``[{das_id, name}]`` list for dropdown use."""
     rows = signal_interface_repository.list_das(conn)
     return [DasLookupOut(das_id=r["DataAcquisitionSystem_ID"], name=r["Name"]) for r in rows]
@@ -132,14 +132,14 @@ def _row_to_das_out(r: dict) -> DasOut:
 
 
 @router.get("/das", response_model=list[DasOut])
-def list_das(conn=Depends(get_db)):
+def list_das(conn=Depends(get_db, scope="function")):
     """Return all DataAcquisitionSystem rows ordered by name."""
     rows = signal_interface_repository.list_das(conn)
     return [_row_to_das_out(r) for r in rows]
 
 
 @router.post("/das", response_model=DasOut, status_code=201)
-def create_das(body: DasCreateIn, conn=Depends(get_db)):
+def create_das(body: DasCreateIn, conn=Depends(get_db, scope="function")):
     """Create a new DataAcquisitionSystem."""
     try:
         row = signal_interface_repository.insert_das(
@@ -164,28 +164,27 @@ def update_das(
     das_id: int,
     body: DasUpdateIn,
     user: dict = Depends(get_current_user),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Update a DataAcquisitionSystem."""
-    with transaction(conn) as tx:
-        row = signal_interface_repository.update_das(
-            tx,
-            das_id,
-            body.name,
-            body.description,
-            body.das_kind_id,
-            body.manufacturer,
-            body.model,
-            body.parent_system_id,
-        )
-        if row is None:
-            raise HTTPException(status_code=404, detail=f"DataAcquisitionSystem {das_id} not found.")
-        AuditRepository(tx).log(
-            action="UPDATE",
-            resource_type="DataAcquisitionSystem",
-            resource_id=str(das_id),
-            **audit_actor_kwargs(user, {"name": body.name}),
-        )
+    row = signal_interface_repository.update_das(
+        conn,
+        das_id,
+        body.name,
+        body.description,
+        body.das_kind_id,
+        body.manufacturer,
+        body.model,
+        body.parent_system_id,
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"DataAcquisitionSystem {das_id} not found.")
+    AuditRepository(conn).log(
+        action="UPDATE",
+        resource_type="DataAcquisitionSystem",
+        resource_id=str(das_id),
+        **audit_actor_kwargs(user, {"name": body.name}),
+    )
     return DasOut(**row)
 
 
@@ -193,22 +192,21 @@ def update_das(
 def delete_das(
     das_id: int,
     user: dict = Depends(get_current_user),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Delete a DataAcquisitionSystem by ID."""
-    with transaction(conn) as tx:
-        if not signal_interface_repository.delete_das(tx, das_id):
-            raise HTTPException(status_code=404, detail=f"DataAcquisitionSystem {das_id} not found.")
-        AuditRepository(tx).log(
-            action="DELETE",
-            resource_type="DataAcquisitionSystem",
-            resource_id=str(das_id),
-            **audit_actor_kwargs(user),
-        )
+    if not signal_interface_repository.delete_das(conn, das_id):
+        raise HTTPException(status_code=404, detail=f"DataAcquisitionSystem {das_id} not found.")
+    AuditRepository(conn).log(
+        action="DELETE",
+        resource_type="DataAcquisitionSystem",
+        resource_id=str(das_id),
+        **audit_actor_kwargs(user),
+    )
 
 
 @router.get("/{signal_interface_id}", response_model=SignalInterfaceOut)
-def get_signal_interface(signal_interface_id: int, conn=Depends(get_db)):
+def get_signal_interface(signal_interface_id: int, conn=Depends(get_db, scope="function")):
     """Return a SignalInterface by ID."""
     row = signal_interface_repository.get_signal_interface_by_id(
         conn, signal_interface_id
@@ -221,7 +219,7 @@ def get_signal_interface(signal_interface_id: int, conn=Depends(get_db)):
 
 
 @router.post("/provision", response_model=SignalInterfaceOut, status_code=201)
-def provision_signal_interface(body: SignalInterfaceProvisionIn, conn=Depends(get_db)):
+def provision_signal_interface(body: SignalInterfaceProvisionIn, conn=Depends(get_db, scope="function")):
     """Find or create a SignalInterface by das_name + name.
 
     Idempotent: returns the existing interface if one matches (das_name, name).
@@ -235,7 +233,7 @@ def provision_signal_interface(body: SignalInterfaceProvisionIn, conn=Depends(ge
 
 
 @router.post("", response_model=SignalInterfaceOut, status_code=201)
-def create_signal_interface(body: SignalInterfaceIn, conn=Depends(get_db)):
+def create_signal_interface(body: SignalInterfaceIn, conn=Depends(get_db, scope="function")):
     """Create a new SignalInterface.
 
     Returns 409 when a unique constraint is violated.
@@ -266,7 +264,7 @@ def patch_signal_interface(
     signal_interface_id: int,
     body: SignalInterfacePatchRequest,
     user: dict = Depends(get_current_user),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Partially update a SignalInterface.
 
@@ -283,19 +281,18 @@ def patch_signal_interface(
         )
 
     changes = body.model_dump(exclude_none=True)
-    with transaction(conn) as tx:
-        row = signal_interface_repository.patch_signal_interface(
-            tx,
-            signal_interface_id,
-            changes,
-        )
-        assert row is not None
-        AuditRepository(tx).log(
-            action="UPDATE",
-            resource_type="SignalInterface",
-            resource_id=str(signal_interface_id),
-            **audit_actor_kwargs(user, {"fields": sorted(changes.keys())}),
-        )
+    row = signal_interface_repository.patch_signal_interface(
+        conn,
+        signal_interface_id,
+        changes,
+    )
+    assert row is not None
+    AuditRepository(conn).log(
+        action="UPDATE",
+        resource_type="SignalInterface",
+        resource_id=str(signal_interface_id),
+        **audit_actor_kwargs(user, {"fields": sorted(changes.keys())}),
+    )
     return _row_to_signal_interface_out(row)
 
 
@@ -303,22 +300,21 @@ def patch_signal_interface(
 def delete_signal_interface(
     signal_interface_id: int,
     user: dict = Depends(get_current_user),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Delete a SignalInterface by ID."""
-    with transaction(conn) as tx:
-        if not signal_interface_repository.delete_signal_interface(
-            tx, signal_interface_id
-        ):
-            raise HTTPException(
-                status_code=404, detail=f"SignalInterface {signal_interface_id} not found."
-            )
-        AuditRepository(tx).log(
-            action="DELETE",
-            resource_type="SignalInterface",
-            resource_id=str(signal_interface_id),
-            **audit_actor_kwargs(user),
+    if not signal_interface_repository.delete_signal_interface(
+        conn, signal_interface_id
+    ):
+        raise HTTPException(
+            status_code=404, detail=f"SignalInterface {signal_interface_id} not found."
         )
+    AuditRepository(conn).log(
+        action="DELETE",
+        resource_type="SignalInterface",
+        resource_id=str(signal_interface_id),
+        **audit_actor_kwargs(user),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -334,7 +330,7 @@ def list_ports_under_interface(
     signal_interface_id: int,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=100, ge=1, le=1000),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Return all SignalInterfacePorts belonging to a SignalInterface."""
     items, total = signal_interface_repository.list_signal_interface_ports(
@@ -360,7 +356,7 @@ def list_ports_under_interface(
 def create_port_under_interface(
     signal_interface_id: int,
     body: SignalInterfacePortCreateIn,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Create a new SignalInterfacePort under the given SignalInterface.
 
@@ -397,7 +393,7 @@ def list_channels_under_interface(
     signal_interface_id: int,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=100, ge=1, le=1000),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Return all Channels linked to a SignalInterface."""
     items, total = channel_repository.list_channels(

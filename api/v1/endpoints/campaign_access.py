@@ -10,7 +10,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
-from api.database import get_db, transaction
+from api.database import get_db
 from ..dependencies import campaign_role, require_org_member, require_org_role
 from ..repositories import (
     campaign_repository,
@@ -80,7 +80,7 @@ def list_campaigns(
     site_id: int | None = Query(None),
     campaign_kind_id: int | None = Query(None),
     user: dict = Depends(require_org_role),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """The organization's campaigns, optionally filtered by site or type; a guest sees only theirs."""
     return campaign_repository.list_campaigns(
@@ -92,7 +92,7 @@ def list_campaigns(
 
 
 @router.get("/{campaign_id:int}", response_model=CampaignOut, dependencies=[Depends(campaign_viewer)])
-def get_campaign(campaign_id: int, conn=Depends(get_db)):
+def get_campaign(campaign_id: int, conn=Depends(get_db, scope="function")):
     campaign = campaign_repository.get_campaign_by_id(conn, campaign_id)
     if campaign is None:
         raise HTTPException(status_code=404, detail=f"Campaign {campaign_id} not found.")
@@ -107,7 +107,7 @@ def get_campaign(campaign_id: int, conn=Depends(get_db)):
     response_model=list[CollaboratorOut],
     dependencies=[Depends(require_org_member), Depends(campaign_admin)],
 )
-def list_collaborators(campaign_id: int, conn=Depends(get_db)):
+def list_collaborators(campaign_id: int, conn=Depends(get_db, scope="function")):
     return campaign_repository.list_collaborators(conn, campaign_id)
 
 
@@ -121,7 +121,7 @@ def set_collaborator(
     user_id: int,
     body: CampaignRoleIn,
     admin: dict = Depends(campaign_admin),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Give a member or guest of the organization a role in the campaign (campaign admins)."""
     member_role = org_repository.member_role(conn, admin["org_id"], user_id)
@@ -132,16 +132,15 @@ def set_collaborator(
             status_code=422,
             detail="Organization guests cannot hold the campaign 'admin' role; use 'editor' or 'viewer'.",
         )
-    with transaction(conn) as tx:
-        old = campaign_repository.collaborator_role(tx, campaign_id, user_id)[0]
-        campaign_repository.set_collaborator(tx, campaign_id, user_id, body.role)
-        AuditRepository(tx).log(
-            action="CAMPAIGN_ROLE_CHANGE",
-            resource_type="Campaign",
-            user_id=admin["user_id"],
-            resource_id=str(campaign_id),
-            details={"user_id": user_id, "from": old, "to": body.role},
-        )
+    old = campaign_repository.collaborator_role(conn, campaign_id, user_id)[0]
+    campaign_repository.set_collaborator(conn, campaign_id, user_id, body.role)
+    AuditRepository(conn).log(
+        action="CAMPAIGN_ROLE_CHANGE",
+        resource_type="Campaign",
+        user_id=admin["user_id"],
+        resource_id=str(campaign_id),
+        details={"user_id": user_id, "from": old, "to": body.role},
+    )
     return next(c for c in campaign_repository.list_collaborators(conn, campaign_id) if c["user_id"] == user_id)
 
 
@@ -150,17 +149,16 @@ def set_collaborator(
     status_code=204,
     dependencies=[Depends(require_org_member)],
 )
-def remove_collaborator(campaign_id: int, user_id: int, admin: dict = Depends(campaign_admin), conn=Depends(get_db)):
-    with transaction(conn) as tx:
-        if not campaign_repository.remove_collaborator(tx, campaign_id, user_id):
-            raise HTTPException(status_code=404, detail=f"User {user_id} holds no role in campaign {campaign_id}.")
-        AuditRepository(tx).log(
-            action="CAMPAIGN_MEMBER_REMOVE",
-            resource_type="Campaign",
-            user_id=admin["user_id"],
-            resource_id=str(campaign_id),
-            details={"user_id": user_id},
-        )
+def remove_collaborator(campaign_id: int, user_id: int, admin: dict = Depends(campaign_admin), conn=Depends(get_db, scope="function")):
+    if not campaign_repository.remove_collaborator(conn, campaign_id, user_id):
+        raise HTTPException(status_code=404, detail=f"User {user_id} holds no role in campaign {campaign_id}.")
+    AuditRepository(conn).log(
+        action="CAMPAIGN_MEMBER_REMOVE",
+        resource_type="Campaign",
+        user_id=admin["user_id"],
+        resource_id=str(campaign_id),
+        details={"user_id": user_id},
+    )
     return Response(status_code=204)
 
 
@@ -170,7 +168,7 @@ def remove_collaborator(campaign_id: int, user_id: int, admin: dict = Depends(ca
     status_code=201,
     dependencies=[Depends(require_org_member)],
 )
-def invite_guest(campaign_id: int, body: CampaignRoleIn, admin: dict = Depends(campaign_admin), conn=Depends(get_db)):
+def invite_guest(campaign_id: int, body: CampaignRoleIn, admin: dict = Depends(campaign_admin), conn=Depends(get_db, scope="function")):
     """Create a one-time invite that makes its acceptor a guest of the organization
     with ``role`` in this campaign (campaign admins). The token is shown only once.
     """
@@ -183,17 +181,16 @@ def invite_guest(campaign_id: int, body: CampaignRoleIn, admin: dict = Depends(c
         raise HTTPException(
             status_code=409, detail="Set the campaign's start date before inviting guests; they see only its dates."
         )
-    with transaction(conn) as tx:
-        invite = AuthService(AuthRepository(tx)).create_invite(
-            admin["org_id"], "guest", admin["user_id"], campaign_id, body.role
-        )
-        AuditRepository(tx).log(
-            action="INVITE_CREATE",
-            resource_type="Invite",
-            user_id=admin["user_id"],
-            resource_id=str(invite["invite_id"]),
-            details={"role": "guest", "campaign_id": campaign_id, "campaign_role": body.role},
-        )
+    invite = AuthService(AuthRepository(conn)).create_invite(
+        admin["org_id"], "guest", admin["user_id"], campaign_id, body.role
+    )
+    AuditRepository(conn).log(
+        action="INVITE_CREATE",
+        resource_type="Invite",
+        user_id=admin["user_id"],
+        resource_id=str(invite["invite_id"]),
+        details={"role": "guest", "campaign_id": campaign_id, "campaign_role": body.role},
+    )
     return invite
 
 
@@ -203,7 +200,7 @@ def invite_guest(campaign_id: int, body: CampaignRoleIn, admin: dict = Depends(c
 @router.get(
     "/{campaign_id:int}/channels", response_model=list[CampaignChannelOut], dependencies=[Depends(campaign_viewer)]
 )
-def list_channels(campaign_id: int, conn=Depends(get_db)):
+def list_channels(campaign_id: int, conn=Depends(get_db, scope="function")):
     return campaign_repository.list_campaign_channels(conn, campaign_id)
 
 
@@ -212,7 +209,7 @@ def list_channels(campaign_id: int, conn=Depends(get_db)):
     status_code=204,
     dependencies=[Depends(require_org_member)],
 )
-def add_channel(campaign_id: int, channel_id: int, admin: dict = Depends(campaign_admin), conn=Depends(get_db)):
+def add_channel(campaign_id: int, channel_id: int, admin: dict = Depends(campaign_admin), conn=Depends(get_db, scope="function")):
     """Add one of the organization's channels to the campaign (campaign admins)."""
     if dataset_repository.foreign_channels(conn, admin["org_id"], [channel_id]):
         raise HTTPException(status_code=422, detail=f"Channel {channel_id} is not a channel of this organization.")
@@ -225,7 +222,7 @@ def add_channel(campaign_id: int, channel_id: int, admin: dict = Depends(campaig
     status_code=204,
     dependencies=[Depends(require_org_member), Depends(campaign_admin)],
 )
-def remove_channel(campaign_id: int, channel_id: int, conn=Depends(get_db)):
+def remove_channel(campaign_id: int, channel_id: int, conn=Depends(get_db, scope="function")):
     if not campaign_repository.remove_campaign_channel(conn, campaign_id, channel_id):
         raise HTTPException(status_code=404, detail=f"Channel {channel_id} is not in campaign {campaign_id}.")
     return Response(status_code=204)
@@ -239,7 +236,7 @@ def remove_channel(campaign_id: int, channel_id: int, conn=Depends(get_db)):
     response_model=list[CampaignSamplingPointOut],
     dependencies=[Depends(campaign_viewer)],
 )
-def list_sampling_points(campaign_id: int, conn=Depends(get_db)):
+def list_sampling_points(campaign_id: int, conn=Depends(get_db, scope="function")):
     """The campaign's sampling points and their sites."""
     return campaign_repository.list_campaign_sampling_points(conn, campaign_id)
 
@@ -247,7 +244,7 @@ def list_sampling_points(campaign_id: int, conn=Depends(get_db)):
 @router.get(
     "/{campaign_id:int}/equipment", response_model=list[CampaignEquipmentOut], dependencies=[Depends(campaign_viewer)]
 )
-def list_equipment(campaign_id: int, conn=Depends(get_db)):
+def list_equipment(campaign_id: int, conn=Depends(get_db, scope="function")):
     return campaign_repository.list_campaign_equipment(conn, campaign_id)
 
 
@@ -258,7 +255,7 @@ def get_channel_timeseries(
     from_dt: UtcDatetime | None = Query(None, alias="from", description="Start of time range (ISO 8601)"),
     to_dt: UtcDatetime | None = Query(None, alias="to", description="End of time range (ISO 8601)"),
     user: dict = Depends(campaign_viewer),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """A campaign channel's time series, never reaching outside the campaign's dates."""
     _campaign_channel(conn, campaign_id, channel_id)
@@ -277,7 +274,7 @@ def add_observations(
     channel_id: int,
     values: list[ValueItem],
     user: dict = Depends(campaign_editor),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Add scalar observations to a campaign channel, inside the campaign's dates (editors)."""
     _campaign_channel(conn, campaign_id, channel_id)
@@ -294,12 +291,12 @@ def add_observations(
 @router.get(
     "/{campaign_id:int}/samples", response_model=list[CampaignSampleOut], dependencies=[Depends(campaign_viewer)]
 )
-def list_samples(campaign_id: int, conn=Depends(get_db)):
+def list_samples(campaign_id: int, conn=Depends(get_db, scope="function")):
     return campaign_repository.list_campaign_samples(conn, campaign_id)
 
 
 @router.post("/{campaign_id:int}/samples", response_model=CampaignSampleOut, status_code=201)
-def add_sample(campaign_id: int, body: CampaignSampleIn, user: dict = Depends(campaign_editor), conn=Depends(get_db)):
+def add_sample(campaign_id: int, body: CampaignSampleIn, user: dict = Depends(campaign_editor), conn=Depends(get_db, scope="function")):
     """Record a sample taken at one of the campaign's sampling points, inside its dates (editors)."""
     points = {p["sampling_point_id"] for p in campaign_repository.list_campaign_sampling_points(conn, campaign_id)}
     if body.sampling_point_id not in points:
@@ -318,7 +315,7 @@ def patch_sample(
     sample_id: int,
     body: CampaignSamplePatch,
     user: dict = Depends(campaign_editor),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Correct a campaign's sample (editors); it stays inside the campaign's dates."""
     _campaign_sample(conn, campaign_id, sample_id)

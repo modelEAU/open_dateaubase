@@ -1,9 +1,4 @@
-"""An import is written whole or not at all.
-
-Two halves: the transaction that holds the repositories' commits back to one,
-and the request shape that lets measurements name samples the same request is
-creating.
-"""
+"""Measurements can name samples the same request is creating."""
 
 from __future__ import annotations
 
@@ -11,49 +6,7 @@ import datetime as dt
 
 import pytest
 
-from api.database import transaction
 from api.v1.schemas.ingestion import LabIngestRequest
-
-
-class FakeConn:
-    """Records what a repository-style caller did to it."""
-
-    def __init__(self):
-        self.commits = 0
-        self.rollbacks = 0
-        self.cursors = 0
-
-    def cursor(self):
-        self.cursors += 1
-        return object()
-
-    def commit(self):
-        self.commits += 1
-
-    def rollback(self):
-        self.rollbacks += 1
-
-
-def test_the_repositories_own_commits_are_held_back_to_one():
-    conn = FakeConn()
-    with transaction(conn) as tx:
-        tx.cursor()
-        tx.commit()  # what insert_samples does
-        tx.cursor()
-        tx.commit()  # what insert_lab_experiment does
-        assert conn.commits == 0
-    assert conn.commits == 1
-    assert conn.cursors == 2  # the real connection still does the work
-
-
-def test_a_failure_part_way_through_rolls_the_whole_thing_back():
-    conn = FakeConn()
-    with pytest.raises(ValueError, match="halfway"):
-        with transaction(conn) as tx:
-            tx.commit()
-            raise ValueError("halfway")
-    assert conn.commits == 0
-    assert conn.rollbacks == 1
 
 
 # --- naming a sample the same request creates -------------------------------

@@ -463,7 +463,7 @@ def test_record_creates_the_event_and_saves_its_readings(monkeypatch, repo) -> N
     assert out.event.event_id == 10 and len(out.readings) == 1 and len(out.curves) == 1
 
 
-def test_record_that_fails_validation_is_422_and_rolls_back(monkeypatch, repo) -> None:
+def test_record_that_fails_validation_is_422_and_commits_nothing(monkeypatch, repo) -> None:
     monkeypatch.setattr(
         endpoints.event_repository, "insert_event", lambda conn, data: {**EVENT_ROW, **data, "event_id": 10, "is_instantaneous": False}
     )
@@ -475,7 +475,6 @@ def test_record_that_fails_validation_is_422_and_rolls_back(monkeypatch, repo) -
     with pytest.raises(HTTPException) as exc:
         endpoints.post_event_record(body, conn=conn)
     assert exc.value.status_code == 422
-    conn.rollback.assert_called()
     conn.commit.assert_not_called()
     assert repo.readings == {}
 

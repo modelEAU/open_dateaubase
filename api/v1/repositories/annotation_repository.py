@@ -455,7 +455,6 @@ def create_annotation(
         observation_id,
     )
     row = cursor.fetchone()
-    conn.commit()
     return {"annotation_id": row[0], "created_datetime": row[1]}
 
 
@@ -499,7 +498,6 @@ def update_annotation(
         f"UPDATE [dbo].[Annotation] SET {', '.join(set_parts)} WHERE [Annotation_ID] = ?",
         *params,
     )
-    conn.commit()
     return get_annotation_by_id(conn, annotation_id)
 
 
@@ -515,7 +513,6 @@ def delete_annotation(conn: pyodbc.Connection, annotation_id: int) -> bool:
         annotation_id,
     )
     deleted = cursor.rowcount > 0
-    conn.commit()
     return deleted
 
 
@@ -532,27 +529,22 @@ def insert_annotation_kind(
 ) -> dict:
     """Insert a new AnnotationKind row and return it."""
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "INSERT INTO [dbo].[AnnotationKind] ([Name], [Description], [Color])"
-            " OUTPUT inserted.[AnnotationKind_ID], inserted.[Name],"
-            "        inserted.[Description], inserted.[Color]"
-            " VALUES (?, ?, ?)",
-            name,
-            description,
-            color,
-        )
-        row = cursor.fetchone()
-        conn.commit()
-        return {
-            "annotation_kind_id": row[0],
-            "annotation_type_name": row[1],
-            "description": row[2],
-            "color": row[3],
-        }
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "INSERT INTO [dbo].[AnnotationKind] ([Name], [Description], [Color])"
+        " OUTPUT inserted.[AnnotationKind_ID], inserted.[Name],"
+        "        inserted.[Description], inserted.[Color]"
+        " VALUES (?, ?, ?)",
+        name,
+        description,
+        color,
+    )
+    row = cursor.fetchone()
+    return {
+        "annotation_kind_id": row[0],
+        "annotation_type_name": row[1],
+        "description": row[2],
+        "color": row[3],
+    }
 
 
 def update_annotation_kind(
@@ -564,43 +556,33 @@ def update_annotation_kind(
 ) -> dict | None:
     """Update an AnnotationKind row and return it, or None if not found."""
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "UPDATE [dbo].[AnnotationKind]"
-            " SET [Name]=?, [Description]=?, [Color]=?"
-            " OUTPUT inserted.[AnnotationKind_ID], inserted.[Name],"
-            "        inserted.[Description], inserted.[Color]"
-            " WHERE [AnnotationKind_ID]=?",
-            name,
-            description,
-            color,
-            annotation_kind_id,
-        )
-        row = cursor.fetchone()
-        conn.commit()
-        if row is None:
-            return None
-        return {
-            "annotation_kind_id": row[0],
-            "annotation_type_name": row[1],
-            "description": row[2],
-            "color": row[3],
-        }
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "UPDATE [dbo].[AnnotationKind]"
+        " SET [Name]=?, [Description]=?, [Color]=?"
+        " OUTPUT inserted.[AnnotationKind_ID], inserted.[Name],"
+        "        inserted.[Description], inserted.[Color]"
+        " WHERE [AnnotationKind_ID]=?",
+        name,
+        description,
+        color,
+        annotation_kind_id,
+    )
+    row = cursor.fetchone()
+    if row is None:
+        return None
+    return {
+        "annotation_kind_id": row[0],
+        "annotation_type_name": row[1],
+        "description": row[2],
+        "color": row[3],
+    }
 
 
 def delete_annotation_kind(conn: pyodbc.Connection, annotation_kind_id: int) -> bool:
     """Delete an AnnotationKind row. Returns True if a row was deleted."""
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "DELETE FROM [dbo].[AnnotationKind] WHERE [AnnotationKind_ID]=?",
-            annotation_kind_id,
-        )
-        conn.commit()
-        return cursor.rowcount > 0
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "DELETE FROM [dbo].[AnnotationKind] WHERE [AnnotationKind_ID]=?",
+        annotation_kind_id,
+    )
+    return cursor.rowcount > 0

@@ -30,20 +30,15 @@ def _insert_kind(
     name: str, description: str | None = None,
 ) -> dict:
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            f"INSERT INTO [dbo].[{table}] ([Name], [Description])"
-            f" OUTPUT inserted.[{id_col}], inserted.[Name], inserted.[Description]"
-            f" VALUES (?, ?)",
-            name,
-            description,
-        )
-        row = cursor.fetchone()
-        conn.commit()
-        return {id_key: row[0], "name": row[1], "description": row[2]}
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        f"INSERT INTO [dbo].[{table}] ([Name], [Description])"
+        f" OUTPUT inserted.[{id_col}], inserted.[Name], inserted.[Description]"
+        f" VALUES (?, ?)",
+        name,
+        description,
+    )
+    row = cursor.fetchone()
+    return {id_key: row[0], "name": row[1], "description": row[2]}
 
 
 def _update_kind(
@@ -51,35 +46,25 @@ def _update_kind(
     kind_id: int, name: str, description: str | None = None,
 ) -> dict | None:
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            f"UPDATE [dbo].[{table}]"
-            f" SET [Name]=?, [Description]=?"
-            f" OUTPUT inserted.[{id_col}], inserted.[Name], inserted.[Description]"
-            f" WHERE [{id_col}]=?",
-            name,
-            description,
-            kind_id,
-        )
-        row = cursor.fetchone()
-        conn.commit()
-        if row is None:
-            return None
-        return {id_key: row[0], "name": row[1], "description": row[2]}
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        f"UPDATE [dbo].[{table}]"
+        f" SET [Name]=?, [Description]=?"
+        f" OUTPUT inserted.[{id_col}], inserted.[Name], inserted.[Description]"
+        f" WHERE [{id_col}]=?",
+        name,
+        description,
+        kind_id,
+    )
+    row = cursor.fetchone()
+    if row is None:
+        return None
+    return {id_key: row[0], "name": row[1], "description": row[2]}
 
 
 def _delete_kind(conn: pyodbc.Connection, table: str, id_col: str, kind_id: int) -> bool:
     cursor = conn.cursor()
-    try:
-        cursor.execute(f"DELETE FROM [dbo].[{table}] WHERE [{id_col}]=?", kind_id)
-        conn.commit()
-        return cursor.rowcount > 0
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(f"DELETE FROM [dbo].[{table}] WHERE [{id_col}]=?", kind_id)
+    return cursor.rowcount > 0
 
 
 def get_unit_by_id(conn: pyodbc.Connection, unit_id: int) -> dict | None:
@@ -133,9 +118,7 @@ def add_parameter_unit(conn: pyodbc.Connection, parameter_id: int, unit_id: int)
             parameter_id,
             unit_id,
         )
-        conn.commit()
     except Exception as exc:
-        conn.rollback()
         if "PRIMARY KEY" in str(exc) or "UNIQUE" in str(exc) or "Violation" in str(exc):
             raise ValueError("Already linked") from exc
         raise
@@ -149,7 +132,6 @@ def remove_parameter_unit(conn: pyodbc.Connection, parameter_id: int, unit_id: i
         parameter_id,
         unit_id,
     )
-    conn.commit()
     return cursor.rowcount > 0
 
 
@@ -184,7 +166,6 @@ def insert_unit(
     )
     cursor.execute("SELECT @@IDENTITY")
     new_id = int(cursor.fetchone()[0])
-    conn.commit()
     return {
         "unit_id": new_id,
         "unit": unit,
@@ -215,7 +196,6 @@ def update_unit(
         si_offset,
         unit_id,
     )
-    conn.commit()
     if cursor.rowcount == 0:
         return None
     return {
@@ -231,7 +211,6 @@ def update_unit(
 def delete_unit(conn: pyodbc.Connection, unit_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute("DELETE FROM [dbo].[Unit] WHERE [Unit_ID]=?", unit_id)
-    conn.commit()
     return cursor.rowcount > 0
 
 
@@ -259,26 +238,21 @@ def insert_laboratory(
 ) -> dict:
     """Insert a new Laboratory row and return it."""
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "INSERT INTO [dbo].[Laboratory] ([Name], [Site_ID], [Description])"
-            " OUTPUT inserted.[Laboratory_ID], inserted.[Name], inserted.[Site_ID], inserted.[Description]"
-            " VALUES (?, ?, ?)",
-            name,
-            site_id,
-            description,
-        )
-        row = cursor.fetchone()
-        conn.commit()
-        return {
-            "laboratory_id": row[0],
-            "name": row[1],
-            "site_id": row[2],
-            "description": row[3],
-        }
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "INSERT INTO [dbo].[Laboratory] ([Name], [Site_ID], [Description])"
+        " OUTPUT inserted.[Laboratory_ID], inserted.[Name], inserted.[Site_ID], inserted.[Description]"
+        " VALUES (?, ?, ?)",
+        name,
+        site_id,
+        description,
+    )
+    row = cursor.fetchone()
+    return {
+        "laboratory_id": row[0],
+        "name": row[1],
+        "site_id": row[2],
+        "description": row[3],
+    }
 
 
 def update_laboratory(
@@ -290,45 +264,35 @@ def update_laboratory(
 ) -> dict | None:
     """Update a Laboratory row and return it, or None if not found."""
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "UPDATE [dbo].[Laboratory]"
-            " SET [Name]=?, [Site_ID]=?, [Description]=?"
-            " OUTPUT inserted.[Laboratory_ID], inserted.[Name], inserted.[Site_ID], inserted.[Description]"
-            " WHERE [Laboratory_ID]=?",
-            name,
-            site_id,
-            description,
-            laboratory_id,
-        )
-        row = cursor.fetchone()
-        conn.commit()
-        if row is None:
-            return None
-        return {
-            "laboratory_id": row[0],
-            "name": row[1],
-            "site_id": row[2],
-            "description": row[3],
-        }
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "UPDATE [dbo].[Laboratory]"
+        " SET [Name]=?, [Site_ID]=?, [Description]=?"
+        " OUTPUT inserted.[Laboratory_ID], inserted.[Name], inserted.[Site_ID], inserted.[Description]"
+        " WHERE [Laboratory_ID]=?",
+        name,
+        site_id,
+        description,
+        laboratory_id,
+    )
+    row = cursor.fetchone()
+    if row is None:
+        return None
+    return {
+        "laboratory_id": row[0],
+        "name": row[1],
+        "site_id": row[2],
+        "description": row[3],
+    }
 
 
 def delete_laboratory(conn: pyodbc.Connection, laboratory_id: int) -> bool:
     """Delete a Laboratory row. Returns True if a row was deleted."""
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "DELETE FROM [dbo].[Laboratory] WHERE [Laboratory_ID]=?",
-            laboratory_id,
-        )
-        conn.commit()
-        return cursor.rowcount > 0
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "DELETE FROM [dbo].[Laboratory] WHERE [Laboratory_ID]=?",
+        laboratory_id,
+    )
+    return cursor.rowcount > 0
 
 
 def get_procedures_lookup(conn: pyodbc.Connection) -> list[dict]:
@@ -530,27 +494,22 @@ def insert_quality_code(
     conn: pyodbc.Connection, name: str, description: str | None, is_usable: bool
 ) -> dict:
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "INSERT INTO [dbo].[QualityCode] ([Name], [Description], [IsUsable])"
-            " OUTPUT inserted.[QualityCode_ID], inserted.[Name],"
-            "        inserted.[Description], inserted.[IsUsable]"
-            " VALUES (?, ?, ?)",
-            name,
-            description,
-            1 if is_usable else 0,
-        )
-        row = cursor.fetchone()
-        conn.commit()
-        return {
-            "quality_code_id": row[0],
-            "name": row[1],
-            "description": row[2],
-            "is_usable": bool(row[3]),
-        }
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "INSERT INTO [dbo].[QualityCode] ([Name], [Description], [IsUsable])"
+        " OUTPUT inserted.[QualityCode_ID], inserted.[Name],"
+        "        inserted.[Description], inserted.[IsUsable]"
+        " VALUES (?, ?, ?)",
+        name,
+        description,
+        1 if is_usable else 0,
+    )
+    row = cursor.fetchone()
+    return {
+        "quality_code_id": row[0],
+        "name": row[1],
+        "description": row[2],
+        "is_usable": bool(row[3]),
+    }
 
 
 def update_quality_code(
@@ -561,45 +520,35 @@ def update_quality_code(
     is_usable: bool,
 ) -> dict | None:
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "UPDATE [dbo].[QualityCode]"
-            " SET [Name]=?, [Description]=?, [IsUsable]=?"
-            " OUTPUT inserted.[QualityCode_ID], inserted.[Name],"
-            "        inserted.[Description], inserted.[IsUsable]"
-            " WHERE [QualityCode_ID]=?",
-            name,
-            description,
-            1 if is_usable else 0,
-            qc_id,
-        )
-        row = cursor.fetchone()
-        conn.commit()
-        if row is None:
-            return None
-        return {
-            "quality_code_id": row[0],
-            "name": row[1],
-            "description": row[2],
-            "is_usable": bool(row[3]),
-        }
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "UPDATE [dbo].[QualityCode]"
+        " SET [Name]=?, [Description]=?, [IsUsable]=?"
+        " OUTPUT inserted.[QualityCode_ID], inserted.[Name],"
+        "        inserted.[Description], inserted.[IsUsable]"
+        " WHERE [QualityCode_ID]=?",
+        name,
+        description,
+        1 if is_usable else 0,
+        qc_id,
+    )
+    row = cursor.fetchone()
+    if row is None:
+        return None
+    return {
+        "quality_code_id": row[0],
+        "name": row[1],
+        "description": row[2],
+        "is_usable": bool(row[3]),
+    }
 
 
 def delete_quality_code(conn: pyodbc.Connection, qc_id: int) -> bool:
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "DELETE FROM [dbo].[QualityCode] WHERE [QualityCode_ID]=?",
-            qc_id,
-        )
-        conn.commit()
-        return cursor.rowcount > 0
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "DELETE FROM [dbo].[QualityCode] WHERE [QualityCode_ID]=?",
+        qc_id,
+    )
+    return cursor.rowcount > 0
 
 
 # ---------------------------------------------------------------------------
@@ -623,58 +572,43 @@ def insert_sample_kind(
     conn: pyodbc.Connection, name: str, description: str | None
 ) -> dict:
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "INSERT INTO [dbo].[SampleKind] ([Name], [Description])"
-            " OUTPUT inserted.[SampleKind_ID], inserted.[Name], inserted.[Description]"
-            " VALUES (?, ?)",
-            name,
-            description,
-        )
-        row = cursor.fetchone()
-        conn.commit()
-        return {"sample_kind_id": row[0], "name": row[1], "description": row[2]}
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "INSERT INTO [dbo].[SampleKind] ([Name], [Description])"
+        " OUTPUT inserted.[SampleKind_ID], inserted.[Name], inserted.[Description]"
+        " VALUES (?, ?)",
+        name,
+        description,
+    )
+    row = cursor.fetchone()
+    return {"sample_kind_id": row[0], "name": row[1], "description": row[2]}
 
 
 def update_sample_kind(
     conn: pyodbc.Connection, sample_kind_id: int, name: str, description: str | None
 ) -> dict | None:
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "UPDATE [dbo].[SampleKind]"
-            " SET [Name]=?, [Description]=?"
-            " OUTPUT inserted.[SampleKind_ID], inserted.[Name], inserted.[Description]"
-            " WHERE [SampleKind_ID]=?",
-            name,
-            description,
-            sample_kind_id,
-        )
-        row = cursor.fetchone()
-        conn.commit()
-        if row is None:
-            return None
-        return {"sample_kind_id": row[0], "name": row[1], "description": row[2]}
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "UPDATE [dbo].[SampleKind]"
+        " SET [Name]=?, [Description]=?"
+        " OUTPUT inserted.[SampleKind_ID], inserted.[Name], inserted.[Description]"
+        " WHERE [SampleKind_ID]=?",
+        name,
+        description,
+        sample_kind_id,
+    )
+    row = cursor.fetchone()
+    if row is None:
+        return None
+    return {"sample_kind_id": row[0], "name": row[1], "description": row[2]}
 
 
 def delete_sample_kind(conn: pyodbc.Connection, sample_kind_id: int) -> bool:
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "DELETE FROM [dbo].[SampleKind] WHERE [SampleKind_ID]=?",
-            sample_kind_id,
-        )
-        conn.commit()
-        return cursor.rowcount > 0
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "DELETE FROM [dbo].[SampleKind] WHERE [SampleKind_ID]=?",
+        sample_kind_id,
+    )
+    return cursor.rowcount > 0
 
 
 # ---------------------------------------------------------------------------
@@ -731,58 +665,43 @@ def insert_sample_collection_kind(
     conn: pyodbc.Connection, name: str, description: str | None
 ) -> dict:
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "INSERT INTO [dbo].[SampleCollectionKind] ([Name], [Description])"
-            " OUTPUT inserted.[SampleCollectionKind_ID], inserted.[Name], inserted.[Description]"
-            " VALUES (?, ?)",
-            name,
-            description,
-        )
-        row = cursor.fetchone()
-        conn.commit()
-        return {"sample_collection_kind_id": row[0], "name": row[1], "description": row[2]}
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "INSERT INTO [dbo].[SampleCollectionKind] ([Name], [Description])"
+        " OUTPUT inserted.[SampleCollectionKind_ID], inserted.[Name], inserted.[Description]"
+        " VALUES (?, ?)",
+        name,
+        description,
+    )
+    row = cursor.fetchone()
+    return {"sample_collection_kind_id": row[0], "name": row[1], "description": row[2]}
 
 
 def update_sample_collection_kind(
     conn: pyodbc.Connection, sample_collection_kind_id: int, name: str, description: str | None
 ) -> dict | None:
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "UPDATE [dbo].[SampleCollectionKind]"
-            " SET [Name]=?, [Description]=?"
-            " OUTPUT inserted.[SampleCollectionKind_ID], inserted.[Name], inserted.[Description]"
-            " WHERE [SampleCollectionKind_ID]=?",
-            name,
-            description,
-            sample_collection_kind_id,
-        )
-        row = cursor.fetchone()
-        conn.commit()
-        if row is None:
-            return None
-        return {"sample_collection_kind_id": row[0], "name": row[1], "description": row[2]}
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "UPDATE [dbo].[SampleCollectionKind]"
+        " SET [Name]=?, [Description]=?"
+        " OUTPUT inserted.[SampleCollectionKind_ID], inserted.[Name], inserted.[Description]"
+        " WHERE [SampleCollectionKind_ID]=?",
+        name,
+        description,
+        sample_collection_kind_id,
+    )
+    row = cursor.fetchone()
+    if row is None:
+        return None
+    return {"sample_collection_kind_id": row[0], "name": row[1], "description": row[2]}
 
 
 def delete_sample_collection_kind(conn: pyodbc.Connection, sample_collection_kind_id: int) -> bool:
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "DELETE FROM [dbo].[SampleCollectionKind] WHERE [SampleCollectionKind_ID]=?",
-            sample_collection_kind_id,
-        )
-        conn.commit()
-        return cursor.rowcount > 0
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "DELETE FROM [dbo].[SampleCollectionKind] WHERE [SampleCollectionKind_ID]=?",
+        sample_collection_kind_id,
+    )
+    return cursor.rowcount > 0
 
 
 # ---------------------------------------------------------------------------
@@ -895,30 +814,25 @@ def insert_procedure(
     procedure_location: str | None,
 ) -> dict:
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "INSERT INTO [dbo].[Procedures]"
-            " (ProcedureName, ProcedureKind_ID, [Description], ProcedureLocation)"
-            " OUTPUT inserted.[Procedure_ID], inserted.ProcedureName,"
-            "        inserted.ProcedureKind_ID, inserted.[Description], inserted.ProcedureLocation"
-            " VALUES (?, ?, ?, ?)",
-            procedure_name,
-            procedure_kind_id,
-            description,
-            procedure_location,
-        )
-        row = cursor.fetchone()
-        conn.commit()
-        return {
-            "procedure_id": row[0],
-            "procedure_name": row[1],
-            "procedure_kind_id": row[2],
-            "description": row[3],
-            "procedure_location": row[4],
-        }
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "INSERT INTO [dbo].[Procedures]"
+        " (ProcedureName, ProcedureKind_ID, [Description], ProcedureLocation)"
+        " OUTPUT inserted.[Procedure_ID], inserted.ProcedureName,"
+        "        inserted.ProcedureKind_ID, inserted.[Description], inserted.ProcedureLocation"
+        " VALUES (?, ?, ?, ?)",
+        procedure_name,
+        procedure_kind_id,
+        description,
+        procedure_location,
+    )
+    row = cursor.fetchone()
+    return {
+        "procedure_id": row[0],
+        "procedure_name": row[1],
+        "procedure_kind_id": row[2],
+        "description": row[3],
+        "procedure_location": row[4],
+    }
 
 
 def update_procedure(
@@ -930,46 +844,36 @@ def update_procedure(
     procedure_location: str | None,
 ) -> dict | None:
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "UPDATE [dbo].[Procedures]"
-            " SET ProcedureName=?, ProcedureKind_ID=?, [Description]=?, ProcedureLocation=?"
-            " OUTPUT inserted.[Procedure_ID], inserted.ProcedureName,"
-            "        inserted.ProcedureKind_ID, inserted.[Description], inserted.ProcedureLocation"
-            " WHERE [Procedure_ID]=?",
-            procedure_name,
-            procedure_kind_id,
-            description,
-            procedure_location,
-            procedure_id,
-        )
-        row = cursor.fetchone()
-        conn.commit()
-        if row is None:
-            return None
-        return {
-            "procedure_id": row[0],
-            "procedure_name": row[1],
-            "procedure_kind_id": row[2],
-            "description": row[3],
-            "procedure_location": row[4],
-        }
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "UPDATE [dbo].[Procedures]"
+        " SET ProcedureName=?, ProcedureKind_ID=?, [Description]=?, ProcedureLocation=?"
+        " OUTPUT inserted.[Procedure_ID], inserted.ProcedureName,"
+        "        inserted.ProcedureKind_ID, inserted.[Description], inserted.ProcedureLocation"
+        " WHERE [Procedure_ID]=?",
+        procedure_name,
+        procedure_kind_id,
+        description,
+        procedure_location,
+        procedure_id,
+    )
+    row = cursor.fetchone()
+    if row is None:
+        return None
+    return {
+        "procedure_id": row[0],
+        "procedure_name": row[1],
+        "procedure_kind_id": row[2],
+        "description": row[3],
+        "procedure_location": row[4],
+    }
 
 
 def delete_procedure(conn: pyodbc.Connection, procedure_id: int) -> bool:
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "DELETE FROM [dbo].[Procedures] WHERE [Procedure_ID]=?", procedure_id
-        )
-        conn.commit()
-        return cursor.rowcount > 0
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "DELETE FROM [dbo].[Procedures] WHERE [Procedure_ID]=?", procedure_id
+    )
+    return cursor.rowcount > 0
 
 
 # ---------------------------------------------------------------------------
@@ -1010,38 +914,33 @@ def insert_watershed(
     geometry_geojson: str | None = None,
 ) -> dict:
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "INSERT INTO [dbo].[Watershed]"
-            " (Name, [Description], SurfaceArea, ConcentrationTime, ImperviousSurface,"
-            "  ParentWatershed_ID, GeometryGeoJSON)"
-            " OUTPUT inserted.[Watershed_ID], inserted.Name, inserted.[Description],"
-            "        inserted.SurfaceArea, inserted.ConcentrationTime, inserted.ImperviousSurface,"
-            "        inserted.ParentWatershed_ID, inserted.GeometryGeoJSON"
-            " VALUES (?, ?, ?, ?, ?, ?, ?)",
-            name,
-            description,
-            surface_area,
-            concentration_time,
-            impervious_surface,
-            parent_watershed_id,
-            geometry_geojson,
-        )
-        row = cursor.fetchone()
-        conn.commit()
-        return {
-            "watershed_id": row[0],
-            "name": row[1],
-            "description": row[2],
-            "surface_area": row[3],
-            "concentration_time": row[4],
-            "impervious_surface": row[5],
-            "parent_watershed_id": row[6],
-            "geometry_geojson": row[7],
-        }
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "INSERT INTO [dbo].[Watershed]"
+        " (Name, [Description], SurfaceArea, ConcentrationTime, ImperviousSurface,"
+        "  ParentWatershed_ID, GeometryGeoJSON)"
+        " OUTPUT inserted.[Watershed_ID], inserted.Name, inserted.[Description],"
+        "        inserted.SurfaceArea, inserted.ConcentrationTime, inserted.ImperviousSurface,"
+        "        inserted.ParentWatershed_ID, inserted.GeometryGeoJSON"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        name,
+        description,
+        surface_area,
+        concentration_time,
+        impervious_surface,
+        parent_watershed_id,
+        geometry_geojson,
+    )
+    row = cursor.fetchone()
+    return {
+        "watershed_id": row[0],
+        "name": row[1],
+        "description": row[2],
+        "surface_area": row[3],
+        "concentration_time": row[4],
+        "impervious_surface": row[5],
+        "parent_watershed_id": row[6],
+        "geometry_geojson": row[7],
+    }
 
 
 def update_watershed(
@@ -1056,55 +955,45 @@ def update_watershed(
     geometry_geojson: str | None = None,
 ) -> dict | None:
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "UPDATE [dbo].[Watershed]"
-            " SET Name=?, [Description]=?, SurfaceArea=?,"
-            "     ConcentrationTime=?, ImperviousSurface=?,"
-            "     ParentWatershed_ID=?, GeometryGeoJSON=?"
-            " OUTPUT inserted.[Watershed_ID], inserted.Name, inserted.[Description],"
-            "        inserted.SurfaceArea, inserted.ConcentrationTime, inserted.ImperviousSurface,"
-            "        inserted.ParentWatershed_ID, inserted.GeometryGeoJSON"
-            " WHERE [Watershed_ID]=?",
-            name,
-            description,
-            surface_area,
-            concentration_time,
-            impervious_surface,
-            parent_watershed_id,
-            geometry_geojson,
-            watershed_id,
-        )
-        row = cursor.fetchone()
-        conn.commit()
-        if row is None:
-            return None
-        return {
-            "watershed_id": row[0],
-            "name": row[1],
-            "description": row[2],
-            "surface_area": row[3],
-            "concentration_time": row[4],
-            "impervious_surface": row[5],
-            "parent_watershed_id": row[6],
-            "geometry_geojson": row[7],
-        }
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "UPDATE [dbo].[Watershed]"
+        " SET Name=?, [Description]=?, SurfaceArea=?,"
+        "     ConcentrationTime=?, ImperviousSurface=?,"
+        "     ParentWatershed_ID=?, GeometryGeoJSON=?"
+        " OUTPUT inserted.[Watershed_ID], inserted.Name, inserted.[Description],"
+        "        inserted.SurfaceArea, inserted.ConcentrationTime, inserted.ImperviousSurface,"
+        "        inserted.ParentWatershed_ID, inserted.GeometryGeoJSON"
+        " WHERE [Watershed_ID]=?",
+        name,
+        description,
+        surface_area,
+        concentration_time,
+        impervious_surface,
+        parent_watershed_id,
+        geometry_geojson,
+        watershed_id,
+    )
+    row = cursor.fetchone()
+    if row is None:
+        return None
+    return {
+        "watershed_id": row[0],
+        "name": row[1],
+        "description": row[2],
+        "surface_area": row[3],
+        "concentration_time": row[4],
+        "impervious_surface": row[5],
+        "parent_watershed_id": row[6],
+        "geometry_geojson": row[7],
+    }
 
 
 def delete_watershed(conn: pyodbc.Connection, watershed_id: int) -> bool:
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "DELETE FROM [dbo].[Watershed] WHERE [Watershed_ID]=?", watershed_id
-        )
-        conn.commit()
-        return cursor.rowcount > 0
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "DELETE FROM [dbo].[Watershed] WHERE [Watershed_ID]=?", watershed_id
+    )
+    return cursor.rowcount > 0
 
 
 def _land_use_row(row) -> dict:
@@ -1144,34 +1033,29 @@ def upsert_land_use(
     recreational: float | None,
 ) -> dict:
     cursor = conn.cursor()
-    try:
+    cursor.execute(
+        "SELECT 1 FROM [dbo].[LandUse] WHERE [Watershed_ID]=?", watershed_id
+    )
+    exists = cursor.fetchone() is not None
+    if exists:
         cursor.execute(
-            "SELECT 1 FROM [dbo].[LandUse] WHERE [Watershed_ID]=?", watershed_id
+            "UPDATE [dbo].[LandUse]"
+            " SET [Commercial]=?, [GreenSpaces]=?, [Industrial]=?,"
+            "     [Institutional]=?, [Residential]=?, [Agricultural]=?, [Recreational]=?"
+            " WHERE [Watershed_ID]=?",
+            commercial, green_spaces, industrial,
+            institutional, residential, agricultural, recreational,
+            watershed_id,
         )
-        exists = cursor.fetchone() is not None
-        if exists:
-            cursor.execute(
-                "UPDATE [dbo].[LandUse]"
-                " SET [Commercial]=?, [GreenSpaces]=?, [Industrial]=?,"
-                "     [Institutional]=?, [Residential]=?, [Agricultural]=?, [Recreational]=?"
-                " WHERE [Watershed_ID]=?",
-                commercial, green_spaces, industrial,
-                institutional, residential, agricultural, recreational,
-                watershed_id,
-            )
-        else:
-            cursor.execute(
-                "INSERT INTO [dbo].[LandUse]"
-                " ([Watershed_ID], [Commercial], [GreenSpaces], [Industrial],"
-                "  [Institutional], [Residential], [Agricultural], [Recreational])"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                watershed_id, commercial, green_spaces, industrial,
-                institutional, residential, agricultural, recreational,
-            )
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
+    else:
+        cursor.execute(
+            "INSERT INTO [dbo].[LandUse]"
+            " ([Watershed_ID], [Commercial], [GreenSpaces], [Industrial],"
+            "  [Institutional], [Residential], [Agricultural], [Recreational])"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            watershed_id, commercial, green_spaces, industrial,
+            institutional, residential, agricultural, recreational,
+        )
     return get_land_use(conn, watershed_id)  # type: ignore[return-value]
 
 

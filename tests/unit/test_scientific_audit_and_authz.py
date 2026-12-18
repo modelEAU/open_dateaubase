@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from api.database import get_db
+import api.database as database
 from api.main import app
 from api.v1.dependencies import get_current_user
 from api.v1.errors import EntityNotFoundError, ForbiddenError
@@ -61,10 +61,11 @@ def _mock_conn() -> MagicMock:
 
 
 @pytest.fixture
-def api_env():
+def api_env(monkeypatch):
     conn = _mock_conn()
     principal = _human_user("admin", user_id=42)
-    app.dependency_overrides[get_db] = lambda: conn
+    # The real get_db runs, so the request's commit and rollback are observed.
+    monkeypatch.setattr(database, "get_connection", lambda *_args, **_kwargs: conn)
     app.dependency_overrides[get_current_user] = lambda: principal
     yield TestClient(app), conn, principal
     app.dependency_overrides.clear()
@@ -198,13 +199,12 @@ def _assert_atomic_audit(
     assert call_kwargs["resource_type"] == expected_resource_type
     assert call_kwargs["resource_id"] == expected_resource_id
     assert call_kwargs["user_id"] == 42
-    # Must commit once via outer transaction(conn), and never roll back on success.
+    # The request commits once and never rolls back on success.
     conn.commit.assert_called_once()
     conn.rollback.assert_not_called()
 
-    # Now simulate AuditRepository.log raising -> transaction must roll back & not commit.
+    # Now simulate AuditRepository.log raising -> the request must roll back & not commit.
     conn.reset_mock()
-    app.dependency_overrides[get_db] = lambda: conn
     failing_client = TestClient(app, raise_server_exceptions=False)
     with patch.object(AuditRepository, "log", side_effect=RuntimeError("audit down")):
         fail_resp = getattr(failing_client, method)(path, **kwargs)

@@ -36,7 +36,7 @@ router = APIRouter()
 def deploy_das_endpoint(
     das_id: int,
     body: DASDeployRequest,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Record that a DAS has been deployed to a site.
 
@@ -75,7 +75,7 @@ def deploy_das_endpoint(
 )
 def get_active_deployment_endpoint(
     das_id: int,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Return the currently active deployment for a DAS, or an empty response."""
     row = temporal_history_repository.get_active_das_deployment(conn, das_id)
@@ -111,7 +111,7 @@ def get_active_deployment_endpoint(
 def conflict_check_endpoint(
     das_id: int,
     site_id: int,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Check whether a DAS is currently active at a *different* site.
 
@@ -151,7 +151,7 @@ def conflict_check_endpoint(
 def move_conflicts_endpoint(
     das_id: int,
     site_id: int,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Equipment that a pending move of this DAS to ``site_id`` would strand.
 

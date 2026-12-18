@@ -7,7 +7,6 @@ from datetime import datetime
 
 import pyodbc
 
-from api.database import transaction
 from ..errors import BadRequestError, ConflictError, EntityNotFoundError, ValidationError
 from ..repositories import (
     channel_repository,
@@ -497,81 +496,80 @@ def ingest_lab(conn: pyodbc.Connection, data: LabIngestRequest) -> dict:
                 f"measurement/AnalysisSeries SamplingPoint_ID ({item.sampling_point_id})."
             )
 
-    with transaction(conn) as tx:
-        new_sample_ids = ingestion_repository.insert_samples(
-            tx, [s.model_dump() for s in data.samples]
+    new_sample_ids = ingestion_repository.insert_samples(
+        conn, [s.model_dump() for s in data.samples]
+    )
+
+    if data.experiment_id is not None:
+        lab_experiment_id = data.experiment_id
+    else:
+        lab_experiment_id = ingestion_repository.insert_lab_experiment(
+            conn,
+            name=data.name,  # type: ignore[arg-type]
+            experiment_datetime=data.experiment_datetime,  # type: ignore[arg-type]
+            campaign_id=data.campaign_id,
+            description=data.description,
+            created_by_person_id=data.created_by_person_id,
+            lab_panel_id=data.lab_panel_id,
         )
 
-        if data.experiment_id is not None:
-            lab_experiment_id = data.experiment_id
-        else:
-            lab_experiment_id = ingestion_repository.insert_lab_experiment(
-                tx,
-                name=data.name,  # type: ignore[arg-type]
-                experiment_datetime=data.experiment_datetime,  # type: ignore[arg-type]
-                campaign_id=data.campaign_id,
-                description=data.description,
-                created_by_person_id=data.created_by_person_id,
-                lab_panel_id=data.lab_panel_id,
-            )
+    rows = 0
+    sample_times: dict[int, datetime] = {}
+    for item in data.measurements:
+        sample_id = (
+            item.sample_id
+            if item.sample_id is not None
+            else new_sample_ids[item.sample_index]  # type: ignore[index]
+        )
 
-        rows = 0
-        sample_times: dict[int, datetime] = {}
-        for item in data.measurements:
-            sample_id = (
-                item.sample_id
-                if item.sample_id is not None
-                else new_sample_ids[item.sample_index]  # type: ignore[index]
-            )
+        analysis_series_id = ingestion_repository.find_or_create_analysis_series(
+            conn,
+            parameter_id=item.parameter_id,
+            sampling_point_id=item.sampling_point_id,
+            value_kind_id=item.value_kind_id,
+            unit_id=item.unit_id,
+            name=item.series_name,
+            laboratory_id=item.laboratory_id,
+        )
 
-            analysis_series_id = ingestion_repository.find_or_create_analysis_series(
-                tx,
-                parameter_id=item.parameter_id,
-                sampling_point_id=item.sampling_point_id,
-                value_kind_id=item.value_kind_id,
-                unit_id=item.unit_id,
-                name=item.series_name,
+        try:
+            lab_analysis_id = ingestion_repository.insert_lab_analysis(
+                conn,
+                lab_experiment_id=lab_experiment_id,
+                analysis_series_id=analysis_series_id,
+                sample_id=sample_id,
                 laboratory_id=item.laboratory_id,
+                analyst_person_id=item.analyst_person_id,
+                procedure_id=item.procedure_id,
+                equipment_id=item.equipment_id,
+                analysis_datetime=item.analysis_datetime,
+                replicate=item.replicate,
+                quality_code_id=item.quality_code_id,
+                notes=item.notes,
+            )
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+
+        if sample_id not in sample_times:
+            sample_times[sample_id] = (
+                ingestion_repository.get_sample_collection_time(
+                    conn, sample_id=sample_id
+                )
             )
 
-            try:
-                lab_analysis_id = ingestion_repository.insert_lab_analysis(
-                    tx,
-                    lab_experiment_id=lab_experiment_id,
-                    analysis_series_id=analysis_series_id,
-                    sample_id=sample_id,
-                    laboratory_id=item.laboratory_id,
-                    analyst_person_id=item.analyst_person_id,
-                    procedure_id=item.procedure_id,
-                    equipment_id=item.equipment_id,
-                    analysis_datetime=item.analysis_datetime,
-                    replicate=item.replicate,
-                    quality_code_id=item.quality_code_id,
-                    notes=item.notes,
-                )
-            except ValueError as exc:
-                raise ValidationError(str(exc)) from exc
-
-            if sample_id not in sample_times:
-                sample_times[sample_id] = (
-                    ingestion_repository.get_sample_collection_time(
-                        tx, sample_id=sample_id
-                    )
-                )
-
-            try:
-                ingestion_repository.insert_lab_observation(
-                    tx,
-                    lab_analysis_id=lab_analysis_id,
-                    analysis_series_id=analysis_series_id,
-                    timestamp=sample_times[sample_id],
-                    value_kind_id=item.value_kind_id,
-                    value=item.value,
-                    quality_code=item.quality_code_id,
-                )
-            except ValueError as exc:
-                raise ValidationError(str(exc)) from exc
-            rows += 1
+        try:
+            ingestion_repository.insert_lab_observation(
+                conn,
+                lab_analysis_id=lab_analysis_id,
+                analysis_series_id=analysis_series_id,
+                timestamp=sample_times[sample_id],
+                value_kind_id=item.value_kind_id,
+                value=item.value,
+                quality_code=item.quality_code_id,
+            )
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+        rows += 1
 
     return {"lab_experiment_id": lab_experiment_id, "rows_written": rows}
 
@@ -702,29 +700,28 @@ def ingest_processed(conn: pyodbc.Connection, data: ProcessedIngestRequest) -> d
 
     primary_source_id = data.source_channel_ids[0]
 
-    with transaction(conn) as tx:
-        step_id = lineage_service.persist_processing(
-            tx,
-            source_metadata_ids=data.source_channel_ids,
-            method_name=data.processing.method_name,
-            method_version=data.processing.method_version,
-            operation_kind_id=data.processing.operation_kind_id,
-            method_parameters=data.processing.method_parameters,
-            executed_at=data.processing.executed_at,
-            executed_by_person_id=data.processing.executed_by_person_id,
-        )
+    step_id = lineage_service.persist_processing(
+        conn,
+        source_metadata_ids=data.source_channel_ids,
+        method_name=data.processing.method_name,
+        method_version=data.processing.method_version,
+        operation_kind_id=data.processing.operation_kind_id,
+        method_parameters=data.processing.method_parameters,
+        executed_at=data.processing.executed_at,
+        executed_by_person_id=data.processing.executed_by_person_id,
+    )
 
-        output_channel_id = ingestion_repository.find_or_create_derived_metadata(
-            tx,
-            source_channel_id=primary_source_id,
-            produced_by_step_id=step_id,
-        )
+    output_channel_id = ingestion_repository.find_or_create_derived_metadata(
+        conn,
+        source_channel_id=primary_source_id,
+        produced_by_step_id=step_id,
+    )
 
-        rows = value_repository.insert_scalar_values(
-            tx,
-            output_channel_id,
-            [v.model_dump() for v in data.output.values],
-        )
+    rows = value_repository.insert_scalar_values(
+        conn,
+        output_channel_id,
+        [v.model_dump() for v in data.output.values],
+    )
 
     return {
         "channel_id": output_channel_id,

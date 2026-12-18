@@ -15,7 +15,7 @@ from ..schemas.common import UtcDatetime
 router = APIRouter()
 
 
-def get_audit_repo(conn=Depends(get_db)) -> AuditRepository:
+def get_audit_repo(conn=Depends(get_db, scope="function")) -> AuditRepository:
     return AuditRepository(conn)
 
 

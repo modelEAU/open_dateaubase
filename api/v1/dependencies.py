@@ -23,7 +23,7 @@ from .services.auth_service import AuthService, service_principal
 CAMPAIGN_ROLES = ("viewer", "editor", "admin")
 
 
-def get_auth_repo(conn=Depends(get_db)) -> AuthRepository:
+def get_auth_repo(conn=Depends(get_db, scope="function")) -> AuthRepository:
     return AuthRepository(conn)
 
 
@@ -58,7 +58,7 @@ def get_current_user(
     return service.get_current_user_from_token(token)
 
 
-def get_audit_repo(conn=Depends(get_db)) -> AuditRepository:
+def get_audit_repo(conn=Depends(get_db, scope="function")) -> AuditRepository:
     return AuditRepository(conn)
 
 
@@ -143,7 +143,7 @@ def owner_or_admin(
     def check(
         request: Request,
         user: dict = Depends(require_org_member),
-        conn=Depends(get_db),
+        conn=Depends(get_db, scope="function"),
     ) -> None:
         if user["role"] == "admin":
             return
@@ -169,7 +169,7 @@ def campaign_role(minimum: str) -> Callable[..., dict]:
     """
     rank = CAMPAIGN_ROLES.index
 
-    def check(campaign_id: int, user: dict = Depends(require_org_role), conn=Depends(get_db)) -> dict:
+    def check(campaign_id: int, user: dict = Depends(require_org_role), conn=Depends(get_db, scope="function")) -> dict:
         found = campaign_repository.collaborator_role(conn, campaign_id, user["user_id"])
         role = found[0] if found else None
         if user["role"] == "admin":

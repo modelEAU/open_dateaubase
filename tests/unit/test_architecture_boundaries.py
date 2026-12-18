@@ -8,11 +8,16 @@ Verifies:
   never call ``.cursor()`` directly.
 - Importing ``api.main`` has no startup side effects (no auth secret check or
   directory creation at import time).
+- Only ``api/database.py`` commits or rolls back: the request (``get_db``) or a
+  ``transaction`` block is the unit of work, never a repository call.
+- Every ``get_db`` dependency ends before the response is sent, so a failed
+  commit reaches the client as an error.
 """
 
 from __future__ import annotations
 
 import ast
+from typing import TypeGuard
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -110,6 +115,55 @@ def test_no_direct_cursor_calls_outside_repositories() -> None:
             offenders.append(f"{path.relative_to(REPO_ROOT)}:{lines}")
     assert not offenders, (
         "Direct .cursor() calls belong in repositories only, found in: "
+        f"{offenders}"
+    )
+
+
+def _iter_api_py_files() -> list[Path]:
+    return sorted(p for p in (REPO_ROOT / "api").rglob("*.py") if p.is_file())
+
+
+def test_only_the_database_module_ends_transactions() -> None:
+    database = REPO_ROOT / "api" / "database.py"
+    offenders: list[str] = []
+    for path in _iter_api_py_files():
+        if path == database:
+            continue
+        for node in ast.walk(_parse(path)):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in {"commit", "rollback"}
+            ):
+                offenders.append(f"{path.relative_to(REPO_ROOT)}:{node.lineno} .{node.func.attr}()")
+    assert not offenders, (
+        "The request or a `transaction` block owns commit and rollback; found: "
+        f"{offenders}"
+    )
+
+
+def _is_get_db_dependency(node: ast.AST) -> TypeGuard[ast.Call]:
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "Depends"
+        and bool(node.args)
+        and isinstance(node.args[0], ast.Name)
+        and node.args[0].id == "get_db"
+    )
+
+
+def test_every_get_db_dependency_ends_before_the_response() -> None:
+    offenders: list[str] = []
+    for path in _iter_api_py_files():
+        for node in ast.walk(_parse(path)):
+            if not _is_get_db_dependency(node):
+                continue
+            scope = next((kw.value for kw in node.keywords if kw.arg == "scope"), None)
+            if not (isinstance(scope, ast.Constant) and scope.value == "function"):
+                offenders.append(f"{path.relative_to(REPO_ROOT)}:{node.lineno}")
+    assert not offenders, (
+        'Depends(get_db) needs scope="function" so the commit runs before the response: '
         f"{offenders}"
     )
 

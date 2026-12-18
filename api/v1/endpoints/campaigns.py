@@ -31,12 +31,12 @@ _campaign_owner = owner_or_admin("Campaign", "Campaign_ID", "campaign_id")
 
 
 @router.post("", response_model=CampaignOut, status_code=201)
-def create_campaign(body: CampaignIn, conn=Depends(get_db)):
+def create_campaign(body: CampaignIn, conn=Depends(get_db, scope="function")):
     return campaign_repository.insert_campaign(conn, body.model_dump())
 
 
 @router.put("/{campaign_id}", response_model=CampaignOut, dependencies=[Depends(_campaign_owner)])
-def update_campaign(campaign_id: int, body: CampaignIn, conn=Depends(get_db)):
+def update_campaign(campaign_id: int, body: CampaignIn, conn=Depends(get_db, scope="function")):
     updated = campaign_repository.update_campaign(conn, campaign_id, body.model_dump())
     if updated is None:
         raise HTTPException(
@@ -46,7 +46,7 @@ def update_campaign(campaign_id: int, body: CampaignIn, conn=Depends(get_db)):
 
 
 @router.delete("/{campaign_id}", status_code=204, dependencies=[Depends(_campaign_owner)])
-def delete_campaign(campaign_id: int, conn=Depends(get_db)):
+def delete_campaign(campaign_id: int, conn=Depends(get_db, scope="function")):
     if not campaign_repository.delete_campaign(conn, campaign_id):
         raise HTTPException(
             status_code=404, detail=f"Campaign {campaign_id} not found."
@@ -54,7 +54,7 @@ def delete_campaign(campaign_id: int, conn=Depends(get_db)):
 
 
 @router.patch("/{campaign_id}", response_model=CampaignOut, dependencies=[Depends(_campaign_owner)])
-def patch_campaign(campaign_id: int, body: CampaignPatch, conn=Depends(get_db)):
+def patch_campaign(campaign_id: int, body: CampaignPatch, conn=Depends(get_db, scope="function")):
     """Partial update of a campaign."""
     updated = campaign_repository.patch_campaign(
         conn, campaign_id, body.model_dump(exclude_unset=True)
@@ -67,24 +67,24 @@ def patch_campaign(campaign_id: int, body: CampaignPatch, conn=Depends(get_db)):
 
 
 @router.get("/lookup")
-def get_campaigns_lookup(conn=Depends(get_db)):
+def get_campaigns_lookup(conn=Depends(get_db, scope="function")):
     """Return lightweight campaigns list for dropdowns."""
     return campaign_repository.get_campaigns_lookup(conn)
 
 
 @router.get("/types", response_model=list[CampaignKindOut])
-def list_campaign_kinds(conn=Depends(get_db)):
+def list_campaign_kinds(conn=Depends(get_db, scope="function")):
     """Return all campaign types for dropdowns."""
     return campaign_repository.get_campaign_kinds(conn)
 
 
 @router.post("/types", response_model=CampaignKindOut, status_code=201, dependencies=PLATFORM_ADMIN_ONLY)
-def create_campaign_kind(body: CampaignKindIn, conn=Depends(get_db)):
+def create_campaign_kind(body: CampaignKindIn, conn=Depends(get_db, scope="function")):
     return lookup_repository.insert_campaign_kind(conn, body.name)
 
 
 @router.put("/types/{campaign_kind_id}", response_model=CampaignKindOut, dependencies=PLATFORM_ADMIN_ONLY)
-def update_campaign_kind(campaign_kind_id: int, body: CampaignKindIn, conn=Depends(get_db)):
+def update_campaign_kind(campaign_kind_id: int, body: CampaignKindIn, conn=Depends(get_db, scope="function")):
     updated = lookup_repository.update_campaign_kind(conn, campaign_kind_id, body.name)
     if updated is None:
         raise HTTPException(status_code=404, detail=f"CampaignKind {campaign_kind_id} not found.")
@@ -92,14 +92,14 @@ def update_campaign_kind(campaign_kind_id: int, body: CampaignKindIn, conn=Depen
 
 
 @router.delete("/types/{campaign_kind_id}", status_code=204, dependencies=PLATFORM_ADMIN_ONLY)
-def delete_campaign_kind(campaign_kind_id: int, conn=Depends(get_db)):
+def delete_campaign_kind(campaign_kind_id: int, conn=Depends(get_db, scope="function")):
     deleted = lookup_repository.delete_campaign_kind(conn, campaign_kind_id)
     if not deleted:
         raise HTTPException(status_code=404, detail=f"CampaignKind {campaign_kind_id} not found.")
 
 
 @router.get("/{campaign_id}/context", response_model=CampaignContextOut)
-def get_campaign_context(campaign_id: int, conn=Depends(get_db)):
+def get_campaign_context(campaign_id: int, conn=Depends(get_db, scope="function")):
     """Return full campaign context: locations, equipment, parameters, metadata count."""
     campaign = campaign_repository.get_campaign_by_id(conn, campaign_id)
     if campaign is None:
@@ -111,7 +111,7 @@ def get_campaign_context(campaign_id: int, conn=Depends(get_db)):
 
 
 @router.get("/{campaign_id}/overview", response_model=CampaignOverviewOut)
-def get_campaign_overview(campaign_id: int, conn=Depends(get_db)):
+def get_campaign_overview(campaign_id: int, conn=Depends(get_db, scope="function")):
     """Read-only Campaign Story aggregate: watershed, DAS, equipment+status,
     lab series/panels, campaign annotations, and per-stream freshness."""
     campaign = campaign_repository.get_campaign_by_id(conn, campaign_id)
@@ -122,7 +122,7 @@ def get_campaign_overview(campaign_id: int, conn=Depends(get_db)):
 
 
 @router.get("/{campaign_id}/deployments", response_model=list[DeploymentOut])
-def list_campaign_deployments(campaign_id: int, conn=Depends(get_db)):
+def list_campaign_deployments(campaign_id: int, conn=Depends(get_db, scope="function")):
     """Return all deployments (equipment + sampling point pairs) for a campaign."""
     return campaign_repository.list_campaign_deployments(conn, campaign_id)
 
@@ -134,7 +134,7 @@ def list_campaign_deployments(campaign_id: int, conn=Depends(get_db)):
     dependencies=[Depends(_campaign_owner)],
 )
 def create_campaign_deployment(
-    campaign_id: int, body: DeploymentCreateIn, conn=Depends(get_db)
+    campaign_id: int, body: DeploymentCreateIn, conn=Depends(get_db, scope="function")
 ):
     """Create a deployment: pair equipment with sampling point for a campaign."""
     try:
@@ -157,7 +157,7 @@ def create_campaign_deployment(
 def remove_campaign_deployment(
     campaign_id: int,
     installation_id: int,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     deleted = campaign_repository.delete_campaign_deployment_by_installation(
         conn, campaign_id, installation_id

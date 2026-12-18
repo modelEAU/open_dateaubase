@@ -73,7 +73,7 @@ def test_insert_channel_mints_stream_then_inserts_with_stream_id():
         if "INSERT INTO [dbo].[Channel]" in c.args[0]
     )
     assert channel_call.args[1] == 42
-    conn.commit.assert_called_once()
+    conn.commit.assert_not_called()
 
 
 def test_provision_contract_uses_channel_kind_not_role():

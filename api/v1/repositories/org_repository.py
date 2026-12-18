@@ -50,7 +50,6 @@ def set_role(conn: pyodbc.Connection, org_id: int, user_id: int, role: str) -> N
         org_id,
         user_id,
     )
-    conn.commit()
     cursor.close()
 
 
@@ -64,7 +63,6 @@ def remove_member(conn: pyodbc.Connection, org_id: int, user_id: int) -> None:
         org_id,
         user_id,
     )
-    conn.commit()
     cursor.close()
 
 
@@ -95,7 +93,6 @@ def create_service_token(conn: pyodbc.Connection, org_id: int, label: str, token
         token_hash,
         created_by,
     ).fetchone()
-    conn.commit()
     cursor.close()
     return {"service_token_id": row[0], "label": label, "created_at": row[1], "revoked_at": None}
 
@@ -121,6 +118,5 @@ def revoke_service_token(conn: pyodbc.Connection, org_id: int, token_id: int) ->
         org_id,
     )
     revoked = cursor.rowcount == 1
-    conn.commit()
     cursor.close()
     return revoked

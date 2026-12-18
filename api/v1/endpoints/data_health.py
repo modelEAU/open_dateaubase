@@ -28,7 +28,7 @@ router = APIRouter()
 
 
 @router.get("/unlinked-channels", response_model=UnlinkedChannelsResponse)
-def unlinked_channels(conn=Depends(get_db)):
+def unlinked_channels(conn=Depends(get_db, scope="function")):
     """Raw channels that carry observations but have no active wiring (F5)."""
     channels = [
         UnlinkedChannel(**row)
@@ -44,7 +44,7 @@ def unlinked_channels(conn=Depends(get_db)):
 def inactive_parent_references(
     signal_interface_id: int | None = Query(default=None),
     signal_interface_port_id: int | None = Query(default=None),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Active wiring rows still pointing at a soft-deleted interface/port (F11).
 
@@ -64,7 +64,7 @@ def inactive_parent_references(
 
 
 @router.get("/unclassified-equipment", response_model=UnclassifiedEquipmentResponse)
-def unclassified_equipment(conn=Depends(get_db)):
+def unclassified_equipment(conn=Depends(get_db, scope="function")):
     """Equipment with no model, or a model with no kind — hidden from every
     kind-scoped picker (the laboratory forms only offer Samplers)."""
     equipment = [

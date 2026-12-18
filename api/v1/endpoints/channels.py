@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from api.database import get_db, transaction
+from api.database import get_db
 from ..dependencies import get_current_user, owner_or_admin
 from ..errors import ForbiddenError
 from ..repositories import (
@@ -40,7 +40,7 @@ _channel_owner = owner_or_admin("Channel", "Stream_ID", "channel_id")
 @router.post("/derived", response_model=ChannelDerivedOut, status_code=200)
 def provision_derived_channel(
     body: ChannelDerivedIn,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Find or create an output Channel for a processed data stream.
 
@@ -77,7 +77,7 @@ def list_channels(
     ),
     page: int = Query(1, ge=1),
     page_size: int = Query(100, ge=1, le=1000),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Return a paginated list of Channel rows with all foreign keys resolved."""
     items, total = channel_repository.list_channels(
@@ -101,7 +101,7 @@ def list_channels(
 
 
 @router.get("/{channel_id}", response_model=ChannelOut)
-def get_channel(channel_id: int, conn=Depends(get_db)):
+def get_channel(channel_id: int, conn=Depends(get_db, scope="function")):
     """Return a single Channel row by ID."""
     channel = channel_repository.get_channel_by_id(conn, channel_id)
     if channel is None:
@@ -135,7 +135,7 @@ def _validate_parameter_unit(
 
 
 @router.post("", response_model=ChannelOut, status_code=201)
-def create_channel(body: ChannelIn, conn=Depends(get_db)):
+def create_channel(body: ChannelIn, conn=Depends(get_db, scope="function")):
     """Create a new channel."""
     _validate_parameter_unit(
         conn,
@@ -152,31 +152,30 @@ def update_channel(
     channel_id: int,
     body: ChannelIn,
     user: dict = Depends(get_current_user),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Update an existing channel."""
     is_admin = user["role"] == "admin"
-    with transaction(conn) as tx:
-        if not is_admin:
-            existing = channel_repository.get_channel_by_id(tx, channel_id)
-            if (
-                existing is not None
-                and existing.get("produced_by_step_id") is not None
-                and body.produced_by_step_id != existing.get("produced_by_step_id")
-            ):
-                raise ForbiddenError(
-                    f"Channel {channel_id} already has ProducedByStep_ID={existing['produced_by_step_id']}; "
-                    "only an organization admin may overwrite it."
-                )
-        updated = channel_repository.update_channel(tx, channel_id, body.model_dump())
-        if updated is None:
-            raise HTTPException(status_code=404, detail=f"Channel {channel_id} not found.")
-        AuditRepository(tx).log(
-            action="UPDATE",
-            resource_type="Channel",
-            resource_id=str(channel_id),
-            **audit_actor_kwargs(user, {"produced_by_step_id": body.produced_by_step_id}),
-        )
+    if not is_admin:
+        existing = channel_repository.get_channel_by_id(conn, channel_id)
+        if (
+            existing is not None
+            and existing.get("produced_by_step_id") is not None
+            and body.produced_by_step_id != existing.get("produced_by_step_id")
+        ):
+            raise ForbiddenError(
+                f"Channel {channel_id} already has ProducedByStep_ID={existing['produced_by_step_id']}; "
+                "only an organization admin may overwrite it."
+            )
+    updated = channel_repository.update_channel(conn, channel_id, body.model_dump())
+    if updated is None:
+        raise HTTPException(status_code=404, detail=f"Channel {channel_id} not found.")
+    AuditRepository(conn).log(
+        action="UPDATE",
+        resource_type="Channel",
+        resource_id=str(channel_id),
+        **audit_actor_kwargs(user, {"produced_by_step_id": body.produced_by_step_id}),
+    )
     return updated
 
 
@@ -184,22 +183,21 @@ def update_channel(
 def delete_channel(
     channel_id: int,
     user: dict = Depends(get_current_user),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Delete a channel by ID."""
-    with transaction(conn) as tx:
-        if not channel_repository.delete_channel(tx, channel_id):
-            raise HTTPException(status_code=404, detail=f"Channel {channel_id} not found.")
-        AuditRepository(tx).log(
-            action="DELETE",
-            resource_type="Channel",
-            resource_id=str(channel_id),
-            **audit_actor_kwargs(user),
-        )
+    if not channel_repository.delete_channel(conn, channel_id):
+        raise HTTPException(status_code=404, detail=f"Channel {channel_id} not found.")
+    AuditRepository(conn).log(
+        action="DELETE",
+        resource_type="Channel",
+        resource_id=str(channel_id),
+        **audit_actor_kwargs(user),
+    )
 
 
 @router.post("/resolve", response_model=ChannelResolveOut, status_code=200)
-def resolve_channel(body: ChannelResolveIn, conn=Depends(get_db)):
+def resolve_channel(body: ChannelResolveIn, conn=Depends(get_db, scope="function")):
     """Resolve a channel by its natural keys (signal interface name + tag + optional parameter).
 
     If ``create_missing`` is True and no channel exists, a minimal channel row is
@@ -256,7 +254,7 @@ def resolve_channel(body: ChannelResolveIn, conn=Depends(get_db)):
 
 
 @router.post("/provision", response_model=ChannelOut, status_code=201)
-def provision_channel(body: ChannelProvisionIn, conn=Depends(get_db)):
+def provision_channel(body: ChannelProvisionIn, conn=Depends(get_db, scope="function")):
     """Find or create a Channel by name-based fields (used by L5X loader).
 
     Resolves parameter_name → Parameter_ID and unit_name → Unit_ID server-side.
@@ -304,7 +302,7 @@ def provision_channel(body: ChannelProvisionIn, conn=Depends(get_db)):
 def open_channel_port_history(
     channel_id: int,
     body: ChannelPortHistoryIn,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Open a ChannelPortHistory row linking a channel to a port for a time period.
 
@@ -327,18 +325,18 @@ def open_channel_port_history(
 
 
 @router.get("/lookup/equipment", response_model=list[EquipmentLookupOut])
-def list_equipment_lookup(conn=Depends(get_db)):
+def list_equipment_lookup(conn=Depends(get_db, scope="function")):
     """Return equipment for dropdowns."""
     return get_equipment_lookup(conn)
 
 
 @router.get("/lookup/parameters", response_model=list[ParameterLookupOut])
-def list_parameters_lookup(conn=Depends(get_db)):
+def list_parameters_lookup(conn=Depends(get_db, scope="function")):
     """Return parameters for dropdowns."""
     return get_parameters_lookup(conn)
 
 
 @router.get("/lookup/channel-kinds", response_model=list[ChannelKindLookupOut])
-def list_channel_roles(conn=Depends(get_db)):
+def list_channel_roles(conn=Depends(get_db, scope="function")):
     """Return channel roles for dropdowns."""
     return lookup_repository.get_channel_kinds(conn)

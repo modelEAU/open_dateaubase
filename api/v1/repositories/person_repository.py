@@ -40,38 +40,28 @@ def _row_to_person(row) -> dict:
 def create_person(conn: pyodbc.Connection, values: tuple) -> dict:
     """Insert a Person row and return the created record."""
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            f"INSERT INTO [dbo].[Person] ({', '.join(_PERSON_COLS)})"
-            f" OUTPUT {_PERSON_OUTPUT}"
-            f" VALUES ({', '.join(['?'] * len(_PERSON_COLS))})",
-            *values,
-        )
-        row = cursor.fetchone()
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        f"INSERT INTO [dbo].[Person] ({', '.join(_PERSON_COLS)})"
+        f" OUTPUT {_PERSON_OUTPUT}"
+        f" VALUES ({', '.join(['?'] * len(_PERSON_COLS))})",
+        *values,
+    )
+    row = cursor.fetchone()
     return _row_to_person(row)
 
 
 def update_person(conn: pyodbc.Connection, person_id: int, values: tuple) -> dict | None:
     """Update a Person row and return it, or None if not found."""
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            f"UPDATE [dbo].[Person]"
-            f" SET {', '.join(f'{c}=?' for c in _PERSON_COLS)}"
-            f" OUTPUT {_PERSON_OUTPUT}"
-            f" WHERE [Person_ID]=?",
-            *values,
-            person_id,
-        )
-        row = cursor.fetchone()
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        f"UPDATE [dbo].[Person]"
+        f" SET {', '.join(f'{c}=?' for c in _PERSON_COLS)}"
+        f" OUTPUT {_PERSON_OUTPUT}"
+        f" WHERE [Person_ID]=?",
+        *values,
+        person_id,
+    )
+    row = cursor.fetchone()
     if row is None:
         return None
     return _row_to_person(row)
@@ -80,14 +70,9 @@ def update_person(conn: pyodbc.Connection, person_id: int, values: tuple) -> dic
 def delete_person(conn: pyodbc.Connection, person_id: int) -> bool:
     """Delete a Person row by ID. Returns True if a row was deleted."""
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "DELETE FROM [dbo].[Person] WHERE [Person_ID]=?",
-            person_id,
-        )
-        deleted = cursor.rowcount > 0
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "DELETE FROM [dbo].[Person] WHERE [Person_ID]=?",
+        person_id,
+    )
+    deleted = cursor.rowcount > 0
     return deleted

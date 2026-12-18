@@ -26,7 +26,7 @@ from fastapi import HTTPException, UploadFile
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from api.database import get_db
+import api.database as database
 from api.main import app
 from api.v1.endpoints import channels as channels_endpoint
 from api.v1.endpoints import events as events_endpoint
@@ -68,17 +68,13 @@ def rendered_ddl(schema):
 
 
 @pytest.fixture
-def mock_conn():
+def mock_conn(monkeypatch):
     conn = MagicMock()
     cursor = MagicMock()
     conn.cursor.return_value = cursor
-
-    def _override():
-        yield conn
-
-    app.dependency_overrides[get_db] = _override
+    # The real get_db runs, so the request's commit and rollback are observed.
+    monkeypatch.setattr(database, "get_connection", lambda *_args, **_kwargs: conn)
     yield conn, cursor
-    app.dependency_overrides.clear()
 
 
 @pytest.fixture(scope="module")
@@ -585,7 +581,7 @@ class TestChannelPortHistoryGuard:
                 conn=conn,
             )
         assert exc.value.status_code == 422
-        conn.rollback.assert_called_once()
+        conn.commit.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -608,7 +604,7 @@ class TestDeleteChannelCleansUpStream:
         ]
         assert cursor.execute.call_args_list[0].args[1] == 20
         assert cursor.execute.call_args_list[1].args[1] == 20
-        conn.commit.assert_called_once()
+        conn.commit.assert_not_called()
 
     def test_delete_channel_not_found_does_not_delete_stream(self):
         conn = MagicMock()
@@ -619,4 +615,4 @@ class TestDeleteChannelCleansUpStream:
         assert ok is False
         stmts = [c.args[0] for c in cursor.execute.call_args_list]
         assert stmts == ["DELETE FROM [dbo].[Channel] WHERE [Stream_ID]=?"]
-        conn.commit.assert_called_once()
+        conn.commit.assert_not_called()

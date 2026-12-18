@@ -25,7 +25,7 @@ def get_stream_location_at_time(
     at_time: UtcDatetime | None = Query(
         None, alias="at", description="ISO 8601 timestamp; defaults to now (UTC)"
     ),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Return the sampling point this stream was coming from at ``at``."""
     at_time = at_time or datetime.now(timezone.utc)

@@ -42,7 +42,7 @@ def test_delete_removes_junctions_and_sp_link_decoupled_from_open_elh():
     assert "CampaignEquipment" in sp_sql, "SP-link check must be junction-authoritative"
     assert "ValidTo" not in sp_sql, "SP-link check must not depend on ELH open/closed state"
 
-    conn.commit.assert_called_once()
+    conn.commit.assert_not_called()
 
 
 def test_campaign_equipment_deleted_before_sp_link_check():
@@ -61,4 +61,4 @@ def test_delete_without_sampling_point_skips_sp_link():
     cr.delete_campaign_deployment(conn, 5, 7, sampling_point_id=None)
     sqls = _sqls(cursor)
     assert not any("CampaignSamplingLocation" in s for s in sqls)
-    conn.commit.assert_called_once()
+    conn.commit.assert_not_called()

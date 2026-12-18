@@ -87,7 +87,6 @@ def create_dataset(conn: pyodbc.Connection, data: dict) -> int:
         *vals,
     ).fetchone()[0]
     _set_channels(cursor, dataset_id, data.get("channel_ids") or [])
-    conn.commit()
     cursor.close()
     return dataset_id
 
@@ -107,7 +106,6 @@ def patch_dataset(conn: pyodbc.Connection, dataset_id: int, data: dict) -> None:
         )
     if "channel_ids" in data:
         _set_channels(cursor, dataset_id, data["channel_ids"])
-    conn.commit()
     cursor.close()
 
 
@@ -150,7 +148,6 @@ def share(conn: pyodbc.Connection, dataset_id: int, org_id: int) -> None:
         dataset_id,
         org_id,
     )
-    conn.commit()
     cursor.close()
 
 
@@ -160,6 +157,5 @@ def unshare(conn: pyodbc.Connection, dataset_id: int, org_id: int) -> bool:
         "DELETE FROM dbo.[DatasetShare] WHERE [Dataset_ID] = ? AND [Organization_ID] = ?", dataset_id, org_id
     )
     removed = cursor.rowcount > 0
-    conn.commit()
     cursor.close()
     return removed

@@ -48,7 +48,7 @@ def list_annotations_for_timeseries(
     from_dt: UtcDatetime = Query(..., alias="from", description="Start of query range (ISO 8601)"),
     to_dt: UtcDatetime = Query(..., alias="to", description="End of query range (ISO 8601)"),
     type: str | None = Query(None, description="Filter by annotation type name or ID"),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Get all annotations overlapping [from, to] for a specific time series."""
     type_filter: str | int | None = None
@@ -70,7 +70,7 @@ def list_annotations_for_timeseries(
 def create_annotation(
     channel_id: int,
     body: AnnotationCreate,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Create a new annotation on a time series."""
     return annotation_service.create_annotation(conn, channel_id, body)
@@ -92,7 +92,7 @@ def list_annotations_for_series(
     from_dt: UtcDatetime = Query(..., alias="from", description="Start of query range (ISO 8601)"),
     to_dt: UtcDatetime = Query(..., alias="to", description="End of query range (ISO 8601)"),
     type: str | None = Query(None, description="Filter by annotation type name or ID"),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Get all annotations overlapping [from, to] for a specific lab AnalysisSeries."""
     type_filter: str | int | None = None
@@ -114,7 +114,7 @@ def list_annotations_for_series(
 def create_annotation_for_series(
     series_id: int,
     body: AnnotationCreate,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Create a new annotation on a lab AnalysisSeries."""
     return annotation_service.create_annotation_for_series(conn, series_id, body)
@@ -130,7 +130,7 @@ annotations_router = APIRouter()
 @annotations_router.get("", response_model=AnnotationListResponse)
 def list_annotations(
     channel_id: int | None = Query(None, description="Filter by channel ID"),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """List all annotations, optionally filtered by channel."""
     return annotation_service.list_annotations(conn, channel_id)
@@ -140,7 +140,7 @@ def list_annotations(
 def get_recent_annotations(
     limit: int = Query(20, ge=1, le=100, description="Number of annotations to return"),
     type: str | None = Query(None, description="Filter by annotation type name or ID"),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Dashboard feed of the most recently created annotations across all series."""
     type_filter: str | int | None = None
@@ -157,7 +157,7 @@ def get_annotations_by_kind(
     type_name: str,
     from_dt: UtcDatetime = Query(..., alias="from", description="Start of query range (ISO 8601)"),
     to_dt: UtcDatetime = Query(..., alias="to", description="End of query range (ISO 8601)"),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """All annotations of a given type across all series in a time range."""
     return annotation_service.get_annotations_by_kind(conn, type_name, from_dt, to_dt)
@@ -168,7 +168,7 @@ def update_annotation(
     annotation_id: int,
     body: AnnotationUpdate,
     user: dict = Depends(get_current_user),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Update an existing annotation (partial update — only provided fields change)."""
     return annotation_service.update_annotation(conn, annotation_id, body, user=user)
@@ -178,7 +178,7 @@ def update_annotation(
 def delete_annotation(
     annotation_id: int,
     user: dict = Depends(get_current_user),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Hard-delete an annotation."""
     annotation_service.delete_annotation(conn, annotation_id, user=user)
@@ -193,13 +193,13 @@ annotation_kinds_router = APIRouter()
 
 
 @annotation_kinds_router.get("", response_model=AnnotationKindListResponse)
-def list_annotation_kinds(conn=Depends(get_db)):
+def list_annotation_kinds(conn=Depends(get_db, scope="function")):
     """List all available annotation types (for UI dropdowns)."""
     return annotation_service.get_annotation_kinds(conn)
 
 
 @annotation_kinds_router.post("", response_model=AnnotationKindResponse, status_code=201, dependencies=PLATFORM_ADMIN_ONLY)
-def create_annotation_kind(body: AnnotationKindIn, conn=Depends(get_db)):
+def create_annotation_kind(body: AnnotationKindIn, conn=Depends(get_db, scope="function")):
     """Create a new AnnotationKind."""
     row = annotation_repository.insert_annotation_kind(
         conn, body.name, body.description, body.color
@@ -214,7 +214,7 @@ def create_annotation_kind(body: AnnotationKindIn, conn=Depends(get_db)):
 
 @annotation_kinds_router.put("/{annotation_kind_id}", response_model=AnnotationKindResponse, dependencies=PLATFORM_ADMIN_ONLY)
 def update_annotation_kind(
-    annotation_kind_id: int, body: AnnotationKindIn, conn=Depends(get_db)
+    annotation_kind_id: int, body: AnnotationKindIn, conn=Depends(get_db, scope="function")
 ):
     """Update an existing AnnotationKind."""
     row = annotation_repository.update_annotation_kind(
@@ -233,7 +233,7 @@ def update_annotation_kind(
 
 
 @annotation_kinds_router.delete("/{annotation_kind_id}", status_code=204, dependencies=PLATFORM_ADMIN_ONLY)
-def delete_annotation_kind(annotation_kind_id: int, conn=Depends(get_db)):
+def delete_annotation_kind(annotation_kind_id: int, conn=Depends(get_db, scope="function")):
     """Delete an AnnotationKind by ID."""
     deleted = annotation_repository.delete_annotation_kind(conn, annotation_kind_id)
     if not deleted:

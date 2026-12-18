@@ -13,7 +13,7 @@ router = APIRouter()
 
 
 @router.get("/health")
-def health(conn=Depends(get_db)):
+def health(conn=Depends(get_db, scope="function")):
     """Returns API and database health status."""
     try:
         schema_version = health_repository.get_schema_version(conn)
