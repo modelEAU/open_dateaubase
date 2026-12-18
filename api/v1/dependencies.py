@@ -63,7 +63,7 @@ def get_audit_repo(conn=Depends(get_db)) -> AuditRepository:
 
 
 def get_client_ip(request: Request) -> str:
-    """Extract caller IP for rate limiting without trusting spoofable headers by default."""
+    """Caller IP recorded with a failed login; proxy headers are trusted only when configured to."""
     if os.getenv("APP_TRUST_PROXY_HEADERS") == "1":
         forwarded = request.headers.get("x-forwarded-for", "")
         if forwarded:

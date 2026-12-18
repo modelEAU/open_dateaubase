@@ -69,7 +69,7 @@ def org(odbc_str):
 
 def _auth(people, name, org_id):
     user_id, email = people[name]
-    return {"Authorization": f"Bearer {TOKENS._generate_token(user_id, email, org_id)}"}
+    return {"Authorization": f"Bearer {TOKENS._generate_token({"user_id": user_id, "email": email, "token_version": 0}, org_id)}"}
 
 
 def _audit_actions(org_id) -> list[tuple[str, int]]:

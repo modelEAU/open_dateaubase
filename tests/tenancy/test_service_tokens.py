@@ -31,7 +31,7 @@ def admin(odbc_str, two_orgs):
     ).fetchone()[0]
     org_a = two_orgs["a"][0]
     add_login(raw, user_id, org_a, "admin", "Token", "Admin", email)
-    yield {"Authorization": f"Bearer {TOKENS._generate_token(user_id, email, org_a)}"}
+    yield {"Authorization": f"Bearer {TOKENS._generate_token({"user_id": user_id, "email": email, "token_version": 0}, org_a)}"}
     conn = database.get_connection(org_a)
     conn.cursor().execute("DELETE FROM dbo.AuditLog")
     conn.commit()
@@ -107,7 +107,7 @@ def test_another_organization_cannot_revoke_the_token(two_orgs, admin, odbc_str)
     try:
         with TestClient(app) as client:
             created = client.post("/api/v1/org/service-tokens", json={"label": "a"}, headers=admin).json()
-            other_admin = _bearer(TOKENS._generate_token(other, email, org_b))
+            other_admin = _bearer(TOKENS._generate_token({"user_id": other, "email": email, "token_version": 0}, org_b))
 
             resp = client.delete(f"/api/v1/org/service-tokens/{created['service_token_id']}", headers=other_admin)
             assert resp.status_code == 404

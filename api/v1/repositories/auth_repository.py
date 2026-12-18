@@ -26,12 +26,13 @@ def _user_row(row) -> dict:
         "created_at": row[7],
         "updated_at": row[8],
         "is_platform_admin": bool(row[9]),
+        "token_version": row[10],
     }
 
 
 _USER_COLUMNS = (
     "[UserAccount_ID], [Email], [FirstName], [LastName], [PasswordHash], [IsActive], [IsVerified],"
-    " [CreatedAt], [UpdatedAt], [IsPlatformAdmin]"
+    " [CreatedAt], [UpdatedAt], [IsPlatformAdmin], [TokenVersion]"
 )
 
 
@@ -64,7 +65,8 @@ class AuthRepository:
             INSERT INTO dbo.[UserAccount] ([Email], [FirstName], [LastName], [PasswordHash], [IsActive], [IsVerified])
             OUTPUT INSERTED.[UserAccount_ID], INSERTED.[Email], INSERTED.[FirstName], INSERTED.[LastName],
                    INSERTED.[PasswordHash], INSERTED.[IsActive], INSERTED.[IsVerified],
-                   INSERTED.[CreatedAt], INSERTED.[UpdatedAt], INSERTED.[IsPlatformAdmin]
+                   INSERTED.[CreatedAt], INSERTED.[UpdatedAt], INSERTED.[IsPlatformAdmin],
+                   INSERTED.[TokenVersion]
             VALUES (?, ?, ?, ?, 1, 1)
             """,
             email,
@@ -205,6 +207,16 @@ class AuthRepository:
             "UPDATE dbo.[UserAccount] SET [PasswordHash] = ?, [UpdatedAt] = SYSUTCDATETIME() "
             "WHERE [UserAccount_ID] = ?",
             password_hash,
+            user_id,
+        )
+        self.conn.commit()
+        cursor.close()
+
+    def revoke_tokens(self, user_id: int) -> None:
+        """Invalidate every bearer token issued to the account so far."""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            "UPDATE dbo.[UserAccount] SET [TokenVersion] = [TokenVersion] + 1 WHERE [UserAccount_ID] = ?",
             user_id,
         )
         self.conn.commit()

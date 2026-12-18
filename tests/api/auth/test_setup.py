@@ -35,6 +35,7 @@ def _user() -> dict:
         "full_name": "Root Admin",
         "is_active": True,
         "is_verified": True,
+        "token_version": 0,
         "is_platform_admin": False,
         "created_at": "2024-01-01T00:00:00",
         "updated_at": "2024-01-01T00:00:00",

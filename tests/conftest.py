@@ -31,22 +31,18 @@ def _clear_streamlit_cache():
 
 @pytest.fixture(autouse=True)
 def _reset_auth_security_state():
-    """Reset in-memory rate limits and JWT revocations between tests."""
+    """Reset in-memory rate limits between tests."""
     try:
         from api.v1.rate_limit import auth_rate_limiter
-        from api.v1.services.auth_service import token_revocation_store
 
         auth_rate_limiter.reset()
-        token_revocation_store.reset()
     except Exception:
         pass
     yield
     try:
         from api.v1.rate_limit import auth_rate_limiter
-        from api.v1.services.auth_service import token_revocation_store
 
         auth_rate_limiter.reset()
-        token_revocation_store.reset()
     except Exception:
         pass
 

@@ -29,6 +29,7 @@ def _user(**kwargs) -> dict:
         "password_hash": "",
         "is_active": True,
         "is_verified": True,
+        "token_version": 0,
         "created_at": "2024-01-01T00:00:00",
         "updated_at": "2024-01-01T00:00:00",
         **kwargs,
@@ -70,6 +71,7 @@ def test_switch_org_refuses_non_member():
 def test_switch_org_reissues_token_for_member():
     repo = MagicMock()
     repo.is_member.return_value = True
+    repo.get_user_by_id.return_value = _user()
 
     token = AuthService(repo).switch_org(_user(), 9)["access_token"]
 
@@ -96,7 +98,7 @@ def test_switch_org_endpoint_refuses_non_member(client_with_repo):
 
 
 def test_active_org_id_reads_claim_and_rejects_bad_tokens():
-    token = AuthService(MagicMock())._generate_token(1, "a@b.c", 5)
+    token = AuthService(MagicMock())._generate_token({"user_id": 1, "email": "a@b.c", "token_version": 0}, 5)
     assert active_org_id(f"Bearer {token}") == 5
     assert active_org_id("Bearer not-a-jwt") is None
     assert active_org_id(None) is None
@@ -119,7 +121,7 @@ def test_middleware_puts_token_org_on_request_state():
         seen["org"] = request.state.org_id
         yield MagicMock()
 
-    token = AuthService(MagicMock())._generate_token(1, "a@b.c", 3)
+    token = AuthService(MagicMock())._generate_token({"user_id": 1, "email": "a@b.c", "token_version": 0}, 3)
     app.dependency_overrides[database.get_db] = _capture
     try:
         with TestClient(app) as c:
@@ -158,6 +160,7 @@ def test_switching_org_writes_no_person(client_with_repo):
     """A person comes with joining; entering an organization, as a platform admin too, adds none."""
     client, repo = client_with_repo
     repo.is_member.return_value = True
+    repo.get_user_by_id.return_value = _user(user_id=0)
     person_repo = MagicMock()
 
     with (

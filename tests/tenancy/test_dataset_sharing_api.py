@@ -90,7 +90,7 @@ def series_rows(world) -> int:
 
 def _as(world, name):
     user_id, org_id = world["people"][name]
-    return {"Authorization": f"Bearer {TOKENS._generate_token(user_id, f'{name}@share.test', org_id)}"}
+    return {"Authorization": f"Bearer {TOKENS._generate_token({"user_id": user_id, "email": f'{name}@share.test', "token_version": 0}, org_id)}"}
 
 
 def _middle_third(world) -> tuple[str, str]:

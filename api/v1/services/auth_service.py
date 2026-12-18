@@ -7,10 +7,8 @@ import hashlib
 import hmac
 import os
 import secrets
-import threading
 import time
 import uuid
-from datetime import datetime
 from typing import Any
 
 import jwt
@@ -32,108 +30,6 @@ JWT_ISSUER = "open_dateaubase"
 JWT_AUDIENCE = "open_dateaubase-api"
 
 
-class TokenRevocationStore:
-    """Thread-safe in-memory store for revoked JWT IDs and per-user cutoffs.
-
-    In single-worker deployments this registry provides immediate server-side
-    revocation on logout and password change with zero schema dependencies.
-    In multi-worker deployments a shared backend (e.g., Redis or a database
-    revocation table) should back this interface.
-    """
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._revoked_jtis: dict[str, float] = {}
-        self._user_revoked_before: dict[int, float] = {}
-        self._user_min_generation: dict[int, int] = {}
-
-    def _prune_expired_jtis(self, now: float) -> None:
-        expired = [jti for jti, exp in self._revoked_jtis.items() if exp <= now]
-        for jti in expired:
-            del self._revoked_jtis[jti]
-
-    def revoke_token(self, jti: str, exp: float | int | datetime | None = None) -> None:
-        """Revoke a single JWT by ``jti`` until its expiry timestamp."""
-        if not jti:
-            return
-        now = time.time()
-        if isinstance(exp, datetime):
-            exp_ts = exp.timestamp()
-        elif isinstance(exp, (int, float)):
-            exp_ts = float(exp)
-        else:
-            exp_ts = now + 86_400.0
-        with self._lock:
-            self._prune_expired_jtis(now)
-            if exp_ts > now:
-                self._revoked_jtis[jti] = exp_ts
-
-    def revoke_user_tokens(self, user_id: int) -> None:
-        """Revoke all previously issued JWTs for ``user_id``."""
-        now = time.time()
-        with self._lock:
-            self._user_revoked_before[user_id] = max(now, self._user_revoked_before.get(user_id, 0.0))
-            self._user_min_generation[user_id] = self._user_min_generation.get(user_id, 0) + 1
-
-    def current_generation(self, user_id: int) -> int:
-        """Return the current token generation counter for ``user_id``."""
-        with self._lock:
-            return self._user_min_generation.get(user_id, 0)
-
-    def is_revoked(self, payload: dict[str, Any]) -> bool:
-        """Return True if ``payload`` belongs to a revoked token or revoked user generation."""
-        now = time.time()
-        jti = payload.get("jti")
-        sub = payload.get("sub")
-        user_id: int | None = None
-        if sub is not None:
-            try:
-                user_id = int(sub)
-            except (TypeError, ValueError):
-                return True
-
-        with self._lock:
-            self._prune_expired_jtis(now)
-            if isinstance(jti, str) and jti in self._revoked_jtis:
-                return True
-
-            if user_id is not None and user_id in self._user_min_generation:
-                min_gen = self._user_min_generation[user_id]
-                ver = payload.get("ver")
-                if ver is not None:
-                    try:
-                        if int(ver) < min_gen:
-                            return True
-                    except (TypeError, ValueError):
-                        return True
-                else:
-                    revoked_before = self._user_revoked_before.get(user_id)
-                    iat = payload.get("iat")
-                    if revoked_before is not None and (iat is None or float(iat) <= revoked_before):
-                        return True
-        return False
-
-    def reset(self) -> None:
-        """Clear all revocation state (for test isolation)."""
-        with self._lock:
-            self._revoked_jtis.clear()
-            self._user_revoked_before.clear()
-            self._user_min_generation.clear()
-
-
-token_revocation_store = TokenRevocationStore()
-
-
-def revoke_token(jti: str, exp: float | int | datetime | None = None) -> None:
-    """Revoke a single JWT by ``jti``."""
-    token_revocation_store.revoke_token(jti, exp)
-
-
-def revoke_user_tokens(user_id: int) -> None:
-    """Revoke all prior JWTs issued to ``user_id``."""
-    token_revocation_store.revoke_user_tokens(user_id)
-
-
 def hash_token(token: str) -> str:
     """What the database stores for an invite or service token (the token itself is never kept)."""
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
@@ -145,10 +41,11 @@ def _bearer(authorization: str | None) -> str | None:
 
 
 def _token_claims(authorization: str | None) -> dict:
-    """Claims of a user's bearer token; empty when it is missing, invalid, or revoked.
+    """Claims of a user's bearer token; empty when it is missing or invalid.
 
     Does not authenticate: an invalid token yields no claims (an unstamped
-    session sees no organization data) and ``get_current_user`` rejects it anyway.
+    session sees no organization data), and ``get_current_user`` rejects
+    invalid and revoked tokens alike.
     """
     token = _bearer(authorization)
     if token is None:
@@ -160,11 +57,9 @@ def _token_claims(authorization: str | None) -> dict:
             algorithms=["HS256"],
             issuer=JWT_ISSUER,
             audience=JWT_AUDIENCE,
-            options={"require": ["exp", "iat", "iss", "aud", "jti", "sub"]},
+            options={"require": ["exp", "iat", "iss", "aud", "jti", "sub", "ver"]},
         )
     except jwt.InvalidTokenError:
-        return {}
-    if token_revocation_store.is_revoked(payload):
         return {}
     return payload
 
@@ -253,7 +148,7 @@ class AuthService:
         if org_id is not None:
             self.repo.enter_org(org_id)
             person_id = self.repo.org_membership(user["user_id"], org_id)["person_id"]
-        token = self._generate_token(user["user_id"], user["email"], org_id)
+        token = self._generate_token(user, org_id)
 
         return {
             "access_token": token,
@@ -262,10 +157,9 @@ class AuthService:
             "org_id": org_id,
         }
 
-    def logout(self, token: str) -> None:
-        """Revoke the caller's JWT immediately by ``jti``."""
-        payload = self._decode_token(token)
-        revoke_token(payload["jti"], payload.get("exp"))
+    def logout(self, user_id: int) -> None:
+        """End every session of the account: all its bearer tokens stop working."""
+        self.repo.revoke_tokens(user_id)
 
     def change_password(self, user_id: int, current_password: str, new_password: str) -> None:
         """Verify ``current_password``, store the upgraded hash, and revoke all prior JWTs."""
@@ -278,7 +172,7 @@ class AuthService:
             raise AuthenticationError("Current password is incorrect.")
 
         self.repo.update_password_hash(user_id, self._hash_password(new_password))
-        revoke_user_tokens(user_id)
+        self.repo.revoke_tokens(user_id)
 
     def switch_org(self, user: dict, org_id: int) -> dict:
         """Reissue the user's token with ``org_id`` as the active organization.
@@ -289,8 +183,11 @@ class AuthService:
         member = self.repo.is_member(user["user_id"], org_id)
         if not member and not user.get("is_platform_admin"):
             raise ForbiddenError("You are not a member of this organization.")
+        account = self.repo.get_user_by_id(user["user_id"])
+        if account is None:
+            raise AuthenticationError("User not found.")
         return {
-            "access_token": self._generate_token(user["user_id"], user["email"], org_id),
+            "access_token": self._generate_token(account, org_id),
             "token_type": "bearer",
             "user": user,
             "org_id": org_id,
@@ -367,7 +264,7 @@ class AuthService:
         if invite.get("campaign_id") is not None:
             self.repo.add_campaign_role(invite["campaign_id"], user["user_id"], invite["campaign_role"])
         return {
-            "access_token": self._generate_token(user["user_id"], user["email"], org_id),
+            "access_token": self._generate_token(user, org_id),
             "token_type": "bearer",
             "user": {**self._public_user(user), "person_id": person_id},
             "org_id": org_id,
@@ -388,7 +285,7 @@ class AuthService:
         self.repo.enter_org(org_id)
         person_id = self.repo.join_org(user, org_id, "admin")
         return {
-            "access_token": self._generate_token(user["user_id"], user["email"], org_id),
+            "access_token": self._generate_token(user, org_id),
             "token_type": "bearer",
             "user": {**self._public_user({**user, "is_platform_admin": True}), "person_id": person_id},
             "org_id": org_id,
@@ -404,6 +301,9 @@ class AuthService:
         user = self.repo.get_user_by_id(int(user_id))
         if user is None:
             raise AuthenticationError("User not found.")
+
+        if int(payload["ver"]) != user["token_version"]:
+            raise AuthenticationError("Authentication token has been revoked.")
 
         if not user["is_active"]:
             raise ForbiddenError("This account is inactive.")
@@ -472,17 +372,18 @@ class AuthService:
         except Exception:
             return False
 
-    def _generate_token(self, user_id: int, email: str, org_id: int | None = None) -> str:
+    def _generate_token(self, user: dict, org_id: int | None = None) -> str:
+        """A bearer token for ``user`` (an account row), valid until its TokenVersion changes."""
         now_ts = time.time()
         payload = {
-            "sub": str(user_id),
-            "email": email,
+            "sub": str(user["user_id"]),
+            "email": user["email"],
             "org": org_id,
             "jti": uuid.uuid4().hex,
             "iat": now_ts,
             "iss": JWT_ISSUER,
             "aud": JWT_AUDIENCE,
-            "ver": token_revocation_store.current_generation(user_id),
+            "ver": user["token_version"],
             "exp": now_ts + float(self.token_ttl_hours) * 3600.0,
         }
         return jwt.encode(payload, self.secret, algorithm="HS256")
@@ -495,13 +396,10 @@ class AuthService:
                 algorithms=["HS256"],
                 issuer=JWT_ISSUER,
                 audience=JWT_AUDIENCE,
-                options={"require": ["exp", "iat", "iss", "aud", "jti", "sub"]},
+                options={"require": ["exp", "iat", "iss", "aud", "jti", "sub", "ver"]},
             )
         except jwt.ExpiredSignatureError as exc:
             raise AuthenticationError("Authentication token has expired.") from exc
         except jwt.InvalidTokenError as exc:
             raise AuthenticationError("Invalid authentication token.") from exc
-
-        if token_revocation_store.is_revoked(payload):
-            raise AuthenticationError("Authentication token has been revoked.")
         return payload

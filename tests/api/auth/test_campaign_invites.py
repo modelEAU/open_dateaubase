@@ -24,6 +24,7 @@ def _repo(invite: dict, user: dict | None = None, member: bool = False) -> Magic
         "full_name": "Gus Gray",
         "is_active": True,
         "is_verified": True,
+        "token_version": 0,
         "created_at": "2024-01-01T00:00:00",
         "updated_at": "2024-01-01T00:00:00",
     }
@@ -41,6 +42,7 @@ def _existing(svc: AuthService) -> dict:
         "password_hash": svc._hash_password("pw"),
         "is_active": True,
         "is_verified": True,
+        "token_version": 0,
         "created_at": "2024-01-01T00:00:00",
         "updated_at": "2024-01-01T00:00:00",
     }
