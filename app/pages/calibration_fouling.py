@@ -292,7 +292,7 @@ def main() -> None:
             key="calfoul_scatter",
         )
     with col_b:
-        st.subheader("Mean-difference (Tukey)")
+        st.subheader("Difference vs reference (Bland-Altman)")
         st_echarts(
             options=charts.tukey_option(
                 pairs, unit, tol, mode.reference_label, mode.error_label
@@ -300,9 +300,13 @@ def main() -> None:
             height="360px",
             key="calfoul_tukey",
         )
+        st.caption(
+            "Limits of agreement are descriptive when repeated or drifting observations "
+            "come from the same sensor (Bland & Altman 2007)."
+        )
 
     st.subheader("Fouling bias vs days since previous cleaning")
-    fouling = analysis.fouling_points(events)
+    fouling = analysis.within(analysis.fouling_points(whole["events"]), *window)
     st_echarts(
         options=charts.fouling_option(fouling, analysis.fit_drift_rate(fouling), unit),
         height="360px",
@@ -330,16 +334,19 @@ def main() -> None:
     )
     histories = {
         by_id[channel_id]["tag_name"]: analysis.within(
-            analysis.parameter_history(whole["events"]), *window
+            analysis.parameter_history(whole["events"], unit_id), *window
         )
     }
     for other in others:
         try:
-            other_events = get_channel_calibration_history(other)["events"]
+            other_history = get_channel_calibration_history(other)
         except APIError:
             continue
         histories[siblings[other]] = analysis.within(
-            analysis.parameter_history(other_events), *window
+            analysis.parameter_history(
+                other_history["events"], other_history.get("unit_id", unit_id)
+            ),
+            *window,
         )
     st_echarts(
         options=charts.parameters_option(histories, unit),

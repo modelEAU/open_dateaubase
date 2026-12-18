@@ -384,3 +384,49 @@ def test_the_first_section_is_named_after_what_the_mode_plots():
     names = [s.value for s in at.subheader]
     assert "Fouling bias over time" in names
     assert "Error over time" not in names
+
+
+def test_windowed_fouling_plot_retains_first_cleaning_from_prior_cleaning():
+    # Cleaning 1 is on 2026-01-01 (before window), Cleaning 2 on 2026-01-11 (inside window).
+    _, charts = _run(
+        {"calibration_fouling_range": (date(2026, 1, 5), date(2026, 2, 5))}
+    )
+    fouling_chart = _chart(charts, "calfoul_fouling")
+    assert fouling_chart["series"][0]["data"] == [[10.0, 2.5], [20.0, 5.0]]
+
+
+def test_page_passes_unit_id_to_parameter_history_and_notes_repeated_loa():
+    transfer_history = {
+        **HISTORY,
+        "unit_id": 5,
+        "events": [
+            _event(
+                1,
+                "Calibration",
+                "2026-01-01T09:00:00",
+                [],
+                {
+                    "input_unit_id": 9,
+                    "input_unit_name": "mV",
+                    "coefficients": [{"power": 0, "value": -20.0}, {"power": 1, "value": 0.1}],
+                },
+            ),
+            _event(
+                2,
+                "Calibration",
+                "2026-02-01T09:00:00",
+                [],
+                {
+                    "input_unit_id": 5,
+                    "input_unit_name": "mg/L",
+                    "coefficients": [{"power": 0, "value": -0.5}, {"power": 1, "value": 1.02}],
+                },
+            ),
+        ],
+    }
+    at, charts = _run(history=transfer_history)
+    assert not at.exception
+    offsets, gains = _parameter_points(charts)
+    assert offsets == [-20.0, -0.5]
+    assert gains == [1.02]  # 0.1 mV transfer sensitivity omitted
+    assert any("Bland & Altman 2007" in c.value for c in at.caption)

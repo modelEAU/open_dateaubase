@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import warnings
 from datetime import datetime, timedelta
 
 import numpy as np
 import pytest
+from numpy.polynomial import Polynomial
 
 from open_dateaubase.calibration import analysis as ca
 from open_dateaubase.calibration import reconstruction as cr
@@ -123,6 +125,73 @@ def test_values_outside_the_curves_range_are_dropped():
         segments,
     )
     assert len(out) == 1
+
+
+def test_degree_one_curve_enforces_input_bounds():
+    curve = _curve(0.0, 1.0, input_min=0.0, input_max=10.0)
+    segments = cr.build_segments([_event(1, 0, curve=curve)])
+    out = cr.reconstruct_rows(
+        [
+            {"timestamp": _stamp(1), "value": -1.0},
+            {"timestamp": _stamp(2), "value": 5.0},
+            {"timestamp": _stamp(3), "value": 500.0},
+        ],
+        segments,
+    )
+    assert out == [{"timestamp": _stamp(2), "value": 5.0}]
+
+    # Single-sided bounds only clip that side
+    upper_only = cr.Undo(Polynomial([0.0, 2.0]), None, 10.0, "upper")
+    res_upper = upper_only(np.array([-10.0, 20.0, 22.0]))
+    assert res_upper[0] == pytest.approx(-5.0)
+    assert res_upper[1] == pytest.approx(10.0)
+    assert np.isnan(res_upper[2])
+
+
+def test_degree_two_inversion_at_zero_slope_boundary_is_clean_and_exact():
+    poly = Polynomial([0.0, 0.0, 1.0])
+    undo = cr.Undo(poly, 0.0, 100.0, "quad")
+    ys = np.array([0.0, 1e-6, 1e-4, 100.0])
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", RuntimeWarning)
+        xs = undo(ys)
+    assert [w for w in caught if issubclass(w.category, RuntimeWarning)] == []
+    assert not np.any(np.isnan(xs))
+    assert np.allclose(poly(xs), ys, rtol=1e-10, atol=1e-12)
+
+
+def test_degree_three_inversion_handles_inflection_point_cleanly():
+    poly = Polynomial([0.0, 0.0, 0.0, 1.0])
+    for low, high, ys in (
+        (-1.0, 1.0, np.array([-1.0, -1e-6, 0.0, 1e-6, 1.0])),
+        (0.0, 10.0, np.array([0.0, 1e-6, 1e-4, 1.0, 1000.0])),
+    ):
+        undo = cr.Undo(poly, low, high, "cubic")
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", RuntimeWarning)
+            xs = undo(ys)
+        assert [w for w in caught if issubclass(w.category, RuntimeWarning)] == []
+        assert not np.any(np.isnan(xs))
+        assert np.allclose(poly(xs), ys, rtol=1e-10, atol=1e-12)
+
+
+def test_subgrid_non_monotonic_cubic_is_rejected():
+    # x^3 - 0.6 x^2 + 0.09 x has extrema at x=0.1 and x=0.3, missed by a 2001-pt grid on [0, 1000]
+    curve = _curve(0.0, 0.09, -0.6, 1.0, input_min=0.0, input_max=1000.0)
+    with pytest.raises(ValueError, match=r"Event 8.*not monotonic"):
+        cr.build_segments([_event(8, 0, curve=curve)])
+
+
+def test_undo_caches_inverter_on_construction(monkeypatch):
+    poly = Polynomial([0.0, 0.0, 0.0, 1.0])
+    undo = cr.Undo(poly, -1.0, 1.0, "cached")
+    monkeypatch.setattr(
+        ca,
+        "_prepare_inverter",
+        lambda *args, **kwargs: pytest.fail("_prepare_inverter must not run on __call__"),
+    )
+    out = undo(np.array([0.0, 0.125]))
+    assert np.allclose(out, [0.0, 0.5], atol=1e-12)
 
 
 def test_a_transfer_curve_is_undone_back_to_the_first_curve_on_record():
