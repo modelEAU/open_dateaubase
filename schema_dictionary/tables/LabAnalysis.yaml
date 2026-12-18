@@ -119,7 +119,7 @@ table:
       logical_type: timestamp
       precision: 7
       nullable: false
-      default: SYSUTCDATETIME()
+      default: now_utc
       description: "UTC datetime when the analysis was performed. If it's a long analysis, record the beginning."
 
     - name: Notes
@@ -130,7 +130,7 @@ table:
     - name: OrgId
       logical_type: integer
       nullable: false
-      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      default: session_org_id
       description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
       foreign_key:
         table: Organization

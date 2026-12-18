@@ -29,8 +29,10 @@ TEMPORAL_PEDIGREE_VIEWS = (
 
 
 def _load_view_definition(view_name: str) -> str:
+    from tools.schema_migrate.render import resolve_dialect
+
     doc = yaml.safe_load((VIEWS_DIR / f"{view_name}.yaml").read_text(encoding="utf-8"))
-    return doc["view"]["view_definition"]
+    return resolve_dialect(doc["view"]["view_definition"], "mssql")
 
 
 def _extract_view_sql(script_text: str, view_name: str) -> str:

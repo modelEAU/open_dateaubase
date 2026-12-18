@@ -66,7 +66,7 @@ table:
     - name: OrgId
       logical_type: integer
       nullable: false
-      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      default: session_org_id
       description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
       foreign_key:
         table: Organization
@@ -84,7 +84,9 @@ table:
     - name: UQ_Person_Org_Email
       columns: [OrgId, Email]
       unique: true
-      filter: "[Email] IS NOT NULL"
+      filter:
+        mssql: "[Email] IS NOT NULL"
+        postgres: '"Email" IS NOT NULL'
       description: "One person per e-mail address in an organization. Filtered index."
     - name: IX_Person_OrgId
       columns: [OrgId]

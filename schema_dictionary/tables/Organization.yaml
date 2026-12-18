@@ -19,7 +19,7 @@ table:
       logical_type: timestamp
       precision: 7
       nullable: false
-      default: "SYSUTCDATETIME()"
+      default: now_utc
       description: "UTC timestamp when the organization was created"
 
   primary_key: [Organization_ID]

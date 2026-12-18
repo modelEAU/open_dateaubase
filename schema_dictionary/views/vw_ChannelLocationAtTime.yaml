@@ -34,22 +34,42 @@ view:
     - name: LocationResolution
       sql_data_type: NVARCHAR(20)
       description: "Location leg: 'resolved' (active ELH row) | 'no-location' (equipment resolved but no covering ELH row) | 'no-equipment' (equipment leg broken upstream, see Resolution)"
-  view_definition: |
-    SELECT
-        cea.ObservationID,
-        cea.ChannelID,
-        cea.Timestamp,
-        cea.EquipmentID,
-        cea.Resolution,
-        elh.[SamplingPoint_ID] AS SamplingPointID,
-        sp.[SamplingPoint]     AS SamplingPointName,
-        CASE
-            WHEN cea.EquipmentID IS NULL              THEN N'no-equipment'
-            WHEN elh.[SamplingPoint_ID] IS NOT NULL   THEN N'resolved'
-            ELSE N'no-location'
-        END AS LocationResolution
-    FROM [dbo].[vw_ChannelEquipmentAtTime] cea
-    LEFT JOIN [dbo].[EquipmentLocationHistory] elh ON elh.[Equipment_ID] = cea.EquipmentID
-                                                  AND elh.[ValidFrom]   <= cea.Timestamp
-                                                  AND (elh.[ValidTo] IS NULL OR elh.[ValidTo] > cea.Timestamp)
-    LEFT JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = elh.[SamplingPoint_ID]
+  view_definition:
+    mssql: |
+      SELECT
+          cea.ObservationID,
+          cea.ChannelID,
+          cea.Timestamp,
+          cea.EquipmentID,
+          cea.Resolution,
+          elh.[SamplingPoint_ID] AS SamplingPointID,
+          sp.[SamplingPoint]     AS SamplingPointName,
+          CASE
+              WHEN cea.EquipmentID IS NULL              THEN N'no-equipment'
+              WHEN elh.[SamplingPoint_ID] IS NOT NULL   THEN N'resolved'
+              ELSE N'no-location'
+          END AS LocationResolution
+      FROM [dbo].[vw_ChannelEquipmentAtTime] cea
+      LEFT JOIN [dbo].[EquipmentLocationHistory] elh ON elh.[Equipment_ID] = cea.EquipmentID
+                                                    AND elh.[ValidFrom]   <= cea.Timestamp
+                                                    AND (elh.[ValidTo] IS NULL OR elh.[ValidTo] > cea.Timestamp)
+      LEFT JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = elh.[SamplingPoint_ID]
+    postgres: |
+      SELECT
+          cea."ObservationID",
+          cea."ChannelID",
+          cea."Timestamp",
+          cea."EquipmentID",
+          cea."Resolution",
+          elh."SamplingPoint_ID" AS "SamplingPointID",
+          sp."SamplingPoint"     AS "SamplingPointName",
+          CASE
+              WHEN cea."EquipmentID" IS NULL              THEN 'no-equipment'
+              WHEN elh."SamplingPoint_ID" IS NOT NULL   THEN 'resolved'
+              ELSE 'no-location'
+          END AS "LocationResolution"
+      FROM "dbo"."vw_ChannelEquipmentAtTime" cea
+      LEFT JOIN "dbo"."EquipmentLocationHistory" elh ON elh."Equipment_ID" = cea."EquipmentID"
+                                                    AND elh."ValidFrom"   <= cea."Timestamp"
+                                                    AND (elh."ValidTo" IS NULL OR elh."ValidTo" > cea."Timestamp")
+      LEFT JOIN "dbo"."SamplingPoint" sp ON sp."SamplingPoint_ID" = elh."SamplingPoint_ID"

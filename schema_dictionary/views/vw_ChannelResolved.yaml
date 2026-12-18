@@ -50,20 +50,38 @@ view:
     - name: Unit_ID
       sql_data_type: INT
       description: "Unit of measurement"
-  view_definition: |
-    SELECT
-        c.[Stream_ID],
-        c.[SignalInterface_ID],
-        c.[TagName],
-        cph.[SignalInterfacePort_ID],
-        c.[ParentChannel_ID],
-        c.[ChannelKind_ID],
-        c.[Parameter_ID],
-        c.[DataProvenanceKind_ID],
-        c.[ProducedByStep_ID],
-        c.[ValueKind_ID],
-        c.[Unit_ID]
-    FROM [dbo].[Channel] c
-    LEFT JOIN [dbo].[ChannelPortHistory] cph
-        ON cph.[Channel_ID] = c.[Stream_ID]
-        AND cph.[ValidTo] IS NULL
+  view_definition:
+    mssql: |
+      SELECT
+          c.[Stream_ID],
+          c.[SignalInterface_ID],
+          c.[TagName],
+          cph.[SignalInterfacePort_ID],
+          c.[ParentChannel_ID],
+          c.[ChannelKind_ID],
+          c.[Parameter_ID],
+          c.[DataProvenanceKind_ID],
+          c.[ProducedByStep_ID],
+          c.[ValueKind_ID],
+          c.[Unit_ID]
+      FROM [dbo].[Channel] c
+      LEFT JOIN [dbo].[ChannelPortHistory] cph
+          ON cph.[Channel_ID] = c.[Stream_ID]
+          AND cph.[ValidTo] IS NULL
+    postgres: |
+      SELECT
+          c."Stream_ID",
+          c."SignalInterface_ID",
+          c."TagName",
+          cph."SignalInterfacePort_ID",
+          c."ParentChannel_ID",
+          c."ChannelKind_ID",
+          c."Parameter_ID",
+          c."DataProvenanceKind_ID",
+          c."ProducedByStep_ID",
+          c."ValueKind_ID",
+          c."Unit_ID"
+      FROM "dbo"."Channel" c
+      LEFT JOIN "dbo"."ChannelPortHistory" cph
+          ON cph."Channel_ID" = c."Stream_ID"
+          AND cph."ValidTo" IS NULL

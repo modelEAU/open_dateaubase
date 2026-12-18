@@ -45,7 +45,7 @@ from api.v1.schemas.ingestion import (
 )
 from app.components.schema_registry import load_table
 from tools.schema_migrate.loader import load_schema
-from tools.schema_migrate.render import render_create_script
+from tools.schema_migrate.render import render_create_script, resolve_dialect
 from tools.schema_migrate.validate import validate_schema
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -139,7 +139,7 @@ class TestSchemaDictionaryAndSQL:
         self, schema, rendered_ddl, table_name, ck_name, expr_fragment
     ):
         checks = {
-            c["name"]: c["expression"]
+            c["name"]: resolve_dialect(c["expression"], "mssql")
             for c in schema[table_name]["table"].get("check_constraints", [])
         }
         assert ck_name in checks

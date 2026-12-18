@@ -31,47 +31,92 @@ view:
     - name: Resolution
       sql_data_type: NVARCHAR(20)
       description: "'resolved' | 'unlinked' | 'ambiguous'"
-  view_definition: |
-    WITH channel_wiring AS (
-        SELECT
-            o.[Observation_ID] AS ObservationID,
-            c.[Stream_ID]      AS ChannelID,
-            o.[Timestamp]      AS Timestamp,
-            c.[SignalInterface_ID],
-            cph.[SignalInterfacePort_ID],
-            ewh.[Equipment_ID] AS EquipmentID,
-            ROW_NUMBER() OVER (
-                PARTITION BY o.[Observation_ID]
-                ORDER BY
-                    CASE WHEN ewh.[SignalInterfacePort_ID] IS NOT NULL THEN 0 ELSE 1 END,
-                    ewh.[ValidFrom] DESC
-            ) AS rn,
-            COUNT(ewh.[EquipmentWiringHistory_ID]) OVER (PARTITION BY o.[Observation_ID]) AS match_count
-        FROM [dbo].[Observation] o
-        JOIN [dbo].[Channel] c                      ON c.[Stream_ID]             = o.[Channel_ID]
-        LEFT JOIN [dbo].[ChannelPortHistory] cph    ON cph.[Channel_ID]          = c.[Stream_ID]
-                                                    AND cph.[ValidFrom]          <= o.[Timestamp]
-                                                    AND (cph.[ValidTo] IS NULL OR cph.[ValidTo] > o.[Timestamp])
-        LEFT JOIN [dbo].[EquipmentWiringHistory] ewh ON ewh.[SignalInterface_ID] = c.[SignalInterface_ID]
-                                                    AND (
-                                                         ewh.[SignalInterfacePort_ID] = cph.[SignalInterfacePort_ID]
-                                                         OR (ewh.[SignalInterfacePort_ID] IS NULL AND cph.[SignalInterfacePort_ID] IS NULL)
-                                                         OR cph.[SignalInterfacePort_ID] IS NULL
-                                                        )
-                                                    AND ewh.[ValidFrom] <= o.[Timestamp]
-                                                    AND (ewh.[ValidTo] IS NULL OR ewh.[ValidTo] > o.[Timestamp])
-    )
-    SELECT
-        cw.ObservationID,
-        cw.ChannelID,
-        cw.Timestamp,
-        CASE WHEN cw.match_count > 1 AND cw.[SignalInterfacePort_ID] IS NULL THEN NULL ELSE cw.EquipmentID END AS EquipmentID,
-        CASE WHEN cw.match_count > 1 AND cw.[SignalInterfacePort_ID] IS NULL THEN NULL ELSE e.[Identifier] END AS EquipmentName,
-        CASE
-            WHEN cw.EquipmentID IS NULL AND cw.match_count = 0 THEN N'unlinked'
-            WHEN cw.match_count > 1 AND cw.[SignalInterfacePort_ID] IS NULL THEN N'ambiguous'
-            ELSE N'resolved'
-        END AS Resolution
-    FROM channel_wiring cw
-    LEFT JOIN [dbo].[Equipment] e ON e.[Equipment_ID] = cw.EquipmentID
-    WHERE cw.rn = 1
+  view_definition:
+    mssql: |
+      WITH channel_wiring AS (
+          SELECT
+              o.[Observation_ID] AS ObservationID,
+              c.[Stream_ID]      AS ChannelID,
+              o.[Timestamp]      AS Timestamp,
+              c.[SignalInterface_ID],
+              cph.[SignalInterfacePort_ID],
+              ewh.[Equipment_ID] AS EquipmentID,
+              ROW_NUMBER() OVER (
+                  PARTITION BY o.[Observation_ID]
+                  ORDER BY
+                      CASE WHEN ewh.[SignalInterfacePort_ID] IS NOT NULL THEN 0 ELSE 1 END,
+                      ewh.[ValidFrom] DESC
+              ) AS rn,
+              COUNT(ewh.[EquipmentWiringHistory_ID]) OVER (PARTITION BY o.[Observation_ID]) AS match_count
+          FROM [dbo].[Observation] o
+          JOIN [dbo].[Channel] c                      ON c.[Stream_ID]             = o.[Channel_ID]
+          LEFT JOIN [dbo].[ChannelPortHistory] cph    ON cph.[Channel_ID]          = c.[Stream_ID]
+                                                      AND cph.[ValidFrom]          <= o.[Timestamp]
+                                                      AND (cph.[ValidTo] IS NULL OR cph.[ValidTo] > o.[Timestamp])
+          LEFT JOIN [dbo].[EquipmentWiringHistory] ewh ON ewh.[SignalInterface_ID] = c.[SignalInterface_ID]
+                                                      AND (
+                                                           ewh.[SignalInterfacePort_ID] = cph.[SignalInterfacePort_ID]
+                                                           OR (ewh.[SignalInterfacePort_ID] IS NULL AND cph.[SignalInterfacePort_ID] IS NULL)
+                                                           OR cph.[SignalInterfacePort_ID] IS NULL
+                                                          )
+                                                      AND ewh.[ValidFrom] <= o.[Timestamp]
+                                                      AND (ewh.[ValidTo] IS NULL OR ewh.[ValidTo] > o.[Timestamp])
+      )
+      SELECT
+          cw.ObservationID,
+          cw.ChannelID,
+          cw.Timestamp,
+          CASE WHEN cw.match_count > 1 AND cw.[SignalInterfacePort_ID] IS NULL THEN NULL ELSE cw.EquipmentID END AS EquipmentID,
+          CASE WHEN cw.match_count > 1 AND cw.[SignalInterfacePort_ID] IS NULL THEN NULL ELSE e.[Identifier] END AS EquipmentName,
+          CASE
+              WHEN cw.EquipmentID IS NULL AND cw.match_count = 0 THEN N'unlinked'
+              WHEN cw.match_count > 1 AND cw.[SignalInterfacePort_ID] IS NULL THEN N'ambiguous'
+              ELSE N'resolved'
+          END AS Resolution
+      FROM channel_wiring cw
+      LEFT JOIN [dbo].[Equipment] e ON e.[Equipment_ID] = cw.EquipmentID
+      WHERE cw.rn = 1
+    postgres: |
+      WITH channel_wiring AS (
+          SELECT
+              o."Observation_ID" AS "ObservationID",
+              c."Stream_ID"      AS "ChannelID",
+              o."Timestamp"      AS "Timestamp",
+              c."SignalInterface_ID",
+              cph."SignalInterfacePort_ID",
+              ewh."Equipment_ID" AS "EquipmentID",
+              ROW_NUMBER() OVER (
+                  PARTITION BY o."Observation_ID"
+                  ORDER BY
+                      CASE WHEN ewh."SignalInterfacePort_ID" IS NOT NULL THEN 0 ELSE 1 END,
+                      ewh."ValidFrom" DESC
+              ) AS rn,
+              COUNT(ewh."EquipmentWiringHistory_ID") OVER (PARTITION BY o."Observation_ID") AS match_count
+          FROM "dbo"."Observation" o
+          JOIN "dbo"."Channel" c                      ON c."Stream_ID"             = o."Channel_ID"
+          LEFT JOIN "dbo"."ChannelPortHistory" cph    ON cph."Channel_ID"          = c."Stream_ID"
+                                                      AND cph."ValidFrom"          <= o."Timestamp"
+                                                      AND (cph."ValidTo" IS NULL OR cph."ValidTo" > o."Timestamp")
+          LEFT JOIN "dbo"."EquipmentWiringHistory" ewh ON ewh."SignalInterface_ID" = c."SignalInterface_ID"
+                                                      AND (
+                                                           ewh."SignalInterfacePort_ID" = cph."SignalInterfacePort_ID"
+                                                           OR (ewh."SignalInterfacePort_ID" IS NULL AND cph."SignalInterfacePort_ID" IS NULL)
+                                                           OR cph."SignalInterfacePort_ID" IS NULL
+                                                          )
+                                                      AND ewh."ValidFrom" <= o."Timestamp"
+                                                      AND (ewh."ValidTo" IS NULL OR ewh."ValidTo" > o."Timestamp")
+      )
+      SELECT
+          cw."ObservationID",
+          cw."ChannelID",
+          cw."Timestamp",
+          CASE WHEN cw.match_count > 1 AND cw."SignalInterfacePort_ID" IS NULL THEN NULL ELSE cw."EquipmentID" END AS "EquipmentID",
+          CASE WHEN cw.match_count > 1 AND cw."SignalInterfacePort_ID" IS NULL THEN NULL ELSE e."Identifier" END AS "EquipmentName",
+          CASE
+              WHEN cw."EquipmentID" IS NULL AND cw.match_count = 0 THEN 'unlinked'
+              WHEN cw.match_count > 1 AND cw."SignalInterfacePort_ID" IS NULL THEN 'ambiguous'
+              ELSE 'resolved'
+          END AS "Resolution"
+      FROM channel_wiring cw
+      LEFT JOIN "dbo"."Equipment" e ON e."Equipment_ID" = cw."EquipmentID"
+      WHERE cw.rn = 1

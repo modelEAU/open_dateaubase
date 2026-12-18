@@ -9,7 +9,7 @@ from typing import Any
 
 import yaml
 
-from tools.schema_migrate.render import render_column_type
+from tools.schema_migrate.render import render_column_type, resolve_dialect
 
 
 @dataclass
@@ -160,7 +160,9 @@ def generate_erd_data(
                 id=view_name,
                 label=view_name,
                 description=view.get("description", ""),
-                view_definition=view.get("view_definition", ""),
+                view_definition=resolve_dialect(
+                    view.get("view_definition") or view.get("sql"), platform
+                ),
                 columns=columns,
             )
         )

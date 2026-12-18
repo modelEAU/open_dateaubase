@@ -11,6 +11,7 @@ from tools.schema_migrate.render import (
     org_scoped_tables,
     render_create_script,
     render_security_policy_script,
+    resolve_dialect,
 )
 
 TABLES_DIR = Path(__file__).parent.parent.parent / "schema_dictionary" / "tables"
@@ -35,7 +36,7 @@ def test_table_is_described_and_org_owned(schema: dict, table: str) -> None:
     assert table in owners
     org = _cols(schema, table)["OrgId"]
     assert org["nullable"] is False
-    assert "SESSION_CONTEXT" in org["default"]
+    assert org["default"] == "session_org_id"
 
 
 def test_reading_columns(schema: dict) -> None:
@@ -57,7 +58,10 @@ def test_reading_columns(schema: dict) -> None:
 
 
 def test_reading_raw_signal_check(schema: dict) -> None:
-    checks = {c["name"]: c["expression"] for c in schema["CalibrationReading"]["table"]["check_constraints"]}
+    checks = {
+        c["name"]: resolve_dialect(c["expression"], "mssql")
+        for c in schema["CalibrationReading"]["table"]["check_constraints"]
+    }
     expr = checks["CK_CalibrationReading_RawSignal"]
     assert "RawSignal" in expr and "RawSignalUnit_ID" in expr
 
@@ -79,7 +83,7 @@ def test_coefficient_key_and_power_check(schema: dict) -> None:
     cols = _cols(schema, "CalibrationCurveCoefficient")
     assert cols["CalibrationCurve_ID"]["foreign_key"]["table"] == "CalibrationCurve"
     assert cols["Value"]["nullable"] is False
-    exprs = " ".join(c["expression"] for c in tbl["check_constraints"])
+    exprs = " ".join(resolve_dialect(c["expression"], "mssql") for c in tbl["check_constraints"])
     assert "Power" in exprs and ">= 0" in exprs
 
 
@@ -110,7 +114,8 @@ def test_ddl_carries_uniqueness_and_range_rules(schema: dict) -> None:
 def test_a_reconstruction_run_is_identified_by_its_recipe(schema: dict) -> None:
     hash_col = _cols(schema, "ProcessingStep")["MethodParametersHash"]
     assert hash_col["persisted"] is True
-    assert "SHA2_256" in hash_col["computed"] and "[MethodParameters]" in hash_col["computed"]
+    mssql_computed = resolve_dialect(hash_col["computed"], "mssql")
+    assert "SHA2_256" in mssql_computed and "[MethodParameters]" in mssql_computed
     sql = render_create_script(schema, version="0.0.0", platform="mssql")
     assert (
         "[UQ_ProcessingStep_Reconstruction] ON [dbo].[ProcessingStep] "

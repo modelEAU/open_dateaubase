@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from tools.schema_migrate.render import render_column_type
+from tools.schema_migrate.render import render_column_type, resolve_default, resolve_dialect
 
 
 def _clean_cell(text: Any) -> str:
@@ -80,7 +80,15 @@ def generate_tables_markdown(
                 if fk_table and fk_col:
                     constraints.append(f"FK → [{fk_table}.{fk_col}](#{fk_table})")
                 if col.get("default") is not None:
-                    constraints.append(f"Default: `{col['default']}`")
+                    raw_default = col["default"]
+                    rendered_default = (
+                        raw_default
+                        if isinstance(raw_default, bool)
+                        else resolve_default(
+                            raw_default, col.get("logical_type", ""), platform
+                        )
+                    )
+                    constraints.append(f"Default: `{rendered_default}`")
                 constraints_str = "<br>".join(constraints) if constraints else "-"
 
                 md.append(
@@ -137,7 +145,10 @@ def generate_value_sets_markdown(schema: dict[str, dict[str, Any]]) -> str:
     return "\n".join(md)
 
 
-def generate_views_markdown(views: dict[str, dict[str, Any]]) -> str:
+def generate_views_markdown(
+    views: dict[str, dict[str, Any]],
+    platform: str = "mssql",
+) -> str:
     """Generate ``docs/reference/views.md`` from canonical view YAML dicts."""
     md = ["# Database Views\n"]
     md.append("Virtual tables defined by SQL queries.\n")
@@ -149,7 +160,7 @@ def generate_views_markdown(views: dict[str, dict[str, Any]]) -> str:
     for view_name, view_doc in sorted(views.items()):
         view = view_doc["view"]
         description = (view.get("description") or "").strip()
-        view_def = view.get("view_definition", "")
+        view_def = resolve_dialect(view.get("view_definition") or view.get("sql"), platform)
         columns: list[dict[str, Any]] = view.get("columns", [])
 
         md.append(f'\n<span id="{view_name}"></span>\n')

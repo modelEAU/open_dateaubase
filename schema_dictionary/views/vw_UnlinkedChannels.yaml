@@ -34,23 +34,44 @@ view:
     - name: LastObservation
       sql_data_type: DATETIME2(7)
       description: "Latest stranded observation timestamp"
-  view_definition: |
-    SELECT
-        c.[Stream_ID]          AS ChannelID,
-        c.[TagName]            AS TagName,
-        c.[SignalInterface_ID] AS SignalInterfaceID,
-        si.[Name]              AS SignalInterfaceName,
-        COUNT(o.[Observation_ID]) AS ObservationCount,
-        MIN(o.[Timestamp])     AS FirstObservation,
-        MAX(o.[Timestamp])     AS LastObservation
-    FROM [dbo].[Channel] c
-    JOIN [dbo].[Observation] o ON o.[Channel_ID] = c.[Stream_ID]
-    LEFT JOIN [dbo].[SignalInterface] si ON si.[SignalInterface_ID] = c.[SignalInterface_ID]
-    WHERE c.[SignalInterface_ID] IS NOT NULL
-      AND NOT EXISTS (
-          SELECT 1
-          FROM [dbo].[EquipmentWiringHistory] ewh
-          WHERE ewh.[SignalInterface_ID] = c.[SignalInterface_ID]
-            AND ewh.[ValidTo] IS NULL
-      )
-    GROUP BY c.[Stream_ID], c.[TagName], c.[SignalInterface_ID], si.[Name]
+  view_definition:
+    mssql: |
+      SELECT
+          c.[Stream_ID]          AS ChannelID,
+          c.[TagName]            AS TagName,
+          c.[SignalInterface_ID] AS SignalInterfaceID,
+          si.[Name]              AS SignalInterfaceName,
+          COUNT(o.[Observation_ID]) AS ObservationCount,
+          MIN(o.[Timestamp])     AS FirstObservation,
+          MAX(o.[Timestamp])     AS LastObservation
+      FROM [dbo].[Channel] c
+      JOIN [dbo].[Observation] o ON o.[Channel_ID] = c.[Stream_ID]
+      LEFT JOIN [dbo].[SignalInterface] si ON si.[SignalInterface_ID] = c.[SignalInterface_ID]
+      WHERE c.[SignalInterface_ID] IS NOT NULL
+        AND NOT EXISTS (
+            SELECT 1
+            FROM [dbo].[EquipmentWiringHistory] ewh
+            WHERE ewh.[SignalInterface_ID] = c.[SignalInterface_ID]
+              AND ewh.[ValidTo] IS NULL
+        )
+      GROUP BY c.[Stream_ID], c.[TagName], c.[SignalInterface_ID], si.[Name]
+    postgres: |
+      SELECT
+          c."Stream_ID"          AS "ChannelID",
+          c."TagName"            AS "TagName",
+          c."SignalInterface_ID" AS "SignalInterfaceID",
+          si."Name"              AS "SignalInterfaceName",
+          COUNT(o."Observation_ID") AS "ObservationCount",
+          MIN(o."Timestamp")     AS "FirstObservation",
+          MAX(o."Timestamp")     AS "LastObservation"
+      FROM "dbo"."Channel" c
+      JOIN "dbo"."Observation" o ON o."Channel_ID" = c."Stream_ID"
+      LEFT JOIN "dbo"."SignalInterface" si ON si."SignalInterface_ID" = c."SignalInterface_ID"
+      WHERE c."SignalInterface_ID" IS NOT NULL
+        AND NOT EXISTS (
+            SELECT 1
+            FROM "dbo"."EquipmentWiringHistory" ewh
+            WHERE ewh."SignalInterface_ID" = c."SignalInterface_ID"
+              AND ewh."ValidTo" IS NULL
+        )
+      GROUP BY c."Stream_ID", c."TagName", c."SignalInterface_ID", si."Name"

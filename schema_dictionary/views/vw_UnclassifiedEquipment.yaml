@@ -33,15 +33,28 @@ view:
     - name: Reason
       sql_data_type: NVARCHAR(20)
       description: "Which defect applies: 'no model' or 'model has no kind'"
-  view_definition: |
-    SELECT
-        e.[Equipment_ID]       AS EquipmentID,
-        e.[Identifier]         AS Identifier,
-        e.[IsActive]           AS IsActive,
-        e.[EquipmentModel_ID]  AS EquipmentModelID,
-        m.[EquipmentModel]     AS EquipmentModelName,
-        CASE WHEN e.[EquipmentModel_ID] IS NULL
-             THEN N'no model' ELSE N'model has no kind' END AS Reason
-    FROM [dbo].[Equipment] e
-    LEFT JOIN [dbo].[EquipmentModel] m ON m.[EquipmentModel_ID] = e.[EquipmentModel_ID]
-    WHERE e.[EquipmentModel_ID] IS NULL OR m.[EquipmentKind_ID] IS NULL
+  view_definition:
+    mssql: |
+      SELECT
+          e.[Equipment_ID]       AS EquipmentID,
+          e.[Identifier]         AS Identifier,
+          e.[IsActive]           AS IsActive,
+          e.[EquipmentModel_ID]  AS EquipmentModelID,
+          m.[EquipmentModel]     AS EquipmentModelName,
+          CASE WHEN e.[EquipmentModel_ID] IS NULL
+               THEN N'no model' ELSE N'model has no kind' END AS Reason
+      FROM [dbo].[Equipment] e
+      LEFT JOIN [dbo].[EquipmentModel] m ON m.[EquipmentModel_ID] = e.[EquipmentModel_ID]
+      WHERE e.[EquipmentModel_ID] IS NULL OR m.[EquipmentKind_ID] IS NULL
+    postgres: |
+      SELECT
+          e."Equipment_ID"       AS "EquipmentID",
+          e."Identifier"         AS "Identifier",
+          e."IsActive"           AS "IsActive",
+          e."EquipmentModel_ID"  AS "EquipmentModelID",
+          m."EquipmentModel"     AS "EquipmentModelName",
+          CASE WHEN e."EquipmentModel_ID" IS NULL
+               THEN 'no model' ELSE 'model has no kind' END AS "Reason"
+      FROM "dbo"."Equipment" e
+      LEFT JOIN "dbo"."EquipmentModel" m ON m."EquipmentModel_ID" = e."EquipmentModel_ID"
+      WHERE e."EquipmentModel_ID" IS NULL OR m."EquipmentKind_ID" IS NULL

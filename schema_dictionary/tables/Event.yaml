@@ -137,7 +137,7 @@ table:
     - name: OrgId
       logical_type: integer
       nullable: false
-      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      default: session_org_id
       description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
       foreign_key:
         table: Organization
@@ -147,19 +147,33 @@ table:
 
   check_constraints:
     - name: CK_Event_ExclusiveArc
-      expression: >-
-        (CASE WHEN [Channel_ID] IS NOT NULL THEN 1 ELSE 0 END +
-         CASE WHEN [Equipment_ID] IS NOT NULL THEN 1 ELSE 0 END +
-         CASE WHEN [SignalInterface_ID] IS NOT NULL THEN 1 ELSE 0 END +
-         CASE WHEN [DataAcquisitionSystem_ID] IS NOT NULL THEN 1 ELSE 0 END +
-         CASE WHEN [SamplingPoint_ID] IS NOT NULL THEN 1 ELSE 0 END +
-         CASE WHEN [ProcessUnit_ID] IS NOT NULL THEN 1 ELSE 0 END +
-         CASE WHEN [Site_ID] IS NOT NULL THEN 1 ELSE 0 END +
-         CASE WHEN [Campaign_ID] IS NOT NULL THEN 1 ELSE 0 END) = 1
+      expression:
+        mssql: >-
+          (CASE WHEN [Channel_ID] IS NOT NULL THEN 1 ELSE 0 END +
+           CASE WHEN [Equipment_ID] IS NOT NULL THEN 1 ELSE 0 END +
+           CASE WHEN [SignalInterface_ID] IS NOT NULL THEN 1 ELSE 0 END +
+           CASE WHEN [DataAcquisitionSystem_ID] IS NOT NULL THEN 1 ELSE 0 END +
+           CASE WHEN [SamplingPoint_ID] IS NOT NULL THEN 1 ELSE 0 END +
+           CASE WHEN [ProcessUnit_ID] IS NOT NULL THEN 1 ELSE 0 END +
+           CASE WHEN [Site_ID] IS NOT NULL THEN 1 ELSE 0 END +
+           CASE WHEN [Campaign_ID] IS NOT NULL THEN 1 ELSE 0 END) = 1
+        postgres: >-
+          (CASE WHEN "Channel_ID" IS NOT NULL THEN 1 ELSE 0 END +
+           CASE WHEN "Equipment_ID" IS NOT NULL THEN 1 ELSE 0 END +
+           CASE WHEN "SignalInterface_ID" IS NOT NULL THEN 1 ELSE 0 END +
+           CASE WHEN "DataAcquisitionSystem_ID" IS NOT NULL THEN 1 ELSE 0 END +
+           CASE WHEN "SamplingPoint_ID" IS NOT NULL THEN 1 ELSE 0 END +
+           CASE WHEN "ProcessUnit_ID" IS NOT NULL THEN 1 ELSE 0 END +
+           CASE WHEN "Site_ID" IS NOT NULL THEN 1 ELSE 0 END +
+           CASE WHEN "Campaign_ID" IS NOT NULL THEN 1 ELSE 0 END) = 1
     - name: CK_Event_TimeRange
-      expression: "[EventDateTimeEnd] IS NULL OR [EventDateTimeEnd] >= [EventDateTimeStart]"
+      expression:
+        mssql: "[EventDateTimeEnd] IS NULL OR [EventDateTimeEnd] >= [EventDateTimeStart]"
+        postgres: '"EventDateTimeEnd" IS NULL OR "EventDateTimeEnd" >= "EventDateTimeStart"'
     - name: CK_Event_InstantaneousNoEnd
-      expression: "[IsInstantaneous] = 0 OR [EventDateTimeEnd] IS NULL"
+      expression:
+        mssql: "[IsInstantaneous] = 0 OR [EventDateTimeEnd] IS NULL"
+        postgres: '"IsInstantaneous" = FALSE OR "EventDateTimeEnd" IS NULL'
 
   indexes:
     - name: UQ_Event_Identity
@@ -167,6 +181,7 @@ table:
         [OrgId, EventKind_ID, Channel_ID, Equipment_ID, SignalInterface_ID, DataAcquisitionSystem_ID,
          SamplingPoint_ID, ProcessUnit_ID, Site_ID, Campaign_ID, EventDateTimeStart]
       unique: true
+      nulls_not_distinct: true
       description: >
         One real-world event is one row: the same kind, on the same target, starting at
         the same moment, cannot be recorded twice. The exclusive arc leaves exactly one

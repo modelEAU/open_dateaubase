@@ -10,8 +10,11 @@ table:
   row_level_security:
     shared_read:
       columns: [Organization_ID]
-      exists: >
-        SELECT 1 WHERE @Organization_ID = CAST(SESSION_CONTEXT(N'OrgId') AS int)
+      exists:
+        mssql: >
+          SELECT 1 WHERE @Organization_ID = CAST(SESSION_CONTEXT(N'OrgId') AS int)
+        postgres: >
+          SELECT 1 WHERE "DatasetShare"."Organization_ID" = NULLIF(current_setting('app.org_id', true), '')::integer
 
   columns:
     - name: DatasetShare_ID
@@ -40,13 +43,13 @@ table:
       logical_type: timestamp
       precision: 7
       nullable: false
-      default: "SYSUTCDATETIME()"
+      default: now_utc
       description: "UTC timestamp when the share was granted"
 
     - name: OrgId
       logical_type: integer
       nullable: false
-      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      default: session_org_id
       description: "Sharing organization; defaults to the session's organization and is enforced by row-level security"
       foreign_key:
         table: Organization

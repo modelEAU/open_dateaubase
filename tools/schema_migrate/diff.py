@@ -147,6 +147,15 @@ def _seed_map(table_dict: dict) -> dict:
     return {row[pk]: row for row in rows if pk in row}
 
 
+def _freeze(val: object) -> object:
+    """Convert dicts/lists to hashable tuples for diff signatures."""
+    if isinstance(val, dict):
+        return tuple((k, _freeze(v)) for k, v in sorted(val.items()))
+    if isinstance(val, list):
+        return tuple(_freeze(v) for v in val)
+    return val
+
+
 def _column_type_sig(col: dict) -> tuple:
     """Return a hashable signature of type-relevant column attributes."""
     return (
@@ -156,8 +165,8 @@ def _column_type_sig(col: dict) -> tuple:
         col.get("scale"),
         col.get("nullable"),
         col.get("identity"),
-        col.get("default"),
-        col.get("computed"),
+        _freeze(col.get("default")),
+        _freeze(col.get("computed")),
         col.get("persisted"),
     )
 
@@ -353,6 +362,8 @@ def diff_views(old: dict[str, dict], new: dict[str, dict]) -> tuple[list[str], l
         old_v = old[name].get("view", {})
         new_v = new[name].get("view", {})
         if old_v.get("view_definition") != new_v.get("view_definition"):
+            altered.append(name)
+        elif old_v.get("sql") != new_v.get("sql"):
             altered.append(name)
         elif old_v.get("columns") != new_v.get("columns"):
             altered.append(name)

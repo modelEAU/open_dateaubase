@@ -115,9 +115,13 @@ def test_event_has_exclusive_arc_check_constraint() -> None:
         f"CK_Event_ExclusiveArc not found in Event.check_constraints; got: {names}"
     )
 
+    from tools.schema_migrate.render import resolve_dialect
+
     # The expression must reference all 8 arc columns
     expr_blob = " ".join(
-        c.get("expression", "") for c in check_constraints if c.get("name") == "CK_Event_ExclusiveArc"
+        resolve_dialect(c.get("expression"), "mssql")
+        for c in check_constraints
+        if c.get("name") == "CK_Event_ExclusiveArc"
     )
     for col in ARC_COLUMNS:
         assert col in expr_blob, (

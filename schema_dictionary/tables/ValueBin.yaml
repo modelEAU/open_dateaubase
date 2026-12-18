@@ -41,7 +41,12 @@ table:
       columns: [ValueBinningAxis_ID, BinIndex]
   check_constraints:
     - name: CK_ValueBin_BinValues
-      expression: >
-        ((LowerBound IS NULL AND UpperBound IS NULL) OR (LowerBound IS NOT NULL AND UpperBound IS NOT NULL))
-        AND (LowerBound IS NULL OR UpperBound > LowerBound)
-        AND (NominalValue IS NOT NULL OR LowerBound IS NOT NULL)
+      expression:
+        mssql: >
+          ((LowerBound IS NULL AND UpperBound IS NULL) OR (LowerBound IS NOT NULL AND UpperBound IS NOT NULL))
+          AND (LowerBound IS NULL OR UpperBound > LowerBound)
+          AND (NominalValue IS NOT NULL OR LowerBound IS NOT NULL)
+        postgres: >
+          (("LowerBound" IS NULL AND "UpperBound" IS NULL) OR ("LowerBound" IS NOT NULL AND "UpperBound" IS NOT NULL))
+          AND ("LowerBound" IS NULL OR "UpperBound" > "LowerBound")
+          AND ("NominalValue" IS NOT NULL OR "LowerBound" IS NOT NULL)
