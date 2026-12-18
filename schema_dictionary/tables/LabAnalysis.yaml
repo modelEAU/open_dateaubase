@@ -140,6 +140,8 @@ table:
   unique_constraints:
     - name: UQ_LabAnalysis_Identity
       columns: [LabExperiment_ID, AnalysisSeries_ID, Sample_ID, Replicate]
+    - name: UQ_LabAnalysis_SeriesSample
+      columns: [LabAnalysis_ID, AnalysisSeries_ID, Sample_ID]
 
   indexes:
     - name: IX_LabAnalysis_OrgId

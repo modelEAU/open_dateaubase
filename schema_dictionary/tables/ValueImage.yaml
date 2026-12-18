@@ -6,6 +6,10 @@ table:
     Image measurement payload for a single Observation. One row per Observation of
     DataType='Image'. Stores metadata about image dimensions, format, and storage
     location. Channel and Timestamp are resolved via the Observation table.
+    Lab images also carry their lab analysis identity (LabAnalysis_ID,
+    AnalysisSeries_ID, Sample_ID), copied from LabAnalysis and held consistent
+    by composite foreign keys, so the database can reject the same image of the
+    same sample being recorded twice in one analysis series.
   row_level_security:
     parent: Observation
 
@@ -63,6 +67,45 @@ table:
       foreign_key:
         table: QualityCode
         column: QualityCode_ID
+    - name: ImageSha256
+      logical_type: binary
+      max_length: 32
+      nullable: true
+      description: >
+        SHA-256 digest of the stored image file bytes. Written on every insert;
+        NULL only for images stored before the digest was recorded, until they
+        are backfilled from the stored files.
+    - name: LabAnalysis_ID
+      logical_type: integer
+      nullable: true
+      description: >
+        Copy of Observation.LabAnalysis_ID: the lab analysis this image is the
+        result of. NULL for sensor images. FK_ValueImage_ObservationSource
+        forces it to equal the Observation's value, NULL included.
+    - name: AnalysisSeries_ID
+      logical_type: integer
+      nullable: true
+      description: >
+        Copy of LabAnalysis.AnalysisSeries_ID, held consistent by
+        FK_ValueImage_LabAnalysis. NULL for sensor images.
+    - name: Sample_ID
+      logical_type: integer
+      nullable: true
+      description: >
+        Copy of LabAnalysis.Sample_ID, held consistent by
+        FK_ValueImage_LabAnalysis. NULL for sensor images.
+    - name: LabAnalysisKey
+      logical_type: integer
+      nullable: false
+      computed:
+        mssql: "ISNULL([LabAnalysis_ID], 0)"
+        postgres: 'COALESCE("LabAnalysis_ID", 0)'
+      persisted: true
+      description: >
+        Derived, never written: LabAnalysis_ID, or 0 for a sensor image. Paired
+        with Observation_ID in FK_ValueImage_ObservationSource so the image's
+        lab analysis always matches its Observation's, including the sensor
+        case where both are NULL.
     - name: ValueKind_ID
       logical_type: integer
       nullable: false
@@ -77,4 +120,29 @@ table:
       columns: [Observation_ID, ValueKind_ID]
       ref_table: Observation
       ref_columns: [Observation_ID, ValueKind_ID]
+    - name: FK_ValueImage_ObservationSource
+      columns: [Observation_ID, LabAnalysisKey]
+      ref_table: Observation
+      ref_columns: [Observation_ID, LabAnalysisKey]
+    - name: FK_ValueImage_LabAnalysis
+      columns: [LabAnalysis_ID, AnalysisSeries_ID, Sample_ID]
+      ref_table: LabAnalysis
+      ref_columns: [LabAnalysis_ID, AnalysisSeries_ID, Sample_ID]
   primary_key: [Observation_ID]
+  check_constraints:
+    - name: CK_ValueImage_LabIdentity
+      expression:
+        mssql: "([LabAnalysis_ID] IS NULL AND [AnalysisSeries_ID] IS NULL AND [Sample_ID] IS NULL) OR ([LabAnalysis_ID] IS NOT NULL AND [AnalysisSeries_ID] IS NOT NULL AND [Sample_ID] IS NOT NULL)"
+        postgres: '("LabAnalysis_ID" IS NULL AND "AnalysisSeries_ID" IS NULL AND "Sample_ID" IS NULL) OR ("LabAnalysis_ID" IS NOT NULL AND "AnalysisSeries_ID" IS NOT NULL AND "Sample_ID" IS NOT NULL)'
+    - name: CK_ValueImage_Sha256Length
+      expression:
+        mssql: "DATALENGTH([ImageSha256]) = 32"
+        postgres: 'octet_length("ImageSha256") = 32'
+  indexes:
+    - name: UQ_ValueImage_LabImage
+      columns: [AnalysisSeries_ID, Sample_ID, ImageSha256]
+      unique: true
+      filter:
+        mssql: "[LabAnalysis_ID] IS NOT NULL AND [ImageSha256] IS NOT NULL"
+        postgres: '"LabAnalysis_ID" IS NOT NULL AND "ImageSha256" IS NOT NULL'
+      description: "One copy of an image per sample and analysis series: the same bytes recorded again are the same measurement. Filtered to lab images with a digest."

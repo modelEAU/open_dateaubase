@@ -22,7 +22,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-from fastapi import HTTPException, UploadFile
+from fastapi import HTTPException, Response, UploadFile
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
@@ -433,6 +433,7 @@ class TestLabBindingConsistency:
         upload = UploadFile(filename="floc.png", file=io.BytesIO(b"\x89PNG"))
         with pytest.raises(DomainValidationError):
             ingest_endpoint.ingest_lab_image(
+                response=Response(),
                 name="Floc",
                 experiment_datetime="2026-07-14T16:00:00",
                 sample_id=32,
@@ -527,6 +528,8 @@ class TestQualityCodeSync:
         value_repository.insert_lab_image_value(
             conn,
             lab_analysis_id=55,
+            analysis_series_id=42,
+            sample_id=7,
             timestamp=datetime(2026, 5, 20, tzinfo=timezone.utc),
             image_width=100,
             image_height=100,
@@ -534,6 +537,7 @@ class TestQualityCodeSync:
             image_format="PNG",
             file_size_bytes=1024,
             storage_path="lab_images/1/img.png",
+            image_sha256=bytes(32),
             quality_code=3,
         )
 

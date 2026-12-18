@@ -953,6 +953,7 @@ Shared hub table representing a single measurement event at a timestamp. The sou
 | LabAnalysis_ID | INT | - |  | <span id="LabAnalysis_ID"></span>The lab analysis this observation belongs to. NULL for sensor observations (which set Channel_ID instead). Exactly one of Channel_ID / LabAnalysis_ID is non-NULL per row (XOR CHECK). | FK → [LabAnalysis.LabAnalysis_ID](#LabAnalysis) |
 | Timestamp | DATETIME2(7) | - | ✓ | <span id="Timestamp"></span>UTC timestamp of the observation — the real-world moment it was measured. For sensor observations this is the channel read time; for lab observations it is set from Sample.SampleDateTimeStart (the sample collection time) at insert time. LabAnalysis.AnalysisDateTime is kept separately as analytical-provenance metadata. | - |
 | ValueKind_ID | INT | [ValueKind](valuesets.md#valuekind) | ✓ | <span id="ValueKind_ID"></span>Payload kind (1=Scalar, 2=Vector, 3=Matrix, 4=Image). For sensor observations must match the Channel's ValueKind; for lab observations must match the AnalysisSeries's ValueKind. | FK → [ValueKind.ValueKind_ID](#ValueKind) |
+| LabAnalysisKey | INT | - | ✓ | <span id="LabAnalysisKey"></span>Derived, never written: LabAnalysis_ID, or 0 for a sensor observation. Referenced with Observation_ID by payload tables that copy the lab analysis, so the copy is checked for sensor rows too. | - |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="OperationKind"></span>
@@ -1575,7 +1576,7 @@ Defines a named measurement axis for binned data (e.g. wavelength, particle size
 
 ### ValueImage
 
-Image measurement payload for a single Observation. One row per Observation of DataType='Image'. Stores metadata about image dimensions, format, and storage location. Channel and Timestamp are resolved via the Observation table.
+Image measurement payload for a single Observation. One row per Observation of DataType='Image'. Stores metadata about image dimensions, format, and storage location. Channel and Timestamp are resolved via the Observation table. Lab images also carry their lab analysis identity (LabAnalysis_ID, AnalysisSeries_ID, Sample_ID), copied from LabAnalysis and held consistent by composite foreign keys, so the database can reject the same image of the same sample being recorded twice in one analysis series.
 
 
 #### Fields
@@ -1592,6 +1593,11 @@ Image measurement payload for a single Observation. One row per Observation of D
 | StoragePath | NVARCHAR(1000) | - | ✓ | <span id="StoragePath"></span>Full path or URI to the stored image file | - |
 | Thumbnail | VARBINARY(MAX) | - |  | <span id="Thumbnail"></span>Optional thumbnail image stored inline as binary | - |
 | QualityCode | INT | [QualityCode](valuesets.md#qualitycode) |  | <span id="QualityCode"></span>Quality flag for this image | FK → [QualityCode.QualityCode_ID](#QualityCode) |
+| ImageSha256 | VARBINARY(32) | - |  | <span id="ImageSha256"></span>SHA-256 digest of the stored image file bytes. Written on every insert; NULL only for images stored before the digest was recorded, until they are backfilled from the stored files. | - |
+| LabAnalysis_ID | INT | - |  | <span id="LabAnalysis_ID"></span>Copy of Observation.LabAnalysis_ID: the lab analysis this image is the result of. NULL for sensor images. FK_ValueImage_ObservationSource forces it to equal the Observation's value, NULL included. | - |
+| AnalysisSeries_ID | INT | - |  | <span id="AnalysisSeries_ID"></span>Copy of LabAnalysis.AnalysisSeries_ID, held consistent by FK_ValueImage_LabAnalysis. NULL for sensor images. | - |
+| Sample_ID | INT | - |  | <span id="Sample_ID"></span>Copy of LabAnalysis.Sample_ID, held consistent by FK_ValueImage_LabAnalysis. NULL for sensor images. | - |
+| LabAnalysisKey | INT | - | ✓ | <span id="LabAnalysisKey"></span>Derived, never written: LabAnalysis_ID, or 0 for a sensor image. Paired with Observation_ID in FK_ValueImage_ObservationSource so the image's lab analysis always matches its Observation's, including the sensor case where both are NULL. | - |
 | ValueKind_ID | INT | - | ✓ | <span id="ValueKind_ID"></span>Derived, never written: constant ValueKind discriminator (4=Image) paired with Observation_ID in FK_ValueImage_ObservationKind to enforce ValueKind disjointness at the database level. | - |
 
 <span id="ValueKind"></span>

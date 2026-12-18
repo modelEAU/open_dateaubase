@@ -92,7 +92,7 @@ def test_lab_image_written_where_the_read_path_looks_for_it(monkeypatch, tmp_pat
     upload_dir instead made every full-size lab image 404."""
     from io import BytesIO
 
-    from fastapi import UploadFile
+    from fastapi import Response, UploadFile
     from PIL import Image as PILImage
 
     from api.config import settings
@@ -104,6 +104,7 @@ def test_lab_image_written_where_the_read_path_looks_for_it(monkeypatch, tmp_pat
     repo.get_sample_collection_time.return_value = _SAMPLE_TIME
     repo.get_sample_sampling_point_id.return_value = 6
     values = MagicMock()
+    values.find_lab_images_by_digest.return_value = []
     monkeypatch.setattr(ingestion_service, "ingestion_repository", repo)
     monkeypatch.setattr(ingestion_service, "value_repository", values)
     monkeypatch.setattr(settings, "upload_dir", str(tmp_path / "uploads" / "images"))
@@ -113,6 +114,7 @@ def test_lab_image_written_where_the_read_path_looks_for_it(monkeypatch, tmp_pat
     buf.seek(0)
     upload = UploadFile(filename="floc.png", file=buf)
     ingest_module.ingest_lab_image(
+        response=Response(),
         name="Floc microscopy",
         experiment_datetime="2026-07-14T16:00:00Z",
         sample_id=32,

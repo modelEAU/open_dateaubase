@@ -1,6 +1,6 @@
 -- Baseline CREATE script for schema v2.11.0
 -- Platform: mssql
--- Generated: 2026-12-18 16:12:33 UTC
+-- Generated: 2026-12-18 23:19:09 UTC
 
 CREATE TABLE [dbo].[AnnotationKind] (
     [AnnotationKind_ID] INT NOT NULL,
@@ -640,7 +640,8 @@ CREATE TABLE [dbo].[LabAnalysis] (
     [Notes] NVARCHAR(MAX),
     [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
     CONSTRAINT [PK_LabAnalysis] PRIMARY KEY ([LabAnalysis_ID]),
-    CONSTRAINT [UQ_LabAnalysis_Identity] UNIQUE ([LabExperiment_ID], [AnalysisSeries_ID], [Sample_ID], [Replicate])
+    CONSTRAINT [UQ_LabAnalysis_Identity] UNIQUE ([LabExperiment_ID], [AnalysisSeries_ID], [Sample_ID], [Replicate]),
+    CONSTRAINT [UQ_LabAnalysis_SeriesSample] UNIQUE ([LabAnalysis_ID], [AnalysisSeries_ID], [Sample_ID])
 );
 
 CREATE TABLE [dbo].[LabExperiment] (
@@ -716,9 +717,11 @@ CREATE TABLE [dbo].[Observation] (
     [LabAnalysis_ID] INT,
     [Timestamp] DATETIME2(7) NOT NULL,
     [ValueKind_ID] INT NOT NULL,
+    [LabAnalysisKey] AS (CAST(ISNULL([LabAnalysis_ID], 0) AS INT)) PERSISTED NOT NULL,
     [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
     CONSTRAINT [PK_Observation] PRIMARY KEY ([Observation_ID]),
     CONSTRAINT [UQ_Observation_Obs_Kind] UNIQUE ([Observation_ID], [ValueKind_ID]),
+    CONSTRAINT [UQ_Observation_LabAnalysisKey] UNIQUE ([Observation_ID], [LabAnalysisKey]),
     CONSTRAINT [CK_Observation_Source] CHECK ((Channel_ID IS NOT NULL AND LabAnalysis_ID IS NULL) OR (Channel_ID IS NULL AND LabAnalysis_ID IS NOT NULL))
 );
 
@@ -961,8 +964,15 @@ CREATE TABLE [dbo].[ValueImage] (
     [StoragePath] NVARCHAR(1000) NOT NULL,
     [Thumbnail] VARBINARY(MAX),
     [QualityCode] INT,
+    [ImageSha256] VARBINARY(32),
+    [LabAnalysis_ID] INT,
+    [AnalysisSeries_ID] INT,
+    [Sample_ID] INT,
+    [LabAnalysisKey] AS (CAST(ISNULL([LabAnalysis_ID], 0) AS INT)) PERSISTED NOT NULL,
     [ValueKind_ID] AS (CAST(4 AS INT)) PERSISTED NOT NULL,
-    CONSTRAINT [PK_ValueImage] PRIMARY KEY ([Observation_ID])
+    CONSTRAINT [PK_ValueImage] PRIMARY KEY ([Observation_ID]),
+    CONSTRAINT [CK_ValueImage_LabIdentity] CHECK (([LabAnalysis_ID] IS NULL AND [AnalysisSeries_ID] IS NULL AND [Sample_ID] IS NULL) OR ([LabAnalysis_ID] IS NOT NULL AND [AnalysisSeries_ID] IS NOT NULL AND [Sample_ID] IS NOT NULL)),
+    CONSTRAINT [CK_ValueImage_Sha256Length] CHECK (DATALENGTH([ImageSha256]) = 32)
 );
 
 CREATE TABLE [dbo].[ValueMatrix] (
@@ -1166,6 +1176,7 @@ CREATE INDEX [IX_Stream_OrgId] ON [dbo].[Stream] ([OrgId]);
 
 
 
+CREATE UNIQUE INDEX [UQ_ValueImage_LabImage] ON [dbo].[ValueImage] ([AnalysisSeries_ID], [Sample_ID], [ImageSha256]) WHERE [LabAnalysis_ID] IS NOT NULL AND [ImageSha256] IS NOT NULL;
 
 
 
@@ -1388,6 +1399,8 @@ ALTER TABLE [dbo].[ValueBinningAxis] ADD CONSTRAINT [FK_ValueBinningAxis_BinKind
 ALTER TABLE [dbo].[ValueImage] ADD CONSTRAINT [FK_ValueImage_Observation_ID] FOREIGN KEY ([Observation_ID]) REFERENCES [dbo].[Observation] ([Observation_ID]);
 ALTER TABLE [dbo].[ValueImage] ADD CONSTRAINT [FK_ValueImage_QualityCode] FOREIGN KEY ([QualityCode]) REFERENCES [dbo].[QualityCode] ([QualityCode_ID]);
 ALTER TABLE [dbo].[ValueImage] ADD CONSTRAINT [FK_ValueImage_ObservationKind] FOREIGN KEY ([Observation_ID], [ValueKind_ID]) REFERENCES [dbo].[Observation] ([Observation_ID], [ValueKind_ID]);
+ALTER TABLE [dbo].[ValueImage] ADD CONSTRAINT [FK_ValueImage_ObservationSource] FOREIGN KEY ([Observation_ID], [LabAnalysisKey]) REFERENCES [dbo].[Observation] ([Observation_ID], [LabAnalysisKey]);
+ALTER TABLE [dbo].[ValueImage] ADD CONSTRAINT [FK_ValueImage_LabAnalysis] FOREIGN KEY ([LabAnalysis_ID], [AnalysisSeries_ID], [Sample_ID]) REFERENCES [dbo].[LabAnalysis] ([LabAnalysis_ID], [AnalysisSeries_ID], [Sample_ID]);
 ALTER TABLE [dbo].[ValueMatrix] ADD CONSTRAINT [FK_ValueMatrix_Observation_ID] FOREIGN KEY ([Observation_ID]) REFERENCES [dbo].[Observation] ([Observation_ID]);
 ALTER TABLE [dbo].[ValueMatrix] ADD CONSTRAINT [FK_ValueMatrix_RowValueBin] FOREIGN KEY ([RowValueBin_ID]) REFERENCES [dbo].[ValueBin] ([ValueBin_ID]);
 ALTER TABLE [dbo].[ValueMatrix] ADD CONSTRAINT [FK_ValueMatrix_ColValueBin] FOREIGN KEY ([ColValueBin_ID]) REFERENCES [dbo].[ValueBin] ([ValueBin_ID]);
@@ -1679,4 +1692,4 @@ LEFT JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = elh.[SamplingPoint
 GO
 -- Schema version stamp (from schema_dictionary/version.yaml)
 INSERT INTO [dbo].[SchemaVersion] ([Version], [Description])
-VALUES (N'2.11.0', N'Add metEAUdata-aligned FunctionInfo provenance columns (MethodAuthor, MethodReference, RequiresCalibration, OutputSuffix) to ProcessingStep; add UserAccount.TokenVersion for bearer-token revocation.');
+VALUES (N'2.11.0', N'Add metEAUdata-aligned FunctionInfo provenance columns (MethodAuthor, MethodReference, RequiresCalibration, OutputSuffix) to ProcessingStep; add UserAccount.TokenVersion for bearer-token revocation; record ValueImage.ImageSha256 and lab image identity so a lab image is stored once per sample and analysis series.');
