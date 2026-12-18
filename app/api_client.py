@@ -821,9 +821,9 @@ def list_channel_reconstructed(channel_id: int) -> list[dict]:
     return _request("GET", f"/channels/{channel_id}/reconstructed")
 
 
-def put_channel_reconstructed(channel_id: int, data: dict) -> dict:
+def put_channel_reconstructed(channel_id: int, data: dict | None = None) -> dict:
     """Save a reconstructed run (calibration adjustments undone); an identical recipe is a no-op."""
-    return _request("PUT", f"/channels/{channel_id}/reconstructed", json=data)
+    return _request("PUT", f"/channels/{channel_id}/reconstructed", json=data if data is not None else {})
 
 
 def ingest_sensor_vector(data: dict) -> dict:

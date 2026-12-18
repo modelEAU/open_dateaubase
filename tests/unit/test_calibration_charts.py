@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from app import calibration_analysis as ca
+from open_dateaubase.calibration import analysis as ca
 from app.components import calibration_charts as cc
 
 PAIRS = [

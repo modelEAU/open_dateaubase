@@ -90,6 +90,30 @@ table:
       foreign_key:
         table: Dataset
         column: Dataset_ID
+
+    - name: MethodAuthor
+      logical_type: string
+      max_length: 200
+      nullable: true
+      description: "Author or organization that created the processing function (aligned with metEAUdata.FunctionInfo.author)."
+
+    - name: MethodReference
+      logical_type: string
+      max_length: 500
+      nullable: true
+      description: "Citation, DOI, or repository URL for the processing function (aligned with metEAUdata.FunctionInfo.reference)."
+
+    - name: RequiresCalibration
+      logical_type: boolean
+      nullable: true
+      description: "Whether this processing method depends on channel calibration history (aligned with metEAUdata.FunctionInfo)."
+
+    - name: OutputSuffix
+      logical_type: string
+      max_length: 50
+      nullable: true
+      description: "Short suffix tag appended to derived series names produced by this method (aligned with metEAUdata.FunctionInfo.suffix)."
+
     - name: OrgId
       logical_type: integer
       nullable: false

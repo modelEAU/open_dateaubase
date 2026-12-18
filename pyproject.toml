@@ -16,6 +16,7 @@ dependencies = [
     "markdown-exec>=1.12.1",
     "pymdown-extensions>=10.16.1",
     "python-multipart>=0.0.22",
+    "numpy>=1.26",
 ]
 
 [project.optional-dependencies]
@@ -84,10 +85,27 @@ members = ["importer"]
 
 [dependency-groups]
 dev = [
+    "import-linter>=2.0",
     "mkdocs-swagger-ui-tag>=0.8.0",
     "pyright>=1.1.400",
     "ruff>=0.8",
     "types-pyyaml>=6.0.12.20260408",
+]
+
+[tool.importlinter]
+root_package = "open_dateaubase"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Calibration core has no UI, API, or DB driver imports"
+type = "forbidden"
+source_modules = [
+    "open_dateaubase.calibration",
+]
+forbidden_modules = [
+    "streamlit",
+    "fastapi",
+    "pyodbc",
 ]
 
 [tool.ruff]

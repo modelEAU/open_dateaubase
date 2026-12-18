@@ -633,6 +633,10 @@ class ProcessingStepBase(BaseModel):
     executed_date_time: datetime | None = Field(default=None, description='UTC timestamp when this processing step was executed')
     executed_by_person_id: int | None = Field(default=None, description='Person who ran or triggered this processing step. NULL for automated/unattended runs.')
     dataset_id: int | None = Field(default=None, description='The Dataset this processing step belongs to. NULL for steps that operate on a single channel without a named analysis context. Required for multivariate steps that consume or produce multiple channels.')
+    method_author: str | None = Field(default=None, max_length=200, description='Author or organization that created the processing function (aligned with metEAUdata.FunctionInfo.author).')
+    method_reference: str | None = Field(default=None, max_length=500, description='Citation, DOI, or repository URL for the processing function (aligned with metEAUdata.FunctionInfo.reference).')
+    requires_calibration: bool | None = Field(default=None, description='Whether this processing method depends on channel calibration history (aligned with metEAUdata.FunctionInfo).')
+    output_suffix: str | None = Field(default=None, max_length=50, description='Short suffix tag appended to derived series names produced by this method (aligned with metEAUdata.FunctionInfo.suffix).')
 
 
 class QualityCodeBase(BaseModel):

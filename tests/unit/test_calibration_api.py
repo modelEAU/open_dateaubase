@@ -478,29 +478,198 @@ def test_record_that_fails_validation_is_422_and_rolls_back(monkeypatch, repo) -
     assert repo.readings == {}
 
 
-def _reconstruction_body():
+def _reconstruction_body(**overrides):
     from api.v1.schemas.reconstruction import ReconstructedSeriesIn
 
-    return ReconstructedSeriesIn.model_validate(
-        {"method_parameters": {"a": 1}, "values": [{"timestamp": START, "value": 1.0}]}
-    )
+    return ReconstructedSeriesIn.model_validate(overrides)
 
 
 def test_a_reconstruction_is_recorded_as_run_by_the_caller(monkeypatch):
     from fastapi import Response
 
-    upsert = MagicMock(return_value={"status": "created"})
-    monkeypatch.setattr(endpoints.reconstruction_repository, "upsert_reconstructed_series", upsert)
+    reconstruct = MagicMock(
+        return_value={"channel_id": 99, "processing_step_id": 7, "rows_written": 2, "left_out": 0, "status": "created"}
+    )
+    monkeypatch.setattr(endpoints.reconstruction_service, "reconstruct_channel", reconstruct)
 
-    endpoints.put_channel_reconstructed(5, _reconstruction_body(), Response(), person_id=12, conn=MagicMock())
+    endpoints.put_channel_reconstructed(5, Response(), _reconstruction_body(), person_id=12, conn=MagicMock())
 
-    assert upsert.call_args.args[4] == 12
+    assert reconstruct.call_args.kwargs["executed_by_person_id"] == 12
 
 
-def test_a_reconstruction_request_cannot_name_who_ran_it():
+def test_a_reconstruction_request_cannot_name_who_ran_it_or_supply_values():
     from api.v1.schemas.reconstruction import ReconstructedSeriesIn
 
     assert "executed_by_person_id" not in ReconstructedSeriesIn.model_fields
+    assert "values" not in ReconstructedSeriesIn.model_fields
+    assert "method_parameters" not in ReconstructedSeriesIn.model_fields
+
+    default_req = ReconstructedSeriesIn.model_validate({})
+    assert default_req.method_name == "undo_adjustments"
+    assert default_req.method_version == "1.0.0"
+    assert default_req.start is None
+    assert default_req.end is None
+
+    with pytest.raises(ValidationError):
+        ReconstructedSeriesIn.model_validate({"values": [{"timestamp": START, "value": 1.0}]})
+
+    with pytest.raises(ValidationError):
+        ReconstructedSeriesIn.model_validate({"method_parameters": {"a": 1}})
+
+    with pytest.raises(ValidationError, match="start must not be after end"):
+        ReconstructedSeriesIn.model_validate(
+            {
+                "start": datetime(2026, 3, 2, tzinfo=timezone.utc),
+                "end": datetime(2026, 3, 1, tzinfo=timezone.utc),
+            }
+        )
+
+
+def test_put_channel_reconstructed_http_contract(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from api.database import get_db
+    from api.main import app
+    from api.v1.errors import EntityNotFoundError
+
+    conn = MagicMock()
+    app.dependency_overrides[get_db] = lambda: conn
+    try:
+        with TestClient(app) as client:
+            # 1) Empty body {} is valid and returns 201 + left_out on created
+            mock_recon = MagicMock(
+                return_value={
+                    "channel_id": 99,
+                    "processing_step_id": 7,
+                    "rows_written": 10,
+                    "left_out": 2,
+                    "status": "created",
+                }
+            )
+            monkeypatch.setattr(endpoints.reconstruction_service, "reconstruct_channel", mock_recon)
+            resp = client.put("/api/v1/channels/5/reconstructed", json={})
+            assert resp.status_code == 201
+            assert resp.json() == {
+                "channel_id": 99,
+                "processing_step_id": 7,
+                "rows_written": 10,
+                "left_out": 2,
+                "status": "created",
+            }
+
+            # 2) Unchanged returns 200 + left_out
+            mock_recon.return_value["status"] = "unchanged"
+            mock_recon.return_value["rows_written"] = 0
+            resp2 = client.put("/api/v1/channels/5/reconstructed", json={})
+            assert resp2.status_code == 200
+            assert resp2.json()["left_out"] == 2
+
+            # 3) Client-supplied values rejected with 422
+            resp_bad = client.put(
+                "/api/v1/channels/5/reconstructed",
+                json={"values": [{"timestamp": START.isoformat(), "value": 1.0}]},
+            )
+            assert resp_bad.status_code == 422
+
+            # 4) Unknown method/version (ValueError) -> 422
+            monkeypatch.setattr(
+                endpoints.reconstruction_service,
+                "reconstruct_channel",
+                MagicMock(side_effect=ValueError("Unknown reconstruction method")),
+            )
+            resp_unknown = client.put(
+                "/api/v1/channels/5/reconstructed",
+                json={"method_name": "nope", "method_version": "0.0.1"},
+            )
+            assert resp_unknown.status_code == 422
+
+            # 5) Missing channel (EntityNotFoundError) -> 404
+            monkeypatch.setattr(
+                endpoints.reconstruction_service,
+                "reconstruct_channel",
+                MagicMock(side_effect=EntityNotFoundError("Channel 999 not found.")),
+            )
+            resp_missing = client.put("/api/v1/channels/999/reconstructed", json={})
+            assert resp_missing.status_code == 404
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+
+def test_reconstruction_service_computes_server_side_with_bounds(monkeypatch):
+    from api.v1.services import reconstruction_service
+
+    history = {
+        "channel_id": 5,
+        "unit_id": 1,
+        "events": [
+            {
+                "event_id": 4,
+                "event_kind_name": "Calibration",
+                "start_datetime": datetime(2026, 2, 1, 9, 0),
+                "readings": [],
+                "curve": {
+                    "input_unit_id": 1,
+                    "input_min": 0.0,
+                    "input_max": 20.0,
+                    "coefficients": [{"power": 0, "value": -0.5}, {"power": 1, "value": 1.0}],
+                },
+            }
+        ],
+    }
+    scalar_rows = [
+        {"timestamp": datetime(2026, 2, 2, 12, 0, tzinfo=timezone.utc), "value": 9.5, "quality_code": None, "observation_id": 1},
+    ]
+    start = datetime(2026, 2, 1, 0, 0, tzinfo=timezone.utc)
+    end = datetime(2026, 2, 10, 23, 59, tzinfo=timezone.utc)
+
+    monkeypatch.setattr(reconstruction_service.reconstruction_repository, "assert_reconstructable_channel", MagicMock())
+    get_hist = MagicMock(return_value=history)
+    monkeypatch.setattr(reconstruction_service.calibration_repository, "get_channel_calibration_history", get_hist)
+    get_vals = MagicMock(return_value=scalar_rows)
+    monkeypatch.setattr(reconstruction_service.value_repository, "get_scalar_values", get_vals)
+    upsert = MagicMock(return_value={"channel_id": 88, "processing_step_id": 12, "rows_written": 1, "left_out": 0, "status": "created"})
+    monkeypatch.setattr(reconstruction_service.reconstruction_repository, "upsert_reconstructed_series", upsert)
+
+    out = reconstruction_service.reconstruct_channel(
+        MagicMock(), 5, start=start, end=end, executed_by_person_id=7
+    )
+
+    assert out["left_out"] == 0
+    # Full calibration history loaded (no start/end filter on history)
+    get_hist.assert_called_once()
+    assert len(get_hist.call_args.args) == 2
+    # Scalar values loaded with [start, end]
+    assert get_vals.call_args.args[1:] == (5, start, end)
+    # Persisted with FunctionInfo metadata + start/end ISO UTC bounds
+    kwargs = upsert.call_args.kwargs
+    assert kwargs["method_name"] == "undo_adjustments"
+    assert kwargs["method_version"] == "1.0.0"
+    assert kwargs["method_author"] == "modelEAU"
+    assert kwargs["method_reference"] == "https://github.com/modelEAU/open_dateaubase"
+    assert kwargs["requires_calibration"] is True
+    assert kwargs["output_suffix"] == "RECON"
+    assert kwargs["description"]
+    params = upsert.call_args.args[2]
+    assert params["start"] == "2026-02-01T00:00:00Z"
+    assert params["end"] == "2026-02-10T23:59:00Z"
+    assert params["adjustments"] == [{"event_id": 4, "basis": "reported"}]
+    rebuilt_vals = upsert.call_args.args[3]
+    assert rebuilt_vals == [{"timestamp": scalar_rows[0]["timestamp"], "value": pytest.approx(10.0)}]
+
+
+def test_reconstruction_service_raises_when_no_values_in_range(monkeypatch):
+    from api.v1.services import reconstruction_service
+
+    monkeypatch.setattr(reconstruction_service.reconstruction_repository, "assert_reconstructable_channel", MagicMock())
+    monkeypatch.setattr(
+        reconstruction_service.calibration_repository,
+        "get_channel_calibration_history",
+        MagicMock(return_value={"channel_id": 5, "unit_id": 1, "events": []}),
+    )
+    monkeypatch.setattr(reconstruction_service.value_repository, "get_scalar_values", MagicMock(return_value=[]))
+
+    with pytest.raises(ValueError, match="no signal values"):
+        reconstruction_service.reconstruct_channel(MagicMock(), 5)
 
 
 def test_the_callers_person_is_the_one_their_membership_names():

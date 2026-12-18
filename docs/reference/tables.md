@@ -1167,6 +1167,10 @@ Records a single data-transformation step (outlier removal, interpolation, smoot
 | ExecutedDateTime | DATETIME2(7) | - |  | <span id="ExecutedDateTime"></span>UTC timestamp when this processing step was executed | - |
 | ExecutedByPerson_ID | INT | - |  | <span id="ExecutedByPerson_ID"></span>Person who ran or triggered this processing step. NULL for automated/unattended runs. | FK → [Person.Person_ID](#Person) |
 | Dataset_ID | INT | - |  | <span id="Dataset_ID"></span>The Dataset this processing step belongs to. NULL for steps that operate on a single channel without a named analysis context. Required for multivariate steps that consume or produce multiple channels. | FK → [Dataset.Dataset_ID](#Dataset) |
+| MethodAuthor | NVARCHAR(200) | - |  | <span id="MethodAuthor"></span>Author or organization that created the processing function (aligned with metEAUdata.FunctionInfo.author). | - |
+| MethodReference | NVARCHAR(500) | - |  | <span id="MethodReference"></span>Citation, DOI, or repository URL for the processing function (aligned with metEAUdata.FunctionInfo.reference). | - |
+| RequiresCalibration | BIT | - |  | <span id="RequiresCalibration"></span>Whether this processing method depends on channel calibration history (aligned with metEAUdata.FunctionInfo). | - |
+| OutputSuffix | NVARCHAR(50) | - |  | <span id="OutputSuffix"></span>Short suffix tag appended to derived series names produced by this method (aligned with metEAUdata.FunctionInfo.suffix). | - |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="QualityCode"></span>

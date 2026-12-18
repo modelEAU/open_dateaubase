@@ -4,23 +4,33 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, model_validator
 
-from open_dateaubase.ingestion_schemas import ValueItem
-from .common import UtcDatetimeOut
+from .common import UtcDatetime, UtcDatetimeOut
 
 
 class ReconstructedSeriesIn(BaseModel):
-    """The adjustments undone, and the signal that results."""
+    """Server-side reconstruction request: method identity and optional UTC bounds."""
 
-    method_parameters: dict
-    values: list[ValueItem] = Field(min_length=1)
+    model_config = ConfigDict(extra="forbid")
+
+    method_name: str = "undo_adjustments"
+    method_version: str = "1.0.0"
+    start: UtcDatetime | None = None
+    end: UtcDatetime | None = None
+
+    @model_validator(mode="after")
+    def _check_bounds(self) -> ReconstructedSeriesIn:
+        if self.start is not None and self.end is not None and self.start > self.end:
+            raise ValueError("start must not be after end.")
+        return self
 
 
 class ReconstructedSeriesOut(BaseModel):
     channel_id: int
     processing_step_id: int
     rows_written: int
+    left_out: int = 0
     status: Literal["created", "unchanged"]
 
 
@@ -28,4 +38,6 @@ class ReconstructedRunOut(BaseModel):
     channel_id: int
     processing_step_id: int
     executed_datetime: UtcDatetimeOut | None = None
+    method_name: str | None = None
+    method_version: str | None = None
     method_parameters: dict

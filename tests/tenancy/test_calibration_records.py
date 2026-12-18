@@ -503,3 +503,55 @@ def test_a_run_records_the_person_who_ran_it_and_a_repeat_by_another_changes_not
     executor = "SELECT ExecutedByPerson_ID FROM dbo.ProcessingStep WHERE ProcessingStep_ID = ?"
     assert again["status"] == "unchanged"
     assert _scalar(db, executor, first["processing_step_id"]) == ada
+
+
+def test_server_side_reconstruct_channel_persists_function_info_and_respects_bounds(db, world) -> None:
+    from api.v1.repositories import value_repository
+    from api.v1.services import reconstruction_service
+
+    # Record calibration adjustment + scalar observations
+    calibration_repository.upsert_curve(
+        db,
+        world.event,
+        {
+            "channel_id": world.channel,
+            "input_unit_id": MG_PER_L,
+            "input_min": 0.0,
+            "input_max": 100.0,
+            "coefficients": [{"power": 0, "value": -0.5}, {"power": 1, "value": 1.0}],
+        },
+    )
+    value_repository.insert_scalar_values(
+        db,
+        world.channel,
+        [
+            {"timestamp": datetime(2026, 4, 30, 12, 0, tzinfo=timezone.utc), "value": 5.0},
+            {"timestamp": datetime(2026, 5, 2, 12, 0, tzinfo=timezone.utc), "value": 9.5},
+            {"timestamp": datetime(2026, 5, 10, 12, 0, tzinfo=timezone.utc), "value": 11.5},
+        ],
+    )
+
+    out = reconstruction_service.reconstruct_channel(
+        db,
+        world.channel,
+        start=datetime(2026, 5, 1, 0, 0, tzinfo=timezone.utc),
+        end=datetime(2026, 5, 5, 0, 0, tzinfo=timezone.utc),
+        executed_by_person_id=None,
+    )
+    assert out["status"] == "created"
+    assert out["rows_written"] == 1
+    assert out["left_out"] == 0
+
+    row = db.cursor().execute(
+        "SELECT MethodName, MethodVersion, MethodAuthor, MethodReference, RequiresCalibration, OutputSuffix"
+        " FROM dbo.ProcessingStep WHERE ProcessingStep_ID = ?",
+        out["processing_step_id"],
+    ).fetchone()
+    assert tuple(row) == (
+        "undo_adjustments",
+        "1.0.0",
+        "modelEAU",
+        "https://github.com/modelEAU/open_dateaubase",
+        True,
+        "RECON",
+    )

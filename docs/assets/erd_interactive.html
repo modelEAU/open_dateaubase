@@ -4612,6 +4612,42 @@
           "description": "The Dataset this processing step belongs to. NULL for steps that operate on a single channel without a named analysis context. Required for multivariate steps that consume or produce multiple channels.\n"
         },
         {
+          "name": "MethodAuthor",
+          "sql_type": "NVARCHAR(200)",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": false,
+          "fk_target": null,
+          "description": "Author or organization that created the processing function (aligned with metEAUdata.FunctionInfo.author)."
+        },
+        {
+          "name": "MethodReference",
+          "sql_type": "NVARCHAR(500)",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": false,
+          "fk_target": null,
+          "description": "Citation, DOI, or repository URL for the processing function (aligned with metEAUdata.FunctionInfo.reference)."
+        },
+        {
+          "name": "RequiresCalibration",
+          "sql_type": "BIT",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": false,
+          "fk_target": null,
+          "description": "Whether this processing method depends on channel calibration history (aligned with metEAUdata.FunctionInfo)."
+        },
+        {
+          "name": "OutputSuffix",
+          "sql_type": "NVARCHAR(50)",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": false,
+          "fk_target": null,
+          "description": "Short suffix tag appended to derived series names produced by this method (aligned with metEAUdata.FunctionInfo.suffix)."
+        },
+        {
           "name": "OrgId",
           "sql_type": "INT",
           "is_pk": false,

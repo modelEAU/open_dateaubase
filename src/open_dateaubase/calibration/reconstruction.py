@@ -25,7 +25,7 @@ from typing import Any
 import numpy as np
 from numpy.polynomial import Polynomial
 
-from app.calibration_analysis import (
+from open_dateaubase.calibration.analysis import (
     CALIBRATION,
     Event,
     _of_kinds,
@@ -178,9 +178,12 @@ def pair_transform(
     return transform
 
 
-def parse_timestamp(text: str) -> datetime:
+def parse_timestamp(value: str | datetime) -> datetime:
     """A naive UTC datetime, as events carry theirs."""
-    parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if parsed.tzinfo is not None:
         parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
     return parsed
