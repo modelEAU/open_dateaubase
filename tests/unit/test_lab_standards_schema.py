@@ -28,7 +28,7 @@ from api.v1.schemas.ingestion import (
     SampleCreateRequest,
 )
 from tools.schema_migrate.loader import load_schema
-from tools.schema_migrate.render import render_create_script, render_seed_script
+from tools.schema_migrate.render import render_create_script, render_seed_script, resolve_dialect
 
 _TABLES_DIR = Path(__file__).parent.parent.parent / "schema_dictionary" / "tables"
 _WHEN = datetime(2026, 1, 5, tzinfo=timezone.utc)
@@ -90,7 +90,7 @@ class TestSamplingPointRule:
     @pytest.fixture
     def expression(self, schema) -> str:
         cks = {
-            c["name"]: c["expression"]
+            c["name"]: resolve_dialect(c["expression"], "mssql")
             for c in schema["Sample"]["table"].get("check_constraints", [])
         }
         assert "CK_Sample_KindOrSamplingPoint" in cks

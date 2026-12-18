@@ -2,6 +2,23 @@
 
 import re
 
+from .render import LOGICAL_TYPE_MAP, resolve_dialect
+
+ALLOWED_LOGICAL_TYPES: frozenset[str] = frozenset(LOGICAL_TYPE_MAP["mssql"])
+_REQUIRED_DIALECTS: tuple[str, ...] = ("mssql", "postgres")
+
+
+def _validate_dialect_expr(value: object, label: str, errors: list[str]) -> None:
+    """Validate a per-dialect expression mapping when provided as a dict."""
+    if not isinstance(value, dict):
+        return
+    for dialect in _REQUIRED_DIALECTS:
+        expr = value.get(dialect)
+        if not isinstance(expr, str) or not expr.strip():
+            errors.append(
+                f"{label}: dialect map is missing non-empty '{dialect}' expression."
+            )
+
 
 def _is_tenant_scoped(
     columns: list[str],
@@ -57,8 +74,10 @@ def validate_views(views: dict[str, dict]) -> list[str]:
     for view_name, data in views.items():
         v = data.get("view", {})
 
-        definition = (v.get("view_definition") or "").strip()
-        if not definition:
+        raw_def = v.get("view_definition") if v.get("view_definition") is not None else v.get("sql")
+        if isinstance(raw_def, dict):
+            _validate_dialect_expr(raw_def, f"{view_name}.view_definition", errors)
+        elif not isinstance(raw_def, str) or not raw_def.strip():
             errors.append(f"{view_name}: view_definition is missing or empty.")
 
         for col in v.get("columns", []) or []:
@@ -112,6 +131,15 @@ def validate_schema(schema: dict[str, dict]) -> list[str]:
         for col in columns:
             col_name = col.get("name", "<unnamed>")
             logical_type = col.get("logical_type", "")
+
+            if logical_type not in ALLOWED_LOGICAL_TYPES:
+                errors.append(
+                    f"{table_name}.{col_name}: unknown logical_type '{logical_type}'. "
+                    f"Allowed: {', '.join(sorted(ALLOWED_LOGICAL_TYPES))}."
+                )
+
+            if "computed" in col:
+                _validate_dialect_expr(col.get("computed"), f"{table_name}.{col_name}.computed", errors)
 
             # Check 5: identity only on integer/biginteger
             if col.get("identity") and logical_type not in ("integer", "biginteger"):
@@ -200,12 +228,22 @@ def validate_schema(schema: dict[str, dict]) -> list[str]:
         # ── Check 4: index columns exist ─────────────────────────────────────
         for idx in tbl.get("indexes", []) or []:
             idx_name = idx.get("name", "<unnamed>")
+            if "filter" in idx:
+                _validate_dialect_expr(idx.get("filter"), f"{table_name}.index.{idx_name}.filter", errors)
             for idx_col in idx.get("columns", []):
                 if idx_col not in col_names:
                     errors.append(
                         f"{table_name}: index '{idx_name}' references column "
                         f"'{idx_col}' which does not exist in the table's columns list."
                     )
+
+        for ck in tbl.get("check_constraints", []) or []:
+            ck_name = ck.get("name", "<unnamed>")
+            _validate_dialect_expr(ck.get("expression"), f"{table_name}.check.{ck_name}", errors)
+
+        shared_read = (tbl.get("row_level_security") or {}).get("shared_read")
+        if isinstance(shared_read, dict) and "exists" in shared_read:
+            _validate_dialect_expr(shared_read.get("exists"), f"{table_name}.rls.shared_read.exists", errors)
 
         # ── Check 4: unique_constraint columns exist ─────────────────────────
         for uq in tbl.get("unique_constraints", []) or []:
@@ -243,7 +281,7 @@ def validate_schema(schema: dict[str, dict]) -> list[str]:
                 idx_cols = idx.get("columns", []) or []
                 if pk_set and pk_set.issubset(idx_cols):
                     continue
-                filter_expr = idx.get("filter") or ""
+                filter_expr = resolve_dialect(idx.get("filter"), "mssql")
                 if not _is_tenant_scoped(idx_cols, col_by_name, table_columns, filter_expr):
                     errors.append(
                         f"{table_name}: unique index '{idx_name}' must include 'OrgId' "

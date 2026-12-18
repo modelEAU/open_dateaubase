@@ -15,7 +15,7 @@ import pytest
 
 from api.v1.repositories import ingestion_repository
 from tools.schema_migrate.loader import load_schema
-from tools.schema_migrate.render import render_create_script
+from tools.schema_migrate.render import render_create_script, resolve_dialect
 
 _ROOT = Path(__file__).parent.parent.parent
 _TABLES_DIR = _ROOT / "schema_dictionary" / "tables"
@@ -51,7 +51,7 @@ def test_parent_must_be_a_value_channel_of_the_same_interface(channel, schema):
     value_id = next(
         r["ChannelKind_ID"] for r in schema["ChannelKind"]["table"]["seed_data"] if r["Name"] == "Value"
     )
-    expression = cols["ParentChannelKind_ID"]["computed"]
+    expression = resolve_dialect(cols["ParentChannelKind_ID"]["computed"], "mssql")
     assert cols["ParentChannelKind_ID"]["persisted"] is True
     assert re.search(rf"ELSE {value_id} END", expression)
 
@@ -61,7 +61,7 @@ def test_check_keeps_value_and_derived_channels_parentless(channel, schema):
     value_id = next(
         r["ChannelKind_ID"] for r in schema["ChannelKind"]["table"]["seed_data"] if r["Name"] == "Value"
     )
-    assert check["expression"] == (
+    assert resolve_dialect(check["expression"], "mssql") == (
         f"[ParentChannel_ID] IS NULL OR ([ChannelKind_ID] <> {value_id} "
         "AND [ProducedByStep_ID] IS NULL AND [SignalInterface_ID] IS NOT NULL)"
     )
@@ -136,7 +136,10 @@ def test_computed_columns_are_not_form_fields():
 def test_a_channel_is_on_an_interface_or_produced_by_a_step_and_only_raw_channels_have_tags(channel, ddl):
     tag = next(c for c in channel["columns"] if c["name"] == "TagName")
     assert tag["nullable"] is True
-    checks = {c["name"]: c["expression"] for c in channel["check_constraints"]}
+    checks = {
+        c["name"]: resolve_dialect(c["expression"], "mssql")
+        for c in channel["check_constraints"]
+    }
     assert checks["CK_Channel_HasOrigin"] == "[SignalInterface_ID] IS NOT NULL OR [ProducedByStep_ID] IS NOT NULL"
     assert checks["CK_Channel_TagIffNotDerived"] == (
         "([ProducedByStep_ID] IS NULL AND [TagName] IS NOT NULL) "

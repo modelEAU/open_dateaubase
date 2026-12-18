@@ -307,13 +307,15 @@ class TestDat04UpdatedConstraintsAndMigrations:
         expected_cols: list[str],
         expected_filter: str | None,
     ) -> None:
+        from tools.schema_migrate.render import resolve_dialect
+
         schema = load_schema(TABLES_DIR)
         entries = {e["name"]: e for e in schema[table_name]["table"][kind]}
         entry = entries[name]
         assert entry["columns"] == expected_cols
         assert entry["columns"][0] == "OrgId"
         if expected_filter is not None:
-            assert entry["filter"] == expected_filter
+            assert resolve_dialect(entry["filter"], "mssql") == expected_filter
 
     def test_v290_create_and_migrations_include_orgid_keys(self) -> None:
         create_sql = CREATE_SQL.read_text(encoding="utf-8")

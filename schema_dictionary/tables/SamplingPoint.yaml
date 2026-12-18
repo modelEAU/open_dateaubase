@@ -24,11 +24,11 @@ table:
       description: "Name of the sampling location. For example: 'Inlet of R100', 'Clarifier outflow mixing tank' or 'upstream of primary settler'"
 
     - name: LatitudeWGS84
-      logical_type: float
+      logical_type: float64
       nullable: true
       description: "WGS84 latitude in decimal degrees. For example: 45.9070"
     - name: LongitudeWGS84
-      logical_type: float
+      logical_type: float64
       nullable: true
       description: "WGS84 longitude in decimal degrees. For example: -73.7833"
     - name: Description
@@ -67,7 +67,7 @@ table:
     - name: OrgId
       logical_type: integer
       nullable: false
-      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      default: session_org_id
       description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
       foreign_key:
         table: Organization
@@ -77,7 +77,9 @@ table:
 
   check_constraints:
     - name: CK_SamplingPoint_ValidRange
-      expression: "[ValidFrom] IS NULL OR [ValidTo] IS NULL OR [ValidTo] >= [ValidFrom]"
+      expression:
+        mssql: "[ValidFrom] IS NULL OR [ValidTo] IS NULL OR [ValidTo] >= [ValidFrom]"
+        postgres: '"ValidFrom" IS NULL OR "ValidTo" IS NULL OR "ValidTo" >= "ValidFrom"'
 
   indexes:
     - name: IX_SamplingPoint_OrgId

@@ -45,28 +45,54 @@ view:
     - name: SamplingPointName
       sql_data_type: NVARCHAR(200)
       description: "Name of the equipment's current SamplingPoint"
-  view_definition: |
-    SELECT
-        dlh.[DataAcquisitionSystem_ID]      AS DAS_ID,
-        das.[Name]                          AS DASName,
-        dlh.[Site_ID]                       AS DASSite_ID,
-        dsite.[Name]                        AS DASSiteName,
-        e.[Equipment_ID]                    AS Equipment_ID,
-        e.[Identifier]                      AS EquipmentName,
-        sp.[Site_ID]                        AS EquipmentSite_ID,
-        esite.[Name]                        AS EquipmentSiteName,
-        sp.[SamplingPoint_ID]               AS SamplingPoint_ID,
-        sp.[SamplingPoint]                  AS SamplingPointName
-    FROM [dbo].[DASLocationHistory] dlh
-    JOIN [dbo].[DataAcquisitionSystem] das ON das.[DataAcquisitionSystem_ID] = dlh.[DataAcquisitionSystem_ID]
-    JOIN [dbo].[SignalInterface] si        ON si.[DataAcquisitionSystem_ID] = dlh.[DataAcquisitionSystem_ID]
-    JOIN [dbo].[EquipmentWiringHistory] ewh ON ewh.[SignalInterface_ID] = si.[SignalInterface_ID]
-                                           AND ewh.[ValidTo] IS NULL
-    JOIN [dbo].[Equipment] e               ON e.[Equipment_ID] = ewh.[Equipment_ID]
-    JOIN [dbo].[EquipmentLocationHistory] elh ON elh.[Equipment_ID] = e.[Equipment_ID]
-                                           AND elh.[ValidTo] IS NULL
-    JOIN [dbo].[SamplingPoint] sp          ON sp.[SamplingPoint_ID] = elh.[SamplingPoint_ID]
-    LEFT JOIN [dbo].[Site] dsite           ON dsite.[Site_ID] = dlh.[Site_ID]
-    LEFT JOIN [dbo].[Site] esite           ON esite.[Site_ID] = sp.[Site_ID]
-    WHERE dlh.[ValidTo] IS NULL
-      AND sp.[Site_ID] <> dlh.[Site_ID]
+  view_definition:
+    mssql: |
+      SELECT
+          dlh.[DataAcquisitionSystem_ID]      AS DAS_ID,
+          das.[Name]                          AS DASName,
+          dlh.[Site_ID]                       AS DASSite_ID,
+          dsite.[Name]                        AS DASSiteName,
+          e.[Equipment_ID]                    AS Equipment_ID,
+          e.[Identifier]                      AS EquipmentName,
+          sp.[Site_ID]                        AS EquipmentSite_ID,
+          esite.[Name]                        AS EquipmentSiteName,
+          sp.[SamplingPoint_ID]               AS SamplingPoint_ID,
+          sp.[SamplingPoint]                  AS SamplingPointName
+      FROM [dbo].[DASLocationHistory] dlh
+      JOIN [dbo].[DataAcquisitionSystem] das ON das.[DataAcquisitionSystem_ID] = dlh.[DataAcquisitionSystem_ID]
+      JOIN [dbo].[SignalInterface] si        ON si.[DataAcquisitionSystem_ID] = dlh.[DataAcquisitionSystem_ID]
+      JOIN [dbo].[EquipmentWiringHistory] ewh ON ewh.[SignalInterface_ID] = si.[SignalInterface_ID]
+                                             AND ewh.[ValidTo] IS NULL
+      JOIN [dbo].[Equipment] e               ON e.[Equipment_ID] = ewh.[Equipment_ID]
+      JOIN [dbo].[EquipmentLocationHistory] elh ON elh.[Equipment_ID] = e.[Equipment_ID]
+                                             AND elh.[ValidTo] IS NULL
+      JOIN [dbo].[SamplingPoint] sp          ON sp.[SamplingPoint_ID] = elh.[SamplingPoint_ID]
+      LEFT JOIN [dbo].[Site] dsite           ON dsite.[Site_ID] = dlh.[Site_ID]
+      LEFT JOIN [dbo].[Site] esite           ON esite.[Site_ID] = sp.[Site_ID]
+      WHERE dlh.[ValidTo] IS NULL
+        AND sp.[Site_ID] <> dlh.[Site_ID]
+    postgres: |
+      SELECT
+          dlh."DataAcquisitionSystem_ID"      AS "DAS_ID",
+          das."Name"                          AS "DASName",
+          dlh."Site_ID"                       AS "DASSite_ID",
+          dsite."Name"                        AS "DASSiteName",
+          e."Equipment_ID"                    AS "Equipment_ID",
+          e."Identifier"                      AS "EquipmentName",
+          sp."Site_ID"                        AS "EquipmentSite_ID",
+          esite."Name"                        AS "EquipmentSiteName",
+          sp."SamplingPoint_ID"               AS "SamplingPoint_ID",
+          sp."SamplingPoint"                  AS "SamplingPointName"
+      FROM "dbo"."DASLocationHistory" dlh
+      JOIN "dbo"."DataAcquisitionSystem" das ON das."DataAcquisitionSystem_ID" = dlh."DataAcquisitionSystem_ID"
+      JOIN "dbo"."SignalInterface" si        ON si."DataAcquisitionSystem_ID" = dlh."DataAcquisitionSystem_ID"
+      JOIN "dbo"."EquipmentWiringHistory" ewh ON ewh."SignalInterface_ID" = si."SignalInterface_ID"
+                                             AND ewh."ValidTo" IS NULL
+      JOIN "dbo"."Equipment" e               ON e."Equipment_ID" = ewh."Equipment_ID"
+      JOIN "dbo"."EquipmentLocationHistory" elh ON elh."Equipment_ID" = e."Equipment_ID"
+                                             AND elh."ValidTo" IS NULL
+      JOIN "dbo"."SamplingPoint" sp          ON sp."SamplingPoint_ID" = elh."SamplingPoint_ID"
+      LEFT JOIN "dbo"."Site" dsite           ON dsite."Site_ID" = dlh."Site_ID"
+      LEFT JOIN "dbo"."Site" esite           ON esite."Site_ID" = sp."Site_ID"
+      WHERE dlh."ValidTo" IS NULL
+        AND sp."Site_ID" <> dlh."Site_ID"

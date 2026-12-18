@@ -40,12 +40,12 @@ table:
       logical_type: timestamp
       precision: 7
       nullable: false
-      default: "SYSUTCDATETIME()"
+      default: now_utc
       description: "UTC timestamp when the action occurred"
     - name: OrgId
       logical_type: integer
       nullable: false
-      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      default: session_org_id
       description: "Organization the event happened in; defaults to the session's organization and is enforced by row-level security"
       foreign_key:
         table: Organization

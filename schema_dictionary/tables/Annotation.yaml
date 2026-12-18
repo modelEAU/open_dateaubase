@@ -78,7 +78,7 @@ table:
       logical_type: timestamp
       precision: 7
       nullable: false
-      default: "SYSUTCDATETIME()"
+      default: now_utc
       description: "When this annotation was created"
     - name: ModifiedDateTime
       logical_type: timestamp
@@ -102,7 +102,7 @@ table:
     - name: OrgId
       logical_type: integer
       nullable: false
-      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      default: session_org_id
       description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
       foreign_key:
         table: Organization
@@ -110,7 +110,9 @@ table:
   primary_key: [Annotation_ID]
   check_constraints:
     - name: CK_Annotation_TimeRange
-      expression: "[EndTime] IS NULL OR [EndTime] >= [StartTime]"
+      expression:
+        mssql: "[EndTime] IS NULL OR [EndTime] >= [StartTime]"
+        postgres: '"EndTime" IS NULL OR "EndTime" >= "StartTime"'
   indexes:
     - name: IX_Annotation_Stream_Time
       columns: [Stream_ID, StartTime, EndTime]

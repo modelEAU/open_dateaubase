@@ -28,25 +28,48 @@ view:
     - name: ParentLabel
       sql_data_type: NVARCHAR(200)
       description: "Inactive parent's name (interface) or port identifier"
-  view_definition: |
-    SELECT
-        N'active-wiring->interface' AS ReferenceType,
-        ewh.[EquipmentWiringHistory_ID] AS WiringHistoryID,
-        ewh.[Equipment_ID]              AS EquipmentID,
-        si.[SignalInterface_ID]         AS ParentID,
-        si.[Name]                       AS ParentLabel
-    FROM [dbo].[EquipmentWiringHistory] ewh
-    JOIN [dbo].[SignalInterface] si ON si.[SignalInterface_ID] = ewh.[SignalInterface_ID]
-    WHERE ewh.[ValidTo] IS NULL
-      AND si.[IsActive] = 0
-    UNION ALL
-    SELECT
-        N'active-wiring->port'  AS ReferenceType,
-        ewh.[EquipmentWiringHistory_ID] AS WiringHistoryID,
-        ewh.[Equipment_ID]              AS EquipmentID,
-        sip.[SignalInterfacePort_ID]    AS ParentID,
-        sip.[PortIdentifier]            AS ParentLabel
-    FROM [dbo].[EquipmentWiringHistory] ewh
-    JOIN [dbo].[SignalInterfacePort] sip ON sip.[SignalInterfacePort_ID] = ewh.[SignalInterfacePort_ID]
-    WHERE ewh.[ValidTo] IS NULL
-      AND sip.[IsActive] = 0
+  view_definition:
+    mssql: |
+      SELECT
+          N'active-wiring->interface' AS ReferenceType,
+          ewh.[EquipmentWiringHistory_ID] AS WiringHistoryID,
+          ewh.[Equipment_ID]              AS EquipmentID,
+          si.[SignalInterface_ID]         AS ParentID,
+          si.[Name]                       AS ParentLabel
+      FROM [dbo].[EquipmentWiringHistory] ewh
+      JOIN [dbo].[SignalInterface] si ON si.[SignalInterface_ID] = ewh.[SignalInterface_ID]
+      WHERE ewh.[ValidTo] IS NULL
+        AND si.[IsActive] = 0
+      UNION ALL
+      SELECT
+          N'active-wiring->port'  AS ReferenceType,
+          ewh.[EquipmentWiringHistory_ID] AS WiringHistoryID,
+          ewh.[Equipment_ID]              AS EquipmentID,
+          sip.[SignalInterfacePort_ID]    AS ParentID,
+          sip.[PortIdentifier]            AS ParentLabel
+      FROM [dbo].[EquipmentWiringHistory] ewh
+      JOIN [dbo].[SignalInterfacePort] sip ON sip.[SignalInterfacePort_ID] = ewh.[SignalInterfacePort_ID]
+      WHERE ewh.[ValidTo] IS NULL
+        AND sip.[IsActive] = 0
+    postgres: |
+      SELECT
+          'active-wiring->interface'      AS "ReferenceType",
+          ewh."EquipmentWiringHistory_ID" AS "WiringHistoryID",
+          ewh."Equipment_ID"              AS "EquipmentID",
+          si."SignalInterface_ID"         AS "ParentID",
+          si."Name"                       AS "ParentLabel"
+      FROM "dbo"."EquipmentWiringHistory" ewh
+      JOIN "dbo"."SignalInterface" si ON si."SignalInterface_ID" = ewh."SignalInterface_ID"
+      WHERE ewh."ValidTo" IS NULL
+        AND si."IsActive" = FALSE
+      UNION ALL
+      SELECT
+          'active-wiring->port'           AS "ReferenceType",
+          ewh."EquipmentWiringHistory_ID" AS "WiringHistoryID",
+          ewh."Equipment_ID"              AS "EquipmentID",
+          sip."SignalInterfacePort_ID"    AS "ParentID",
+          sip."PortIdentifier"            AS "ParentLabel"
+      FROM "dbo"."EquipmentWiringHistory" ewh
+      JOIN "dbo"."SignalInterfacePort" sip ON sip."SignalInterfacePort_ID" = ewh."SignalInterfacePort_ID"
+      WHERE ewh."ValidTo" IS NULL
+        AND sip."IsActive" = FALSE

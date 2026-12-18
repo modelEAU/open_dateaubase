@@ -94,7 +94,7 @@ def generate_all_from_yaml(
     print(f"Generated tables documentation: {tables_path}")
 
     # Step 2: views.md
-    views_md = generate_views_markdown(views)
+    views_md = generate_views_markdown(views, platform=platform)
     views_path = docs_dir / "views.md"
     views_path.write_text(views_md, encoding="utf-8")
     print(f"Generated views documentation: {views_path}")
@@ -132,12 +132,19 @@ def generate_all_from_yaml(
             ver_meta = yaml.safe_load(fh)
         description = (ver_meta.get("description") or "").strip().replace("'", "''")
         with sql_path.open("a", encoding="utf-8") as fh:
-            fh.write(
-                f"\nGO\n"
-                f"-- Schema version stamp (from schema_dictionary/version.yaml)\n"
-                f"INSERT INTO [dbo].[SchemaVersion] ([Version], [Description])\n"
-                f"VALUES (N'{version}', N'{description}');\n"
-            )
+            if platform == "mssql":
+                fh.write(
+                    f"\nGO\n"
+                    f"-- Schema version stamp (from schema_dictionary/version.yaml)\n"
+                    f"INSERT INTO [dbo].[SchemaVersion] ([Version], [Description])\n"
+                    f"VALUES (N'{version}', N'{description}');\n"
+                )
+            else:
+                fh.write(
+                    f"\n-- Schema version stamp (from schema_dictionary/version.yaml)\n"
+                    f'INSERT INTO "dbo"."SchemaVersion" ("Version", "Description")\n'
+                    f"VALUES ('{version}', '{description}');\n"
+                )
 
     # Step 7: SQL seed script
     seed_script = render_seed_script(schema, version, platform)
@@ -153,9 +160,12 @@ def generate_all_from_yaml(
         print("Appended ParameterHasUnit rows to seed script")
 
     # Step 9: row-level security policy (loaded after all seeds)
-    if platform == "mssql":
+    if platform in ("mssql", "postgres"):
         security_path = sql_dir / f"v{version}_security_{platform}.sql"
-        security_path.write_text(render_security_policy_script(schema), encoding="utf-8")
+        security_path.write_text(
+            render_security_policy_script(schema, platform=platform),
+            encoding="utf-8",
+        )
         print(f"Generated SQL security script: {security_path}")
 
     # Step 10: Pydantic API base schemas

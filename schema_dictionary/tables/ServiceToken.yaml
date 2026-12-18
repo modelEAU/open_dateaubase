@@ -38,7 +38,7 @@ table:
       logical_type: timestamp
       precision: 7
       nullable: false
-      default: "SYSUTCDATETIME()"
+      default: now_utc
       description: "UTC timestamp when the token was created"
     - name: RevokedAt
       logical_type: timestamp

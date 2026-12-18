@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 from tools.schema_migrate.loader import load_schema
-from tools.schema_migrate.render import render_create_script
+from tools.schema_migrate.render import render_create_script, resolve_dialect
 
 _TABLES_DIR = Path(__file__).parent.parent.parent / "schema_dictionary" / "tables"
 
@@ -95,7 +95,7 @@ class TestChannelSharedPKDictionary:
             "Parameter_ID",
             "DataProvenanceKind_ID",
         ]
-        assert uq["filter"] == "[ProducedByStep_ID] IS NULL"
+        assert resolve_dialect(uq["filter"], "mssql") == "[ProducedByStep_ID] IS NULL"
 
 
 class TestChannelSharedPKDDL:

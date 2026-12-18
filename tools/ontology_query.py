@@ -94,9 +94,10 @@ def build_parameter_has_unit_inserts(schema: dict[str, Any], platform: str = "ms
                 )
             unit_ids.add(name_to_id[unit_name])
 
+        col_list = "[Parameter_ID], [Unit_ID]" if platform == "mssql" else '"Parameter_ID", "Unit_ID"'
         for uid in sorted(unit_ids):
             insert_lines.append(
-                f"INSERT INTO {full_table} ([Parameter_ID], [Unit_ID]) VALUES ({pid}, {uid});"
+                f"INSERT INTO {full_table} ({col_list}) VALUES ({pid}, {uid});"
             )
 
     if len(insert_lines) == 1:

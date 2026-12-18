@@ -26,8 +26,14 @@ def test_process_unit_kind_category_is_optional_and_constrained(schema):
     col = _cols(schema, "ProcessUnitKind")["Category"]
     assert col["logical_type"] == "string"
     assert col.get("nullable", True) is True
+    from tools.schema_migrate.render import resolve_dialect
+
     checks = schema["ProcessUnitKind"]["table"]["check_constraints"]
-    expr = next(c["expression"] for c in checks if "Category" in c["expression"])
+    expr = next(
+        resolve_dialect(c["expression"], "mssql")
+        for c in checks
+        if "Category" in resolve_dialect(c["expression"], "mssql")
+    )
     assert all(f"'{c}'" in expr for c in _CATEGORIES)
 
 

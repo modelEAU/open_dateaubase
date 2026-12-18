@@ -61,7 +61,7 @@ table:
     - name: OrgId
       logical_type: integer
       nullable: false
-      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      default: session_org_id
       description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
       foreign_key:
         table: Organization
@@ -72,7 +72,9 @@ table:
       columns: [Equipment_ID]
       unique: true
       description: "At most one active (ValidTo IS NULL) wiring row per equipment. Filtered index."
-      filter: "[ValidTo] IS NULL"
+      filter:
+        mssql: "[ValidTo] IS NULL"
+        postgres: '"ValidTo" IS NULL'
     - name: IX_EquipmentWiringHistory_Interface
       columns: [SignalInterface_ID, ValidFrom]
       unique: false
@@ -84,4 +86,6 @@ table:
 
   check_constraints:
     - name: CK_EquipmentWiringHistory_ValidRange
-      expression: "[ValidTo] IS NULL OR [ValidTo] > [ValidFrom]"
+      expression:
+        mssql: "[ValidTo] IS NULL OR [ValidTo] > [ValidFrom]"
+        postgres: '"ValidTo" IS NULL OR "ValidTo" > "ValidFrom"'

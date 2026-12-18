@@ -85,7 +85,7 @@ table:
     - name: OrgId
       logical_type: integer
       nullable: false
-      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      default: session_org_id
       description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
       foreign_key:
         table: Organization
@@ -96,10 +96,13 @@ table:
   unique_constraints:
     - name: UQ_CalibrationReading_Reference
       columns: [Event_ID, Channel_ID, ReferenceObservation_ID]
+      nulls_not_distinct: true
 
   check_constraints:
     - name: CK_CalibrationReading_RawSignal
-      expression: "([RawSignal] IS NULL AND [RawSignalUnit_ID] IS NULL) OR ([RawSignal] IS NOT NULL AND [RawSignalUnit_ID] IS NOT NULL)"
+      expression:
+        mssql: "([RawSignal] IS NULL AND [RawSignalUnit_ID] IS NULL) OR ([RawSignal] IS NOT NULL AND [RawSignalUnit_ID] IS NOT NULL)"
+        postgres: '("RawSignal" IS NULL AND "RawSignalUnit_ID" IS NULL) OR ("RawSignal" IS NOT NULL AND "RawSignalUnit_ID" IS NOT NULL)'
 
   indexes:
     - name: IX_CalibrationReading_Event

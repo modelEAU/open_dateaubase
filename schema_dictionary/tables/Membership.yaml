@@ -40,7 +40,7 @@ table:
       logical_type: timestamp
       precision: 7
       nullable: false
-      default: "SYSUTCDATETIME()"
+      default: now_utc
       description: "UTC timestamp when the membership was granted"
 
   primary_key: [Membership_ID]
@@ -59,4 +59,6 @@ table:
 
   check_constraints:
     - name: CK_Membership_Role
-      expression: "[Role] IN ('admin', 'member', 'guest')"
+      expression:
+        mssql: "[Role] IN ('admin', 'member', 'guest')"
+        postgres: '"Role" IN (''admin'', ''member'', ''guest'')'

@@ -61,7 +61,7 @@ table:
     - name: OrgId
       logical_type: integer
       nullable: false
-      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      default: session_org_id
       description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
       foreign_key:
         table: Organization
@@ -72,7 +72,9 @@ table:
       columns: [ControlLoop_ID]
       unique: true
       description: "At most one active (EndTime IS NULL) application per control loop. Filtered index."
-      filter: "[EndTime] IS NULL"
+      filter:
+        mssql: "[EndTime] IS NULL"
+        postgres: '"EndTime" IS NULL'
     - name: IX_ControlLoopApplication_OrgId
       columns: [OrgId]
 
@@ -80,4 +82,6 @@ table:
 
   check_constraints:
     - name: CK_ControlLoopApplication_TimeRange
-      expression: "[EndTime] IS NULL OR [EndTime] > [StartTime]"
+      expression:
+        mssql: "[EndTime] IS NULL OR [EndTime] > [StartTime]"
+        postgres: '"EndTime" IS NULL OR "EndTime" > "StartTime"'

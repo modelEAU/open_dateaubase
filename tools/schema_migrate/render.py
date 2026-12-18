@@ -41,6 +41,48 @@ LOGICAL_TYPE_MAP: dict[str, dict[str, str]] = {
 }
 
 
+_DEFAULT_TOKENS: dict[str, dict[str, str]] = {
+    "mssql": {
+        "now_utc": "SYSUTCDATETIME()",
+        "session_org_id": "CAST(SESSION_CONTEXT(N'OrgId') AS int)",
+        "session_user_id": "CAST(SESSION_CONTEXT(N'UserId') AS int)",
+    },
+    "postgres": {
+        "now_utc": "(NOW() AT TIME ZONE 'UTC')",
+        "session_org_id": "NULLIF(current_setting('app.org_id', true), '')::integer",
+        "session_user_id": "NULLIF(current_setting('app.user_id', true), '')::integer",
+    },
+}
+
+
+def resolve_dialect(value: object, platform: str) -> str:
+    """Resolve a scalar SQL expression or per-dialect mapping to a string."""
+    if value is None:
+        return ""
+    if isinstance(value, dict):
+        if platform not in value:
+            raise ValueError(f"Missing dialect '{platform}' in expression map: {list(value)}")
+        return str(value[platform] or "")
+    return str(value)
+
+
+def resolve_default(default: object, logical_type: str, platform: str) -> str:
+    """Resolve a column default (semantic token, boolean, or scalar) for ``platform``."""
+    if isinstance(default, str) and default in _DEFAULT_TOKENS[platform]:
+        if default == "now_utc" and logical_type == "timestamptz":
+            return "SYSDATETIMEOFFSET()" if platform == "mssql" else "CURRENT_TIMESTAMP"
+        return _DEFAULT_TOKENS[platform][default]
+    if str(default).upper() == "CURRENT_TIMESTAMP":
+        if logical_type == "timestamptz" and platform == "mssql":
+            return "SYSDATETIMEOFFSET()"
+        return "CURRENT_TIMESTAMP"
+    if isinstance(default, bool):
+        if platform == "postgres":
+            return "TRUE" if default else "FALSE"
+        return "1" if default else "0"
+    return str(default)
+
+
 def _q(identifier: str, platform: str) -> str:
     """Quote an SQL identifier for the target platform.
 
@@ -75,7 +117,7 @@ def render_column_type(col: dict, platform: str) -> str:
         if str(max_length).lower() == "max":
             if platform == "mssql":
                 return "NVARCHAR(MAX)"
-            return "VARCHAR(MAX)"
+            return "TEXT"
         return f"{base}({max_length})"
 
     if logical == "decimal":
@@ -88,6 +130,8 @@ def render_column_type(col: dict, platform: str) -> str:
     if logical in ("timestamp", "timestamptz"):
         precision = col.get("precision")
         if precision is not None:
+            if platform == "postgres":
+                precision = min(int(precision), 6)
             return f"{base}({precision})"
         return base
 
@@ -113,14 +157,14 @@ def render_column_def(col: dict, platform: str) -> str:
         SQL fragment suitable for use inside CREATE TABLE or ALTER TABLE ADD.
     """
     nullable = col.get("nullable", True)
-    expression = col.get("computed")
+    expression = resolve_dialect(col.get("computed"), platform)
     if expression:
-        if platform != "mssql":
-            raise ValueError(f"computed column {col['name']} is only supported on mssql")
-        persisted = " PERSISTED" if col.get("persisted") else ""
         not_null = "" if nullable else " NOT NULL"
         declared = render_column_type(col, platform)
-        return f"{_q(col['name'], platform)} AS (CAST({expression} AS {declared})){persisted}{not_null}"
+        if platform == "mssql":
+            persisted = " PERSISTED" if col.get("persisted") else ""
+            return f"{_q(col['name'], platform)} AS (CAST({expression} AS {declared})){persisted}{not_null}"
+        return f"{_q(col['name'], platform)} {declared} GENERATED ALWAYS AS ({expression}) STORED{not_null}"
 
     parts: list[str] = [_q(col["name"], platform), render_column_type(col, platform)]
 
@@ -144,16 +188,8 @@ def render_column_def(col: dict, platform: str) -> str:
 
     default = col.get("default")
     if default is not None:
-        if str(default).upper() == "CURRENT_TIMESTAMP":
-            logical = col.get("logical_type", "")
-            if logical == "timestamptz" and platform == "mssql":
-                parts.append("DEFAULT SYSDATETIMEOFFSET()")
-            else:
-                parts.append("DEFAULT CURRENT_TIMESTAMP")
-        elif isinstance(default, bool):
-            parts.append(f"DEFAULT {1 if default else 0}")
-        else:
-            parts.append(f"DEFAULT {default}")
+        resolved_default = resolve_default(default, col.get("logical_type", ""), platform)
+        parts.append(f"DEFAULT {resolved_default}")
 
     return " ".join(parts)
 
@@ -190,15 +226,16 @@ def _render_create_table(table_name: str, table_dict: dict, platform: str) -> st
     for uq in unique_constraints:
         uq_name = uq.get("name", "")
         uq_cols = ", ".join(_q(c, platform) for c in uq["columns"])
-        col_defs.append(f"    CONSTRAINT {_q(uq_name, platform)} UNIQUE ({uq_cols})")
+        nnd = " NULLS NOT DISTINCT" if (platform == "postgres" and uq.get("nulls_not_distinct")) else ""
+        col_defs.append(f"    CONSTRAINT {_q(uq_name, platform)} UNIQUE{nnd} ({uq_cols})")
 
     for ck in check_constraints:
         ck_name = ck.get("name", "")
-        expr = ck.get("expression", "")
+        expr = resolve_dialect(ck.get("expression"), platform)
         col_defs.append(f"    CONSTRAINT {_q(ck_name, platform)} CHECK ({expr})")
 
     body = ",\n".join(col_defs)
-    full_table = _q(f"{schema}.{table_name}", platform) if platform == "postgres" else f"{_q(schema, platform)}.{_q(table_name, platform)}"
+    full_table = f"{_q(schema, platform)}.{_q(table_name, platform)}"
     return f"CREATE TABLE {full_table} (\n{body}\n);"
 
 
@@ -258,9 +295,10 @@ def _render_add_unique(table_name: str, uq: dict, table_dict: dict, platform: st
     tbl = table_dict["table"]
     schema = tbl.get("schema", "dbo")
     cols = ", ".join(_q(c, platform) for c in uq["columns"])
+    nnd = " NULLS NOT DISTINCT" if (platform == "postgres" and uq.get("nulls_not_distinct")) else ""
     return (
         f"ALTER TABLE {_q(schema, platform)}.{_q(table_name, platform)} "
-        f"ADD CONSTRAINT {_q(uq['name'], platform)} UNIQUE ({cols});"
+        f"ADD CONSTRAINT {_q(uq['name'], platform)} UNIQUE{nnd} ({cols});"
     )
 
 
@@ -277,9 +315,10 @@ def _render_drop_unique(table_name: str, uq: dict, table_dict: dict, platform: s
 def _render_add_check(table_name: str, ck: dict, table_dict: dict, platform: str) -> str:
     tbl = table_dict["table"]
     schema = tbl.get("schema", "dbo")
+    expr = resolve_dialect(ck.get("expression"), platform)
     return (
         f"ALTER TABLE {_q(schema, platform)}.{_q(table_name, platform)} "
-        f"ADD CONSTRAINT {_q(ck['name'], platform)} CHECK ({ck.get('expression', '')});"
+        f"ADD CONSTRAINT {_q(ck['name'], platform)} CHECK ({expr});"
     )
 
 
@@ -330,7 +369,7 @@ def _render_delete_seed_rows(
     if not pk or not rows:
         return ""
     schema = tbl.get("schema", "dbo")
-    ids = ", ".join(_render_seed_value(row[pk]) for row in rows if pk in row)
+    ids = ", ".join(_render_seed_value(row[pk], platform) for row in rows if pk in row)
     return (
         f"DELETE FROM {_q(schema, platform)}.{_q(table_name, platform)} "
         f"WHERE {_q(pk, platform)} IN ({ids});"
@@ -343,9 +382,13 @@ def _render_create_index(table_name: str, idx: dict, table_dict: dict, platform:
     idx_name = idx["name"]
     cols = ", ".join(_q(c, platform) for c in idx["columns"])
     unique = "UNIQUE " if idx.get("unique") else ""
-    # Optional filtered/partial index: a raw SQL predicate. Identical syntax
-    # for MSSQL filtered indexes and PostgreSQL partial indexes.
-    where = f" WHERE {idx['filter']}" if idx.get("filter") else ""
+    filter_expr = resolve_dialect(idx.get("filter"), platform)
+    where = f" WHERE {filter_expr}" if filter_expr else ""
+    nnd = (
+        " NULLS NOT DISTINCT"
+        if (platform == "postgres" and idx.get("unique") and idx.get("nulls_not_distinct"))
+        else ""
+    )
 
     if platform == "mssql":
         return (
@@ -354,7 +397,7 @@ def _render_create_index(table_name: str, idx: dict, table_dict: dict, platform:
         )
     return (
         f'CREATE {unique}INDEX "{idx_name}" '
-        f'ON "{schema}"."{table_name}" ({cols}){where};'
+        f'ON "{schema}"."{table_name}" ({cols}){nnd}{where};'
     )
 
 
@@ -596,7 +639,7 @@ def render_migration(
     # CREATE (OR ALTER) VIEW must be the sole statement in its sqlcmd batch on
     # MSSQL, so each one gets wrapped in its own GO...GO block.
     if old_views and diff.dropped_views:
-        for view_name in reversed(_order_views_by_dependency(old_views)):
+        for view_name in reversed(_order_views_by_dependency(old_views, platform)):
             if view_name in diff.dropped_views:
                 if platform == "mssql":
                     fwd.append("GO")
@@ -604,7 +647,7 @@ def render_migration(
                 if platform == "mssql":
                     fwd.append("GO")
     if new_views:
-        for view_name in _order_views_by_dependency(new_views):
+        for view_name in _order_views_by_dependency(new_views, platform):
             if view_name in diff.new_views or view_name in diff.altered_views:
                 if platform == "mssql":
                     fwd.append("GO")
@@ -785,7 +828,7 @@ def render_migration(
 
     # 13. Views: undo — drop what forward created, restore old definitions
     if new_views and diff.new_views:
-        for view_name in reversed(_order_views_by_dependency(new_views)):
+        for view_name in reversed(_order_views_by_dependency(new_views, platform)):
             if view_name in diff.new_views:
                 if platform == "mssql":
                     rbk.append("GO")
@@ -793,7 +836,7 @@ def render_migration(
                 if platform == "mssql":
                     rbk.append("GO")
     if old_views:
-        for view_name in _order_views_by_dependency(old_views):
+        for view_name in _order_views_by_dependency(old_views, platform):
             if view_name in diff.altered_views or view_name in diff.dropped_views:
                 if platform == "mssql":
                     rbk.append("GO")
@@ -827,6 +870,12 @@ def render_create_script(
         f"-- Generated: {now}",
         "",
     ]
+
+    if platform == "postgres":
+        schemas = sorted({(doc["table"].get("schema") or "dbo") for doc in schema.values()} or {"dbo"})
+        for sch in schemas:
+            lines.append(f"CREATE SCHEMA IF NOT EXISTS {_q(sch, platform)};")
+        lines.append("")
 
     sorted_tables = _sort_tables_fk_safe(sorted(schema.keys()), schema)
 
@@ -862,7 +911,7 @@ def render_create_view(view_name: str, view_dict: dict, platform: str) -> str:
     """
     v = view_dict["view"]
     schema = v.get("schema", "dbo")
-    definition = (v.get("view_definition") or "").strip()
+    definition = resolve_dialect(v.get("view_definition") or v.get("sql"), platform).strip()
 
     full_view = (
         f"[{schema}].[{view_name}]" if platform == "mssql"
@@ -895,7 +944,7 @@ def render_drop_view(view_name: str, view_dict: dict, platform: str) -> str:
     return f"DROP VIEW {full_view};"
 
 
-def _order_views_by_dependency(views: dict[str, dict]) -> list[str]:
+def _order_views_by_dependency(views: dict[str, dict], platform: str = "mssql") -> list[str]:
     """View names in creation order: a view that selects from another comes after it.
 
     SQL Server resolves view references at CREATE (OR ALTER) time — there is no
@@ -908,7 +957,8 @@ def _order_views_by_dependency(views: dict[str, dict]) -> list[str]:
     names = list(views)
 
     def _definition(name: str) -> str:
-        return (views[name].get("view", {}).get("view_definition") or "")
+        v = views[name].get("view", {})
+        return resolve_dialect(v.get("view_definition") or v.get("sql"), platform)
 
     deps = {
         name: {
@@ -952,7 +1002,7 @@ def render_create_script_with_views(
 
     if views:
         view_lines: list[str] = ["", "-- Views"]
-        for view_name in _order_views_by_dependency(views):
+        for view_name in _order_views_by_dependency(views, platform):
             if platform == "mssql":
                 view_lines.append("GO")
             view_lines.append(render_create_view(view_name, views[view_name], platform))
@@ -962,28 +1012,31 @@ def render_create_script_with_views(
     return sql + "\n"
 
 
-def _render_seed_value(value: object) -> str:
+def _render_seed_value(value: object, platform: str = "mssql") -> str:
     """Convert a Python YAML value to an SQL literal.
 
     Args:
         value: Python value from a seed_data row dict.
+        platform: ``'mssql'`` or ``'postgres'``.
 
     Returns:
         SQL literal string:
         - ``None``  → ``NULL``
-        - ``bool``  → ``1`` or ``0``  (MSSQL BIT)
+        - ``bool``  → ``1`` / ``0`` on MSSQL, ``TRUE`` / ``FALSE`` on PostgreSQL
         - ``int`` / ``float`` → decimal string
-        - ``str``   → ``N'...'`` with single-quotes escaped as ``''``
+        - ``str``   → ``N'...'`` on MSSQL, ``'...'`` on PostgreSQL
     """
     if value is None:
         return "NULL"
     if isinstance(value, bool):
+        if platform == "postgres":
+            return "TRUE" if value else "FALSE"
         return "1" if value else "0"
     if isinstance(value, (int, float)):
         return str(value)
     # str
     escaped = str(value).replace("'", "''")
-    return f"N'{escaped}'"
+    return f"N'{escaped}'" if platform == "mssql" else f"'{escaped}'"
 
 
 def _render_insert_block(
@@ -1020,24 +1073,39 @@ def _render_insert_block(
 
     lines: list[str] = [f"-- {table_name}"]
 
-    if has_identity:
+    if has_identity and platform == "mssql":
         lines.append(f"SET IDENTITY_INSERT {full_table} ON;")
 
-    # Collect declared column names so build-time-only keys are silently dropped.
-    declared_cols: set[str] = {col["name"] for col in tbl.get("columns", []) or []}
+    # Collect declared column names and logical types so build-time-only keys are dropped.
+    col_types: dict[str, str] = {
+        col["name"]: col.get("logical_type", "") for col in tbl.get("columns", []) or []
+    }
 
     for row in seed_rows:
         # Filter to only declared column keys (drops e.g. manual_units)
-        filtered = {k: v for k, v in row.items() if k in declared_cols}
+        filtered = {k: v for k, v in row.items() if k in col_types}
         if platform == "mssql":
             cols = ", ".join(f"[{col}]" for col in filtered)
         else:
             cols = ", ".join(f'"{col}"' for col in filtered)
-        vals = ", ".join(_render_seed_value(v) for v in filtered.values())
+        rendered_vals: list[str] = []
+        for col_name, v in filtered.items():
+            if platform == "postgres" and col_types.get(col_name) == "boolean" and isinstance(v, int) and not isinstance(v, bool):
+                v = bool(v)
+            rendered_vals.append(_render_seed_value(v, platform))
+        vals = ", ".join(rendered_vals)
         lines.append(f"INSERT INTO {full_table} ({cols}) VALUES ({vals});")
 
     if has_identity:
-        lines.append(f"SET IDENTITY_INSERT {full_table} OFF;")
+        if platform == "mssql":
+            lines.append(f"SET IDENTITY_INSERT {full_table} OFF;")
+        else:
+            pk = (tbl.get("primary_key") or [None])[0]
+            if pk:
+                lines.append(
+                    f"SELECT setval(pg_get_serial_sequence('{full_table}', '{pk}'), "
+                    f'COALESCE((SELECT MAX("{pk}") FROM {full_table}), 1));'
+                )
 
     return "\n".join(lines)
 
@@ -1126,10 +1194,90 @@ def _shared_read(schema: dict[str, dict], table: str) -> dict | None:
     return (schema[table]["table"].get("row_level_security") or {}).get("shared_read")
 
 
-def render_security_policy_script(schema: dict[str, dict]) -> str:
-    """Render the MSSQL row-level security policy for organization-scoped tables.
+def _render_postgres_security_policy_script(schema: dict[str, dict]) -> str:
+    """Render PostgreSQL row-level security DDL for organization-scoped tables."""
+    owners, children = org_scoped_tables(schema)
+    session_org = "NULLIF(current_setting('app.org_id', true), '')::integer"
+    lines: list[str] = [
+        "-- Row-level security: generated from schema_dictionary/tables/*.yaml",
+        "",
+    ]
 
-    A session sees and writes only rows whose ``OrgId`` equals
+    for table in owners:
+        tbl_schema = schema[table]["table"].get("schema", "dbo")
+        full_tbl = f'"{tbl_schema}"."{table}"'
+        lines.append(f"ALTER TABLE {full_tbl} ENABLE ROW LEVEL SECURITY;")
+        lines.append(f"ALTER TABLE {full_tbl} FORCE ROW LEVEL SECURITY;")
+        shared = _shared_read(schema, table)
+        if shared:
+            exists_sql = " ".join(resolve_dialect(shared["exists"], "postgres").split())
+            lines.append(
+                f"CREATE POLICY org_read ON {full_tbl} FOR SELECT "
+                f'USING ("{ORG_COLUMN}" = {session_org} OR EXISTS ({exists_sql}));'
+            )
+            lines.append(
+                f"CREATE POLICY org_insert ON {full_tbl} FOR INSERT "
+                f'WITH CHECK ("{ORG_COLUMN}" = {session_org});'
+            )
+            lines.append(
+                f"CREATE POLICY org_update ON {full_tbl} FOR UPDATE "
+                f'USING ("{ORG_COLUMN}" = {session_org}) '
+                f'WITH CHECK ("{ORG_COLUMN}" = {session_org});'
+            )
+            lines.append(
+                f"CREATE POLICY org_delete ON {full_tbl} FOR DELETE "
+                f'USING ("{ORG_COLUMN}" = {session_org});'
+            )
+        else:
+            lines.append(
+                f"CREATE POLICY org_isolation ON {full_tbl} FOR ALL "
+                f'USING ("{ORG_COLUMN}" = {session_org}) '
+                f'WITH CHECK ("{ORG_COLUMN}" = {session_org});'
+            )
+        lines.append("")
+
+    for table, (parent, fk) in sorted(children.items()):
+        tbl_schema = schema[table]["table"].get("schema", "dbo")
+        parent_schema = schema[parent]["table"].get("schema", "dbo")
+        full_tbl = f'"{tbl_schema}"."{table}"'
+        full_parent = f'"{parent_schema}"."{parent}"'
+        pk = schema[parent]["table"]["primary_key"][0]
+        lines.append(f"ALTER TABLE {full_tbl} ENABLE ROW LEVEL SECURITY;")
+        lines.append(f"ALTER TABLE {full_tbl} FORCE ROW LEVEL SECURITY;")
+        own_check = (
+            f'EXISTS (SELECT 1 FROM {full_parent} AS p '
+            f'WHERE p."{pk}" = "{table}"."{fk}" AND p."{ORG_COLUMN}" = {session_org})'
+        )
+        if _shared_read(schema, parent):
+            read_check = (
+                f'EXISTS (SELECT 1 FROM {full_parent} AS p '
+                f'WHERE p."{pk}" = "{table}"."{fk}")'
+            )
+            lines.append(f"CREATE POLICY org_read ON {full_tbl} FOR SELECT USING ({read_check});")
+            lines.append(f"CREATE POLICY org_insert ON {full_tbl} FOR INSERT WITH CHECK ({own_check});")
+            lines.append(
+                f"CREATE POLICY org_update ON {full_tbl} FOR UPDATE "
+                f"USING ({own_check}) WITH CHECK ({own_check});"
+            )
+            lines.append(f"CREATE POLICY org_delete ON {full_tbl} FOR DELETE USING ({own_check});")
+        else:
+            lines.append(
+                f"CREATE POLICY org_isolation ON {full_tbl} FOR ALL "
+                f"USING ({own_check}) WITH CHECK ({own_check});"
+            )
+        lines.append("")
+
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def render_security_policy_script(schema: dict[str, dict], platform: str = "mssql") -> str:
+    """Render the row-level security policy for organization-scoped tables.
+
+    Args:
+        schema: Full schema dict from ``load_schema``.
+        platform: ``'mssql'`` or ``'postgres'``.
+
+    On MSSQL, a session sees and writes only rows whose ``OrgId`` equals
     ``SESSION_CONTEXT(N'OrgId')``; an unstamped session sees nothing. Child
     tables re-apply their parent's predicate inside their own, because a
     predicate function's lookups are not themselves filtered by row-level
@@ -1141,6 +1289,11 @@ def render_security_policy_script(schema: dict[str, dict]) -> str:
     columns, passed as ``@<column>``) finds a row. Writes, deletes included,
     stay with the owning organization.
     """
+    if platform == "postgres":
+        return _render_postgres_security_policy_script(schema)
+    if platform != "mssql":
+        raise ValueError(f"Unsupported platform '{platform}' for security policy script.")
+
     owners, children = org_scoped_tables(schema)
     session_org = f"CAST(SESSION_CONTEXT(N'{ORG_COLUMN}') AS int)"
     lines: list[str] = [
@@ -1165,6 +1318,7 @@ def render_security_policy_script(schema: dict[str, dict]) -> str:
             continue
         cols = _column_defs_by_name(schema[table])
         params = ", ".join(f"@{c} {render_column_type(cols[c], 'mssql')}" for c in shared["columns"])
+        exists_sql = " ".join(resolve_dialect(shared["exists"], "mssql").split())
         lines += [
             f"CREATE FUNCTION rls.fn_read_{table}(@{ORG_COLUMN} int, {params})",
             "RETURNS TABLE",
@@ -1172,7 +1326,7 @@ def render_security_policy_script(schema: dict[str, dict]) -> str:
             "AS RETURN",
             "    SELECT 1 AS allowed",
             f"    WHERE @{ORG_COLUMN} = {session_org}",
-            f"       OR EXISTS ({' '.join(shared['exists'].split())});",
+            f"       OR EXISTS ({exists_sql});",
             "GO",
             "",
         ]

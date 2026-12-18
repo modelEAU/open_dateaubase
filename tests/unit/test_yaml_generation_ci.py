@@ -182,13 +182,14 @@ def test_channel_location_view_exposes_resolution_discriminators() -> None:
     """F6: vw_ChannelLocationAtTime must carry Resolution + LocationResolution so a
     NULL SamplingPoint from a broken chain is distinguishable from a genuine absence."""
     import yaml as _yaml
+    from tools.schema_migrate.render import resolve_dialect
 
     doc = _yaml.safe_load(
         (VIEWS_DIR / "vw_ChannelLocationAtTime.yaml").read_text(encoding="utf-8")
     )["view"]
     col_names = {c["name"] for c in doc["columns"]}
     assert {"Resolution", "LocationResolution"} <= col_names, col_names
-    definition = doc["view_definition"]
+    definition = resolve_dialect(doc["view_definition"], "mssql")
     # the location leg discriminates the three broken/absent/resolved cases
     for token in ("no-equipment", "no-location", "LocationResolution"):
         assert token in definition, f"missing {token!r} in view definition"
@@ -202,7 +203,7 @@ def test_views_emitted_after_views_they_reference() -> None:
     vw_ChannelResolved. Guard the dependency-ordered emit.
     """
     from tools.schema_migrate.loader import load_schema, load_views
-    from tools.schema_migrate.render import render_create_script_with_views
+    from tools.schema_migrate.render import render_create_script_with_views, resolve_dialect
 
     views = load_views(VIEWS_DIR)
     schema = load_schema(TABLES_DIR)
@@ -211,7 +212,7 @@ def test_views_emitted_after_views_they_reference() -> None:
     # Position of each "CREATE ... VIEW [dbo].[name]" in the script.
     pos = {name: sql.index(f"[dbo].[{name}]") for name in views}
     for name, vdoc in views.items():
-        definition = vdoc.get("view", {}).get("view_definition") or ""
+        definition = resolve_dialect(vdoc.get("view", {}).get("view_definition"), "mssql")
         for other in views:
             if other != name and re.search(rf"\b{re.escape(other)}\b", definition):
                 assert pos[other] < pos[name], (
