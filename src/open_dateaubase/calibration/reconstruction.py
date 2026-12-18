@@ -28,6 +28,8 @@ from numpy.polynomial import Polynomial
 from open_dateaubase.calibration.analysis import (
     CALIBRATION,
     Event,
+    _invert_grid,
+    _invert_polynomial,
     _of_kinds,
     _when,
     curve_polynomial,
@@ -37,8 +39,6 @@ from open_dateaubase.calibration.analysis import (
 
 REPORTED = "reported"
 ESTIMATED = "estimated"
-_GRID_POINTS = 2001
-_NEWTON_STEPS = 3
 
 
 @dataclass(frozen=True)
@@ -72,33 +72,10 @@ class Undo:
             self._grid()
 
     def _grid(self) -> tuple[np.ndarray, np.ndarray]:
-        if self.low is None or self.high is None:
-            raise ValueError(
-                f"{self.label}: a degree {self.polynomial.degree()} curve needs its "
-                "input range (InputMin and InputMax) to be inverted."
-            )
-        xs = np.linspace(self.low, self.high, _GRID_POINTS)
-        ys = self.polynomial(xs)
-        steps = np.diff(ys)
-        if not (np.all(steps > 0) or np.all(steps < 0)):
-            raise ValueError(
-                f"{self.label}: the curve is not monotonic over its input range "
-                f"[{self.low:g}, {self.high:g}], so it has no unique inverse."
-            )
-        return xs, ys
+        return _invert_grid(self.polynomial, self.low, self.high, self.label)
 
     def __call__(self, values: np.ndarray) -> np.ndarray:
-        if self.polynomial.degree() == 1:
-            offset, slope = self.polynomial.coef[0], self.polynomial.coef[1]
-            return (values - offset) / slope
-        xs, ys = self._grid()
-        if ys[0] > ys[-1]:
-            xs, ys = xs[::-1], ys[::-1]
-        found = np.interp(values, ys, xs, left=np.nan, right=np.nan)
-        slope = self.polynomial.deriv()
-        for _ in range(_NEWTON_STEPS):
-            found = found - (self.polynomial(found) - values) / slope(found)
-        return found
+        return _invert_polynomial(self.polynomial, values, self.low, self.high, self.label)
 
 
 Step = Apply | Undo

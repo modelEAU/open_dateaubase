@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from math import sqrt
 from typing import Any
 
+import numpy as np
 from numpy.polynomial import Polynomial
 
 Event = Mapping[str, Any]
@@ -20,6 +21,9 @@ Event = Mapping[str, Any]
 CALIBRATION = "Calibration"
 VALIDATION = "Validation"
 CLEANING = "Cleaning"
+
+_GRID_POINTS = 2001
+_NEWTON_STEPS = 3
 
 # Changes a sensor value of an event before it is compared with a reference.
 SensorTransform = Callable[[Event, float], float | None]
@@ -186,40 +190,180 @@ def fouling_bias(event: Event) -> float | None:
     return _mean([found - left for found, left in pairs]) if pairs else None
 
 
-def _adjustment_step(event: Event, unit_id: int | None) -> float | None:
-    """What the event changed in the channel's unit: as left minus as found, or, with no
-    as-left reading, what the reported correction curve does to the as-found values."""
-    pairs = _paired(event)
-    if pairs:
-        return _mean([left - found for found, left in pairs])
-    curve = event.get("curve")
-    if not curve or is_transfer_curve(curve, unit_id):
+def _invert_grid(
+    polynomial: Polynomial, low: float | None, high: float | None, label: str = "Curve"
+) -> tuple[np.ndarray, np.ndarray]:
+    """Sample a degree > 1 polynomial over ``[low, high]`` and verify strict monotonicity."""
+    poly = polynomial.trim()
+    if low is None or high is None:
+        raise ValueError(
+            f"{label}: a degree {poly.degree()} curve needs its "
+            "input range (InputMin and InputMax) to be inverted."
+        )
+    xs = np.linspace(low, high, _GRID_POINTS)
+    ys = poly(xs)
+    steps = np.diff(ys)
+    if not (np.all(steps > 0) or np.all(steps < 0)):
+        raise ValueError(
+            f"{label}: the curve is not monotonic over its input range "
+            f"[{low:g}, {high:g}], so it has no unique inverse."
+        )
+    return xs, ys
+
+
+def _invert_polynomial(
+    polynomial: Polynomial,
+    values: np.ndarray,
+    low: float | None = None,
+    high: float | None = None,
+    label: str = "Curve",
+) -> np.ndarray:
+    """Invert ``polynomial`` on ``values``: exact for a line, grid + Newton otherwise."""
+    poly = polynomial.trim()
+    degree = poly.degree()
+    if degree < 1:
+        raise ValueError(f"{label}: a constant curve cannot be inverted.")
+    if degree == 1:
+        offset, slope = float(poly.coef[0]), float(poly.coef[1])
+        if slope == 0.0:
+            raise ValueError(f"{label}: a constant curve cannot be inverted.")
+        return (values - offset) / slope
+    xs, ys = _invert_grid(poly, low, high, label)
+    if ys[0] > ys[-1]:
+        xs, ys = xs[::-1], ys[::-1]
+    found = np.interp(values, ys, xs, left=np.nan, right=np.nan)
+    slope = poly.deriv()
+    with np.errstate(divide="ignore", invalid="ignore"):
+        for _ in range(_NEWTON_STEPS):
+            found = found - (poly(found) - values) / slope(found)
+    return found
+
+
+@dataclass(frozen=True)
+class _ActiveCurve:
+    polynomial: Polynomial
+    low: float | None = None
+    high: float | None = None
+
+    def compose_linear(self, offset: float, slope: float) -> _ActiveCurve:
+        return _ActiveCurve(Polynomial([offset, slope])(self.polynomial), self.low, self.high)
+
+
+def _as_found_values(event: Event) -> list[float]:
+    return [r["as_found_value"] for r in event["readings"] if r.get("as_found_value") is not None]
+
+
+def _curve_step(
+    next_curve: _ActiveCurve,
+    prev_curve: _ActiveCurve | None,
+    found: Sequence[float],
+) -> float | None:
+    """Incremental shift ``next_curve(prev_curve^-1(found)) - found`` at check-point readings."""
+    if prev_curve is None or not found:
         return None
-    found = [
-        r["as_found_value"] for r in event["readings"] if r.get("as_found_value") is not None
+    found_arr = np.asarray(found, dtype=float)
+    try:
+        raw_arr = _invert_polynomial(
+            prev_curve.polynomial, found_arr, prev_curve.low, prev_curve.high
+        )
+    except ValueError:
+        return None
+    deltas = [
+        float(next_curve.polynomial(float(raw))) - float(obs)
+        for obs, raw in zip(found_arr, raw_arr)
+        if not np.isnan(raw)
     ]
-    if not found:
-        return None
-    polynomial = curve_polynomial(curve)
-    return _mean([float(polynomial(x)) - x for x in found])
+    return _mean(deltas) if deltas else None
+
+
+def _sensor_adjustments(
+    events: Sequence[Event], kinds: Sequence[str], unit_id: int | None
+) -> list[Adjustment]:
+    adjustments: list[Adjustment] = []
+    total = 0.0
+    active_correction = _ActiveCurve(Polynomial([0.0, 1.0]))
+    active_transfer: tuple[int, _ActiveCurve] | None = None
+
+    for event in _of_kinds(events, kinds):
+        pairs = _paired(event)
+        curve = event.get("curve")
+        has_curve = bool(curve and curve.get("coefficients"))
+
+        step: float | None = _mean([left - found for found, left in pairs]) if pairs else None
+
+        if has_curve:
+            assert curve is not None
+            next_curve = _ActiveCurve(
+                curve_polynomial(curve), curve.get("input_min"), curve.get("input_max")
+            )
+            if is_transfer_curve(curve, unit_id):
+                input_unit = curve.get("input_unit_id")
+                prev_transfer = (
+                    active_transfer[1]
+                    if active_transfer is not None and active_transfer[0] == input_unit
+                    else None
+                )
+                if not pairs:
+                    step = _curve_step(next_curve, prev_transfer, _as_found_values(event))
+                if input_unit is not None:
+                    active_transfer = (input_unit, next_curve)
+            else:
+                if not pairs:
+                    step = _curve_step(next_curve, active_correction, _as_found_values(event))
+                active_correction = next_curve
+                active_transfer = None
+        elif pairs:
+            change = estimated_parameters(event)
+            if change is not None and change.offset is not None and change.slope is not None:
+                active_correction = active_correction.compose_linear(change.offset, change.slope)
+                if active_transfer is not None:
+                    active_transfer = (
+                        active_transfer[0],
+                        active_transfer[1].compose_linear(change.offset, change.slope),
+                    )
+
+        if step is not None:
+            total += step
+            adjustments.append(Adjustment(event["event_id"], _when(event), step, total))
+
+    return adjustments
 
 
 def cumulative_adjustment(
     events: Sequence[Event], mode: Mode, unit_id: int | None = None
 ) -> list[Adjustment]:
-    """Running total of what each event changed, estimated from readings.
+    """Running sum of incremental per-event shifts evaluated at each event's check-point readings.
 
-    Sensor drift: as left minus as found (or the reported curve's effect on the as-found
-    values). Fouling drift: the fouling each cleaning removed, as found minus as left.
+    Sensor drift (``mode.reference == "reference"``):
+        * Paired readings (both ``as_found_value`` and ``as_left_value``): step is
+          ``mean(as_left - as_found)``. When no reported curve is present, the linear
+          change estimated from the readings is composed onto the active curve; when a
+          reported curve is present, the active curve updates to that reported curve.
+        * Reported correction curve without ``as_left``: stored curves are absolute
+          (``CalibrationCurve``), so the previous active correction curve :math:`p_{k-1}`
+          (initially the identity :math:`y = x`) is inverted on each ``as_found`` reading
+          to recover the uncorrected input :math:`x_{\\text{raw}} = p_{k-1}^{-1}(x_{\\text{found}})`,
+          and the incremental step is :math:`\\text{mean}(p_k(x_{\\text{raw}}) - x_{\\text{found}})`.
+          Non-invertible previous curves or readings outside the curve's valid range are
+          skipped rather than raising.
+        * Transfer curves (``input_unit_id != unit_id``): tracked separately per input unit
+          so they are never misinterpreted as correction curves; a transfer curve without
+          ``as_left`` is skipped unless a prior transfer curve with the same input unit is
+          already active.
+        * Because each step is evaluated at that event's check-point readings, when
+          calibration standards vary across slope changes the cumulative sum reflects
+          check-point deltas rather than a shift at a single fixed concentration.
+
+    Fouling drift (``mode.reference == "as_left"``):
+        Running sum of the fouling each cleaning removed, ``mean(as_found - as_left)``.
     """
+    if mode.reference != "as_left":
+        return _sensor_adjustments(events, mode.kinds, unit_id)
+
     adjustments: list[Adjustment] = []
     total = 0.0
     for event in _of_kinds(events, mode.kinds):
-        step = (
-            fouling_bias(event)
-            if mode.reference == "as_left"
-            else _adjustment_step(event, unit_id)
-        )
+        step = fouling_bias(event)
         if step is None:
             continue
         total += step

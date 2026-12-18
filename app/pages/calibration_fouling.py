@@ -263,6 +263,13 @@ def main() -> None:
     st.markdown(
         f"**{mode_name}** — {_summary_line(pairs, adjustments, unit, mode.total_label, mode.error_label)}"
     )
+    if mode.reference == "reference":
+        st.caption(
+            "Cumulative adjustment sums incremental per-event shifts evaluated at each event's "
+            "check-point readings (relative to the previous active curve when no as-left reading "
+            "is recorded); when calibration standards vary across slope changes, the sum reflects "
+            "check-point deltas."
+        )
 
     tol = tolerance or None
     st.subheader(mode.heading)
