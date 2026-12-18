@@ -55,11 +55,11 @@ def test_calibration_package_has_no_ui_api_or_db_imports() -> None:
 
 
 def test_undo_adjustments_is_registered_with_meteaudata_metadata() -> None:
-    spec = get_method("undo_adjustments", "1.0.0")
+    spec = get_method("undo_adjustments", "2.0.0")
     assert isinstance(spec, FunctionInfo)
     assert ReconstructionMethod is FunctionInfo
     assert spec.name == "undo_adjustments"
-    assert spec.version == "1.0.0"
+    assert spec.version == "2.0.0"
     assert spec.author == "modelEAU"
     assert spec.reference == "https://github.com/modelEAU/open_dateaubase"
     assert spec.requires_calibration is True
@@ -70,7 +70,7 @@ def test_undo_adjustments_is_registered_with_meteaudata_metadata() -> None:
 
 def test_list_methods_includes_undo_adjustments() -> None:
     methods = list_methods()
-    assert any(m.name == "undo_adjustments" and m.version == "1.0.0" for m in methods)
+    assert any(m.name == "undo_adjustments" and m.version == "2.0.0" for m in methods)
 
 
 @pytest.mark.parametrize(
@@ -85,8 +85,15 @@ def test_get_method_raises_value_error_for_unknown_method_or_version(name: str, 
         get_method(name, version)
 
 
+@pytest.mark.parametrize("superseded", ["1", "1.0.0"])
+def test_superseded_undo_adjustments_versions_are_not_served(superseded: str) -> None:
+    """Earlier versions inverted curves differently; a new run must not reuse their stamp."""
+    with pytest.raises(ValueError, match="Unknown reconstruction method"):
+        get_method("undo_adjustments", superseded)
+
+
 def test_undo_adjustments_fn_handles_utc_datetimes_and_counts_left_out() -> None:
-    spec = get_method("undo_adjustments", "1.0.0")
+    spec = get_method("undo_adjustments", "2.0.0")
     events = [
         {
             "event_id": 10,
@@ -133,7 +140,7 @@ def test_record_processing_persists_function_info_metadata() -> None:
     step_id = record_processing(
         source_metadata_ids=[5],
         method_name="undo_adjustments",
-        method_version="1.0.0",
+        method_version="2.0.0",
         operation_kind_id=8,
         method_parameters={"adjustments": []},
         executed_at=datetime(2026, 2, 1, 0, 0, tzinfo=timezone.utc),

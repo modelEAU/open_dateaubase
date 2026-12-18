@@ -508,7 +508,7 @@ def test_a_reconstruction_request_cannot_name_who_ran_it_or_supply_values():
 
     default_req = ReconstructedSeriesIn.model_validate({})
     assert default_req.method_name == "undo_adjustments"
-    assert default_req.method_version == "1.0.0"
+    assert default_req.method_version == "2.0.0"
     assert default_req.start is None
     assert default_req.end is None
 
@@ -645,7 +645,7 @@ def test_reconstruction_service_computes_server_side_with_bounds(monkeypatch):
     # Persisted with FunctionInfo metadata + start/end ISO UTC bounds
     kwargs = upsert.call_args.kwargs
     assert kwargs["method_name"] == "undo_adjustments"
-    assert kwargs["method_version"] == "1.0.0"
+    assert kwargs["method_version"] == "2.0.0"
     assert kwargs["method_author"] == "modelEAU"
     assert kwargs["method_reference"] == "https://github.com/modelEAU/open_dateaubase"
     assert kwargs["requires_calibration"] is True
