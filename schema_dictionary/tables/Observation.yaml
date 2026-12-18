@@ -76,6 +76,17 @@ table:
       foreign_key:
         table: ValueKind
         column: ValueKind_ID
+    - name: LabAnalysisKey
+      logical_type: integer
+      nullable: false
+      computed:
+        mssql: "ISNULL([LabAnalysis_ID], 0)"
+        postgres: 'COALESCE("LabAnalysis_ID", 0)'
+      persisted: true
+      description: >
+        Derived, never written: LabAnalysis_ID, or 0 for a sensor observation.
+        Referenced with Observation_ID by payload tables that copy the lab
+        analysis, so the copy is checked for sensor rows too.
     - name: OrgId
       logical_type: integer
       nullable: false
@@ -88,6 +99,8 @@ table:
   unique_constraints:
     - name: UQ_Observation_Obs_Kind
       columns: [Observation_ID, ValueKind_ID]
+    - name: UQ_Observation_LabAnalysisKey
+      columns: [Observation_ID, LabAnalysisKey]
   check_constraints:
     - name: CK_Observation_Source
       expression:

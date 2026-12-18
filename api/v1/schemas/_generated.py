@@ -858,7 +858,7 @@ class ValueBinningAxisBase(BaseModel):
 
 
 class ValueImageBase(BaseModel):
-    """Image measurement payload for a single Observation. One row per Observation of DataType='Image'. Stores metadata about image dimensions, format, and storage location. Channel and Timestamp are resolved via the Observation table."""
+    """Image measurement payload for a single Observation. One row per Observation of DataType='Image'. Stores metadata about image dimensions, format, and storage location. Channel and Timestamp are resolved via the Observation table. Lab images also carry their lab analysis identity (LabAnalysis_ID, AnalysisSeries_ID, Sample_ID), copied from LabAnalysis and held consistent by composite foreign keys, so the database can reject the same image of the same sample being recorded twice in one analysis series."""
 
     observation_id: int = Field(description='Links this image to its Observation (channel + timestamp). Acts as both PK and FK — one image per observation.')
     image_width: int = Field(description='Width of the image in pixels')
@@ -870,6 +870,10 @@ class ValueImageBase(BaseModel):
     storage_path: str = Field(max_length=1000, description='Full path or URI to the stored image file')
     thumbnail: bytes | None = Field(default=None, description='Optional thumbnail image stored inline as binary')
     quality_code: int | None = Field(default=None, description='Quality flag for this image')
+    image_sha256: bytes | None = Field(default=None, description='SHA-256 digest of the stored image file bytes. Written on every insert; NULL only for images stored before the digest was recorded, until they are backfilled from the stored files.')
+    lab_analysis_id: int | None = Field(default=None, description="Copy of Observation.LabAnalysis_ID: the lab analysis this image is the result of. NULL for sensor images. FK_ValueImage_ObservationSource forces it to equal the Observation's value, NULL included.")
+    analysis_series_id: int | None = Field(default=None, description='Copy of LabAnalysis.AnalysisSeries_ID, held consistent by FK_ValueImage_LabAnalysis. NULL for sensor images.')
+    sample_id: int | None = Field(default=None, description='Copy of LabAnalysis.Sample_ID, held consistent by FK_ValueImage_LabAnalysis. NULL for sensor images.')
 
 
 class ValueKindBase(BaseModel):

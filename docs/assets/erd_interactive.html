@@ -3880,6 +3880,15 @@
           "description": "Payload kind (1=Scalar, 2=Vector, 3=Matrix, 4=Image). For sensor observations must match the Channel's ValueKind; for lab observations must match the AnalysisSeries's ValueKind.\n"
         },
         {
+          "name": "LabAnalysisKey",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": true,
+          "fk_target": null,
+          "description": "Derived, never written: LabAnalysis_ID, or 0 for a sensor observation. Referenced with Observation_ID by payload tables that copy the lab analysis, so the copy is checked for sensor rows too.\n"
+        },
+        {
           "name": "OrgId",
           "sql_type": "INT",
           "is_pk": false,
@@ -6090,7 +6099,7 @@
     {
       "id": "ValueImage",
       "label": "ValueImage",
-      "description": "Image measurement payload for a single Observation. One row per Observation of DataType='Image'. Stores metadata about image dimensions, format, and storage location. Channel and Timestamp are resolved via the Observation table.\n",
+      "description": "Image measurement payload for a single Observation. One row per Observation of DataType='Image'. Stores metadata about image dimensions, format, and storage location. Channel and Timestamp are resolved via the Observation table. Lab images also carry their lab analysis identity (LabAnalysis_ID, AnalysisSeries_ID, Sample_ID), copied from LabAnalysis and held consistent by composite foreign keys, so the database can reject the same image of the same sample being recorded twice in one analysis series.\n",
       "fields": [
         {
           "name": "Observation_ID",
@@ -6181,6 +6190,51 @@
           "is_required": false,
           "fk_target": "QualityCode.QualityCode_ID",
           "description": "Quality flag for this image"
+        },
+        {
+          "name": "ImageSha256",
+          "sql_type": "VARBINARY(32)",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": false,
+          "fk_target": null,
+          "description": "SHA-256 digest of the stored image file bytes. Written on every insert; NULL only for images stored before the digest was recorded, until they are backfilled from the stored files.\n"
+        },
+        {
+          "name": "LabAnalysis_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": false,
+          "fk_target": null,
+          "description": "Copy of Observation.LabAnalysis_ID: the lab analysis this image is the result of. NULL for sensor images. FK_ValueImage_ObservationSource forces it to equal the Observation's value, NULL included.\n"
+        },
+        {
+          "name": "AnalysisSeries_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": false,
+          "fk_target": null,
+          "description": "Copy of LabAnalysis.AnalysisSeries_ID, held consistent by FK_ValueImage_LabAnalysis. NULL for sensor images.\n"
+        },
+        {
+          "name": "Sample_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": false,
+          "fk_target": null,
+          "description": "Copy of LabAnalysis.Sample_ID, held consistent by FK_ValueImage_LabAnalysis. NULL for sensor images.\n"
+        },
+        {
+          "name": "LabAnalysisKey",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": true,
+          "fk_target": null,
+          "description": "Derived, never written: LabAnalysis_ID, or 0 for a sensor image. Paired with Observation_ID in FK_ValueImage_ObservationSource so the image's lab analysis always matches its Observation's, including the sensor case where both are NULL.\n"
         },
         {
           "name": "ValueKind_ID",
