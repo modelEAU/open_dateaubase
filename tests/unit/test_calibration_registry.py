@@ -46,7 +46,7 @@ def test_calibration_package_has_no_ui_api_or_db_imports() -> None:
                 if root in FORBIDDEN_IMPORTS:
                     offenders.append(f"{py_file.name}:{node.lineno}: from {node.module} import ...")
 
-    assert offenders == [], f"Forbidden imports in calibration core:\n" + "\n".join(offenders)
+    assert offenders == [], "Forbidden imports in calibration core:\n" + "\n".join(offenders)
 
 
 # ---------------------------------------------------------------------------

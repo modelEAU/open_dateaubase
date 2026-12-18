@@ -1,4 +1,4 @@
-"""Security regression tests for SEC-08 (GitHub issue #112).
+"""Password hashing, login rate limiting and token revocation.
 
 Covers:
 - PBKDF2-HMAC-SHA256 >= 600,000 iterations and transparent legacy re-hash on login
@@ -26,6 +26,7 @@ from api.config import settings
 from api.database import get_db
 from api.main import app
 from api.v1.endpoints import setup
+from api.v1.errors import AuthenticationError
 from api.v1.rate_limit import SlidingWindowRateLimiter, auth_rate_limiter
 from api.v1.services.auth_service import (
     JWT_AUDIENCE,
@@ -258,9 +259,9 @@ class TestJwtHardeningAndRevocation:
             secret,
             algorithm="HS256",
         )
-        with pytest.raises(Exception):
+        with pytest.raises(AuthenticationError):
             svc._decode_token(bad_iss)
-        with pytest.raises(Exception):
+        with pytest.raises(AuthenticationError):
             svc._decode_token(bad_aud)
 
     @pytest.mark.no_auth_override

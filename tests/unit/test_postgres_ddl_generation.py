@@ -1,4 +1,4 @@
-"""Regression tests for portable YAML dictionary and PostgreSQL DDL generation (DAT-06)."""
+"""The YAML dictionary is portable and renders PostgreSQL DDL."""
 
 from __future__ import annotations
 

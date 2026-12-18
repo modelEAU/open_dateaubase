@@ -6,7 +6,7 @@ import pyodbc
 
 
 def get_unlinked_channels(conn: pyodbc.Connection) -> list[dict]:
-    """Return raw channels that carry observations but have no active wiring (F5)."""
+    """Return raw channels that carry observations but have no active wiring."""
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -35,7 +35,7 @@ def get_inactive_parent_references(
     signal_interface_id: int | None = None,
     signal_interface_port_id: int | None = None,
 ) -> list[dict]:
-    """Return active wiring rows still pointing at a soft-deleted interface/port (F11)."""
+    """Return active wiring rows still pointing at a soft-deleted interface/port."""
     sql = """
         SELECT ReferenceType, WiringHistoryID, EquipmentID, ParentID, ParentLabel
         FROM [dbo].[vw_InactiveParentReferences]

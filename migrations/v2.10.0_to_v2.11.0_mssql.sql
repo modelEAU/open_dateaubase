@@ -2,7 +2,7 @@
 -- Platform: mssql
 -- Rollback: v2.10.0_to_v2.11.0_mssql_rollback.sql
 --
--- ARC-03 (#105): Add metEAUdata-aligned FunctionInfo metadata columns to
+-- Add metEAUdata-aligned FunctionInfo metadata columns to
 -- dbo.ProcessingStep:
 --   - MethodAuthor (NVARCHAR(200) NULL)
 --   - MethodReference (NVARCHAR(500) NULL)
