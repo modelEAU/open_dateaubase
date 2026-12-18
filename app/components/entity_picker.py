@@ -11,70 +11,28 @@ guess is their decision, which is the whole point of asking.
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Callable
 
 import streamlit as st
 
 from app import api_client as api
 from app.components.crud_form import render_form_field, validate_required_fields
+from app.components.fk_options import (
+    FORM_ENTITY as _FORM_ENTITY,
+    NEEDS_PARENT as _NEEDS_PARENT,
+    LookupFn,
+    can_create_from_name as can_create_from_name,
+    create_from_name as create_from_name,
+    id_of as _id_of,
+    resolve_fk_options as _resolve_fk_options,
+)
 from app.components.form_specs import get_form_fields
-from app.components.generic_crud import _resolve_fk_options
 from app.components.measurement_builder import label_key, suggest
-from app.components.schema_registry import load_table
 
 CHOOSE = "— choose —"
-
-#: fk_table -> (form slug, api_client create function, the form's name field).
-#: Neither the form's shape nor the create signature is uniform across entities,
-#: so this cannot be derived. A table absent from here is still pickable, just
-#: not creatable — Person, whose name is two fields, is deliberately absent.
-_FORM_ENTITY = {
-    "SamplingPoint": ("sampling_location", "create_sampling_location", "name"),
-    "Parameter": ("parameter", "create_parameter", "parameter"),
-    "Unit": ("unit", "create_unit", "unit"),
-    "Laboratory": ("laboratory", "create_laboratory", "name"),
-    "SampleKind": ("sample_kind", "create_sample_kind", "name"),
-    "SampleMaterialKind": ("sample_material_kind", "create_sample_material_kind", "name"),
-    "SampleCollectionKind": (
-        "sample_collection_kind",
-        "create_sample_collection_kind",
-        "name",
-    ),
-    "Equipment": ("equipment", "create_equipment", "identifier"),
-    "Campaign": ("campaign", "create_campaign", "name"),
-    "Procedures": ("procedure", "create_procedure", "procedure_name"),
-    "QualityCode": ("quality_code", "create_quality_code", "name"),
-    "DataAcquisitionSystem": ("das", "create_das", "name"),
-    "SignalInterface": ("signal_interface", "create_signal_interface", "name"),
-}
-
-#: Entities that belong to a parent the form deliberately leaves to the page.
-_NEEDS_PARENT = {"SamplingPoint", "SignalInterface"}
 
 #: Only one create form is open at a time: the forms are built from field names,
 #: so two of the same entity's forms on one page would collide on widget id.
 _OPEN = "entity_picker::open"
-
-LookupFn = Callable[[str], list[dict]]
-
-
-def can_create_from_name(fk_table: str) -> bool:
-    """Whether a row of this table can be made from its name alone."""
-    entry = _FORM_ENTITY.get(fk_table)
-    if entry is None or fk_table in _NEEDS_PARENT:
-        return False
-    slug, _, name_field = entry
-    return not [
-        f for f in get_form_fields(slug) if f.get("required") and f["name"] != name_field
-    ]
-
-
-def create_from_name(fk_table: str, name: str, lookup: LookupFn) -> int:
-    """Create one row of a name-only entity and return its id."""
-    _, create_fn, name_field = _FORM_ENTITY[fk_table]
-    getattr(api, create_fn)({name_field: name})
-    api.clear_lookup_caches()
-    return _id_of(lookup, fk_table, name)
 
 
 def entity_picker(
@@ -205,18 +163,3 @@ def _parent_input(key: str, fk_table: str) -> int | None:
             )
         )
     return None
-
-
-def _id_of(lookup: LookupFn, fk_table: str, name: str) -> int:
-    """One name's id, read back from the lookup — after a create as well.
-
-    ponytail: a round trip rather than trusting the create response's shape,
-    which differs per endpoint. Read the id off the response instead if this
-    ever shows up in a profile.
-    """
-    key = label_key(fk_table)
-    pk = load_table(fk_table).pk_field
-    for row in lookup(fk_table):
-        if str(row.get(key)) == name:
-            return row[pk]
-    raise KeyError(f"{name!r} is not in the {fk_table} lookup")

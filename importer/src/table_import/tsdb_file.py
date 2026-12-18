@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 
 import pandas as pd
 
-from table_import.data_file import DataFile
+from table_import.file_base import DataFile
 from table_import.tables import ValueTable
 
 _STRUCT_FORMAT = "<qqBBBBd"

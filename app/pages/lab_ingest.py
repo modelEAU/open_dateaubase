@@ -28,30 +28,21 @@ try:
 except ImportError:
     from backports import zoneinfo  # type: ignore[no-retype]
 
-
-def _lab_timezone_selector(key: str) -> zoneinfo.ZoneInfo:
-    """Show the browser's timezone (read-only) and record it under ``key``.
-
-    The experiment happens where the user is, so the zone is inferred from the
-    browser (``st.context.timezone``) rather than picked — one less thing to get
-    wrong. The name is stored in session_state so the UTC conversion downstream
-    keeps working.
-    """
-    tz_name = st.context.timezone or "UTC"
-    try:
-        tz = zoneinfo.ZoneInfo(tz_name)
-    except Exception:  # unknown/legacy zone name → safe default
-        tz_name, tz = "UTC", zoneinfo.ZoneInfo("UTC")
-    st.session_state[key] = tz_name
-    st.text_input(
-        "Timezone",
-        value=tz_name,
-        disabled=True,
-        help="Timezone inferred from your browser. Timestamps are converted to UTC on submit.",
-    )
-    return tz
-
 from app.auth import current_person_id
+from app.components.ingest_common import (
+    auto_series_name as _auto_series_name,
+    browser_timezone_input as _lab_timezone_selector,
+    build_grid_measurements_pure,
+    build_lab_ingest_payload,
+    coerce_grid_df as _coerce,
+    grid_dtypes as _grid_dtypes,
+    grid_groups as _grid_groups,
+    grid_value_columns as _grid_value_columns,
+    image_series as _image_series,
+    lookup_series_parts,
+    series_short_label,
+    unique_sps_from_series,
+)
 from app.components.labels import NONE_LABEL
 from app.components.kind_select import kind_options, kind_select, select_or_none
 from app.components.param_unit import unit_select
@@ -181,71 +172,13 @@ def _reset_form() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Value-kind descriptions
-# ---------------------------------------------------------------------------
-
-_VALUE_KIND_LABELS = {1: "Scalar", 2: "Vector", 3: "Matrix", 4: "Image"}
-
-# ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
 
-def _auto_series_name(param: str | None, sp_label: str | None) -> str:
-    if param and sp_label:
-        return f"{param}@{sp_label}"
-    return ""
-
-
 def _series_short_label(s: dict) -> str:
     """Short label for a series tab."""
-    pk = ""
-    for p in _parameters:
-        if p["parameter_id"] == s.get("parameter_id"):
-            pk = p.get("parameter_name", "")
-            break
-    sp_label = ""
-    for sp in _sp:
-        if sp["sampling_point_id"] == s.get("sampling_point_id"):
-            sp_label = sp.get("label", "")
-            break
-    unit = ""
-    for u in _units:
-        if u["unit_id"] == s.get("unit_id"):
-            unit = u.get("unit", "")
-            break
-    vk = _VALUE_KIND_LABELS.get(s.get("value_kind_id", 1), "?")
-    return f"{pk}@{sp_label} ({unit}, {vk})"
-
-
-def _has_value(v) -> bool:
-    if v is None:
-        return False
-    if isinstance(v, str):
-        return bool(v.strip())
-    try:
-        if pd.isna(v):  # covers float NaN and pd.NaT (datetime columns coerce to NaT)
-            return False
-    except (TypeError, ValueError):
-        pass
-    return True
-
-
-def _localize_to_utc(dt) -> str | None:
-    """Convert a data_editor DatetimeColumn cell to a UTC ISO string.
-
-    Cells come back tz-naive; treat them as being in the browser timezone
-    captured by the header's TZ field (same assumption the old per-sample
-    date/time inputs made).
-    """
-    if not _has_value(dt):
-        return None
-    if hasattr(dt, "to_pydatetime"):
-        dt = dt.to_pydatetime()
-    if dt.tzinfo is None:
-        tz_name = st.session_state.get("lab_exp_tz") or "UTC"
-        dt = dt.replace(tzinfo=zoneinfo.ZoneInfo(tz_name))
-    return dt.astimezone(timezone.utc).isoformat()
+    return series_short_label(s, _parameters, _sp, _units)
 
 
 
@@ -577,26 +510,7 @@ def _render_header() -> None:
 def _render_series_table(sess: dict) -> None:
     """Display the currently assigned series with remove buttons."""
     for i, s in enumerate(sess["series"]):
-        pk = next(
-            (
-                p["parameter_name"]
-                for p in _parameters
-                if p["parameter_id"] == s.get("parameter_id")
-            ),
-            "?",
-        )
-        sp_label = next(
-            (
-                sp["label"]
-                for sp in _sp
-                if sp["sampling_point_id"] == s.get("sampling_point_id")
-            ),
-            "?",
-        )
-        unit = next(
-            (u["unit"] for u in _units if u["unit_id"] == s.get("unit_id")), "?"
-        )
-        vk = _VALUE_KIND_LABELS.get(s.get("value_kind_id", 1), "?")
+        pk, sp_label, unit, vk = lookup_series_parts(s, _parameters, _sp, _units)
         col_a, col_b, col_c = st.columns([4, 1, 1])
         with col_a:
             st.caption(f"**{s.get('name', '')}** — {pk} @ {sp_label} ({unit}, {vk})")
@@ -649,72 +563,6 @@ def _render_add_series_row(sess: dict) -> None:
 # grouped by sampling point (D1). Samples are created automatically at
 # submit time from populated rows — see _build_grid_measurements.
 # ---------------------------------------------------------------------------
-
-
-def _grid_groups(sess: dict) -> dict[int, list[dict]]:
-    """Non-image series grouped by sampling point, in first-seen order."""
-    groups: dict[int, list[dict]] = {}
-    for s in _grid_series(sess):
-        sp_id = s.get("sampling_point_id")
-        if sp_id is not None:
-            groups.setdefault(sp_id, []).append(s)
-    return groups
-
-
-def _grid_value_columns(series_list: list[dict]) -> dict[str, dict]:
-    """Map data_editor column key -> series dict, for a group's value columns."""
-    return {f"val_{s['analysis_series_id']}": s for s in series_list}
-
-
-_SAMPLE_META_DTYPES = {
-    "sample_label": "object",
-    "sample_kind": "object",
-    "sample_material": "object",
-    "start": "datetime64[ns]",
-    "end": "datetime64[ns]",
-    "collection_kind": "object",
-    "equipment": "object",
-}
-
-
-def _coerce(df: pd.DataFrame, dtypes: dict[str, str]) -> pd.DataFrame:
-    """Coerce ``df`` to the given per-column dtypes.
-
-    An all-`object` DataFrame (what ``pd.DataFrame(columns=...)`` yields, even
-    with zero rows) makes Arrow infer STRING, which DatetimeColumn/NumberColumn
-    reject. Coercing up front — with or without rows — is what lets the empty
-    grid render instead of raising StreamlitAPIException.
-    """
-    out = df.reindex(columns=list(dtypes.keys()))
-    for col, dt in dtypes.items():
-        if dt == "datetime64[ns]":
-            out[col] = pd.to_datetime(out[col], errors="coerce")
-        elif dt == "float64":
-            out[col] = pd.to_numeric(out[col], errors="coerce")
-        else:
-            out[col] = out[col].astype(object).where(out[col].notna(), None)
-    return out
-
-
-def _grid_dtypes(value_cols: dict[str, dict]) -> dict[str, str]:
-    d: dict[str, str] = dict(_SAMPLE_META_DTYPES)
-    for col_key, s in value_cols.items():
-        d[col_key] = "float64" if s.get("value_kind_id", 1) == 1 else "object"
-    d["quality_code"] = "object"
-    d["notes"] = "object"
-    return d
-
-
-def _sample_key(row, idx: int):
-    """Group rows into physical samples.
-
-    Rows sharing a non-blank sample name are the same sample (replicates); a
-    blank name means "this row is its own sample", so it gets a per-row key.
-    """
-    label = row.get("sample_label")
-    if _has_value(label) and str(label).strip():
-        return str(label).strip()
-    return ("__row__", idx)
 
 
 def _render_wide_grid() -> dict[int, pd.DataFrame]:
@@ -871,11 +719,7 @@ def _render_sp_grid(sess: dict, sp_id: int, series_list: list[dict]) -> pd.DataF
         ),
     }
     for col_key, s in value_cols.items():
-        pk = next(
-            (p["parameter_name"] for p in _parameters if p["parameter_id"] == s.get("parameter_id")),
-            "?",
-        )
-        unit = next((u["unit"] for u in _units if u["unit_id"] == s.get("unit_id")), "?")
+        pk, _, unit, _ = lookup_series_parts(s, _parameters, _sp, _units)
         label = f"{pk} ({unit})"
         col_help = f"{describe('Value', 'value')} for {pk}, in {unit}."
         grid_config[col_key] = (
@@ -909,32 +753,10 @@ def _render_sp_grid(sess: dict, sp_id: int, series_list: list[dict]) -> pd.DataF
 # ---------------------------------------------------------------------------
 
 
-def _image_series(sess: dict) -> list[dict]:
-    return [s for s in sess.get("series", []) if s.get("value_kind_id") == 4]
-
-
-def _grid_series(sess: dict) -> list[dict]:
-    return [s for s in sess.get("series", []) if s.get("value_kind_id") != 4]
-
-
-def _unique_sps_from_series(series_list: list[dict]) -> list[tuple[int, str]]:
-    """Return ordered list of (sampling_point_id, label) deduplicated from series."""
-    seen: dict[int, str] = {}
-    for s in series_list:
-        sp_id = s.get("sampling_point_id")
-        if sp_id and sp_id not in seen:
-            label = next(
-                (sp["label"] for sp in _sp if sp["sampling_point_id"] == sp_id),
-                f"SP {sp_id}",
-            )
-            seen[sp_id] = label
-    return list(seen.items())
-
-
 def _render_sample_step() -> None:
     sess = st.session_state.lab_session
 
-    unique_sps = _unique_sps_from_series(_image_series(sess))
+    unique_sps = unique_sps_from_series(_image_series(sess), _sp)
     if not unique_sps:
         st.caption(
             "No image series assigned. Samples for other series are created "
@@ -1137,21 +959,10 @@ def _render_measurement_step() -> None:
 
 def _render_image_tab(sess: dict, series_item: dict, idx: int) -> None:
     """Series identity caption + image upload for an Image value-kind series."""
-    pk = next(
-        (
-            p["parameter_name"]
-            for p in _parameters
-            if p["parameter_id"] == series_item.get("parameter_id")
-        ),
-        "?",
-    )
-    unit = next(
-        (u["unit"] for u in _units if u["unit_id"] == series_item.get("unit_id")),
-        "?",
-    )
+    pk, _, unit, vk_label = lookup_series_parts(series_item, _parameters, _sp, _units)
     st.caption(
         f"**{series_item.get('name', '')}** — {pk}  |  Unit: {unit}  |  "
-        f"Kind: {_VALUE_KIND_LABELS.get(series_item.get('value_kind_id', 1), '?')}"
+        f"Kind: {vk_label}"
     )
 
     uploaded = st.file_uploader(
@@ -1184,91 +995,19 @@ def _build_grid_measurements(
 ) -> list[dict]:
     """Create a Sample per group of populated grid rows, then build one
     LabMeasurementItem per populated value cell.
-
-    Rows are grouped into samples by ``_sample_key``, so the sample is created
-    once for the first populated row that names it and reused by its replicates
-    — the replicate number is the row's ordinal within its group, never typed.
-    A start-less or rejected sample surfaces its error once, not once per row.
     """
-    measurements: list[dict] = []
-    for sp_id, series_list in _grid_groups(sess).items():
-        value_cols = _grid_value_columns(series_list)
-        df = grid_state.get(sp_id)
-        if df is None:
-            continue
-
-        created: dict[object, int] = {}  # sample key -> created sample_id
-        replicates: dict[object, int] = {}
-        blocked: set[object] = set()
-
-        for idx, row in enumerate(df.to_dict("records")):
-            populated = {k: row.get(k) for k in value_cols if _has_value(row.get(k))}
-            if not populated:
-                continue
-            key = _sample_key(row, idx)
-            if key in blocked:
-                continue
-            label = row.get("sample_label")
-            name = str(label).strip() if _has_value(label) else f"row {idx + 1}"
-            if key not in created:
-                start_iso = _localize_to_utc(row.get("start"))
-                if not start_iso:
-                    st.error(f"Sample '{name}' has no start time (sampling point {sp_id}).")
-                    blocked.add(key)
-                    continue
-                kind_label = row.get("sample_kind")
-                material_label = row.get("sample_material")
-                try:
-                    result = create_sample(
-                        {
-                            "sampling_point_id": sp_id,
-                            "campaign_id": sess.get("campaign_id"),
-                            "sample_datetime_start": start_iso,
-                            "sample_datetime_end": _localize_to_utc(row.get("end")),
-                            "sample_collection_kind_id": _ck_label_to_id.get(
-                                row.get("collection_kind")
-                            ),
-                            "sample_kind_id": _sk_name_to_id.get(kind_label)
-                            if _has_value(kind_label)
-                            else None,
-                            "sample_material_kind_id": _mk_name_to_id.get(material_label)
-                            if _has_value(material_label)
-                            else None,
-                            "sample_equipment_id": _eq_label_to_id.get(row.get("equipment")),
-                            "description": label if _has_value(label) else None,
-                            "sampled_by_person_id": sess.get("created_by_person_id"),
-                        }
-                    )
-                except APIError as e:
-                    st.error(f"Failed to create sample '{name}': {e.message}")
-                    blocked.add(key)
-                    continue
-                created[key] = result["sample_id"]
-            sample_id = created[key]
-
-            replicate = replicates[key] = replicates.get(key, 0) + 1
-            qc_label = row.get("quality_code")
-            quality_code_id = (
-                _qc_label_to_id.get(str(qc_label)) if _has_value(qc_label) and qc_label is not None else None
-            )
-            notes = row.get("notes") if _has_value(row.get("notes")) else None
-            for col_key, value in populated.items():
-                s = value_cols[col_key]
-                measurements.append(
-                    {
-                        "parameter_id": s["parameter_id"],
-                        "sampling_point_id": sp_id,
-                        "unit_id": s["unit_id"],
-                        "value_kind_id": s.get("value_kind_id", 1),
-                        "series_name": s.get("name", ""),
-                        "sample_id": sample_id,
-                        "value": value,
-                        "replicate": replicate,
-                        "quality_code_id": quality_code_id,
-                        "notes": notes,
-                    }
-                )
-    return measurements
+    return build_grid_measurements_pure(
+        sess,
+        grid_state,
+        tz_name=st.session_state.get("lab_exp_tz") or "UTC",
+        ck_label_to_id=_ck_label_to_id,
+        sk_name_to_id=_sk_name_to_id,
+        mk_name_to_id=_mk_name_to_id,
+        eq_label_to_id=_eq_label_to_id,
+        qc_label_to_id=_qc_label_to_id,
+        create_sample_fn=create_sample,
+        on_error=st.error,
+    )
 
 
 def _render_submit(grid_state: dict[int, pd.DataFrame]) -> None:
@@ -1327,23 +1066,7 @@ def _do_submit(sess: dict, grid_state: dict[int, pd.DataFrame]) -> None:
         st.error("No measurements to submit.")
         return
 
-    if sess["mode"] == "existing":
-        # Append to existing experiment — only pass experiment_id and measurements
-        payload: dict = {
-            "experiment_id": sess["experiment_id"],
-            "measurements": measurements,
-        }
-    else:
-        exp_name = sess.get("name", "")
-        payload = {
-            "name": exp_name or f"Lab-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}",
-            "experiment_datetime": sess.get("datetime", datetime.now(timezone.utc)).isoformat(),
-            "campaign_id": sess.get("campaign_id"),
-            "description": sess.get("description") or None,
-            "created_by_person_id": sess.get("created_by_person_id"),
-            "lab_panel_id": sess.get("template_id") if sess["mode"] == "panel" else None,
-            "measurements": measurements,
-        }
+    payload = build_lab_ingest_payload(sess, measurements)
 
     if measurements:
         try:

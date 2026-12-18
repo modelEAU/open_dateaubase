@@ -3,8 +3,6 @@ from __future__ import annotations
 import csv
 import math
 import os
-from abc import ABC, abstractmethod, abstractproperty
-from dataclasses import dataclass
 from datetime import datetime as dt
 from datetime import timezone
 from typing import Any, List
@@ -12,7 +10,6 @@ from typing import Any, List
 import pandas as pd
 
 from table_import.config import (
-    BaseVariable,
     BinConfig,
     FileStructure,
     ImageFolderStructure,
@@ -20,63 +17,19 @@ from table_import.config import (
     TimestampSource,
     VectorFileStructure,
 )
+from table_import.file_base import (
+    DataCombiner as DataCombiner,
+    DataFile as DataFile,
+    MissingFileTypeError as MissingFileTypeError,
+    _apply_status_map,
+)
 from table_import.tables import ValueTable
-
-
-class MissingFileTypeError(Exception):
-    pass
-
-
-# ---------------------------------------------------------------------------
-# Quality code helpers
-# ---------------------------------------------------------------------------
-
-
-def _apply_status_map(
-    status_value: str,
-    status_map: StatusMap,
-    label: str = "",
-) -> tuple[bool, int | None]:
-    """Map a status string to (keep, quality_code).
-
-    Returns (True, code) if the row should be ingested, (False, None) to skip.
-    """
-    if status_value in status_map.map:
-        return True, status_map.map[status_value]
-    if status_map.default_quality_code is not None:
-        return True, status_map.default_quality_code
-    # Unmapped and no default → skip
-    if label:
-        print(f"[WARNING] {label}: unmapped status {status_value!r} — row skipped")
-    return False, None
+from table_import.tsdb_file import TsdbFile
 
 
 # ---------------------------------------------------------------------------
 # Scalar DataFile hierarchy
 # ---------------------------------------------------------------------------
-
-
-@dataclass
-class DataFile(ABC):
-    filepath: str
-    file_structure: Any  # FileStructure or TsdbFileStructure
-    variable: BaseVariable
-
-    @abstractproperty
-    def raw_data(self) -> pd.DataFrame:
-        """Returns the data found in the file as a DataFrame"""
-
-    @abstractmethod
-    def get_first_date(self) -> pd.Timestamp:
-        """Returns the date of the first value in the file."""
-
-    @abstractmethod
-    def get_last_date(self) -> pd.Timestamp:
-        """Returns the date of the last value in the file."""
-
-    @abstractproperty
-    def values(self) -> ValueTable:
-        """Returns the values present in the file as a ValueTable"""
 
 
 class TextDBFile(DataFile):
@@ -226,48 +179,12 @@ class AnaproFile(TextDBFile):
         return ValueTable(df[cols])
 
 
-class DataCombiner:
-    def __init__(self, last_date: dt | None) -> None:
-        self.last_db_date = last_date
-        self.files: List[DataFile] = []
-
-    @property
-    def values(self) -> ValueTable:
-        if not self.files:
-            df = pd.DataFrame(columns=["Timestamp", "Value", "QualityCode"])
-        else:
-            dfs = [file.values for file in self.files]
-            df = pd.concat(dfs, axis=0)
-            df = df.reset_index(drop=True)
-            df.sort_values("Timestamp", inplace=True)
-            if self.last_db_date:
-                df = df.loc[df["Timestamp"] > self.last_db_date.timestamp()]
-            df = df.drop_duplicates(subset=["Timestamp"])
-        return ValueTable(df[["Timestamp", "Value", "QualityCode"]])
-
-    def add_file(self, file: DataFile) -> None:
-        if not self.last_db_date:
-            pass
-        elif file.get_last_date() < self.last_db_date:
-            return
-        self.files.append(file)
-
-    @property
-    def first_date(self) -> pd.Timestamp:
-        return min(file.get_first_date() for file in self.files)
-
-    @property
-    def last_date(self) -> pd.Timestamp:
-        return max(file.get_last_date() for file in self.files)
-
-
-def get_file_reader(file_type: str) -> DataFile:
+def get_file_reader(file_type: str) -> type[DataFile]:
     if file_type in {"rodtox"}:
         return RodtoxFile
     if file_type in {"anapro"}:
         return AnaproFile
     if file_type in {"tsdb"}:
-        from table_import.tsdb_file import TsdbFile  # lazy import avoids circular dependency
         return TsdbFile
     raise MissingFileTypeError(f"{file_type} has no defined DataFile class.")
 
