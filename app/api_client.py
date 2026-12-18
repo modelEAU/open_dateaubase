@@ -1,46 +1,96 @@
-"""Typed HTTP client for the open_datEAUbase FastAPI backend.
+"""Thin Streamlit adapter over the shared ``open_dateaubase.client`` package.
 
-One function per API route. All functions are synchronous (no async/await).
-On non-2xx responses: raises APIError(status_code, message).
-On connection failure: raises APIError(503, "Cannot reach API").
+Preserves all public function names, signatures, ``st.session_state`` auth
+handling, and ``@st.cache_data(ttl=60)`` reference-data lookup caching while
+delegating HTTP routes and transport pooling to ``open_dateaubase.client``.
 """
 
 from __future__ import annotations
 
+import functools as _functools
+from collections.abc import Callable
 from typing import Any
 
 import httpx
 import streamlit as st
 
 from app.config import settings
+from open_dateaubase.client import APIError, ClientResources, DateaubaseClient
+
+__all__ = ["APIError"]
+
+_LOOKUP_TTL_SECONDS = 60
 
 
-class APIError(Exception):
-    """Raised when the API returns a non-2xx response or is unreachable."""
-
-    def __init__(self, status_code: int, message: str) -> None:
-        self.status_code = status_code
-        self.message = message
-        super().__init__(f"APIError {status_code}: {message}")
+# ---------------------------------------------------------------------------
+# Pooled transport + Streamlit session / cache wiring
+# ---------------------------------------------------------------------------
 
 
-def _get_client() -> httpx.Client:
-    headers = {}
-    token = st.session_state.get("access_token")
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    return httpx.Client(base_url=settings.API_BASE_URL, timeout=30, headers=headers)
+def _read_token() -> str | None:
+    return st.session_state.get("access_token")
+
+
+def _on_unauthorized() -> None:
+    # Clear only the authentication keys (preserve UI state and the flags
+    # that control dev auto-login) then force the app back to the login flow.
+    st.session_state["access_token"] = None
+    st.session_state["authenticated"] = False
+    st.session_state["user"] = None
+    st.error("Session expired. Please log in again.")
+    st.rerun()
+
+
+@st.cache_resource
+def _get_pooled_client(base_url: str) -> DateaubaseClient:
+    return DateaubaseClient(
+        base_url,
+        token_provider=_read_token,
+        on_unauthorized=_on_unauthorized,
+        on_mutation=clear_lookup_caches,
+    )
+
+
+class _PooledHttpClientProxy:
+    """Non-closing httpx.Client-compatible proxy around the pooled DateaubaseClient."""
+
+    def __init__(self, pooled: DateaubaseClient) -> None:
+        self._pooled = pooled
+
+    def __enter__(self) -> _PooledHttpClientProxy:
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        # Keep the shared pooled httpx.Client open across requests.
+        return None
+
+    def request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        response, _ = self._pooled.raw_request(method, url, **kwargs)
+        return response
+
+    def get(self, url: str, **kwargs: Any) -> httpx.Response:
+        return self.request("GET", url, **kwargs)
+
+    def post(self, url: str, **kwargs: Any) -> httpx.Response:
+        return self.request("POST", url, **kwargs)
+
+    def put(self, url: str, **kwargs: Any) -> httpx.Response:
+        return self.request("PUT", url, **kwargs)
+
+    def patch(self, url: str, **kwargs: Any) -> httpx.Response:
+        return self.request("PATCH", url, **kwargs)
+
+    def delete(self, url: str, **kwargs: Any) -> httpx.Response:
+        return self.request("DELETE", url, **kwargs)
+
+
+def _get_client() -> _PooledHttpClientProxy:
+    return _PooledHttpClientProxy(_get_pooled_client(settings.API_BASE_URL))
 
 
 def _raise_for_status(response: httpx.Response) -> None:
     if response.status_code == 401 and st.session_state.get("access_token"):
-        # Clear only the authentication keys (preserve UI state and the flags
-        # that control dev auto-login) then force the app back to the login flow.
-        st.session_state["access_token"] = None
-        st.session_state["authenticated"] = False
-        st.session_state["user"] = None
-        st.error("Session expired. Please log in again.")
-        st.rerun()
+        _on_unauthorized()
     if not response.is_success:
         try:
             detail = response.json().get("detail", response.text)
@@ -53,21 +103,15 @@ def _request(
     method: str,
     path: str,
     *,
-    params=None,
-    json=None,
-    data=None,
-    files=None,
+    params: Any = None,
+    json: Any = None,
+    data: Any = None,
+    files: Any = None,
     return_: str = "json",
     read_only: bool = False,
+    allow_404: bool = False,
 ) -> Any:
-    """Single request boilerplate shared by every endpoint wrapper.
-
-    Owns the client context, ConnectError→503 mapping, status handling, and
-    response decoding. ``return_`` selects the body shape: "json" (default,
-    None on empty body), "content" (raw bytes). Any non-GET invalidates the
-    reference-data caches so freshly-mutated lookups are visible immediately,
-    unless ``read_only`` says the call only reads (a POST carrying a body).
-    """
+    """Single request boilerplate shared by every endpoint wrapper."""
     try:
         with _get_client() as client:
             r = client.request(
@@ -75,6 +119,8 @@ def _request(
             )
     except httpx.ConnectError:
         raise APIError(503, "Cannot reach API")
+    if allow_404 and r.status_code == 404:
+        return None
     _raise_for_status(r)
     if method.upper() != "GET" and not read_only:
         clear_lookup_caches()
@@ -85,13 +131,82 @@ def _request(
     return r.json()
 
 
+class _BridgeRequester:
+    """Routes ClientResources calls through module-level ``_request``."""
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        json: Any = None,
+        data: dict[str, Any] | None = None,
+        files: Any = None,
+        return_: str = "json",
+        read_only: bool = False,
+        allow_404: bool = False,
+    ) -> Any:
+        kwargs: dict[str, Any] = {}
+        if params is not None:
+            kwargs["params"] = params
+        if json is not None:
+            kwargs["json"] = json
+        if data is not None:
+            kwargs["data"] = data
+        if files is not None:
+            kwargs["files"] = files
+        if return_ != "json":
+            kwargs["return_"] = return_
+        if read_only:
+            kwargs["read_only"] = True
+        if allow_404:
+            kwargs["allow_404"] = True
+        return _request(method, path, **kwargs)
+
+
+_api = ClientResources(_BridgeRequester())
+
+
+# ---------------------------------------------------------------------------
+# Reference-data lookup caching
+# ---------------------------------------------------------------------------
+
+_LOOKUP_REGISTRY: dict[str, Callable[..., Any]] = {}
+
+
+@st.cache_data(ttl=_LOOKUP_TTL_SECONDS)
+def _cached_lookup_dispatch(
+    name: str, token: str | None, args: tuple[Any, ...], kwargs: tuple[tuple[str, Any], ...]
+) -> Any:
+    return _LOOKUP_REGISTRY[name](*args, **dict(kwargs))
+
+
+def _cached_lookup(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """Cache ``list_*_lookup`` results per access token with TTL invalidation."""
+    name = fn.__name__
+    _LOOKUP_REGISTRY[name] = fn
+
+    @_functools.wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        token = st.session_state.get("access_token")
+        return _cached_lookup_dispatch(name, token, args, tuple(sorted(kwargs.items())))
+
+    return wrapper
+
+
+def clear_lookup_caches() -> None:
+    """Invalidate all cached reference-data lookups."""
+    _cached_lookup_dispatch.clear()
+
+
 # ---------------------------------------------------------------------------
 # Health
 # ---------------------------------------------------------------------------
 
 
 def get_health() -> dict:
-    return _request("GET", "/health")
+    return _api.health.get()
 
 
 # ---------------------------------------------------------------------------
@@ -100,59 +215,60 @@ def get_health() -> dict:
 
 
 def list_sites(page: int = 1, page_size: int = 100) -> dict:
-    return _request("GET", "/sites", params={"page": page, "page_size": page_size})
+    return _api.sites.list(page=page, page_size=page_size)
 
 
 def get_site(site_id: int) -> dict:
-    return _request("GET", f"/sites/{site_id}")
+    return _api.sites.get(site_id)
 
 
 def create_site(data: dict) -> dict:
-    return _request("POST", "/sites", json=data)
+    return _api.sites.create(data)
 
 
 def update_site(site_id: int, data: dict) -> dict:
-    return _request("PUT", f"/sites/{site_id}", json=data)
+    return _api.sites.update(site_id, data)
 
 
 def delete_site(site_id: int) -> None:
-    return _request("DELETE", f"/sites/{site_id}")
+    return _api.sites.delete(site_id)
 
 
 def patch_site(site_id: int, data: dict) -> dict:
-    return _request("PATCH", f"/sites/{site_id}", json=data)
+    return _api.sites.patch(site_id, data)
 
 
+@_cached_lookup
 def list_sites_lookup() -> list[dict]:
     """Return lightweight site list for dropdowns."""
-    return _request("GET", "/sites/lookup/list")
+    return _api.sites.lookup()
 
 
 def list_site_kinds() -> list[dict]:
     """Return all site kinds for dropdowns."""
-    return _request("GET", "/sites/site-kinds")
+    return _api.sites.list_kinds()
 
 
 def create_site_kind(data: dict) -> dict:
-    return _request("POST", "/sites/site-kinds", json=data)
+    return _api.sites.create_kind(data)
 
 
 def update_site_kind(site_kind_id: int, data: dict) -> dict:
-    return _request("PUT", f"/sites/site-kinds/{site_kind_id}", json=data)
+    return _api.sites.update_kind(site_kind_id, data)
 
 
 def delete_site_kind(site_kind_id: int) -> None:
-    return _request("DELETE", f"/sites/site-kinds/{site_kind_id}")
+    return _api.sites.delete_kind(site_kind_id)
 
 
 def list_site_sampling_locations(site_id: int) -> list[dict]:
     """Return all sampling locations for a site."""
-    return _request("GET", f"/sites/{site_id}/sampling-locations")
+    return _api.sites.list_sampling_locations(site_id)
 
 
 def create_sampling_location(site_id: int, data: dict) -> dict:
     """Create a new sampling location for a site."""
-    return _request("POST", f"/sites/{site_id}/sampling-locations", json=data)
+    return _api.sites.create_sampling_location(site_id, data)
 
 
 def list_all_sampling_locations(
@@ -160,22 +276,17 @@ def list_all_sampling_locations(
     process_unit_id: int | None = None,
 ) -> list[dict]:
     """Return sampling locations, optionally filtered by site and/or process unit."""
-    params: dict = {}
-    if site_id is not None:
-        params["site_id"] = site_id
-    if process_unit_id is not None:
-        params["process_unit_id"] = process_unit_id
-    return _request("GET", "/sites/sampling-locations", params=params)
+    return _api.sampling_points.list(site_id=site_id, process_unit_id=process_unit_id)
 
 
 def update_sampling_location(sp_id: int, data: dict) -> dict:
     """Update a sampling location."""
-    return _request("PUT", f"/sites/sampling-locations/{sp_id}", json=data)
+    return _api.sampling_points.update(sp_id, data)
 
 
 def delete_sampling_location(sp_id: int) -> None:
     """Delete a sampling location."""
-    return _request("DELETE", f"/sites/sampling-locations/{sp_id}")
+    return _api.sampling_points.delete(sp_id)
 
 
 # ---------------------------------------------------------------------------
@@ -184,55 +295,55 @@ def delete_sampling_location(sp_id: int) -> None:
 
 
 def list_equipment(page: int = 1, page_size: int = 100) -> dict:
-    return _request("GET", "/equipment", params={"page": page, "page_size": page_size})
+    return _api.equipment.list(page=page, page_size=page_size)
 
 
 def get_equipment(equipment_id: int) -> dict:
-    return _request("GET", f"/equipment/{equipment_id}")
+    return _api.equipment.get(equipment_id)
 
 
 def get_equipment_story(equipment_id: int) -> dict:
-    """Read-only Equipment Story aggregate (campaigns, location history, events,
-    streams produced, annotations)."""
-    return _request("GET", f"/equipment/{equipment_id}/story")
+    """Read-only Equipment Story aggregate."""
+    return _api.equipment.story(equipment_id)
 
 
 def create_equipment(data: dict) -> dict:
-    return _request("POST", "/equipment", json=data)
+    return _api.equipment.create(data)
 
 
 def update_equipment(equipment_id: int, data: dict) -> dict:
-    return _request("PUT", f"/equipment/{equipment_id}", json=data)
+    return _api.equipment.update(equipment_id, data)
 
 
 def delete_equipment(equipment_id: int) -> None:
-    return _request("DELETE", f"/equipment/{equipment_id}")
+    return _api.equipment.delete(equipment_id)
 
 
 def patch_equipment(equipment_id: int, data: dict) -> dict:
-    return _request("PATCH", f"/equipment/{equipment_id}", json=data)
+    return _api.equipment.patch(equipment_id, data)
 
 
+@_cached_lookup
 def list_equipment_models_lookup() -> list[dict]:
     """Return equipment models for dropdowns."""
-    return _request("GET", "/equipment/models/lookup")
+    return _api.equipment.list_models_lookup()
 
 
 def list_equipment_models() -> list[dict]:
     """Return all equipment models (full rows)."""
-    return _request("GET", "/equipment/models")
+    return _api.equipment.list_models()
 
 
 def create_equipment_model(data: dict) -> dict:
-    return _request("POST", "/equipment/models", json=data)
+    return _api.equipment.create_model(data)
 
 
 def update_equipment_model(model_id: int, data: dict) -> dict:
-    return _request("PUT", f"/equipment/models/{model_id}", json=data)
+    return _api.equipment.update_model(model_id, data)
 
 
 def delete_equipment_model(model_id: int) -> None:
-    return _request("DELETE", f"/equipment/models/{model_id}")
+    return _api.equipment.delete_model(model_id)
 
 
 # ---------------------------------------------------------------------------
@@ -241,58 +352,58 @@ def delete_equipment_model(model_id: int) -> None:
 
 
 def list_campaigns(page: int = 1, page_size: int = 100) -> dict:
-    return _request("GET", "/campaigns", params={"page": page, "page_size": page_size})
+    return _api.campaigns.list(page=page, page_size=page_size)
 
 
 def get_campaign(campaign_id: int) -> dict:
-    return _request("GET", f"/campaigns/{campaign_id}")
+    return _api.campaigns.get(campaign_id)
 
 
 def create_campaign(data: dict) -> dict:
-    return _request("POST", "/campaigns", json=data)
+    return _api.campaigns.create(data)
 
 
 def update_campaign(campaign_id: int, data: dict) -> dict:
-    return _request("PUT", f"/campaigns/{campaign_id}", json=data)
+    return _api.campaigns.update(campaign_id, data)
 
 
 def delete_campaign(campaign_id: int) -> None:
-    return _request("DELETE", f"/campaigns/{campaign_id}")
+    return _api.campaigns.delete(campaign_id)
 
 
 def patch_campaign(campaign_id: int, data: dict) -> dict:
-    return _request("PATCH", f"/campaigns/{campaign_id}", json=data)
+    return _api.campaigns.patch(campaign_id, data)
 
 
 def list_campaign_kinds() -> list[dict]:
     """Return all campaign types for dropdowns."""
-    return _request("GET", "/campaigns/types")
+    return _api.campaigns.list_kinds()
 
 
+@_cached_lookup
 def list_campaigns_lookup() -> list[dict]:
     """Return campaigns list for dropdowns (id + name only)."""
-    return _request("GET", "/campaigns/lookup")
+    return _api.campaigns.lookup()
 
 
 def list_campaign_deployments(campaign_id: int) -> list[dict]:
     """Return all deployments for a campaign."""
-    return _request("GET", f"/campaigns/{campaign_id}/deployments")
+    return _api.campaigns.list_deployments(campaign_id)
 
 
 def get_campaign_overview(campaign_id: int) -> dict:
-    """Read-only Campaign Story aggregate (watershed, DAS, equipment+status,
-    lab series/panels, annotations, per-stream freshness)."""
-    return _request("GET", f"/campaigns/{campaign_id}/overview")
+    """Read-only Campaign Story aggregate."""
+    return _api.campaigns.get_overview(campaign_id)
 
 
 def create_campaign_deployment(campaign_id: int, data: dict) -> dict:
     """Create a deployment (equipment + sampling point) for a campaign."""
-    return _request("POST", f"/campaigns/{campaign_id}/deployments", json=data)
+    return _api.campaigns.create_deployment(campaign_id, data)
 
 
 def delete_campaign_deployment(campaign_id: int, installation_id: int) -> None:
     """Delete a deployment by its installation_id."""
-    return _request("DELETE", f"/campaigns/{campaign_id}/deployments/{installation_id}")
+    return _api.campaigns.delete_deployment(campaign_id, installation_id)
 
 
 # ---------------------------------------------------------------------------
@@ -309,20 +420,18 @@ def list_channels(
     page: int = 1,
     page_size: int = 100,
 ) -> dict:
-    params: dict = {"page": page, "page_size": page_size}
-    if parameter_id is not None:
-        params["parameter_id"] = parameter_id
-    if equipment_id is not None:
-        params["equipment_id"] = equipment_id
-    if value_kind_id is not None:
-        params["value_kind_id"] = value_kind_id
-    if campaign_id is not None:
-        params["campaign_id"] = campaign_id
-    if signal_interface_id is not None:
-        params["signal_interface_id"] = signal_interface_id
-    return _request("GET", "/channels", params=params)
+    return _api.channels.list(
+        parameter_id=parameter_id,
+        equipment_id=equipment_id,
+        value_kind_id=value_kind_id,
+        campaign_id=campaign_id,
+        signal_interface_id=signal_interface_id,
+        page=page,
+        page_size=page_size,
+    )
 
 
+@_cached_lookup
 def list_channel_lookup() -> list[dict]:
     """The organization's channels for pickers (id + tag name)."""
     items = list_channels(page_size=1000).get("items", [])
@@ -330,46 +439,43 @@ def list_channel_lookup() -> list[dict]:
 
 
 def get_channel(channel_id: int) -> dict:
-    return _request("GET", f"/channels/{channel_id}")
+    return _api.channels.get(channel_id)
 
 
 def create_channel(data: dict) -> dict:
-    return _request("POST", "/channels", json=data)
+    return _api.channels.create(data)
 
 
 def update_channel(channel_id: int, data: dict) -> dict:
-    return _request("PUT", f"/channels/{channel_id}", json=data)
+    return _api.channels.update(channel_id, data)
 
 
 def delete_channel(channel_id: int) -> None:
-    return _request("DELETE", f"/channels/{channel_id}")
+    return _api.channels.delete(channel_id)
 
 
+@_cached_lookup
 def list_equipment_lookup() -> list[dict]:
     """Return equipment list for dropdowns."""
-    return _request("GET", "/equipment/lookup")
+    return _api.equipment.lookup()
 
 
+@_cached_lookup
 def list_sampler_equipment_lookup() -> list[dict]:
-    """Return only the equipment whose model is classified as a sampler.
-
-    Strict: equipment with no model, or a model with no kind, is hidden. Data
-    Health lists those so they can be classified.
-    """
+    """Return only the equipment whose model is classified as a sampler."""
     return [e for e in list_equipment_lookup() if e.get("kind_name") == "Sampler"]
 
 
+@_cached_lookup
 def list_parameters_lookup() -> list[dict]:
     """Return parameters list for dropdowns."""
-    return _request("GET", "/channels/lookup/parameters")
+    return _api.channels.list_parameters_lookup()
 
 
+@_cached_lookup
 def list_operation_kinds_lookup() -> list[dict]:
-    """Return operation kinds for dropdowns (OperationKind vocabulary).
-
-    Returns rows shaped ``{operation_kind_id, name, ...}``.
-    """
-    return _request("GET", "/vocab/operation-kinds")
+    """Return operation kinds for dropdowns (OperationKind vocabulary)."""
+    return _api.lookups.operation_kinds()
 
 
 # ---------------------------------------------------------------------------
@@ -382,27 +488,25 @@ def list_signal_interfaces(
     page: int = 1,
     page_size: int = 100,
 ) -> dict:
-    params: dict = {"page": page, "page_size": page_size}
-    if das_id is not None:
-        params["das_id"] = das_id
-    return _request("GET", "/signal-interfaces", params=params)
+    return _api.signal_interfaces.list(das_id=das_id, page=page, page_size=page_size)
 
 
 def create_signal_interface(data: dict) -> dict:
-    return _request("POST", "/signal-interfaces", json=data)
+    return _api.signal_interfaces.create(data)
 
 
 def update_signal_interface(si_id: int, data: dict) -> dict:
-    return _request("PATCH", f"/signal-interfaces/{si_id}", json=data)
+    return _api.signal_interfaces.patch(si_id, data)
 
 
 def delete_signal_interface(si_id: int) -> None:
-    return _request("DELETE", f"/signal-interfaces/{si_id}")
+    return _api.signal_interfaces.delete(si_id)
 
 
+@_cached_lookup
 def list_signal_interfaces_lookup() -> list[dict]:
     """Return lightweight signal interface list for dropdowns."""
-    return _request("GET", "/signal-interfaces/lookup")
+    return _api.signal_interfaces.lookup()
 
 
 # ---------------------------------------------------------------------------
@@ -411,33 +515,28 @@ def list_signal_interfaces_lookup() -> list[dict]:
 
 
 def list_signal_interface_ports(si_id: int) -> list[dict]:
-    return _request("GET", f"/signal-interfaces/{si_id}/ports").get("items", [])
+    return _api.signal_interfaces.list_ports(si_id)
 
 
 def create_signal_interface_port(si_id: int, data: dict) -> dict:
-    return _request("POST", f"/signal-interfaces/{si_id}/ports", json=data)
+    return _api.signal_interfaces.create_port(si_id, data)
 
 
-def delete_signal_interface_port(si_id: int, port_id: int) -> None:
-    return _request("DELETE", f"/signal-interfaces/{si_id}/ports/{port_id}")
+def delete_signal_interface_port(port_id: int) -> None:
+    return _api.signal_interfaces.delete_port(port_id)
 
 
 # ---------------------------------------------------------------------------
-# ChannelKind
+# ChannelKind & SignalInterface traversal
 # ---------------------------------------------------------------------------
 
 
 def list_channel_roles() -> list[dict]:
-    return _request("GET", "/channels/lookup/channel-kinds")
-
-
-# ---------------------------------------------------------------------------
-# SignalInterface traversal
-# ---------------------------------------------------------------------------
+    return _api.channels.list_channel_kinds()
 
 
 def list_channels_for_interface(si_id: int) -> list[dict]:
-    return _request("GET", f"/signal-interfaces/{si_id}/channels").get("items", [])
+    return _api.signal_interfaces.list_channels(si_id)
 
 
 # ---------------------------------------------------------------------------
@@ -447,37 +546,24 @@ def list_channels_for_interface(si_id: int) -> list[dict]:
 
 def list_parameters_full() -> list[dict]:
     """Return all parameters (full rows, distinct from list_parameters_lookup)."""
-    return _request("GET", "/parameters")
+    return _api.lookups.parameters()
 
 
 def create_parameter(data: dict) -> dict:
-    return _request("POST", "/parameters", json=data)
+    return _api.lookups.create_parameter(data)
 
 
 def update_parameter(param_id: int, data: dict) -> dict:
-    return _request("PUT", f"/parameters/{param_id}", json=data)
+    return _api.lookups.update_parameter(param_id, data)
 
 
 def delete_parameter(param_id: int) -> None:
-    return _request("DELETE", f"/parameters/{param_id}")
+    return _api.lookups.delete_parameter(param_id)
 
 
 # ---------------------------------------------------------------------------
-# Timeseries
+# Timeseries & Lineage
 # ---------------------------------------------------------------------------
-
-
-def get_timeseries(
-    channel_id: int,
-    start: str | None = None,
-    end: str | None = None,
-) -> dict:
-    params: dict = {"channel_id": channel_id}
-    if start is not None:
-        params["start"] = start
-    if end is not None:
-        params["end"] = end
-    return _request("GET", "/timeseries", params=params)
 
 
 def get_channel_timeseries(
@@ -485,65 +571,40 @@ def get_channel_timeseries(
     start: str | None = None,
     end: str | None = None,
 ) -> dict:
-    """Fetch time series for a channel using the correct /timeseries/{channel_id} endpoint."""
-    params: dict = {}
-    if start is not None:
-        params["from"] = start
-    if end is not None:
-        params["to"] = end
-    return _request("GET", f"/timeseries/{channel_id}", params=params)
+    """Fetch time series for a channel using /timeseries/{channel_id}."""
+    return _api.timeseries.get_channel(channel_id, start=start, end=end)
 
 
 def get_channel_stats(channel_id: int) -> dict:
-    """Fetch min/max timestamp and observation count for a channel (no data rows)."""
-    return _request("GET", f"/timeseries/{channel_id}/stats")
+    """Fetch min/max timestamp and observation count for a channel."""
+    return _api.timeseries.get_channel_stats(channel_id)
 
 
 def get_stream_story(stream_id: int) -> dict:
-    """Read-only Stream Story summary (what it records, data span, where it has
-    been, annotations) for the Explore stream-story panel."""
-    return _request("GET", f"/lineage/streams/{stream_id}/story")
+    """Read-only Stream Story summary."""
+    return _api.lineage.get_stream_story(stream_id)
 
 
 def get_stream_provenance(stream_id: int) -> dict:
-    """Fetch the resolved provenance graph rooted at a Stream (sensor channel or
-    lab series): nodes (with labels, provenance kind, traits) plus ancestor and
-    descendant processing steps. Powers the Data Explorer Provenance panel."""
-    return _request("GET", f"/lineage/streams/{stream_id}/provenance")
+    """Fetch the resolved provenance graph rooted at a Stream."""
+    return _api.lineage.get_stream_provenance(stream_id)
 
 
 def get_stream_pedigree(
     stream_id: int, start: str | None = None, end: str | None = None
 ) -> dict:
-    """Fetch the pedigree of a Stream for the data-export metadata YAML: identity
-    plus a time-bound deployment timeline (sampling location, process unit, site,
-    campaign, responsible person per deployment). ``start``/``end`` (UTC ISO)
-    restrict the timeline to segments overlapping the exported window. Distinct
-    from get_stream_provenance (the processing DAG)."""
-    params: dict = {}
-    if start is not None:
-        params["from"] = start
-    if end is not None:
-        params["to"] = end
-    return _request("GET", f"/lineage/streams/{stream_id}/pedigree", params=params)
+    """Fetch the pedigree of a Stream for the data-export metadata YAML."""
+    return _api.lineage.get_stream_pedigree(stream_id, start=start, end=end)
 
 
-# Images are keyed by observation_id, not timestamp: lab replicates of one sample
-# all carry the same sample-collection time. Sensor and lab images share these.
 def get_image_thumbnail(observation_id: int) -> bytes:
     """Fetch the JPEG thumbnail bytes for one image."""
-    return _request("GET", f"/timeseries/images/{observation_id}/thumbnail", return_="content")
+    return _api.timeseries.get_image_thumbnail(observation_id)
 
 
 def get_image_file(observation_id: int) -> bytes:
     """Fetch the full-resolution image bytes for one image."""
-    return _request("GET", f"/timeseries/images/{observation_id}/file", return_="content")
-
-
-# ---------------------------------------------------------------------------
-# Lab AnalysisSeries time series (Traces) — mirror of the channel helpers.
-# Timestamps are sample collection times (ADR 0002).
-# ---------------------------------------------------------------------------
+    return _api.timeseries.get_image_file(observation_id)
 
 
 def get_analysis_series_timeseries(
@@ -552,17 +613,12 @@ def get_analysis_series_timeseries(
     end: str | None = None,
 ) -> dict:
     """Fetch time series for a lab AnalysisSeries via /analysis-series/{id}."""
-    params: dict = {}
-    if start is not None:
-        params["from"] = start
-    if end is not None:
-        params["to"] = end
-    return _request("GET", f"/analysis-series/{analysis_series_id}", params=params)
+    return _api.timeseries.get_analysis_series(analysis_series_id, start=start, end=end)
 
 
 def get_analysis_series_stats(analysis_series_id: int) -> dict:
     """Fetch min/max sample-collection time and measurement count for a series."""
-    return _request("GET", f"/analysis-series/{analysis_series_id}/stats")
+    return _api.timeseries.get_analysis_series_stats(analysis_series_id)
 
 
 # ---------------------------------------------------------------------------
@@ -572,176 +628,147 @@ def get_analysis_series_stats(analysis_series_id: int) -> dict:
 
 def get_sampling_point_picture(site_id: int, sp_id: int) -> bytes:
     """Fetch the reference photo bytes for a sampling location."""
-    return _request("GET", f"/sites/{site_id}/sampling-locations/{sp_id}/picture", return_="content")
+    return _api.sampling_points.get_picture(site_id, sp_id)
 
 
 def upload_sampling_point_picture(
     site_id: int, sp_id: int, file_bytes: bytes, filename: str
 ) -> dict:
     """Upload or replace the reference photo for a sampling location."""
-    return _request("POST", f"/sites/{site_id}/sampling-locations/{sp_id}/picture", files={"picture": (filename, file_bytes)},)
+    return _api.sampling_points.upload_picture(site_id, sp_id, file_bytes, filename)
 
 
 def delete_sampling_point_picture(site_id: int, sp_id: int) -> None:
     """Delete the reference photo for a sampling location."""
-    return _request("DELETE", f"/sites/{site_id}/sampling-locations/{sp_id}/picture")
+    return _api.sampling_points.delete_picture(site_id, sp_id)
 
 
 # ---------------------------------------------------------------------------
-# Annotation types
+# Annotation types & Annotations
 # ---------------------------------------------------------------------------
 
 
 def list_annotation_kinds() -> list[dict]:
     """Return all annotation types for dropdowns."""
-    data = _request("GET", "/annotation-kinds")
-    return data.get("annotation_types", data) if isinstance(data, dict) else data
+    return _api.annotations.list_kinds()
 
 
 def create_annotation_kind(data: dict) -> dict:
-    return _request("POST", "/annotation-kinds", json=data)
+    return _api.annotations.create_kind(data)
 
 
 def update_annotation_kind(annotation_kind_id: int, data: dict) -> dict:
-    return _request("PUT", f"/annotation-kinds/{annotation_kind_id}", json=data)
+    return _api.annotations.update_kind(annotation_kind_id, data)
 
 
 def delete_annotation_kind(annotation_kind_id: int) -> None:
-    return _request("DELETE", f"/annotation-kinds/{annotation_kind_id}")
-
-
-# ---------------------------------------------------------------------------
-# Annotations
-# ---------------------------------------------------------------------------
+    return _api.annotations.delete_kind(annotation_kind_id)
 
 
 def list_annotations(stream_id: int | None = None) -> dict:
-    """List annotations, optionally filtered to one anchored stream.
-
-    The backend list endpoint (``GET /annotations``) still echoes the filter as
-    a ``channel_id`` query param, so the wire param name is kept; ``stream_id``
-    is the anchored Stream_ID identifying the channel/series.
-    """
-    params: dict = {}
-    if stream_id is not None:
-        params["channel_id"] = stream_id
-    return _request("GET", "/annotations", params=params)
+    """List annotations, optionally filtered to one anchored stream."""
+    return _api.annotations.list(stream_id=stream_id)
 
 
 def create_annotation(
     stream_id: int, data: dict, *, anchor_kind: str = "channel"
 ) -> dict:
-    """Create an annotation anchored to a stream.
-
-    The write path is URL-anchored: the path id is a Stream_ID. ``anchor_kind``
-    selects the arm — ``"channel"`` posts to ``/timeseries/{stream_id}/annotations``
-    (sensor), ``"series"`` posts to ``/analysis-series/{stream_id}/annotations``
-    (lab).
-    """
-    if anchor_kind == "series":
-        path = f"/analysis-series/{stream_id}/annotations"
-    else:
-        path = f"/timeseries/{stream_id}/annotations"
-    return _request("POST", path, json=data)
+    """Create an annotation anchored to a stream."""
+    return _api.annotations.create(stream_id, data, anchor_kind=anchor_kind)
 
 
 def update_annotation(annotation_id: int, data: dict) -> dict:
-    return _request("PUT", f"/annotations/{annotation_id}", json=data)
+    return _api.annotations.update(annotation_id, data)
 
 
 def delete_annotation(annotation_id: int) -> None:
-    return _request("DELETE", f"/annotations/{annotation_id}")
+    return _api.annotations.delete(annotation_id)
 
 
 # ---------------------------------------------------------------------------
-# Ingestion
+# Lookup helpers & Admin table browser
 # ---------------------------------------------------------------------------
 
 
-# ---------------------------------------------------------------------------
-# Lookup helpers
-# ---------------------------------------------------------------------------
-
-
+@_cached_lookup
 def list_units_lookup() -> list[dict]:
     """Return units list for dropdowns."""
-    return _request("GET", "/ingest/lookup/units")
+    return _api.lookups.units()
 
 
 def create_unit(data: dict) -> dict:
-    """Create a new unit (UnitIn: unit, qudt_iri, unit_vector, si_multiplier, si_offset)."""
-    return _request("POST", "/ingest/lookup/units", json=data)
+    """Create a new unit."""
+    return _api.lookups.create_unit(data)
 
 
 def update_unit(unit_id: int, data: dict) -> dict:
-    return _request("PUT", f"/ingest/lookup/units/{unit_id}", json=data)
+    return _api.lookups.update_unit(unit_id, data)
 
 
 def delete_unit(unit_id: int) -> None:
-    return _request("DELETE", f"/ingest/lookup/units/{unit_id}")
+    return _api.lookups.delete_unit(unit_id)
 
 
+@_cached_lookup
 def list_laboratories_lookup() -> list[dict]:
     """Return laboratories list for dropdowns."""
-    return _request("GET", "/ingest/lookup/laboratories")
+    return _api.lookups.laboratories()
 
 
 def create_laboratory(data: dict) -> dict:
-    return _request("POST", "/ingest/lookup/laboratories", json=data)
+    return _api.lookups.create_laboratory(data)
 
 
 def update_laboratory(laboratory_id: int, data: dict) -> dict:
-    return _request("PUT", f"/ingest/lookup/laboratories/{laboratory_id}", json=data)
+    return _api.lookups.update_laboratory(laboratory_id, data)
 
 
 def delete_laboratory(laboratory_id: int) -> None:
-    return _request("DELETE", f"/ingest/lookup/laboratories/{laboratory_id}")
-
-
-# --- generic read-only table browser (introspection) -----------------------
+    return _api.lookups.delete_laboratory(laboratory_id)
 
 
 def list_db_tables() -> list[dict]:
     """Return browsable database tables as [{'name': ...}, ...]."""
-    return _request("GET", "/admin/tables")
+    return _api.admin.list_tables()
 
 
 def read_db_table(table: str, limit: int = 200) -> dict:
     """Return {table, columns, rows, row_count, truncated} for one table."""
-    return _request("GET", f"/admin/tables/{table}", params={"limit": limit})
+    return _api.admin.read_table(table, limit=limit)
 
 
+@_cached_lookup
 def list_procedures_lookup() -> list[dict]:
     """Return procedures list for dropdowns."""
-    return _request("GET", "/ingest/lookup/procedures")
+    return _api.lookups.procedures_lookup()
 
 
+@_cached_lookup
 def list_samples_lookup() -> list[dict]:
     """Return samples list for dropdowns (most recent first)."""
-    return _request("GET", "/ingest/lookup/samples")
+    return _api.lookups.samples_lookup()
 
 
+@_cached_lookup
 def list_sampling_points_lookup(campaign_id: int | None = None) -> list[dict]:
     """Return sampling points list for dropdowns, optionally scoped to a campaign."""
-    params: dict = {}
-    if campaign_id is not None:
-        params["campaign_id"] = campaign_id
-    return _request("GET", "/ingest/lookup/sampling-points", params=params)
+    return _api.lookups.sampling_points_lookup(campaign_id=campaign_id)
 
 
+@_cached_lookup
 def list_equipment_events_lookup() -> list[dict]:
     """Return equipment events list for dropdowns."""
-    return _request("GET", "/ingest/lookup/equipment-events")
+    return _api.lookups.equipment_events_lookup()
 
 
 def list_equipment_event_kinds() -> list[dict]:
     """Return all equipment event types for dropdowns."""
-    return _request("GET", "/equipment/event-types")
+    return _api.equipment.list_event_kinds()
 
 
 def create_equipment_event(data: dict) -> dict:
     """Create a new equipment event."""
-    return _request("POST", "/equipment/events", json=data)
+    return _api.equipment.create_event(data)
 
 
 def get_equipment_events(
@@ -750,12 +777,7 @@ def get_equipment_events(
     to_dt: str | None = None,
 ) -> list[dict]:
     """Fetch equipment events for a single equipment via the lifecycle endpoint."""
-    params: dict = {}
-    if from_dt is not None:
-        params["from"] = from_dt
-    if to_dt is not None:
-        params["to"] = to_dt
-    return _request("GET", f"/equipment/{equipment_id}/lifecycle", params=params).get("events", [])
+    return _api.equipment.get_lifecycle_events(equipment_id, from_dt=from_dt, to_dt=to_dt)
 
 
 def get_context_events(
@@ -763,19 +785,18 @@ def get_context_events(
     window_start: str | None = None,
     window_end: str | None = None,
 ) -> list[dict]:
-    """Events filed on any of ``targets`` (``arc``, ``id``, optional
-    ``valid_from``/``valid_to``) while each was in force, within the window."""
-    body = {"targets": targets, "window_start": window_start, "window_end": window_end}
-    return _request("POST", "/events/context", json=body, read_only=True) or []
+    """Events filed on any of ``targets`` while each was in force."""
+    return _api.events.get_context(targets, window_start=window_start, window_end=window_end)
 
 
+@_cached_lookup
 def list_data_provenance_lookup() -> list[dict]:
     """Return data provenance types for dropdowns."""
-    return _request("GET", "/ingest/lookup/data-provenance")
+    return _api.lookups.data_provenance()
 
 
 # ---------------------------------------------------------------------------
-# Ingestion
+# Ingestion & Calibration reconstructions
 # ---------------------------------------------------------------------------
 
 
@@ -794,56 +815,54 @@ def ingest_sensor_image(
     data_provenance_kind_id: int = 1,
 ) -> dict:
     """Upload an image file with metadata to POST /ingest/sensor-image."""
-    form_data: dict = {
-        "das_name": das_name,
-        "channel_kind": channel_kind,
-        "parameter_name": parameter_name,
-        "unit_name": unit_name,
-        "timestamp": timestamp,
-        "data_provenance_kind_id": data_provenance_kind_id,
-        "signal_interface_name": signal_interface_name,
-    }
-    if tag is not None:
-        form_data["tag"] = tag
-    if equipment_name is not None:
-        form_data["equipment_name"] = equipment_name
-    if quality_code is not None:
-        form_data["quality_code"] = quality_code
-    return _request("POST", "/ingest/sensor-image", data=form_data, files={"image": (filename, image_bytes)},)
+    return _api.ingest.sensor_image(
+        das_name=das_name,
+        signal_interface_name=signal_interface_name,
+        tag=tag,
+        equipment_name=equipment_name,
+        channel_kind=channel_kind,
+        parameter_name=parameter_name,
+        unit_name=unit_name,
+        timestamp=timestamp,
+        image_bytes=image_bytes,
+        filename=filename,
+        quality_code=quality_code,
+        data_provenance_kind_id=data_provenance_kind_id,
+    )
 
 
 def ingest_sensor(data: dict) -> dict:
-    return _request("POST", "/ingest/sensor", json=data)
+    return _api.ingest.sensor(data)
 
 
 def list_channel_reconstructed(channel_id: int) -> list[dict]:
     """The reconstructed runs of a channel, newest first; the first is the current one."""
-    return _request("GET", f"/channels/{channel_id}/reconstructed")
+    return _api.calibration.list_reconstructed(channel_id)
 
 
 def put_channel_reconstructed(channel_id: int, data: dict | None = None) -> dict:
     """Save a reconstructed run (calibration adjustments undone); an identical recipe is a no-op."""
-    return _request("PUT", f"/channels/{channel_id}/reconstructed", json=data if data is not None else {})
+    return _api.calibration.put_reconstructed(channel_id, data if data is not None else {})
 
 
 def ingest_sensor_vector(data: dict) -> dict:
-    return _request("POST", "/ingest/sensor-vector", json=data)
+    return _api.ingest.sensor_vector(data)
 
 
 def ingest_sensor_vector_tagless(data: dict) -> dict:
-    return _request("POST", "/ingest/sensor-vector-tagless", json=data)
+    return _api.ingest.sensor_vector_tagless(data)
 
 
 def ingest_sensor_matrix(data: dict) -> dict:
-    return _request("POST", "/ingest/sensor-matrix", json=data)
+    return _api.ingest.sensor_matrix(data)
 
 
 def ingest_sensor_matrix_tagless(data: dict) -> dict:
-    return _request("POST", "/ingest/sensor-matrix-tagless", json=data)
+    return _api.ingest.sensor_matrix_tagless(data)
 
 
 def ingest_lab(data: dict) -> dict:
-    return _request("POST", "/ingest/lab", json=data)
+    return _api.ingest.lab(data)
 
 
 def ingest_lab_image(
@@ -865,102 +884,101 @@ def ingest_lab_image(
     quality_code: int | None = None,
     notes: str | None = None,
 ) -> dict:
-    """POST /ingest/lab-image with one or more image files (multiple files = replicates)."""
-    form_data: dict = {
-        "name": name,
-        "experiment_datetime": experiment_datetime,
-        "sample_id": sample_id,
-        "parameter_id": parameter_id,
-        "sampling_point_id": sampling_point_id,
-        "unit_id": unit_id,
-        "series_name": series_name,
-    }
-    for key, val in {
-        "campaign_id": campaign_id,
-        "description": description,
-        "created_by_person_id": created_by_person_id,
-        "laboratory_id": laboratory_id,
-        "analyst_person_id": analyst_person_id,
-        "procedure_id": procedure_id,
-        "quality_code": quality_code,
-        "notes": notes,
-    }.items():
-        if val is not None:
-            form_data[key] = val
-    files = [("images", (fname, data)) for fname, data in image_files]
-    return _request("POST", "/ingest/lab-image", data=form_data, files=files)
+    """POST /ingest/lab-image with one or more image files."""
+    return _api.ingest.lab_image(
+        name=name,
+        experiment_datetime=experiment_datetime,
+        sample_id=sample_id,
+        parameter_id=parameter_id,
+        sampling_point_id=sampling_point_id,
+        unit_id=unit_id,
+        series_name=series_name,
+        image_files=image_files,
+        campaign_id=campaign_id,
+        description=description,
+        created_by_person_id=created_by_person_id,
+        laboratory_id=laboratory_id,
+        analyst_person_id=analyst_person_id,
+        procedure_id=procedure_id,
+        quality_code=quality_code,
+        notes=notes,
+    )
 
 
 def create_sample(data: dict) -> dict:
     """Create a new sample and return sample_id."""
-    return _request("POST", "/ingest/samples", json=data)
+    return _api.ingest.create_sample(data)
 
 
+def ingest_sensor_tagless(data: dict) -> dict:
+    return _api.ingest.sensor_tagless(data)
 
 
 # ---------------------------------------------------------------------------
-# Value Binning Axes
+# Value Binning Axes & DAS
 # ---------------------------------------------------------------------------
 
 
 def list_binning_axes() -> list[dict]:
     """Return all ValueBinningAxis rows with unit names."""
-    return _request("GET", "/value-binning-axes")
+    return _api.value_binning.list_axes()
 
 
 def get_binning_axis(axis_id: int) -> dict:
     """Return a single ValueBinningAxis with its bins."""
-    return _request("GET", f"/value-binning-axes/{axis_id}")
+    return _api.value_binning.get_axis(axis_id)
 
 
+@_cached_lookup
 def list_binning_axes_lookup() -> list[dict]:
     """Return lightweight list for dropdowns."""
-    return _request("GET", "/value-binning-axes/lookup")
+    return _api.value_binning.lookup_axes()
 
 
 def create_binning_axis(data: dict) -> dict:
     """Create a new ValueBinningAxis with bins."""
-    return _request("POST", "/value-binning-axes", json=data)
+    return _api.value_binning.create_axis(data)
 
 
 def delete_binning_axis(axis_id: int) -> None:
     """Delete a ValueBinningAxis and its bins."""
-    return _request("DELETE", f"/value-binning-axes/{axis_id}")
+    return _api.value_binning.delete_axis(axis_id)
 
 
 def update_binning_axis(axis_id: int, data: dict) -> dict:
     """Partial update of a ValueBinningAxis."""
-    return _request("PATCH", f"/value-binning-axes/{axis_id}", json=data)
+    return _api.value_binning.patch_axis(axis_id, data)
 
 
+@_cached_lookup
 def list_das_lookup() -> list[dict]:
     """Return list of {das_id, name} for dropdowns."""
-    return _request("GET", "/signal-interfaces/das/lookup")
+    return _api.signal_interfaces.list_das_lookup()
 
 
 def list_das_kinds() -> list[dict]:
     """Return [{das_kind_id, name, description}] for DAS category dropdowns."""
-    return _request("GET", "/vocab/das-kinds")
+    return _api.lookups.das_kinds()
 
 
 def list_equipment_kinds() -> list[dict]:
     """Return [{equipment_kind_id, name, description}] for equipment category dropdowns."""
-    return _request("GET", "/vocab/equipment-kinds")
+    return _api.lookups.equipment_kinds()
 
 
 def list_controller_kinds() -> list[dict]:
     """Return [{controller_kind_id, name, description}] for controller type dropdowns."""
-    return _request("GET", "/vocab/controller-kinds")
+    return _api.lookups.controller_kinds()
 
 
 def list_person_roles() -> list[dict]:
     """Return [{person_role_id, name, description}] for person role dropdowns."""
-    return _request("GET", "/vocab/person-roles")
+    return _api.lookups.person_roles()
 
 
 def create_das(data: dict) -> dict:
     """Create a new Data Acquisition System."""
-    return _request("POST", "/signal-interfaces/das", json=data)
+    return _api.signal_interfaces.create_das(data)
 
 
 def deploy_das(
@@ -970,125 +988,112 @@ def deploy_das(
     campaign_id: int | None = None,
     notes: str | None = None,
 ) -> dict:
-    """Open a new DASLocationHistory row (closes any current active deployment)."""
-    payload = {"site_id": site_id, "valid_from": valid_from}
-    if campaign_id is not None:
-        payload["campaign_id"] = campaign_id
-    if notes is not None:
-        payload["notes"] = notes
-    return _request("POST", f"/das/{das_id}/deploy", json=payload)
+    """Open a new DASLocationHistory row."""
+    return _api.signal_interfaces.deploy_das(
+        das_id=das_id,
+        site_id=site_id,
+        valid_from=valid_from,
+        campaign_id=campaign_id,
+        notes=notes,
+    )
 
 
 def get_das_conflict(das_id: int, site_id: int) -> dict | None:
     """Return conflict info if DAS is currently active at a different site, else None."""
-    data = _request("GET", f"/das/{das_id}/conflict-check", params={"site_id": site_id})
-    return data if data.get("conflict") else None
+    return _api.signal_interfaces.get_das_conflict(das_id, site_id)
 
 
 def get_das_move_conflicts(das_id: int, site_id: int) -> list[dict]:
-    """Equipment wired to this DAS that a move to ``site_id`` would strand (F1)."""
-    data = _request("GET", f"/das/{das_id}/move-conflicts", params={"site_id": site_id})
-    return data.get("stranded_equipment", [])
+    """Equipment wired to this DAS that a move to ``site_id`` would strand."""
+    return _api.signal_interfaces.get_das_move_conflicts(das_id, site_id)
 
 
 def update_das(das_id: int, data: dict) -> dict:
-    return _request("PUT", f"/signal-interfaces/das/{das_id}", json=data)
+    return _api.signal_interfaces.update_das(das_id, data)
 
 
 def delete_das(das_id: int) -> None:
-    return _request("DELETE", f"/signal-interfaces/das/{das_id}")
+    return _api.signal_interfaces.delete_das(das_id)
+
+
+# ---------------------------------------------------------------------------
+# Persons
+# ---------------------------------------------------------------------------
 
 
 def list_persons() -> list[dict]:
     """Return all persons with full fields."""
-    return _request("GET", "/persons")
+    return _api.persons.list()
 
 
+@_cached_lookup
 def list_persons_lookup(active_only: bool = True) -> list[dict]:
     """Return list of {person_id, label, is_active} for dropdowns."""
-    persons = _request("GET", "/persons/lookup")
-    if active_only:
-        return [p for p in persons if p.get("is_active", True)]
-    return persons
+    return _api.persons.lookup(active_only=active_only)
 
 
 def create_person(data: dict) -> dict:
-    """Create a new person. Returns {person_id, first_name, last_name, email}."""
-    return _request("POST", "/persons/", json=data)
+    """Create a new person."""
+    return _api.persons.create(data)
 
 
 def update_person(person_id: int, data: dict) -> dict:
-    return _request("PUT", f"/persons/{person_id}", json=data)
+    return _api.persons.update(person_id, data)
 
 
 def delete_person(person_id: int) -> None:
-    return _request("DELETE", f"/persons/{person_id}")
+    return _api.persons.delete(person_id)
 
 
 # ---------------------------------------------------------------------------
-# Equipment move (v4.0.0 — EquipmentWiringHistory / EquipmentLocationHistory)
+# Equipment move & Data health
 # ---------------------------------------------------------------------------
 
 
 def register_equipment_at_interface(equipment_id: int, data: dict) -> dict:
-    return _request("POST", f"/equipment/{equipment_id}/register-interface", json=data)
+    return _api.equipment.register_interface(equipment_id, data)
 
 
 def rewire_equipment(equipment_id: int, data: dict) -> dict:
-    return _request("POST", f"/equipment/{equipment_id}/rewire", json=data)
+    return _api.equipment.rewire(equipment_id, data)
 
 
 def relocate_equipment(equipment_id: int, data: dict) -> dict:
-    return _request("POST", f"/equipment/{equipment_id}/relocate", json=data)
+    return _api.equipment.relocate(equipment_id, data)
 
 
 def get_wiring_at_time(equipment_id: int, at: str) -> dict:
-    return _request("GET", f"/equipment/{equipment_id}/wiring-at", params={"at": at})
+    return _api.equipment.wiring_at(equipment_id, at)
 
 
 def get_location_at_time(equipment_id: int, at: str) -> dict:
-    return _request("GET", f"/equipment/{equipment_id}/location-at", params={"at": at})
+    return _api.equipment.location_at(equipment_id, at)
 
 
 def get_active_campaign_deployment(equipment_id: int) -> dict | None:
-    """Return the still-running campaign whose deployment placed this equipment,
-    or None if reconfiguring would close no running campaign's deployment (F13)."""
-    data = _request("GET", f"/equipment/{equipment_id}/active-campaign")
-    return data if data.get("campaign_id") else None
-
-
-# ---------------------------------------------------------------------------
-# Data health — broken-link views (F5, F11)
-# ---------------------------------------------------------------------------
+    """Return the still-running campaign whose deployment placed this equipment, or None."""
+    return _api.equipment.active_campaign(equipment_id)
 
 
 def get_unlinked_channels() -> list[dict]:
-    """Raw channels with observations but no active wiring ("need wiring", F5)."""
-    return _request("GET", "/data-health/unlinked-channels").get("channels", [])
+    """Raw channels with observations but no active wiring."""
+    return _api.data_health.unlinked_channels()
 
 
 def get_unclassified_equipment() -> list[dict]:
-    """Equipment with no model, or a model with no kind — invisible to the
-    kind-scoped pickers."""
-    return _request("GET", "/data-health/unclassified-equipment").get("equipment", [])
+    """Equipment with no model, or a model with no kind."""
+    return _api.data_health.unclassified_equipment()
 
 
 def get_inactive_parent_references(
     signal_interface_id: int | None = None,
     signal_interface_port_id: int | None = None,
 ) -> list[dict]:
-    """Active wiring rows pointing at a soft-deleted interface/port (F11).
-
-    Pass an interface/port id to check whether that specific parent still has
-    live children before deactivating it."""
-    params = {}
-    if signal_interface_id is not None:
-        params["signal_interface_id"] = signal_interface_id
-    if signal_interface_port_id is not None:
-        params["signal_interface_port_id"] = signal_interface_port_id
-    return _request(
-        "GET", "/data-health/inactive-parent-references", params=params
-    ).get("references", [])
+    """Active wiring rows pointing at a soft-deleted interface/port."""
+    return _api.data_health.inactive_parent_references(
+        signal_interface_id=signal_interface_id,
+        signal_interface_port_id=signal_interface_port_id,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1097,70 +1102,61 @@ def get_inactive_parent_references(
 
 
 def list_control_loops() -> list[dict]:
-    return _request("GET", "/control-loops")
+    return _api.control_loops.list()
 
 
 def create_control_loop(data: dict) -> dict:
-    return _request("POST", "/control-loops", json=data)
+    return _api.control_loops.create(data)
 
 
 def get_control_loop(loop_id: int) -> dict:
-    return _request("GET", f"/control-loops/{loop_id}")
+    return _api.control_loops.get(loop_id)
 
 
 def list_control_loop_ports(loop_id: int) -> dict:
-    return _request("GET", f"/control-loops/{loop_id}/ports")
+    return _api.control_loops.list_ports(loop_id)
 
 
 def add_control_loop_port(loop_id: int, data: dict) -> dict:
-    return _request("POST", f"/control-loops/{loop_id}/ports", json=data)
+    return _api.control_loops.add_port(loop_id, data)
 
 
 def get_active_application(loop_id: int) -> dict | None:
     """Return the active application for a control loop, or None if none exists."""
-    return _request("GET", f"/control-loops/{loop_id}/active-application")
+    return _api.control_loops.get_active_application(loop_id)
 
 
 def open_application(loop_id: int, data: dict) -> dict:
-    return _request("POST", f"/control-loops/{loop_id}/applications", json=data)
+    return _api.control_loops.open_application(loop_id, data)
 
 
 def retune_control_loop(loop_id: int, data: dict) -> dict:
-    return _request("POST", f"/control-loops/{loop_id}/retune", json=data)
+    return _api.control_loops.retune(loop_id, data)
 
 
 def get_fallback_chain(loop_id: int) -> dict:
-    return _request("GET", f"/control-loops/{loop_id}/fallback-chain")
+    return _api.control_loops.get_fallback_chain(loop_id)
 
 
 # ---------------------------------------------------------------------------
-# Tagless sensor ingest
-# ---------------------------------------------------------------------------
-
-
-def ingest_sensor_tagless(data: dict) -> dict:
-    return _request("POST", "/ingest/sensor-tagless", json=data)
-
-
-# ---------------------------------------------------------------------------
-# QualityCode
+# QualityCode, SampleKind, SampleMaterialKind, SampleCollectionKind
 # ---------------------------------------------------------------------------
 
 
 def list_quality_codes() -> list[dict]:
-    return _request("GET", "/quality-codes")
+    return _api.lookups.quality_codes()
 
 
 def create_quality_code(data: dict) -> dict:
-    return _request("POST", "/quality-codes", json=data)
+    return _api.lookups.create_quality_code(data)
 
 
 def update_quality_code(qc_id: int, data: dict) -> dict:
-    return _request("PUT", f"/quality-codes/{qc_id}", json=data)
+    return _api.lookups.update_quality_code(qc_id, data)
 
 
 def delete_quality_code(qc_id: int) -> None:
-    return _request("DELETE", f"/quality-codes/{qc_id}")
+    return _api.lookups.delete_quality_code(qc_id)
 
 
 def bulk_set_quality_code(
@@ -1170,442 +1166,392 @@ def bulk_set_quality_code(
     quality_code_id: int,
 ) -> dict:
     """Set a quality code on all value rows in [start_time, end_time] for a channel."""
-    return _request("PATCH", f"/timeseries/{channel_id}/quality-code", json={ "start_time": start_time, "end_time": end_time, "quality_code_id": quality_code_id, },)
-
-
-# ---------------------------------------------------------------------------
-# SampleKind
-# ---------------------------------------------------------------------------
+    return _api.timeseries.bulk_set_quality_code(
+        channel_id, start_time, end_time, quality_code_id
+    )
 
 
 def list_sample_kinds() -> list[dict]:
-    return _request("GET", "/sample-kinds")
+    return _api.lab.list_sample_kinds()
 
 
 def create_sample_kind(data: dict) -> dict:
-    return _request("POST", "/sample-kinds", json=data)
+    return _api.lab.create_sample_kind(data)
 
 
 def update_sample_kind(sample_kind_id: int, data: dict) -> dict:
-    return _request("PUT", f"/sample-kinds/{sample_kind_id}", json=data)
+    return _api.lab.update_sample_kind(sample_kind_id, data)
 
 
 def delete_sample_kind(sample_kind_id: int) -> None:
-    return _request("DELETE", f"/sample-kinds/{sample_kind_id}")
-
-
-# ---------------------------------------------------------------------------
-# SampleMaterialKind
-# ---------------------------------------------------------------------------
+    return _api.lab.delete_sample_kind(sample_kind_id)
 
 
 def list_sample_material_kinds() -> list[dict]:
-    return _request("GET", "/sample-material-kinds")
+    return _api.lab.list_sample_material_kinds()
 
 
 def create_sample_material_kind(data: dict) -> dict:
-    return _request("POST", "/sample-material-kinds", json=data)
+    return _api.lab.create_sample_material_kind(data)
 
 
 def update_sample_material_kind(sample_material_kind_id: int, data: dict) -> dict:
-    return _request("PUT", f"/sample-material-kinds/{sample_material_kind_id}", json=data)
+    return _api.lab.update_sample_material_kind(sample_material_kind_id, data)
 
 
 def delete_sample_material_kind(sample_material_kind_id: int) -> None:
-    return _request("DELETE", f"/sample-material-kinds/{sample_material_kind_id}")
-
-
-# ---------------------------------------------------------------------------
-# SampleCollectionKind
-# ---------------------------------------------------------------------------
+    return _api.lab.delete_sample_material_kind(sample_material_kind_id)
 
 
 def list_sample_collection_kinds() -> list[dict]:
-    return _request("GET", "/sample-collection-kinds")
+    return _api.lab.list_sample_collection_kinds()
 
 
 def create_sample_collection_kind(data: dict) -> dict:
-    return _request("POST", "/sample-collection-kinds", json=data)
+    return _api.lab.create_sample_collection_kind(data)
 
 
 def update_sample_collection_kind(sample_collection_kind_id: int, data: dict) -> dict:
-    return _request("PUT", f"/sample-collection-kinds/{sample_collection_kind_id}", json=data)
+    return _api.lab.update_sample_collection_kind(sample_collection_kind_id, data)
 
 
 def delete_sample_collection_kind(sample_collection_kind_id: int) -> None:
-    return _request("DELETE", f"/sample-collection-kinds/{sample_collection_kind_id}")
+    return _api.lab.delete_sample_collection_kind(sample_collection_kind_id)
 
 
 # ---------------------------------------------------------------------------
-# ProcessUnit
+# ProcessUnit & Vocabularies
 # ---------------------------------------------------------------------------
 
 
 def list_process_unit_types() -> list[dict]:
-    return _request("GET", "/process-unit-kinds")
+    return _api.process_units.list_kinds()
 
 
 def list_treatment_stages() -> list[dict]:
-    """Treatment stages in train order (Preliminary → Sludge line)."""
-    return _request("GET", "/treatment-stages")
+    """Treatment stages in train order (Preliminary -> Sludge line)."""
+    return _api.process_units.list_treatment_stages()
 
 
 def create_process_unit_type(data: dict) -> dict:
-    return _request("POST", "/process-unit-kinds", json=data)
+    return _api.process_units.create_kind(data)
 
 
 def update_process_unit_type(process_unit_kind_id: int, data: dict) -> dict:
-    return _request("PUT", f"/process-unit-kinds/{process_unit_kind_id}", json=data)
+    return _api.process_units.update_kind(process_unit_kind_id, data)
 
 
 def delete_process_unit_type(process_unit_kind_id: int) -> None:
-    return _request("DELETE", f"/process-unit-kinds/{process_unit_kind_id}")
+    return _api.process_units.delete_kind(process_unit_kind_id)
 
 
 def list_process_units(site_id: int | None = None, tree: bool = False) -> list[dict]:
-    params: dict = {}
-    if site_id is not None:
-        params["site_id"] = site_id
-    if tree:
-        params["tree"] = "true"
-    return _request("GET", "/process-units", params=params)
+    return _api.process_units.list(site_id=site_id, tree=tree)
 
 
 def get_process_unit(process_unit_id: int) -> dict:
-    return _request("GET", f"/process-units/{process_unit_id}")
+    return _api.process_units.get(process_unit_id)
 
 
+@_cached_lookup
 def list_process_units_lookup(site_id: int | None = None) -> list[dict]:
-    params: dict = {}
-    if site_id is not None:
-        params["site_id"] = site_id
-    return _request("GET", "/process-units/lookup", params=params)
+    return _api.process_units.lookup(site_id=site_id)
 
 
 def create_process_unit(data: dict) -> dict:
-    return _request("POST", "/process-units", json=data)
+    return _api.process_units.create(data)
 
 
 def update_process_unit(process_unit_id: int, data: dict) -> dict:
-    return _request("PUT", f"/process-units/{process_unit_id}", json=data)
+    return _api.process_units.update(process_unit_id, data)
 
 
 def patch_process_unit(process_unit_id: int, data: dict) -> dict:
-    return _request("PATCH", f"/process-units/{process_unit_id}", json=data)
+    return _api.process_units.patch(process_unit_id, data)
 
 
 def delete_process_unit(process_unit_id: int) -> None:
-    return _request("DELETE", f"/process-units/{process_unit_id}")
-
-
-# ---------------------------------------------------------------------------
-# CampaignKind
-# ---------------------------------------------------------------------------
+    return _api.process_units.delete(process_unit_id)
 
 
 def create_campaign_kind(data: dict) -> dict:
-    return _request("POST", "/campaigns/types", json=data)
+    return _api.campaigns.create_kind(data)
 
 
 def update_campaign_kind(campaign_kind_id: int, data: dict) -> dict:
-    return _request("PUT", f"/campaigns/types/{campaign_kind_id}", json=data)
+    return _api.campaigns.update_kind(campaign_kind_id, data)
 
 
 def delete_campaign_kind(campaign_kind_id: int) -> None:
-    return _request("DELETE", f"/campaigns/types/{campaign_kind_id}")
-
-
-# ---------------------------------------------------------------------------
-# BinKind (read-only)
-# ---------------------------------------------------------------------------
+    return _api.campaigns.delete_kind(campaign_kind_id)
 
 
 def list_bin_kinds() -> list[dict]:
-    return _request("GET", "/value-binning-axes/bin-kinds")
-
-
-# ---------------------------------------------------------------------------
-# OperationKind (read-only, ADR 0005 — replaces ProcessingKind)
-# ---------------------------------------------------------------------------
+    return _api.value_binning.list_bin_kinds()
 
 
 def list_operation_kinds() -> list[dict]:
-    return _request("GET", "/vocab/operation-kinds")
-
-
-# ---------------------------------------------------------------------------
-# EquipmentEventKind CRUD (list already exists above at /equipment/event-types)
-# ---------------------------------------------------------------------------
+    return _api.lookups.operation_kinds()
 
 
 def create_equipment_event_kind(data: dict) -> dict:
-    return _request("POST", "/equipment/event-types", json=data)
+    return _api.equipment.create_event_kind(data)
 
 
 def update_equipment_event_kind(event_type_id: int, data: dict) -> dict:
-    return _request("PUT", f"/equipment/event-types/{event_type_id}", json=data)
+    return _api.equipment.update_event_kind(event_type_id, data)
 
 
 def delete_equipment_event_kind(event_type_id: int) -> None:
-    return _request("DELETE", f"/equipment/event-types/{event_type_id}")
-
-
-# ---------------------------------------------------------------------------
-# ProcedureKind
-# ---------------------------------------------------------------------------
+    return _api.equipment.delete_event_kind(event_type_id)
 
 
 def list_procedure_kinds() -> list[dict]:
-    return _request("GET", "/vocab/procedure-kinds")
+    return _api.lookups.procedure_kinds()
 
 
 def create_procedure_kind(data: dict) -> dict:
-    return _request("POST", "/vocab/procedure-kinds", json=data)
+    return _api.lookups.create_procedure_kind(data)
 
 
 def update_procedure_kind(procedure_kind_id: int, data: dict) -> dict:
-    return _request("PUT", f"/vocab/procedure-kinds/{procedure_kind_id}", json=data)
+    return _api.lookups.update_procedure_kind(procedure_kind_id, data)
 
 
 def delete_procedure_kind(procedure_kind_id: int) -> None:
-    return _request("DELETE", f"/vocab/procedure-kinds/{procedure_kind_id}")
-
-
-# ---------------------------------------------------------------------------
-# Procedures
-# ---------------------------------------------------------------------------
+    return _api.lookups.delete_procedure_kind(procedure_kind_id)
 
 
 def list_procedures() -> list[dict]:
-    return _request("GET", "/vocab/procedures")
+    return _api.lookups.procedures()
 
 
 def create_procedure(data: dict) -> dict:
-    return _request("POST", "/vocab/procedures", json=data)
+    return _api.lookups.create_procedure(data)
 
 
 def update_procedure(procedure_id: int, data: dict) -> dict:
-    return _request("PUT", f"/vocab/procedures/{procedure_id}", json=data)
+    return _api.lookups.update_procedure(procedure_id, data)
 
 
 def delete_procedure(procedure_id: int) -> None:
-    return _request("DELETE", f"/vocab/procedures/{procedure_id}")
-
-
-# ---------------------------------------------------------------------------
-# Watershed
-# ---------------------------------------------------------------------------
+    return _api.lookups.delete_procedure(procedure_id)
 
 
 def list_watersheds() -> list[dict]:
-    return _request("GET", "/vocab/watersheds")
+    return _api.lookups.watersheds()
 
 
 def create_watershed(data: dict) -> dict:
-    return _request("POST", "/vocab/watersheds", json=data)
+    return _api.lookups.create_watershed(data)
 
 
 def update_watershed(watershed_id: int, data: dict) -> dict:
-    return _request("PUT", f"/vocab/watersheds/{watershed_id}", json=data)
+    return _api.lookups.update_watershed(watershed_id, data)
 
 
 def delete_watershed(watershed_id: int) -> None:
-    return _request("DELETE", f"/vocab/watersheds/{watershed_id}")
+    return _api.lookups.delete_watershed(watershed_id)
 
 
 def get_land_use(watershed_id: int) -> dict | None:
     """Return land use data for a watershed, or None if not set."""
-    # ponytail: 404→None is this route's only special case; not worth a _request flag
-    try:
-        with _get_client() as client:
-            r = client.get(f"/vocab/watersheds/{watershed_id}/land-use")
-    except httpx.ConnectError:
-        raise APIError(503, "Cannot reach API")
-    if r.status_code == 404:
-        return None
-    _raise_for_status(r)
-    return r.json()
+    return _api.lookups.get_land_use(watershed_id)
 
 
 def upsert_land_use(watershed_id: int, data: dict) -> dict:
-    return _request("PUT", f"/vocab/watersheds/{watershed_id}/land-use", json=data)
+    return _api.lookups.upsert_land_use(watershed_id, data)
 
 
 # ---------------------------------------------------------------------------
 # FK lookup aliases used by schema_registry.fk_lookup_fn()
-#
-# schema_registry derives the options_fn name as:
-#   "list_" + snake_case(TableName) + "_lookup"
-# e.g. SiteKind → list_site_kind_lookup
-#      CampaignKind → list_campaign_kind_lookup
-#
-# These thin wrappers make the auto-derived names resolvable via getattr()
-# without duplicating any HTTP calls.
 # ---------------------------------------------------------------------------
 
 
+@_cached_lookup
 def list_site_kind_lookup() -> list[dict]:
     return list_site_kinds()
 
 
+@_cached_lookup
 def list_campaign_kind_lookup() -> list[dict]:
     return list_campaign_kinds()
 
 
+@_cached_lookup
 def list_watershed_lookup() -> list[dict]:
     return list_watersheds()
 
 
+@_cached_lookup
 def list_site_lookup() -> list[dict]:
     return list_sites_lookup()
 
 
+@_cached_lookup
 def list_person_lookup() -> list[dict]:
     return list_persons_lookup()
 
 
+@_cached_lookup
 def list_person_role_lookup() -> list[dict]:
     return list_person_roles()
 
 
+@_cached_lookup
 def list_process_unit_kind_lookup() -> list[dict]:
     return list_process_unit_types()
 
 
+@_cached_lookup
 def list_annotation_kind_lookup() -> list[dict]:
     return list_annotation_kinds()
 
 
+@_cached_lookup
 def list_bin_kind_lookup() -> list[dict]:
     return list_bin_kinds()
 
 
+@_cached_lookup
 def list_operation_kind_lookup() -> list[dict]:
     return list_operation_kinds()
 
 
+@_cached_lookup
 def list_procedure_kind_lookup() -> list[dict]:
     return list_procedure_kinds()
 
 
+@_cached_lookup
 def list_quality_code_lookup() -> list[dict]:
     return list_quality_codes()
 
 
+@_cached_lookup
 def list_sample_kind_lookup() -> list[dict]:
     return list_sample_kinds()
 
 
+@_cached_lookup
 def list_sample_material_kind_lookup() -> list[dict]:
     return list_sample_material_kinds()
 
 
+@_cached_lookup
 def list_sample_collection_kind_lookup() -> list[dict]:
     return list_sample_collection_kinds()
 
 
+@_cached_lookup
 def list_equipment_kind_lookup() -> list[dict]:
     return list_equipment_kinds()
 
 
+@_cached_lookup
 def list_equipment_event_kind_lookup() -> list[dict]:
     return list_equipment_event_kinds()
 
 
+@_cached_lookup
 def list_data_acquisition_system_lookup() -> list[dict]:
     return list_das_lookup()
 
 
+@_cached_lookup
 def list_parameter_lookup() -> list[dict]:
     return list_parameters_lookup()
 
 
+@_cached_lookup
 def list_unit_lookup() -> list[dict]:
     return list_units_lookup()
 
 
+@_cached_lookup
 def list_signal_interface_lookup() -> list[dict]:
     return list_signal_interfaces_lookup()
 
 
+@_cached_lookup
 def list_process_unit_lookup(site_id: int | None = None) -> list[dict]:
     return list_process_units_lookup(site_id=site_id)
 
 
+@_cached_lookup
 def list_laboratory_lookup() -> list[dict]:
     return list_laboratories_lookup()
 
 
+@_cached_lookup
 def list_sampling_point_lookup() -> list[dict]:
     return list_sampling_points_lookup()
 
 
+@_cached_lookup
 def list_campaign_lookup() -> list[dict]:
     return list_campaigns_lookup()
 
 
+@_cached_lookup
 def list_procedure_lookup() -> list[dict]:
     return list_procedures_lookup()
 
 
+@_cached_lookup
 def list_value_binning_axis_lookup() -> list[dict]:
     return list_binning_axes_lookup()
 
 
 # ---------------------------------------------------------------------------
-# EquipmentModel associations
+# EquipmentModel & ParameterHasUnit associations
 # ---------------------------------------------------------------------------
 
 
 def list_model_parameters(model_id: int) -> list[dict]:
-    return _request("GET", f"/equipment/models/{model_id}/parameters")
+    return _api.equipment.list_model_parameters(model_id)
 
 
 def add_model_parameter(model_id: int, parameter_id: int) -> dict:
-    return _request("POST", f"/equipment/models/{model_id}/parameters", json={"parameter_id": parameter_id})
+    return _api.equipment.add_model_parameter(model_id, parameter_id)
 
 
 def remove_model_parameter(model_id: int, parameter_id: int) -> None:
-    return _request("DELETE", f"/equipment/models/{model_id}/parameters/{parameter_id}")
+    return _api.equipment.remove_model_parameter(model_id, parameter_id)
 
 
 def list_model_procedures(model_id: int) -> list[dict]:
-    return _request("GET", f"/equipment/models/{model_id}/procedures")
+    return _api.equipment.list_model_procedures(model_id)
 
 
 def add_model_procedure(model_id: int, procedure_id: int) -> dict:
-    return _request("POST", f"/equipment/models/{model_id}/procedures", json={"procedure_id": procedure_id})
+    return _api.equipment.add_model_procedure(model_id, procedure_id)
 
 
 def remove_model_procedure(model_id: int, procedure_id: int) -> None:
-    return _request("DELETE", f"/equipment/models/{model_id}/procedures/{procedure_id}")
-
-
-# ---------------------------------------------------------------------------
-# ParameterHasUnit associations
-# ---------------------------------------------------------------------------
+    return _api.equipment.remove_model_procedure(model_id, procedure_id)
 
 
 def list_parameter_units(parameter_id: int) -> list[dict]:
-    return _request("GET", f"/parameters/{parameter_id}/units")
+    return _api.lookups.list_parameter_units(parameter_id)
 
 
+@_cached_lookup
 def list_parameter_units_lookup(parameter_id: int) -> list[dict]:
-    """Units valid for a parameter. Named ``*_lookup`` so it picks up the
-    reference-data cache below (TTL + invalidation on mutation)."""
+    """Units valid for a parameter."""
     return list_parameter_units(parameter_id)
 
 
 def add_parameter_unit(parameter_id: int, unit_id: int) -> dict:
-    return _request("POST", f"/parameters/{parameter_id}/units", json={"unit_id": unit_id})
+    return _api.lookups.add_parameter_unit(parameter_id, unit_id)
 
 
 def remove_parameter_unit(parameter_id: int, unit_id: int) -> None:
-    return _request("DELETE", f"/parameters/{parameter_id}/units/{unit_id}")
+    return _api.lookups.remove_parameter_unit(parameter_id, unit_id)
 
 
 # ---------------------------------------------------------------------------
-# Auth
+# Auth, Setup, & Organization administration
 # ---------------------------------------------------------------------------
 
 
@@ -1613,156 +1559,137 @@ def accept_invite(
     token: str, email: str, password: str, first_name: str | None = None, last_name: str | None = None
 ) -> dict:
     """Join an organization with an invite; first and last name create a new account."""
-    body = {
-        "token": token,
-        "email": email,
-        "password": password,
-        "first_name": (first_name or "").strip() or None,
-        "last_name": (last_name or "").strip() or None,
-    }
-    return _request("POST", "/auth/invites/accept", json=body)
+    return _api.auth.accept_invite(
+        token=token, email=email, password=password, first_name=first_name, last_name=last_name
+    )
 
 
 def setup_needed() -> bool:
     """Whether this install still awaits its first-run setup."""
-    try:
-        return _request("GET", "/setup")["needed"]
-    except APIError:
-        return False
+    return _api.setup.needed()
 
 
 def complete_setup(
     code: str, email: str, first_name: str, last_name: str, password: str, org_name: str, load_demo: bool
 ) -> dict:
-    """Create the install's first platform admin and organization; returns their bearer token."""
-    body = {
-        "code": code,
-        "email": email,
-        "first_name": first_name,
-        "last_name": last_name,
-        "password": password,
-        "org_name": org_name,
-        "load_demo": load_demo,
-    }
-    return _request("POST", "/setup", json=body)
+    """Create the install's first platform admin and organization."""
+    return _api.setup.complete(
+        code=code,
+        email=email,
+        first_name=first_name,
+        last_name=last_name,
+        password=password,
+        org_name=org_name,
+        load_demo=load_demo,
+    )
 
 
 def login(email: str, password: str) -> dict:
-    return _request("POST", "/auth/login", json={"email": email, "password": password},)
+    return _api.auth.login(email, password)
 
 
 def get_me() -> dict:
-    return _request("GET", "/auth/me")
+    return _api.auth.me()
 
 
 def list_my_orgs() -> list[dict]:
-    """Organizations the signed-in account can switch into (every one for a platform admin)."""
-    return _request("GET", "/auth/orgs")
+    """Organizations the signed-in account can switch into."""
+    return _api.auth.list_orgs()
 
 
 def switch_org(org_id: int) -> dict:
-    return _request("POST", "/auth/switch-org", json={"org_id": org_id})
-
-
-# ---------------------------------------------------------------------------
-# Organization administration
-# ---------------------------------------------------------------------------
+    return _api.auth.switch_org(org_id)
 
 
 def create_org(name: str) -> dict:
-    """Create an organization (platform admins); returns it with an invite for its first admin."""
-    return _request("POST", "/orgs", json={"name": name})
+    """Create an organization (platform admins)."""
+    return _api.org.create(name)
 
 
 def list_org_members() -> list[dict]:
-    return _request("GET", "/org/members")
+    return _api.org.list_members()
 
 
 def set_member_role(user_id: int, role: str) -> dict:
-    return _request("PATCH", f"/org/members/{user_id}", json={"role": role})
+    return _api.org.set_member_role(user_id, role)
 
 
 def remove_member(user_id: int) -> None:
-    _request("DELETE", f"/org/members/{user_id}")
+    _api.org.remove_member(user_id)
 
 
 def create_invite(role: str) -> dict:
-    """A one-time invite into the active organization; its token is returned only once."""
-    return _request("POST", "/auth/invites", json={"role": role})
+    """A one-time invite into the active organization."""
+    return _api.auth.create_invite(role)
 
 
 def list_service_tokens() -> list[dict]:
-    return _request("GET", "/org/service-tokens")
+    return _api.org.list_service_tokens()
 
 
 def create_service_token(label: str) -> dict:
-    return _request("POST", "/org/service-tokens", json={"label": label})
+    return _api.org.create_service_token(label)
 
 
 def revoke_service_token(token_id: int) -> None:
-    _request("DELETE", f"/org/service-tokens/{token_id}")
+    _api.org.revoke_service_token(token_id)
 
 
 # ---------------------------------------------------------------------------
-# Datasets
+# Datasets & Campaign collaborators
 # ---------------------------------------------------------------------------
 
 
 def list_datasets() -> list[dict]:
-    return _request("GET", "/datasets")
+    return _api.datasets.list()
 
 
 def create_dataset(data: dict) -> dict:
-    return _request("POST", "/datasets", json=data)
+    return _api.datasets.create(data)
 
 
 def update_dataset(dataset_id: int, data: dict) -> dict:
-    return _request("PATCH", f"/datasets/{dataset_id}", json=data)
+    return _api.datasets.update(dataset_id, data)
 
 
 def share_dataset(dataset_id: int, org_id: int) -> dict:
-    return _request("PUT", f"/datasets/{dataset_id}/shares/{org_id}")
+    return _api.datasets.share(dataset_id, org_id)
 
 
 def unshare_dataset(dataset_id: int, org_id: int) -> None:
-    _request("DELETE", f"/datasets/{dataset_id}/shares/{org_id}")
-
-
-# ---------------------------------------------------------------------------
-# Campaign collaborators and channel lists
-# ---------------------------------------------------------------------------
+    _api.datasets.unshare(dataset_id, org_id)
 
 
 def list_campaign_members(campaign_id: int) -> list[dict]:
-    return _request("GET", f"/campaigns/{campaign_id}/members")
+    return _api.campaigns.list_members(campaign_id)
 
 
 def set_campaign_member(campaign_id: int, user_id: int, role: str) -> dict:
-    return _request("PUT", f"/campaigns/{campaign_id}/members/{user_id}", json={"role": role})
+    return _api.campaigns.set_member(campaign_id, user_id, role)
 
 
 def remove_campaign_member(campaign_id: int, user_id: int) -> None:
-    _request("DELETE", f"/campaigns/{campaign_id}/members/{user_id}")
+    _api.campaigns.remove_member(campaign_id, user_id)
 
 
 def invite_campaign_guest(campaign_id: int, role: str) -> dict:
-    return _request("POST", f"/campaigns/{campaign_id}/invites", json={"role": role})
+    return _api.campaigns.invite_guest(campaign_id, role)
 
 
 def list_campaign_channels(campaign_id: int) -> list[dict]:
-    return _request("GET", f"/campaigns/{campaign_id}/channels")
+    return _api.campaigns.list_channels(campaign_id)
 
 
 def add_campaign_channel(campaign_id: int, channel_id: int) -> None:
-    _request("PUT", f"/campaigns/{campaign_id}/channels/{channel_id}")
+    _api.campaigns.add_channel(campaign_id, channel_id)
 
 
 def remove_campaign_channel(campaign_id: int, channel_id: int) -> None:
-    _request("DELETE", f"/campaigns/{campaign_id}/channels/{channel_id}")
+    _api.campaigns.remove_channel(campaign_id, channel_id)
 
 
 def list_campaign_sampling_points(campaign_id: int) -> list[dict]:
-    return _request("GET", f"/campaigns/{campaign_id}/sampling-points")
+    return _api.campaigns.list_sampling_points(campaign_id)
 
 
 # ---------------------------------------------------------------------------
@@ -1780,36 +1707,34 @@ def get_audit_logs(
     limit: int = 50,
     offset: int = 0,
 ) -> dict:
-    params: dict = {"limit": limit, "offset": offset}
-    if user_id is not None:
-        params["user_id"] = user_id
-    if action:
-        params["action"] = action
-    if resource_type:
-        params["resource_type"] = resource_type
-    if from_dt:
-        params["from_dt"] = from_dt
-    if to_dt:
-        params["to_dt"] = to_dt
-    return _request("GET", "/audit/logs", params=params)
-
+    return _api.admin.get_audit_logs(
+        user_id=user_id,
+        action=action,
+        resource_type=resource_type,
+        from_dt=from_dt,
+        to_dt=to_dt,
+        limit=limit,
+        offset=offset,
+    )
 
 
 # ---------------------------------------------------------------------------
-# Lab ingest lookups (experiments, series, templates)
+# Lab ingest lookups & Deployment traces
 # ---------------------------------------------------------------------------
 
 
+@_cached_lookup
 def list_lab_experiments_lookup() -> list[dict]:
     """Return recent LabExperiments for dropdown."""
-    return _request("GET", "/ingest/lab/experiments/lookup")
+    return _api.lab.list_experiments_lookup()
 
 
 def get_lab_experiment_series(experiment_id: int) -> list[dict]:
     """Return distinct AnalysisSeries used in a LabExperiment."""
-    return _request("GET", f"/ingest/lab/experiments/{experiment_id}/series")
+    return _api.lab.get_experiment_series(experiment_id)
 
 
+@_cached_lookup
 def list_deployment_traces_lookup(
     sampling_point_id: int | None = None,
     campaign_id: int | None = None,
@@ -1819,228 +1744,162 @@ def list_deployment_traces_lookup(
     to_dt: str | None = None,
 ) -> list[dict]:
     """Return Deployment Trace lookup rows for the Data Explorer sensor picker."""
-    params: dict = {}
-    if sampling_point_id is not None:
-        params["sampling_point_id"] = sampling_point_id
-    if campaign_id is not None:
-        params["campaign_id"] = campaign_id
-    if parameter_id is not None:
-        params["parameter_id"] = parameter_id
-    if value_kind_id is not None:
-        params["value_kind_id"] = value_kind_id
-    if from_dt is not None:
-        params["from_dt"] = from_dt
-    if to_dt is not None:
-        params["to_dt"] = to_dt
-    return _request("GET", "/deployment-traces/lookup", params=params)
+    return _api.lineage.list_deployment_traces_lookup(
+        sampling_point_id=sampling_point_id,
+        campaign_id=campaign_id,
+        parameter_id=parameter_id,
+        value_kind_id=value_kind_id,
+        from_dt=from_dt,
+        to_dt=to_dt,
+    )
 
 
+@_cached_lookup
 def list_analysis_series_lookup() -> list[dict]:
     """Return all AnalysisSeries for dropdown."""
-    return _request("GET", "/ingest/lab/analysis-series/lookup")
+    return _api.lab.list_analysis_series_lookup()
 
 
 def create_analysis_series(data: dict) -> dict:
-    """Create a new AnalysisSeries. Returns {analysis_series_id}."""
-    return _request("POST", "/ingest/lab/analysis-series", json=data)
+    """Create a new AnalysisSeries."""
+    return _api.lab.create_analysis_series(data)
 
 
 def list_lab_panels(campaign_id: int | None = None) -> list[dict]:
-    """Return templates with series count, optionally scoped to a campaign's
-    sampling locations."""
-    params = {"campaign_id": campaign_id} if campaign_id is not None else None
-    return _request("GET", "/ingest/lab/templates", params=params)
+    """Return templates with series count."""
+    return _api.lab.list_panels(campaign_id=campaign_id)
 
 
 def get_lab_panel(template_id: int) -> dict:
     """Return template with its series list."""
-    return _request("GET", f"/ingest/lab/templates/{template_id}")
+    return _api.lab.get_panel(template_id)
 
 
 def create_lab_panel(data: dict) -> dict:
-    """Create panel with series. Returns {lab_panel_id}."""
-    return _request("POST", "/ingest/lab/templates", json=data)
+    """Create panel with series."""
+    return _api.lab.create_panel(data)
 
 
 def patch_lab_panel(lab_panel_id: int, data: dict) -> dict:
-    """Partial update of a panel. If series_ids is included, replaces the full list."""
-    return _request("PATCH", f"/ingest/lab/templates/{lab_panel_id}", json=data)
+    """Partial update of a panel."""
+    return _api.lab.patch_panel(lab_panel_id, data)
 
 
 def delete_lab_panel(lab_panel_id: int) -> None:
     """Delete a panel and its series rows."""
-    return _request("DELETE", f"/ingest/lab/templates/{lab_panel_id}")
+    return _api.lab.delete_panel(lab_panel_id)
 
 
 def add_series_to_template(template_id: int, analysis_series_id: int) -> None:
     """Add an AnalysisSeries to a template."""
-    return _request("POST", f"/ingest/lab/templates/{template_id}/series", json={"analysis_series_id": analysis_series_id},)
+    return _api.lab.add_series_to_panel(template_id, analysis_series_id)
 
 
 def remove_series_from_template(template_id: int, analysis_series_id: int) -> None:
     """Remove an AnalysisSeries from a template."""
-    return _request("DELETE", f"/ingest/lab/templates/{template_id}/series/{analysis_series_id}")
+    return _api.lab.remove_series_from_panel(template_id, analysis_series_id)
 
 
-
+@_cached_lookup
 def list_sample_collection_kinds_lookup() -> list[dict]:
-    """Return sample collection kinds for dropdown (wrapper for consistency)."""
+    """Return sample collection kinds for dropdown."""
     return list_sample_collection_kinds()
 
 
+@_cached_lookup
 def list_sample_kinds_lookup() -> list[dict]:
-    """Return sample kinds for dropdown (wrapper for consistency)."""
+    """Return sample kinds for dropdown."""
     return list_sample_kinds()
 
 
 # ---------------------------------------------------------------------------
-# EventKind CRUD  /event-kinds
+# EventKind & Event CRUD / Calibration
 # ---------------------------------------------------------------------------
 
 
 def list_event_kinds() -> list[dict]:
     """Return all EventKind vocabulary entries."""
-    return _request("GET", "/event-kinds")
+    return _api.events.list_kinds()
 
 
 def create_event_kind(data: dict) -> dict:
     """Create a new EventKind."""
-    return _request("POST", "/event-kinds", json=data)
+    return _api.events.create_kind(data)
 
 
 def update_event_kind(event_kind_id: int, data: dict) -> dict:
     """Replace an EventKind name/description."""
-    return _request("PUT", f"/event-kinds/{event_kind_id}", json=data)
+    return _api.events.update_kind(event_kind_id, data)
 
 
 def delete_event_kind(event_kind_id: int) -> None:
     """Delete an EventKind by ID."""
-    return _request("DELETE", f"/event-kinds/{event_kind_id}")
+    return _api.events.delete_kind(event_kind_id)
 
 
+@_cached_lookup
 def list_event_kinds_lookup() -> list[dict]:
-    """Return EventKinds for dropdowns (thin wrapper over list_event_kinds)."""
+    """Return EventKinds for dropdowns."""
     return list_event_kinds()
 
 
-# ---------------------------------------------------------------------------
-# Event CRUD  /events
-# ---------------------------------------------------------------------------
-
-
-def list_events(**filters) -> list[dict]:
+def list_events(**filters: Any) -> list[dict]:
     """List Events, optionally filtered by any of the 8 arc-target FK columns."""
-    params = {k: v for k, v in filters.items() if v is not None}
-    return _request("GET", "/events", params=params or None)
+    return _api.events.list(**filters)
 
 
 def create_event(data: dict) -> dict:
     """Create a new Event (exactly one arc-target FK must be provided)."""
-    return _request("POST", "/events", json=data)
+    return _api.events.create(data)
 
 
 def update_event(event_id: int, data: dict) -> dict:
     """Partial-update an Event."""
-    return _request("PUT", f"/events/{event_id}", json=data)
+    return _api.events.update(event_id, data)
 
 
 def delete_event(event_id: int) -> None:
     """Hard-delete an Event by ID."""
-    return _request("DELETE", f"/events/{event_id}")
+    return _api.events.delete(event_id)
 
 
 def get_event_readings(event_id: int) -> list[dict]:
     """Calibration/cleaning/validation readings recorded during an Event."""
-    return _request("GET", f"/events/{event_id}/readings")
+    return _api.calibration.get_event_readings(event_id)
 
 
 def put_event_readings(event_id: int, readings: list[dict]) -> list[dict]:
     """Replace the Event's whole reading set."""
-    return _request("PUT", f"/events/{event_id}/readings", json=readings)
+    return _api.calibration.put_event_readings(event_id, readings)
 
 
 def record_event(data: dict) -> dict:
     """Create an Event with its readings, references and curves in one transaction."""
-    return _request("POST", "/events/record", json=data)
+    return _api.events.record(data)
 
 
 def update_event_record(event_id: int, data: dict) -> dict:
-    """Replace an Event's readings, references and curves (and optionally patch the Event) at once."""
-    return _request("PUT", f"/events/{event_id}/record", json=data)
+    """Replace an Event's readings, references and curves at once."""
+    return _api.events.update_record(event_id, data)
 
 
 def get_event_curves(event_id: int) -> list[dict]:
     """Curves applied at an Event, one per channel."""
-    return _request("GET", f"/events/{event_id}/curve")
+    return _api.calibration.get_event_curves(event_id)
 
 
 def put_event_curve(event_id: int, curve: dict) -> dict:
     """Create or replace the Event's curve for ``curve['channel_id']``."""
-    return _request("PUT", f"/events/{event_id}/curve", json=curve)
+    return _api.calibration.put_event_curve(event_id, curve)
 
 
 def delete_event_curve(event_id: int, channel_id: int) -> None:
     """Remove the Event's curve for a channel."""
-    return _request("DELETE", f"/events/{event_id}/curve", params={"channel_id": channel_id})
+    return _api.calibration.delete_event_curve(event_id, channel_id)
 
 
 def get_channel_calibration_history(
     channel_id: int, start: str | None = None, end: str | None = None
 ) -> dict:
-    """Calibration, cleaning and validation history of a channel (ISO datetimes)."""
-    params = {k: v for k, v in {"from": start, "to": end}.items() if v is not None}
-    return _request(
-        "GET", f"/channels/{channel_id}/calibration-history", params=params or None
-    )
-
-
-# ---------------------------------------------------------------------------
-# Reference-data caching
-# ---------------------------------------------------------------------------
-# The ``list_*_lookup`` functions return slowly-changing reference data that
-# pages re-fetch on every Streamlit rerun (i.e. on every keystroke/widget
-# change), hammering the API. Wrap them all in st.cache_data so repeated reads
-# within the TTL are served from memory. Auto-discovery keeps new lookups
-# cached without touching this block. Entries are keyed by the access token, as
-# the cache is shared by every session and each token sees one organization's
-# rows. Mutations invalidate via clear_lookup_caches() (called by generic_crud
-# after create/update/delete).
-import functools as _functools
-import types as _types
-
-_LOOKUP_TTL_SECONDS = 60
-
-_UNCACHED_LOOKUPS = {
-    name: obj
-    for name, obj in list(globals().items())
-    if name.startswith("list_")
-    and name.endswith("_lookup")
-    and isinstance(obj, _types.FunctionType)
-}
-
-
-@st.cache_data(ttl=_LOOKUP_TTL_SECONDS)
-def _cached_lookup(name: str, token: str | None, args: tuple, kwargs: tuple) -> Any:
-    return _UNCACHED_LOOKUPS[name](*args, **dict(kwargs))
-
-
-def _keyed_by_token(name: str):
-    @_functools.wraps(_UNCACHED_LOOKUPS[name])
-    def lookup(*args, **kwargs):
-        token = st.session_state.get("access_token")
-        return _cached_lookup(name, token, args, tuple(sorted(kwargs.items())))
-
-    return lookup
-
-
-for _name in _UNCACHED_LOOKUPS:
-    globals()[_name] = _keyed_by_token(_name)
-
-
-def clear_lookup_caches() -> None:
-    """Invalidate all cached reference-data lookups.
-
-    Call after any create/update/delete so freshly changed reference data is
-    visible immediately instead of waiting for the cache TTL to expire.
-    """
-    _cached_lookup.clear()
+    """Calibration, cleaning and validation history of a channel."""
+    return _api.calibration.get_channel_history(channel_id, start=start, end=end)
