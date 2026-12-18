@@ -31,3 +31,15 @@ class ConflictError(Exception):
 
 class ValidationError(Exception):
     """Domain or semantic validation failed for the supplied payload. Mapped to HTTP 422."""
+
+
+class TooManyRequestsError(Exception):
+    """The caller exceeded the rate limit for this endpoint. Mapped to HTTP 429."""
+
+    def __init__(
+        self,
+        message: str = "Too many requests. Please try again later.",
+        retry_after: int = 60,
+    ) -> None:
+        super().__init__(message)
+        self.retry_after = max(1, int(retry_after))

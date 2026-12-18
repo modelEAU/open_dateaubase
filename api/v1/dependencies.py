@@ -9,6 +9,7 @@ these guards decide what a user may do inside it.
 
 from __future__ import annotations
 
+import os
 from typing import Callable
 
 from fastapi import Depends, Header, HTTPException, Request, status
@@ -59,6 +60,15 @@ def get_current_user(
 
 def get_audit_repo(conn=Depends(get_db)) -> AuditRepository:
     return AuditRepository(conn)
+
+
+def get_client_ip(request: Request) -> str:
+    """Extract caller IP for rate limiting without trusting spoofable headers by default."""
+    if os.getenv("APP_TRUST_PROXY_HEADERS") == "1":
+        forwarded = request.headers.get("x-forwarded-for", "")
+        if forwarded:
+            return forwarded.split(",")[0].strip() or "unknown"
+    return request.client.host if request.client else "unknown"
 
 
 def require_org_member(user: dict = Depends(get_current_user)) -> dict:
@@ -176,6 +186,7 @@ __all__ = [
     "get_audit_repo",
     "get_auth_repo",
     "get_auth_service",
+    "get_client_ip",
     "get_current_user",
     "owner_or_admin",
     "PLATFORM_ADMIN_ONLY",

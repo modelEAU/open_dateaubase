@@ -20,6 +20,7 @@ from .v1.errors import (
     ConflictError,
     EntityNotFoundError,
     ForbiddenError,
+    TooManyRequestsError,
     ValidationError,
 )
 from .v1.router import router as v1_router
@@ -100,6 +101,16 @@ def _conflict_handler(_: Request, exc: ConflictError) -> JSONResponse:
 def _validation_error_handler(_: Request, exc: ValidationError) -> JSONResponse:
     """Map domain semantic validation errors to HTTP 422."""
     return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+
+@app.exception_handler(TooManyRequestsError)
+def _too_many_requests_handler(_: Request, exc: TooManyRequestsError) -> JSONResponse:
+    """Map domain rate-limit errors to HTTP 429 with a Retry-After header."""
+    return JSONResponse(
+        status_code=429,
+        content={"detail": str(exc)},
+        headers={"Retry-After": str(exc.retry_after)},
+    )
 
 
 #: Constraint name -> what violating it means to whoever sent the request. A

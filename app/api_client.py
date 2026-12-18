@@ -8,6 +8,7 @@ delegating HTTP routes and transport pooling to ``open_dateaubase.client``.
 from __future__ import annotations
 
 import functools as _functools
+import threading as _threading
 from collections.abc import Callable
 from typing import Any
 
@@ -88,8 +89,15 @@ def _get_client() -> _PooledHttpClientProxy:
     return _PooledHttpClientProxy(_get_pooled_client(settings.API_BASE_URL))
 
 
+_in_logout = _threading.local()
+
+
 def _raise_for_status(response: httpx.Response) -> None:
-    if response.status_code == 401 and st.session_state.get("access_token"):
+    if (
+        response.status_code == 401
+        and st.session_state.get("access_token")
+        and not getattr(_in_logout, "active", False)
+    ):
         _on_unauthorized()
     if not response.is_success:
         try:
@@ -1586,6 +1594,19 @@ def complete_setup(
 
 def login(email: str, password: str) -> dict:
     return _api.auth.login(email, password)
+
+
+def logout() -> None:
+    """Revoke the active access token on the API (best-effort)."""
+    if not st.session_state.get("access_token"):
+        return
+    _in_logout.active = True
+    try:
+        _api.auth.logout()
+    except APIError:
+        pass
+    finally:
+        _in_logout.active = False
 
 
 def get_me() -> dict:

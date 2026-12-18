@@ -16,6 +16,7 @@ from app.api_client import (
     login,
     setup_needed,
 )
+from app.api_client import logout as api_logout
 from app.api_client import switch_org as api_switch_org
 
 # Session keys that outlive an organization switch; everything else belongs to
@@ -144,6 +145,10 @@ def render_org_sidebar() -> None:
 
 
 def logout() -> None:
+    try:
+        api_logout()
+    except Exception:
+        pass
     st.session_state["authenticated"] = False
     st.session_state["access_token"] = None
     st.session_state["user"] = None
@@ -267,7 +272,7 @@ def _show_setup_wizard() -> None:
         code = st.text_input(
             "Setup code",
             key="setup_code",
-            help="Printed in the API logs while the install has no organization; it works once.",
+            help="Written to the server's .setup_code file (path logged by the API) while the install has no organization; it works once.",
         )
         st.subheader("2. Your platform admin account")
         first_name = st.text_input("First name", key="setup_first_name", help="Shown on the records you author.")

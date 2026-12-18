@@ -16,7 +16,7 @@ from api.config import settings
 from api.main import app
 from api.v1.endpoints.auth import get_auth_repo, get_current_user
 from api.v1.errors import ForbiddenError
-from api.v1.services.auth_service import AuthService, active_org_id
+from api.v1.services.auth_service import AuthService, JWT_AUDIENCE, JWT_ISSUER, active_org_id
 
 
 def _user(**kwargs) -> dict:
@@ -36,7 +36,13 @@ def _user(**kwargs) -> dict:
 
 
 def _claims(token: str) -> dict:
-    return jwt.decode(token, settings.auth_secret, algorithms=["HS256"])
+    return jwt.decode(
+        token,
+        settings.auth_secret,
+        algorithms=["HS256"],
+        issuer=JWT_ISSUER,
+        audience=JWT_AUDIENCE,
+    )
 
 
 def test_login_token_carries_first_membership_org():
