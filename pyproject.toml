@@ -16,12 +16,12 @@ dependencies = [
     "markdown-exec>=1.12.1",
     "pymdown-extensions>=10.16.1",
     "python-multipart>=0.0.22",
+    "httpx>=0.27",
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest>=8.4.2",
-    "httpx>=0.27.0",
 ]
 test = [
     "pytest-playwright>=0.5",
@@ -40,7 +40,6 @@ api = [
 ]
 app = [
     "streamlit>=1.67",
-    "httpx>=0.28",
     # Pinned to the classic components.v1 release: 0.7.x switched to the
     # bleeding-edge st.components.v2 API and fails to import on Streamlit 1.55.
     "streamlit-echarts==0.4.0",
