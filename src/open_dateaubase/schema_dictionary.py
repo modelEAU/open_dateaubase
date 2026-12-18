@@ -129,3 +129,16 @@ def load_schema(tables_dir: Path | None = None) -> dict[str, dict[str, Any]]:
         schema[table_name] = data
 
     return schema
+
+
+def load_schema_version(schema_dir: Path | None = None) -> str:
+    """Return the canonical schema_version from schema_dictionary/version.yaml."""
+    base_dir = Path(schema_dir) if schema_dir is not None else DEFAULT_SCHEMA_DIR
+    version_path = base_dir / "version.yaml"
+    with version_path.open(encoding="utf-8") as fh:
+        data = yaml.safe_load(fh)
+    if not isinstance(data, dict) or "schema_version" not in data:
+        raise SchemaLoadError(
+            f"{version_path.name}: missing required key 'schema_version'."
+        )
+    return str(data["schema_version"])

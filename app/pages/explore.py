@@ -16,6 +16,7 @@ Layout (issue #16):
 
 from __future__ import annotations
 
+import importlib.metadata
 import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -33,6 +34,7 @@ from app.api_client import (
     bulk_set_quality_code,
     create_annotation,
     get_channel_stats,
+    get_health,
     get_image_thumbnail,
     get_image_file,
     list_annotation_kinds,
@@ -43,12 +45,14 @@ from app.api_client import (
     list_deployment_traces_lookup,
     get_stream_story,
     get_stream_pedigree,
+    get_stream_provenance,
     get_channel_timeseries,
     get_analysis_series_timeseries,
     get_equipment_events,
     get_campaign,
     list_campaigns_lookup,
 )
+from open_dateaubase.schema_dictionary import load_schema_version
 from app.components import entity_story as story
 from app.components import explore_export as export
 from app.components.labels import NONE_LABEL
@@ -186,12 +190,30 @@ def _init_state() -> None:
             st.session_state[k] = v
 
 
+def _invalidate_export_cache() -> None:
+    ss = st.session_state
+    for key in (
+        "explore_export_zip",
+        "explore_export_count",
+        "explore_export_warnings",
+        "explore_export_signature",
+    ):
+        if isinstance(ss, dict):
+            ss.pop(key, None)
+        elif hasattr(ss, "__delitem__") and not hasattr(ss, "_mock_name"):
+            if key in ss:
+                del ss[key]
+        elif key in getattr(ss, "__dict__", {}):
+            del ss.__dict__[key]
+
+
 def _invalidate_data_cache() -> None:
     st.session_state.explore_data = {}
     st.session_state.explore_annotations = {}
     st.session_state.explore_series_annotations = {}
     st.session_state.explore_eq_events = {}
     st.session_state.explore_ctx_events = {}
+    _invalidate_export_cache()
 
 
 def _channel_label(ch: dict) -> str:
@@ -909,9 +931,9 @@ def _add_channel_to_plot(node: dict, *, rerun: bool = True) -> bool:
     st.session_state.explore_channel_meta[ch_id] = node
     _assign_stream_to_plot("ch", ch_id, st.session_state.explore_target_plot)
     _fetch_channel_stats(ch_id, node)
-    # No cache wipe: the data cache is keyed by (channel, start, end), so adding
-    # a stream can't stale the others. The new stream loads lazily on render;
-    # already-plotted streams stay cached (no full reload, no slow refetch).
+    # Only drop any previously-generated export zip so the user cannot download
+    # a stale archive; keep explore_data intact so already-plotted streams stay cached.
+    _invalidate_export_cache()
     if rerun:
         st.rerun()
     return True
@@ -928,8 +950,8 @@ def _add_series_to_plot(node: dict, *, rerun: bool = True) -> bool:
     st.session_state.explore_series_meta[s_id] = node
     _assign_stream_to_plot("s", s_id, st.session_state.explore_target_plot)
     _fetch_series_stats(s_id)
-    # No cache wipe — see _add_channel_to_plot. The cache is range-keyed, so the
-    # new series loads lazily while already-plotted streams stay cached.
+    # Only drop any previously-generated export zip; keep explore_data cached.
+    _invalidate_export_cache()
     if rerun:
         st.rerun()
     return True
@@ -1869,8 +1891,8 @@ def _raw_annotations(path: str, start_iso: str, end_iso: str) -> list[dict]:
         with _get_client() as client:
             r = client.get(path, params={"from": start_iso, "to": end_iso})
         _raise_for_status(r)
-    except (httpx.ConnectError, APIError):
-        return []
+    except httpx.ConnectError as exc:
+        raise APIError(503, "Cannot reach API") from exc
     return r.json().get("annotations", [])
 
 
@@ -1881,7 +1903,12 @@ def _stream_export_filename(prefix: str, sid: int, meta: dict) -> str:
     return f"{base}_{loc}" if loc else base
 
 
-def _stream_images(data: dict | None) -> dict:
+def _stream_images(
+    data: dict | None,
+    *,
+    warnings: list[str] | None = None,
+    stream_label: str = "",
+) -> dict:
     """Fetch full-res image bytes per observation id for an image stream."""
     images: dict = {}
     if not data:
@@ -1892,8 +1919,12 @@ def _stream_images(data: dict | None) -> dict:
             continue
         try:
             images[obs_id] = get_image_file(obs_id)
-        except APIError:
-            pass
+        except APIError as exc:
+            if warnings is not None:
+                prefix = f"{stream_label}: " if stream_label else ""
+                warnings.append(
+                    f"{prefix}failed to fetch image observation {obs_id} ({exc.message})"
+                )
     return images
 
 
@@ -1902,24 +1933,33 @@ def _build_export_entries(
     channel_meta: dict[int, dict],
     active_series: list[int],
     series_meta: dict[int, dict],
-) -> list[dict]:
-    """Assemble one export-entry dict per active stream (raw UTC data + overlay
-    annotations/events + pedigree + images). Pure-builder input for
-    explore_export.build_export_zip."""
+) -> tuple[list[dict], list[str]]:
+    """Assemble export-entry dicts per active stream (raw UTC data + overlay
+    annotations/events + pedigree + full provenance + images) and collect any
+    per-stream fetch warnings rather than silently dropping errors."""
     start_iso = _local_to_utc_iso(st.session_state.explore_start)
     end_iso = _local_to_utc_iso(st.session_state.explore_end, end_of_day=True)
     entries: list[dict] = []
+    warnings: list[str] = []
 
     for ch_id in active_channels:
         meta = channel_meta.get(ch_id, {})
+        stream_label = f"CH-{ch_id}"
         try:
             data = get_channel_timeseries(ch_id, start=start_iso, end=end_iso)
-        except APIError:
+        except APIError as exc:
+            warnings.append(f"{stream_label}: failed to fetch timeseries ({exc.message})")
             continue
-        anns = [
-            export.overlay_from_annotation(a)
-            for a in _raw_annotations(f"/timeseries/{ch_id}/annotations", start_iso, end_iso)
-        ]
+        try:
+            anns = [
+                export.overlay_from_annotation(a)
+                for a in _raw_annotations(
+                    f"/timeseries/{ch_id}/annotations", start_iso, end_iso
+                )
+            ]
+        except APIError as exc:
+            warnings.append(f"{stream_label}: failed to fetch annotations ({exc.message})")
+            anns = []
         events = []
         eq_id = meta.get("equipment_id")
         if eq_id:
@@ -1928,55 +1968,148 @@ def _build_export_entries(
                     export.overlay_from_event(e)
                     for e in get_equipment_events(eq_id, from_dt=start_iso, to_dt=end_iso)
                 ]
-            except APIError:
+            except APIError as exc:
+                warnings.append(
+                    f"{stream_label}: failed to fetch equipment events ({exc.message})"
+                )
                 events = []
         images = (
-            _stream_images(data)
-            if meta.get("value_kind_id") == VALUE_TYPE_IMAGE else {}
+            _stream_images(data, warnings=warnings, stream_label=stream_label)
+            if meta.get("value_kind_id") == VALUE_TYPE_IMAGE
+            else {}
         )
         try:
             pedigree = get_stream_pedigree(ch_id, start=start_iso, end=end_iso)
-        except APIError:
+        except APIError as exc:
+            warnings.append(f"{stream_label}: failed to fetch pedigree ({exc.message})")
             pedigree = {}
+        try:
+            provenance = get_stream_provenance(ch_id)
+        except APIError as exc:
+            warnings.append(f"{stream_label}: failed to fetch provenance ({exc.message})")
+            provenance = {}
         entries.append({
             "filename": _stream_export_filename("CH", ch_id, meta),
+            "stream_id": ch_id,
+            "stream_kind": "sensor",
             "value_kind": meta.get("value_kind_id"),
             "data": data or {},
             "annotations": anns,
             "events": events,
             "pedigree": pedigree,
+            "provenance": provenance,
             "images": images,
         })
 
     for s_id in active_series:
         meta = series_meta.get(s_id, {})
+        stream_label = f"LAB-{s_id}"
         try:
             data = get_analysis_series_timeseries(s_id, start=start_iso, end=end_iso)
-        except APIError:
+        except APIError as exc:
+            warnings.append(f"{stream_label}: failed to fetch timeseries ({exc.message})")
             continue
-        anns = [
-            export.overlay_from_annotation(a)
-            for a in _raw_annotations(f"/analysis-series/{s_id}/annotations", start_iso, end_iso)
-        ]
+        try:
+            anns = [
+                export.overlay_from_annotation(a)
+                for a in _raw_annotations(
+                    f"/analysis-series/{s_id}/annotations", start_iso, end_iso
+                )
+            ]
+        except APIError as exc:
+            warnings.append(f"{stream_label}: failed to fetch annotations ({exc.message})")
+            anns = []
         images = (
-            _stream_images(data)
-            if meta.get("value_kind_id") == VALUE_TYPE_IMAGE else {}
+            _stream_images(data, warnings=warnings, stream_label=stream_label)
+            if meta.get("value_kind_id") == VALUE_TYPE_IMAGE
+            else {}
         )
         try:
             pedigree = get_stream_pedigree(s_id, start=start_iso, end=end_iso)
-        except APIError:
+        except APIError as exc:
+            warnings.append(f"{stream_label}: failed to fetch pedigree ({exc.message})")
             pedigree = {}
+        try:
+            provenance = get_stream_provenance(s_id)
+        except APIError as exc:
+            warnings.append(f"{stream_label}: failed to fetch provenance ({exc.message})")
+            provenance = {}
         entries.append({
             "filename": _stream_export_filename("LAB", s_id, meta),
+            "stream_id": s_id,
+            "stream_kind": "lab",
             "value_kind": meta.get("value_kind_id"),
             "data": data or {},
             "annotations": anns,
             "events": [],  # lab series have no equipment events
             "pedigree": pedigree,
+            "provenance": provenance,
             "images": images,
         })
 
-    return entries
+    return entries, warnings
+
+
+def _export_signature(active_channels: list[int], active_series: list[int]) -> tuple:
+    return (
+        str(st.session_state.get("explore_start")),
+        str(st.session_state.get("explore_end")),
+        st.session_state.get("explore_campaign_filter_id"),
+        tuple(active_channels),
+        tuple(active_series),
+    )
+
+
+def _build_export_context(campaigns: list[dict] | None = None) -> dict:
+    start_iso = _local_to_utc_iso(st.session_state.explore_start)
+    end_iso = _local_to_utc_iso(st.session_state.explore_end, end_of_day=True)
+    campaign_id = st.session_state.get("explore_campaign_filter_id")
+
+    try:
+        software_version = importlib.metadata.version("open-dateaubase")
+    except importlib.metadata.PackageNotFoundError:
+        software_version = "unknown"
+
+    schema_version: str | None = None
+    api_version: str | None = None
+    try:
+        health = get_health()
+        if isinstance(health, dict):
+            schema_version = health.get("schema_version") or health.get("db_schema_version")
+            api_version = health.get("api_version")
+    except APIError:
+        pass
+
+    if not schema_version or schema_version == "unknown":
+        try:
+            schema_version = load_schema_version()
+        except Exception:
+            schema_version = "unknown"
+
+    campaign_name = None
+    if campaign_id is not None and campaigns:
+        campaign_name = next(
+            (c.get("name") for c in campaigns if c.get("campaign_id") == campaign_id),
+            None,
+        )
+
+    query: dict = {
+        "start_utc": start_iso,
+        "end_utc": end_iso,
+        "campaign_id": campaign_id,
+    }
+    if campaign_name is not None:
+        query["campaign_name"] = campaign_name
+
+    ctx: dict = {
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "query": query,
+        "software_version": software_version,
+        "schema_version": schema_version,
+    }
+    if api_version is not None:
+        ctx["api_version"] = api_version
+    return ctx
 
 
 def _render_export_section(
@@ -1984,34 +2117,65 @@ def _render_export_section(
     channel_meta: dict[int, dict],
     active_series: list[int],
     series_meta: dict[int, dict],
+    campaigns: list[dict] | None = None,
 ) -> None:
     """Two-step export: 'Generate export' builds the zip once into session_state,
     then 'Download zip' serves it (avoids rebuilding on every rerun)."""
     if not active_channels and not active_series:
+        _invalidate_export_cache()
         return
+
+    sig = _export_signature(active_channels, active_series)
+    if (
+        st.session_state.get("explore_export_zip") is not None
+        and st.session_state.get("explore_export_signature") != sig
+    ):
+        _invalidate_export_cache()
+
     st.divider()
     st.subheader("⬇ Export data")
     n = len(active_channels) + len(active_series)
     st.caption(
         f"Bundle all {n} active stream(s) as a zip: one CSV per stream "
-        "(UTC timestamps, plus annotation & equipment-event columns) and a "
-        "pedigree YAML for each."
+        "(UTC timestamps, plus annotation & equipment-event columns), a "
+        "pedigree + provenance YAML for each, and a manifest.yaml."
     )
     if st.button("Generate export", key="btn_generate_export"):
         with st.spinner("Building export…"):
+            extra_warnings: list[str] = []
             try:
                 quality_labels = {
                     q["quality_code_id"]: q.get("name") for q in list_quality_codes()
                 }
-            except APIError:
+            except APIError as exc:
                 quality_labels = {}
-            entries = _build_export_entries(
+                extra_warnings.append(
+                    f"Quality code labels unavailable ({exc.message}); raw codes exported."
+                )
+            entries, warnings = _build_export_entries(
                 active_channels, channel_meta, active_series, series_meta
             )
-            st.session_state.explore_export_zip = export.build_export_zip(
-                entries, quality_labels
-            )
-            st.session_state.explore_export_count = len(entries)
+            all_warnings = [*extra_warnings, *warnings]
+            if entries:
+                export_context = _build_export_context(campaigns)
+                st.session_state.explore_export_zip = export.build_export_zip(
+                    entries, quality_labels, export_context=export_context
+                )
+                st.session_state.explore_export_count = len(entries)
+                st.session_state.explore_export_signature = sig
+                st.session_state.explore_export_warnings = all_warnings
+            else:
+                _invalidate_export_cache()
+                st.session_state.explore_export_warnings = all_warnings or [
+                    "No streams could be exported."
+                ]
+
+    export_warnings = st.session_state.get("explore_export_warnings") or []
+    if export_warnings:
+        st.warning(
+            "Some export data or metadata could not be fetched:\n"
+            + "\n".join(f"- {w}" for w in export_warnings)
+        )
 
     blob = st.session_state.get("explore_export_zip")
     if blob:
@@ -2184,7 +2348,9 @@ def _render_page_body(
     )
 
     # --- Bulk export (all active streams → zip) ---
-    _render_export_section(active_channels, channel_meta, active_series, series_meta)
+    _render_export_section(
+        active_channels, channel_meta, active_series, series_meta, campaigns=campaigns
+    )
 
 
 # ---------------------------------------------------------------------------
