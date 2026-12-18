@@ -76,7 +76,7 @@ def people(raw):
 
 
 def _auth(user_id: int, email: str, org_id: int | None) -> dict:
-    return {"Authorization": f"Bearer {TOKENS._generate_token(user_id, email, org_id)}"}
+    return {"Authorization": f"Bearer {TOKENS._generate_token({"user_id": user_id, "email": email, "token_version": 0}, org_id)}"}
 
 
 def _audit_actions(org_id: int) -> list[str]:

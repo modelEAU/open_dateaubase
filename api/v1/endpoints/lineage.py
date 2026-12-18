@@ -7,7 +7,9 @@ from fastapi import APIRouter, Depends, Query
 from fastapi import HTTPException
 
 from api.database import get_db, transaction
+from ..dependencies import get_current_user
 from ..repositories import channel_repository
+from ..repositories.audit_repository import AuditRepository, audit_actor_kwargs
 from ..schemas.common import UtcDatetime
 from ..schemas.lineage import (
     LineageTreeOut,
@@ -25,6 +27,7 @@ router = APIRouter()
 @router.post("/steps", response_model=ProcessingStepOut, status_code=201)
 def record_processing_step(
     body: ProcessingStepCreate,
+    user: dict = Depends(get_current_user),
     conn=Depends(get_db),
 ):
     """Record a processing step and its data lineage without ingesting any values.
@@ -37,6 +40,7 @@ def record_processing_step(
     - A QC algorithm ran but produced no output values.
     - You need to retry lineage recording independently of data ingestion.
     """
+    is_admin = user["role"] == "admin"
     with transaction(conn) as tx:
         step_id = lineage_service.persist_processing(
             tx,
@@ -48,7 +52,26 @@ def record_processing_step(
             executed_at=body.executed_at,
             executed_by_person_id=body.executed_by_person_id,
         )
-        channel_repository.set_produced_by_step(tx, body.output_channel_id, step_id)
+        previous_step_id = channel_repository.set_produced_by_step(
+            tx,
+            body.output_channel_id,
+            step_id,
+            allow_overwrite=is_admin,
+        )
+        AuditRepository(tx).log(
+            action="CREATE",
+            resource_type="ProcessingStep",
+            resource_id=str(step_id),
+            **audit_actor_kwargs(
+                user,
+                {
+                    "output_channel_id": body.output_channel_id,
+                    "source_channel_ids": body.source_channel_ids,
+                    "method_name": body.method_name,
+                    "previous_produced_by_step_id": previous_step_id,
+                },
+            ),
+        )
     return ProcessingStepOut(processing_step_id=step_id)
 
 

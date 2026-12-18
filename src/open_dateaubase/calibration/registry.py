@@ -65,10 +65,10 @@ def _register(spec: FunctionInfo) -> FunctionInfo:
     return spec
 
 
-UNDO_ADJUSTMENTS_V1 = _register(
+UNDO_ADJUSTMENTS = _register(
     FunctionInfo(
         name="undo_adjustments",
-        version="1.0.0",
+        version="2.0.0",
         author="modelEAU",
         reference="https://github.com/modelEAU/open_dateaubase",
         requires_calibration=True,

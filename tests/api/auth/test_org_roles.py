@@ -27,6 +27,7 @@ def _user(**kwargs) -> dict:
         "password_hash": "",
         "is_active": True,
         "is_verified": True,
+        "token_version": 0,
         "is_platform_admin": False,
         "created_at": "2024-01-01T00:00:00",
         "updated_at": "2024-01-01T00:00:00",
@@ -47,7 +48,7 @@ def test_token_user_carries_role_in_active_org():
     repo.get_user_by_id.return_value = _user()
     repo.org_membership.return_value = {"role": "member", "person_id": 12}
 
-    user = svc.get_current_user_from_token(svc._generate_token(1, "alice@example.com", 4))
+    user = svc.get_current_user_from_token(svc._generate_token({"user_id": 1, "email": "alice@example.com", "token_version": 0}, 4))
 
     assert (user["org_id"], user["role"]) == (4, "member")
     repo.org_membership.assert_called_once_with(1, 4)
@@ -60,7 +61,7 @@ def test_removed_member_keeps_token_but_loses_role():
     repo.get_user_by_id.return_value = _user()
     repo.org_membership.return_value = None
 
-    user = svc.get_current_user_from_token(svc._generate_token(1, "alice@example.com", 4))
+    user = svc.get_current_user_from_token(svc._generate_token({"user_id": 1, "email": "alice@example.com", "token_version": 0}, 4))
 
     assert user["role"] is None
 
@@ -71,7 +72,7 @@ def test_platform_admin_is_admin_of_any_org():
     repo.get_user_by_id.return_value = _user(is_platform_admin=True)
     repo.org_membership.return_value = None
 
-    user = svc.get_current_user_from_token(svc._generate_token(1, "alice@example.com", 4))
+    user = svc.get_current_user_from_token(svc._generate_token({"user_id": 1, "email": "alice@example.com", "token_version": 0}, 4))
 
     assert user["role"] == "admin"
 
@@ -212,6 +213,7 @@ def test_equipment_owner_change_is_admin_only(as_user):
 def test_platform_admin_may_enter_a_non_member_org():
     repo = MagicMock()
     repo.is_member.return_value = False
+    repo.get_user_by_id.return_value = _user(is_platform_admin=True)
 
     result = AuthService(repo).switch_org(_user(is_platform_admin=True), 9)
 
@@ -221,6 +223,7 @@ def test_platform_admin_may_enter_a_non_member_org():
 def test_member_switch_is_not_a_platform_admin_entry():
     repo = MagicMock()
     repo.is_member.return_value = True
+    repo.get_user_by_id.return_value = _user(is_platform_admin=True)
 
     result = AuthService(repo).switch_org(_user(is_platform_admin=True), 9)
 

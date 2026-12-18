@@ -6,7 +6,7 @@ from datetime import datetime
 
 import pyodbc
 
-from open_dateaubase.calibration.registry import get_method
+from open_dateaubase.calibration.registry import UNDO_ADJUSTMENTS, get_method
 from open_dateaubase.datetime_utils import utc_isoformat
 
 from ..errors import EntityNotFoundError
@@ -21,8 +21,8 @@ def reconstruct_channel(
     conn: pyodbc.Connection,
     source_channel_id: int,
     *,
-    method_name: str = "undo_adjustments",
-    method_version: str = "1.0.0",
+    method_name: str = UNDO_ADJUSTMENTS.name,
+    method_version: str = UNDO_ADJUSTMENTS.version,
     start: datetime | None = None,
     end: datetime | None = None,
     executed_by_person_id: int | None = None,

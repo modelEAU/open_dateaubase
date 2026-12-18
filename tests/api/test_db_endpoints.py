@@ -168,7 +168,7 @@ def scratch_api_env():
                 repo.grant_platform_admin(user["user_id"])
                 repo.enter_org(ids["org_id"])
                 repo.join_org(user, ids["org_id"], "admin")
-                token = svc._generate_token(user["user_id"], user["email"], ids["org_id"])
+                token = svc._generate_token(user, ids["org_id"])
         finally:
             auth_conn.close()
 

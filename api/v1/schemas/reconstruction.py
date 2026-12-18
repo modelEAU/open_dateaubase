@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
+from open_dateaubase.calibration.registry import UNDO_ADJUSTMENTS
+
 from .common import UtcDatetime, UtcDatetimeOut
 
 
@@ -14,8 +16,8 @@ class ReconstructedSeriesIn(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    method_name: str = "undo_adjustments"
-    method_version: str = "1.0.0"
+    method_name: str = UNDO_ADJUSTMENTS.name
+    method_version: str = UNDO_ADJUSTMENTS.version
     start: UtcDatetime | None = None
     end: UtcDatetime | None = None
 

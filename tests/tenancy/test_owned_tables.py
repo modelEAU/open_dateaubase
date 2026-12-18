@@ -154,7 +154,7 @@ def test_cross_org_image_request_returns_404(demo_org, fresh_org, demo_image):
     tokens = AuthService(None)
     url = f"/api/v1/timeseries/images/{demo_image}/thumbnail"
     with TestClient(app) as client:
-        own = client.get(url, headers={"Authorization": f"Bearer {tokens._generate_token(1, 'a@b.c', demo_org)}"})
-        other = client.get(url, headers={"Authorization": f"Bearer {tokens._generate_token(1, 'a@b.c', fresh_org)}"})
+        own = client.get(url, headers={"Authorization": f"Bearer {tokens._generate_token({"user_id": 1, "email": 'a@b.c', "token_version": 0}, demo_org)}"})
+        other = client.get(url, headers={"Authorization": f"Bearer {tokens._generate_token({"user_id": 1, "email": 'a@b.c', "token_version": 0}, fresh_org)}"})
     assert own.status_code == 200 and own.content == b"thumb"
     assert other.status_code == 404

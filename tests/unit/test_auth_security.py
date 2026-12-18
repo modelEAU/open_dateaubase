@@ -1,11 +1,11 @@
-"""Security regression tests for SEC-08 (GitHub issue #112).
+"""Password hashing, login rate limiting and token revocation.
 
 Covers:
 - PBKDF2-HMAC-SHA256 >= 600,000 iterations and transparent legacy re-hash on login
-- Per-IP and per-account sliding-window rate limiting returning 429 + Retry-After
+- Per-account sliding-window rate limiting returning 429 + Retry-After
 - Failed login auditing without logging plaintext passwords
 - JWT claims (jti, iat, iss, aud, exp <= 4h) and strict validation on decode
-- Server-side JWT revocation on POST /api/v1/auth/logout and password change
+- Token revocation through the account's TokenVersion on logout and password change
 - Restricted local bootstrap file for one-time setup code (not in stdout logs)
 - Streamlit/shared-client logout integration
 """
@@ -26,6 +26,7 @@ from api.config import settings
 from api.database import get_db
 from api.main import app
 from api.v1.endpoints import setup
+from api.v1.errors import AuthenticationError, TooManyRequestsError
 from api.v1.rate_limit import SlidingWindowRateLimiter, auth_rate_limiter
 from api.v1.services.auth_service import (
     JWT_AUDIENCE,
@@ -46,6 +47,7 @@ def _make_user(password_hash: str, **overrides) -> dict:
         "password_hash": password_hash,
         "is_active": True,
         "is_verified": True,
+        "token_version": 0,
         "is_platform_admin": False,
         "created_at": "2026-01-01T00:00:00",
         "updated_at": "2026-01-01T00:00:00",
@@ -108,7 +110,7 @@ class TestRateLimitingAndFailedLoginAudit:
     @pytest.mark.no_auth_override
     def test_repeated_failed_logins_trigger_429_with_retry_after_and_audit(self, monkeypatch):
         _ensure_strong_secret(monkeypatch)
-        auth_rate_limiter.configure(ip_limit=10, account_limit=3, window_seconds=60.0, enabled=True)
+        auth_rate_limiter.configure(account_limit=3, window_seconds=60.0, enabled=True)
         try:
             repo = MagicMock()
             svc_helper = AuthService(repo)
@@ -146,12 +148,12 @@ class TestRateLimitingAndFailedLoginAudit:
             finally:
                 app.dependency_overrides.clear()
         finally:
-            auth_rate_limiter.configure(ip_limit=20, account_limit=5, window_seconds=60.0, enabled=True)
+            auth_rate_limiter.configure(account_limit=5, window_seconds=60.0, enabled=True)
 
     @pytest.mark.no_auth_override
     def test_rate_limit_applies_to_invites_accept_and_setup(self, monkeypatch, tmp_path):
         _ensure_strong_secret(monkeypatch)
-        auth_rate_limiter.configure(ip_limit=2, account_limit=5, window_seconds=60.0, enabled=True)
+        auth_rate_limiter.configure(account_limit=2, window_seconds=60.0, enabled=True)
         try:
             with (
                 patch("api.v1.endpoints.auth.get_connection"),
@@ -167,10 +169,15 @@ class TestRateLimitingAndFailedLoginAudit:
                     assert r.status_code == 400
                 r429 = client.post(
                     "/api/v1/auth/invites/accept",
-                    json={"token": "bad", "email": "b@example.com", "password": "password123"},
+                    json={"token": "bad", "email": "A@example.com", "password": "password123"},
                 )
                 assert r429.status_code == 429
                 assert "Retry-After" in r429.headers
+                other = client.post(
+                    "/api/v1/auth/invites/accept",
+                    json={"token": "bad", "email": "b@example.com", "password": "password123"},
+                )
+                assert other.status_code == 400
 
             auth_rate_limiter.reset()
             monkeypatch.setattr(setup, "_code", "secret-code")
@@ -191,28 +198,50 @@ class TestRateLimitingAndFailedLoginAudit:
                 }
                 for _ in range(2):
                     assert client.post("/api/v1/setup", json=payload).status_code == 403
+                # The setup code is one secret: changing the e-mail buys no new guesses.
                 blocked = client.post("/api/v1/setup", json={**payload, "email": "other@example.com"})
                 assert blocked.status_code == 429
                 assert "Retry-After" in blocked.headers
         finally:
-            auth_rate_limiter.configure(ip_limit=20, account_limit=5, window_seconds=60.0, enabled=True)
+            auth_rate_limiter.configure(account_limit=5, window_seconds=60.0, enabled=True)
 
     def test_sliding_window_expires_after_window(self):
         now = 1000.0
-        limiter = SlidingWindowRateLimiter(
-            ip_limit=2,
-            account_limit=2,
-            window_seconds=10.0,
-            clock=lambda: now,
-        )
-        limiter.enforce("login", ip="1.2.3.4", account="u@example.com")
-        limiter.enforce("login", ip="1.2.3.4", account="u@example.com")
-        with pytest.raises(Exception) as exc_info:
-            limiter.enforce("login", ip="1.2.3.4", account="u@example.com")
-        assert getattr(exc_info.value, "retry_after", 0) == 10
+        limiter = SlidingWindowRateLimiter(account_limit=2, window_seconds=10.0, clock=lambda: now)
+        limiter.enforce("login", "u@example.com")
+        limiter.enforce("login", "u@example.com")
+        with pytest.raises(TooManyRequestsError) as exc_info:
+            limiter.enforce("login", "u@example.com")
+        assert exc_info.value.retry_after == 10
 
         now += 10.1
-        limiter.enforce("login", ip="1.2.3.4", account="u@example.com")
+        limiter.enforce("login", "u@example.com")
+
+    @pytest.mark.no_auth_override
+    def test_failures_across_many_accounts_from_one_address_lock_no_one_out(self, monkeypatch):
+        """Behind a reverse proxy every caller shares one address; that must not be one budget."""
+        _ensure_strong_secret(monkeypatch)
+        auth_rate_limiter.configure(account_limit=3, window_seconds=60.0, enabled=True)
+        try:
+            repo = MagicMock()
+            repo.get_user_by_email.return_value = None
+            app.dependency_overrides[get_db] = lambda: MagicMock()
+            try:
+                with (
+                    patch("api.v1.endpoints.auth.AuthRepository", return_value=repo),
+                    patch("api.v1.endpoints.auth.AuditRepository"),
+                    TestClient(app) as client,
+                ):
+                    for i in range(25):
+                        r = client.post(
+                            "/api/v1/auth/login",
+                            json={"email": f"user{i}@example.com", "password": "wrong-password"},
+                        )
+                        assert r.status_code == 401
+            finally:
+                app.dependency_overrides.clear()
+        finally:
+            auth_rate_limiter.configure(account_limit=5, window_seconds=60.0, enabled=True)
 
 
 # ---------------------------------------------------------------------------
@@ -227,7 +256,7 @@ class TestJwtHardeningAndRevocation:
         svc = AuthService(MagicMock())
 
         before = time.time()
-        token = svc._generate_token(7, "sec@example.com", org_id=2)
+        token = svc._generate_token({"user_id": 7, "email": "sec@example.com", "token_version": 0}, org_id=2)
         after = time.time()
 
         claims = jwt.decode(
@@ -258,9 +287,9 @@ class TestJwtHardeningAndRevocation:
             secret,
             algorithm="HS256",
         )
-        with pytest.raises(Exception):
+        with pytest.raises(AuthenticationError):
             svc._decode_token(bad_iss)
-        with pytest.raises(Exception):
+        with pytest.raises(AuthenticationError):
             svc._decode_token(bad_aud)
 
     @pytest.mark.no_auth_override
@@ -272,11 +301,14 @@ class TestJwtHardeningAndRevocation:
         repo.get_user_by_id.return_value = user
         repo.org_membership.return_value = {"role": "member", "person_id": 11}
 
-        token = svc._generate_token(user["user_id"], user["email"], org_id=3)
+        repo.revoke_tokens.side_effect = lambda _uid: user.update(token_version=user["token_version"] + 1)
+
+        token = svc._generate_token(user, org_id=3)
         app.dependency_overrides[get_db] = lambda: MagicMock()
         try:
             with (
                 patch("api.v1.dependencies.AuthRepository", return_value=repo),
+                patch("api.v1.endpoints.auth.AuthRepository", return_value=repo),
                 patch("api.v1.endpoints.auth.AuditRepository") as audit_cls,
                 TestClient(app) as client,
             ):
@@ -310,8 +342,9 @@ class TestJwtHardeningAndRevocation:
             user["password_hash"] = new_hash
 
         repo.update_password_hash.side_effect = _update_hash
+        repo.revoke_tokens.side_effect = lambda _uid: user.update(token_version=user["token_version"] + 1)
 
-        old_token = svc._generate_token(user["user_id"], user["email"], org_id=3)
+        old_token = svc._generate_token(user, org_id=3)
         app.dependency_overrides[get_db] = lambda: MagicMock()
         try:
             with (
@@ -342,6 +375,34 @@ class TestJwtHardeningAndRevocation:
                 assert client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {new_token}"}).status_code == 200
         finally:
             app.dependency_overrides.clear()
+
+
+    def test_revocation_is_read_from_the_account_not_the_process(self, monkeypatch):
+        """A token older than the account's TokenVersion is refused by any API process."""
+        _ensure_strong_secret(monkeypatch)
+        repo = MagicMock()
+        user = _make_user("unused")
+        repo.get_user_by_id.return_value = user
+        repo.org_membership.return_value = {"role": "member", "person_id": 11}
+        token = AuthService(repo)._generate_token(user, org_id=3)
+
+        user["token_version"] = 1  # revoked by another process, or before a restart
+        with pytest.raises(AuthenticationError, match="revoked"):
+            AuthService(repo).get_current_user_from_token(token)
+
+        fresh = AuthService(repo)._generate_token(user, org_id=3)
+        assert AuthService(repo).get_current_user_from_token(fresh)["user_id"] == user["user_id"]
+
+    def test_token_without_version_is_rejected(self, monkeypatch):
+        secret = _ensure_strong_secret(monkeypatch)
+        now = time.time()
+        unversioned = jwt.encode(
+            {"sub": "7", "jti": "abc", "iat": now, "exp": now + 60, "iss": JWT_ISSUER, "aud": JWT_AUDIENCE},
+            secret,
+            algorithm="HS256",
+        )
+        with pytest.raises(AuthenticationError):
+            AuthService(MagicMock())._decode_token(unversioned)
 
 
 # ---------------------------------------------------------------------------

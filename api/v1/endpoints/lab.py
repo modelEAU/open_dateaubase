@@ -8,8 +8,10 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from api.database import get_db
+from api.database import get_db, transaction
+from ..dependencies import get_current_user
 from ..repositories import channel_repository, ingestion_repository
+from ..repositories.audit_repository import AuditRepository, audit_actor_kwargs
 from ..schemas.ingestion import (
     AnalysisSeriesCreateRequest,
     AnalysisSeriesLookupItem,
@@ -170,14 +172,23 @@ def get_lab_panel(
 
 @router.patch("/templates/{template_id}", response_model=LabPanelResponse)
 def patch_lab_panel(
-    template_id: int, body: LabPanelPatchRequest, conn=Depends(get_db)
+    template_id: int,
+    body: LabPanelPatchRequest,
+    user: dict = Depends(get_current_user),
+    conn=Depends(get_db),
 ):
     """Partial update of a LabPanel. If series_ids is included, replaces the full list."""
-    result = ingestion_repository.patch_lab_panel(
-        conn, template_id, body.model_dump(exclude_unset=True)
-    )
-    if result is None:
-        raise HTTPException(status_code=404, detail=f"Panel {template_id} not found.")
+    changes = body.model_dump(exclude_unset=True)
+    with transaction(conn) as tx:
+        result = ingestion_repository.patch_lab_panel(tx, template_id, changes)
+        if result is None:
+            raise HTTPException(status_code=404, detail=f"Panel {template_id} not found.")
+        AuditRepository(tx).log(
+            action="UPDATE",
+            resource_type="LabPanel",
+            resource_id=str(template_id),
+            **audit_actor_kwargs(user, {"fields": sorted(changes.keys())}),
+        )
     return result
 
 
@@ -220,18 +231,37 @@ def add_series_to_template(
 def remove_series_from_template(
     template_id: int,
     analysis_series_id: int,
+    user: dict = Depends(get_current_user),
     conn=Depends(get_db),
 ):
     """Remove an AnalysisSeries from a template."""
-    ingestion_repository.remove_series_from_template(
-        conn, template_id, analysis_series_id
-    )
+    with transaction(conn) as tx:
+        ingestion_repository.remove_series_from_template(
+            tx, template_id, analysis_series_id
+        )
+        AuditRepository(tx).log(
+            action="UPDATE",
+            resource_type="LabPanel",
+            resource_id=str(template_id),
+            **audit_actor_kwargs(user, {"removed_series_id": analysis_series_id}),
+        )
 
 
 @router.delete("/templates/{template_id}", status_code=204)
-def delete_lab_panel(template_id: int, conn=Depends(get_db)):
+def delete_lab_panel(
+    template_id: int,
+    user: dict = Depends(get_current_user),
+    conn=Depends(get_db),
+):
     """Delete a LabPanel and all its series rows. Returns 404 if not found."""
     panels = ingestion_repository.list_lab_panels(conn)
     if not any(p["lab_panel_id"] == template_id for p in panels):
         raise HTTPException(status_code=404, detail=f"Panel {template_id} not found.")
-    ingestion_repository.delete_lab_panel(conn, template_id)
+    with transaction(conn) as tx:
+        ingestion_repository.delete_lab_panel(tx, template_id)
+        AuditRepository(tx).log(
+            action="DELETE",
+            resource_type="LabPanel",
+            resource_id=str(template_id),
+            **audit_actor_kwargs(user),
+        )

@@ -16,13 +16,12 @@ import pyodbc
 
 from api.database import transaction
 from api.v1.errors import EntityNotFoundError
+from open_dateaubase.calibration.registry import UNDO_ADJUSTMENTS
 from open_dateaubase.meteaudata_bridge import record_processing
 
 from ..vocabulary import OPERATION_KIND_ADJUSTMENT_REVERSAL
 from . import ingestion_repository, value_repository
 
-METHOD_NAME = "undo_adjustments"
-METHOD_VERSION = "1.0.0"
 _UNIQUE_VIOLATIONS = ("(2601)", "(2627)")
 
 
@@ -92,8 +91,8 @@ def upsert_reconstructed_series(
     values: list[dict],
     executed_by_person_id: int | None,
     *,
-    method_name: str = METHOD_NAME,
-    method_version: str = METHOD_VERSION,
+    method_name: str = UNDO_ADJUSTMENTS.name,
+    method_version: str = UNDO_ADJUSTMENTS.version,
     description: str | None = None,
     method_author: str | None = None,
     method_reference: str | None = None,
@@ -139,8 +138,8 @@ def _record(
     values: list[dict],
     executed_by_person_id: int | None,
     *,
-    method_name: str = METHOD_NAME,
-    method_version: str = METHOD_VERSION,
+    method_name: str = UNDO_ADJUSTMENTS.name,
+    method_version: str = UNDO_ADJUSTMENTS.version,
     description: str | None = None,
     method_author: str | None = None,
     method_reference: str | None = None,

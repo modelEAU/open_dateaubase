@@ -48,7 +48,7 @@ from open_dateaubase.calibration.reconstruction import (
     segment_before,
 )
 from open_dateaubase.calibration.registry import (
-    UNDO_ADJUSTMENTS_V1,
+    UNDO_ADJUSTMENTS,
     FunctionInfo,
     ReconstructionFn,
     ReconstructionMethod,
@@ -103,7 +103,7 @@ __all__ = [
     "reconstruct_rows",
     "segment_before",
     # registry
-    "UNDO_ADJUSTMENTS_V1",
+    "UNDO_ADJUSTMENTS",
     "FunctionInfo",
     "ReconstructionFn",
     "ReconstructionMethod",

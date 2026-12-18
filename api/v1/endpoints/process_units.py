@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from api.database import get_db
-from ..dependencies import PLATFORM_ADMIN_ONLY
+from api.database import get_db, transaction
+from ..dependencies import PLATFORM_ADMIN_ONLY, get_current_user, owner_or_admin
 from ..repositories import process_unit_repository
+from ..repositories.audit_repository import AuditRepository, audit_actor_kwargs
 from ..schemas.process_unit import (
     ProcessUnitIn,
     ProcessUnitLookupOut,
@@ -21,6 +22,10 @@ from ..schemas.process_unit import (
 process_unit_kinds_router = APIRouter()
 process_units_router = APIRouter()
 treatment_stages_router = APIRouter()
+
+_process_unit_owner = owner_or_admin(
+    "ProcessUnit", "ProcessUnit_ID", "process_unit_id", parent=("Site", "Site_ID")
+)
 
 
 @treatment_stages_router.get("", response_model=list[TreatmentStageOut])
@@ -109,37 +114,85 @@ def create_process_unit(body: ProcessUnitIn, conn=Depends(get_db)):
     return process_unit_repository.insert_process_unit(conn, body.model_dump())
 
 
-@process_units_router.put("/{process_unit_id}", response_model=ProcessUnitOut)
-def update_process_unit(process_unit_id: int, body: ProcessUnitIn, conn=Depends(get_db)):
-    updated = process_unit_repository.update_process_unit(
-        conn, process_unit_id, body.model_dump()
-    )
-    if updated is None:
-        raise HTTPException(
-            status_code=404, detail=f"ProcessUnit {process_unit_id} not found."
+@process_units_router.put(
+    "/{process_unit_id}",
+    response_model=ProcessUnitOut,
+    dependencies=[Depends(_process_unit_owner)],
+)
+def update_process_unit(
+    process_unit_id: int,
+    body: ProcessUnitIn,
+    user: dict = Depends(get_current_user),
+    conn=Depends(get_db),
+):
+    with transaction(conn) as tx:
+        updated = process_unit_repository.update_process_unit(
+            tx, process_unit_id, body.model_dump()
+        )
+        if updated is None:
+            raise HTTPException(
+                status_code=404, detail=f"ProcessUnit {process_unit_id} not found."
+            )
+        AuditRepository(tx).log(
+            action="UPDATE",
+            resource_type="ProcessUnit",
+            resource_id=str(process_unit_id),
+            **audit_actor_kwargs(user, {"site_id": body.site_id, "tag": body.tag}),
         )
     return updated
 
 
-@process_units_router.patch("/{process_unit_id}", response_model=ProcessUnitOut)
-def patch_process_unit(process_unit_id: int, body: ProcessUnitPatch, conn=Depends(get_db)):
-    updated = process_unit_repository.patch_process_unit(
-        conn, process_unit_id, body.model_dump(exclude_unset=True)
-    )
-    if updated is None:
-        raise HTTPException(
-            status_code=404, detail=f"ProcessUnit {process_unit_id} not found."
+@process_units_router.patch(
+    "/{process_unit_id}",
+    response_model=ProcessUnitOut,
+    dependencies=[Depends(_process_unit_owner)],
+)
+def patch_process_unit(
+    process_unit_id: int,
+    body: ProcessUnitPatch,
+    user: dict = Depends(get_current_user),
+    conn=Depends(get_db),
+):
+    changes = body.model_dump(exclude_unset=True)
+    with transaction(conn) as tx:
+        updated = process_unit_repository.patch_process_unit(
+            tx, process_unit_id, changes
+        )
+        if updated is None:
+            raise HTTPException(
+                status_code=404, detail=f"ProcessUnit {process_unit_id} not found."
+            )
+        AuditRepository(tx).log(
+            action="UPDATE",
+            resource_type="ProcessUnit",
+            resource_id=str(process_unit_id),
+            **audit_actor_kwargs(user, {"fields": sorted(changes.keys())}),
         )
     return updated
 
 
-@process_units_router.delete("/{process_unit_id}", status_code=204)
-def delete_process_unit(process_unit_id: int, conn=Depends(get_db)):
+@process_units_router.delete(
+    "/{process_unit_id}",
+    status_code=204,
+    dependencies=[Depends(_process_unit_owner)],
+)
+def delete_process_unit(
+    process_unit_id: int,
+    user: dict = Depends(get_current_user),
+    conn=Depends(get_db),
+):
     try:
-        deleted = process_unit_repository.delete_process_unit(conn, process_unit_id)
+        with transaction(conn) as tx:
+            deleted = process_unit_repository.delete_process_unit(tx, process_unit_id)
+            if not deleted:
+                raise HTTPException(
+                    status_code=404, detail=f"ProcessUnit {process_unit_id} not found."
+                )
+            AuditRepository(tx).log(
+                action="DELETE",
+                resource_type="ProcessUnit",
+                resource_id=str(process_unit_id),
+                **audit_actor_kwargs(user),
+            )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    if not deleted:
-        raise HTTPException(
-            status_code=404, detail=f"ProcessUnit {process_unit_id} not found."
-        )

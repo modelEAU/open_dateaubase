@@ -40,7 +40,6 @@ file_configs:
         destination_unit_name: "mg/L"
         conversion_factor: 1.0
         data_provenance_id: 1
-        processing_degree_id: 1
       - name: temp
         directory_path: "/test-data/rodtox/Temp"
         source_variable_name: "HMI_Temp"
@@ -50,7 +49,6 @@ file_configs:
         destination_unit_name: "°C"
         conversion_factor: 1.0
         data_provenance_id: 1
-        processing_degree_id: 1
 
 tsdb_configs:
   # Tagless TSDB import (basestation format)
@@ -71,7 +69,6 @@ tsdb_configs:
         destination_unit_name: "NTU"
         conversion_factor: 1.0
         data_provenance_id: 1
-        processing_degree_id: 1
 
 scada_sql_configs:
   # Tagged SCADA SQL import using local SQLite test fixture (pilEAUte schema)
@@ -89,7 +86,6 @@ scada_sql_configs:
         destination_unit_name: "mg/L"
         conversion_factor: 1.0
         data_provenance_id: 1
-        processing_degree_id: 1
 
 vector_file_configs:
   # Tagged spectrophotometer import (spectro::lyser .fp files from basestation)

@@ -10,8 +10,9 @@ from __future__ import annotations
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 
 from api.database import get_db, transaction
-from ..dependencies import caller_person_id
+from ..dependencies import caller_person_id, get_current_user
 from ..repositories import calibration_repository, event_repository, reconstruction_repository
+from ..repositories.audit_repository import AuditRepository, audit_actor_kwargs
 from ..schemas.common import UtcDatetime
 from ..schemas.calibration import (
     CalibrationCurveIn,
@@ -80,7 +81,12 @@ def _check_record(conn, event: dict, readings, curves) -> None:
 
 
 @router.put("/{event_id}/readings", response_model=list[CalibrationReadingOut])
-def put_event_readings(event_id: int, body: list[CalibrationReadingIn], conn=Depends(get_db)):
+def put_event_readings(
+    event_id: int,
+    body: list[CalibrationReadingIn],
+    user: dict = Depends(get_current_user),
+    conn=Depends(get_db),
+):
     """Replace the event's whole set of readings, recording the references they carry.
 
     Meter references belong to the event and are replaced with its readings;
@@ -89,9 +95,24 @@ def put_event_readings(event_id: int, body: list[CalibrationReadingIn], conn=Dep
     event = _get_event(conn, event_id)
     try:
         _check_record(conn, event, body, [])
-        return calibration_repository.replace_readings(
-            conn, event, [r.model_dump() for r in body]
-        )
+        with transaction(conn) as tx:
+            saved = calibration_repository.replace_readings(
+                tx, event, [r.model_dump() for r in body]
+            )
+            AuditRepository(tx).log(
+                action="UPDATE",
+                resource_type="CalibrationReading",
+                resource_id=str(event_id),
+                **audit_actor_kwargs(
+                    user,
+                    {
+                        "event_id": event_id,
+                        "reading_count": len(saved),
+                        "channel_ids": sorted({r["channel_id"] for r in saved}),
+                    },
+                ),
+            )
+            return saved
     except ValueError as exc:
         raise _unprocessable(exc) from exc
 
@@ -123,16 +144,34 @@ def post_event_record(body: EventRecordIn, conn=Depends(get_db)):
 
 
 @router.put("/{event_id}/record", response_model=EventRecordOut)
-def put_event_record(event_id: int, body: EventRecordPatch, conn=Depends(get_db)):
+def put_event_record(
+    event_id: int,
+    body: EventRecordPatch,
+    user: dict = Depends(get_current_user),
+    conn=Depends(get_db),
+):
     """Replace an event's readings, references and curves, and optionally edit the event."""
     _get_event(conn, event_id)
+    event_changes = body.event.model_dump(exclude_none=True) if body.event else {}
     try:
         with transaction(conn) as tx:
-            event = event_repository.update_event(
-                tx, event_id, body.event.model_dump(exclude_none=True) if body.event else {}
-            )
+            event = event_repository.update_event(tx, event_id, event_changes)
             assert event is not None
-            return _write_record(tx, event, body.readings, body.curves)
+            out = _write_record(tx, event, body.readings, body.curves)
+            AuditRepository(tx).log(
+                action="UPDATE",
+                resource_type="Event",
+                resource_id=str(event_id),
+                **audit_actor_kwargs(
+                    user,
+                    {
+                        "event_fields": sorted(event_changes.keys()),
+                        "reading_count": len(out.readings),
+                        "curve_count": len(out.curves),
+                    },
+                ),
+            )
+            return out
     except ValueError as exc:
         raise _unprocessable(exc) from exc
 
@@ -145,7 +184,12 @@ def get_event_curves(event_id: int, conn=Depends(get_db)):
 
 
 @router.put("/{event_id}/curve", response_model=CalibrationCurveOut)
-def put_event_curve(event_id: int, body: CalibrationCurveIn, conn=Depends(get_db)):
+def put_event_curve(
+    event_id: int,
+    body: CalibrationCurveIn,
+    user: dict = Depends(get_current_user),
+    conn=Depends(get_db),
+):
     """Create or replace the event's curve for the body's channel."""
     event = _get_event(conn, event_id)
     try:
@@ -153,17 +197,44 @@ def put_event_curve(event_id: int, body: CalibrationCurveIn, conn=Depends(get_db
         rules.check_channels([body.channel_id], _target_channel_ids(conn, event))
     except ValueError as exc:
         raise _unprocessable(exc) from exc
-    return calibration_repository.upsert_curve(conn, event_id, body.model_dump())
+    with transaction(conn) as tx:
+        saved = calibration_repository.upsert_curve(tx, event_id, body.model_dump())
+        AuditRepository(tx).log(
+            action="UPDATE",
+            resource_type="CalibrationCurve",
+            resource_id=str(saved.get("calibration_curve_id") or event_id),
+            **audit_actor_kwargs(
+                user,
+                {
+                    "event_id": event_id,
+                    "channel_id": body.channel_id,
+                    "coefficient_count": len(body.coefficients),
+                },
+            ),
+        )
+        return saved
 
 
 @router.delete("/{event_id}/curve", status_code=204)
-def delete_event_curve(event_id: int, channel_id: int = Query(...), conn=Depends(get_db)):
+def delete_event_curve(
+    event_id: int,
+    channel_id: int = Query(...),
+    user: dict = Depends(get_current_user),
+    conn=Depends(get_db),
+):
     """Remove the event's curve for a channel, with its coefficients."""
     _get_event(conn, event_id)
-    if not calibration_repository.delete_curve(conn, event_id, channel_id):
-        raise HTTPException(
-            status_code=404,
-            detail=f"Event {event_id} has no curve for channel {channel_id}.",
+    with transaction(conn) as tx:
+        if not calibration_repository.delete_curve(tx, event_id, channel_id):
+            raise HTTPException(
+                status_code=404,
+                detail=f"Event {event_id} has no curve for channel {channel_id}.",
+            )
+        AuditRepository(tx).log(
+            action="DELETE",
+            resource_type="CalibrationCurve",
+            resource_id=str(event_id),
+            **audit_actor_kwargs(user, {"event_id": event_id, "channel_id": channel_id}),
         )
     return Response(status_code=204)
 

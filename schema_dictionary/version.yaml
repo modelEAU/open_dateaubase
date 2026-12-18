@@ -1,5 +1,6 @@
 schema_version: "2.11.0"
 description: >
   Add metEAUdata-aligned FunctionInfo provenance columns (MethodAuthor,
-  MethodReference, RequiresCalibration, OutputSuffix) to ProcessingStep.
+  MethodReference, RequiresCalibration, OutputSuffix) to ProcessingStep;
+  add UserAccount.TokenVersion for bearer-token revocation.
 date: "2026-12-18"

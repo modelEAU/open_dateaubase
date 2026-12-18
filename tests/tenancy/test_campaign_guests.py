@@ -171,7 +171,7 @@ def world(odbc_str, demo_org):
 
 def _as(world, name: str) -> dict:
     user_id = world["people"][name]
-    token = TOKENS._generate_token(user_id, world["emails"][name], world["org"])
+    token = TOKENS._generate_token({"user_id": user_id, "email": world["emails"][name], "token_version": 0}, world["org"])
     return {"Authorization": f"Bearer {token}"}
 
 

@@ -26,6 +26,8 @@ from api.v1.schemas.calibration import (
 )
 from api.v1.services import calibration_rules as rules
 
+_USER = {"user_id": 1, "role": "member"}
+
 CALIBRATION, CLEANING, REPAIR, VALIDATION = 1, 2, 3, 7
 START = datetime(2026, 3, 1, 9, 0, tzinfo=timezone.utc)
 
@@ -178,7 +180,7 @@ def test_curve_accepts_a_single_span_bound() -> None:
 def test_curve_rejected_unless_calibration(monkeypatch, repo, kind: int) -> None:
     _use_event(monkeypatch, _event(kind))
     with pytest.raises(HTTPException) as exc:
-        endpoints.put_event_curve(10, _curve(), conn=MagicMock())
+        endpoints.put_event_curve(10, _curve(), user=_USER, conn=MagicMock())
     status, detail = _status(exc)
     assert status == 422 and "Calibration" in detail
     assert repo.curves == {}
@@ -187,7 +189,7 @@ def test_curve_rejected_unless_calibration(monkeypatch, repo, kind: int) -> None
 def test_readings_rejected_on_other_kinds(monkeypatch, repo) -> None:
     _use_event(monkeypatch, _event(REPAIR))
     with pytest.raises(HTTPException) as exc:
-        endpoints.put_event_readings(10, [_reading()], conn=MagicMock())
+        endpoints.put_event_readings(10, [_reading()], user=_USER, conn=MagicMock())
     status, detail = _status(exc)
     assert status == 422 and "Calibration, Cleaning or Validation" in detail
     assert repo.readings == {}
@@ -198,21 +200,21 @@ def test_reference_required_on_calibration_and_validation(monkeypatch, repo, kin
     _use_event(monkeypatch, _event(kind))
     body = [_reading(), _reading(reference_observation_id=None)]
     with pytest.raises(HTTPException) as exc:
-        endpoints.put_event_readings(10, body, conn=MagicMock())
+        endpoints.put_event_readings(10, body, user=_USER, conn=MagicMock())
     status, detail = _status(exc)
     assert status == 422 and "reference_observation_id" in detail and "reading 2" in detail
 
 
 def test_reference_optional_on_cleaning(monkeypatch, repo) -> None:
     _use_event(monkeypatch, _event(CLEANING))
-    out = endpoints.put_event_readings(10, [_reading(reference_observation_id=None)], conn=MagicMock())
+    out = endpoints.put_event_readings(10, [_reading(reference_observation_id=None)], user=_USER, conn=MagicMock())
     assert len(out) == 1
 
 
 def test_unknown_event_is_404(monkeypatch, repo) -> None:
     _use_event(monkeypatch, None)
     with pytest.raises(HTTPException) as exc:
-        endpoints.put_event_readings(10, [_reading()], conn=MagicMock())
+        endpoints.put_event_readings(10, [_reading()], user=_USER, conn=MagicMock())
     assert exc.value.status_code == 404
 
 
@@ -224,28 +226,28 @@ def test_unknown_event_is_404(monkeypatch, repo) -> None:
 def test_reading_channel_must_be_the_target_channel(monkeypatch, repo) -> None:
     _use_event(monkeypatch, _event(CALIBRATION, channel_id=5))
     with pytest.raises(HTTPException) as exc:
-        endpoints.put_event_readings(10, [_reading(channel_id=6)], conn=MagicMock())
+        endpoints.put_event_readings(10, [_reading(channel_id=6)], user=_USER, conn=MagicMock())
     status, detail = _status(exc)
     assert status == 422 and "channel 6" in detail
 
 
 def test_reading_channel_may_belong_to_target_equipment(monkeypatch, repo) -> None:
     _use_event(monkeypatch, _event(CALIBRATION, equipment_id=3))
-    out = endpoints.put_event_readings(10, [_reading(channel_id=6)], conn=MagicMock())
+    out = endpoints.put_event_readings(10, [_reading(channel_id=6)], user=_USER, conn=MagicMock())
     assert out[0]["channel_id"] == 6
 
 
 def test_reading_channel_outside_target_equipment_rejected(monkeypatch, repo) -> None:
     _use_event(monkeypatch, _event(CALIBRATION, equipment_id=3))
     with pytest.raises(HTTPException) as exc:
-        endpoints.put_event_readings(10, [_reading(channel_id=99)], conn=MagicMock())
+        endpoints.put_event_readings(10, [_reading(channel_id=99)], user=_USER, conn=MagicMock())
     assert exc.value.status_code == 422
 
 
 def test_event_on_another_kind_of_target_cannot_hold_readings(monkeypatch, repo) -> None:
     _use_event(monkeypatch, _event(CALIBRATION, site_id=1))
     with pytest.raises(HTTPException) as exc:
-        endpoints.put_event_readings(10, [_reading()], conn=MagicMock())
+        endpoints.put_event_readings(10, [_reading()], user=_USER, conn=MagicMock())
     status, detail = _status(exc)
     assert status == 422 and "channel or an equipment" in detail
 
@@ -253,7 +255,7 @@ def test_event_on_another_kind_of_target_cannot_hold_readings(monkeypatch, repo)
 def test_curve_channel_must_belong_to_target(monkeypatch, repo) -> None:
     _use_event(monkeypatch, _event(CALIBRATION, channel_id=5))
     with pytest.raises(HTTPException) as exc:
-        endpoints.put_event_curve(10, _curve(channel_id=6), conn=MagicMock())
+        endpoints.put_event_curve(10, _curve(channel_id=6), user=_USER, conn=MagicMock())
     assert exc.value.status_code == 422
 
 
@@ -269,7 +271,7 @@ def test_two_point_calibration_with_linear_curve_round_trips(monkeypatch, repo) 
         _reading(reference_observation_id=100, as_found_value=4.1, as_left_value=4.0, raw_signal=-170.0, raw_signal_unit_id=9),
         _reading(reference_observation_id=101, as_found_value=9.3, as_left_value=10.0),
     ]
-    endpoints.put_event_readings(10, readings, conn=conn)
+    endpoints.put_event_readings(10, readings, user=_USER, conn=conn)
     endpoints.put_event_curve(
         10,
         _curve(
@@ -277,7 +279,7 @@ def test_two_point_calibration_with_linear_curve_round_trips(monkeypatch, repo) 
             input_max=14.0,
             coefficients=[CalibrationCoefficient(power=1, value=1.04), CalibrationCoefficient(power=0, value=-0.2)],
         ),
-        conn=conn,
+        user=_USER, conn=conn,
     )
 
     got_readings = endpoints.get_event_readings(10, conn=conn)
@@ -292,16 +294,16 @@ def test_two_point_calibration_with_linear_curve_round_trips(monkeypatch, repo) 
 
 def test_putting_readings_again_replaces_the_set(monkeypatch, repo) -> None:
     _use_event(monkeypatch, _event(CALIBRATION))
-    endpoints.put_event_readings(10, [_reading(), _reading(reference_observation_id=101)], conn=MagicMock())
-    endpoints.put_event_readings(10, [_reading(as_found_value=1.0)], conn=MagicMock())
+    endpoints.put_event_readings(10, [_reading(), _reading(reference_observation_id=101)], user=_USER, conn=MagicMock())
+    endpoints.put_event_readings(10, [_reading(as_found_value=1.0)], user=_USER, conn=MagicMock())
     assert [r["as_found_value"] for r in endpoints.get_event_readings(10, conn=MagicMock())] == [1.0]
 
 
 def test_putting_a_curve_again_replaces_its_coefficients(monkeypatch, repo) -> None:
     _use_event(monkeypatch, _event(CALIBRATION))
-    first = endpoints.put_event_curve(10, _curve(), conn=MagicMock())
+    first = endpoints.put_event_curve(10, _curve(), user=_USER, conn=MagicMock())
     second = endpoints.put_event_curve(
-        10, _curve(coefficients=[CalibrationCoefficient(power=0, value=3.0)]), conn=MagicMock()
+        10, _curve(coefficients=[CalibrationCoefficient(power=0, value=3.0)]), user=_USER, conn=MagicMock()
     )
     assert second["calibration_curve_id"] == first["calibration_curve_id"]
     assert len(endpoints.get_event_curves(10, conn=MagicMock())) == 1
@@ -310,11 +312,11 @@ def test_putting_a_curve_again_replaces_its_coefficients(monkeypatch, repo) -> N
 
 def test_delete_curve_by_channel(monkeypatch, repo) -> None:
     _use_event(monkeypatch, _event(CALIBRATION))
-    endpoints.put_event_curve(10, _curve(), conn=MagicMock())
-    endpoints.delete_event_curve(10, channel_id=5, conn=MagicMock())
+    endpoints.put_event_curve(10, _curve(), user=_USER, conn=MagicMock())
+    endpoints.delete_event_curve(10, channel_id=5, user=_USER, conn=MagicMock())
     assert endpoints.get_event_curves(10, conn=MagicMock()) == []
     with pytest.raises(HTTPException) as exc:
-        endpoints.delete_event_curve(10, channel_id=5, conn=MagicMock())
+        endpoints.delete_event_curve(10, channel_id=5, user=_USER, conn=MagicMock())
     assert exc.value.status_code == 404
 
 
@@ -385,14 +387,14 @@ def test_reference_is_a_bottle_xor_a_meter_value(ref: dict, message: str) -> Non
 def test_reading_with_an_inline_reference_satisfies_the_reference_rule(monkeypatch, repo) -> None:
     _use_event(monkeypatch, _event(VALIDATION))
     body = [_reading(reference_observation_id=None, reference=ReferenceIn(**METER))]
-    assert len(endpoints.put_event_readings(10, body, conn=MagicMock())) == 1
+    assert len(endpoints.put_event_readings(10, body, user=_USER, conn=MagicMock())) == 1
 
 
 def test_a_channel_has_one_reading_per_reference(monkeypatch, repo) -> None:
     _use_event(monkeypatch, _event(CLEANING))
     body = [_reading(reference_observation_id=None), _reading(reference_observation_id=None)]
     with pytest.raises(HTTPException) as exc:
-        endpoints.put_event_readings(10, body, conn=MagicMock())
+        endpoints.put_event_readings(10, body, user=_USER, conn=MagicMock())
     status, detail = _status(exc)
     assert status == 422 and "reading 2" in detail
 
@@ -402,7 +404,7 @@ def test_two_curves_for_one_channel_are_rejected(monkeypatch, repo) -> None:
     endpoints.event_repository.update_event.return_value = {**EVENT_ROW, "is_instantaneous": False}
     with pytest.raises(HTTPException) as exc:
         endpoints.put_event_record(
-            10, EventRecordPatch(readings=[], curves=[_curve(), _curve()]), conn=MagicMock()
+            10, EventRecordPatch(readings=[], curves=[_curve(), _curve()]), user=_USER, conn=MagicMock()
         )
     assert exc.value.status_code == 422 and "more than one curve" in _status(exc)[1]
 
@@ -506,7 +508,7 @@ def test_a_reconstruction_request_cannot_name_who_ran_it_or_supply_values():
 
     default_req = ReconstructedSeriesIn.model_validate({})
     assert default_req.method_name == "undo_adjustments"
-    assert default_req.method_version == "1.0.0"
+    assert default_req.method_version == "2.0.0"
     assert default_req.start is None
     assert default_req.end is None
 
@@ -643,7 +645,7 @@ def test_reconstruction_service_computes_server_side_with_bounds(monkeypatch):
     # Persisted with FunctionInfo metadata + start/end ISO UTC bounds
     kwargs = upsert.call_args.kwargs
     assert kwargs["method_name"] == "undo_adjustments"
-    assert kwargs["method_version"] == "1.0.0"
+    assert kwargs["method_version"] == "2.0.0"
     assert kwargs["method_author"] == "modelEAU"
     assert kwargs["method_reference"] == "https://github.com/modelEAU/open_dateaubase"
     assert kwargs["requires_calibration"] is True

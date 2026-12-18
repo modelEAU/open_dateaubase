@@ -77,7 +77,7 @@ def test_user_tokens_skip_the_service_token_lookup(client):
     from api.v1.services.auth_service import AuthService
 
     c, seen = client
-    jwt_token = AuthService(MagicMock())._generate_token(1, "a@b.c", 4)
+    jwt_token = AuthService(MagicMock())._generate_token({"user_id": 1, "email": "a@b.c", "token_version": 0}, 4)
     with patch("api.v1.services.auth_service.find_service_token") as find:
         c.get("/api/v1/sites", headers={"Authorization": f"Bearer {jwt_token}"})
 

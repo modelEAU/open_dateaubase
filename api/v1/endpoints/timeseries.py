@@ -8,11 +8,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response, FileResponse
 
 from api.config import settings
-from api.database import get_db
+from api.database import get_db, transaction
+from ..dependencies import get_current_user
 from ..schemas.common import UtcDatetime
 from ..schemas.timeseries import TimeseriesOut, QualityCodePatch, BulkQualityCodeResult
 from ..services import image_storage, timeseries_service
 from ..repositories import value_repository, channel_repository
+from ..repositories.audit_repository import AuditRepository, audit_actor_kwargs
 
 router = APIRouter()
 
@@ -83,6 +85,7 @@ def get_timeseries_by_context(
 def bulk_set_quality_code(
     channel_id: int,
     body: QualityCodePatch,
+    user: dict = Depends(get_current_user),
     conn=Depends(get_db),
 ):
     """Bulk-assign a quality code to all value rows for a channel within a time range."""
@@ -90,14 +93,30 @@ def bulk_set_quality_code(
     if channel is None:
         raise HTTPException(status_code=404, detail=f"Channel {channel_id} not found.")
 
-    updated = value_repository.bulk_set_quality_code(
-        conn,
-        channel_id=channel_id,
-        value_kind_id=channel.get("value_kind_id") or 1,
-        from_dt=body.start_time,
-        to_dt=body.end_time,
-        quality_code=body.quality_code_id,
-    )
+    with transaction(conn) as tx:
+        updated = value_repository.bulk_set_quality_code(
+            tx,
+            channel_id=channel_id,
+            value_kind_id=channel.get("value_kind_id") or 1,
+            from_dt=body.start_time,
+            to_dt=body.end_time,
+            quality_code=body.quality_code_id,
+        )
+        AuditRepository(tx).log(
+            action="UPDATE",
+            resource_type="Channel",
+            resource_id=str(channel_id),
+            **audit_actor_kwargs(
+                user,
+                {
+                    "channel_id": channel_id,
+                    "quality_code_id": body.quality_code_id,
+                    "updated_count": updated,
+                    "start_time": body.start_time.isoformat(),
+                    "end_time": body.end_time.isoformat(),
+                },
+            ),
+        )
     return {"updated_count": updated}
 
 

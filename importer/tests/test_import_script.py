@@ -91,7 +91,6 @@ _COMMON = dict(
     parameter_name="temperature",
     unit_name="degC",
     data_provenance_id=1,
-    processing_degree_id=1,
     label="test/var",
     signal_interface_name=None,
 )
@@ -118,7 +117,6 @@ def test_ingest_via_api_tagged_calls_correct_method():
         parameter_name="temperature",
         unit_name="degC",
         data_provenance_id=1,
-        processing_degree_id=1,
         values=_PAYLOAD,
         signal_interface_name=None,
     )
@@ -136,7 +134,6 @@ def test_ingest_via_api_tagless_calls_correct_method():
         parameter_name="temperature",
         unit_name="degC",
         data_provenance_id=1,
-        processing_degree_id=1,
         values=_PAYLOAD,
         signal_interface_name=None,
     )

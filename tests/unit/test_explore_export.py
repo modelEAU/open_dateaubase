@@ -368,3 +368,15 @@ def test_per_stream_yaml_embeds_full_provenance_and_manifest_has_checksums():
     assert s_info["row_count"] == 1
     assert s_info["csv_sha256"] == hashlib.sha256(files["CH-22_TSS.csv"]).hexdigest()
     assert s_info["yaml_sha256"] == hashlib.sha256(files["CH-22_TSS.yaml"]).hexdigest()
+
+
+def test_manifest_does_not_claim_a_schema_version_the_database_did_not_report():
+    entry = {
+        "filename": "CH-5_TSS", "value_kind": 1,
+        "data": {"parameter": "TSS", "unit": "mg/L", "data": [
+            {"timestamp": "2026-06-19T04:00:00", "value": 10.0, "quality_code": 1},
+        ]},
+        "annotations": [], "events": [], "pedigree": {},
+    }
+    files = _read_zip(ex.build_export_zip([entry], {1: "Accepted"}, export_context={}))
+    assert yaml.safe_load(files["manifest.yaml"])["schema_version"] is None

@@ -15,8 +15,10 @@ from __future__ import annotations
 import pyodbc
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from api.database import get_db
+from api.database import get_db, transaction
+from ..dependencies import get_current_user
 from ..repositories import channel_repository, signal_interface_repository
+from ..repositories.audit_repository import AuditRepository, audit_actor_kwargs
 from ..schemas.common import PaginatedResponse
 from ..schemas.signal_interface import (
     DasCreateIn,
@@ -158,28 +160,51 @@ def create_das(body: DasCreateIn, conn=Depends(get_db)):
 
 
 @router.put("/das/{das_id}", response_model=DasOut)
-def update_das(das_id: int, body: DasUpdateIn, conn=Depends(get_db)):
+def update_das(
+    das_id: int,
+    body: DasUpdateIn,
+    user: dict = Depends(get_current_user),
+    conn=Depends(get_db),
+):
     """Update a DataAcquisitionSystem."""
-    row = signal_interface_repository.update_das(
-        conn,
-        das_id,
-        body.name,
-        body.description,
-        body.das_kind_id,
-        body.manufacturer,
-        body.model,
-        body.parent_system_id,
-    )
-    if row is None:
-        raise HTTPException(status_code=404, detail=f"DataAcquisitionSystem {das_id} not found.")
+    with transaction(conn) as tx:
+        row = signal_interface_repository.update_das(
+            tx,
+            das_id,
+            body.name,
+            body.description,
+            body.das_kind_id,
+            body.manufacturer,
+            body.model,
+            body.parent_system_id,
+        )
+        if row is None:
+            raise HTTPException(status_code=404, detail=f"DataAcquisitionSystem {das_id} not found.")
+        AuditRepository(tx).log(
+            action="UPDATE",
+            resource_type="DataAcquisitionSystem",
+            resource_id=str(das_id),
+            **audit_actor_kwargs(user, {"name": body.name}),
+        )
     return DasOut(**row)
 
 
 @router.delete("/das/{das_id}", status_code=204)
-def delete_das(das_id: int, conn=Depends(get_db)):
+def delete_das(
+    das_id: int,
+    user: dict = Depends(get_current_user),
+    conn=Depends(get_db),
+):
     """Delete a DataAcquisitionSystem by ID."""
-    if not signal_interface_repository.delete_das(conn, das_id):
-        raise HTTPException(status_code=404, detail=f"DataAcquisitionSystem {das_id} not found.")
+    with transaction(conn) as tx:
+        if not signal_interface_repository.delete_das(tx, das_id):
+            raise HTTPException(status_code=404, detail=f"DataAcquisitionSystem {das_id} not found.")
+        AuditRepository(tx).log(
+            action="DELETE",
+            resource_type="DataAcquisitionSystem",
+            resource_id=str(das_id),
+            **audit_actor_kwargs(user),
+        )
 
 
 @router.get("/{signal_interface_id}", response_model=SignalInterfaceOut)
@@ -238,7 +263,10 @@ def create_signal_interface(body: SignalInterfaceIn, conn=Depends(get_db)):
 
 @router.patch("/{signal_interface_id}", response_model=SignalInterfaceOut)
 def patch_signal_interface(
-    signal_interface_id: int, body: SignalInterfacePatchRequest, conn=Depends(get_db)
+    signal_interface_id: int,
+    body: SignalInterfacePatchRequest,
+    user: dict = Depends(get_current_user),
+    conn=Depends(get_db),
 ):
     """Partially update a SignalInterface.
 
@@ -254,23 +282,42 @@ def patch_signal_interface(
             status_code=404, detail=f"SignalInterface {signal_interface_id} not found."
         )
 
-    row = signal_interface_repository.patch_signal_interface(
-        conn,
-        signal_interface_id,
-        body.model_dump(exclude_none=True),
-    )
-    assert row is not None
+    changes = body.model_dump(exclude_none=True)
+    with transaction(conn) as tx:
+        row = signal_interface_repository.patch_signal_interface(
+            tx,
+            signal_interface_id,
+            changes,
+        )
+        assert row is not None
+        AuditRepository(tx).log(
+            action="UPDATE",
+            resource_type="SignalInterface",
+            resource_id=str(signal_interface_id),
+            **audit_actor_kwargs(user, {"fields": sorted(changes.keys())}),
+        )
     return _row_to_signal_interface_out(row)
 
 
 @router.delete("/{signal_interface_id}", status_code=204)
-def delete_signal_interface(signal_interface_id: int, conn=Depends(get_db)):
+def delete_signal_interface(
+    signal_interface_id: int,
+    user: dict = Depends(get_current_user),
+    conn=Depends(get_db),
+):
     """Delete a SignalInterface by ID."""
-    if not signal_interface_repository.delete_signal_interface(
-        conn, signal_interface_id
-    ):
-        raise HTTPException(
-            status_code=404, detail=f"SignalInterface {signal_interface_id} not found."
+    with transaction(conn) as tx:
+        if not signal_interface_repository.delete_signal_interface(
+            tx, signal_interface_id
+        ):
+            raise HTTPException(
+                status_code=404, detail=f"SignalInterface {signal_interface_id} not found."
+            )
+        AuditRepository(tx).log(
+            action="DELETE",
+            resource_type="SignalInterface",
+            resource_id=str(signal_interface_id),
+            **audit_actor_kwargs(user),
         )
 
 

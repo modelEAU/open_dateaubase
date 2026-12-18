@@ -1,6 +1,6 @@
 -- Baseline CREATE script for schema v2.11.0
 -- Platform: mssql
--- Generated: 2026-12-18 01:08:01 UTC
+-- Generated: 2026-12-18 16:12:33 UTC
 
 CREATE TABLE [dbo].[AnnotationKind] (
     [AnnotationKind_ID] INT NOT NULL,
@@ -199,10 +199,12 @@ CREATE TABLE [dbo].[UserAccount] (
     [IsActive] BIT NOT NULL DEFAULT 1,
     [IsVerified] BIT NOT NULL DEFAULT 1,
     [IsPlatformAdmin] BIT NOT NULL DEFAULT 0,
+    [TokenVersion] INT NOT NULL DEFAULT 0,
     [CreatedAt] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
     [UpdatedAt] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
     CONSTRAINT [PK_UserAccount] PRIMARY KEY ([UserAccount_ID]),
-    CONSTRAINT [UQ_UserAccount_Email] UNIQUE ([Email])
+    CONSTRAINT [UQ_UserAccount_Email] UNIQUE ([Email]),
+    CONSTRAINT [CK_UserAccount_TokenVersion] CHECK ([TokenVersion] >= 0)
 );
 
 CREATE TABLE [dbo].[ValueKind] (
@@ -1677,4 +1679,4 @@ LEFT JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = elh.[SamplingPoint
 GO
 -- Schema version stamp (from schema_dictionary/version.yaml)
 INSERT INTO [dbo].[SchemaVersion] ([Version], [Description])
-VALUES (N'2.11.0', N'Add metEAUdata-aligned FunctionInfo provenance columns (MethodAuthor, MethodReference, RequiresCalibration, OutputSuffix) to ProcessingStep.');
+VALUES (N'2.11.0', N'Add metEAUdata-aligned FunctionInfo provenance columns (MethodAuthor, MethodReference, RequiresCalibration, OutputSuffix) to ProcessingStep; add UserAccount.TokenVersion for bearer-token revocation.');

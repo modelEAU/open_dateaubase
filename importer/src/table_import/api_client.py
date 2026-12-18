@@ -71,12 +71,10 @@ class DateaubaseClient:
         parameter_name: str,
         unit_name: str,
         data_provenance_id: int = 1,
-        processing_degree_id: int = 1,
         value_type_id: int = 1,
         signal_interface_name: str,
     ) -> tuple[int, list[str]]:
         """POST /api/v1/ingest/resolve-channel -> (channel_id, warnings)."""
-        del processing_degree_id  # retired on the API schema
         payload = self._call(
             "POST",
             "/ingest/resolve-channel",
@@ -102,13 +100,11 @@ class DateaubaseClient:
         parameter_name: str,
         unit_name: str,
         data_provenance_id: int = 1,
-        processing_degree_id: int = 1,
         value_type_id: int = 1,
         signal_interface_name: str | None = None,
         wiring_valid_from: str | None = None,
     ) -> tuple[int, list[str]]:
         """POST /api/v1/ingest/resolve-channel-tagless -> (channel_id, warnings)."""
-        del processing_degree_id  # retired on the API schema
         payload = self._call(
             "POST",
             "/ingest/resolve-channel-tagless",
@@ -158,12 +154,10 @@ class DateaubaseClient:
         parameter_name: str,
         unit_name: str,
         data_provenance_id: int = 1,
-        processing_degree_id: int = 1,
         values: list[dict],
         signal_interface_name: str,
     ) -> dict:
         """POST /api/v1/ingest/sensor — tagged bulk scalar ingest."""
-        del processing_degree_id  # retired on the API schema
         return self._call(
             "POST",
             "/ingest/sensor",
@@ -188,12 +182,10 @@ class DateaubaseClient:
         parameter_name: str,
         unit_name: str,
         data_provenance_id: int = 1,
-        processing_degree_id: int = 1,
         values: list[dict],
         signal_interface_name: str | None = None,
     ) -> dict:
         """POST /api/v1/ingest/sensor-tagless — tagless bulk scalar ingest."""
-        del processing_degree_id  # retired on the API schema
         return self._call(
             "POST",
             "/ingest/sensor-tagless",
@@ -250,12 +242,10 @@ class DateaubaseClient:
         unit_name: str,
         binning_axis_id: int,
         data_provenance_id: int = 1,
-        processing_degree_id: int = 1,
         observations: list[dict],
         signal_interface_name: str,
     ) -> dict:
         """POST /api/v1/ingest/sensor-vector — tagged bulk vector ingest."""
-        del processing_degree_id  # retired on the API schema
         return self._call(
             "POST",
             "/ingest/sensor-vector",
@@ -282,11 +272,9 @@ class DateaubaseClient:
         binning_axis_id: int,
         signal_interface_name: str,
         data_provenance_id: int = 1,
-        processing_degree_id: int = 1,
         observations: list[dict],
     ) -> dict:
         """POST /api/v1/ingest/sensor-vector-tagless — tagless bulk vector ingest."""
-        del processing_degree_id  # retired on the API schema
         return self._call(
             "POST",
             "/ingest/sensor-vector-tagless",
@@ -317,12 +305,10 @@ class DateaubaseClient:
         unit_name: str,
         timestamp: str,
         data_provenance_id: int = 1,
-        processing_degree_id: int = 1,
         image_path: str,
         signal_interface_name: str,
     ) -> dict:
         """POST /api/v1/ingest/sensor-image — image ingest via multipart/form-data."""
-        del processing_degree_id  # retired on the API schema
         mime_type = mimetypes.guess_type(image_path)[0] or "application/octet-stream"
         filename = os.path.basename(image_path)
         with open(image_path, "rb") as fh:
@@ -407,11 +393,9 @@ class DateaubaseClient:
         parent_channel_id: int | None = None,
         channel_kind: str = "value",
         data_provenance_id: int | None = None,
-        processing_degree_id: int | None = None,
         value_type_id: int | None = None,
     ) -> int:
         """POST /api/v1/channels/provision -> channel_id."""
-        del processing_degree_id  # retired on the API schema
         payload = self._call(
             "POST",
             "/channels/provision",

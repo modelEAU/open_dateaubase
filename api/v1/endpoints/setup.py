@@ -15,11 +15,10 @@ import threading
 from pathlib import Path
 
 import pyodbc
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException
 
 from api.config import settings
 from api.database import get_connection, transaction
-from ..dependencies import get_client_ip
 from ..rate_limit import auth_rate_limiter
 from ..repositories import setup_repository
 from ..repositories.audit_repository import AuditRepository
@@ -108,10 +107,10 @@ def setup_status():
 
 
 @router.post("", response_model=AuthResponse, status_code=201)
-def complete_setup(body: SetupIn, request: Request):
+def complete_setup(body: SetupIn):
     """Create the first platform admin and organization; the code then stops working."""
     global _code, _done
-    auth_rate_limiter.enforce("setup", ip=get_client_ip(request), account=body.email)
+    auth_rate_limiter.enforce("setup", "install")
     with _lock:
         if not secrets.compare_digest(body.code.strip().encode(), _require_code().encode()):
             raise HTTPException(

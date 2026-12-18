@@ -1,4 +1,4 @@
-"""AST-based architectural boundary regression guards (ARC-07 / Issue #109).
+"""AST-based guards on the layer boundaries of the API.
 
 Verifies:
 - Services and repositories do not import FastAPI.

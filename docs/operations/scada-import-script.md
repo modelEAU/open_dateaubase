@@ -31,7 +31,6 @@ def push_readings(tag: str, readings: list[dict]) -> dict:
         "parameter_name": "temperature",
         "unit_name": "degC",
         "data_provenance_id": 1,       # 1 = Sensor (default)
-        "processing_degree_id": 1,     # 1 = Raw (default)
         "values": readings,
     }
     resp = requests.post(f"{API_BASE}/ingest/sensor", json=payload)
@@ -181,7 +180,6 @@ def push_direct_readings(equipment_id: str, readings: list[dict]) -> dict:
         "parameter_name": "dissolved oxygen",
         "unit_name": "mg/L",
         "data_provenance_id": 1,   # 1 = Sensor (default)
-        "processing_degree_id": 1, # 1 = Raw (default)
         "values": readings,
     }
     resp = requests.post(f"{API_BASE}/ingest/sensor-tagless", json=payload)

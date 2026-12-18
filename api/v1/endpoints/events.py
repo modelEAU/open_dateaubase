@@ -11,9 +11,10 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
-from api.database import get_db
-from ..dependencies import PLATFORM_ADMIN_ONLY, caller_person_id
+from api.database import get_db, transaction
+from ..dependencies import PLATFORM_ADMIN_ONLY, caller_person_id, get_current_user
 from ..repositories import calibration_repository, event_repository
+from ..repositories.audit_repository import AuditRepository, audit_actor_kwargs
 from ..services import calibration_rules as rules
 from ..schemas.events import EventContextQuery, EventIn, EventKindIn, EventKindOut, EventOut, EventPatch
 
@@ -128,7 +129,12 @@ def get_event(event_id: int, conn=Depends(get_db)):
 
 
 @events_router.put("/{event_id}", response_model=EventOut)
-def update_event(event_id: int, body: EventPatch, conn=Depends(get_db)):
+def update_event(
+    event_id: int,
+    body: EventPatch,
+    user: dict = Depends(get_current_user),
+    conn=Depends(get_db),
+):
     """Partial-update an Event (fields omitted or None are left unchanged)."""
     current = event_repository.get_event_by_id(conn, event_id)
     if current is None:
@@ -156,15 +162,35 @@ def update_event(event_id: int, body: EventPatch, conn=Depends(get_db)):
                 detail="end_datetime must be greater than or equal to start_datetime",
             )
     rules.check_event_change(current, changes, calibration_repository.has_record(conn, event_id))
-    updated = event_repository.update_event(conn, event_id, changes)
-    assert updated is not None
+    if not changes:
+        return EventOut(**current)
+    with transaction(conn) as tx:
+        updated = event_repository.update_event(tx, event_id, changes)
+        assert updated is not None
+        AuditRepository(tx).log(
+            action="UPDATE",
+            resource_type="Event",
+            resource_id=str(event_id),
+            **audit_actor_kwargs(user, {"fields": sorted(changes.keys())}),
+        )
     return EventOut(**updated)
 
 
 @events_router.delete("/{event_id}", status_code=204)
-def delete_event(event_id: int, conn=Depends(get_db)):
+def delete_event(
+    event_id: int,
+    user: dict = Depends(get_current_user),
+    conn=Depends(get_db),
+):
     """Hard-delete an Event with its readings, curves and meter references."""
-    deleted = event_repository.delete_event(conn, event_id)
-    if not deleted:
-        raise HTTPException(status_code=404, detail=f"Event {event_id} not found.")
+    with transaction(conn) as tx:
+        deleted = event_repository.delete_event(tx, event_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail=f"Event {event_id} not found.")
+        AuditRepository(tx).log(
+            action="DELETE",
+            resource_type="Event",
+            resource_id=str(event_id),
+            **audit_actor_kwargs(user),
+        )
     return Response(status_code=204)

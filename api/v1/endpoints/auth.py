@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends, Header, Request
+from fastapi import APIRouter, Depends, Request
 
 from api.database import get_connection, get_db, transaction
 from ..dependencies import get_auth_repo, get_auth_service, get_client_ip, get_current_user
@@ -21,7 +21,7 @@ from ..schemas.auth import (
     SwitchOrgRequest,
     UserOut,
 )
-from ..services.auth_service import AuthService, _bearer
+from ..services.auth_service import AuthService
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -49,14 +49,14 @@ def _record_failed_login(conn, *, email: str, reason: str, client_ip: str) -> No
 
 
 @router.post("/invites/accept", response_model=AuthResponse)
-def accept_invite(payload: AcceptInviteRequest, request: Request):
+def accept_invite(payload: AcceptInviteRequest):
     """Join an organization with a one-time invite and return a bearer token for it.
 
     Creates the account when the e-mail has none; an existing account gives its
     password. The acceptance is recorded in the organization's audit log in the
     same transaction.
     """
-    auth_rate_limiter.enforce("invite_accept", ip=get_client_ip(request), account=payload.email)
+    auth_rate_limiter.enforce("invite_accept", payload.email)
     # The invite names the organization, so the session is stamped only once
     # the invite is read.
     conn = get_connection()
@@ -88,7 +88,7 @@ def login(payload: LoginRequest, request: Request, conn=Depends(get_db)):
     transaction; if the record cannot be written, the login fails.
     """
     client_ip = get_client_ip(request)
-    auth_rate_limiter.enforce("login", ip=client_ip, account=payload.email)
+    auth_rate_limiter.enforce("login", payload.email)
     try:
         with transaction(conn) as tx:
             result = AuthService(AuthRepository(tx)).login(email=payload.email, password=payload.password)
@@ -104,18 +104,12 @@ def login(payload: LoginRequest, request: Request, conn=Depends(get_db)):
 
 
 @router.post("/logout")
-def logout(
-    authorization: str | None = Header(default=None),
-    current_user=Depends(get_current_user),
-    service: AuthService = Depends(get_auth_service),
-    conn=Depends(get_db),
-):
-    """Revoke the caller's current JWT immediately and record the logout event."""
-    token = _bearer(authorization)
-    if current_user.get("service_token_id") is None and token is not None:
-        service.logout(token)
-    if current_user.get("org_id") is not None:
-        with transaction(conn) as tx:
+def logout(current_user=Depends(get_current_user), conn=Depends(get_db)):
+    """End every session of the caller's account and record the logout event."""
+    with transaction(conn) as tx:
+        if current_user.get("service_token_id") is None:
+            AuthService(AuthRepository(tx)).logout(current_user["user_id"])
+        if current_user.get("org_id") is not None:
             AuditRepository(tx).log(
                 action="LOGOUT",
                 resource_type="UserAccount",
