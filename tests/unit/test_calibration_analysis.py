@@ -104,6 +104,26 @@ def test_fouling_points_use_days_since_the_previous_cleaning():
     assert rate.slope == pytest.approx(3 / 10.5)
 
 
+def test_fit_drift_rate_handles_identical_periodic_intervals():
+    events = [
+        _event(1, "Cleaning", "2026-01-01T00:00:00", []),
+        _event(2, "Cleaning", "2026-01-08T00:00:00", [_reading(5.0, 3.6)]),  # 1.4 over 7d
+        _event(3, "Cleaning", "2026-01-15T00:00:00", [_reading(5.1, 3.0)]),  # 2.1 over 7d
+        _event(4, "Cleaning", "2026-01-22T00:00:00", [_reading(6.0, 3.2)]),  # 2.8 over 7d
+        _event(5, "Cleaning", "2026-01-29T00:00:00", [_reading(5.4, 3.3)]),  # 2.1 over 7d
+    ]
+    points = ca.fouling_points(events)
+    assert len(points) == 4
+    assert all(p.days_since_previous == pytest.approx(7.0) for p in points)
+    rate = ca.fit_drift_rate(points)
+    assert rate is not None
+    assert rate.intercept == 0.0
+    assert rate.slope == pytest.approx(0.3)  # mean(2.1) / 7.0
+    assert rate.n == 4
+    assert rate.se_slope is not None
+    assert rate.se_slope > 0.0
+
+
 def test_estimate_from_one_reading_is_an_offset():
     est = ca.estimated_parameters(EVENTS[2])
     assert est is not None
@@ -384,3 +404,29 @@ def test_non_invertible_previous_curve_skips_step_without_crashing():
     assert [(a.event_id, a.step, a.total) for a in nm_steps] == [
         (1, pytest.approx(-6.0), pytest.approx(-6.0))
     ]
+
+
+def test_parameter_history_tags_transfer_curves_and_degree():
+    transfer = {
+        "input_unit_id": 9,
+        "input_unit_name": "mV",
+        "coefficients": [{"power": 0, "value": -20.0}, {"power": 1, "value": 0.1}],
+    }
+    quad_corr = {
+        "input_unit_id": 5,
+        "input_unit_name": "mg/L",
+        "coefficients": [
+            {"power": 0, "value": 0.1},
+            {"power": 1, "value": 0.98},
+            {"power": 2, "value": 0.01},
+        ],
+    }
+    events = [
+        _event(1, "Calibration", "2026-01-01T00:00:00", [], transfer),
+        _event(2, "Calibration", "2026-02-01T00:00:00", [_reading(10.0, 10.5)]),
+        _event(3, "Calibration", "2026-03-01T00:00:00", [], quad_corr),
+    ]
+    p1, p2, p3 = ca.parameter_history(events, unit_id=5)
+    assert (p1.is_transfer, p1.degree, p1.input_unit_name) == (True, 1, "mV")
+    assert (p2.is_transfer, p2.estimated, p2.gain_assumed) == (True, True, True)
+    assert (p3.is_transfer, p3.degree, p3.input_unit_name) == (False, 2, "mg/L")

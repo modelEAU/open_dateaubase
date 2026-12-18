@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from bisect import bisect_left
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
@@ -28,9 +28,9 @@ from numpy.polynomial import Polynomial
 from open_dateaubase.calibration.analysis import (
     CALIBRATION,
     Event,
-    _invert_grid,
-    _invert_polynomial,
     _of_kinds,
+    _PolynomialInverter,
+    _prepare_inverter,
     _when,
     curve_polynomial,
     estimated_parameters,
@@ -53,7 +53,7 @@ class Apply:
 
 @dataclass(frozen=True)
 class Undo:
-    """Invert a polynomial: exactly for a line, numerically within its span otherwise.
+    """Invert a polynomial: closed form up to degree 2, safeguarded bracketed solver otherwise.
 
     Raises ValueError on construction if the curve cannot be inverted, naming ``label``.
     """
@@ -62,20 +62,15 @@ class Undo:
     low: float | None
     high: float | None
     label: str
+    _inverter: _PolynomialInverter = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "polynomial", self.polynomial.trim())
-        degree = self.polynomial.degree()
-        if degree < 1:
-            raise ValueError(f"{self.label}: a constant curve cannot be inverted.")
-        if degree > 1:
-            self._grid()
-
-    def _grid(self) -> tuple[np.ndarray, np.ndarray]:
-        return _invert_grid(self.polynomial, self.low, self.high, self.label)
+        inverter = _prepare_inverter(self.polynomial, self.low, self.high, self.label)
+        object.__setattr__(self, "polynomial", inverter.polynomial)
+        object.__setattr__(self, "_inverter", inverter)
 
     def __call__(self, values: np.ndarray) -> np.ndarray:
-        return _invert_polynomial(self.polynomial, values, self.low, self.high, self.label)
+        return self._inverter(values)
 
 
 Step = Apply | Undo

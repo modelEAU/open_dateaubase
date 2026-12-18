@@ -11,7 +11,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from math import sqrt
-from typing import Any
+from typing import Any, TypeVar
 
 import numpy as np
 from numpy.polynomial import Polynomial
@@ -22,8 +22,10 @@ CALIBRATION = "Calibration"
 VALIDATION = "Validation"
 CLEANING = "Cleaning"
 
-_GRID_POINTS = 2001
-_NEWTON_STEPS = 3
+_SEED_GRID_POINTS = 513
+_MAX_BISECT_ITERS = 100
+_RESIDUAL_ATOL = 1e-12
+_RESIDUAL_RTOL = 1e-10
 
 # Changes a sensor value of an event before it is compared with a reference.
 SensorTransform = Callable[[Event, float], float | None]
@@ -102,6 +104,9 @@ class CurveParameters:
     slope: float | None
     estimated: bool
     gain_assumed: bool = False
+    is_transfer: bool = False
+    degree: int = 1
+    input_unit_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -190,25 +195,190 @@ def fouling_bias(event: Event) -> float | None:
     return _mean([found - left for found, left in pairs]) if pairs else None
 
 
-def _invert_grid(
-    polynomial: Polynomial, low: float | None, high: float | None, label: str = "Curve"
-) -> tuple[np.ndarray, np.ndarray]:
-    """Sample a degree > 1 polynomial over ``[low, high]`` and verify strict monotonicity."""
+@dataclass(frozen=True)
+class _PolynomialInverter:
+    """Pre-validated, cached inverter for a strictly monotonic polynomial."""
+
+    polynomial: Polynomial
+    low: float | None
+    high: float | None
+    degree: int
+    y_low: float = 0.0
+    y_high: float = 0.0
+    increasing: bool = True
+    deriv: Polynomial | None = None
+    grid_x: np.ndarray | None = None
+    grid_y: np.ndarray | None = None
+
+    def _solve_quadratic(self, y: np.ndarray) -> np.ndarray:
+        assert self.low is not None and self.high is not None
+        c0 = float(self.polynomial.coef[0])
+        c1 = float(self.polynomial.coef[1])
+        c2 = float(self.polynomial.coef[2])
+        mid = 0.5 * (self.low + self.high)
+        want_right = (c1 + 2.0 * c2 * mid >= 0.0) if c2 > 0.0 else (c1 + 2.0 * c2 * mid <= 0.0)
+        if c1 == 0.0:
+            mag = np.sqrt(np.maximum((y - c0) / c2, 0.0))
+            return mag if want_right else -mag
+        disc = np.maximum(c1 * c1 - 4.0 * c2 * (c0 - y), 0.0)
+        sqrt_disc = np.sqrt(disc)
+        q = -0.5 * (c1 + np.copysign(sqrt_disc, c1))
+        r1_is_right = (c1 * c2) < 0.0
+        if want_right == r1_is_right:
+            return q / c2
+        return (c0 - y) / q
+
+    def _solve_bracketed(self, y: np.ndarray) -> np.ndarray:
+        assert (
+            self.low is not None
+            and self.high is not None
+            and self.deriv is not None
+            and self.grid_x is not None
+            and self.grid_y is not None
+        )
+        sign = 1.0 if self.increasing else -1.0
+        idx = np.clip(np.searchsorted(self.grid_y, y, side="right"), 1, len(self.grid_x) - 1)
+        x0 = self.grid_x[idx - 1]
+        x1 = self.grid_x[idx]
+        a = np.minimum(x0, x1)
+        b = np.maximum(x0, x1)
+        bad_bracket = (sign * (self.polynomial(a) - y) > 0.0) | (
+            sign * (self.polynomial(b) - y) < 0.0
+        )
+        a = np.where(bad_bracket, self.low, a)
+        b = np.where(bad_bracket, self.high, b)
+
+        x = 0.5 * (a + b)
+        dx_old = b - a
+        dx = dx_old.copy()
+        eps = float(np.finfo(float).eps)
+
+        for _ in range(_MAX_BISECT_ITERS):
+            fx = self.polynomial(x) - y
+            s_fx = sign * fx
+            a = np.where(s_fx < 0.0, x, a)
+            b = np.where(s_fx > 0.0, x, b)
+            a = np.where(fx == 0.0, x, a)
+            b = np.where(fx == 0.0, x, b)
+
+            x_tol = 4.0 * eps * np.maximum(1.0, np.abs(x))
+            done = (fx == 0.0) | ((b - a) <= x_tol)
+            if np.all(done):
+                break
+
+            dfx = self.deriv(x)
+            nonzero = dfx != 0.0
+            safe_dfx = np.where(nonzero, dfx, 1.0)
+            x_newton = np.where(nonzero, x - fx / safe_dfx, x)
+            inside = nonzero & (x_newton > a) & (x_newton < b)
+            fast = np.abs(2.0 * fx) < np.abs(dx_old * safe_dfx)
+            use_newton = inside & fast & (~done)
+
+            x_next = np.where(done, x, np.where(use_newton, x_newton, 0.5 * (a + b)))
+            dx_old = np.where(done, dx_old, dx)
+            dx = np.where(done, 0.0, np.abs(x_next - x))
+            x = x_next
+
+        res = np.abs(self.polynomial(x) - y)
+        tol_y = _RESIDUAL_ATOL + _RESIDUAL_RTOL * np.abs(y)
+        return np.where(res <= tol_y, x, np.nan)
+
+    def __call__(self, values: np.ndarray) -> np.ndarray:
+        vals = np.asarray(values, dtype=float)
+        if vals.size == 0:
+            return np.empty(vals.shape, dtype=float)
+        if self.degree == 1:
+            offset, slope = float(self.polynomial.coef[0]), float(self.polynomial.coef[1])
+            found = (vals - offset) / slope
+            if self.low is not None:
+                found = np.where(found < self.low, np.nan, found)
+            if self.high is not None:
+                found = np.where(found > self.high, np.nan, found)
+            return found
+
+        assert self.low is not None and self.high is not None
+        y_min = min(self.y_low, self.y_high)
+        y_max = max(self.y_low, self.y_high)
+        out = np.full(vals.shape, np.nan, dtype=float)
+        in_range = np.isfinite(vals) & (vals >= y_min) & (vals <= y_max)
+        if not np.any(in_range):
+            return out
+        y = vals[in_range]
+        x = self._solve_quadratic(y) if self.degree == 2 else self._solve_bracketed(y)
+        x = np.where(y == self.y_low, self.low, x)
+        x = np.where(y == self.y_high, self.high, x)
+        out[in_range] = np.clip(x, self.low, self.high)
+        return out
+
+
+def _prepare_inverter(
+    polynomial: Polynomial,
+    low: float | None = None,
+    high: float | None = None,
+    label: str = "Curve",
+) -> _PolynomialInverter:
+    """Validate strict monotonicity via derivative roots and cache inversion metadata."""
     poly = polynomial.trim()
+    if not np.all(np.isfinite(poly.coef)):
+        raise ValueError(f"{label}: curve coefficients must be finite.")
+    degree = poly.degree()
+    if degree < 1:
+        raise ValueError(f"{label}: a constant curve cannot be inverted.")
+    if low is not None and not np.isfinite(low):
+        raise ValueError(f"{label}: InputMin must be finite.")
+    if high is not None and not np.isfinite(high):
+        raise ValueError(f"{label}: InputMax must be finite.")
+    if degree == 1:
+        slope = float(poly.coef[1])
+        if slope == 0.0:
+            raise ValueError(f"{label}: a constant curve cannot be inverted.")
+        if low is not None and high is not None and low > high:
+            raise ValueError(f"{label}: invalid input range [{low:g}, {high:g}].")
+        return _PolynomialInverter(poly, low, high, degree)
+
     if low is None or high is None:
         raise ValueError(
-            f"{label}: a degree {poly.degree()} curve needs its "
+            f"{label}: a degree {degree} curve needs its "
             "input range (InputMin and InputMax) to be inverted."
         )
-    xs = np.linspace(low, high, _GRID_POINTS)
-    ys = poly(xs)
-    steps = np.diff(ys)
-    if not (np.all(steps > 0) or np.all(steps < 0)):
+    if low >= high:
+        raise ValueError(f"{label}: invalid input range [{low:g}, {high:g}].")
+
+    deriv = poly.deriv().trim()
+    roots = deriv.roots() if deriv.degree() > 0 else np.empty(0, dtype=complex)
+    roots_real = np.real(roots)
+    roots_imag = np.imag(roots)
+    imag_tol = 1e-6 * np.maximum(1.0, np.abs(roots_real))
+    real_roots = roots_real[
+        (np.abs(roots_imag) <= imag_tol) & (roots_real > low) & (roots_real < high)
+    ]
+    pts = np.unique(np.concatenate(([float(low)], real_roots, [float(high)])))
+    mids = 0.5 * (pts[:-1] + pts[1:])
+    d_mids = deriv(mids)
+    abs_deriv = Polynomial(np.abs(deriv.coef))
+    noise = 100.0 * float(np.finfo(float).eps) * abs_deriv(np.abs(mids))
+    has_pos = bool(np.any(d_mids > noise))
+    has_neg = bool(np.any(d_mids < -noise))
+    y_low = float(poly(low))
+    y_high = float(poly(high))
+    if (has_pos and has_neg) or (not has_pos and not has_neg) or y_low == y_high:
         raise ValueError(
             f"{label}: the curve is not monotonic over its input range "
             f"[{low:g}, {high:g}], so it has no unique inverse."
         )
-    return xs, ys
+    increasing = y_high > y_low
+    if degree == 2:
+        return _PolynomialInverter(poly, float(low), float(high), degree, y_low, y_high, increasing)
+
+    xs = np.linspace(float(low), float(high), _SEED_GRID_POINTS)
+    ys = poly(xs)
+    if increasing:
+        grid_x, grid_y = xs, np.maximum.accumulate(ys)
+    else:
+        grid_x, grid_y = xs[::-1], np.maximum.accumulate(ys[::-1])
+    return _PolynomialInverter(
+        poly, float(low), float(high), degree, y_low, y_high, increasing, deriv, grid_x, grid_y
+    )
 
 
 def _invert_polynomial(
@@ -218,25 +388,8 @@ def _invert_polynomial(
     high: float | None = None,
     label: str = "Curve",
 ) -> np.ndarray:
-    """Invert ``polynomial`` on ``values``: exact for a line, grid + Newton otherwise."""
-    poly = polynomial.trim()
-    degree = poly.degree()
-    if degree < 1:
-        raise ValueError(f"{label}: a constant curve cannot be inverted.")
-    if degree == 1:
-        offset, slope = float(poly.coef[0]), float(poly.coef[1])
-        if slope == 0.0:
-            raise ValueError(f"{label}: a constant curve cannot be inverted.")
-        return (values - offset) / slope
-    xs, ys = _invert_grid(poly, low, high, label)
-    if ys[0] > ys[-1]:
-        xs, ys = xs[::-1], ys[::-1]
-    found = np.interp(values, ys, xs, left=np.nan, right=np.nan)
-    slope = poly.deriv()
-    with np.errstate(divide="ignore", invalid="ignore"):
-        for _ in range(_NEWTON_STEPS):
-            found = found - (poly(found) - values) / slope(found)
-    return found
+    """Invert ``polynomial`` on ``values`` within optional ``[low, high]`` domain."""
+    return _prepare_inverter(polynomial, low, high, label)(values)
 
 
 @dataclass(frozen=True)
@@ -403,8 +556,26 @@ def fouling_points(events: Sequence[Event]) -> list[FoulingPoint]:
 
 
 def fit_drift_rate(points: Sequence[FoulingPoint]) -> LinearFit | None:
-    """Fouling drift per day: slope of drift against days since the previous cleaning."""
-    return fit_line([p.days_since_previous for p in points], [p.drift for p in points])
+    """Fouling drift per day: slope of drift against days since the previous cleaning.
+
+    When cleaning intervals vary (``sxx > 0``), fits unconstrained OLS
+    ``drift = intercept + slope * dt`` via :func:`fit_line`. When all intervals are
+    identical and positive (``n >= 2`` and ``sxx == 0``), fits a through-the-origin
+    accumulation model ``drift = slope * dt`` (``intercept = 0.0``,
+    ``slope = sum(dt * drift) / sum(dt^2)``,
+    ``se_slope = sqrt(rss / ((n - 1) * sum(dt^2)))``).
+    """
+    xs = [p.days_since_previous for p in points]
+    ys = [p.drift for p in points]
+    fit = fit_line(xs, ys)
+    if fit is not None or len(xs) < 2:
+        return fit
+    sum_x2 = sum(x * x for x in xs)
+    if sum_x2 <= 0.0 or any(x <= 0.0 for x in xs):
+        return None
+    slope = sum(x * y for x, y in zip(xs, ys)) / sum_x2
+    rss = sum((y - slope * x) ** 2 for x, y in zip(xs, ys))
+    return LinearFit(slope, 0.0, sqrt(rss / (len(xs) - 1) / sum_x2), len(xs))
 
 
 def is_transfer_curve(curve: Mapping[str, Any], unit_id: int | None) -> bool:
@@ -422,13 +593,24 @@ def curve_terms(curve: Mapping[str, Any]) -> dict[int, float]:
     return terms
 
 
-def reported_parameters(event: Event) -> CurveParameters | None:
+def reported_parameters(event: Event, unit_id: int | None = None) -> CurveParameters | None:
     """Offset and slope of the curve the instrument reported for this event."""
     curve = event.get("curve")
-    if not curve:
+    if not curve or not curve.get("coefficients"):
         return None
     terms = curve_terms(curve)
-    return CurveParameters(event["event_id"], _when(event), terms.get(0), terms.get(1), False)
+    degree = max(terms) if terms else 0
+    return CurveParameters(
+        event["event_id"],
+        _when(event),
+        terms.get(0),
+        terms.get(1),
+        False,
+        False,
+        is_transfer_curve(curve, unit_id),
+        degree,
+        curve.get("input_unit_name"),
+    )
 
 
 def estimated_parameters(event: Event) -> CurveParameters | None:
@@ -461,24 +643,30 @@ def _coefficient(polynomial: Polynomial, power: int) -> float:
     return float(polynomial.coef[power]) if power < len(polynomial.coef) else 0.0
 
 
-def parameter_history(events: Sequence[Event]) -> list[CurveParameters]:
+def parameter_history(events: Sequence[Event], unit_id: int | None = None) -> list[CurveParameters]:
     """Per calibration, the absolute curve in effect after it.
 
-    A reported curve is that curve. An estimate is only the change the event made, so
-    it is applied on top of the curve before it (the identity until one is known).
+    A reported curve is that curve (tagged ``is_transfer=True`` when its input unit differs
+    from ``unit_id``). An estimate is only the change the event made, so it is applied on top
+    of the curve before it (the identity until one is known).
     """
     history: list[CurveParameters] = []
     in_effect = Polynomial([0.0, 1.0])
+    in_effect_transfer = False
+    in_effect_input_unit: str | None = None
     for event in _of_kinds(events, (CALIBRATION,)):
-        reported = reported_parameters(event)
+        reported = reported_parameters(event, unit_id)
         if reported is not None:
             in_effect = curve_polynomial(event["curve"])
+            in_effect_transfer = reported.is_transfer
+            in_effect_input_unit = reported.input_unit_name
             history.append(reported)
             continue
         change = estimated_parameters(event)
         if change is None or change.offset is None or change.slope is None:
             continue
         in_effect = Polynomial([change.offset, change.slope])(in_effect)
+        degree = max(1, in_effect.trim().degree())
         history.append(
             CurveParameters(
                 change.event_id,
@@ -487,13 +675,17 @@ def parameter_history(events: Sequence[Event]) -> list[CurveParameters]:
                 _coefficient(in_effect, 1),
                 True,
                 change.gain_assumed,
+                in_effect_transfer,
+                degree,
+                in_effect_input_unit,
             )
         )
     return history
 
 
-def within(
-    history: Sequence[CurveParameters], start: datetime, end: datetime
-) -> list[CurveParameters]:
-    """The parameters of the calibrations that fall in ``start`` to ``end``."""
+_Timed = TypeVar("_Timed", CurveParameters, FoulingPoint)
+
+
+def within(history: Sequence[_Timed], start: datetime, end: datetime) -> list[_Timed]:
+    """Items (parameters or fouling points) whose timestamp falls in ``start`` to ``end``."""
     return [p for p in history if start <= p.when <= end]
