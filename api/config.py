@@ -42,6 +42,9 @@ class Settings:
     schema_version: str = _load_schema_version()
 
     upload_dir: str = "./uploads/images"
+    max_image_upload_bytes: int = int(
+        os.getenv("MAX_IMAGE_UPLOAD_BYTES", str(20 * 1024 * 1024))
+    )
 
     @property
     def upload_base_dir(self) -> str:

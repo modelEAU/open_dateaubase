@@ -613,6 +613,14 @@ def ingest_lab_image(
             f"AnalysisSeries SamplingPoint_ID ({sampling_point_id})."
         )
 
+    if not images:
+        raise ValidationError("At least one image must be provided.")
+
+    validated_images: list[tuple[bytes, image_storage.ImageMetadata]] = []
+    for _filename, image_bytes in images:
+        meta = image_storage.extract_image_metadata(image_bytes)
+        validated_images.append((image_bytes, meta))
+
     lab_experiment_id = ingestion_repository.insert_lab_experiment(
         conn,
         name=name,
@@ -637,12 +645,8 @@ def ingest_lab_image(
     )
 
     storage_paths: list[str] = []
-    for replicate, (filename, image_bytes) in enumerate(images, start=1):
-        file_ext = image_storage.file_extension(filename)
-        meta = image_storage.extract_image_metadata(
-            image_bytes, default_format=file_ext.upper() or "BIN"
-        )
-
+    sha256_digests: list[str] = []
+    for replicate, (image_bytes, meta) in enumerate(validated_images, start=1):
         try:
             lab_analysis_id = ingestion_repository.insert_lab_analysis(
                 conn,
@@ -664,7 +668,7 @@ def ingest_lab_image(
             lab_experiment_id=lab_experiment_id,
             replicate=replicate,
             timestamp=ts,
-            file_ext=file_ext,
+            file_ext=meta.file_ext,
         )
 
         value_repository.insert_lab_image_value(
@@ -681,11 +685,13 @@ def ingest_lab_image(
             thumbnail=meta.thumbnail_bytes,
         )
         storage_paths.append(rel_path)
+        sha256_digests.append(meta.sha256)
 
     return {
         "lab_experiment_id": lab_experiment_id,
-        "rows_written": len(images),
+        "rows_written": len(validated_images),
         "storage_paths": storage_paths,
+        "sha256_digests": sha256_digests,
     }
 
 
@@ -940,10 +946,7 @@ def ingest_sensor_image(
             "timestamp must be ISO-8601 with an explicit timezone offset or 'Z' (UTC)"
         ) from exc
 
-    file_ext = image_storage.file_extension(filename)
-    meta = image_storage.extract_image_metadata(
-        image_bytes, default_format=file_ext.upper()
-    )
+    meta = image_storage.extract_image_metadata(image_bytes)
 
     if tag is not None:
         (
@@ -997,7 +1000,7 @@ def ingest_sensor_image(
     )
 
     rel_path = image_storage.save_sensor_image(
-        image_bytes, channel_id=channel_id, timestamp=ts, file_ext=file_ext
+        image_bytes, channel_id=channel_id, timestamp=ts, file_ext=meta.file_ext
     )
 
     value_image_id = value_repository.insert_image_value(
@@ -1018,6 +1021,7 @@ def ingest_sensor_image(
         "channel_id": channel_id,
         "value_image_id": value_image_id,
         "storage_path": rel_path,
+        "sha256": meta.sha256,
     }
 
 
