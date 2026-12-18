@@ -52,7 +52,6 @@ from app.api_client import (
     get_campaign,
     list_campaigns_lookup,
 )
-from open_dateaubase.schema_dictionary import load_schema_version
 from app.components import entity_story as story
 from app.components import explore_export as export
 from app.components.labels import NONE_LABEL
@@ -2060,7 +2059,8 @@ def _export_signature(active_channels: list[int], active_series: list[int]) -> t
     )
 
 
-def _build_export_context(campaigns: list[dict] | None = None) -> dict:
+def _build_export_context(campaigns: list[dict] | None = None) -> tuple[dict, list[str]]:
+    """Return the manifest context and the warnings raised while gathering it."""
     start_iso = _local_to_utc_iso(st.session_state.explore_start)
     end_iso = _local_to_utc_iso(st.session_state.explore_end, end_of_day=True)
     campaign_id = st.session_state.get("explore_campaign_filter_id")
@@ -2070,21 +2070,17 @@ def _build_export_context(campaigns: list[dict] | None = None) -> dict:
     except importlib.metadata.PackageNotFoundError:
         software_version = "unknown"
 
+    warnings: list[str] = []
     schema_version: str | None = None
     api_version: str | None = None
     try:
         health = get_health()
-        if isinstance(health, dict):
-            schema_version = health.get("schema_version") or health.get("db_schema_version")
-            api_version = health.get("api_version")
-    except APIError:
-        pass
-
-    if not schema_version or schema_version == "unknown":
-        try:
-            schema_version = load_schema_version()
-        except Exception:
-            schema_version = "unknown"
+        schema_version = health.get("schema_version")
+        api_version = health.get("api_version")
+    except APIError as exc:
+        warnings.append(
+            f"Database schema version unavailable ({exc.message}); left out of the manifest."
+        )
 
     campaign_name = None
     if campaign_id is not None and campaigns:
@@ -2109,7 +2105,7 @@ def _build_export_context(campaigns: list[dict] | None = None) -> dict:
     }
     if api_version is not None:
         ctx["api_version"] = api_version
-    return ctx
+    return ctx, warnings
 
 
 def _render_export_section(
@@ -2157,7 +2153,8 @@ def _render_export_section(
             )
             all_warnings = [*extra_warnings, *warnings]
             if entries:
-                export_context = _build_export_context(campaigns)
+                export_context, context_warnings = _build_export_context(campaigns)
+                all_warnings.extend(context_warnings)
                 st.session_state.explore_export_zip = export.build_export_zip(
                     entries, quality_labels, export_context=export_context
                 )

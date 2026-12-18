@@ -45,7 +45,6 @@ from datetime import datetime, timezone
 import yaml
 
 from app.components.explore_data import VALUE_TYPE_IMAGE
-from open_dateaubase.schema_dictionary import load_schema_version
 
 
 def _to_utc_naive(ts) -> datetime | None:
@@ -238,13 +237,6 @@ def _default_software_version() -> str:
         return "unknown"
 
 
-def _default_schema_version() -> str:
-    try:
-        return load_schema_version()
-    except Exception:
-        return "unknown"
-
-
 def _parse_method_parameters(raw):
     if raw is None or isinstance(raw, (dict, list)):
         return raw
@@ -422,8 +414,7 @@ def build_export_zip(
             "query": query_block,
             "software_version": ctx.get("software_version")
             or _default_software_version(),
-            "schema_version": ctx.get("schema_version")
-            or _default_schema_version(),
+            "schema_version": ctx.get("schema_version"),
             "streams": manifest_streams,
         }
         if ctx.get("api_version") is not None:
