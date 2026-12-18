@@ -140,6 +140,7 @@ def test_summary_line_reports_pairs_error_and_total_adjustment():
     assert "2 pairs" in text
     assert "mean error 0.4" in text  # mean of 0.5 and 0.3
     assert "total adjustment -0.5 mg/L over 1 events (estimated from readings)" in text
+    assert any("check-point deltas" in c.value for c in at.caption)
 
 
 def test_another_page_can_preselect_the_equipment_and_channel():
