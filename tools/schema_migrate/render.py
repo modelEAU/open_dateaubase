@@ -55,6 +55,16 @@ _DEFAULT_TOKENS: dict[str, dict[str, str]] = {
 }
 
 
+# convert_to() is only STABLE because its input depends on the server encoding;
+# with the target encoding pinned to UTF8 the result is fixed, so generated
+# columns may use it.
+_POSTGRES_UTF8_SHA256 = (
+    'CREATE OR REPLACE FUNCTION "dbo"."utf8_sha256"(value text) RETURNS bytea\n'
+    "    LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE\n"
+    "    AS $$ SELECT sha256(convert_to(value, 'UTF8')) $$;"
+)
+
+
 def resolve_dialect(value: object, platform: str) -> str:
     """Resolve a scalar SQL expression or per-dialect mapping to a string."""
     if value is None:
@@ -875,6 +885,8 @@ def render_create_script(
         schemas = sorted({(doc["table"].get("schema") or "dbo") for doc in schema.values()} or {"dbo"})
         for sch in schemas:
             lines.append(f"CREATE SCHEMA IF NOT EXISTS {_q(sch, platform)};")
+        lines.append("")
+        lines.append(_POSTGRES_UTF8_SHA256)
         lines.append("")
 
     sorted_tables = _sort_tables_fk_safe(sorted(schema.keys()), schema)

@@ -125,7 +125,7 @@ class TestPostgresDDLGeneration:
         ) in pg_ddl
         assert (
             '"MethodParametersHash" BYTEA GENERATED ALWAYS AS '
-            '(sha256(convert_to("MethodParameters", \'UTF8\'))) STORED'
+            '("dbo"."utf8_sha256"("MethodParameters")) STORED'
         ) in pg_ddl
 
     def test_nulls_not_distinct_emitted_for_four_nullable_unique_keys(
@@ -262,3 +262,21 @@ class TestValidationAndPortability:
         col_usr = {"name": "OwnerAccount_ID", "logical_type": "integer", "nullable": True, "default": "session_user_id"}
         assert "CAST(SESSION_CONTEXT(N'UserId') AS int)" in render_column_def(col_usr, "mssql")
         assert "NULLIF(current_setting('app.user_id', true), '')::integer" in render_column_def(col_usr, "postgres")
+
+
+_NON_IMMUTABLE_CALLS = ("convert_to(", "textsend(", "now(", "current_setting(", "current_timestamp")
+
+
+def test_generated_columns_use_only_immutable_expressions(pg_ddl: str) -> None:
+    """PostgreSQL rejects a stored generated column whose expression is not IMMUTABLE."""
+    expressions = re.findall(r"GENERATED ALWAYS AS \((.*)\) STORED", pg_ddl)
+    assert expressions
+    for expression in expressions:
+        lowered = expression.lower()
+        assert not any(call in lowered for call in _NON_IMMUTABLE_CALLS), expression
+
+
+def test_utf8_sha256_is_defined_immutable_before_any_table(pg_ddl: str) -> None:
+    helper = pg_ddl.index('CREATE OR REPLACE FUNCTION "dbo"."utf8_sha256"')
+    assert "IMMUTABLE" in pg_ddl[helper : pg_ddl.index(";", helper)]
+    assert helper < pg_ddl.index("CREATE TABLE")

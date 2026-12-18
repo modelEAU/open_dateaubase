@@ -61,7 +61,7 @@ table:
       nullable: true
       computed:
         mssql: "HASHBYTES('SHA2_256', [MethodParameters])"
-        postgres: 'sha256(convert_to("MethodParameters", ''UTF8''))'
+        postgres: '"dbo"."utf8_sha256"("MethodParameters")'
       persisted: true
       description: >
         SHA-256 of MethodParameters, computed by the database. Lets the recipe
