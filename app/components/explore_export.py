@@ -1,23 +1,29 @@
 """Pure builder for the Data Explorer zip export.
 
 Turns a list of already-fetched stream entries into a single zip: one CSV per
-stream (UTC timestamps, value, annotation + equipment-event overlay columns) and
-a paired pedigree YAML. Image streams additionally embed their files under
-images/<basename>/.
+stream (UTC timestamps, value, annotation + equipment-event overlay columns),
+a paired metadata YAML (pedigree + processing provenance), and a top-level
+``manifest.yaml`` with query context, software/schema versions, and per-file
+SHA-256 checksums. Image streams additionally embed their files under
+``images/<basename>/``.
 
 No Streamlit, no API calls — all I/O happens in explore.py, which assembles the
 entries and calls build_export_zip. That keeps every non-trivial rule (overlay
-matching, CSV shaping, filename safety) unit-testable in isolation.
+matching, CSV shaping, filename safety, provenance formatting, manifest hashing)
+unit-testable in isolation.
 
 Entry contract (one dict per active stream)::
 
     {
-        "filename":   "CH-5_TSS",           # base name; sanitized here
-        "value_kind": 1,                      # VALUE_TYPE_* (explore_data)
-        "data":       {"parameter": str, "unit": str, "data": [ {timestamp, ...} ]},
+        "filename":    "CH-5_TSS",           # base name; sanitized here
+        "stream_id":   5,                    # Stream_ID (optional if in pedigree)
+        "stream_kind": "sensor",             # "sensor" | "lab"
+        "value_kind":  1,                    # VALUE_TYPE_* (explore_data)
+        "data":        {"parameter": str, "unit": str, "data": [ {timestamp, ...} ]},
         "annotations": [ {kind, note, start, end} ],   # normalized, UTC strings
         "events":      [ {kind, note, start, end} ],   # normalized, UTC strings
-        "pedigree":    { ... },               # /lineage/streams/{id}/pedigree
+        "pedigree":    { ... },              # /lineage/streams/{id}/pedigree
+        "provenance":  { ... },              # /lineage/streams/{id}/provenance
         "images":      { observation_id: bytes },   # image streams only
     }
 
@@ -28,7 +34,10 @@ the {kind, note, start, end} overlay shape.
 from __future__ import annotations
 
 import csv
+import hashlib
+import importlib.metadata
 import io
+import json
 import re
 import zipfile
 from datetime import datetime, timezone
@@ -36,6 +45,7 @@ from datetime import datetime, timezone
 import yaml
 
 from app.components.explore_data import VALUE_TYPE_IMAGE
+from open_dateaubase.schema_dictionary import load_schema_version
 
 
 def _to_utc_naive(ts) -> datetime | None:
@@ -171,7 +181,11 @@ def _csv_bytes(rows: list[dict]) -> bytes:
 
 
 def _stream_rows(
-    entry: dict, base: str, zf: zipfile.ZipFile, quality_labels: dict
+    entry: dict,
+    base: str,
+    zf: zipfile.ZipFile,
+    quality_labels: dict,
+    image_hashes: dict[str, str] | None = None,
 ) -> list[dict]:
     """Build the CSV rows for one stream (and embed image files as a side effect).
 
@@ -207,6 +221,8 @@ def _stream_rows(
             if img is not None:
                 path = f"images/{base}/{_safe(str(ts))}_obs{obs_id}.jpg"
                 zf.writestr(path, img)
+                if image_hashes is not None:
+                    image_hashes[path] = hashlib.sha256(img).hexdigest()
                 row["image_file"] = path
             else:
                 row["image_file"] = ""
@@ -215,15 +231,126 @@ def _stream_rows(
     return rows
 
 
+def _default_software_version() -> str:
+    try:
+        return importlib.metadata.version("open-dateaubase")
+    except importlib.metadata.PackageNotFoundError:
+        return "unknown"
+
+
+def _default_schema_version() -> str:
+    try:
+        return load_schema_version()
+    except Exception:
+        return "unknown"
+
+
+def _parse_method_parameters(raw):
+    if raw is None or isinstance(raw, (dict, list)):
+        return raw
+    if isinstance(raw, str):
+        stripped = raw.strip()
+        if not stripped:
+            return None
+        try:
+            return json.loads(stripped)
+        except ValueError:
+            return raw
+    return raw
+
+
+def _format_provenance(prov: dict | None, stream_id: int | None = None) -> dict:
+    """Normalize a /lineage/streams/{id}/provenance graph into a YAML block."""
+    if not prov:
+        return {}
+    root_id = prov.get("root_id") if prov.get("root_id") is not None else stream_id
+    nodes = prov.get("nodes") or []
+    root_node = next((n for n in nodes if n.get("stream_id") == root_id), None)
+
+    raw_steps = prov.get("ancestors") or prov.get("steps") or []
+    steps: list[dict] = []
+    ancestor_ids: set[int] = set(prov.get("ancestor_stream_ids") or [])
+    for step in raw_steps:
+        in_ids = list(step.get("input_stream_ids") or [])
+        out_ids = list(step.get("output_stream_ids") or [])
+        ancestor_ids.update(in_ids)
+        ancestor_ids.update(out_ids)
+        steps.append(
+            {
+                "processing_step_id": step.get("processing_step_id"),
+                "name": step.get("name"),
+                "operation_kind_id": step.get("operation_kind_id"),
+                "operation_kind_name": step.get("operation_kind_name"),
+                "method_name": step.get("method_name"),
+                "method_version": step.get("method_version"),
+                "method_parameters": _parse_method_parameters(
+                    step.get("method_parameters")
+                ),
+                "executed_at": (
+                    step.get("executed_at") or step.get("executed_datetime")
+                ),
+                "executed_by_name": step.get("executed_by_name"),
+                "input_stream_ids": in_ids,
+                "output_stream_ids": out_ids,
+            }
+        )
+    if root_id is not None:
+        ancestor_ids.discard(root_id)
+
+    ancestor_streams = [
+        {
+            "stream_id": n.get("stream_id"),
+            "kind": n.get("kind"),
+            "label": n.get("label"),
+            "parameter_name": n.get("parameter_name"),
+            "unit_name": n.get("unit_name"),
+            "provenance_kind_name": n.get("provenance_kind_name"),
+            "is_derived": n.get("is_derived"),
+        }
+        for n in nodes
+        if n.get("stream_id") != root_id
+    ]
+
+    traits = [
+        {
+            "operation_kind_id": t.get("operation_kind_id"),
+            "name": t.get("name"),
+        }
+        for t in ((root_node or {}).get("traits") or prov.get("traits") or [])
+    ]
+
+    return {
+        "root_id": root_id,
+        "is_derived": (
+            root_node.get("is_derived")
+            if root_node is not None and "is_derived" in root_node
+            else bool(steps)
+        ),
+        "provenance_kind": (root_node or {}).get("provenance_kind_name"),
+        "traits": traits,
+        "ancestor_stream_ids": sorted(ancestor_ids),
+        "ancestor_streams": ancestor_streams,
+        "steps": steps,
+    }
+
+
 def build_export_zip(
-    entries: list[dict], quality_labels: dict | None = None
+    entries: list[dict],
+    quality_labels: dict | None = None,
+    export_context: dict | None = None,
 ) -> bytes:
     """Build the export zip: paired <basename>.csv + <basename>.yaml per stream,
-    plus embedded image files for image streams. ``quality_labels`` maps
-    QualityCode ids to their names so the CSV shows labels, not ids. Returns the
-    zip bytes."""
+    embedded image files for image streams, and a top-level manifest.yaml.
+
+    ``quality_labels`` maps QualityCode ids to their names so the CSV shows
+    labels, not ids. ``export_context`` carries UTC query bounds, campaign
+    filter, export timestamp, software version, and schema version for
+    ``manifest.yaml``. Returns the zip bytes."""
     quality_labels = quality_labels or {}
+    ctx = export_context or {}
     buf = io.BytesIO()
+    manifest_streams: list[dict] = []
+
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         used: set[str] = set()
         for entry in entries:
@@ -236,12 +363,76 @@ def build_export_zip(
                 n += 1
             used.add(unique)
 
-            rows = _stream_rows(entry, unique, zf, quality_labels)
-            zf.writestr(f"{unique}.csv", _csv_bytes(rows))
-            zf.writestr(
-                f"{unique}.yaml",
-                yaml.safe_dump(
-                    entry.get("pedigree") or {}, sort_keys=False, allow_unicode=True
-                ),
+            image_hashes: dict[str, str] = {}
+            rows = _stream_rows(
+                entry, unique, zf, quality_labels, image_hashes=image_hashes
             )
+            csv_name = f"{unique}.csv"
+            yaml_name = f"{unique}.yaml"
+            csv_bytes = _csv_bytes(rows)
+
+            pedigree = dict(entry.get("pedigree") or {})
+            stream_id = (
+                entry.get("stream_id")
+                if entry.get("stream_id") is not None
+                else pedigree.get("stream_id")
+            )
+            provenance = _format_provenance(
+                entry.get("provenance"),
+                stream_id=stream_id,
+            )
+            yaml_doc = {**pedigree, "provenance": provenance}
+            yaml_bytes = yaml.safe_dump(
+                yaml_doc, sort_keys=False, allow_unicode=True
+            ).encode("utf-8")
+
+            zf.writestr(csv_name, csv_bytes)
+            zf.writestr(yaml_name, yaml_bytes)
+
+            stream_summary: dict = {
+                "filename": unique,
+                "stream_id": (
+                    stream_id
+                    if stream_id is not None
+                    else provenance.get("root_id")
+                ),
+                "stream_kind": entry.get("stream_kind") or pedigree.get("kind"),
+                "row_count": len(rows),
+                "csv_file": csv_name,
+                "csv_sha256": hashlib.sha256(csv_bytes).hexdigest(),
+                "yaml_file": yaml_name,
+                "yaml_sha256": hashlib.sha256(yaml_bytes).hexdigest(),
+            }
+            if image_hashes:
+                stream_summary["image_files"] = image_hashes
+            manifest_streams.append(stream_summary)
+
+        raw_query = dict(ctx.get("query") or {})
+        query_block: dict = {
+            "start_utc": raw_query.get("start_utc"),
+            "end_utc": raw_query.get("end_utc"),
+            "campaign_id": raw_query.get("campaign_id"),
+        }
+        if raw_query.get("campaign_name") is not None:
+            query_block["campaign_name"] = raw_query["campaign_name"]
+
+        manifest: dict = {
+            "exported_at": ctx.get("exported_at")
+            or datetime.now(timezone.utc).isoformat(),
+            "query": query_block,
+            "software_version": ctx.get("software_version")
+            or _default_software_version(),
+            "schema_version": ctx.get("schema_version")
+            or _default_schema_version(),
+            "streams": manifest_streams,
+        }
+        if ctx.get("api_version") is not None:
+            manifest["api_version"] = ctx["api_version"]
+
+        zf.writestr(
+            "manifest.yaml",
+            yaml.safe_dump(manifest, sort_keys=False, allow_unicode=True).encode(
+                "utf-8"
+            ),
+        )
     return buf.getvalue()

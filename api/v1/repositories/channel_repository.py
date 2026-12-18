@@ -772,6 +772,76 @@ def _pedigree_segment(cur, valid_from, valid_to, equipment_id,
     }
 
 
+def _resolve_derived_pedigree_sources(
+    cur: pyodbc.Cursor, stream_id: int
+) -> tuple[list[int], dict | None, dict | None]:
+    """Traverse ProcessingLineage backward from a derived Channel to find raw
+    ancestor Channel(s) that carry a non-NULL SignalInterface_ID.
+
+    Returns ``(raw_channel_ids, unique_signal_interface, unique_das)``.
+    Signal interface and DAS are populated only when all resolved raw ancestors
+    share a single unique value.
+    """
+    cur.execute(
+        """
+        WITH Ancestors AS (
+            SELECT in_dl.[Stream_ID], 1 AS [Depth]
+            FROM [dbo].[Channel] c
+            JOIN [dbo].[ProcessingStep] ps
+                ON ps.[ProcessingStep_ID] = c.[ProducedByStep_ID]
+            JOIN [dbo].[ProcessingLineage] in_dl
+                ON in_dl.[ProcessingStep_ID] = ps.[ProcessingStep_ID]
+            WHERE c.[Stream_ID] = ?
+
+            UNION ALL
+
+            SELECT in_dl.[Stream_ID], a.[Depth] + 1
+            FROM Ancestors a
+            JOIN [dbo].[Channel] c
+                ON c.[Stream_ID] = a.[Stream_ID]
+            JOIN [dbo].[ProcessingStep] ps
+                ON ps.[ProcessingStep_ID] = c.[ProducedByStep_ID]
+            JOIN [dbo].[ProcessingLineage] in_dl
+                ON in_dl.[ProcessingStep_ID] = ps.[ProcessingStep_ID]
+            WHERE c.[SignalInterface_ID] IS NULL
+              AND a.[Depth] < 100
+        )
+        SELECT DISTINCT
+            ch.[Stream_ID],
+            si.[SignalInterface_ID],
+            si.[Name],
+            das.[DataAcquisitionSystem_ID],
+            das.[Name]
+        FROM Ancestors a
+        JOIN [dbo].[Channel] ch
+            ON ch.[Stream_ID] = a.[Stream_ID]
+        LEFT JOIN [dbo].[SignalInterface] si
+            ON si.[SignalInterface_ID] = ch.[SignalInterface_ID]
+        LEFT JOIN [dbo].[DataAcquisitionSystem] das
+            ON das.[DataAcquisitionSystem_ID] = si.[DataAcquisitionSystem_ID]
+        WHERE ch.[SignalInterface_ID] IS NOT NULL
+        ORDER BY ch.[Stream_ID]
+        """,
+        stream_id,
+    )
+    rows = cur.fetchall()
+    raw_ids = list(dict.fromkeys(r[0] for r in rows))
+    unique_sis = {(r[1], r[2]) for r in rows if r[1] is not None}
+    unique_das = {(r[3], r[4]) for r in rows if r[3] is not None}
+
+    si = None
+    if len(unique_sis) == 1:
+        si_id, si_name = next(iter(unique_sis))
+        si = {"id": si_id, "name": si_name}
+
+    das = None
+    if len(unique_das) == 1:
+        das_id, das_name = next(iter(unique_das))
+        das = {"id": das_id, "name": das_name}
+
+    return raw_ids, si, das
+
+
 def get_stream_pedigree(
     conn: pyodbc.Connection,
     stream_id: int,
@@ -789,8 +859,11 @@ def get_stream_pedigree(
     several sampling locations and campaigns. The pedigree therefore returns one
     segment per deployment (with its own ValidFrom/ValidTo), not a single
     snapshot. ``from_dt``/``to_dt`` restrict the timeline to segments overlapping
-    that window (i.e. the exported time range). A lab AnalysisSeries has a single,
-    fixed sampling point + campaign, so it returns exactly one open segment.
+    that window (i.e. the exported time range). Derived channels (where
+    ``SignalInterface_ID IS NULL``) inherit deployment segments—and unique signal
+    interface / DAS context—from their raw ancestor channel(s) via
+    ``ProcessingLineage``. A lab AnalysisSeries has a single, fixed sampling
+    point + campaign, so it returns exactly one open segment.
 
     Returns None if the stream id is unknown.
     """
@@ -822,52 +895,68 @@ def get_stream_pedigree(
     )
     row = cur.fetchone()
     if row is not None:
+        si = {"id": row[4], "name": row[5]} if row[4] is not None else None
+        das = {"id": row[6], "name": row[7]} if row[6] is not None else None
+
+        if row[4] is not None:
+            source_channel_ids = [stream_id]
+        else:
+            source_channel_ids, anc_si, anc_das = _resolve_derived_pedigree_sources(
+                cur, stream_id
+            )
+            si = anc_si
+            das = anc_das
+
         record = {
             "kind": "sensor", "parameter": row[0], "unit": row[1],
             "value_kind": row[2], "label": row[3],
-            "signal_interface": (
-                {"id": row[4], "name": row[5]} if row[4] is not None else None
-            ),
-            "data_acquisition_system": (
-                {"id": row[6], "name": row[7]} if row[6] is not None else None
-            ),
+            "signal_interface": si,
+            "data_acquisition_system": das,
         }
 
         # Deployment segments: the EWH×ELH temporal join (mirrors
         # list_deployment_traces), one row per EquipmentLocationHistory the
         # producing equipment occupied, restricted to the requested window.
-        where = ["ch.[Stream_ID] = ?"]
-        params: list = [stream_id]
-        if to_dt is not None:
-            where.append("elh.[ValidFrom] <= ?")
-            params.append(to_utc_naive(to_dt))
-        if from_dt is not None:
-            where.append("(elh.[ValidTo] IS NULL OR elh.[ValidTo] >= ?)")
-            params.append(to_utc_naive(from_dt))
-        cur.execute(
-            f"""
-            SELECT DISTINCT elh.[EquipmentLocationHistory_ID], elh.[ValidFrom],
-                   elh.[ValidTo], e.[Equipment_ID], e.[Identifier],
-                   elh.[SamplingPoint_ID], elh.[Campaign_ID]
-            FROM [dbo].[vw_ChannelResolved] ch
-            JOIN [dbo].[EquipmentWiringHistory] ewh
-                ON ewh.[SignalInterface_ID] = ch.[SignalInterface_ID]
-                AND (
-                    ewh.[SignalInterfacePort_ID] = ch.[SignalInterfacePort_ID]
-                    OR (ewh.[SignalInterfacePort_ID] IS NULL AND ch.[SignalInterfacePort_ID] IS NULL)
-                    OR ch.[SignalInterfacePort_ID] IS NULL
-                )
-            JOIN [dbo].[Equipment] e ON e.[Equipment_ID] = ewh.[Equipment_ID]
-            JOIN [dbo].[EquipmentLocationHistory] elh
-                ON elh.[Equipment_ID] = e.[Equipment_ID]
-                AND ewh.[ValidFrom] <= ISNULL(elh.[ValidTo], SYSUTCDATETIME())
-                AND (ewh.[ValidTo] IS NULL OR ewh.[ValidTo] >= elh.[ValidFrom])
-            WHERE {" AND ".join(where)}
-            ORDER BY elh.[ValidFrom]
-            """,
-            *params,
-        )
-        seg_rows = cur.fetchall()
+        if not source_channel_ids:
+            seg_rows = []
+        else:
+            if len(source_channel_ids) == 1:
+                where = ["ch.[Stream_ID] = ?"]
+                params: list = [source_channel_ids[0]]
+            else:
+                placeholders = ", ".join("?" for _ in source_channel_ids)
+                where = [f"ch.[Stream_ID] IN ({placeholders})"]
+                params = list(source_channel_ids)
+            if to_dt is not None:
+                where.append("elh.[ValidFrom] <= ?")
+                params.append(to_utc_naive(to_dt))
+            if from_dt is not None:
+                where.append("(elh.[ValidTo] IS NULL OR elh.[ValidTo] >= ?)")
+                params.append(to_utc_naive(from_dt))
+            cur.execute(
+                f"""
+                SELECT DISTINCT elh.[EquipmentLocationHistory_ID], elh.[ValidFrom],
+                       elh.[ValidTo], e.[Equipment_ID], e.[Identifier],
+                       elh.[SamplingPoint_ID], elh.[Campaign_ID]
+                FROM [dbo].[vw_ChannelResolved] ch
+                JOIN [dbo].[EquipmentWiringHistory] ewh
+                    ON ewh.[SignalInterface_ID] = ch.[SignalInterface_ID]
+                    AND (
+                        ewh.[SignalInterfacePort_ID] = ch.[SignalInterfacePort_ID]
+                        OR (ewh.[SignalInterfacePort_ID] IS NULL AND ch.[SignalInterfacePort_ID] IS NULL)
+                        OR ch.[SignalInterfacePort_ID] IS NULL
+                    )
+                JOIN [dbo].[Equipment] e ON e.[Equipment_ID] = ewh.[Equipment_ID]
+                JOIN [dbo].[EquipmentLocationHistory] elh
+                    ON elh.[Equipment_ID] = e.[Equipment_ID]
+                    AND ewh.[ValidFrom] <= ISNULL(elh.[ValidTo], SYSUTCDATETIME())
+                    AND (ewh.[ValidTo] IS NULL OR ewh.[ValidTo] >= elh.[ValidFrom])
+                WHERE {" AND ".join(where)}
+                ORDER BY elh.[ValidFrom]
+                """,
+                *params,
+            )
+            seg_rows = cur.fetchall()
         deployments = [
             _pedigree_segment(cur, r[1], r[2], r[3], r[4], r[5], r[6])
             for r in seg_rows
