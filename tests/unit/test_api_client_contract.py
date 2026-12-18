@@ -391,7 +391,6 @@ def test_importer_delegated_payloads_match_openapi(monkeypatch: pytest.MonkeyPat
             parameter_name="pH",
             unit_name="-",
             signal_interface_name="si",
-            processing_degree_id=1,
         )
         imp.resolve_channel_tagless(
             das_name="das",
@@ -399,7 +398,6 @@ def test_importer_delegated_payloads_match_openapi(monkeypatch: pytest.MonkeyPat
             parameter_name="pH",
             unit_name="-",
             signal_interface_name="si",
-            processing_degree_id=1,
         )
         imp.ingest_sensor_values(
             das_name="das",
@@ -407,7 +405,6 @@ def test_importer_delegated_payloads_match_openapi(monkeypatch: pytest.MonkeyPat
             parameter_name="pH",
             unit_name="-",
             signal_interface_name="si",
-            processing_degree_id=1,
             values=[{"timestamp": "2026-01-01T00:00:00Z", "value": 7.0}],
         )
         imp.ingest_sensor_values_tagless(
@@ -416,7 +413,6 @@ def test_importer_delegated_payloads_match_openapi(monkeypatch: pytest.MonkeyPat
             parameter_name="pH",
             unit_name="-",
             signal_interface_name="si",
-            processing_degree_id=1,
             values=[{"timestamp": "2026-01-01T00:00:00Z", "value": 7.0}],
         )
         imp.resolve_binning_axis(
@@ -434,7 +430,6 @@ def test_importer_delegated_payloads_match_openapi(monkeypatch: pytest.MonkeyPat
             unit_name="-",
             binning_axis_id=5,
             signal_interface_name="si",
-            processing_degree_id=1,
             observations=[{"timestamp": "2026-01-01T00:00:00Z", "bin_values": [1.0]}],
         )
         imp.ingest_vector_observations_tagless(
@@ -444,7 +439,6 @@ def test_importer_delegated_payloads_match_openapi(monkeypatch: pytest.MonkeyPat
             unit_name="-",
             binning_axis_id=5,
             signal_interface_name="si",
-            processing_degree_id=1,
             observations=[{"timestamp": "2026-01-01T00:00:00Z", "bin_values": [1.0]}],
         )
         imp.create_signal_interface(
@@ -466,7 +460,6 @@ def test_importer_delegated_payloads_match_openapi(monkeypatch: pytest.MonkeyPat
             tag_name="T1",
             parameter_name="pH",
             unit_name="-",
-            processing_degree_id=1,
         )
         imp.open_channel_port_history(
             channel_id=1,
@@ -482,7 +475,6 @@ def test_importer_delegated_payloads_match_openapi(monkeypatch: pytest.MonkeyPat
             timestamp="2026-01-01T00:00:00Z",
             image_path=str(img),
             signal_interface_name="si",
-            processing_degree_id=1,
         )
 
     assert len(recorded) == 11
