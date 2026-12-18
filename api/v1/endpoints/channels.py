@@ -4,14 +4,16 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from api.database import get_db
-from ..dependencies import owner_or_admin
+from api.database import get_db, transaction
+from ..dependencies import get_current_user, owner_or_admin
+from ..errors import ForbiddenError
 from ..repositories import (
     channel_repository,
     ingestion_repository,
     lookup_repository,
     signal_interface_repository,
 )
+from ..repositories.audit_repository import AuditRepository, audit_actor_kwargs
 from ..schemas.common import PaginatedResponse
 from ..schemas.channel import (
     ChannelOut,
@@ -146,19 +148,54 @@ def create_channel(body: ChannelIn, conn=Depends(get_db)):
 
 
 @router.put("/{channel_id}", response_model=ChannelOut, dependencies=[Depends(_channel_owner)])
-def update_channel(channel_id: int, body: ChannelIn, conn=Depends(get_db)):
+def update_channel(
+    channel_id: int,
+    body: ChannelIn,
+    user: dict = Depends(get_current_user),
+    conn=Depends(get_db),
+):
     """Update an existing channel."""
-    updated = channel_repository.update_channel(conn, channel_id, body.model_dump())
-    if updated is None:
-        raise HTTPException(status_code=404, detail=f"Channel {channel_id} not found.")
+    is_admin = user["role"] == "admin"
+    with transaction(conn) as tx:
+        if not is_admin:
+            existing = channel_repository.get_channel_by_id(tx, channel_id)
+            if (
+                existing is not None
+                and existing.get("produced_by_step_id") is not None
+                and body.produced_by_step_id != existing.get("produced_by_step_id")
+            ):
+                raise ForbiddenError(
+                    f"Channel {channel_id} already has ProducedByStep_ID={existing['produced_by_step_id']}; "
+                    "only an organization admin may overwrite it."
+                )
+        updated = channel_repository.update_channel(tx, channel_id, body.model_dump())
+        if updated is None:
+            raise HTTPException(status_code=404, detail=f"Channel {channel_id} not found.")
+        AuditRepository(tx).log(
+            action="UPDATE",
+            resource_type="Channel",
+            resource_id=str(channel_id),
+            **audit_actor_kwargs(user, {"produced_by_step_id": body.produced_by_step_id}),
+        )
     return updated
 
 
 @router.delete("/{channel_id}", status_code=204, dependencies=[Depends(_channel_owner)])
-def delete_channel(channel_id: int, conn=Depends(get_db)):
+def delete_channel(
+    channel_id: int,
+    user: dict = Depends(get_current_user),
+    conn=Depends(get_db),
+):
     """Delete a channel by ID."""
-    if not channel_repository.delete_channel(conn, channel_id):
-        raise HTTPException(status_code=404, detail=f"Channel {channel_id} not found.")
+    with transaction(conn) as tx:
+        if not channel_repository.delete_channel(tx, channel_id):
+            raise HTTPException(status_code=404, detail=f"Channel {channel_id} not found.")
+        AuditRepository(tx).log(
+            action="DELETE",
+            resource_type="Channel",
+            resource_id=str(channel_id),
+            **audit_actor_kwargs(user),
+        )
 
 
 @router.post("/resolve", response_model=ChannelResolveOut, status_code=200)

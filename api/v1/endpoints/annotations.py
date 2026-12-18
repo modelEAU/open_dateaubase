@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
 from api.database import get_db
-from ..dependencies import PLATFORM_ADMIN_ONLY
+from ..dependencies import PLATFORM_ADMIN_ONLY, get_current_user
 from ..repositories import annotation_repository
 from ..schemas.common import UtcDatetime
 from ..schemas.annotations import (
@@ -167,19 +167,21 @@ def get_annotations_by_kind(
 def update_annotation(
     annotation_id: int,
     body: AnnotationUpdate,
+    user: dict = Depends(get_current_user),
     conn=Depends(get_db),
 ):
     """Update an existing annotation (partial update — only provided fields change)."""
-    return annotation_service.update_annotation(conn, annotation_id, body)
+    return annotation_service.update_annotation(conn, annotation_id, body, user=user)
 
 
 @annotations_router.delete("/{annotation_id}", status_code=204)
 def delete_annotation(
     annotation_id: int,
+    user: dict = Depends(get_current_user),
     conn=Depends(get_db),
 ):
     """Hard-delete an annotation."""
-    annotation_service.delete_annotation(conn, annotation_id)
+    annotation_service.delete_annotation(conn, annotation_id, user=user)
     return Response(status_code=204)
 
 

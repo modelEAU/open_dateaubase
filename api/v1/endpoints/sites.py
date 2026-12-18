@@ -9,9 +9,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
 
 from api.config import settings
-from api.database import get_db
-from ..dependencies import PLATFORM_ADMIN_ONLY, owner_or_admin
+from api.database import get_db, transaction
+from ..dependencies import PLATFORM_ADMIN_ONLY, get_current_user, owner_or_admin
 from ..repositories import site_repository
+from ..repositories.audit_repository import AuditRepository, audit_actor_kwargs
 from ..services import image_storage
 from ..schemas.metadata import (
     SamplingLocationIn,
@@ -28,6 +29,9 @@ from typing import Optional
 router = APIRouter()
 
 _site_owner = owner_or_admin("Site", "Site_ID", "site_id")
+_sampling_point_owner = owner_or_admin(
+    "SamplingPoint", "SamplingPoint_ID", "sp_id", parent=("Site", "Site_ID")
+)
 
 
 @router.get("/sampling-locations", response_model=list[SamplingLocationOut])
@@ -42,21 +46,52 @@ def list_all_sampling_locations(
     )
 
 
-@router.put("/sampling-locations/{sp_id}", response_model=SamplingLocationOut)
-def update_sampling_location(sp_id: int, body: SamplingLocationIn, conn=Depends(get_db)):
+@router.put(
+    "/sampling-locations/{sp_id}",
+    response_model=SamplingLocationOut,
+    dependencies=[Depends(_sampling_point_owner)],
+)
+def update_sampling_location(
+    sp_id: int,
+    body: SamplingLocationIn,
+    user: dict = Depends(get_current_user),
+    conn=Depends(get_db),
+):
     """Update a sampling location by ID."""
-    updated = site_repository.update_sampling_location(conn, sp_id, body.model_dump())
-    if updated is None:
-        raise HTTPException(status_code=404, detail=f"Sampling location {sp_id} not found.")
+    with transaction(conn) as tx:
+        updated = site_repository.update_sampling_location(tx, sp_id, body.model_dump())
+        if updated is None:
+            raise HTTPException(status_code=404, detail=f"Sampling location {sp_id} not found.")
+        AuditRepository(tx).log(
+            action="UPDATE",
+            resource_type="SamplingPoint",
+            resource_id=str(sp_id),
+            **audit_actor_kwargs(user, {"name": updated.get("name"), "site_id": updated.get("site_id")}),
+        )
     return updated
 
 
-@router.delete("/sampling-locations/{sp_id}", status_code=204)
-def delete_sampling_location(sp_id: int, conn=Depends(get_db)):
+@router.delete(
+    "/sampling-locations/{sp_id}",
+    status_code=204,
+    dependencies=[Depends(_sampling_point_owner)],
+)
+def delete_sampling_location(
+    sp_id: int,
+    user: dict = Depends(get_current_user),
+    conn=Depends(get_db),
+):
     """Delete a sampling location by ID."""
-    deleted = site_repository.delete_sampling_location(conn, sp_id)
-    if not deleted:
-        raise HTTPException(status_code=404, detail=f"Sampling location {sp_id} not found.")
+    with transaction(conn) as tx:
+        deleted = site_repository.delete_sampling_location(tx, sp_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail=f"Sampling location {sp_id} not found.")
+        AuditRepository(tx).log(
+            action="DELETE",
+            resource_type="SamplingPoint",
+            resource_id=str(sp_id),
+            **audit_actor_kwargs(user),
+        )
 
 
 @router.get("", response_model=list[SiteOut])
@@ -116,30 +151,64 @@ def create_site(body: SiteIn, conn=Depends(get_db)):
 
 
 @router.put("/{site_id}", response_model=SiteOut, dependencies=[Depends(_site_owner)])
-def update_site(site_id: int, body: SiteIn, conn=Depends(get_db)):
+def update_site(
+    site_id: int,
+    body: SiteIn,
+    user: dict = Depends(get_current_user),
+    conn=Depends(get_db),
+):
     """Update an existing site."""
-    updated = site_repository.update_site(conn, site_id, body.model_dump())
-    if updated is None:
-        raise HTTPException(status_code=404, detail=f"Site {site_id} not found.")
+    with transaction(conn) as tx:
+        updated = site_repository.update_site(tx, site_id, body.model_dump())
+        if updated is None:
+            raise HTTPException(status_code=404, detail=f"Site {site_id} not found.")
+        AuditRepository(tx).log(
+            action="UPDATE",
+            resource_type="Site",
+            resource_id=str(site_id),
+            **audit_actor_kwargs(user, {"name": body.name}),
+        )
     return updated
 
 
 @router.delete("/{site_id}", status_code=204, dependencies=[Depends(_site_owner)])
-def delete_site(site_id: int, conn=Depends(get_db)):
+def delete_site(
+    site_id: int,
+    user: dict = Depends(get_current_user),
+    conn=Depends(get_db),
+):
     """Delete a site by ID."""
-    deleted = site_repository.delete_site(conn, site_id)
-    if not deleted:
-        raise HTTPException(status_code=404, detail=f"Site {site_id} not found.")
+    with transaction(conn) as tx:
+        deleted = site_repository.delete_site(tx, site_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail=f"Site {site_id} not found.")
+        AuditRepository(tx).log(
+            action="DELETE",
+            resource_type="Site",
+            resource_id=str(site_id),
+            **audit_actor_kwargs(user),
+        )
 
 
 @router.patch("/{site_id}", response_model=SiteOut, dependencies=[Depends(_site_owner)])
-def patch_site(site_id: int, body: SitePatch, conn=Depends(get_db)):
+def patch_site(
+    site_id: int,
+    body: SitePatch,
+    user: dict = Depends(get_current_user),
+    conn=Depends(get_db),
+):
     """Partial update of a site."""
-    updated = site_repository.patch_site(
-        conn, site_id, body.model_dump(exclude_unset=True)
-    )
-    if updated is None:
-        raise HTTPException(status_code=404, detail=f"Site {site_id} not found.")
+    changes = body.model_dump(exclude_unset=True)
+    with transaction(conn) as tx:
+        updated = site_repository.patch_site(tx, site_id, changes)
+        if updated is None:
+            raise HTTPException(status_code=404, detail=f"Site {site_id} not found.")
+        AuditRepository(tx).log(
+            action="UPDATE",
+            resource_type="Site",
+            resource_id=str(site_id),
+            **audit_actor_kwargs(user, {"fields": sorted(changes.keys())}),
+        )
     return updated
 
 
@@ -156,6 +225,7 @@ def list_sampling_locations(site_id: int, conn=Depends(get_db)):
     "/{site_id}/sampling-locations",
     response_model=SamplingLocationOut,
     status_code=201,
+    dependencies=[Depends(_site_owner)],
 )
 def create_sampling_location(
     site_id: int, body: SamplingLocationIn, conn=Depends(get_db)
@@ -230,7 +300,12 @@ def get_sampling_location_picture(site_id: int, sp_id: int, conn=Depends(get_db)
     status_code=204,
     dependencies=[Depends(_site_owner)],
 )
-def delete_sampling_location_picture(site_id: int, sp_id: int, conn=Depends(get_db)):
+def delete_sampling_location_picture(
+    site_id: int,
+    sp_id: int,
+    user: dict = Depends(get_current_user),
+    conn=Depends(get_db),
+):
     """Delete the reference photo for a sampling location."""
     rows = site_repository.get_sampling_locations_for_site(conn, site_id)
     sp = next((r for r in rows if r["id"] == sp_id), None)
@@ -241,10 +316,17 @@ def delete_sampling_location_picture(site_id: int, sp_id: int, conn=Depends(get_
     if not picture_path:
         raise HTTPException(status_code=404, detail="No picture set for this sampling location.")
 
+    with transaction(conn) as tx:
+        site_repository.update_sampling_location_picture(tx, sp_id, None)
+        AuditRepository(tx).log(
+            action="DELETE",
+            resource_type="SamplingPoint",
+            resource_id=str(sp_id),
+            **audit_actor_kwargs(user, {"field": "picture_path", "site_id": site_id}),
+        )
+
     abs_path = image_storage.resolve_safe_upload_path(
         Path(settings.upload_base_dir), picture_path
     )
     abs_path.unlink(missing_ok=True)
-
-    site_repository.update_sampling_location_picture(conn, sp_id, None)
     return Response(status_code=204)

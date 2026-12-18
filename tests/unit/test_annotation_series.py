@@ -34,6 +34,8 @@ from api.v1.repositories import annotation_repository as repo
 from api.v1.services import annotation_service as svc
 from api.v1.schemas.annotations import AnnotationCreate, AnnotationUpdate
 
+_USER = {"user_id": 1, "role": "member"}
+
 
 FROM = datetime(2026, 1, 1, tzinfo=timezone.utc)
 TO = datetime(2026, 2, 1, tzinfo=timezone.utc)
@@ -479,13 +481,13 @@ class TestServiceUpdateDelete:
             lambda conn, aid, **kw: repo._row_to_annotation(_stream_row(7, LAB)),
         )
         data = AnnotationUpdate(comment="edited")
-        out = svc.update_annotation(MagicMock(), 1, data)
+        out = svc.update_annotation(MagicMock(), 1, data, user=_USER)
         assert out["anchor"] == {"kind": "series", "id": 7}
 
     def test_update_missing_annotation_404(self, monkeypatch):
         self._patch_get_by_id(monkeypatch, None)
         with pytest.raises(EntityNotFoundError):
-            svc.update_annotation(MagicMock(), 999, AnnotationUpdate(comment="x"))
+            svc.update_annotation(MagicMock(), 999, AnnotationUpdate(comment="x"), user=_USER)
 
     def test_delete_stream_anchored_annotation(self, monkeypatch):
         existing = repo._row_to_annotation(_stream_row(7, LAB))
@@ -496,13 +498,13 @@ class TestServiceUpdateDelete:
             "delete_annotation",
             lambda conn, aid: deleted.update({"id": aid}) or True,
         )
-        svc.delete_annotation(MagicMock(), 1)
+        svc.delete_annotation(MagicMock(), 1, user=_USER)
         assert deleted["id"] == 1
 
     def test_delete_missing_annotation_404(self, monkeypatch):
         self._patch_get_by_id(monkeypatch, None)
         with pytest.raises(EntityNotFoundError):
-            svc.delete_annotation(MagicMock(), 999)
+            svc.delete_annotation(MagicMock(), 999, user=_USER)
 
 
 # ---------------------------------------------------------------------------

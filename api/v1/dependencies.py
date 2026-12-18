@@ -125,11 +125,19 @@ def require_platform_admin(user: dict = Depends(get_current_user)) -> dict:
 PLATFORM_ADMIN_ONLY = [Depends(require_platform_admin)]
 
 
-def owner_or_admin(table: str, key_column: str, path_param: str) -> Callable[..., None]:
+def owner_or_admin(
+    table: str,
+    key_column: str,
+    path_param: str,
+    *,
+    parent: tuple[str, str] | None = None,
+) -> Callable[..., None]:
     """Guard an edit route: only the row's owner or an org admin may change it.
 
     A row no one owns is editable by admins only. A row that does not exist (or
     that row-level security hides) is left to the endpoint, which answers 404.
+    When ``parent`` is ``(parent_table, fk_column)``, ownership is resolved from
+    that parent table (e.g. ``SamplingPoint`` / ``ProcessUnit`` via ``Site``).
     """
 
     def check(
@@ -140,7 +148,7 @@ def owner_or_admin(table: str, key_column: str, path_param: str) -> Callable[...
         if user["role"] == "admin":
             return
         row = ownership_repository.get_row_owner(
-            conn, table, key_column, request.path_params[path_param]
+            conn, table, key_column, request.path_params[path_param], parent=parent
         )
         if row is not None and row[0] != user["user_id"]:
             raise HTTPException(

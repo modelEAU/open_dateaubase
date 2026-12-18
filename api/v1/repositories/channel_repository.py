@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import pyodbc
 
 from open_dateaubase.datetime_utils import attach_utc, to_utc_naive
+from ..errors import EntityNotFoundError, ForbiddenError
 from . import temporal_history_repository
 
 # Channel is the Sensor subtype of Stream (StreamKind discriminator: 1=Sensor,
@@ -1071,13 +1072,39 @@ def open_channel_port_history(
 
 
 def set_produced_by_step(
-    conn: pyodbc.Connection, channel_id: int, step_id: int
-) -> None:
-    """Link an output Channel to the ProcessingStep that produced it."""
+    conn: pyodbc.Connection,
+    channel_id: int,
+    step_id: int,
+    *,
+    allow_overwrite: bool = False,
+) -> int | None:
+    """Link an output Channel to the ProcessingStep that produced it.
+
+    Returns the previous ``ProducedByStep_ID`` (``None`` when previously unset).
+    Refuses to overwrite an already-set ``ProducedByStep_ID`` unless
+    ``allow_overwrite`` is ``True``.
+    """
     cursor = conn.cursor()
+    cursor.execute(
+        "SELECT [ProducedByStep_ID] FROM [dbo].[Channel] WHERE [Stream_ID] = ?",
+        channel_id,
+    )
+    row = cursor.fetchone()
+    if row is None:
+        cursor.close()
+        raise EntityNotFoundError(f"Channel {channel_id} not found.")
+    previous_step_id = row[0]
+    if previous_step_id is not None and not allow_overwrite:
+        cursor.close()
+        raise ForbiddenError(
+            f"Channel {channel_id} already has ProducedByStep_ID={previous_step_id}; "
+            "only an organization admin may overwrite it."
+        )
     cursor.execute(
         "UPDATE [dbo].[Channel] SET [ProducedByStep_ID] = ? WHERE [Stream_ID] = ?",
         step_id,
         channel_id,
     )
+    cursor.close()
     conn.commit()
+    return previous_step_id
