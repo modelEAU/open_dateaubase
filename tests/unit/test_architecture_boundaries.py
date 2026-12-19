@@ -12,6 +12,8 @@ Verifies:
   ``transaction`` block is the unit of work, never a repository call.
 - Every ``get_db`` dependency ends before the response is sent, so a failed
   commit reaches the client as an error.
+- Only the database layer sets the organization and user a connection acts for:
+  PostgreSQL lets any session change ``app.org_id``, so nothing else may name it.
 """
 
 from __future__ import annotations
@@ -166,6 +168,26 @@ def test_every_get_db_dependency_ends_before_the_response() -> None:
         'Depends(get_db) needs scope="function" so the commit runs before the response: '
         f"{offenders}"
     )
+
+
+_SESSION_STAMP_MARKERS = ("app.org_id", "app.user_id", "set_config", "sp_set_session_context")
+
+
+def test_only_the_database_layer_stamps_the_session() -> None:
+    offenders: list[str] = []
+    for root in ("api", "src", "app"):
+        for path in sorted((REPO_ROOT / root).rglob("*.py")):
+            if path in DATABASE_LAYER:
+                continue
+            for node in ast.walk(_parse(path)):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    lowered = node.value.lower()
+                    offenders.extend(
+                        f"{path.relative_to(REPO_ROOT)}:{node.lineno} {marker}"
+                        for marker in _SESSION_STAMP_MARKERS
+                        if marker in lowered
+                    )
+    assert not offenders, f"Only api/database.py may stamp a connection's organization or user; found: {offenders}"
 
 
 def test_importing_api_main_has_no_startup_side_effects() -> None:
