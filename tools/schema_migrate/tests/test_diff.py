@@ -1,6 +1,5 @@
 """Unit tests for tools.schema_migrate.diff."""
 
-import pytest
 
 from tools.schema_migrate.diff import diff_schemas, diff_seed_data, SchemaDiff
 

@@ -61,6 +61,7 @@ docs_site
 docs/reference/api/openapi.json
 data
 tools
+!/tools/
 # Local L5X exploration artifacts
 out/
 *.L5X
