@@ -2766,12 +2766,21 @@
     {
       "id": "EquipmentModelHasProcedures",
       "label": "EquipmentModelHasProcedures",
-      "description": "Links equipment models to the relevant maintenance procedures",
+      "description": "Links equipment models to the relevant maintenance procedures. A link with no organization is curated and read by every organization; an organization adds its own links, to its own procedures or to curated ones.\n",
       "fields": [
+        {
+          "name": "EquipmentModelHasProcedures_ID",
+          "sql_type": "INT",
+          "is_pk": true,
+          "is_fk": false,
+          "is_required": true,
+          "fk_target": null,
+          "description": "Surrogate primary key"
+        },
         {
           "name": "EquipmentModel_ID",
           "sql_type": "INT",
-          "is_pk": true,
+          "is_pk": false,
           "is_fk": true,
           "is_required": true,
           "fk_target": "EquipmentModel.EquipmentModel_ID",
@@ -2780,11 +2789,20 @@
         {
           "name": "Procedure_ID",
           "sql_type": "INT",
-          "is_pk": true,
+          "is_pk": false,
           "is_fk": true,
           "is_required": true,
           "fk_target": "Procedures.Procedure_ID",
-          "description": "Link to the Procedures table"
+          "description": "Link to the Procedures table: a curated procedure or one of the link's organization"
+        },
+        {
+          "name": "OrgId",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": true,
+          "is_required": false,
+          "fk_target": "Organization.Organization_ID",
+          "description": "Owning organization; defaults to the session's organization and is enforced by row-level security. NULL for a curated link every organization reads.\n"
         }
       ],
       "group_name": "Field System & Equipment",
@@ -7965,6 +7983,13 @@
       "to_table": "Procedures",
       "from_field": "Procedure_ID",
       "to_field": "Procedure_ID",
+      "relationship_type": "one-to-many"
+    },
+    {
+      "from_table": "EquipmentModelHasProcedures",
+      "to_table": "Organization",
+      "from_field": "OrgId",
+      "to_field": "Organization_ID",
       "relationship_type": "one-to-many"
     },
     {

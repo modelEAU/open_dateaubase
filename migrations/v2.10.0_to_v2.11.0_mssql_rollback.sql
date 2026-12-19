@@ -16,6 +16,233 @@ GO
 DELETE FROM [dbo].[SchemaVersion] WHERE [Version] = N'2.11.0';
 GO
 
+-- References lose their organization.
+ALTER TABLE [dbo].[AnalysisSeries] DROP CONSTRAINT [FK_AnalysisSeries_Stream_ID];
+ALTER TABLE [dbo].[AnalysisSeries] DROP CONSTRAINT [FK_AnalysisSeries_SamplingPoint_ID];
+ALTER TABLE [dbo].[AnalysisSeries] DROP CONSTRAINT [FK_AnalysisSeries_Laboratory_ID];
+ALTER TABLE [dbo].[AnalysisSeries] DROP CONSTRAINT [FK_AnalysisSeries_Campaign_ID];
+ALTER TABLE [dbo].[AnalysisSeriesAxis] DROP CONSTRAINT [FK_AnalysisSeriesAxis_AnalysisSeries_ID];
+ALTER TABLE [dbo].[AnalysisSeriesAxis] DROP CONSTRAINT [FK_AnalysisSeriesAxis_ValueBinningAxis_ID];
+ALTER TABLE [dbo].[Annotation] DROP CONSTRAINT [FK_Annotation_Stream_ID];
+ALTER TABLE [dbo].[Annotation] DROP CONSTRAINT [FK_Annotation_AuthorPerson_ID];
+ALTER TABLE [dbo].[Annotation] DROP CONSTRAINT [FK_Annotation_Campaign_ID];
+ALTER TABLE [dbo].[Annotation] DROP CONSTRAINT [FK_Annotation_Event_ID];
+ALTER TABLE [dbo].[Annotation] DROP CONSTRAINT [FK_Annotation_Observation_ID];
+ALTER TABLE [dbo].[CalibrationCurve] DROP CONSTRAINT [FK_CalibrationCurve_Event_ID];
+ALTER TABLE [dbo].[CalibrationCurve] DROP CONSTRAINT [FK_CalibrationCurve_Channel_ID];
+ALTER TABLE [dbo].[CalibrationCurveCoefficient] DROP CONSTRAINT [FK_CalibrationCurveCoefficient_CalibrationCurve_ID];
+ALTER TABLE [dbo].[CalibrationReading] DROP CONSTRAINT [FK_CalibrationReading_Event_ID];
+ALTER TABLE [dbo].[CalibrationReading] DROP CONSTRAINT [FK_CalibrationReading_Channel_ID];
+ALTER TABLE [dbo].[CalibrationReading] DROP CONSTRAINT [FK_CalibrationReading_ReferenceObservation_ID];
+ALTER TABLE [dbo].[Campaign] DROP CONSTRAINT [FK_Campaign_ResponsiblePerson_ID];
+ALTER TABLE [dbo].[CampaignChannel] DROP CONSTRAINT [FK_CampaignChannel_Campaign_ID];
+ALTER TABLE [dbo].[CampaignChannel] DROP CONSTRAINT [FK_CampaignChannel_Channel_ID];
+ALTER TABLE [dbo].[CampaignEquipment] DROP CONSTRAINT [FK_CampaignEquipment_Campaign_ID];
+ALTER TABLE [dbo].[CampaignEquipment] DROP CONSTRAINT [FK_CampaignEquipment_Equipment_ID];
+ALTER TABLE [dbo].[CampaignMembership] DROP CONSTRAINT [FK_CampaignMembership_Campaign_ID];
+ALTER TABLE [dbo].[CampaignSamplingLocation] DROP CONSTRAINT [FK_CampaignSamplingLocation_Campaign_ID];
+ALTER TABLE [dbo].[CampaignSamplingLocation] DROP CONSTRAINT [FK_CampaignSamplingLocation_SamplingPoint_ID];
+ALTER TABLE [dbo].[Channel] DROP CONSTRAINT [FK_Channel_Stream_ID];
+ALTER TABLE [dbo].[Channel] DROP CONSTRAINT [FK_Channel_SignalInterface_ID];
+ALTER TABLE [dbo].[Channel] DROP CONSTRAINT [FK_Channel_ProducedByStep_ID];
+ALTER TABLE [dbo].[ChannelAxis] DROP CONSTRAINT [FK_ChannelAxis_Channel_ID];
+ALTER TABLE [dbo].[ChannelAxis] DROP CONSTRAINT [FK_ChannelAxis_ValueBinningAxis_ID];
+ALTER TABLE [dbo].[ChannelPortHistory] DROP CONSTRAINT [FK_ChannelPortHistory_Channel_ID];
+ALTER TABLE [dbo].[ChannelPortHistory] DROP CONSTRAINT [FK_ChannelPortHistory_SignalInterfacePort_ID];
+ALTER TABLE [dbo].[ChannelTrait] DROP CONSTRAINT [FK_ChannelTrait_Stream_ID];
+ALTER TABLE [dbo].[ControlLoop] DROP CONSTRAINT [FK_ControlLoop_FallbackControlLoop_ID];
+ALTER TABLE [dbo].[ControlLoopApplication] DROP CONSTRAINT [FK_ControlLoopApplication_ControlLoop_ID];
+ALTER TABLE [dbo].[ControlLoopApplication] DROP CONSTRAINT [FK_ControlLoopApplication_AppliedByPerson_ID];
+ALTER TABLE [dbo].[ControlLoopPort] DROP CONSTRAINT [FK_ControlLoopPort_ControlLoop_ID];
+ALTER TABLE [dbo].[ControlLoopPort] DROP CONSTRAINT [FK_ControlLoopPort_Stream_ID];
+ALTER TABLE [dbo].[DASLocationHistory] DROP CONSTRAINT [FK_DASLocationHistory_DataAcquisitionSystem_ID];
+ALTER TABLE [dbo].[DASLocationHistory] DROP CONSTRAINT [FK_DASLocationHistory_Site_ID];
+ALTER TABLE [dbo].[DASLocationHistory] DROP CONSTRAINT [FK_DASLocationHistory_Campaign_ID];
+ALTER TABLE [dbo].[DataAcquisitionSystem] DROP CONSTRAINT [FK_DataAcquisitionSystem_ParentSystem_ID];
+ALTER TABLE [dbo].[Dataset] DROP CONSTRAINT [FK_Dataset_CreatedByPerson_ID];
+ALTER TABLE [dbo].[DatasetChannel] DROP CONSTRAINT [FK_DatasetChannel_Dataset_ID];
+ALTER TABLE [dbo].[DatasetChannel] DROP CONSTRAINT [FK_DatasetChannel_Channel_ID];
+ALTER TABLE [dbo].[DatasetShare] DROP CONSTRAINT [FK_DatasetShare_Dataset_ID];
+ALTER TABLE [dbo].[EquipmentLocationHistory] DROP CONSTRAINT [FK_EquipmentLocationHistory_Equipment_ID];
+ALTER TABLE [dbo].[EquipmentLocationHistory] DROP CONSTRAINT [FK_EquipmentLocationHistory_SamplingPoint_ID];
+ALTER TABLE [dbo].[EquipmentLocationHistory] DROP CONSTRAINT [FK_EquipmentLocationHistory_Campaign_ID];
+ALTER TABLE [dbo].[EquipmentWiringHistory] DROP CONSTRAINT [FK_EquipmentWiringHistory_Equipment_ID];
+ALTER TABLE [dbo].[EquipmentWiringHistory] DROP CONSTRAINT [FK_EquipmentWiringHistory_SignalInterface_ID];
+ALTER TABLE [dbo].[EquipmentWiringHistory] DROP CONSTRAINT [FK_EquipmentWiringHistory_SignalInterfacePort_ID];
+ALTER TABLE [dbo].[Event] DROP CONSTRAINT [FK_Event_Channel_ID];
+ALTER TABLE [dbo].[Event] DROP CONSTRAINT [FK_Event_Equipment_ID];
+ALTER TABLE [dbo].[Event] DROP CONSTRAINT [FK_Event_SignalInterface_ID];
+ALTER TABLE [dbo].[Event] DROP CONSTRAINT [FK_Event_DataAcquisitionSystem_ID];
+ALTER TABLE [dbo].[Event] DROP CONSTRAINT [FK_Event_SamplingPoint_ID];
+ALTER TABLE [dbo].[Event] DROP CONSTRAINT [FK_Event_ProcessUnit_ID];
+ALTER TABLE [dbo].[Event] DROP CONSTRAINT [FK_Event_Site_ID];
+ALTER TABLE [dbo].[Event] DROP CONSTRAINT [FK_Event_Campaign_ID];
+ALTER TABLE [dbo].[Event] DROP CONSTRAINT [FK_Event_PerformedByPerson_ID];
+ALTER TABLE [dbo].[Event] DROP CONSTRAINT [FK_Event_RecordedByPerson_ID];
+ALTER TABLE [dbo].[LabAnalysis] DROP CONSTRAINT [FK_LabAnalysis_LabExperiment_ID];
+ALTER TABLE [dbo].[LabAnalysis] DROP CONSTRAINT [FK_LabAnalysis_AnalysisSeries_ID];
+ALTER TABLE [dbo].[LabAnalysis] DROP CONSTRAINT [FK_LabAnalysis_Sample_ID];
+ALTER TABLE [dbo].[LabAnalysis] DROP CONSTRAINT [FK_LabAnalysis_ReviewedByPerson_ID];
+ALTER TABLE [dbo].[LabAnalysis] DROP CONSTRAINT [FK_LabAnalysis_Laboratory_ID];
+ALTER TABLE [dbo].[LabAnalysis] DROP CONSTRAINT [FK_LabAnalysis_Equipment_ID];
+ALTER TABLE [dbo].[LabAnalysis] DROP CONSTRAINT [FK_LabAnalysis_AnalystPerson_ID];
+ALTER TABLE [dbo].[LabExperiment] DROP CONSTRAINT [FK_LabExperiment_Campaign_ID];
+ALTER TABLE [dbo].[LabExperiment] DROP CONSTRAINT [FK_LabExperiment_CreatedByPerson_ID];
+ALTER TABLE [dbo].[LabExperiment] DROP CONSTRAINT [FK_LabExperiment_LabPanel_ID];
+ALTER TABLE [dbo].[LabExperiment] DROP CONSTRAINT [FK_LabExperiment_Event_ID];
+ALTER TABLE [dbo].[LabPanel] DROP CONSTRAINT [FK_LabPanel_CreatedByPerson_ID];
+ALTER TABLE [dbo].[LabPanel] DROP CONSTRAINT [FK_LabPanel_DefaultSampleEquipment_ID];
+ALTER TABLE [dbo].[LabPanelSeries] DROP CONSTRAINT [FK_LabPanelSeries_LabPanel_ID];
+ALTER TABLE [dbo].[LabPanelSeries] DROP CONSTRAINT [FK_LabPanelSeries_AnalysisSeries_ID];
+ALTER TABLE [dbo].[Laboratory] DROP CONSTRAINT [FK_Laboratory_Site_ID];
+ALTER TABLE [dbo].[Observation] DROP CONSTRAINT [FK_Observation_Channel_ID];
+ALTER TABLE [dbo].[Observation] DROP CONSTRAINT [FK_Observation_LabAnalysis_ID];
+ALTER TABLE [dbo].[ProcessUnit] DROP CONSTRAINT [FK_ProcessUnit_Site_ID];
+ALTER TABLE [dbo].[ProcessUnit] DROP CONSTRAINT [FK_ProcessUnit_Parent_ID];
+ALTER TABLE [dbo].[ProcessingLineage] DROP CONSTRAINT [FK_ProcessingLineage_ProcessingStep_ID];
+ALTER TABLE [dbo].[ProcessingLineage] DROP CONSTRAINT [FK_ProcessingLineage_Stream_ID];
+ALTER TABLE [dbo].[ProcessingStep] DROP CONSTRAINT [FK_ProcessingStep_ExecutedByPerson_ID];
+ALTER TABLE [dbo].[ProcessingStep] DROP CONSTRAINT [FK_ProcessingStep_Dataset_ID];
+ALTER TABLE [dbo].[Sample] DROP CONSTRAINT [FK_Sample_ParentSample_ID];
+ALTER TABLE [dbo].[Sample] DROP CONSTRAINT [FK_Sample_SamplingPoint_ID];
+ALTER TABLE [dbo].[Sample] DROP CONSTRAINT [FK_Sample_SampledByPerson_ID];
+ALTER TABLE [dbo].[Sample] DROP CONSTRAINT [FK_Sample_Campaign_ID];
+ALTER TABLE [dbo].[Sample] DROP CONSTRAINT [FK_Sample_SampleEquipment_ID];
+ALTER TABLE [dbo].[SamplingPoint] DROP CONSTRAINT [FK_SamplingPoint_Site_ID];
+ALTER TABLE [dbo].[SamplingPoint] DROP CONSTRAINT [FK_SamplingPoint_ProcessUnit_ID];
+ALTER TABLE [dbo].[SamplingPoint] DROP CONSTRAINT [FK_SamplingPoint_CreatedByCampaign_ID];
+ALTER TABLE [dbo].[SignalInterface] DROP CONSTRAINT [FK_SignalInterface_DataAcquisitionSystem_ID];
+ALTER TABLE [dbo].[SignalInterfacePort] DROP CONSTRAINT [FK_SignalInterfacePort_SignalInterface_ID];
+ALTER TABLE [dbo].[Site] DROP CONSTRAINT [FK_Site_Watershed_ID];
+ALTER TABLE [dbo].[Watershed] DROP CONSTRAINT [FK_Watershed_ParentWatershed_ID];
+GO
+
+ALTER TABLE [dbo].[AnalysisSeries] DROP CONSTRAINT [UQ_AnalysisSeries_Org];
+ALTER TABLE [dbo].[CalibrationCurve] DROP CONSTRAINT [UQ_CalibrationCurve_Org];
+ALTER TABLE [dbo].[Campaign] DROP CONSTRAINT [UQ_Campaign_Org];
+ALTER TABLE [dbo].[Channel] DROP CONSTRAINT [UQ_Channel_Org];
+ALTER TABLE [dbo].[ControlLoop] DROP CONSTRAINT [UQ_ControlLoop_Org];
+ALTER TABLE [dbo].[DataAcquisitionSystem] DROP CONSTRAINT [UQ_DataAcquisitionSystem_Org];
+ALTER TABLE [dbo].[Dataset] DROP CONSTRAINT [UQ_Dataset_Org];
+ALTER TABLE [dbo].[Equipment] DROP CONSTRAINT [UQ_Equipment_Org];
+ALTER TABLE [dbo].[Event] DROP CONSTRAINT [UQ_Event_Org];
+ALTER TABLE [dbo].[LabAnalysis] DROP CONSTRAINT [UQ_LabAnalysis_Org];
+ALTER TABLE [dbo].[LabExperiment] DROP CONSTRAINT [UQ_LabExperiment_Org];
+ALTER TABLE [dbo].[LabPanel] DROP CONSTRAINT [UQ_LabPanel_Org];
+ALTER TABLE [dbo].[Laboratory] DROP CONSTRAINT [UQ_Laboratory_Org];
+ALTER TABLE [dbo].[Observation] DROP CONSTRAINT [UQ_Observation_Org];
+ALTER TABLE [dbo].[ProcessUnit] DROP CONSTRAINT [UQ_ProcessUnit_Org];
+ALTER TABLE [dbo].[ProcessingStep] DROP CONSTRAINT [UQ_ProcessingStep_Org];
+ALTER TABLE [dbo].[Sample] DROP CONSTRAINT [UQ_Sample_Org];
+ALTER TABLE [dbo].[SamplingPoint] DROP CONSTRAINT [UQ_SamplingPoint_Org];
+ALTER TABLE [dbo].[SignalInterface] DROP CONSTRAINT [UQ_SignalInterface_Org];
+ALTER TABLE [dbo].[SignalInterfacePort] DROP CONSTRAINT [UQ_SignalInterfacePort_Org];
+ALTER TABLE [dbo].[Site] DROP CONSTRAINT [UQ_Site_Org];
+ALTER TABLE [dbo].[Stream] DROP CONSTRAINT [UQ_Stream_Org];
+ALTER TABLE [dbo].[ValueBinningAxis] DROP CONSTRAINT [UQ_ValueBinningAxis_Org];
+ALTER TABLE [dbo].[Watershed] DROP CONSTRAINT [UQ_Watershed_Org];
+GO
+
+ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT [FK_AnalysisSeries_Stream_ID] FOREIGN KEY ([Stream_ID]) REFERENCES [dbo].[Stream] ([Stream_ID]);
+ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT [FK_AnalysisSeries_SamplingPoint_ID] FOREIGN KEY ([SamplingPoint_ID]) REFERENCES [dbo].[SamplingPoint] ([SamplingPoint_ID]);
+ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT [FK_AnalysisSeries_Laboratory_ID] FOREIGN KEY ([Laboratory_ID]) REFERENCES [dbo].[Laboratory] ([Laboratory_ID]);
+ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT [FK_AnalysisSeries_Campaign_ID] FOREIGN KEY ([Campaign_ID]) REFERENCES [dbo].[Campaign] ([Campaign_ID]);
+ALTER TABLE [dbo].[AnalysisSeriesAxis] ADD CONSTRAINT [FK_AnalysisSeriesAxis_AnalysisSeries_ID] FOREIGN KEY ([AnalysisSeries_ID]) REFERENCES [dbo].[AnalysisSeries] ([Stream_ID]);
+ALTER TABLE [dbo].[AnalysisSeriesAxis] ADD CONSTRAINT [FK_AnalysisSeriesAxis_ValueBinningAxis_ID] FOREIGN KEY ([ValueBinningAxis_ID]) REFERENCES [dbo].[ValueBinningAxis] ([ValueBinningAxis_ID]);
+ALTER TABLE [dbo].[Annotation] ADD CONSTRAINT [FK_Annotation_Stream_ID] FOREIGN KEY ([Stream_ID]) REFERENCES [dbo].[Stream] ([Stream_ID]);
+ALTER TABLE [dbo].[Annotation] ADD CONSTRAINT [FK_Annotation_AuthorPerson_ID] FOREIGN KEY ([AuthorPerson_ID]) REFERENCES [dbo].[Person] ([Person_ID]);
+ALTER TABLE [dbo].[Annotation] ADD CONSTRAINT [FK_Annotation_Campaign_ID] FOREIGN KEY ([Campaign_ID]) REFERENCES [dbo].[Campaign] ([Campaign_ID]);
+ALTER TABLE [dbo].[Annotation] ADD CONSTRAINT [FK_Annotation_Event_ID] FOREIGN KEY ([Event_ID]) REFERENCES [dbo].[Event] ([Event_ID]);
+ALTER TABLE [dbo].[Annotation] ADD CONSTRAINT [FK_Annotation_Observation_ID] FOREIGN KEY ([Observation_ID]) REFERENCES [dbo].[Observation] ([Observation_ID]);
+ALTER TABLE [dbo].[CalibrationCurve] ADD CONSTRAINT [FK_CalibrationCurve_Event_ID] FOREIGN KEY ([Event_ID]) REFERENCES [dbo].[Event] ([Event_ID]);
+ALTER TABLE [dbo].[CalibrationCurve] ADD CONSTRAINT [FK_CalibrationCurve_Channel_ID] FOREIGN KEY ([Channel_ID]) REFERENCES [dbo].[Channel] ([Stream_ID]);
+ALTER TABLE [dbo].[CalibrationCurveCoefficient] ADD CONSTRAINT [FK_CalibrationCurveCoefficient_CalibrationCurve_ID] FOREIGN KEY ([CalibrationCurve_ID]) REFERENCES [dbo].[CalibrationCurve] ([CalibrationCurve_ID]);
+ALTER TABLE [dbo].[CalibrationReading] ADD CONSTRAINT [FK_CalibrationReading_Event_ID] FOREIGN KEY ([Event_ID]) REFERENCES [dbo].[Event] ([Event_ID]);
+ALTER TABLE [dbo].[CalibrationReading] ADD CONSTRAINT [FK_CalibrationReading_Channel_ID] FOREIGN KEY ([Channel_ID]) REFERENCES [dbo].[Channel] ([Stream_ID]);
+ALTER TABLE [dbo].[CalibrationReading] ADD CONSTRAINT [FK_CalibrationReading_ReferenceObservation_ID] FOREIGN KEY ([ReferenceObservation_ID]) REFERENCES [dbo].[Observation] ([Observation_ID]);
+ALTER TABLE [dbo].[Campaign] ADD CONSTRAINT [FK_Campaign_ResponsiblePerson_ID] FOREIGN KEY ([ResponsiblePerson_ID]) REFERENCES [dbo].[Person] ([Person_ID]);
+ALTER TABLE [dbo].[CampaignChannel] ADD CONSTRAINT [FK_CampaignChannel_Campaign_ID] FOREIGN KEY ([Campaign_ID]) REFERENCES [dbo].[Campaign] ([Campaign_ID]);
+ALTER TABLE [dbo].[CampaignChannel] ADD CONSTRAINT [FK_CampaignChannel_Channel_ID] FOREIGN KEY ([Channel_ID]) REFERENCES [dbo].[Channel] ([Stream_ID]);
+ALTER TABLE [dbo].[CampaignEquipment] ADD CONSTRAINT [FK_CampaignEquipment_Campaign_ID] FOREIGN KEY ([Campaign_ID]) REFERENCES [dbo].[Campaign] ([Campaign_ID]);
+ALTER TABLE [dbo].[CampaignEquipment] ADD CONSTRAINT [FK_CampaignEquipment_Equipment_ID] FOREIGN KEY ([Equipment_ID]) REFERENCES [dbo].[Equipment] ([Equipment_ID]);
+ALTER TABLE [dbo].[CampaignMembership] ADD CONSTRAINT [FK_CampaignMembership_Campaign_ID] FOREIGN KEY ([Campaign_ID]) REFERENCES [dbo].[Campaign] ([Campaign_ID]);
+ALTER TABLE [dbo].[CampaignSamplingLocation] ADD CONSTRAINT [FK_CampaignSamplingLocation_Campaign_ID] FOREIGN KEY ([Campaign_ID]) REFERENCES [dbo].[Campaign] ([Campaign_ID]);
+ALTER TABLE [dbo].[CampaignSamplingLocation] ADD CONSTRAINT [FK_CampaignSamplingLocation_SamplingPoint_ID] FOREIGN KEY ([SamplingPoint_ID]) REFERENCES [dbo].[SamplingPoint] ([SamplingPoint_ID]);
+ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_Stream_ID] FOREIGN KEY ([Stream_ID]) REFERENCES [dbo].[Stream] ([Stream_ID]);
+ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_SignalInterface_ID] FOREIGN KEY ([SignalInterface_ID]) REFERENCES [dbo].[SignalInterface] ([SignalInterface_ID]);
+ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_ProducedByStep_ID] FOREIGN KEY ([ProducedByStep_ID]) REFERENCES [dbo].[ProcessingStep] ([ProcessingStep_ID]);
+ALTER TABLE [dbo].[ChannelAxis] ADD CONSTRAINT [FK_ChannelAxis_Channel_ID] FOREIGN KEY ([Channel_ID]) REFERENCES [dbo].[Channel] ([Stream_ID]);
+ALTER TABLE [dbo].[ChannelAxis] ADD CONSTRAINT [FK_ChannelAxis_ValueBinningAxis_ID] FOREIGN KEY ([ValueBinningAxis_ID]) REFERENCES [dbo].[ValueBinningAxis] ([ValueBinningAxis_ID]);
+ALTER TABLE [dbo].[ChannelPortHistory] ADD CONSTRAINT [FK_ChannelPortHistory_Channel_ID] FOREIGN KEY ([Channel_ID]) REFERENCES [dbo].[Channel] ([Stream_ID]);
+ALTER TABLE [dbo].[ChannelPortHistory] ADD CONSTRAINT [FK_ChannelPortHistory_SignalInterfacePort_ID] FOREIGN KEY ([SignalInterfacePort_ID]) REFERENCES [dbo].[SignalInterfacePort] ([SignalInterfacePort_ID]);
+ALTER TABLE [dbo].[ChannelTrait] ADD CONSTRAINT [FK_ChannelTrait_Stream_ID] FOREIGN KEY ([Stream_ID]) REFERENCES [dbo].[Stream] ([Stream_ID]);
+ALTER TABLE [dbo].[ControlLoop] ADD CONSTRAINT [FK_ControlLoop_FallbackControlLoop_ID] FOREIGN KEY ([FallbackControlLoop_ID]) REFERENCES [dbo].[ControlLoop] ([ControlLoop_ID]);
+ALTER TABLE [dbo].[ControlLoopApplication] ADD CONSTRAINT [FK_ControlLoopApplication_ControlLoop_ID] FOREIGN KEY ([ControlLoop_ID]) REFERENCES [dbo].[ControlLoop] ([ControlLoop_ID]);
+ALTER TABLE [dbo].[ControlLoopApplication] ADD CONSTRAINT [FK_ControlLoopApplication_AppliedByPerson_ID] FOREIGN KEY ([AppliedByPerson_ID]) REFERENCES [dbo].[Person] ([Person_ID]);
+ALTER TABLE [dbo].[ControlLoopPort] ADD CONSTRAINT [FK_ControlLoopPort_ControlLoop_ID] FOREIGN KEY ([ControlLoop_ID]) REFERENCES [dbo].[ControlLoop] ([ControlLoop_ID]);
+ALTER TABLE [dbo].[ControlLoopPort] ADD CONSTRAINT [FK_ControlLoopPort_Stream_ID] FOREIGN KEY ([Stream_ID]) REFERENCES [dbo].[Stream] ([Stream_ID]);
+ALTER TABLE [dbo].[DASLocationHistory] ADD CONSTRAINT [FK_DASLocationHistory_DataAcquisitionSystem_ID] FOREIGN KEY ([DataAcquisitionSystem_ID]) REFERENCES [dbo].[DataAcquisitionSystem] ([DataAcquisitionSystem_ID]);
+ALTER TABLE [dbo].[DASLocationHistory] ADD CONSTRAINT [FK_DASLocationHistory_Site_ID] FOREIGN KEY ([Site_ID]) REFERENCES [dbo].[Site] ([Site_ID]);
+ALTER TABLE [dbo].[DASLocationHistory] ADD CONSTRAINT [FK_DASLocationHistory_Campaign_ID] FOREIGN KEY ([Campaign_ID]) REFERENCES [dbo].[Campaign] ([Campaign_ID]);
+ALTER TABLE [dbo].[DataAcquisitionSystem] ADD CONSTRAINT [FK_DataAcquisitionSystem_ParentSystem_ID] FOREIGN KEY ([ParentSystem_ID]) REFERENCES [dbo].[DataAcquisitionSystem] ([DataAcquisitionSystem_ID]);
+ALTER TABLE [dbo].[Dataset] ADD CONSTRAINT [FK_Dataset_CreatedByPerson_ID] FOREIGN KEY ([CreatedByPerson_ID]) REFERENCES [dbo].[Person] ([Person_ID]);
+ALTER TABLE [dbo].[DatasetChannel] ADD CONSTRAINT [FK_DatasetChannel_Dataset_ID] FOREIGN KEY ([Dataset_ID]) REFERENCES [dbo].[Dataset] ([Dataset_ID]);
+ALTER TABLE [dbo].[DatasetChannel] ADD CONSTRAINT [FK_DatasetChannel_Channel_ID] FOREIGN KEY ([Channel_ID]) REFERENCES [dbo].[Channel] ([Stream_ID]);
+ALTER TABLE [dbo].[DatasetShare] ADD CONSTRAINT [FK_DatasetShare_Dataset_ID] FOREIGN KEY ([Dataset_ID]) REFERENCES [dbo].[Dataset] ([Dataset_ID]);
+ALTER TABLE [dbo].[EquipmentLocationHistory] ADD CONSTRAINT [FK_EquipmentLocationHistory_Equipment_ID] FOREIGN KEY ([Equipment_ID]) REFERENCES [dbo].[Equipment] ([Equipment_ID]);
+ALTER TABLE [dbo].[EquipmentLocationHistory] ADD CONSTRAINT [FK_EquipmentLocationHistory_SamplingPoint_ID] FOREIGN KEY ([SamplingPoint_ID]) REFERENCES [dbo].[SamplingPoint] ([SamplingPoint_ID]);
+ALTER TABLE [dbo].[EquipmentLocationHistory] ADD CONSTRAINT [FK_EquipmentLocationHistory_Campaign_ID] FOREIGN KEY ([Campaign_ID]) REFERENCES [dbo].[Campaign] ([Campaign_ID]);
+ALTER TABLE [dbo].[EquipmentWiringHistory] ADD CONSTRAINT [FK_EquipmentWiringHistory_Equipment_ID] FOREIGN KEY ([Equipment_ID]) REFERENCES [dbo].[Equipment] ([Equipment_ID]);
+ALTER TABLE [dbo].[EquipmentWiringHistory] ADD CONSTRAINT [FK_EquipmentWiringHistory_SignalInterface_ID] FOREIGN KEY ([SignalInterface_ID]) REFERENCES [dbo].[SignalInterface] ([SignalInterface_ID]);
+ALTER TABLE [dbo].[EquipmentWiringHistory] ADD CONSTRAINT [FK_EquipmentWiringHistory_SignalInterfacePort_ID] FOREIGN KEY ([SignalInterfacePort_ID]) REFERENCES [dbo].[SignalInterfacePort] ([SignalInterfacePort_ID]);
+ALTER TABLE [dbo].[Event] ADD CONSTRAINT [FK_Event_Channel_ID] FOREIGN KEY ([Channel_ID]) REFERENCES [dbo].[Channel] ([Stream_ID]);
+ALTER TABLE [dbo].[Event] ADD CONSTRAINT [FK_Event_Equipment_ID] FOREIGN KEY ([Equipment_ID]) REFERENCES [dbo].[Equipment] ([Equipment_ID]);
+ALTER TABLE [dbo].[Event] ADD CONSTRAINT [FK_Event_SignalInterface_ID] FOREIGN KEY ([SignalInterface_ID]) REFERENCES [dbo].[SignalInterface] ([SignalInterface_ID]);
+ALTER TABLE [dbo].[Event] ADD CONSTRAINT [FK_Event_DataAcquisitionSystem_ID] FOREIGN KEY ([DataAcquisitionSystem_ID]) REFERENCES [dbo].[DataAcquisitionSystem] ([DataAcquisitionSystem_ID]);
+ALTER TABLE [dbo].[Event] ADD CONSTRAINT [FK_Event_SamplingPoint_ID] FOREIGN KEY ([SamplingPoint_ID]) REFERENCES [dbo].[SamplingPoint] ([SamplingPoint_ID]);
+ALTER TABLE [dbo].[Event] ADD CONSTRAINT [FK_Event_ProcessUnit_ID] FOREIGN KEY ([ProcessUnit_ID]) REFERENCES [dbo].[ProcessUnit] ([ProcessUnit_ID]);
+ALTER TABLE [dbo].[Event] ADD CONSTRAINT [FK_Event_Site_ID] FOREIGN KEY ([Site_ID]) REFERENCES [dbo].[Site] ([Site_ID]);
+ALTER TABLE [dbo].[Event] ADD CONSTRAINT [FK_Event_Campaign_ID] FOREIGN KEY ([Campaign_ID]) REFERENCES [dbo].[Campaign] ([Campaign_ID]);
+ALTER TABLE [dbo].[Event] ADD CONSTRAINT [FK_Event_PerformedByPerson_ID] FOREIGN KEY ([PerformedByPerson_ID]) REFERENCES [dbo].[Person] ([Person_ID]);
+ALTER TABLE [dbo].[Event] ADD CONSTRAINT [FK_Event_RecordedByPerson_ID] FOREIGN KEY ([RecordedByPerson_ID]) REFERENCES [dbo].[Person] ([Person_ID]);
+ALTER TABLE [dbo].[LabAnalysis] ADD CONSTRAINT [FK_LabAnalysis_LabExperiment_ID] FOREIGN KEY ([LabExperiment_ID]) REFERENCES [dbo].[LabExperiment] ([LabExperiment_ID]);
+ALTER TABLE [dbo].[LabAnalysis] ADD CONSTRAINT [FK_LabAnalysis_AnalysisSeries_ID] FOREIGN KEY ([AnalysisSeries_ID]) REFERENCES [dbo].[AnalysisSeries] ([Stream_ID]);
+ALTER TABLE [dbo].[LabAnalysis] ADD CONSTRAINT [FK_LabAnalysis_Sample_ID] FOREIGN KEY ([Sample_ID]) REFERENCES [dbo].[Sample] ([Sample_ID]);
+ALTER TABLE [dbo].[LabAnalysis] ADD CONSTRAINT [FK_LabAnalysis_ReviewedByPerson_ID] FOREIGN KEY ([ReviewedByPerson_ID]) REFERENCES [dbo].[Person] ([Person_ID]);
+ALTER TABLE [dbo].[LabAnalysis] ADD CONSTRAINT [FK_LabAnalysis_Laboratory_ID] FOREIGN KEY ([Laboratory_ID]) REFERENCES [dbo].[Laboratory] ([Laboratory_ID]);
+ALTER TABLE [dbo].[LabAnalysis] ADD CONSTRAINT [FK_LabAnalysis_Equipment_ID] FOREIGN KEY ([Equipment_ID]) REFERENCES [dbo].[Equipment] ([Equipment_ID]);
+ALTER TABLE [dbo].[LabAnalysis] ADD CONSTRAINT [FK_LabAnalysis_AnalystPerson_ID] FOREIGN KEY ([AnalystPerson_ID]) REFERENCES [dbo].[Person] ([Person_ID]);
+ALTER TABLE [dbo].[LabExperiment] ADD CONSTRAINT [FK_LabExperiment_Campaign_ID] FOREIGN KEY ([Campaign_ID]) REFERENCES [dbo].[Campaign] ([Campaign_ID]);
+ALTER TABLE [dbo].[LabExperiment] ADD CONSTRAINT [FK_LabExperiment_CreatedByPerson_ID] FOREIGN KEY ([CreatedByPerson_ID]) REFERENCES [dbo].[Person] ([Person_ID]);
+ALTER TABLE [dbo].[LabExperiment] ADD CONSTRAINT [FK_LabExperiment_LabPanel_ID] FOREIGN KEY ([LabPanel_ID]) REFERENCES [dbo].[LabPanel] ([LabPanel_ID]);
+ALTER TABLE [dbo].[LabExperiment] ADD CONSTRAINT [FK_LabExperiment_Event_ID] FOREIGN KEY ([Event_ID]) REFERENCES [dbo].[Event] ([Event_ID]);
+ALTER TABLE [dbo].[LabPanel] ADD CONSTRAINT [FK_LabPanel_CreatedByPerson_ID] FOREIGN KEY ([CreatedByPerson_ID]) REFERENCES [dbo].[Person] ([Person_ID]);
+ALTER TABLE [dbo].[LabPanel] ADD CONSTRAINT [FK_LabPanel_DefaultSampleEquipment_ID] FOREIGN KEY ([DefaultSampleEquipment_ID]) REFERENCES [dbo].[Equipment] ([Equipment_ID]);
+ALTER TABLE [dbo].[LabPanelSeries] ADD CONSTRAINT [FK_LabPanelSeries_LabPanel_ID] FOREIGN KEY ([LabPanel_ID]) REFERENCES [dbo].[LabPanel] ([LabPanel_ID]);
+ALTER TABLE [dbo].[LabPanelSeries] ADD CONSTRAINT [FK_LabPanelSeries_AnalysisSeries_ID] FOREIGN KEY ([AnalysisSeries_ID]) REFERENCES [dbo].[AnalysisSeries] ([Stream_ID]);
+ALTER TABLE [dbo].[Laboratory] ADD CONSTRAINT [FK_Laboratory_Site_ID] FOREIGN KEY ([Site_ID]) REFERENCES [dbo].[Site] ([Site_ID]);
+ALTER TABLE [dbo].[Observation] ADD CONSTRAINT [FK_Observation_Channel_ID] FOREIGN KEY ([Channel_ID]) REFERENCES [dbo].[Channel] ([Stream_ID]);
+ALTER TABLE [dbo].[Observation] ADD CONSTRAINT [FK_Observation_LabAnalysis_ID] FOREIGN KEY ([LabAnalysis_ID]) REFERENCES [dbo].[LabAnalysis] ([LabAnalysis_ID]);
+ALTER TABLE [dbo].[ProcessUnit] ADD CONSTRAINT [FK_ProcessUnit_Site_ID] FOREIGN KEY ([Site_ID]) REFERENCES [dbo].[Site] ([Site_ID]);
+ALTER TABLE [dbo].[ProcessUnit] ADD CONSTRAINT [FK_ProcessUnit_Parent_ID] FOREIGN KEY ([Parent_ID]) REFERENCES [dbo].[ProcessUnit] ([ProcessUnit_ID]);
+ALTER TABLE [dbo].[ProcessingLineage] ADD CONSTRAINT [FK_ProcessingLineage_ProcessingStep_ID] FOREIGN KEY ([ProcessingStep_ID]) REFERENCES [dbo].[ProcessingStep] ([ProcessingStep_ID]);
+ALTER TABLE [dbo].[ProcessingLineage] ADD CONSTRAINT [FK_ProcessingLineage_Stream_ID] FOREIGN KEY ([Stream_ID]) REFERENCES [dbo].[Stream] ([Stream_ID]);
+ALTER TABLE [dbo].[ProcessingStep] ADD CONSTRAINT [FK_ProcessingStep_ExecutedByPerson_ID] FOREIGN KEY ([ExecutedByPerson_ID]) REFERENCES [dbo].[Person] ([Person_ID]);
+ALTER TABLE [dbo].[ProcessingStep] ADD CONSTRAINT [FK_ProcessingStep_Dataset_ID] FOREIGN KEY ([Dataset_ID]) REFERENCES [dbo].[Dataset] ([Dataset_ID]);
+ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [FK_Sample_ParentSample_ID] FOREIGN KEY ([ParentSample_ID]) REFERENCES [dbo].[Sample] ([Sample_ID]);
+ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [FK_Sample_SamplingPoint_ID] FOREIGN KEY ([SamplingPoint_ID]) REFERENCES [dbo].[SamplingPoint] ([SamplingPoint_ID]);
+ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [FK_Sample_SampledByPerson_ID] FOREIGN KEY ([SampledByPerson_ID]) REFERENCES [dbo].[Person] ([Person_ID]);
+ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [FK_Sample_Campaign_ID] FOREIGN KEY ([Campaign_ID]) REFERENCES [dbo].[Campaign] ([Campaign_ID]);
+ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [FK_Sample_SampleEquipment_ID] FOREIGN KEY ([SampleEquipment_ID]) REFERENCES [dbo].[Equipment] ([Equipment_ID]);
+ALTER TABLE [dbo].[SamplingPoint] ADD CONSTRAINT [FK_SamplingPoint_Site_ID] FOREIGN KEY ([Site_ID]) REFERENCES [dbo].[Site] ([Site_ID]);
+ALTER TABLE [dbo].[SamplingPoint] ADD CONSTRAINT [FK_SamplingPoint_ProcessUnit_ID] FOREIGN KEY ([ProcessUnit_ID]) REFERENCES [dbo].[ProcessUnit] ([ProcessUnit_ID]);
+ALTER TABLE [dbo].[SamplingPoint] ADD CONSTRAINT [FK_SamplingPoint_CreatedByCampaign_ID] FOREIGN KEY ([CreatedByCampaign_ID]) REFERENCES [dbo].[Campaign] ([Campaign_ID]);
+ALTER TABLE [dbo].[SignalInterface] ADD CONSTRAINT [FK_SignalInterface_DataAcquisitionSystem_ID] FOREIGN KEY ([DataAcquisitionSystem_ID]) REFERENCES [dbo].[DataAcquisitionSystem] ([DataAcquisitionSystem_ID]);
+ALTER TABLE [dbo].[SignalInterfacePort] ADD CONSTRAINT [FK_SignalInterfacePort_SignalInterface_ID] FOREIGN KEY ([SignalInterface_ID]) REFERENCES [dbo].[SignalInterface] ([SignalInterface_ID]);
+ALTER TABLE [dbo].[Site] ADD CONSTRAINT [FK_Site_Watershed_ID] FOREIGN KEY ([Watershed_ID]) REFERENCES [dbo].[Watershed] ([Watershed_ID]);
+ALTER TABLE [dbo].[Watershed] ADD CONSTRAINT [FK_Watershed_ParentWatershed_ID] FOREIGN KEY ([ParentWatershed_ID]) REFERENCES [dbo].[Watershed] ([Watershed_ID]);
+GO
+
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_ProcessingStep_Run' AND [object_id] = OBJECT_ID(N'dbo.ProcessingStep'))
     DROP INDEX [UQ_ProcessingStep_Run] ON [dbo].[ProcessingStep];
 GO
@@ -88,6 +315,8 @@ EXEC(N'ALTER SECURITY POLICY rls.OrgPolicy
     DROP BLOCK PREDICATE ON dbo.[EquipmentModelHasProcedures] AFTER UPDATE,
     DROP BLOCK PREDICATE ON dbo.[EquipmentModelHasProcedures] BEFORE UPDATE,
     DROP BLOCK PREDICATE ON dbo.[EquipmentModelHasProcedures] BEFORE DELETE,
+    ALTER BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[LabAnalysis] AFTER INSERT,
+    ALTER BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[LabAnalysis] AFTER UPDATE,
     DROP FILTER PREDICATE ON dbo.[HydrologicalCharacteristics],
     DROP BLOCK PREDICATE ON dbo.[HydrologicalCharacteristics] AFTER INSERT,
     DROP BLOCK PREDICATE ON dbo.[HydrologicalCharacteristics] AFTER UPDATE,
@@ -109,10 +338,43 @@ EXEC(N'ALTER SECURITY POLICY rls.OrgPolicy
     DROP BLOCK PREDICATE ON dbo.[ValueVector] BEFORE UPDATE');
 GO
 
-DROP FUNCTION IF EXISTS rls.fn_Procedures_write;
+DROP FUNCTION IF EXISTS rls.fn_write_LabAnalysis;
 GO
 
-DROP FUNCTION IF EXISTS rls.fn_Procedures;
+DROP FUNCTION IF EXISTS rls.fn_write_EquipmentModelHasProcedures;
+GO
+
+DROP FUNCTION IF EXISTS rls.fn_read_EquipmentModelHasProcedures;
+GO
+
+-- A model's procedure is linked once again for everyone: the links of every
+-- organization merge into one per model and procedure.
+EXEC(N'WITH ranked AS (
+    SELECT ROW_NUMBER() OVER (PARTITION BY [EquipmentModel_ID], [Procedure_ID] ORDER BY [EquipmentModelHasProcedures_ID]) AS n
+    FROM [dbo].[EquipmentModelHasProcedures]
+)
+DELETE FROM ranked WHERE n > 1');
+GO
+
+ALTER TABLE [dbo].[EquipmentModelHasProcedures] DROP CONSTRAINT
+    [FK_EquipmentModelHasProcedures_OrgId], [UQ_EquipmentModelHasProcedures_Link], [PK_EquipmentModelHasProcedures];
+GO
+
+DECLARE @emhp_default NVARCHAR(MAX) = (
+    SELECT N'ALTER TABLE [dbo].[EquipmentModelHasProcedures] DROP CONSTRAINT ' + QUOTENAME(dc.[name])
+    FROM sys.default_constraints dc
+    JOIN sys.columns c ON c.[default_object_id] = dc.[object_id] AND c.[object_id] = dc.[parent_object_id]
+    WHERE dc.[parent_object_id] = OBJECT_ID(N'dbo.EquipmentModelHasProcedures') AND c.[name] = N'OrgId'
+);
+IF @emhp_default IS NOT NULL
+    EXEC(@emhp_default);
+GO
+
+ALTER TABLE [dbo].[EquipmentModelHasProcedures] DROP COLUMN [EquipmentModelHasProcedures_ID], [OrgId];
+GO
+
+ALTER TABLE [dbo].[EquipmentModelHasProcedures] ADD
+    CONSTRAINT [PK_EquipmentModelHasProcedures] PRIMARY KEY ([EquipmentModel_ID], [Procedure_ID]);
 GO
 
 DROP FUNCTION IF EXISTS rls.fn_read_Procedures;

@@ -174,6 +174,27 @@ def test_a_row_used_by_two_organizations_stops_the_migration(scratch_db):  # noq
     assert _schema(old) == before
 
 
+def test_a_reference_to_another_organizations_row_stops_the_migration(scratch_db):  # noqa: F811
+    old = _build(scratch_db, V2100)
+    _run(
+        old,
+        STEPS
+        + """
+        INSERT INTO dbo.Organization (Name) VALUES (N'Other');
+        INSERT INTO dbo.Site (Name) VALUES (N'Ours');
+        EXEC sp_set_session_context N'OrgId', 2;
+        INSERT INTO dbo.SamplingPoint (Site_ID, SamplingPoint) VALUES (1, N'Inlet');
+        """,
+    )
+    before = _schema(old)
+
+    with pytest.raises(pyodbc.Error, match=r"another organization's rows: FK_SamplingPoint_Site_ID \(1\)\."):
+        _run(old, FORWARD)
+
+    assert _version(old) == "2.10.0"
+    assert _schema(old) == before
+
+
 def test_rollback_returns_the_manual_location_to_its_model(scratch_db):  # noqa: F811
     old = _build(scratch_db, V2100)
     _run(old, OWNED_ROWS)

@@ -681,15 +681,17 @@ Links equipment models to the parameters they can measure
 
 ### EquipmentModelHasProcedures
 
-Links equipment models to the relevant maintenance procedures
+Links equipment models to the relevant maintenance procedures. A link with no organization is curated and read by every organization; an organization adds its own links, to its own procedures or to curated ones.
 
 
 #### Fields
 
 | Field | SQL Type | Value Set | Required | Description | Constraints |
 |-------|----------|-----------|----------|-------------|-------------|
-| EquipmentModel_ID | INT **(CK-1)** | - | ✓ | <span id="EquipmentModel_ID"></span>Link to the Equipment model table | FK → [EquipmentModel.EquipmentModel_ID](#EquipmentModel) |
-| Procedure_ID | INT **(CK-2)** | [Procedures](valuesets.md#procedures) | ✓ | <span id="Procedure_ID"></span>Link to the Procedures table | FK → [Procedures.Procedure_ID](#Procedures) |
+| EquipmentModelHasProcedures_ID | INT **(PK)** | - | ✓ | <span id="EquipmentModelHasProcedures_ID"></span>Surrogate primary key | - |
+| EquipmentModel_ID | INT | - | ✓ | <span id="EquipmentModel_ID"></span>Link to the Equipment model table | FK → [EquipmentModel.EquipmentModel_ID](#EquipmentModel) |
+| Procedure_ID | INT | [Procedures](valuesets.md#procedures) | ✓ | <span id="Procedure_ID"></span>Link to the Procedures table: a curated procedure or one of the link's organization | FK → [Procedures.Procedure_ID](#Procedures) |
+| OrgId | INT | - |  | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security. NULL for a curated link every organization reads. | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="EquipmentWiringHistory"></span>
 

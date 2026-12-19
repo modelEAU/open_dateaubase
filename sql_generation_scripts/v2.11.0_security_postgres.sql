@@ -116,6 +116,13 @@ ALTER TABLE "dbo"."EquipmentLocationHistory" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "dbo"."EquipmentLocationHistory" FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_isolation ON "dbo"."EquipmentLocationHistory" FOR ALL USING ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer) WITH CHECK ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer);
 
+ALTER TABLE "dbo"."EquipmentModelHasProcedures" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "dbo"."EquipmentModelHasProcedures" FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_read ON "dbo"."EquipmentModelHasProcedures" FOR SELECT USING ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer OR "OrgId" IS NULL);
+CREATE POLICY org_insert ON "dbo"."EquipmentModelHasProcedures" FOR INSERT WITH CHECK ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer AND ("Procedure_ID" IS NULL OR EXISTS (SELECT 1 FROM "dbo"."Procedures" AS r WHERE r."Procedure_ID" = "EquipmentModelHasProcedures"."Procedure_ID" AND (r."OrgId" IS NULL OR r."OrgId" = "EquipmentModelHasProcedures"."OrgId"))));
+CREATE POLICY org_update ON "dbo"."EquipmentModelHasProcedures" FOR UPDATE USING ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer) WITH CHECK ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer AND ("Procedure_ID" IS NULL OR EXISTS (SELECT 1 FROM "dbo"."Procedures" AS r WHERE r."Procedure_ID" = "EquipmentModelHasProcedures"."Procedure_ID" AND (r."OrgId" IS NULL OR r."OrgId" = "EquipmentModelHasProcedures"."OrgId"))));
+CREATE POLICY org_delete ON "dbo"."EquipmentModelHasProcedures" FOR DELETE USING ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer);
+
 ALTER TABLE "dbo"."EquipmentWiringHistory" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "dbo"."EquipmentWiringHistory" FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_isolation ON "dbo"."EquipmentWiringHistory" FOR ALL USING ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer) WITH CHECK ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer);
@@ -126,7 +133,7 @@ CREATE POLICY org_isolation ON "dbo"."Event" FOR ALL USING ("OrgId" = NULLIF(cur
 
 ALTER TABLE "dbo"."LabAnalysis" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "dbo"."LabAnalysis" FORCE ROW LEVEL SECURITY;
-CREATE POLICY org_isolation ON "dbo"."LabAnalysis" FOR ALL USING ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer) WITH CHECK ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer);
+CREATE POLICY org_isolation ON "dbo"."LabAnalysis" FOR ALL USING ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer) WITH CHECK ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer AND ("Procedure_ID" IS NULL OR EXISTS (SELECT 1 FROM "dbo"."Procedures" AS r WHERE r."Procedure_ID" = "LabAnalysis"."Procedure_ID" AND (r."OrgId" IS NULL OR r."OrgId" = "LabAnalysis"."OrgId"))));
 
 ALTER TABLE "dbo"."LabExperiment" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "dbo"."LabExperiment" FORCE ROW LEVEL SECURITY;
@@ -208,13 +215,6 @@ CREATE POLICY org_isolation ON "dbo"."ValueBinningAxis" FOR ALL USING ("OrgId" =
 ALTER TABLE "dbo"."Watershed" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "dbo"."Watershed" FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_isolation ON "dbo"."Watershed" FOR ALL USING ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer) WITH CHECK ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer);
-
-ALTER TABLE "dbo"."EquipmentModelHasProcedures" ENABLE ROW LEVEL SECURITY;
-ALTER TABLE "dbo"."EquipmentModelHasProcedures" FORCE ROW LEVEL SECURITY;
-CREATE POLICY org_read ON "dbo"."EquipmentModelHasProcedures" FOR SELECT USING (EXISTS (SELECT 1 FROM "dbo"."Procedures" AS p WHERE p."Procedure_ID" = "EquipmentModelHasProcedures"."Procedure_ID"));
-CREATE POLICY org_insert ON "dbo"."EquipmentModelHasProcedures" FOR INSERT WITH CHECK (EXISTS (SELECT 1 FROM "dbo"."Procedures" AS p WHERE p."Procedure_ID" = "EquipmentModelHasProcedures"."Procedure_ID" AND p."OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer));
-CREATE POLICY org_update ON "dbo"."EquipmentModelHasProcedures" FOR UPDATE USING (EXISTS (SELECT 1 FROM "dbo"."Procedures" AS p WHERE p."Procedure_ID" = "EquipmentModelHasProcedures"."Procedure_ID" AND p."OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer)) WITH CHECK (EXISTS (SELECT 1 FROM "dbo"."Procedures" AS p WHERE p."Procedure_ID" = "EquipmentModelHasProcedures"."Procedure_ID" AND p."OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer));
-CREATE POLICY org_delete ON "dbo"."EquipmentModelHasProcedures" FOR DELETE USING (EXISTS (SELECT 1 FROM "dbo"."Procedures" AS p WHERE p."Procedure_ID" = "EquipmentModelHasProcedures"."Procedure_ID" AND p."OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer));
 
 ALTER TABLE "dbo"."HydrologicalCharacteristics" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "dbo"."HydrologicalCharacteristics" FORCE ROW LEVEL SECURITY;

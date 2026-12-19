@@ -94,8 +94,8 @@ class TestAnnotationStreamDDL:
         sql = render_create_script(schema, version="0.0.0", platform="mssql")
         assert (
             "ALTER TABLE [dbo].[Annotation] ADD CONSTRAINT "
-            "[FK_Annotation_Stream_ID] FOREIGN KEY ([Stream_ID]) "
-            "REFERENCES [dbo].[Stream] ([Stream_ID]);"
+            "[FK_Annotation_Stream_ID] FOREIGN KEY ([OrgId], [Stream_ID]) "
+            "REFERENCES [dbo].[Stream] ([OrgId], [Stream_ID]);"
         ) in sql
 
     def test_generated_ddl_emits_stream_time_index(self, schema):

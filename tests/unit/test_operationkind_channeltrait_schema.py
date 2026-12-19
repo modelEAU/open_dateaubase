@@ -130,8 +130,8 @@ class TestRenderedDDL:
     def test_channel_trait_both_fks_rendered(self, sql):
         assert (
             "ALTER TABLE [dbo].[ChannelTrait] ADD CONSTRAINT "
-            "[FK_ChannelTrait_Stream_ID] FOREIGN KEY ([Stream_ID]) "
-            "REFERENCES [dbo].[Stream] ([Stream_ID]);"
+            "[FK_ChannelTrait_Stream_ID] FOREIGN KEY ([OrgId], [Stream_ID]) "
+            "REFERENCES [dbo].[Stream] ([OrgId], [Stream_ID]);"
         ) in sql
         assert (
             "ALTER TABLE [dbo].[ChannelTrait] ADD CONSTRAINT "

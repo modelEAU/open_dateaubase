@@ -135,6 +135,6 @@ class TestRenderedDDL:
     def test_reviewed_by_person_fk_rendered(self, sql):
         assert (
             "ALTER TABLE [dbo].[LabAnalysis] ADD CONSTRAINT "
-            "[FK_LabAnalysis_ReviewedByPerson_ID] FOREIGN KEY ([ReviewedByPerson_ID]) "
-            "REFERENCES [dbo].[Person] ([Person_ID]);"
+            "[FK_LabAnalysis_ReviewedByPerson_ID] FOREIGN KEY ([ReviewedByPerson_ID], [OrgId]) "
+            "REFERENCES [dbo].[Person] ([Person_ID], [OrgId]);"
         ) in sql

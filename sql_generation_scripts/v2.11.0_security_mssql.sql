@@ -46,6 +46,15 @@ AS RETURN
        OR EXISTS (SELECT 1 WHERE @Organization_ID = CAST(SESSION_CONTEXT(N'OrgId') AS int));
 GO
 
+CREATE FUNCTION rls.fn_read_EquipmentModelHasProcedures(@OrgId int)
+RETURNS TABLE
+WITH SCHEMABINDING
+AS RETURN
+    SELECT 1 AS allowed
+    WHERE @OrgId = CAST(SESSION_CONTEXT(N'OrgId') AS int)
+       OR @OrgId IS NULL;
+GO
+
 CREATE FUNCTION rls.fn_read_Observation(@OrgId int, @Channel_ID INT, @Timestamp DATETIME2(7))
 RETURNS TABLE
 WITH SCHEMABINDING
@@ -93,26 +102,6 @@ AS RETURN
     WHERE p.[Observation_ID] = @Observation_ID;
 GO
 
-CREATE FUNCTION rls.fn_Procedures(@Procedure_ID INT)
-RETURNS TABLE
-WITH SCHEMABINDING
-AS RETURN
-    SELECT 1 AS allowed
-    FROM dbo.[Procedures] AS p
-    CROSS APPLY rls.fn_read_Procedures(p.[OrgId])
-    WHERE p.[Procedure_ID] = @Procedure_ID;
-GO
-
-CREATE FUNCTION rls.fn_Procedures_write(@Procedure_ID INT)
-RETURNS TABLE
-WITH SCHEMABINDING
-AS RETURN
-    SELECT 1 AS allowed
-    FROM dbo.[Procedures] AS p
-    CROSS APPLY rls.fn_org(p.[OrgId])
-    WHERE p.[Procedure_ID] = @Procedure_ID;
-GO
-
 CREATE FUNCTION rls.fn_ValueBinningAxis(@ValueBinningAxis_ID INT)
 RETURNS TABLE
 WITH SCHEMABINDING
@@ -131,6 +120,24 @@ AS RETURN
     FROM dbo.[Watershed] AS p
     CROSS APPLY rls.fn_org(p.[OrgId])
     WHERE p.[Watershed_ID] = @Watershed_ID;
+GO
+
+CREATE FUNCTION rls.fn_write_EquipmentModelHasProcedures(@OrgId int, @Procedure_ID INT)
+RETURNS TABLE
+WITH SCHEMABINDING
+AS RETURN
+    SELECT 1 AS allowed
+    WHERE @OrgId = CAST(SESSION_CONTEXT(N'OrgId') AS int)
+      AND (@Procedure_ID IS NULL OR EXISTS (SELECT 1 FROM dbo.[Procedures] AS r WHERE r.[Procedure_ID] = @Procedure_ID AND (r.[OrgId] IS NULL OR r.[OrgId] = @OrgId)));
+GO
+
+CREATE FUNCTION rls.fn_write_LabAnalysis(@OrgId int, @Procedure_ID INT)
+RETURNS TABLE
+WITH SCHEMABINDING
+AS RETURN
+    SELECT 1 AS allowed
+    WHERE @OrgId = CAST(SESSION_CONTEXT(N'OrgId') AS int)
+      AND (@Procedure_ID IS NULL OR EXISTS (SELECT 1 FROM dbo.[Procedures] AS r WHERE r.[Procedure_ID] = @Procedure_ID AND (r.[OrgId] IS NULL OR r.[OrgId] = @OrgId)));
 GO
 
 CREATE SECURITY POLICY rls.OrgPolicy
@@ -220,6 +227,11 @@ CREATE SECURITY POLICY rls.OrgPolicy
     ADD FILTER PREDICATE rls.fn_org([OrgId]) ON dbo.[EquipmentLocationHistory],
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[EquipmentLocationHistory] AFTER INSERT,
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[EquipmentLocationHistory] AFTER UPDATE,
+    ADD FILTER PREDICATE rls.fn_read_EquipmentModelHasProcedures([OrgId]) ON dbo.[EquipmentModelHasProcedures],
+    ADD BLOCK PREDICATE rls.fn_write_EquipmentModelHasProcedures([OrgId], [Procedure_ID]) ON dbo.[EquipmentModelHasProcedures] AFTER INSERT,
+    ADD BLOCK PREDICATE rls.fn_write_EquipmentModelHasProcedures([OrgId], [Procedure_ID]) ON dbo.[EquipmentModelHasProcedures] AFTER UPDATE,
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[EquipmentModelHasProcedures] BEFORE UPDATE,
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[EquipmentModelHasProcedures] BEFORE DELETE,
     ADD FILTER PREDICATE rls.fn_org([OrgId]) ON dbo.[EquipmentWiringHistory],
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[EquipmentWiringHistory] AFTER INSERT,
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[EquipmentWiringHistory] AFTER UPDATE,
@@ -227,8 +239,8 @@ CREATE SECURITY POLICY rls.OrgPolicy
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Event] AFTER INSERT,
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Event] AFTER UPDATE,
     ADD FILTER PREDICATE rls.fn_org([OrgId]) ON dbo.[LabAnalysis],
-    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[LabAnalysis] AFTER INSERT,
-    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[LabAnalysis] AFTER UPDATE,
+    ADD BLOCK PREDICATE rls.fn_write_LabAnalysis([OrgId], [Procedure_ID]) ON dbo.[LabAnalysis] AFTER INSERT,
+    ADD BLOCK PREDICATE rls.fn_write_LabAnalysis([OrgId], [Procedure_ID]) ON dbo.[LabAnalysis] AFTER UPDATE,
     ADD FILTER PREDICATE rls.fn_org([OrgId]) ON dbo.[LabExperiment],
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[LabExperiment] AFTER INSERT,
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[LabExperiment] AFTER UPDATE,
@@ -289,11 +301,6 @@ CREATE SECURITY POLICY rls.OrgPolicy
     ADD FILTER PREDICATE rls.fn_org([OrgId]) ON dbo.[Watershed],
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Watershed] AFTER INSERT,
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Watershed] AFTER UPDATE,
-    ADD FILTER PREDICATE rls.fn_Procedures([Procedure_ID]) ON dbo.[EquipmentModelHasProcedures],
-    ADD BLOCK PREDICATE rls.fn_Procedures_write([Procedure_ID]) ON dbo.[EquipmentModelHasProcedures] AFTER INSERT,
-    ADD BLOCK PREDICATE rls.fn_Procedures_write([Procedure_ID]) ON dbo.[EquipmentModelHasProcedures] AFTER UPDATE,
-    ADD BLOCK PREDICATE rls.fn_Procedures_write([Procedure_ID]) ON dbo.[EquipmentModelHasProcedures] BEFORE UPDATE,
-    ADD BLOCK PREDICATE rls.fn_Procedures_write([Procedure_ID]) ON dbo.[EquipmentModelHasProcedures] BEFORE DELETE,
     ADD FILTER PREDICATE rls.fn_Watershed([Watershed_ID]) ON dbo.[HydrologicalCharacteristics],
     ADD BLOCK PREDICATE rls.fn_Watershed([Watershed_ID]) ON dbo.[HydrologicalCharacteristics] AFTER INSERT,
     ADD BLOCK PREDICATE rls.fn_Watershed([Watershed_ID]) ON dbo.[HydrologicalCharacteristics] AFTER UPDATE,

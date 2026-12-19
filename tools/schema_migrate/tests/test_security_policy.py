@@ -115,3 +115,50 @@ def test_unshared_tables_need_no_delete_or_pre_update_block():
     sql = render_security_policy_script(SCHEMA)
     assert "BEFORE DELETE" not in sql
     assert "BEFORE UPDATE" not in sql
+
+
+REFERRING = {
+    "Shared": CURATED["Owner"],
+    "Ref": _table(
+        "Ref",
+        [
+            {"name": "Ref_ID", "logical_type": "integer"},
+            {"name": "OrgId", "logical_type": "integer", "nullable": False},
+            {"name": "Owner_ID", "logical_type": "integer", "foreign_key": {"table": "Shared", "column": "Owner_ID"}},
+        ],
+    ),
+}
+
+
+def test_a_reference_to_shared_rows_may_point_at_unowned_or_own_rows_only():
+    sql = render_security_policy_script(REFERRING)
+    assert "CREATE FUNCTION rls.fn_write_Ref(@OrgId int, @Owner_ID INT)" in sql
+    assert (
+        "AND (@Owner_ID IS NULL OR EXISTS (SELECT 1 FROM dbo.[Shared] AS r WHERE r.[Owner_ID] = @Owner_ID"
+        " AND (r.[OrgId] IS NULL OR r.[OrgId] = @OrgId)));"
+    ) in sql
+    assert "ADD FILTER PREDICATE rls.fn_org([OrgId]) ON dbo.[Ref]" in sql
+    assert "ADD BLOCK PREDICATE rls.fn_write_Ref([OrgId], [Owner_ID]) ON dbo.[Ref] AFTER INSERT" in sql
+    assert "ADD BLOCK PREDICATE rls.fn_write_Ref([OrgId], [Owner_ID]) ON dbo.[Ref] AFTER UPDATE" in sql
+    assert "ON dbo.[Ref] BEFORE" not in sql
+
+
+def test_postgres_checks_a_reference_to_shared_rows_on_write():
+    sql = render_security_policy_script(REFERRING, "postgres")
+    check = (
+        '("Owner_ID" IS NULL OR EXISTS (SELECT 1 FROM "dbo"."Shared" AS r WHERE r."Owner_ID" = "Ref"."Owner_ID" '
+        'AND (r."OrgId" IS NULL OR r."OrgId" = "Ref"."OrgId")))'
+    )
+    assert 'CREATE POLICY org_isolation ON "dbo"."Ref" FOR ALL USING ("OrgId" = ' in sql
+    assert f"::integer AND {check});" in sql
+
+
+def test_shared_table_referring_to_shared_rows_guards_the_old_row_with_its_own_org():
+    schema = {**REFERRING, "Ref": {"table": {**REFERRING["Ref"]["table"], "row_level_security": {"shared_when_unowned": True}}}}
+    schema["Ref"]["table"]["columns"] = [
+        {**c, "nullable": True} if c["name"] == "OrgId" else c for c in schema["Ref"]["table"]["columns"]
+    ]
+    sql = render_security_policy_script(schema)
+    assert "ADD BLOCK PREDICATE rls.fn_write_Ref([OrgId], [Owner_ID]) ON dbo.[Ref] AFTER INSERT" in sql
+    assert "ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Ref] BEFORE UPDATE" in sql
+    assert "ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Ref] BEFORE DELETE" in sql

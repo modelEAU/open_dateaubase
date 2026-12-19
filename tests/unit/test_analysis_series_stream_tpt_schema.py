@@ -95,8 +95,8 @@ class TestAnalysisSeriesSharedPKDDL:
         # column carrying BOTH a PK and an FK still emits the FK.
         assert (
             "ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT "
-            "[FK_AnalysisSeries_Stream_ID] FOREIGN KEY ([Stream_ID]) "
-            "REFERENCES [dbo].[Stream] ([Stream_ID]);"
+            "[FK_AnalysisSeries_Stream_ID] FOREIGN KEY ([OrgId], [Stream_ID]) "
+            "REFERENCES [dbo].[Stream] ([OrgId], [Stream_ID]);"
         ) in sql
 
         # The identity uniqueness constraint survives, minus ProcessingKind_ID

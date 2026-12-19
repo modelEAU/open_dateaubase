@@ -137,6 +137,12 @@ Controlled vocabularies (such as `CampaignKind`, `ChannelKind`, `PersonRole`, `S
 
 Organization-owned tables declare an `OrgId` column referencing `Organization(Organization_ID)`. Tables that permit cross-organization read sharing (such as `Channel`, `Observation`, `AnalysisSeries`, `Dataset`) also declare `row_level_security.shared_read`, specifying the `columns` passed to the inline table-valued predicate function and the `exists` SQL predicate. A table whose `OrgId` is nullable declares `row_level_security.shared_when_unowned: true`: rows without an organization are curated in `seed_data`, every organization reads them, and none can write them. A table without `OrgId` that belongs to an owned row declares `row_level_security.parent`; it is visible and writable exactly when its parent row is. `tools/schema_migrate/render.py` uses this metadata to generate `v{version}_security_{platform}.sql`.
 
+A row never references another organization's row, and the generator derives the keys that guarantee it, so the dictionary states each reference as a plain `foreign_key`:
+
+- A foreign key from a table whose `OrgId` is required to another such table is rendered as a composite key over `(OrgId, <column>)`, under the same name. The referenced table gets the unique key `UQ_<Table>_Org` over `(OrgId, <primary key>)`, unless it declares one over those two columns. A NULL reference is not checked.
+- A foreign key to a `shared_when_unowned` table is checked by the security policy on write: it may reference a row without an organization or one of the writing row's organization.
+- A table whose `OrgId` may be NULL cannot reference a table whose `OrgId` is required; generation fails.
+
 ---
 
 ## Naming Conventions

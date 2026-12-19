@@ -4,7 +4,6 @@ import pytest
 
 from tools.schema_migrate.diff import SchemaDiff, diff_schemas, diff_views
 from tools.schema_migrate.render import (
-    LOGICAL_TYPE_MAP,
     _render_create_index,
     render_column_def,
     render_column_type,
@@ -592,3 +591,86 @@ def test_added_computed_column_with_composite_fk_separates_batch_with_go_and_dro
     drop_fk_pos = rbk.index("DROP CONSTRAINT [FK_Child_Parent]")
     drop_col_pos = rbk.index("DROP COLUMN [CompA]")
     assert drop_fk_pos < drop_col_pos
+
+
+def _org_table(name: str, *columns: dict, org_nullable: bool = False, **extra) -> dict:
+    return {
+        "table": {
+            "name": name,
+            "columns": [
+                {"name": f"{name}_ID", "logical_type": "integer", "nullable": False},
+                {"name": "OrgId", "logical_type": "integer", "nullable": org_nullable},
+                *columns,
+            ],
+            "primary_key": [f"{name}_ID"],
+            **extra,
+        }
+    }
+
+
+def _ref(column: str, table: str, **fk) -> dict:
+    return {"name": column, "logical_type": "integer", "foreign_key": {"table": table, "column": f"{table}_ID", **fk}}
+
+
+class TestTenantKeys:
+    def test_reference_between_organization_rows_stays_in_one_organization(self):
+        from tools.schema_migrate.render import render_create_script
+
+        schema = {"Site": _org_table("Site"), "Sample": _org_table("Sample", _ref("Site_ID", "Site"))}
+        sql = render_create_script(schema, "0.0.0", "mssql")
+        assert "CONSTRAINT [UQ_Site_Org] UNIQUE ([OrgId], [Site_ID])" in sql
+        assert (
+            "ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [FK_Sample_Site_ID] "
+            "FOREIGN KEY ([OrgId], [Site_ID]) REFERENCES [dbo].[Site] ([OrgId], [Site_ID]);"
+        ) in sql
+
+    def test_declared_organization_key_is_reused_in_its_column_order(self):
+        from tools.schema_migrate.render import tenant_keys
+
+        person = _org_table("Person", unique_constraints=[{"name": "UQ_Person_Person_Org", "columns": ["Person_ID", "OrgId"]}])
+        out = tenant_keys({"Person": person, "Event": _org_table("Event", _ref("By_ID", "Person"))})
+        assert [u["name"] for u in out["Person"]["table"]["unique_constraints"]] == ["UQ_Person_Person_Org"]
+        assert out["Event"]["table"]["foreign_keys"] == [
+            {"name": "FK_Event_By_ID", "columns": ["By_ID", "OrgId"], "ref_table": "Person", "ref_columns": ["Person_ID", "OrgId"]}
+        ]
+
+    def test_global_and_shared_tables_keep_plain_keys(self):
+        from tools.schema_migrate.render import tenant_keys
+
+        unit = {"table": {"name": "Unit", "columns": [{"name": "Unit_ID", "logical_type": "integer"}], "primary_key": ["Unit_ID"]}}
+        method = _org_table("Method", org_nullable=True, row_level_security={"shared_when_unowned": True})
+        schema = {"Unit": unit, "Method": method, "Run": _org_table("Run", _ref("Unit_ID", "Unit"), _ref("Method_ID", "Method"))}
+        assert tenant_keys(schema) == schema
+
+    def test_tenant_keys_is_idempotent_and_keeps_the_input(self):
+        from tools.schema_migrate.render import tenant_keys
+
+        schema = {"Site": _org_table("Site"), "Sample": _org_table("Sample", _ref("Site_ID", "Site", constraint_name="FK_x"))}
+        once = tenant_keys(schema)
+        assert once["Sample"]["table"]["foreign_keys"][0]["name"] == "FK_x"
+        assert tenant_keys(once) == once
+        assert "foreign_key" in schema["Sample"]["table"]["columns"][2]
+
+    def test_table_with_optional_organization_cannot_reference_owned_rows(self):
+        from tools.schema_migrate.render import tenant_keys
+
+        schema = {"Site": _org_table("Site"), "Link": _org_table("Link", _ref("Site_ID", "Site"), org_nullable=True)}
+        with pytest.raises(ValueError, match="Link.Site_ID"):
+            tenant_keys(schema)
+
+    def test_migration_differ_sees_the_composite_key(self):
+        from tools.schema_migrate.render import tenant_keys
+
+        old = {"Site": _org_table("Site"), "Sample": _org_table("Sample", {"name": "Site_ID", "logical_type": "integer"})}
+        new = {"Site": _org_table("Site"), "Sample": _org_table("Sample", _ref("Site_ID", "Site"))}
+        diff = diff_schemas(tenant_keys(old), tenant_keys(new))
+        assert [fk["constraint_name"] for fk in diff.new_fks["Sample"]] == ["FK_Sample_Site_ID"]
+        assert [u["name"] for u in diff.new_unique_constraints["Site"]] == ["UQ_Site_Org"]
+
+    def test_an_older_database_was_created_without_the_composite_key(self):
+        from tools.schema_migrate.render import derives_tenant_keys, tenant_keys
+
+        assert not derives_tenant_keys("2.10.0") and derives_tenant_keys("2.11.0") and derives_tenant_keys("3.0.0")
+        schema = {"Site": _org_table("Site"), "Sample": _org_table("Sample", _ref("Site_ID", "Site"))}
+        diff = diff_schemas(schema, tenant_keys(schema))
+        assert [fk["columns"] for fk in diff.new_fks["Sample"]] == [["OrgId", "Site_ID"]]

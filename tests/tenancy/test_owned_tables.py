@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
+import pyodbc
 import pytest
 from fastapi.testclient import TestClient
 
@@ -59,9 +60,8 @@ def test_dictionary_marks_the_expected_tables():
         "ValueBin",
         "LandUse",
         "HydrologicalCharacteristics",
-        "EquipmentModelHasProcedures",
     }
-    assert CURATED == {"Procedures"}
+    assert CURATED == {"Procedures", "EquipmentModelHasProcedures"}
     assert {"Unit", "Parameter", "SiteKind", "EquipmentModel"} <= set(GLOBAL)
 
 
@@ -237,6 +237,97 @@ def test_an_organization_edits_its_own_procedure(fresh_org):
         assert own[1] == fresh_org
         assert cur.execute("UPDATE dbo.Procedures SET ProcedureName = N'Still ours' WHERE Procedure_ID = ?", own[0]).rowcount == 1
         assert cur.execute("DELETE FROM dbo.Procedures WHERE Procedure_ID = ?", own[0]).rowcount == 1
+    finally:
+        conn.rollback()
+        conn.close()
+
+
+LINK = "INSERT INTO dbo.EquipmentModelHasProcedures (EquipmentModel_ID, Procedure_ID) OUTPUT INSERTED.OrgId VALUES (?, ?)"
+
+
+def _a_model(conn) -> int:
+    row = conn.cursor().execute("SELECT TOP (1) EquipmentModel_ID FROM dbo.EquipmentModel").fetchone()
+    if row is None:
+        pytest.skip("no equipment model seeded")
+    return row[0]
+
+
+def test_an_organization_links_shared_and_own_procedures_for_itself(fresh_org):
+    conn = database.get_connection(fresh_org)
+    try:
+        cur, model = conn.cursor(), _a_model(conn)
+        shared = cur.execute(SHARED_PROCEDURE).fetchone()[0]
+        own = cur.execute("INSERT INTO dbo.Procedures (ProcedureName) OUTPUT INSERTED.Procedure_ID VALUES (N'Ours')").fetchone()[0]
+        assert cur.execute(LINK, model, shared).fetchone()[0] == fresh_org
+        assert cur.execute(LINK, model, own).fetchone()[0] == fresh_org
+        with pytest.raises(DatabaseError):
+            cur.execute(LINK, model, own)
+    finally:
+        conn.rollback()
+        conn.close()
+
+
+def test_a_model_link_to_another_organizations_procedure_is_refused(demo_org, fresh_org):
+    theirs = database.get_connection(fresh_org)
+    foreign = theirs.cursor().execute(
+        "INSERT INTO dbo.Procedures (ProcedureName) OUTPUT INSERTED.Procedure_ID VALUES (N'Theirs')"
+    ).fetchone()[0]
+    theirs.commit()
+    ours = database.get_connection(demo_org)
+    try:
+        with pytest.raises(DatabaseError):
+            ours.cursor().execute(LINK, _a_model(ours), foreign)
+    finally:
+        ours.rollback()
+        ours.close()
+        theirs.cursor().execute("DELETE FROM dbo.Procedures WHERE Procedure_ID = ?", foreign)
+        theirs.commit()
+        theirs.close()
+
+
+@pytest.fixture
+def shared_link(odbc_str):
+    """A curated model-procedure link, written with the policy off as the seed would."""
+    raw = pyodbc.connect(odbc_str, autocommit=False)
+    model = raw.execute("SELECT TOP (1) EquipmentModel_ID FROM dbo.EquipmentModel").fetchone()
+    if model is None:
+        raw.close()
+        pytest.skip("no equipment model seeded")
+    raw.execute("ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = OFF)")
+    shared = raw.execute(SHARED_PROCEDURE).fetchone()[0]
+    link = raw.execute(
+        "INSERT INTO dbo.EquipmentModelHasProcedures (EquipmentModel_ID, Procedure_ID, OrgId)"
+        " OUTPUT INSERTED.EquipmentModelHasProcedures_ID VALUES (?, ?, NULL)",
+        model[0],
+        shared,
+    ).fetchone()[0]
+    raw.execute("ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON)")
+    raw.commit()
+    yield link
+    raw.execute("ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = OFF)")
+    raw.execute("DELETE FROM dbo.EquipmentModelHasProcedures WHERE EquipmentModelHasProcedures_ID = ?", link)
+    raw.execute("ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON)")
+    raw.commit()
+    raw.close()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "DELETE FROM dbo.EquipmentModelHasProcedures WHERE EquipmentModelHasProcedures_ID = ?",
+        "UPDATE dbo.EquipmentModelHasProcedures SET OrgId = CAST(SESSION_CONTEXT(N'OrgId') AS INT)"
+        " WHERE EquipmentModelHasProcedures_ID = ?",
+    ],
+    ids=["delete", "claim"],
+)
+def test_a_shared_model_link_is_read_but_never_changed(fresh_org, shared_link, change):
+    conn = database.get_connection(fresh_org)
+    try:
+        cur = conn.cursor()
+        visible = "SELECT COUNT(*) FROM dbo.EquipmentModelHasProcedures WHERE EquipmentModelHasProcedures_ID = ?"
+        assert cur.execute(visible, shared_link).fetchone()[0] == 1
+        with pytest.raises(DatabaseError):
+            cur.execute(change, shared_link)
     finally:
         conn.rollback()
         conn.close()

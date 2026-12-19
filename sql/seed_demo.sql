@@ -616,52 +616,52 @@ VALUES (N'TEST_ COD influent weekly series', @CampOpsID, '2026-06-09T09:00:00', 
 SET @ExpCOD_Inf = SCOPE_IDENTITY();
 
 INSERT INTO [dbo].[Sample] ([SamplingPoint_ID],[SampledByPerson_ID],[Campaign_ID],[SampleDateTimeStart]) VALUES (@SP_Influent,@PersonTechID,@CampOpsID,'2026-04-07T08:00:00'); SET @SmpID=SCOPE_IDENTITY();
-INSERT INTO [dbo].[LabAnalysis] ([LabExperiment_ID],[AnalysisSeries_ID],[Sample_ID],[Replicate],[QualityCode_ID],[Laboratory_ID],[AnalystPerson_ID],[AnalysisDateTime]) VALUES (@ExpCOD_Inf,@AS_COD_Inf,@SmpID,1,1,1,@PersonTechID,'2026-04-08T09:00:00'); SET @LaID=SCOPE_IDENTITY();
+INSERT INTO [dbo].[LabAnalysis] ([LabExperiment_ID],[AnalysisSeries_ID],[Sample_ID],[Replicate],[QualityCode_ID],[Laboratory_ID],[AnalystPerson_ID],[AnalysisDateTime]) VALUES (@ExpCOD_Inf,@AS_COD_Inf,@SmpID,1,1,@LaboratoryID,@PersonTechID,'2026-04-08T09:00:00'); SET @LaID=SCOPE_IDENTITY();
 INSERT INTO [dbo].[Observation] ([Channel_ID],[LabAnalysis_ID],[Timestamp],[ValueKind_ID]) VALUES (NULL,@LaID,'2026-04-07T08:00:00',1); SET @ObsID=SCOPE_IDENTITY();
 INSERT INTO [dbo].[Value] ([Observation_ID],[Value],[QualityCode]) VALUES (@ObsID,312.0,1);
 
 INSERT INTO [dbo].[Sample] ([SamplingPoint_ID],[SampledByPerson_ID],[Campaign_ID],[SampleDateTimeStart]) VALUES (@SP_Influent,@PersonTechID,@CampOpsID,'2026-04-14T08:00:00'); SET @SmpID=SCOPE_IDENTITY();
-INSERT INTO [dbo].[LabAnalysis] ([LabExperiment_ID],[AnalysisSeries_ID],[Sample_ID],[Replicate],[QualityCode_ID],[Laboratory_ID],[AnalystPerson_ID],[AnalysisDateTime]) VALUES (@ExpCOD_Inf,@AS_COD_Inf,@SmpID,1,1,1,@PersonTechID,'2026-04-15T09:00:00'); SET @LaID=SCOPE_IDENTITY();
+INSERT INTO [dbo].[LabAnalysis] ([LabExperiment_ID],[AnalysisSeries_ID],[Sample_ID],[Replicate],[QualityCode_ID],[Laboratory_ID],[AnalystPerson_ID],[AnalysisDateTime]) VALUES (@ExpCOD_Inf,@AS_COD_Inf,@SmpID,1,1,@LaboratoryID,@PersonTechID,'2026-04-15T09:00:00'); SET @LaID=SCOPE_IDENTITY();
 INSERT INTO [dbo].[Observation] ([Channel_ID],[LabAnalysis_ID],[Timestamp],[ValueKind_ID]) VALUES (NULL,@LaID,'2026-04-14T08:00:00',1); SET @ObsID=SCOPE_IDENTITY();
 INSERT INTO [dbo].[Value] ([Observation_ID],[Value],[QualityCode]) VALUES (@ObsID,285.0,1);
 
 INSERT INTO [dbo].[Sample] ([SamplingPoint_ID],[SampledByPerson_ID],[Campaign_ID],[SampleDateTimeStart]) VALUES (@SP_Influent,@PersonTechID,@CampOpsID,'2026-04-21T08:00:00'); SET @SmpID=SCOPE_IDENTITY();
-INSERT INTO [dbo].[LabAnalysis] ([LabExperiment_ID],[AnalysisSeries_ID],[Sample_ID],[Replicate],[QualityCode_ID],[Laboratory_ID],[AnalystPerson_ID],[AnalysisDateTime]) VALUES (@ExpCOD_Inf,@AS_COD_Inf,@SmpID,1,1,1,@PersonTechID,'2026-04-22T09:00:00'); SET @LaID=SCOPE_IDENTITY();
+INSERT INTO [dbo].[LabAnalysis] ([LabExperiment_ID],[AnalysisSeries_ID],[Sample_ID],[Replicate],[QualityCode_ID],[Laboratory_ID],[AnalystPerson_ID],[AnalysisDateTime]) VALUES (@ExpCOD_Inf,@AS_COD_Inf,@SmpID,1,1,@LaboratoryID,@PersonTechID,'2026-04-22T09:00:00'); SET @LaID=SCOPE_IDENTITY();
 INSERT INTO [dbo].[Observation] ([Channel_ID],[LabAnalysis_ID],[Timestamp],[ValueKind_ID]) VALUES (NULL,@LaID,'2026-04-21T08:00:00',1); SET @ObsID=SCOPE_IDENTITY();
 INSERT INTO [dbo].[Value] ([Observation_ID],[Value],[QualityCode]) VALUES (@ObsID,340.0,1);
 
 INSERT INTO [dbo].[Sample] ([SamplingPoint_ID],[SampledByPerson_ID],[Campaign_ID],[SampleDateTimeStart]) VALUES (@SP_Influent,@PersonTechID,@CampOpsID,'2026-04-28T08:00:00'); SET @SmpID=SCOPE_IDENTITY();
-INSERT INTO [dbo].[LabAnalysis] ([LabExperiment_ID],[AnalysisSeries_ID],[Sample_ID],[Replicate],[QualityCode_ID],[Laboratory_ID],[AnalystPerson_ID],[AnalysisDateTime]) VALUES (@ExpCOD_Inf,@AS_COD_Inf,@SmpID,1,1,1,@PersonTechID,'2026-04-29T09:00:00'); SET @LaID=SCOPE_IDENTITY();
+INSERT INTO [dbo].[LabAnalysis] ([LabExperiment_ID],[AnalysisSeries_ID],[Sample_ID],[Replicate],[QualityCode_ID],[Laboratory_ID],[AnalystPerson_ID],[AnalysisDateTime]) VALUES (@ExpCOD_Inf,@AS_COD_Inf,@SmpID,1,1,@LaboratoryID,@PersonTechID,'2026-04-29T09:00:00'); SET @LaID=SCOPE_IDENTITY();
 INSERT INTO [dbo].[Observation] ([Channel_ID],[LabAnalysis_ID],[Timestamp],[ValueKind_ID]) VALUES (NULL,@LaID,'2026-04-28T08:00:00',1); SET @ObsID=SCOPE_IDENTITY();
 INSERT INTO [dbo].[Value] ([Observation_ID],[Value],[QualityCode]) VALUES (@ObsID,298.0,1);
 
 INSERT INTO [dbo].[Sample] ([SamplingPoint_ID],[SampledByPerson_ID],[Campaign_ID],[SampleDateTimeStart]) VALUES (@SP_Influent,@PersonTechID,@CampOpsID,'2026-05-05T08:00:00'); SET @SmpID=SCOPE_IDENTITY();
-INSERT INTO [dbo].[LabAnalysis] ([LabExperiment_ID],[AnalysisSeries_ID],[Sample_ID],[Replicate],[QualityCode_ID],[Laboratory_ID],[AnalystPerson_ID],[AnalysisDateTime]) VALUES (@ExpCOD_Inf,@AS_COD_Inf,@SmpID,1,1,1,@PersonTechID,'2026-05-06T09:00:00'); SET @LaID=SCOPE_IDENTITY();
+INSERT INTO [dbo].[LabAnalysis] ([LabExperiment_ID],[AnalysisSeries_ID],[Sample_ID],[Replicate],[QualityCode_ID],[Laboratory_ID],[AnalystPerson_ID],[AnalysisDateTime]) VALUES (@ExpCOD_Inf,@AS_COD_Inf,@SmpID,1,1,@LaboratoryID,@PersonTechID,'2026-05-06T09:00:00'); SET @LaID=SCOPE_IDENTITY();
 INSERT INTO [dbo].[Observation] ([Channel_ID],[LabAnalysis_ID],[Timestamp],[ValueKind_ID]) VALUES (NULL,@LaID,'2026-05-05T08:00:00',1); SET @ObsID=SCOPE_IDENTITY();
 INSERT INTO [dbo].[Value] ([Observation_ID],[Value],[QualityCode]) VALUES (@ObsID,325.0,1);
 
 INSERT INTO [dbo].[Sample] ([SamplingPoint_ID],[SampledByPerson_ID],[Campaign_ID],[SampleDateTimeStart]) VALUES (@SP_Influent,@PersonTechID,@CampOpsID,'2026-05-12T08:00:00'); SET @SmpID=SCOPE_IDENTITY();
-INSERT INTO [dbo].[LabAnalysis] ([LabExperiment_ID],[AnalysisSeries_ID],[Sample_ID],[Replicate],[QualityCode_ID],[Laboratory_ID],[AnalystPerson_ID],[AnalysisDateTime]) VALUES (@ExpCOD_Inf,@AS_COD_Inf,@SmpID,1,1,1,@PersonTechID,'2026-05-13T09:00:00'); SET @LaID=SCOPE_IDENTITY();
+INSERT INTO [dbo].[LabAnalysis] ([LabExperiment_ID],[AnalysisSeries_ID],[Sample_ID],[Replicate],[QualityCode_ID],[Laboratory_ID],[AnalystPerson_ID],[AnalysisDateTime]) VALUES (@ExpCOD_Inf,@AS_COD_Inf,@SmpID,1,1,@LaboratoryID,@PersonTechID,'2026-05-13T09:00:00'); SET @LaID=SCOPE_IDENTITY();
 INSERT INTO [dbo].[Observation] ([Channel_ID],[LabAnalysis_ID],[Timestamp],[ValueKind_ID]) VALUES (NULL,@LaID,'2026-05-12T08:00:00',1); SET @ObsID=SCOPE_IDENTITY();
 INSERT INTO [dbo].[Value] ([Observation_ID],[Value],[QualityCode]) VALUES (@ObsID,278.0,1);
 
 INSERT INTO [dbo].[Sample] ([SamplingPoint_ID],[SampledByPerson_ID],[Campaign_ID],[SampleDateTimeStart]) VALUES (@SP_Influent,@PersonTechID,@CampOpsID,'2026-05-19T08:00:00'); SET @SmpID=SCOPE_IDENTITY();
-INSERT INTO [dbo].[LabAnalysis] ([LabExperiment_ID],[AnalysisSeries_ID],[Sample_ID],[Replicate],[QualityCode_ID],[Laboratory_ID],[AnalystPerson_ID],[AnalysisDateTime]) VALUES (@ExpCOD_Inf,@AS_COD_Inf,@SmpID,1,1,1,@PersonTechID,'2026-05-20T09:00:00'); SET @LaID=SCOPE_IDENTITY();
+INSERT INTO [dbo].[LabAnalysis] ([LabExperiment_ID],[AnalysisSeries_ID],[Sample_ID],[Replicate],[QualityCode_ID],[Laboratory_ID],[AnalystPerson_ID],[AnalysisDateTime]) VALUES (@ExpCOD_Inf,@AS_COD_Inf,@SmpID,1,1,@LaboratoryID,@PersonTechID,'2026-05-20T09:00:00'); SET @LaID=SCOPE_IDENTITY();
 INSERT INTO [dbo].[Observation] ([Channel_ID],[LabAnalysis_ID],[Timestamp],[ValueKind_ID]) VALUES (NULL,@LaID,'2026-05-19T08:00:00',1); SET @ObsID=SCOPE_IDENTITY();
 INSERT INTO [dbo].[Value] ([Observation_ID],[Value],[QualityCode]) VALUES (@ObsID,350.0,1);
 
 INSERT INTO [dbo].[Sample] ([SamplingPoint_ID],[SampledByPerson_ID],[Campaign_ID],[SampleDateTimeStart]) VALUES (@SP_Influent,@PersonTechID,@CampOpsID,'2026-05-26T08:00:00'); SET @SmpID=SCOPE_IDENTITY();
-INSERT INTO [dbo].[LabAnalysis] ([LabExperiment_ID],[AnalysisSeries_ID],[Sample_ID],[Replicate],[QualityCode_ID],[Laboratory_ID],[AnalystPerson_ID],[AnalysisDateTime]) VALUES (@ExpCOD_Inf,@AS_COD_Inf,@SmpID,1,1,1,@PersonTechID,'2026-05-27T09:00:00'); SET @LaID=SCOPE_IDENTITY();
+INSERT INTO [dbo].[LabAnalysis] ([LabExperiment_ID],[AnalysisSeries_ID],[Sample_ID],[Replicate],[QualityCode_ID],[Laboratory_ID],[AnalystPerson_ID],[AnalysisDateTime]) VALUES (@ExpCOD_Inf,@AS_COD_Inf,@SmpID,1,1,@LaboratoryID,@PersonTechID,'2026-05-27T09:00:00'); SET @LaID=SCOPE_IDENTITY();
 INSERT INTO [dbo].[Observation] ([Channel_ID],[LabAnalysis_ID],[Timestamp],[ValueKind_ID]) VALUES (NULL,@LaID,'2026-05-26T08:00:00',1); SET @ObsID=SCOPE_IDENTITY();
 INSERT INTO [dbo].[Value] ([Observation_ID],[Value],[QualityCode]) VALUES (@ObsID,301.0,1);
 
 INSERT INTO [dbo].[Sample] ([SamplingPoint_ID],[SampledByPerson_ID],[Campaign_ID],[SampleDateTimeStart]) VALUES (@SP_Influent,@PersonTechID,@CampOpsID,'2026-06-02T08:00:00'); SET @SmpID=SCOPE_IDENTITY();
-INSERT INTO [dbo].[LabAnalysis] ([LabExperiment_ID],[AnalysisSeries_ID],[Sample_ID],[Replicate],[QualityCode_ID],[Laboratory_ID],[AnalystPerson_ID],[AnalysisDateTime]) VALUES (@ExpCOD_Inf,@AS_COD_Inf,@SmpID,1,1,1,@PersonTechID,'2026-06-03T09:00:00'); SET @LaID=SCOPE_IDENTITY();
+INSERT INTO [dbo].[LabAnalysis] ([LabExperiment_ID],[AnalysisSeries_ID],[Sample_ID],[Replicate],[QualityCode_ID],[Laboratory_ID],[AnalystPerson_ID],[AnalysisDateTime]) VALUES (@ExpCOD_Inf,@AS_COD_Inf,@SmpID,1,1,@LaboratoryID,@PersonTechID,'2026-06-03T09:00:00'); SET @LaID=SCOPE_IDENTITY();
 INSERT INTO [dbo].[Observation] ([Channel_ID],[LabAnalysis_ID],[Timestamp],[ValueKind_ID]) VALUES (NULL,@LaID,'2026-06-02T08:00:00',1); SET @ObsID=SCOPE_IDENTITY();
 INSERT INTO [dbo].[Value] ([Observation_ID],[Value],[QualityCode]) VALUES (@ObsID,315.0,1);
 
 INSERT INTO [dbo].[Sample] ([SamplingPoint_ID],[SampledByPerson_ID],[Campaign_ID],[SampleDateTimeStart]) VALUES (@SP_Influent,@PersonTechID,@CampOpsID,'2026-06-09T08:00:00'); SET @SmpID=SCOPE_IDENTITY();
-INSERT INTO [dbo].[LabAnalysis] ([LabExperiment_ID],[AnalysisSeries_ID],[Sample_ID],[Replicate],[QualityCode_ID],[Laboratory_ID],[AnalystPerson_ID],[AnalysisDateTime]) VALUES (@ExpCOD_Inf,@AS_COD_Inf,@SmpID,1,1,1,@PersonTechID,'2026-06-10T09:00:00'); SET @LaID=SCOPE_IDENTITY();
+INSERT INTO [dbo].[LabAnalysis] ([LabExperiment_ID],[AnalysisSeries_ID],[Sample_ID],[Replicate],[QualityCode_ID],[Laboratory_ID],[AnalystPerson_ID],[AnalysisDateTime]) VALUES (@ExpCOD_Inf,@AS_COD_Inf,@SmpID,1,1,@LaboratoryID,@PersonTechID,'2026-06-10T09:00:00'); SET @LaID=SCOPE_IDENTITY();
 INSERT INTO [dbo].[Observation] ([Channel_ID],[LabAnalysis_ID],[Timestamp],[ValueKind_ID]) VALUES (NULL,@LaID,'2026-06-09T08:00:00',1); SET @ObsID=SCOPE_IDENTITY();
 INSERT INTO [dbo].[Value] ([Observation_ID],[Value],[QualityCode]) VALUES (@ObsID,289.0,1);
 
@@ -720,7 +720,7 @@ BEGIN
     DECLARE @gts DATETIME2(7) = DATEADD(DAY, 7 * @i, '2026-05-05T08:00:00');
     DECLARE @gval FLOAT = 5.0 + 0.8 * SIN(@i * 0.9);  -- ~4.2..5.8 NTU
     INSERT INTO [dbo].[Sample] ([SamplingPoint_ID],[SampledByPerson_ID],[Campaign_ID],[SampleDateTimeStart]) VALUES (@SP_AerobicOut,@PersonTechID,@CampOpsID,@gts); SET @SmpID=SCOPE_IDENTITY();
-    INSERT INTO [dbo].[LabAnalysis] ([LabExperiment_ID],[AnalysisSeries_ID],[Sample_ID],[Replicate],[QualityCode_ID],[Laboratory_ID],[AnalystPerson_ID],[AnalysisDateTime]) VALUES (@ExpTurbLab,@AS_TurbLab,@SmpID,1,1,1,@PersonTechID,DATEADD(DAY,1,@gts)); SET @LaID=SCOPE_IDENTITY();
+    INSERT INTO [dbo].[LabAnalysis] ([LabExperiment_ID],[AnalysisSeries_ID],[Sample_ID],[Replicate],[QualityCode_ID],[Laboratory_ID],[AnalystPerson_ID],[AnalysisDateTime]) VALUES (@ExpTurbLab,@AS_TurbLab,@SmpID,1,1,@LaboratoryID,@PersonTechID,DATEADD(DAY,1,@gts)); SET @LaID=SCOPE_IDENTITY();
     INSERT INTO [dbo].[Observation] ([Channel_ID],[LabAnalysis_ID],[Timestamp],[ValueKind_ID]) VALUES (NULL,@LaID,@gts,1); SET @ObsID=SCOPE_IDENTITY();
     INSERT INTO [dbo].[Value] ([Observation_ID],[Value],[QualityCode]) VALUES (@ObsID,@gval,1);
     SET @i = @i + 1;

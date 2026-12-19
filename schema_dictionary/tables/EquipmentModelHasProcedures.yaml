@@ -2,9 +2,17 @@ _format_version: "1.0"
 table:
   name: EquipmentModelHasProcedures
   schema: dbo
-  description: "Links equipment models to the relevant maintenance procedures"
+  description: >
+    Links equipment models to the relevant maintenance procedures. A link with no
+    organization is curated and read by every organization; an organization adds
+    its own links, to its own procedures or to curated ones.
 
   columns:
+    - name: EquipmentModelHasProcedures_ID
+      logical_type: integer
+      nullable: false
+      identity: true
+      description: "Surrogate primary key"
     - name: EquipmentModel_ID
       logical_type: integer
       nullable: false
@@ -15,12 +23,27 @@ table:
     - name: Procedure_ID
       logical_type: integer
       nullable: false
-      description: "Link to the Procedures table"
+      description: "Link to the Procedures table: a curated procedure or one of the link's organization"
       foreign_key:
         table: Procedures
         column: Procedure_ID
+    - name: OrgId
+      logical_type: integer
+      nullable: true
+      default: session_org_id
+      description: >
+        Owning organization; defaults to the session's organization and is enforced
+        by row-level security. NULL for a curated link every organization reads.
+      foreign_key:
+        table: Organization
+        column: Organization_ID
 
-  primary_key: [EquipmentModel_ID, Procedure_ID]
+  primary_key: [EquipmentModelHasProcedures_ID]
+
+  unique_constraints:
+    - name: UQ_EquipmentModelHasProcedures_Link
+      columns: [OrgId, EquipmentModel_ID, Procedure_ID]
+      nulls_not_distinct: true
 
   row_level_security:
-    parent: Procedures
+    shared_when_unowned: true

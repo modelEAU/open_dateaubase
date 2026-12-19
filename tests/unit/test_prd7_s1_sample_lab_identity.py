@@ -112,8 +112,8 @@ class TestGeneratedDDL:
     def test_laboratory_fk_is_emitted(self, ddl):
         assert (
             "ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT "
-            "[FK_AnalysisSeries_Laboratory_ID] FOREIGN KEY ([Laboratory_ID]) "
-            "REFERENCES [dbo].[Laboratory] ([Laboratory_ID]);" in ddl
+            "[FK_AnalysisSeries_Laboratory_ID] FOREIGN KEY ([OrgId], [Laboratory_ID]) "
+            "REFERENCES [dbo].[Laboratory] ([OrgId], [Laboratory_ID]);" in ddl
         )
 
 

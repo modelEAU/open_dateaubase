@@ -113,8 +113,8 @@ class TestChannelSharedPKDDL:
         # column carrying BOTH a PK and an FK still emits the FK.
         assert (
             "ALTER TABLE [dbo].[Channel] ADD CONSTRAINT "
-            "[FK_Channel_Stream_ID] FOREIGN KEY ([Stream_ID]) "
-            "REFERENCES [dbo].[Stream] ([Stream_ID]);"
+            "[FK_Channel_Stream_ID] FOREIGN KEY ([OrgId], [Stream_ID]) "
+            "REFERENCES [dbo].[Stream] ([OrgId], [Stream_ID]);"
         ) in sql
 
         # The descriptor uniqueness constraint still survives the rewrite.

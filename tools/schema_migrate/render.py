@@ -1,5 +1,6 @@
 """SQL migration script renderer for MSSQL and PostgreSQL."""
 
+import copy
 import re
 from datetime import datetime, timezone
 
@@ -873,6 +874,7 @@ def render_create_script(
         SQL string containing all CREATE TABLE and CREATE INDEX statements,
         plus ALTER TABLE ADD CONSTRAINT for all foreign keys.
     """
+    schema = tenant_keys(schema)
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     lines: list[str] = [
         f"-- Baseline CREATE script for schema v{version}",
@@ -1214,6 +1216,96 @@ def _widens_read(schema: dict[str, dict], table: str) -> bool:
     return bool(_shared_read(schema, table)) or _shared_when_unowned(schema, table)
 
 
+def _org_required(doc: dict) -> bool:
+    """Whether the table has an ``OrgId`` column that every row fills."""
+    return any(c["name"] == ORG_COLUMN and not c.get("nullable", True) for c in doc["table"].get("columns", []))
+
+
+def _org_unique_key(doc: dict) -> list[str] | None:
+    """The table's declared unique key over exactly ``(OrgId, <primary key>)``, in its column order."""
+    tbl = doc["table"]
+    wanted = {ORG_COLUMN, *tbl.get("primary_key", [])}
+    keys = [
+        *(tbl.get("unique_constraints") or []),
+        *(c for c in tbl.get("constraints") or [] if c.get("type") == "unique"),
+        *(i for i in tbl.get("indexes") or [] if i.get("unique") and not i.get("filter")),
+    ]
+    return next((list(k["columns"]) for k in keys if len(k["columns"]) == 2 and set(k["columns"]) == wanted), None)
+
+
+# The first schema version whose create script derives the same-organization keys.
+TENANT_KEYS_SINCE = (2, 11, 0)
+
+
+def derives_tenant_keys(version: str) -> bool:
+    """Whether the database of schema ``version`` was created with the same-organization keys."""
+    return tuple(int(part) for part in version.split(".")) >= TENANT_KEYS_SINCE
+
+
+def tenant_keys(schema: dict[str, dict]) -> dict[str, dict]:
+    """Return a copy of ``schema`` in which no row can reference another organization's row.
+
+    A foreign key from a table whose ``OrgId`` is required to another such table
+    becomes a composite key over ``(OrgId, <column>)`` and keeps its name. The
+    referenced table gets the unique key ``UQ_<table>_Org`` over
+    ``(OrgId, <primary key>)`` unless it already declares one over those
+    columns. A NULL reference is still not checked. References to a table whose
+    unowned rows every organization shares are checked by the security policy
+    instead (see :func:`render_security_policy_script`).
+
+    Both the CREATE script and the migration differ use the result, so the
+    dictionary states each reference once, as a plain column foreign key.
+
+    Raises:
+        ValueError: If a table whose ``OrgId`` may be NULL references a table
+            whose ``OrgId`` is required, which no key can confine.
+    """
+    out = copy.deepcopy(schema)
+    for name, doc in sorted(out.items()):
+        tbl = doc["table"]
+        has_org = any(c["name"] == ORG_COLUMN for c in tbl.get("columns", []))
+        for col in tbl.get("columns", []):
+            fk = col.get("foreign_key")
+            if not fk or col["name"] == ORG_COLUMN:
+                continue
+            target = out.get(fk["table"])
+            if target is None or not _org_required(target):
+                continue
+            if not _org_required(doc):
+                if has_org:
+                    raise ValueError(
+                        f"{name}.{col['name']}: a table whose {ORG_COLUMN} may be NULL cannot reference "
+                        f"{fk['table']}, whose rows all belong to an organization"
+                    )
+                continue
+            key = _org_unique_key(target)
+            if key is None:
+                key = [ORG_COLUMN, *target["table"]["primary_key"]]
+                target["table"].setdefault("unique_constraints", []).append(
+                    {"name": f"UQ_{fk['table']}_Org", "columns": key}
+                )
+            del col["foreign_key"]
+            tbl.setdefault("foreign_keys", []).append(
+                {
+                    "name": fk.get("constraint_name") or f"FK_{name}_{col['name']}",
+                    "columns": [ORG_COLUMN if k == ORG_COLUMN else col["name"] for k in key],
+                    "ref_table": fk["table"],
+                    "ref_columns": key,
+                }
+            )
+    return out
+
+
+def _shared_references(schema: dict[str, dict], table: str) -> list[tuple[str, str, str]]:
+    """``(column, table, primary key)`` for each reference to a table with shared unowned rows."""
+    refs: list[tuple[str, str, str]] = []
+    for col in schema[table]["table"].get("columns", []):
+        target = (col.get("foreign_key") or {}).get("table")
+        if target in schema and _shared_when_unowned(schema, target):
+            refs.append((col["name"], target, schema[target]["table"]["primary_key"][0]))
+    return refs
+
+
 APP_ROLE = "dateaubase_app"
 
 
@@ -1231,6 +1323,19 @@ def _render_postgres_security_policy_script(schema: dict[str, dict]) -> str:
         full_tbl = f'"{tbl_schema}"."{table}"'
         lines.append(f"ALTER TABLE {full_tbl} ENABLE ROW LEVEL SECURITY;")
         lines.append(f"ALTER TABLE {full_tbl} FORCE ROW LEVEL SECURITY;")
+        own = f'"{ORG_COLUMN}" = {session_org}'
+        write = " AND ".join(
+            [
+                own,
+                *(
+                    f'("{col}" IS NULL OR EXISTS (SELECT 1 FROM '
+                    f'"{schema[ref]["table"].get("schema", "dbo")}"."{ref}" AS r '
+                    f'WHERE r."{pk}" = "{table}"."{col}" '
+                    f'AND (r."{ORG_COLUMN}" IS NULL OR r."{ORG_COLUMN}" = "{table}"."{ORG_COLUMN}")))'
+                    for col, ref, pk in _shared_references(schema, table)
+                ),
+            ]
+        )
         shared = _shared_read(schema, table)
         if shared or _shared_when_unowned(schema, table):
             if shared:
@@ -1238,29 +1343,12 @@ def _render_postgres_security_policy_script(schema: dict[str, dict]) -> str:
                 widened = f"EXISTS ({exists_sql})"
             else:
                 widened = f'"{ORG_COLUMN}" IS NULL'
-            lines.append(
-                f"CREATE POLICY org_read ON {full_tbl} FOR SELECT "
-                f'USING ("{ORG_COLUMN}" = {session_org} OR {widened});'
-            )
-            lines.append(
-                f"CREATE POLICY org_insert ON {full_tbl} FOR INSERT "
-                f'WITH CHECK ("{ORG_COLUMN}" = {session_org});'
-            )
-            lines.append(
-                f"CREATE POLICY org_update ON {full_tbl} FOR UPDATE "
-                f'USING ("{ORG_COLUMN}" = {session_org}) '
-                f'WITH CHECK ("{ORG_COLUMN}" = {session_org});'
-            )
-            lines.append(
-                f"CREATE POLICY org_delete ON {full_tbl} FOR DELETE "
-                f'USING ("{ORG_COLUMN}" = {session_org});'
-            )
+            lines.append(f"CREATE POLICY org_read ON {full_tbl} FOR SELECT USING ({own} OR {widened});")
+            lines.append(f"CREATE POLICY org_insert ON {full_tbl} FOR INSERT WITH CHECK ({write});")
+            lines.append(f"CREATE POLICY org_update ON {full_tbl} FOR UPDATE USING ({own}) WITH CHECK ({write});")
+            lines.append(f"CREATE POLICY org_delete ON {full_tbl} FOR DELETE USING ({own});")
         else:
-            lines.append(
-                f"CREATE POLICY org_isolation ON {full_tbl} FOR ALL "
-                f'USING ("{ORG_COLUMN}" = {session_org}) '
-                f'WITH CHECK ("{ORG_COLUMN}" = {session_org});'
-            )
+            lines.append(f"CREATE POLICY org_isolation ON {full_tbl} FOR ALL USING ({own}) WITH CHECK ({write});")
         lines.append("")
 
     for table, (parent, fk) in sorted(children.items()):
@@ -1340,7 +1428,10 @@ def render_security_policy_script(schema: dict[str, dict], platform: str = "mssq
 
     A table with ``row_level_security: {shared_when_unowned: true}`` has a
     nullable ``OrgId``: every session reads the rows without one, which only
-    the seed (run before the policy) writes.
+    the seed (run before the policy) writes. A row of another table that
+    references it may reference those rows or its own organization's, and no
+    others; foreign keys between other organization tables are confined by
+    :func:`tenant_keys`.
     """
     if platform == "postgres":
         return _render_postgres_security_policy_script(schema)
@@ -1422,32 +1513,64 @@ def render_security_policy_script(schema: dict[str, dict], platform: str = "mssq
         else:
             lines += lookup(parent, f"fn_{parent}", "rls.fn_org", [ORG_COLUMN])
 
-    # (table, filter predicate, block predicate)
-    targets: list[tuple[str, str, str]] = []
+    # A row may reference a shared table's unowned rows or its own
+    # organization's, never another organization's.
+    write_predicate: dict[str, str] = {}
+    for table in owners:
+        refs = _shared_references(schema, table)
+        if not refs:
+            continue
+        cols = _column_defs_by_name(schema[table])
+        params = ", ".join(f"@{c} {render_column_type(cols[c], 'mssql')}" for c, _, _ in refs)
+        lines += [
+            f"CREATE FUNCTION rls.fn_write_{table}(@{ORG_COLUMN} int, {params})",
+            "RETURNS TABLE",
+            "WITH SCHEMABINDING",
+            "AS RETURN",
+            "    SELECT 1 AS allowed",
+            f"    WHERE @{ORG_COLUMN} = {session_org}",
+        ]
+        lines += [
+            f"      AND (@{col} IS NULL OR EXISTS (SELECT 1 FROM dbo.[{ref}] AS r WHERE r.[{pk}] = @{col}"
+            f" AND (r.[{ORG_COLUMN}] IS NULL OR r.[{ORG_COLUMN}] = @{ORG_COLUMN})))"
+            for col, ref, pk in refs
+        ]
+        lines[-1] += ";"
+        lines += ["GO", ""]
+        args = ", ".join(f"[{a}]" for a in [ORG_COLUMN, *(c for c, _, _ in refs)])
+        write_predicate[table] = f"rls.fn_write_{table}({args})"
+
+    # (table, filter predicate, block predicate, block predicate on the old row)
+    targets: list[tuple[str, str, str, str | None]] = []
     for t in owners:
         own = f"rls.fn_org([{ORG_COLUMN}])"
+        write = write_predicate.get(t, own)
         if t in read_predicate:
             fn, args = read_predicate[t]
-            targets.append((t, f"{fn}({', '.join(f'[{a}]' for a in args)})", own))
+            targets.append((t, f"{fn}({', '.join(f'[{a}]' for a in args)})", write, own))
         else:
-            targets.append((t, own, own))
+            targets.append((t, own, write, None))
     for t, (parent, fk) in sorted(children.items()):
         read = f"rls.fn_{parent}([{fk}])"
-        targets.append((t, read, f"rls.fn_{parent}_write([{fk}])" if parent in read_predicate else read))
+        if parent in read_predicate:
+            own = f"rls.fn_{parent}_write([{fk}])"
+            targets.append((t, read, own, own))
+        else:
+            targets.append((t, read, read, None))
 
     clauses: list[str] = []
-    for table, read, write in targets:
+    for table, read, write, old_row in targets:
         clauses += [
             f"    ADD FILTER PREDICATE {read} ON dbo.[{table}]",
             f"    ADD BLOCK PREDICATE {write} ON dbo.[{table}] AFTER INSERT",
             f"    ADD BLOCK PREDICATE {write} ON dbo.[{table}] AFTER UPDATE",
         ]
-        if read != write:
+        if old_row:
             # A row read through a share must not be changed or removed: AFTER
             # UPDATE alone would let an update move it into the session's org.
             clauses += [
-                f"    ADD BLOCK PREDICATE {write} ON dbo.[{table}] BEFORE UPDATE",
-                f"    ADD BLOCK PREDICATE {write} ON dbo.[{table}] BEFORE DELETE",
+                f"    ADD BLOCK PREDICATE {old_row} ON dbo.[{table}] BEFORE UPDATE",
+                f"    ADD BLOCK PREDICATE {old_row} ON dbo.[{table}] BEFORE DELETE",
             ]
     lines += [
         "CREATE SECURITY POLICY rls.OrgPolicy",

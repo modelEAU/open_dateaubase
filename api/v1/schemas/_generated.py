@@ -360,10 +360,10 @@ class EquipmentModelHasParameterBase(BaseModel):
 
 
 class EquipmentModelHasProceduresBase(BaseModel):
-    """Links equipment models to the relevant maintenance procedures"""
+    """Links equipment models to the relevant maintenance procedures. A link with no organization is curated and read by every organization; an organization adds its own links, to its own procedures or to curated ones."""
 
     equipment_model_id: int = Field(description='Link to the Equipment model table')
-    procedure_id: int = Field(description='Link to the Procedures table')
+    procedure_id: int = Field(description="Link to the Procedures table: a curated procedure or one of the link's organization")
 
 
 class EquipmentWiringHistoryBase(BaseModel):
