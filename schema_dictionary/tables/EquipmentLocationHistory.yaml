@@ -66,6 +66,11 @@ table:
         column: Organization_ID
 
   indexes:
+    - name: UQ_EquipmentLocationHistory_Start
+      columns: [Equipment_ID, ValidFrom]
+      unique: true
+      description: >
+        An installation period is identified by its equipment and start.
     - name: UQ_EquipmentLocationHistory_ActiveRow
       columns: [Equipment_ID]
       unique: true

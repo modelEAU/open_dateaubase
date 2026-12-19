@@ -83,6 +83,11 @@ table:
   primary_key: [LabExperiment_ID]
 
   indexes:
+    - name: UQ_LabExperiment_Session
+      columns: [OrgId, Name, ExperimentDateTime]
+      unique: true
+      description: >
+        One lab session is one row: the same name at the same moment cannot be recorded twice.
     - name: UQ_LabExperiment_Event
       columns: [Event_ID]
       unique: true

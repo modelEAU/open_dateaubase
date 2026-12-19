@@ -130,7 +130,7 @@ def test_record_processing_serializes_parameters_deterministically():
             conn=conn,
         )
         conn.commit.assert_not_called()
-        return cursor.execute.call_args_list[0].args[3]
+        return cursor.execute.call_args_list[0].args[2]
 
     json_ab = _run({"b": 2, "a": 1})
     json_ba = _run({"a": 1, "b": 2})
@@ -233,3 +233,35 @@ def test_full_lineage_tree_nodes_carry_operation_kind_id():
     assert tree["parents"][0]["operation_kind_id"] == 2
     assert tree["children"][0]["operation_kind_id"] == 5
     assert "processing_kind_id" not in tree["parents"][0]
+
+
+def _persist(conn) -> int:
+    return lineage_service.persist_processing(
+        conn,
+        source_metadata_ids=[1],
+        method_name="smooth",
+        method_version=None,
+        operation_kind_id=2,
+        method_parameters={"window": 5},
+        executed_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        executed_by_person_id=None,
+    )
+
+
+def test_a_run_that_loses_the_race_to_record_itself_is_looked_up_again():
+    from api.dialect import IntegrityViolation
+
+    lost = IntegrityViolation("duplicate", "unique", "UQ_ProcessingStep_Run")
+    with patch.object(lineage_service, "record_processing", side_effect=[lost, 42]) as rec:
+        assert _persist(MagicMock()) == 42
+    assert rec.call_count == 2
+
+
+def test_another_refusal_while_recording_a_run_is_not_retried():
+    from api.dialect import IntegrityViolation
+
+    refused = IntegrityViolation("no such stream", "foreign_key", "FK_ProcessingLineage_Stream")
+    with patch.object(lineage_service, "record_processing", side_effect=[refused, 42]) as rec:
+        with pytest.raises(IntegrityViolation):
+            _persist(MagicMock())
+    assert rec.call_count == 1

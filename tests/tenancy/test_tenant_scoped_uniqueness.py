@@ -67,9 +67,9 @@ def test_two_orgs_can_insert_identical_standards_blanks_and_analysis_series(two_
                 # Reconstruction ProcessingStep (OperationKind_ID=8, identical recipe)
                 step_id = cur.execute(
                     "INSERT INTO dbo.ProcessingStep "
-                    "(Name, MethodName, OperationKind_ID, MethodParameters) "
+                    "(Name, MethodName, OperationKind_ID, MethodParameters, ExecutedDateTime) "
                     "OUTPUT INSERTED.ProcessingStep_ID "
-                    "VALUES (N'recon', N'undo_adjustments', 8, ?)",
+                    "VALUES (N'recon', N'undo_adjustments', 8, ?, '2026-01-01')",
                     f'{{"tag": "{tag}"}}',
                 ).fetchone()[0]
                 created_steps.append((org_id, step_id))

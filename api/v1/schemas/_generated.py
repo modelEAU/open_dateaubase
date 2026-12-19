@@ -630,7 +630,7 @@ class ProcessingStepBase(BaseModel):
     method_version: str | None = Field(default=None, max_length=100, description="Version of the method or library used (e.g. 'meteaudata 0.5.1')")
     operation_kind_id: int | None = Field(default=None, description='Category of operation this step performs (FK to OperationKind lookup). One step = one OperationKind.')
     method_parameters: str | None = Field(default=None, description='JSON blob of method parameters (e.g. \'{"window": 5, "threshold": 3.0}\')')
-    executed_date_time: datetime | None = Field(default=None, description='UTC timestamp when this processing step was executed')
+    executed_date_time: datetime = Field(description="UTC timestamp when this processing step was executed. Part of the run's identity.")
     executed_by_person_id: int | None = Field(default=None, description='Person who ran or triggered this processing step. NULL for automated/unattended runs.')
     dataset_id: int | None = Field(default=None, description='The Dataset this processing step belongs to. NULL for steps that operate on a single channel without a named analysis context. Required for multivariate steps that consume or produce multiple channels.')
     method_author: str | None = Field(default=None, max_length=200, description='Author or organization that created the processing function (aligned with metEAUdata.FunctionInfo.author).')

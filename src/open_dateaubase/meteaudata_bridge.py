@@ -22,6 +22,10 @@ from datetime import datetime
 from open_dateaubase.datetime_utils import to_utc_naive
 
 
+class ProcessingRunConflict(ValueError):
+    """A run is recorded again with other inputs or as another operation."""
+
+
 def load_signal_context(channel_id: int, conn) -> dict:
     """Load the full resolved context for a Channel row.
 
@@ -125,10 +129,10 @@ def record_processing(
 ) -> int:
     """Insert a ProcessingStep row and its ProcessingLineage input edges.
 
-    Idempotent: if a ProcessingStep with the same fingerprint already exists
-    and has the same set of source streams, its ID is returned without inserting
-    duplicates. The same method run on a different set of inputs is a different
-    step.
+    A step is one run: a method with its parameters executed at one time. Recording
+    a run again with the same operation and the same set of source streams returns
+    the existing step without inserting duplicates. Recording it with other inputs
+    or as another operation raises ``ProcessingRunConflict``.
 
     Output channels are identified by Channel.ProducedByStep_ID — they are not
     registered as lineage edges here. The caller is responsible for creating the
@@ -151,6 +155,10 @@ def record_processing(
 
     Returns:
         The ProcessingStep_ID of the (new or existing) row.
+
+    Raises:
+        ProcessingRunConflict: the run is already recorded with other inputs or
+            as another operation.
     """
     params_json = (
         json.dumps(method_parameters, sort_keys=True, default=str)
@@ -159,28 +167,33 @@ def record_processing(
     )
 
     # ----------------------------------------------------------------
-    # Idempotency check: look for an existing step with identical fingerprint.
+    # A run already recorded is returned when it is the same, refused otherwise.
     # ----------------------------------------------------------------
     executed_at_naive = to_utc_naive(executed_at)
-    fingerprint = {
+    run_key = {
         "MethodName": method_name,
-        "OperationKind_ID": operation_kind_id,
         "MethodParameters": params_json,
         "ExecutedDateTime": executed_at_naive,
     }
-    check_sql = "SELECT [ProcessingStep_ID] FROM [dbo].[ProcessingStep] WHERE " + " AND ".join(
-        f"[{col}] IS NULL" if value is None else f"[{col}] = ?" for col, value in fingerprint.items()
+    check_sql = (
+        "SELECT [ProcessingStep_ID], [OperationKind_ID] FROM [dbo].[ProcessingStep] WHERE "
+        + " AND ".join(f"[{col}] IS NULL" if value is None else f"[{col}] = ?" for col, value in run_key.items())
     )
     cursor = conn.cursor()
-    sources = set(source_metadata_ids)
-    cursor.execute(check_sql, *(value for value in fingerprint.values() if value is not None))
-    for (candidate_id,) in cursor.fetchall():
+    cursor.execute(check_sql, *(value for value in run_key.values() if value is not None))
+    found = cursor.fetchall()
+    if found:
+        (step_id, recorded_kind), *_ = found
         cursor.execute(
             "SELECT [Stream_ID] FROM [dbo].[ProcessingLineage] WHERE [ProcessingStep_ID] = ?",
-            candidate_id,
+            step_id,
         )
-        if {r[0] for r in cursor.fetchall()} == sources:
-            return candidate_id
+        if recorded_kind == operation_kind_id and {r[0] for r in cursor.fetchall()} == set(source_metadata_ids):
+            return step_id
+        raise ProcessingRunConflict(
+            f"This run of {method_name!r} at {executed_at_naive.isoformat()} is already recorded"
+            f" as processing step {step_id}, with other inputs or as another operation."
+        )
 
     # ----------------------------------------------------------------
     # Insert ProcessingStep

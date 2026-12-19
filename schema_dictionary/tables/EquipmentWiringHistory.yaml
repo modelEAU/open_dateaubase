@@ -68,6 +68,11 @@ table:
         column: Organization_ID
 
   indexes:
+    - name: UQ_EquipmentWiringHistory_Start
+      columns: [Equipment_ID, ValidFrom]
+      unique: true
+      description: >
+        A wiring period is identified by its equipment and start.
     - name: UQ_EquipmentWiringHistory_ActiveRow
       columns: [Equipment_ID]
       unique: true

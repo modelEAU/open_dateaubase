@@ -72,8 +72,8 @@ table:
     - name: ExecutedDateTime
       logical_type: timestamp
       precision: 7
-      nullable: true
-      description: "UTC timestamp when this processing step was executed"
+      nullable: false
+      description: "UTC timestamp when this processing step was executed. Part of the run's identity."
 
     - name: ExecutedByPerson_ID
       logical_type: integer
@@ -135,6 +135,12 @@ table:
         postgres: '"OperationKind_ID" <> 8 OR ("MethodName" IS NOT NULL AND "MethodParameters" IS NOT NULL)'
 
   indexes:
+    - name: UQ_ProcessingStep_Run
+      columns: [OrgId, MethodName, MethodParametersHash, ExecutedDateTime]
+      unique: true
+      nulls_not_distinct: true
+      description: >
+        One processing run is one row: the same method with the same parameters, run at the same moment, cannot be recorded twice. NULLs compare equal, so a run without a method name or parameters is identified by its time.
     - name: UQ_ProcessingStep_Reconstruction
       columns: [OrgId, MethodName, MethodParametersHash]
       unique: true

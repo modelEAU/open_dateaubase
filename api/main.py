@@ -10,6 +10,8 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from api.dialect import IntegrityViolation
+from open_dateaubase.meteaudata_bridge import ProcessingRunConflict
+
 from .config import require_auth_secret, settings
 from .logging_config import configure_logging
 from .observability import RequestTimingMiddleware
@@ -92,7 +94,8 @@ def _entity_not_found_handler(_: Request, exc: EntityNotFoundError) -> JSONRespo
 
 
 @app.exception_handler(ConflictError)
-def _conflict_handler(_: Request, exc: ConflictError) -> JSONResponse:
+@app.exception_handler(ProcessingRunConflict)
+def _conflict_handler(_: Request, exc: ConflictError | ProcessingRunConflict) -> JSONResponse:
     """Map writes that clash with stored data to HTTP 409."""
     return JSONResponse(status_code=409, content={"detail": str(exc)})
 
@@ -213,6 +216,34 @@ _CONSTRAINT_MEANINGS = {
     ),
     "CK_Event_InstantaneousNoEnd": (
         "An instantaneous event (IsInstantaneous = 1) must not have an EventDateTimeEnd."
+    ),
+    "UQ_ProcessingStep_Run": (
+        "This processing run is already recorded: the same method with the same parameters, "
+        "executed at the same time."
+    ),
+    "UQ_LabExperiment_Session": (
+        "A lab experiment with this name at this date and time is already recorded."
+    ),
+    "UQ_Laboratory_Name": "A laboratory with this name already exists.",
+    "UQ_Campaign_Name": "A campaign with this name already exists.",
+    "UQ_LabPanel_Name": "A lab panel with this name already exists.",
+    "UQ_ValueBinningAxis_Name": "A binning axis with this name already exists.",
+    "UQ_DataAcquisitionSystem_Name": "A data acquisition system with this name already exists.",
+    "UQ_SamplingPoint_Name": "This site already has a sampling point with this name.",
+    "UQ_Annotation_Identity": (
+        "An annotation of this kind on this stream, starting at this time, is already recorded."
+    ),
+    "UQ_EquipmentWiringHistory_Start": (
+        "A wiring period for this equipment already starts at this time."
+    ),
+    "UQ_EquipmentLocationHistory_Start": (
+        "An installation period for this equipment already starts at this time."
+    ),
+    "UQ_DASLocationHistory_Start": (
+        "A location period for this data acquisition system already starts at this time."
+    ),
+    "UQ_ChannelPortHistory_Start": (
+        "A port period for this channel already starts at this time."
     ),
 }
 

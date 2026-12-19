@@ -63,6 +63,11 @@ table:
         column: Organization_ID
 
   indexes:
+    - name: UQ_ChannelPortHistory_Start
+      columns: [Channel_ID, ValidFrom]
+      unique: true
+      description: >
+        A port period is identified by its channel and start.
     - name: UQ_ChannelPortHistory_ActiveRow
       columns: [Channel_ID]
       unique: true

@@ -67,5 +67,10 @@ table:
   primary_key: [DataAcquisitionSystem_ID]
 
   indexes:
+    - name: UQ_DataAcquisitionSystem_Name
+      columns: [OrgId, Name]
+      unique: true
+      description: >
+        A data acquisition system is identified by its name within the organization.
     - name: IX_DataAcquisitionSystem_OrgId
       columns: [OrgId]

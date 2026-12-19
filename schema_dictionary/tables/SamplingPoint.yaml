@@ -82,5 +82,10 @@ table:
         postgres: '"ValidFrom" IS NULL OR "ValidTo" IS NULL OR "ValidTo" >= "ValidFrom"'
 
   indexes:
+    - name: UQ_SamplingPoint_Name
+      columns: [Site_ID, SamplingPoint]
+      unique: true
+      description: >
+        A sampling point is identified by its name within its site.
     - name: IX_SamplingPoint_OrgId
       columns: [OrgId]

@@ -1,6 +1,6 @@
 -- Baseline CREATE script for schema v2.11.0
 -- Platform: mssql
--- Generated: 2026-12-19 02:31:47 UTC
+-- Generated: 2026-12-19 15:49:50 UTC
 
 CREATE TABLE [dbo].[AnnotationKind] (
     [AnnotationKind_ID] INT NOT NULL,
@@ -802,7 +802,7 @@ CREATE TABLE [dbo].[ProcessingStep] (
     [OperationKind_ID] INT,
     [MethodParameters] NVARCHAR(MAX),
     [MethodParametersHash] AS (CAST(HASHBYTES('SHA2_256', CAST([MethodParameters] COLLATE Latin1_General_100_BIN2_UTF8 AS VARCHAR(MAX))) AS VARBINARY(32))) PERSISTED,
-    [ExecutedDateTime] DATETIME2(7),
+    [ExecutedDateTime] DATETIME2(7) NOT NULL,
     [ExecutedByPerson_ID] INT,
     [Dataset_ID] INT,
     [MethodAuthor] NVARCHAR(200),
@@ -1038,6 +1038,7 @@ CREATE INDEX [IX_AnalysisSeries_OrgId] ON [dbo].[AnalysisSeries] ([OrgId]);
 
 CREATE INDEX [IX_AnalysisSeriesAxis_OrgId] ON [dbo].[AnalysisSeriesAxis] ([OrgId]);
 
+CREATE UNIQUE INDEX [UQ_Annotation_Identity] ON [dbo].[Annotation] ([Stream_ID], [AnnotationKind_ID], [StartTime]);
 CREATE INDEX [IX_Annotation_Stream_Time] ON [dbo].[Annotation] ([Stream_ID], [StartTime], [EndTime]);
 CREATE INDEX [IX_Annotation_Author] ON [dbo].[Annotation] ([AuthorPerson_ID], [CreatedDateTime]);
 CREATE INDEX [IX_Annotation_OrgId] ON [dbo].[Annotation] ([OrgId]);
@@ -1056,6 +1057,7 @@ CREATE INDEX [IX_CalibrationReading_Event] ON [dbo].[CalibrationReading] ([Event
 CREATE INDEX [IX_CalibrationReading_Channel] ON [dbo].[CalibrationReading] ([Channel_ID], [Event_ID]);
 CREATE INDEX [IX_CalibrationReading_OrgId] ON [dbo].[CalibrationReading] ([OrgId]);
 
+CREATE UNIQUE INDEX [UQ_Campaign_Name] ON [dbo].[Campaign] ([OrgId], [Name]);
 CREATE INDEX [IX_Campaign_OrgId] ON [dbo].[Campaign] ([OrgId]);
 
 CREATE INDEX [IX_CampaignChannel_OrgId] ON [dbo].[CampaignChannel] ([OrgId]);
@@ -1074,6 +1076,7 @@ CREATE INDEX [IX_Channel_OrgId] ON [dbo].[Channel] ([OrgId]);
 
 CREATE INDEX [IX_ChannelAxis_OrgId] ON [dbo].[ChannelAxis] ([OrgId]);
 
+CREATE UNIQUE INDEX [UQ_ChannelPortHistory_Start] ON [dbo].[ChannelPortHistory] ([Channel_ID], [ValidFrom]);
 CREATE UNIQUE INDEX [UQ_ChannelPortHistory_ActiveRow] ON [dbo].[ChannelPortHistory] ([Channel_ID]) WHERE [ValidTo] IS NULL;
 CREATE INDEX [IX_ChannelPortHistory_Port] ON [dbo].[ChannelPortHistory] ([SignalInterfacePort_ID], [ValidFrom]);
 CREATE INDEX [IX_ChannelPortHistory_OrgId] ON [dbo].[ChannelPortHistory] ([OrgId]);
@@ -1089,10 +1092,12 @@ CREATE INDEX [IX_ControlLoopApplication_OrgId] ON [dbo].[ControlLoopApplication]
 CREATE UNIQUE INDEX [UQ_ControlLoopPort_LoopStream] ON [dbo].[ControlLoopPort] ([ControlLoop_ID], [Stream_ID]);
 CREATE INDEX [IX_ControlLoopPort_OrgId] ON [dbo].[ControlLoopPort] ([OrgId]);
 
+CREATE UNIQUE INDEX [UQ_DASLocationHistory_Start] ON [dbo].[DASLocationHistory] ([DataAcquisitionSystem_ID], [ValidFrom]);
 CREATE UNIQUE INDEX [UQ_DASLocationHistory_ActivePerDAS] ON [dbo].[DASLocationHistory] ([DataAcquisitionSystem_ID]) WHERE [ValidTo] IS NULL;
 CREATE INDEX [IX_DASLocationHistory_Site_ValidFrom] ON [dbo].[DASLocationHistory] ([Site_ID], [ValidFrom]);
 CREATE INDEX [IX_DASLocationHistory_OrgId] ON [dbo].[DASLocationHistory] ([OrgId]);
 
+CREATE UNIQUE INDEX [UQ_DataAcquisitionSystem_Name] ON [dbo].[DataAcquisitionSystem] ([OrgId], [Name]);
 CREATE INDEX [IX_DataAcquisitionSystem_OrgId] ON [dbo].[DataAcquisitionSystem] ([OrgId]);
 
 CREATE INDEX [IX_Dataset_OrgId] ON [dbo].[Dataset] ([OrgId]);
@@ -1104,6 +1109,7 @@ CREATE INDEX [IX_DatasetShare_OrgId] ON [dbo].[DatasetShare] ([OrgId]);
 
 CREATE INDEX [IX_Equipment_OrgId] ON [dbo].[Equipment] ([OrgId]);
 
+CREATE UNIQUE INDEX [UQ_EquipmentLocationHistory_Start] ON [dbo].[EquipmentLocationHistory] ([Equipment_ID], [ValidFrom]);
 CREATE UNIQUE INDEX [UQ_EquipmentLocationHistory_ActiveRow] ON [dbo].[EquipmentLocationHistory] ([Equipment_ID]) WHERE [ValidTo] IS NULL;
 CREATE INDEX [IX_EquipmentLocationHistory_SamplingPoint] ON [dbo].[EquipmentLocationHistory] ([SamplingPoint_ID], [ValidFrom]);
 CREATE INDEX [IX_EquipmentLocationHistory_OrgId] ON [dbo].[EquipmentLocationHistory] ([OrgId]);
@@ -1111,6 +1117,7 @@ CREATE INDEX [IX_EquipmentLocationHistory_OrgId] ON [dbo].[EquipmentLocationHist
 
 
 
+CREATE UNIQUE INDEX [UQ_EquipmentWiringHistory_Start] ON [dbo].[EquipmentWiringHistory] ([Equipment_ID], [ValidFrom]);
 CREATE UNIQUE INDEX [UQ_EquipmentWiringHistory_ActiveRow] ON [dbo].[EquipmentWiringHistory] ([Equipment_ID]) WHERE [ValidTo] IS NULL;
 CREATE INDEX [IX_EquipmentWiringHistory_Interface] ON [dbo].[EquipmentWiringHistory] ([SignalInterface_ID], [ValidFrom]);
 CREATE INDEX [IX_EquipmentWiringHistory_OrgId] ON [dbo].[EquipmentWiringHistory] ([OrgId]);
@@ -1126,13 +1133,16 @@ CREATE INDEX [IX_Event_OrgId] ON [dbo].[Event] ([OrgId]);
 
 CREATE INDEX [IX_LabAnalysis_OrgId] ON [dbo].[LabAnalysis] ([OrgId]);
 
+CREATE UNIQUE INDEX [UQ_LabExperiment_Session] ON [dbo].[LabExperiment] ([OrgId], [Name], [ExperimentDateTime]);
 CREATE UNIQUE INDEX [UQ_LabExperiment_Event] ON [dbo].[LabExperiment] ([Event_ID]) WHERE [Event_ID] IS NOT NULL;
 CREATE INDEX [IX_LabExperiment_OrgId] ON [dbo].[LabExperiment] ([OrgId]);
 
+CREATE UNIQUE INDEX [UQ_LabPanel_Name] ON [dbo].[LabPanel] ([OrgId], [Name]);
 CREATE INDEX [IX_LabPanel_OrgId] ON [dbo].[LabPanel] ([OrgId]);
 
 CREATE INDEX [IX_LabPanelSeries_OrgId] ON [dbo].[LabPanelSeries] ([OrgId]);
 
+CREATE UNIQUE INDEX [UQ_Laboratory_Name] ON [dbo].[Laboratory] ([Name]);
 
 
 
@@ -1152,6 +1162,7 @@ CREATE INDEX [IX_ProcessingLineage_Stream] ON [dbo].[ProcessingLineage] ([Stream
 CREATE INDEX [IX_Lineage_Step] ON [dbo].[ProcessingLineage] ([ProcessingStep_ID]);
 CREATE INDEX [IX_ProcessingLineage_OrgId] ON [dbo].[ProcessingLineage] ([OrgId]);
 
+CREATE UNIQUE INDEX [UQ_ProcessingStep_Run] ON [dbo].[ProcessingStep] ([OrgId], [MethodName], [MethodParametersHash], [ExecutedDateTime]);
 CREATE UNIQUE INDEX [UQ_ProcessingStep_Reconstruction] ON [dbo].[ProcessingStep] ([OrgId], [MethodName], [MethodParametersHash]) WHERE [OperationKind_ID] = 8;
 CREATE INDEX [IX_ProcessingStep_OrgId] ON [dbo].[ProcessingStep] ([OrgId]);
 
@@ -1159,6 +1170,7 @@ CREATE UNIQUE INDEX [UQ_Sample_MasterStandardLot] ON [dbo].[Sample] ([OrgId], [I
 CREATE INDEX [IX_Sample_OrgId] ON [dbo].[Sample] ([OrgId]);
 
 
+CREATE UNIQUE INDEX [UQ_SamplingPoint_Name] ON [dbo].[SamplingPoint] ([Site_ID], [SamplingPoint]);
 CREATE INDEX [IX_SamplingPoint_OrgId] ON [dbo].[SamplingPoint] ([OrgId]);
 
 CREATE INDEX [IX_ServiceToken_Organization_ID] ON [dbo].[ServiceToken] ([Organization_ID]);
@@ -1175,6 +1187,7 @@ CREATE INDEX [IX_Stream_OrgId] ON [dbo].[Stream] ([OrgId]);
 
 
 
+CREATE UNIQUE INDEX [UQ_ValueBinningAxis_Name] ON [dbo].[ValueBinningAxis] ([Name]);
 
 CREATE UNIQUE INDEX [UQ_ValueImage_LabImage] ON [dbo].[ValueImage] ([AnalysisSeries_ID], [Sample_ID], [ImageSha256]) WHERE [LabAnalysis_ID] IS NOT NULL AND [ImageSha256] IS NOT NULL;
 

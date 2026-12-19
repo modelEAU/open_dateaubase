@@ -66,6 +66,11 @@ table:
         column: Organization_ID
 
   indexes:
+    - name: UQ_DASLocationHistory_Start
+      columns: [DataAcquisitionSystem_ID, ValidFrom]
+      unique: true
+      description: >
+        A location period is identified by its data acquisition system and start.
     - name: UQ_DASLocationHistory_ActivePerDAS
       columns: [DataAcquisitionSystem_ID]
       unique: true

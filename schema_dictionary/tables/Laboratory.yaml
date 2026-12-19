@@ -29,3 +29,10 @@ table:
       description: "Additional information about the laboratory"
 
   primary_key: [Laboratory_ID]
+
+  indexes:
+    - name: UQ_Laboratory_Name
+      columns: [Name]
+      unique: true
+      description: >
+        A laboratory is identified by its name.

@@ -70,5 +70,10 @@ table:
         postgres: '"CampaignStartDateTime" IS NULL OR "CampaignEndDateTime" IS NULL OR "CampaignEndDateTime" >= "CampaignStartDateTime"'
 
   indexes:
+    - name: UQ_Campaign_Name
+      columns: [OrgId, Name]
+      unique: true
+      description: >
+        A campaign is identified by its name within the organization.
     - name: IX_Campaign_OrgId
       columns: [OrgId]

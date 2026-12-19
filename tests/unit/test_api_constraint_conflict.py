@@ -46,3 +46,20 @@ def test_a_duplicate_event_is_a_409_explaining_itself():
     response = _client(IntegrityViolation("duplicate", "unique", "UQ_Event_Identity")).get("/boom")
     assert response.status_code == 409
     assert "already recorded" in response.json()["detail"]
+
+
+def test_a_processing_run_recorded_again_differently_is_a_409_explaining_itself():
+    from api.main import app
+    from open_dateaubase.meteaudata_bridge import ProcessingRunConflict
+
+    handler = app.exception_handlers[ProcessingRunConflict]
+    probe = FastAPI()
+    probe.add_exception_handler(ProcessingRunConflict, handler)
+
+    @probe.get("/boom")
+    def boom():
+        raise ProcessingRunConflict("already recorded as processing step 7")
+
+    response = TestClient(probe, raise_server_exceptions=False).get("/boom")
+    assert response.status_code == 409
+    assert "processing step 7" in response.json()["detail"]

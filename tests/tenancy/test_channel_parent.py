@@ -220,7 +220,7 @@ def test_location_of_derived_channels_follows_lineage_in_the_database(fresh):
         + _lab_edge("S2", "L1")
         + _lab_edge("S2", "L2")
         # a second step takes the first derived channel and L1 again: depth 2 with a repeated source
-        + "INSERT INTO dbo.ProcessingStep (Name) VALUES (N'S3');"
+        + "INSERT INTO dbo.ProcessingStep (Name, ExecutedDateTime) VALUES (N'S3', '2026-01-03');"
         + channel("", step="S3")
         + edge("S3", "~S1")
         + _lab_edge("S3", "L1"),

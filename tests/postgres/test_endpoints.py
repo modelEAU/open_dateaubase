@@ -74,3 +74,12 @@ def test_a_site_is_created_patched_and_read_back(admin):
 
         read = client.get(f"/api/v1/sites/{site_id}", headers=admin).json()
     assert (read["name"], read["city"], read["description"]) == (name, "Québec", "100% portable")
+
+
+def test_a_second_campaign_of_the_same_name_is_a_409_explaining_itself(admin):
+    body = {"name": f"ep-campaign-{uuid.uuid4().hex[:8]}", "campaign_kind_id": 1}
+    with TestClient(app) as client:
+        assert client.post("/api/v1/campaigns", json=body, headers=admin).status_code == 201
+        again = client.post("/api/v1/campaigns", json=body, headers=admin)
+    assert again.status_code == 409
+    assert again.json()["detail"] == "A campaign with this name already exists."

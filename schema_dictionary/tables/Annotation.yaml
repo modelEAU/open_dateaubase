@@ -114,6 +114,11 @@ table:
         mssql: "[EndTime] IS NULL OR [EndTime] >= [StartTime]"
         postgres: '"EndTime" IS NULL OR "EndTime" >= "StartTime"'
   indexes:
+    - name: UQ_Annotation_Identity
+      columns: [Stream_ID, AnnotationKind_ID, StartTime]
+      unique: true
+      description: >
+        One annotation is one row: the same kind on the same stream, starting at the same moment, cannot be recorded twice.
     - name: IX_Annotation_Stream_Time
       columns: [Stream_ID, StartTime, EndTime]
       unique: false

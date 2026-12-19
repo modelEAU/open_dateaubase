@@ -85,5 +85,10 @@ table:
   primary_key: [LabPanel_ID]
 
   indexes:
+    - name: UQ_LabPanel_Name
+      columns: [OrgId, Name]
+      unique: true
+      description: >
+        A lab panel is identified by its name within the organization.
     - name: IX_LabPanel_OrgId
       columns: [OrgId]

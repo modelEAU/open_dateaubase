@@ -24,6 +24,14 @@
 -- dbo.ProcessingStep.MethodParametersHash hashes the UTF-8 bytes of
 -- MethodParameters, as PostgreSQL does, instead of its UTF-16 bytes. The
 -- column is recomputed, so UQ_ProcessingStep_Reconstruction is rebuilt.
+--
+-- Natural keys: a ProcessingStep is one run, identified by its method,
+-- parameters and ExecutedDateTime, which becomes NOT NULL. The migration stops
+-- when a step has no ExecutedDateTime. Lab sessions, laboratories, campaigns,
+-- lab panels, binning axes, acquisition systems and sampling points are unique
+-- by name; a name used more than once is numbered "Name (2)", "Name (3)" in
+-- creation order. Annotations and history rows are unique by subject and start;
+-- duplicates of those stop the migration on the index that refuses them.
 
 SET QUOTED_IDENTIFIER ON;
 SET ANSI_NULLS ON;
@@ -155,10 +163,128 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_ProcessingStep_Reco
     CREATE UNIQUE INDEX [UQ_ProcessingStep_Reconstruction] ON [dbo].[ProcessingStep] ([OrgId], [MethodName], [MethodParametersHash]) WHERE [OperationKind_ID] = 8;
 GO
 
+-- Natural keys. Row-level security filters every session, sysadmin included:
+-- switch the policy off to check and number the rows of every organization.
+ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = OFF);
+GO
+
+DECLARE @untimed NVARCHAR(MAX) = (
+    SELECT STRING_AGG(CAST([ProcessingStep_ID] AS NVARCHAR(MAX)), N', ') WITHIN GROUP (ORDER BY [ProcessingStep_ID])
+    FROM [dbo].[ProcessingStep] WHERE [ExecutedDateTime] IS NULL
+);
+IF @untimed IS NOT NULL
+BEGIN
+    DECLARE @message NVARCHAR(2048) = LEFT(
+        N'ProcessingStep rows without an ExecutedDateTime: ' + @untimed
+        + N'. A step is one run: record when each one ran, then migrate again.', 2048);
+    THROW 51000, @message, 1;
+END
+GO
+
+ALTER TABLE [dbo].[ProcessingStep] ALTER COLUMN [ExecutedDateTime] DATETIME2(7) NOT NULL;
+GO
+
+WITH numbered AS (
+    SELECT [Name], ROW_NUMBER() OVER (PARTITION BY [Name] ORDER BY [Laboratory_ID]) AS n FROM [dbo].[Laboratory]
+)
+UPDATE numbered SET [Name] = LEFT([Name], 200 - LEN(CONCAT(N' (', n, N')'))) + CONCAT(N' (', n, N')') WHERE n > 1;
+GO
+
+WITH numbered AS (
+    SELECT [Name], ROW_NUMBER() OVER (PARTITION BY [Name] ORDER BY [ValueBinningAxis_ID]) AS n FROM [dbo].[ValueBinningAxis]
+)
+UPDATE numbered SET [Name] = LEFT([Name], 200 - LEN(CONCAT(N' (', n, N')'))) + CONCAT(N' (', n, N')') WHERE n > 1;
+GO
+
+WITH numbered AS (
+    SELECT [Name], ROW_NUMBER() OVER (PARTITION BY [OrgId], [Name] ORDER BY [Campaign_ID]) AS n FROM [dbo].[Campaign]
+)
+UPDATE numbered SET [Name] = LEFT([Name], 200 - LEN(CONCAT(N' (', n, N')'))) + CONCAT(N' (', n, N')') WHERE n > 1;
+GO
+
+WITH numbered AS (
+    SELECT [Name], ROW_NUMBER() OVER (PARTITION BY [OrgId], [Name] ORDER BY [LabPanel_ID]) AS n FROM [dbo].[LabPanel]
+)
+UPDATE numbered SET [Name] = LEFT([Name], 200 - LEN(CONCAT(N' (', n, N')'))) + CONCAT(N' (', n, N')') WHERE n > 1;
+GO
+
+WITH numbered AS (
+    SELECT [Name], ROW_NUMBER() OVER (PARTITION BY [OrgId], [Name] ORDER BY [DataAcquisitionSystem_ID]) AS n FROM [dbo].[DataAcquisitionSystem]
+)
+UPDATE numbered SET [Name] = LEFT([Name], 200 - LEN(CONCAT(N' (', n, N')'))) + CONCAT(N' (', n, N')') WHERE n > 1;
+GO
+
+WITH numbered AS (
+    SELECT [SamplingPoint], ROW_NUMBER() OVER (PARTITION BY [Site_ID], [SamplingPoint] ORDER BY [SamplingPoint_ID]) AS n FROM [dbo].[SamplingPoint]
+)
+UPDATE numbered SET [SamplingPoint] = LEFT([SamplingPoint], 100 - LEN(CONCAT(N' (', n, N')'))) + CONCAT(N' (', n, N')') WHERE n > 1;
+GO
+
+WITH numbered AS (
+    SELECT [Name], ROW_NUMBER() OVER (PARTITION BY [OrgId], [Name], [ExperimentDateTime] ORDER BY [LabExperiment_ID]) AS n FROM [dbo].[LabExperiment]
+)
+UPDATE numbered SET [Name] = LEFT([Name], 200 - LEN(CONCAT(N' (', n, N')'))) + CONCAT(N' (', n, N')') WHERE n > 1;
+GO
+
+ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON);
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_ProcessingStep_Run' AND [object_id] = OBJECT_ID(N'dbo.ProcessingStep'))
+    CREATE UNIQUE INDEX [UQ_ProcessingStep_Run] ON [dbo].[ProcessingStep] ([OrgId], [MethodName], [MethodParametersHash], [ExecutedDateTime]);
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_LabExperiment_Session' AND [object_id] = OBJECT_ID(N'dbo.LabExperiment'))
+    CREATE UNIQUE INDEX [UQ_LabExperiment_Session] ON [dbo].[LabExperiment] ([OrgId], [Name], [ExperimentDateTime]);
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Laboratory_Name' AND [object_id] = OBJECT_ID(N'dbo.Laboratory'))
+    CREATE UNIQUE INDEX [UQ_Laboratory_Name] ON [dbo].[Laboratory] ([Name]);
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Campaign_Name' AND [object_id] = OBJECT_ID(N'dbo.Campaign'))
+    CREATE UNIQUE INDEX [UQ_Campaign_Name] ON [dbo].[Campaign] ([OrgId], [Name]);
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_LabPanel_Name' AND [object_id] = OBJECT_ID(N'dbo.LabPanel'))
+    CREATE UNIQUE INDEX [UQ_LabPanel_Name] ON [dbo].[LabPanel] ([OrgId], [Name]);
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_ValueBinningAxis_Name' AND [object_id] = OBJECT_ID(N'dbo.ValueBinningAxis'))
+    CREATE UNIQUE INDEX [UQ_ValueBinningAxis_Name] ON [dbo].[ValueBinningAxis] ([Name]);
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_DataAcquisitionSystem_Name' AND [object_id] = OBJECT_ID(N'dbo.DataAcquisitionSystem'))
+    CREATE UNIQUE INDEX [UQ_DataAcquisitionSystem_Name] ON [dbo].[DataAcquisitionSystem] ([OrgId], [Name]);
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_SamplingPoint_Name' AND [object_id] = OBJECT_ID(N'dbo.SamplingPoint'))
+    CREATE UNIQUE INDEX [UQ_SamplingPoint_Name] ON [dbo].[SamplingPoint] ([Site_ID], [SamplingPoint]);
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Annotation_Identity' AND [object_id] = OBJECT_ID(N'dbo.Annotation'))
+    CREATE UNIQUE INDEX [UQ_Annotation_Identity] ON [dbo].[Annotation] ([Stream_ID], [AnnotationKind_ID], [StartTime]);
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_EquipmentWiringHistory_Start' AND [object_id] = OBJECT_ID(N'dbo.EquipmentWiringHistory'))
+    CREATE UNIQUE INDEX [UQ_EquipmentWiringHistory_Start] ON [dbo].[EquipmentWiringHistory] ([Equipment_ID], [ValidFrom]);
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_EquipmentLocationHistory_Start' AND [object_id] = OBJECT_ID(N'dbo.EquipmentLocationHistory'))
+    CREATE UNIQUE INDEX [UQ_EquipmentLocationHistory_Start] ON [dbo].[EquipmentLocationHistory] ([Equipment_ID], [ValidFrom]);
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_DASLocationHistory_Start' AND [object_id] = OBJECT_ID(N'dbo.DASLocationHistory'))
+    CREATE UNIQUE INDEX [UQ_DASLocationHistory_Start] ON [dbo].[DASLocationHistory] ([DataAcquisitionSystem_ID], [ValidFrom]);
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_ChannelPortHistory_Start' AND [object_id] = OBJECT_ID(N'dbo.ChannelPortHistory'))
+    CREATE UNIQUE INDEX [UQ_ChannelPortHistory_Start] ON [dbo].[ChannelPortHistory] ([Channel_ID], [ValidFrom]);
+GO
+
 INSERT INTO [dbo].[SchemaVersion] ([Version], [Description])
 VALUES (
     N'2.11.0',
-    N'Add metEAUdata-aligned FunctionInfo provenance columns (MethodAuthor, MethodReference, RequiresCalibration, OutputSuffix) to ProcessingStep; add UserAccount.TokenVersion for bearer-token revocation; record ValueImage.ImageSha256 and lab image identity so a lab image is stored once per sample and analysis series; hash ProcessingStep.MethodParameters as UTF-8 so the hash is the same on SQL Server and PostgreSQL.'
+    N'Add metEAUdata-aligned FunctionInfo provenance columns (MethodAuthor, MethodReference, RequiresCalibration, OutputSuffix) to ProcessingStep; add UserAccount.TokenVersion for bearer-token revocation; record ValueImage.ImageSha256 and lab image identity so a lab image is stored once per sample and analysis series; hash ProcessingStep.MethodParameters as UTF-8 on every platform; add natural keys.'
 );
 GO
 

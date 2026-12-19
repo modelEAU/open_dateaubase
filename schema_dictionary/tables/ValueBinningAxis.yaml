@@ -39,3 +39,10 @@ table:
         table: BinKind
         column: BinKind_ID
   primary_key: [ValueBinningAxis_ID]
+
+  indexes:
+    - name: UQ_ValueBinningAxis_Name
+      columns: [Name]
+      unique: true
+      description: >
+        A binning axis is identified by its name.

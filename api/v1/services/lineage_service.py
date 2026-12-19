@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from api.dialect import Connection
+from api.database import savepoint
+from api.dialect import Connection, IntegrityViolation
 from open_dateaubase.lineage import (
     get_full_lineage_tree,
     get_lineage_backward,
@@ -159,15 +160,28 @@ def persist_processing(
     Returns the ProcessingStep_ID.
     The caller is responsible for creating the output Channel with
     ProducedByStep_ID pointing to the returned step_id.
+
+    A run recorded concurrently by another request is looked up again: it is
+    returned when it is the same run, refused as a conflict otherwise.
     """
     effective_executed_at = executed_at or datetime.now(tz=timezone.utc)
-    return record_processing(
-        source_metadata_ids=source_metadata_ids,
-        method_name=method_name,
-        method_version=method_version,
-        operation_kind_id=operation_kind_id,
-        method_parameters=method_parameters,
-        executed_at=effective_executed_at,
-        executed_by_person_id=executed_by_person_id,
-        conn=conn,
-    )
+
+    def record() -> int:
+        return record_processing(
+            source_metadata_ids=source_metadata_ids,
+            method_name=method_name,
+            method_version=method_version,
+            operation_kind_id=operation_kind_id,
+            method_parameters=method_parameters,
+            executed_at=effective_executed_at,
+            executed_by_person_id=executed_by_person_id,
+            conn=conn,
+        )
+
+    try:
+        with savepoint(conn):
+            return record()
+    except IntegrityViolation as exc:
+        if exc.constraint != "UQ_ProcessingStep_Run":
+            raise
+    return record()

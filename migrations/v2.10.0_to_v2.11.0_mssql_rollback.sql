@@ -16,6 +16,61 @@ GO
 DELETE FROM [dbo].[SchemaVersion] WHERE [Version] = N'2.11.0';
 GO
 
+IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_ProcessingStep_Run' AND [object_id] = OBJECT_ID(N'dbo.ProcessingStep'))
+    DROP INDEX [UQ_ProcessingStep_Run] ON [dbo].[ProcessingStep];
+GO
+
+IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_LabExperiment_Session' AND [object_id] = OBJECT_ID(N'dbo.LabExperiment'))
+    DROP INDEX [UQ_LabExperiment_Session] ON [dbo].[LabExperiment];
+GO
+
+IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Laboratory_Name' AND [object_id] = OBJECT_ID(N'dbo.Laboratory'))
+    DROP INDEX [UQ_Laboratory_Name] ON [dbo].[Laboratory];
+GO
+
+IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Campaign_Name' AND [object_id] = OBJECT_ID(N'dbo.Campaign'))
+    DROP INDEX [UQ_Campaign_Name] ON [dbo].[Campaign];
+GO
+
+IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_LabPanel_Name' AND [object_id] = OBJECT_ID(N'dbo.LabPanel'))
+    DROP INDEX [UQ_LabPanel_Name] ON [dbo].[LabPanel];
+GO
+
+IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_ValueBinningAxis_Name' AND [object_id] = OBJECT_ID(N'dbo.ValueBinningAxis'))
+    DROP INDEX [UQ_ValueBinningAxis_Name] ON [dbo].[ValueBinningAxis];
+GO
+
+IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_DataAcquisitionSystem_Name' AND [object_id] = OBJECT_ID(N'dbo.DataAcquisitionSystem'))
+    DROP INDEX [UQ_DataAcquisitionSystem_Name] ON [dbo].[DataAcquisitionSystem];
+GO
+
+IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_SamplingPoint_Name' AND [object_id] = OBJECT_ID(N'dbo.SamplingPoint'))
+    DROP INDEX [UQ_SamplingPoint_Name] ON [dbo].[SamplingPoint];
+GO
+
+IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Annotation_Identity' AND [object_id] = OBJECT_ID(N'dbo.Annotation'))
+    DROP INDEX [UQ_Annotation_Identity] ON [dbo].[Annotation];
+GO
+
+IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_EquipmentWiringHistory_Start' AND [object_id] = OBJECT_ID(N'dbo.EquipmentWiringHistory'))
+    DROP INDEX [UQ_EquipmentWiringHistory_Start] ON [dbo].[EquipmentWiringHistory];
+GO
+
+IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_EquipmentLocationHistory_Start' AND [object_id] = OBJECT_ID(N'dbo.EquipmentLocationHistory'))
+    DROP INDEX [UQ_EquipmentLocationHistory_Start] ON [dbo].[EquipmentLocationHistory];
+GO
+
+IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_DASLocationHistory_Start' AND [object_id] = OBJECT_ID(N'dbo.DASLocationHistory'))
+    DROP INDEX [UQ_DASLocationHistory_Start] ON [dbo].[DASLocationHistory];
+GO
+
+IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_ChannelPortHistory_Start' AND [object_id] = OBJECT_ID(N'dbo.ChannelPortHistory'))
+    DROP INDEX [UQ_ChannelPortHistory_Start] ON [dbo].[ChannelPortHistory];
+GO
+
+ALTER TABLE [dbo].[ProcessingStep] ALTER COLUMN [ExecutedDateTime] DATETIME2(7) NULL;
+GO
+
 IF EXISTS (
     SELECT 1 FROM sys.computed_columns
     WHERE [object_id] = OBJECT_ID(N'dbo.ProcessingStep') AND [name] = N'MethodParametersHash'

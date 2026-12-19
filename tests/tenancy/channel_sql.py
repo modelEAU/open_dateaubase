@@ -9,7 +9,7 @@ EXEC sp_set_session_context N'OrgId', 1;
 INSERT INTO dbo.DataAcquisitionSystem (Name) VALUES (N'DAS');
 INSERT INTO dbo.SignalInterface (DataAcquisitionSystem_ID, Name) SELECT DataAcquisitionSystem_ID, N'I1' FROM dbo.DataAcquisitionSystem;
 INSERT INTO dbo.SignalInterface (DataAcquisitionSystem_ID, Name) SELECT DataAcquisitionSystem_ID, N'I2' FROM dbo.DataAcquisitionSystem;
-INSERT INTO dbo.ProcessingStep (Name) VALUES (N'S1'), (N'S2');
+INSERT INTO dbo.ProcessingStep (Name, ExecutedDateTime) VALUES (N'S1', '2026-01-01'), (N'S2', '2026-01-02');
 """
 
 

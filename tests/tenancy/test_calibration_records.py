@@ -474,13 +474,13 @@ def test_a_reconstructed_channel_cannot_be_reconstructed(db, world) -> None:
 def test_the_database_refuses_two_steps_with_one_recipe(db, world) -> None:
     cur = db.cursor()
     insert = (
-        "INSERT INTO dbo.ProcessingStep (Name, MethodName, OperationKind_ID, MethodParameters)"
-        " VALUES (N'u', N'undo_adjustments', 8, ?)"
+        "INSERT INTO dbo.ProcessingStep (Name, MethodName, OperationKind_ID, MethodParameters, ExecutedDateTime)"
+        " VALUES (N'u', N'undo_adjustments', 8, ?, ?)"
     )
     text = f'{{"unique": "{uuid.uuid4().hex}"}}'
-    cur.execute(insert, text)
+    cur.execute(insert, text, datetime(2026, 1, 1))
     with pytest.raises(IntegrityViolation, match="UQ_ProcessingStep_Reconstruction"):
-        cur.execute(insert, text)
+        cur.execute(insert, text, datetime(2026, 1, 2))
     db.rollback()
 
 
@@ -495,8 +495,8 @@ def test_the_recipe_hash_is_32_bytes_so_the_index_key_stays_small(db) -> None:
 
 @pytest.mark.parametrize(
     "columns, values",
-    [("(Name, OperationKind_ID, MethodParameters)", "(N'u', 8, N'{}')"),
-     ("(Name, MethodName, OperationKind_ID)", "(N'u', N'undo_adjustments', 8)")],
+    [("(Name, OperationKind_ID, MethodParameters, ExecutedDateTime)", "(N'u', 8, N'{}', '2026-01-01')"),
+     ("(Name, MethodName, OperationKind_ID, ExecutedDateTime)", "(N'u', N'undo_adjustments', 8, '2026-01-01')")],
     ids=["no_method_name", "no_parameters"],
 )
 def test_a_reconstruction_step_needs_its_recipe(db, columns, values) -> None:

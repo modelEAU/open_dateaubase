@@ -6,8 +6,9 @@ stream once, and the writers repeat without creating a second row.
 
 from __future__ import annotations
 
+import itertools
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -20,9 +21,10 @@ pyodbc = pytest.importorskip("pyodbc")
 from api.dialect import IntegrityViolation  # noqa: E402
 from api.v1.repositories import channel_repository, ingestion_repository  # noqa: E402
 from open_dateaubase.lineage import get_lineage_backward  # noqa: E402
-from open_dateaubase.meteaudata_bridge import record_processing  # noqa: E402
+from open_dateaubase.meteaudata_bridge import ProcessingRunConflict, record_processing  # noqa: E402
 
 TURBIDITY, AMMONIUM, NTU, MG_PER_L, SENSOR = 9, 11, 2, 1, 1
+_RUNS = itertools.count()
 
 
 class Bench:
@@ -57,8 +59,9 @@ class Bench:
 
     def step(self, name: str | None = None) -> int:
         step = self.cur.execute(
-            "INSERT INTO dbo.ProcessingStep (Name) OUTPUT INSERTED.ProcessingStep_ID VALUES (?)",
+            "INSERT INTO dbo.ProcessingStep (Name, ExecutedDateTime) OUTPUT INSERTED.ProcessingStep_ID VALUES (?, ?)",
             name or f"step-{uuid.uuid4().hex[:8]}",
+            datetime(2026, 1, 1) + timedelta(seconds=next(_RUNS)),
         ).fetchone()[0]
         self.db.commit()
         return step
@@ -169,14 +172,14 @@ def test_a_derived_channel_is_named_from_its_parameter_and_step(bench):
     assert raw["display_name"] == raw["tag_name"]
 
 
-def _record(bench, sources, params):
+def _record(bench, sources, params, executed_at=datetime(2026, 5, 1, tzinfo=timezone.utc)):
     step_id = record_processing(
         source_metadata_ids=sources,
         method_name="smooth",
         method_version=None,
         operation_kind_id=2,
         method_parameters=params,
-        executed_at=datetime(2026, 5, 1, tzinfo=timezone.utc),
+        executed_at=executed_at,
         executed_by_person_id=None,
         conn=bench.db,
     )
@@ -184,15 +187,19 @@ def _record(bench, sources, params):
     return step_id
 
 
-def test_the_same_method_on_other_inputs_is_another_step(bench):
+def test_a_run_is_one_step_whatever_its_inputs(bench):
     a, b = bench.raw(f"a-{uuid.uuid4().hex[:6]}"), bench.raw(f"b-{uuid.uuid4().hex[:6]}")
     params = {"run": uuid.uuid4().hex}
 
     first = _record(bench, [a], params)
 
     assert _record(bench, [a], params) == first  # repeated
-    assert _record(bench, [b], params) != first  # same method, other input
     assert _record(bench, [a, a], params) == first  # an input listed twice is still one input
+    with pytest.raises(ProcessingRunConflict):
+        _record(bench, [b], params)  # the same run cannot have consumed other inputs
+    bench.db.rollback()
+    later = datetime(2026, 5, 2, tzinfo=timezone.utc)
+    assert _record(bench, [b], params, executed_at=later) != first  # another run of the method
     assert bench.one("SELECT COUNT(*) FROM dbo.ProcessingLineage WHERE ProcessingStep_ID = ?", first) == 1
 
 
