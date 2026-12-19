@@ -73,6 +73,6 @@ def test_inactive_parent_references_filters_by_interface(client_and_cursor):
         params={"signal_interface_id": 3},
     )
     sql = cursor.execute.call_args.args[0]
-    assert "ParentID = ?" in sql
+    assert "[ParentID] = ?" in sql
     # the interface id is forwarded as a positional parameter
     assert cursor.execute.call_args.args[1:] == (3,)
