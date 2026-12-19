@@ -8,7 +8,7 @@ Verifies:
   never call ``.cursor()`` directly.
 - Importing ``api.main`` has no startup side effects (no auth secret check or
   directory creation at import time).
-- Only ``api/database.py`` commits or rolls back: the request (``get_db``) or a
+- Only the database layer (``api/database.py``, ``api/dialect.py``) commits or rolls back: the request (``get_db``) or a
   ``transaction`` block is the unit of work, never a repository call.
 - Every ``get_db`` dependency ends before the response is sent, so a failed
   commit reaches the client as an error.
@@ -22,6 +22,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 API_V1 = REPO_ROOT / "api" / "v1"
+DATABASE_LAYER = {REPO_ROOT / "api" / "database.py", REPO_ROOT / "api" / "dialect.py"}
 
 
 def _iter_py_files(directory: Path) -> list[Path]:
@@ -124,10 +125,9 @@ def _iter_api_py_files() -> list[Path]:
 
 
 def test_only_the_database_module_ends_transactions() -> None:
-    database = REPO_ROOT / "api" / "database.py"
     offenders: list[str] = []
     for path in _iter_api_py_files():
-        if path == database:
+        if path in DATABASE_LAYER:
             continue
         for node in ast.walk(_parse(path)):
             if (
