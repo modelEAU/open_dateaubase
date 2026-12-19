@@ -6,17 +6,16 @@ DB (MagicMock cursor): we pin the SQL shape and the row→dict mapping.
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
 
 from api.v1.repositories import temporal_history_repository as thr
+from tests.fake_db import fake_connection
 
 
 def _conn(fetchall=None, fetchone=None):
-    cursor = MagicMock()
+    conn = fake_connection()
+    cursor = conn.cursor()
     cursor.fetchall.return_value = fetchall if fetchall is not None else []
     cursor.fetchone.return_value = fetchone  # None unless a row is supplied
-    conn = MagicMock()
-    conn.cursor.return_value = cursor
     return conn, cursor
 
 

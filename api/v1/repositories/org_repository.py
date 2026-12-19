@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from api.dialect import Connection
+from api.dialect import NOW_UTC, Connection
 from ..display_name import display_name
 
 
@@ -70,8 +70,7 @@ def admin_count(conn: Connection, org_id: int) -> int:
     concurrent demotions can't both see a second admin."""
     cursor = conn.cursor()
     cursor.execute(
-        "SELECT COUNT(*) FROM dbo.[Membership] WITH (UPDLOCK, HOLDLOCK) "
-        "WHERE [Organization_ID] = ? AND [Role] = 'admin'",
+        f"SELECT COUNT(*) FROM {conn.locked('Membership')} WHERE [Organization_ID] = ? AND [Role] = 'admin'",
         org_id,
     )
     count = cursor.fetchone()[0]
@@ -81,16 +80,15 @@ def admin_count(conn: Connection, org_id: int) -> int:
 
 def create_service_token(conn: Connection, org_id: int, label: str, token_hash: str, created_by: int) -> dict:
     cursor = conn.cursor()
-    row = cursor.execute(
-        """
-        INSERT INTO dbo.[ServiceToken] ([Organization_ID], [Label], [TokenHash], [CreatedByAccount_ID])
-        OUTPUT INSERTED.[ServiceToken_ID], INSERTED.[CreatedAt]
-        VALUES (?, ?, ?, ?)
-        """,
-        org_id,
-        label,
-        token_hash,
-        created_by,
+    row = cursor.insert(
+        "ServiceToken",
+        {
+            "Organization_ID": org_id,
+            "Label": label,
+            "TokenHash": token_hash,
+            "CreatedByAccount_ID": created_by,
+        },
+        returning=["ServiceToken_ID", "CreatedAt"],
     ).fetchone()
     cursor.close()
     return {"service_token_id": row[0], "label": label, "created_at": row[1], "revoked_at": None}
@@ -110,11 +108,10 @@ def list_service_tokens(conn: Connection, org_id: int) -> list[dict]:
 def revoke_service_token(conn: Connection, org_id: int, token_id: int) -> bool:
     """Revoke an unrevoked token of ``org_id``; False when there is none."""
     cursor = conn.cursor()
-    cursor.execute(
-        "UPDATE dbo.[ServiceToken] SET [RevokedAt] = SYSUTCDATETIME() "
-        "WHERE [ServiceToken_ID] = ? AND [Organization_ID] = ? AND [RevokedAt] IS NULL",
-        token_id,
-        org_id,
+    cursor.update(
+        "ServiceToken",
+        {"RevokedAt": NOW_UTC},
+        {"ServiceToken_ID": token_id, "Organization_ID": org_id, "RevokedAt": None},
     )
     revoked = cursor.rowcount == 1
     cursor.close()

@@ -25,6 +25,7 @@ import yaml
 from api.v1.repositories import ingestion_repository
 from tools.schema_migrate.loader import load_schema
 from tools.schema_migrate.render import render_create_script
+from tests.fake_db import CoreWrites
 
 _ROOT = Path(__file__).parent.parent.parent
 _TABLES_DIR = _ROOT / "schema_dictionary" / "tables"
@@ -162,7 +163,7 @@ class TestVersionAndMigration:
 # ---------------------------------------------------------------------------
 
 
-class _FakeCursor:
+class _FakeCursor(CoreWrites):
     """Just enough of pyodbc to exercise find-or-create against a dict "table"."""
 
     def __init__(self) -> None:

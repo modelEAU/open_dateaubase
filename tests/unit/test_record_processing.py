@@ -9,11 +9,12 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from open_dateaubase.meteaudata_bridge import record_processing
+from tests.fake_db import CoreWrites
 
 WHEN = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 
-class FakeCursor:
+class FakeCursor(CoreWrites):
     """Existing steps keyed by ID, each with its input stream IDs; new steps get ``next_id``."""
 
     def __init__(self, existing: dict[int, list[int]] | None = None, next_id: int = 50):

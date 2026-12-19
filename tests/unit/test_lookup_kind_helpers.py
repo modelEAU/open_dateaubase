@@ -13,11 +13,12 @@ import pytest
 from unittest.mock import MagicMock
 
 from api.v1.repositories import lookup_repository as lr
+from tests.fake_db import recording_cursor
 
 
 def _conn(fetchall=None, fetchone=None, rowcount=1):
     conn = MagicMock()
-    cursor = MagicMock()
+    cursor = recording_cursor()
     cursor.fetchall.return_value = fetchall or []
     cursor.fetchone.return_value = fetchone
     cursor.rowcount = rowcount

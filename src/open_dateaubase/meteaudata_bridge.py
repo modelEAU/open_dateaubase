@@ -161,19 +161,19 @@ def record_processing(
     # ----------------------------------------------------------------
     # Idempotency check: look for an existing step with identical fingerprint.
     # ----------------------------------------------------------------
-    check_sql = """
-        SELECT [ProcessingStep_ID]
-        FROM [dbo].[ProcessingStep]
-        WHERE [MethodName]           = ?
-          AND ISNULL([OperationKind_ID], 0) = ISNULL(?, 0)
-          AND ISNULL([MethodParameters], '')  = ISNULL(?, '')
-          AND ISNULL(CONVERT(NVARCHAR(30), [ExecutedDateTime], 126), '')
-            = ISNULL(CONVERT(NVARCHAR(30), CAST(? AS DATETIME2(7)), 126), '')
-    """
     executed_at_naive = to_utc_naive(executed_at)
+    fingerprint = {
+        "MethodName": method_name,
+        "OperationKind_ID": operation_kind_id,
+        "MethodParameters": params_json,
+        "ExecutedDateTime": executed_at_naive,
+    }
+    check_sql = "SELECT [ProcessingStep_ID] FROM [dbo].[ProcessingStep] WHERE " + " AND ".join(
+        f"[{col}] IS NULL" if value is None else f"[{col}] = ?" for col, value in fingerprint.items()
+    )
     cursor = conn.cursor()
     sources = set(source_metadata_ids)
-    cursor.execute(check_sql, method_name, operation_kind_id, params_json, executed_at_naive)
+    cursor.execute(check_sql, *(value for value in fingerprint.values() if value is not None))
     for (candidate_id,) in cursor.fetchall():
         cursor.execute(
             "SELECT [Stream_ID] FROM [dbo].[ProcessingLineage] WHERE [ProcessingStep_ID] = ?",
@@ -185,29 +185,23 @@ def record_processing(
     # ----------------------------------------------------------------
     # Insert ProcessingStep
     # ----------------------------------------------------------------
-    insert_step_sql = """
-        INSERT INTO [dbo].[ProcessingStep]
-            ([Name], [Description], [MethodName], [MethodVersion], [OperationKind_ID],
-             [MethodParameters], [ExecutedDateTime], [ExecutedByPerson_ID],
-             [MethodAuthor], [MethodReference], [RequiresCalibration], [OutputSuffix])
-        OUTPUT INSERTED.[ProcessingStep_ID]
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """
-    name = method_name or "Processing step"
-    cursor.execute(
-        insert_step_sql,
-        name,
-        description,
-        method_name,
-        method_version,
-        operation_kind_id,
-        params_json,
-        executed_at_naive,
-        executed_by_person_id,
-        method_author,
-        method_reference,
-        requires_calibration,
-        output_suffix,
+    cursor.insert(
+        "ProcessingStep",
+        {
+            "Name": method_name or "Processing step",
+            "Description": description,
+            "MethodName": method_name,
+            "MethodVersion": method_version,
+            "OperationKind_ID": operation_kind_id,
+            "MethodParameters": params_json,
+            "ExecutedDateTime": executed_at_naive,
+            "ExecutedByPerson_ID": executed_by_person_id,
+            "MethodAuthor": method_author,
+            "MethodReference": method_reference,
+            "RequiresCalibration": requires_calibration,
+            "OutputSuffix": output_suffix,
+        },
+        returning=["ProcessingStep_ID"],
     )
     step_id: int = cursor.fetchone()[0]
 

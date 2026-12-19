@@ -94,27 +94,28 @@ def _scalar_values_by_source(
         where += """
         AND (NOT EXISTS (
             SELECT 1
-            FROM   dbo.Channel       statusC
-            JOIN   dbo.ChannelKind   cr  ON cr.[ChannelKind_ID]  = statusC.[ChannelKind_ID]
-            JOIN   dbo.Observation   so  ON so.[Channel_ID]     = statusC.[Stream_ID]
-            JOIN   dbo.Value         sv  ON sv.[Observation_ID] = so.[Observation_ID]
-            WHERE  statusC.[ParentChannel_ID] = o.[Channel_ID]
+            FROM   dbo.[Channel]       [statusC]
+            JOIN   dbo.[ChannelKind]   cr  ON cr.[ChannelKind_ID]  = [statusC].[ChannelKind_ID]
+            JOIN   dbo.[Observation]   so  ON so.[Channel_ID]     = [statusC].[Stream_ID]
+            JOIN   dbo.[Value]         sv  ON sv.[Observation_ID] = so.[Observation_ID]
+            WHERE  [statusC].[ParentChannel_ID] = o.[Channel_ID]
               AND  cr.[Name] = N'Status'
               AND  so.[Timestamp] <= o.[Timestamp]
         )
         OR EXISTS (
             SELECT 1
-            FROM   dbo.Channel       statusC
-            JOIN   dbo.ChannelKind   cr  ON cr.[ChannelKind_ID]  = statusC.[ChannelKind_ID]
-            JOIN   dbo.Observation   so  ON so.[Channel_ID]     = statusC.[Stream_ID]
-            JOIN   dbo.Value         sv  ON sv.[Observation_ID] = so.[Observation_ID]
-            JOIN   dbo.QualityCode   qc  ON qc.[QualityCode_ID] = CAST(sv.[Value] AS INT)
-            WHERE  statusC.[ParentChannel_ID] = o.[Channel_ID]
+            FROM   dbo.[Channel]       [statusC]
+            JOIN   dbo.[ChannelKind]   cr  ON cr.[ChannelKind_ID]  = [statusC].[ChannelKind_ID]
+            JOIN   dbo.[Observation]   so  ON so.[Channel_ID]     = [statusC].[Stream_ID]
+            JOIN   dbo.[Value]         sv  ON sv.[Observation_ID] = so.[Observation_ID]
+            JOIN   dbo.[QualityCode]   qc  ON qc.[QualityCode_ID] = CAST(sv.[Value] AS INT)
+            WHERE  [statusC].[ParentChannel_ID] = o.[Channel_ID]
               AND  cr.[Name] = N'Status'
               AND  so.[Timestamp] <= o.[Timestamp]
-              AND  qc.[IsUsable] = 1
+              AND  qc.[IsUsable] = ?
         ))
         """
+        params.append(True)
 
     cursor = conn.cursor()
     cursor.execute(
@@ -246,13 +247,13 @@ def _matrix_values_by_source(
     cursor.execute(
         f"""
         SELECT o.[Timestamp],
-               rb.[BinIndex] AS RowBinIndex, rb.[LowerBound] AS RowLowerBound,
-               rb.[UpperBound] AS RowUpperBound, rb.[NominalValue] AS RowNominalValue,
-               cb.[BinIndex] AS ColBinIndex, cb.[LowerBound] AS ColLowerBound,
-               cb.[UpperBound] AS ColUpperBound, cb.[NominalValue] AS ColNominalValue,
+               rb.[BinIndex] AS [RowBinIndex], rb.[LowerBound] AS [RowLowerBound],
+               rb.[UpperBound] AS [RowUpperBound], rb.[NominalValue] AS [RowNominalValue],
+               cb.[BinIndex] AS [ColBinIndex], cb.[LowerBound] AS [ColLowerBound],
+               cb.[UpperBound] AS [ColUpperBound], cb.[NominalValue] AS [ColNominalValue],
                vm.[Value], vm.[QualityCode],
-               rba.[Name] AS RowAxisName, ru.[Unit] AS RowAxisUnit,
-               cba.[Name] AS ColAxisName, cu.[Unit] AS ColAxisUnit
+               rba.[Name] AS [RowAxisName], ru.[Unit] AS [RowAxisUnit],
+               cba.[Name] AS [ColAxisName], cu.[Unit] AS [ColAxisUnit]
         FROM [dbo].[ValueMatrix] vm
         JOIN [dbo].[Observation] o  ON o.[Observation_ID]   = vm.[Observation_ID]
         JOIN [dbo].[ValueBin]    rb ON rb.[ValueBin_ID]     = vm.[RowValueBin_ID]
@@ -468,37 +469,30 @@ def insert_scalar_values(
 
     cursor = conn.cursor()
 
-    cursor.execute("IF OBJECT_ID('tempdb..#obs_stage') IS NOT NULL DROP TABLE #obs_stage")
-    cursor.execute("""
-        CREATE TABLE #obs_stage (
-            ts       DATETIME2      NOT NULL,
-            val      FLOAT              NULL,
-            qc       INT                NULL
-        )
-    """)
+    stage = conn.create_staging_table("obs_stage", {"ts": "timestamp", "val": "float", "qc": "int"})
 
     cursor.executemany(
-        "INSERT INTO #obs_stage (ts, val, qc) VALUES (?, ?, ?)",
+        f"INSERT INTO {stage} ([ts], [val], [qc]) VALUES (?, ?, ?)",
         [(_utc_naive(v["timestamp"]), v["value"], v.get("quality_code")) for v in values],
     )
 
     # Remove any rows that already exist in Observation so the INSERT below
     # never hits the unique constraint regardless of the call pattern.
     cursor.execute(
-        """
-        DELETE s FROM #obs_stage s
+        f"""
+        DELETE FROM {stage}
         WHERE EXISTS (
             SELECT 1 FROM [dbo].[Observation] o
-            WHERE o.[Channel_ID] = ? AND o.[Timestamp] = s.ts AND o.[ValueKind_ID] = 1
+            WHERE o.[Channel_ID] = ? AND o.[Timestamp] = {stage}.[ts] AND o.[ValueKind_ID] = 1
         )
         """,
         channel_id,
     )
 
     cursor.execute(
-        """
+        f"""
         INSERT INTO [dbo].[Observation] ([Channel_ID], [Timestamp], [ValueKind_ID])
-        SELECT ?, ts, 1 FROM #obs_stage
+        SELECT ?, [ts], 1 FROM {stage}
         """,
         channel_id,
     )
@@ -506,17 +500,17 @@ def insert_scalar_values(
     # Each value reaches its observation through the (Channel, Timestamp, kind)
     # key, never through the order in which the observation rows were inserted.
     cursor.execute(
-        """
+        f"""
         INSERT INTO [dbo].[Value] ([Observation_ID], [Value], [QualityCode])
-        SELECT o.[Observation_ID], s.val, s.qc
-        FROM #obs_stage s
+        SELECT o.[Observation_ID], s.[val], s.[qc]
+        FROM {stage} s
         JOIN [dbo].[Observation] o
-          ON o.[Channel_ID] = ? AND o.[Timestamp] = s.ts AND o.[ValueKind_ID] = 1
+          ON o.[Channel_ID] = ? AND o.[Timestamp] = s.[ts] AND o.[ValueKind_ID] = 1
         """,
         channel_id,
     )
     written = cursor.rowcount
-    cursor.execute("DROP TABLE #obs_stage")
+    cursor.execute(f"DROP TABLE {stage}")
     return written
 
 
@@ -534,8 +528,8 @@ def insert_vector_values(
     # Fetch all ValueBin_IDs for this axis in order
     cursor.execute(
         """
-        SELECT ValueBin_ID, BinIndex FROM [dbo].[ValueBin]
-        WHERE ValueBinningAxis_ID = ? ORDER BY BinIndex
+        SELECT [ValueBin_ID], [BinIndex] FROM [dbo].[ValueBin]
+        WHERE [ValueBinningAxis_ID] = ? ORDER BY [BinIndex]
         """,
         binning_axis_id,
     )
@@ -544,7 +538,7 @@ def insert_vector_values(
     if len(bin_map) == 0:
         raise ValueError(f"No bins found for axis {binning_axis_id}")
 
-    # Insert Observations one-by-one (OUTPUT INSERTED needed for IDs), then
+    # Insert Observations one-by-one (each returns its ID), then
     # bulk-insert all ValueVector rows in a single executemany call.
     all_vv_rows: list[tuple] = []
     for obs in observations:
@@ -552,20 +546,11 @@ def insert_vector_values(
         quality_code = obs.get("quality_code")
         bin_values = obs["bin_values"]
 
-        cursor.execute(
-            """
-            IF NOT EXISTS (
-                SELECT 1 FROM [dbo].[Observation]
-                WHERE [Channel_ID] = ? AND [Timestamp] = ? AND [ValueKind_ID] = 2
-            )
-            INSERT INTO [dbo].[Observation] ([Channel_ID], [Timestamp], [ValueKind_ID])
-            OUTPUT INSERTED.[Observation_ID]
-            VALUES (?, ?, 2)
-            """,
-            channel_id,
-            _utc_naive(timestamp),
-            channel_id,
-            _utc_naive(timestamp),
+        cursor.insert(
+            "Observation",
+            {"Channel_ID": channel_id, "Timestamp": _utc_naive(timestamp), "ValueKind_ID": 2},
+            returning=["Observation_ID"],
+            unless_exists=["Channel_ID", "Timestamp", "ValueKind_ID"],
         )
         row = cursor.fetchone()
         if row is None:
@@ -607,8 +592,8 @@ def insert_matrix_values(
     # Fetch row bins
     cursor.execute(
         """
-        SELECT ValueBin_ID, BinIndex FROM [dbo].[ValueBin]
-        WHERE ValueBinningAxis_ID = ? ORDER BY BinIndex
+        SELECT [ValueBin_ID], [BinIndex] FROM [dbo].[ValueBin]
+        WHERE [ValueBinningAxis_ID] = ? ORDER BY [BinIndex]
         """,
         row_axis_id,
     )
@@ -617,8 +602,8 @@ def insert_matrix_values(
     # Fetch col bins
     cursor.execute(
         """
-        SELECT ValueBin_ID, BinIndex FROM [dbo].[ValueBin]
-        WHERE ValueBinningAxis_ID = ? ORDER BY BinIndex
+        SELECT [ValueBin_ID], [BinIndex] FROM [dbo].[ValueBin]
+        WHERE [ValueBinningAxis_ID] = ? ORDER BY [BinIndex]
         """,
         col_axis_id,
     )
@@ -630,20 +615,11 @@ def insert_matrix_values(
         matrix = obs["matrix"]
 
         # Create Observation for this timestamp, skipping if already exists.
-        cursor.execute(
-            """
-            IF NOT EXISTS (
-                SELECT 1 FROM [dbo].[Observation]
-                WHERE [Channel_ID] = ? AND [Timestamp] = ? AND [ValueKind_ID] = 3
-            )
-            INSERT INTO [dbo].[Observation] ([Channel_ID], [Timestamp], [ValueKind_ID])
-            OUTPUT INSERTED.[Observation_ID]
-            VALUES (?, ?, 3)
-            """,
-            channel_id,
-            _utc_naive(obs["timestamp"]),
-            channel_id,
-            _utc_naive(obs["timestamp"]),
+        cursor.insert(
+            "Observation",
+            {"Channel_ID": channel_id, "Timestamp": _utc_naive(obs["timestamp"]), "ValueKind_ID": 3},
+            returning=["Observation_ID"],
+            unless_exists=["Channel_ID", "Timestamp", "ValueKind_ID"],
         )
         row = cursor.fetchone()
         if row is None:
@@ -691,20 +667,11 @@ def insert_image_value(
     """Insert a row into dbo.ValueImage. Returns the new Observation_ID."""
     cursor = conn.cursor()
     # Step 1: create Observation, get ID — skip if already exists
-    cursor.execute(
-        """
-        IF NOT EXISTS (
-            SELECT 1 FROM [dbo].[Observation]
-            WHERE [Channel_ID] = ? AND [Timestamp] = ? AND [ValueKind_ID] = 4
-        )
-        INSERT INTO [dbo].[Observation] ([Channel_ID], [Timestamp], [ValueKind_ID])
-        OUTPUT INSERTED.[Observation_ID]
-        VALUES (?, ?, 4)
-        """,
-        channel_id,
-        _utc_naive(timestamp),
-        channel_id,
-        _utc_naive(timestamp),
+    cursor.insert(
+        "Observation",
+        {"Channel_ID": channel_id, "Timestamp": _utc_naive(timestamp), "ValueKind_ID": 4},
+        returning=["Observation_ID"],
+        unless_exists=["Channel_ID", "Timestamp", "ValueKind_ID"],
     )
     row = cursor.fetchone()
     if row is None:
@@ -756,14 +723,15 @@ def insert_lab_image_value(
     Observation satisfies the XOR constraint for lab observations.
     """
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[Observation] ([Channel_ID], [LabAnalysis_ID], [Timestamp], [ValueKind_ID])
-        OUTPUT INSERTED.[Observation_ID]
-        VALUES (NULL, ?, ?, 4)
-        """,
-        lab_analysis_id,
-        _utc_naive(timestamp),
+    cursor.insert(
+        "Observation",
+        {
+            "Channel_ID": None,
+            "LabAnalysis_ID": lab_analysis_id,
+            "Timestamp": _utc_naive(timestamp),
+            "ValueKind_ID": 4,
+        },
+        returning=["Observation_ID"],
     )
     obs_id: int = cursor.fetchone()[0]
     cursor.execute(
@@ -867,51 +835,27 @@ def count_lab_images(
     )
     return int(cursor.fetchone()[0])
 
-_BULK_QC_SQL: dict[int, str] = {
-    _VALUE_TYPE_SCALAR: """
-        UPDATE v
-        SET    v.[QualityCode] = ?
-        FROM   [dbo].[Value] v
-        JOIN   [dbo].[Observation] o ON o.[Observation_ID] = v.[Observation_ID]
-        WHERE  o.[Channel_ID] = ?
-          AND  o.[Timestamp] >= ?
-          AND  o.[Timestamp] <= ?
-    """,
-    _VALUE_TYPE_VECTOR: """
-        UPDATE vv
-        SET    vv.[QualityCode] = ?
-        FROM   [dbo].[ValueVector] vv
-        JOIN   [dbo].[Observation] o ON o.[Observation_ID] = vv.[Observation_ID]
-        WHERE  o.[Channel_ID] = ?
-          AND  o.[Timestamp] >= ?
-          AND  o.[Timestamp] <= ?
-    """,
-    _VALUE_TYPE_MATRIX: """
-        UPDATE vm
-        SET    vm.[QualityCode] = ?
-        FROM   [dbo].[ValueMatrix] vm
-        JOIN   [dbo].[Observation] o ON o.[Observation_ID] = vm.[Observation_ID]
-        WHERE  o.[Channel_ID] = ?
-          AND  o.[Timestamp] >= ?
-          AND  o.[Timestamp] <= ?
-    """,
-    _VALUE_TYPE_IMAGE: """
-        UPDATE vi
-        SET    vi.[QualityCode] = ?
-        FROM   [dbo].[ValueImage] vi
-        JOIN   [dbo].[Observation] o ON o.[Observation_ID] = vi.[Observation_ID]
-        WHERE  o.[Channel_ID] = ?
-          AND  o.[Timestamp] >= ?
-          AND  o.[Timestamp] <= ?
-    """,
-}
-
 
 _STATS_TABLE = {
     _VALUE_TYPE_SCALAR: "[dbo].[Value]",
     _VALUE_TYPE_VECTOR: "[dbo].[ValueVector]",
     _VALUE_TYPE_MATRIX: "[dbo].[ValueMatrix]",
     _VALUE_TYPE_IMAGE: "[dbo].[ValueImage]",
+}
+
+_BULK_QC_SQL: dict[int, str] = {
+    kind: f"""
+        UPDATE {table}
+        SET    [QualityCode] = ?
+        WHERE  [Observation_ID] IN (
+            SELECT o.[Observation_ID]
+            FROM   [dbo].[Observation] o
+            WHERE  o.[Channel_ID] = ?
+              AND  o.[Timestamp] >= ?
+              AND  o.[Timestamp] <= ?
+        )
+    """
+    for kind, table in _STATS_TABLE.items()
 }
 
 

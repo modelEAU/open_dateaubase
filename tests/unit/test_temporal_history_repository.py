@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
 from api.v1.repositories import temporal_history_repository
+from tests.fake_db import recording_cursor
 
 
 class TestOpenLocationForCampaign:
@@ -19,7 +20,7 @@ class TestOpenLocationForCampaign:
         """Build a mock connection whose cursor returns closed_row_id from the
         UPDATE OUTPUT and new_row_id from the INSERT OUTPUT."""
         conn = MagicMock()
-        cursor = MagicMock()
+        cursor = recording_cursor()
         # fetchone() order: F7 interval guard SELECT (no conflict), close UPDATE, open INSERT.
         fetchone_returns: list[tuple[int] | None] = [
             None,

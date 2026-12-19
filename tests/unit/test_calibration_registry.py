@@ -16,6 +16,7 @@ from open_dateaubase.calibration import (
     list_methods,
 )
 from open_dateaubase.meteaudata_bridge import record_processing
+from tests.fake_db import recording_cursor
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CALIBRATION_PKG_DIR = REPO_ROOT / "src" / "open_dateaubase" / "calibration"
@@ -131,7 +132,7 @@ def test_undo_adjustments_fn_handles_utc_datetimes_and_counts_left_out() -> None
 
 
 def test_record_processing_persists_function_info_metadata() -> None:
-    cursor = MagicMock()
+    cursor = recording_cursor()
     cursor.fetchall.return_value = []
     cursor.fetchone.side_effect = [(42,)]
     conn = MagicMock()

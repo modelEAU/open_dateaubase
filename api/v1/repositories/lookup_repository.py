@@ -30,12 +30,10 @@ def _insert_kind(
     name: str, description: str | None = None,
 ) -> dict:
     cursor = conn.cursor()
-    cursor.execute(
-        f"INSERT INTO [dbo].[{table}] ([Name], [Description])"
-        f" OUTPUT inserted.[{id_col}], inserted.[Name], inserted.[Description]"
-        f" VALUES (?, ?)",
-        name,
-        description,
+    cursor.insert(
+        table,
+        {"Name": name, "Description": description},
+        returning=[id_col, "Name", "Description"],
     )
     row = cursor.fetchone()
     return {id_key: row[0], "name": row[1], "description": row[2]}
@@ -46,14 +44,11 @@ def _update_kind(
     kind_id: int, name: str, description: str | None = None,
 ) -> dict | None:
     cursor = conn.cursor()
-    cursor.execute(
-        f"UPDATE [dbo].[{table}]"
-        f" SET [Name]=?, [Description]=?"
-        f" OUTPUT inserted.[{id_col}], inserted.[Name], inserted.[Description]"
-        f" WHERE [{id_col}]=?",
-        name,
-        description,
-        kind_id,
+    cursor.update(
+        table,
+        {"Name": name, "Description": description},
+        {id_col: kind_id},
+        returning=[id_col, "Name", "Description"],
     )
     row = cursor.fetchone()
     if row is None:
@@ -155,16 +150,17 @@ def insert_unit(
     si_offset: float | None = None,
 ) -> dict:
     cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[Unit] ([Unit], [QUDT_IRI], [UnitVector], [SI_Multiplier], [SI_Offset])"
-        " VALUES (?, ?, ?, ?, ?)",
-        unit,
-        qudt_iri,
-        unit_vector,
-        si_multiplier,
-        si_offset,
+    cursor.insert(
+        "Unit",
+        {
+            "Unit": unit,
+            "QUDT_IRI": qudt_iri,
+            "UnitVector": unit_vector,
+            "SI_Multiplier": si_multiplier,
+            "SI_Offset": si_offset,
+        },
+        returning=["Unit_ID"],
     )
-    cursor.execute("SELECT @@IDENTITY")
     new_id = int(cursor.fetchone()[0])
     return {
         "unit_id": new_id,
@@ -238,13 +234,14 @@ def insert_laboratory(
 ) -> dict:
     """Insert a new Laboratory row and return it."""
     cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[Laboratory] ([Name], [Site_ID], [Description])"
-        " OUTPUT inserted.[Laboratory_ID], inserted.[Name], inserted.[Site_ID], inserted.[Description]"
-        " VALUES (?, ?, ?)",
-        name,
-        site_id,
-        description,
+    cursor.insert(
+        "Laboratory",
+        {
+            "Name": name,
+            "Site_ID": site_id,
+            "Description": description,
+        },
+        returning=["Laboratory_ID", "Name", "Site_ID", "Description"],
     )
     row = cursor.fetchone()
     return {
@@ -264,15 +261,17 @@ def update_laboratory(
 ) -> dict | None:
     """Update a Laboratory row and return it, or None if not found."""
     cursor = conn.cursor()
-    cursor.execute(
-        "UPDATE [dbo].[Laboratory]"
-        " SET [Name]=?, [Site_ID]=?, [Description]=?"
-        " OUTPUT inserted.[Laboratory_ID], inserted.[Name], inserted.[Site_ID], inserted.[Description]"
-        " WHERE [Laboratory_ID]=?",
-        name,
-        site_id,
-        description,
-        laboratory_id,
+    cursor.update(
+        "Laboratory",
+        {
+            "Name": name,
+            "Site_ID": site_id,
+            "Description": description,
+        },
+        where={
+            "Laboratory_ID": laboratory_id,
+        },
+        returning=["Laboratory_ID", "Name", "Site_ID", "Description"],
     )
     row = cursor.fetchone()
     if row is None:
@@ -298,7 +297,7 @@ def delete_laboratory(conn: Connection, laboratory_id: int) -> bool:
 def get_procedures_lookup(conn: Connection) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
-        "SELECT Procedure_ID, ProcedureName FROM [dbo].[Procedures] ORDER BY ProcedureName"
+        "SELECT [Procedure_ID], [ProcedureName] FROM [dbo].[Procedures] ORDER BY [ProcedureName]"
     )
     return [
         {"procedure_id": row[0], "procedure_name": row[1]} for row in cursor.fetchall()
@@ -309,11 +308,11 @@ def get_samples_lookup(conn: Connection) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT s.Sample_ID,
-               COALESCE(s.Description, 'Sample ' + CAST(s.Sample_ID AS NVARCHAR)) AS Label,
-               s.SampleDateTimeStart
+        SELECT s.[Sample_ID],
+               COALESCE(s.[Description], CONCAT('Sample ', s.[Sample_ID])) AS [Label],
+               s.[SampleDateTimeStart]
         FROM [dbo].[Sample] s
-        ORDER BY s.SampleDateTimeStart DESC
+        ORDER BY s.[SampleDateTimeStart] DESC
         """
     )
     return [
@@ -333,22 +332,22 @@ def get_sampling_points_lookup(
     if campaign_id is None:
         cursor.execute(
             """
-            SELECT sp.SamplingPoint_ID,
-                   COALESCE(sp.SamplingPoint, 'Point ' + CAST(sp.SamplingPoint_ID AS NVARCHAR)) AS Label
+            SELECT sp.[SamplingPoint_ID],
+                   COALESCE(sp.[SamplingPoint], CONCAT('Point ', sp.[SamplingPoint_ID])) AS [Label]
             FROM [dbo].[SamplingPoint] sp
-            ORDER BY sp.SamplingPoint
+            ORDER BY sp.[SamplingPoint]
             """
         )
     else:
         cursor.execute(
             """
-            SELECT sp.SamplingPoint_ID,
-                   COALESCE(sp.SamplingPoint, 'Point ' + CAST(sp.SamplingPoint_ID AS NVARCHAR)) AS Label
+            SELECT sp.[SamplingPoint_ID],
+                   COALESCE(sp.[SamplingPoint], CONCAT('Point ', sp.[SamplingPoint_ID])) AS [Label]
             FROM [dbo].[SamplingPoint] sp
             JOIN [dbo].[CampaignSamplingLocation] csl
-              ON csl.SamplingPoint_ID = sp.SamplingPoint_ID
-            WHERE csl.Campaign_ID = ?
-            ORDER BY sp.SamplingPoint
+              ON csl.[SamplingPoint_ID] = sp.[SamplingPoint_ID]
+            WHERE csl.[Campaign_ID] = ?
+            ORDER BY sp.[SamplingPoint]
             """,
             campaign_id,
         )
@@ -359,18 +358,17 @@ def get_equipment_events_lookup(conn: Connection) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT ee.Event_ID,
-               et.Name + ' \u2014 ' + e.Identifier
-                 + ' (' + CONVERT(NVARCHAR, ee.EventDateTimeStart, 120) + ')' AS Label
+        SELECT ee.[Event_ID], et.[Name], e.[Identifier], ee.[EventDateTimeStart]
         FROM [dbo].[Event] ee
         JOIN [dbo].[EventKind] et
-          ON et.EventKind_ID = ee.EventKind_ID
-        JOIN [dbo].[Equipment] e ON e.Equipment_ID = ee.Equipment_ID
-        ORDER BY ee.EventDateTimeStart DESC
+          ON et.[EventKind_ID] = ee.[EventKind_ID]
+        JOIN [dbo].[Equipment] e ON e.[Equipment_ID] = ee.[Equipment_ID]
+        ORDER BY ee.[EventDateTimeStart] DESC
         """
     )
     return [
-        {"equipment_event_id": row[0], "label": row[1]} for row in cursor.fetchall()
+        {"equipment_event_id": row[0], "label": f"{row[1]} \u2014 {row[2]} ({row[3]:%Y-%m-%d %H:%M:%S})"}
+        for row in cursor.fetchall()
     ]
 
 
@@ -378,7 +376,7 @@ def get_data_provenance_kind_lookup(conn: Connection) -> list[dict]:
     """Return all data provenance kinds for dropdowns."""
     cursor = conn.cursor()
     cursor.execute(
-        "SELECT DataProvenanceKind_ID, Name, Description FROM [dbo].[DataProvenanceKind] ORDER BY DataProvenanceKind_ID"
+        "SELECT [DataProvenanceKind_ID], [Name], [Description] FROM [dbo].[DataProvenanceKind] ORDER BY [DataProvenanceKind_ID]"
     )
     return [
         {"data_provenance_kind_id": row[0], "name": row[1], "description": row[2]}
@@ -392,7 +390,7 @@ def get_data_provenance_kind_by_id(
     """Return a single data provenance kind by ID."""
     cursor = conn.cursor()
     cursor.execute(
-        "SELECT DataProvenanceKind_ID, Name, Description FROM [dbo].[DataProvenanceKind] WHERE DataProvenanceKind_ID = ?",
+        "SELECT [DataProvenanceKind_ID], [Name], [Description] FROM [dbo].[DataProvenanceKind] WHERE [DataProvenanceKind_ID] = ?",
         provenance_id,
     )
     row = cursor.fetchone()
@@ -443,7 +441,7 @@ def get_all_persons(conn: Connection) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         "SELECT p.[Person_ID], p.[FirstName], p.[LastName], p.[Company], p.[PersonRole_ID],"
-        " pr.[Name] AS PersonRoleName,"
+        " pr.[Name] AS [PersonRoleName],"
         " p.[AssignedFunctions], p.[Email], p.[Phone], p.[Linkedin], p.[Website], p.[IsActive]"
         " FROM [dbo].[Person] p"
         " LEFT JOIN [dbo].[PersonRole] pr ON pr.[PersonRole_ID] = p.[PersonRole_ID]"
@@ -494,14 +492,14 @@ def insert_quality_code(
     conn: Connection, name: str, description: str | None, is_usable: bool
 ) -> dict:
     cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[QualityCode] ([Name], [Description], [IsUsable])"
-        " OUTPUT inserted.[QualityCode_ID], inserted.[Name],"
-        "        inserted.[Description], inserted.[IsUsable]"
-        " VALUES (?, ?, ?)",
-        name,
-        description,
-        1 if is_usable else 0,
+    cursor.insert(
+        "QualityCode",
+        {
+            "Name": name,
+            "Description": description,
+            "IsUsable": 1 if is_usable else 0,
+        },
+        returning=["QualityCode_ID", "Name", "Description", "IsUsable"],
     )
     row = cursor.fetchone()
     return {
@@ -520,16 +518,17 @@ def update_quality_code(
     is_usable: bool,
 ) -> dict | None:
     cursor = conn.cursor()
-    cursor.execute(
-        "UPDATE [dbo].[QualityCode]"
-        " SET [Name]=?, [Description]=?, [IsUsable]=?"
-        " OUTPUT inserted.[QualityCode_ID], inserted.[Name],"
-        "        inserted.[Description], inserted.[IsUsable]"
-        " WHERE [QualityCode_ID]=?",
-        name,
-        description,
-        1 if is_usable else 0,
-        qc_id,
+    cursor.update(
+        "QualityCode",
+        {
+            "Name": name,
+            "Description": description,
+            "IsUsable": 1 if is_usable else 0,
+        },
+        where={
+            "QualityCode_ID": qc_id,
+        },
+        returning=["QualityCode_ID", "Name", "Description", "IsUsable"],
     )
     row = cursor.fetchone()
     if row is None:
@@ -572,12 +571,13 @@ def insert_sample_kind(
     conn: Connection, name: str, description: str | None
 ) -> dict:
     cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[SampleKind] ([Name], [Description])"
-        " OUTPUT inserted.[SampleKind_ID], inserted.[Name], inserted.[Description]"
-        " VALUES (?, ?)",
-        name,
-        description,
+    cursor.insert(
+        "SampleKind",
+        {
+            "Name": name,
+            "Description": description,
+        },
+        returning=["SampleKind_ID", "Name", "Description"],
     )
     row = cursor.fetchone()
     return {"sample_kind_id": row[0], "name": row[1], "description": row[2]}
@@ -587,14 +587,16 @@ def update_sample_kind(
     conn: Connection, sample_kind_id: int, name: str, description: str | None
 ) -> dict | None:
     cursor = conn.cursor()
-    cursor.execute(
-        "UPDATE [dbo].[SampleKind]"
-        " SET [Name]=?, [Description]=?"
-        " OUTPUT inserted.[SampleKind_ID], inserted.[Name], inserted.[Description]"
-        " WHERE [SampleKind_ID]=?",
-        name,
-        description,
-        sample_kind_id,
+    cursor.update(
+        "SampleKind",
+        {
+            "Name": name,
+            "Description": description,
+        },
+        where={
+            "SampleKind_ID": sample_kind_id,
+        },
+        returning=["SampleKind_ID", "Name", "Description"],
     )
     row = cursor.fetchone()
     if row is None:
@@ -665,12 +667,13 @@ def insert_sample_collection_kind(
     conn: Connection, name: str, description: str | None
 ) -> dict:
     cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[SampleCollectionKind] ([Name], [Description])"
-        " OUTPUT inserted.[SampleCollectionKind_ID], inserted.[Name], inserted.[Description]"
-        " VALUES (?, ?)",
-        name,
-        description,
+    cursor.insert(
+        "SampleCollectionKind",
+        {
+            "Name": name,
+            "Description": description,
+        },
+        returning=["SampleCollectionKind_ID", "Name", "Description"],
     )
     row = cursor.fetchone()
     return {"sample_collection_kind_id": row[0], "name": row[1], "description": row[2]}
@@ -680,14 +683,16 @@ def update_sample_collection_kind(
     conn: Connection, sample_collection_kind_id: int, name: str, description: str | None
 ) -> dict | None:
     cursor = conn.cursor()
-    cursor.execute(
-        "UPDATE [dbo].[SampleCollectionKind]"
-        " SET [Name]=?, [Description]=?"
-        " OUTPUT inserted.[SampleCollectionKind_ID], inserted.[Name], inserted.[Description]"
-        " WHERE [SampleCollectionKind_ID]=?",
-        name,
-        description,
-        sample_collection_kind_id,
+    cursor.update(
+        "SampleCollectionKind",
+        {
+            "Name": name,
+            "Description": description,
+        },
+        where={
+            "SampleCollectionKind_ID": sample_collection_kind_id,
+        },
+        returning=["SampleCollectionKind_ID", "Name", "Description"],
     )
     row = cursor.fetchone()
     if row is None:
@@ -791,8 +796,8 @@ def delete_procedure_kind(conn: Connection, procedure_kind_id: int) -> bool:
 def get_procedures(conn: Connection) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
-        "SELECT [Procedure_ID], ProcedureName, ProcedureKind_ID, [Description], ProcedureLocation"
-        " FROM [dbo].[Procedures] ORDER BY ProcedureName"
+        "SELECT [Procedure_ID], [ProcedureName], [ProcedureKind_ID], [Description], [ProcedureLocation]"
+        " FROM [dbo].[Procedures] ORDER BY [ProcedureName]"
     )
     return [
         {
@@ -814,16 +819,15 @@ def insert_procedure(
     procedure_location: str | None,
 ) -> dict:
     cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[Procedures]"
-        " (ProcedureName, ProcedureKind_ID, [Description], ProcedureLocation)"
-        " OUTPUT inserted.[Procedure_ID], inserted.ProcedureName,"
-        "        inserted.ProcedureKind_ID, inserted.[Description], inserted.ProcedureLocation"
-        " VALUES (?, ?, ?, ?)",
-        procedure_name,
-        procedure_kind_id,
-        description,
-        procedure_location,
+    cursor.insert(
+        "Procedures",
+        {
+            "ProcedureName": procedure_name,
+            "ProcedureKind_ID": procedure_kind_id,
+            "Description": description,
+            "ProcedureLocation": procedure_location,
+        },
+        returning=["Procedure_ID", "ProcedureName", "ProcedureKind_ID", "Description", "ProcedureLocation"],
     )
     row = cursor.fetchone()
     return {
@@ -844,17 +848,18 @@ def update_procedure(
     procedure_location: str | None,
 ) -> dict | None:
     cursor = conn.cursor()
-    cursor.execute(
-        "UPDATE [dbo].[Procedures]"
-        " SET ProcedureName=?, ProcedureKind_ID=?, [Description]=?, ProcedureLocation=?"
-        " OUTPUT inserted.[Procedure_ID], inserted.ProcedureName,"
-        "        inserted.ProcedureKind_ID, inserted.[Description], inserted.ProcedureLocation"
-        " WHERE [Procedure_ID]=?",
-        procedure_name,
-        procedure_kind_id,
-        description,
-        procedure_location,
-        procedure_id,
+    cursor.update(
+        "Procedures",
+        {
+            "ProcedureName": procedure_name,
+            "ProcedureKind_ID": procedure_kind_id,
+            "Description": description,
+            "ProcedureLocation": procedure_location,
+        },
+        where={
+            "Procedure_ID": procedure_id,
+        },
+        returning=["Procedure_ID", "ProcedureName", "ProcedureKind_ID", "Description", "ProcedureLocation"],
     )
     row = cursor.fetchone()
     if row is None:
@@ -884,9 +889,9 @@ def delete_procedure(conn: Connection, procedure_id: int) -> bool:
 def get_watersheds(conn: Connection) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
-        "SELECT [Watershed_ID], Name, [Description], SurfaceArea,"
-        " ConcentrationTime, ImperviousSurface, ParentWatershed_ID, GeometryGeoJSON"
-        " FROM [dbo].[Watershed] ORDER BY Name"
+        "SELECT [Watershed_ID], [Name], [Description], [SurfaceArea],"
+        " [ConcentrationTime], [ImperviousSurface], [ParentWatershed_ID], [GeometryGeoJSON]"
+        " FROM [dbo].[Watershed] ORDER BY [Name]"
     )
     return [
         {
@@ -914,21 +919,18 @@ def insert_watershed(
     geometry_geojson: str | None = None,
 ) -> dict:
     cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[Watershed]"
-        " (Name, [Description], SurfaceArea, ConcentrationTime, ImperviousSurface,"
-        "  ParentWatershed_ID, GeometryGeoJSON)"
-        " OUTPUT inserted.[Watershed_ID], inserted.Name, inserted.[Description],"
-        "        inserted.SurfaceArea, inserted.ConcentrationTime, inserted.ImperviousSurface,"
-        "        inserted.ParentWatershed_ID, inserted.GeometryGeoJSON"
-        " VALUES (?, ?, ?, ?, ?, ?, ?)",
-        name,
-        description,
-        surface_area,
-        concentration_time,
-        impervious_surface,
-        parent_watershed_id,
-        geometry_geojson,
+    cursor.insert(
+        "Watershed",
+        {
+            "Name": name,
+            "Description": description,
+            "SurfaceArea": surface_area,
+            "ConcentrationTime": concentration_time,
+            "ImperviousSurface": impervious_surface,
+            "ParentWatershed_ID": parent_watershed_id,
+            "GeometryGeoJSON": geometry_geojson,
+        },
+        returning=["Watershed_ID", "Name", "Description", "SurfaceArea", "ConcentrationTime", "ImperviousSurface", "ParentWatershed_ID", "GeometryGeoJSON"],
     )
     row = cursor.fetchone()
     return {
@@ -955,23 +957,21 @@ def update_watershed(
     geometry_geojson: str | None = None,
 ) -> dict | None:
     cursor = conn.cursor()
-    cursor.execute(
-        "UPDATE [dbo].[Watershed]"
-        " SET Name=?, [Description]=?, SurfaceArea=?,"
-        "     ConcentrationTime=?, ImperviousSurface=?,"
-        "     ParentWatershed_ID=?, GeometryGeoJSON=?"
-        " OUTPUT inserted.[Watershed_ID], inserted.Name, inserted.[Description],"
-        "        inserted.SurfaceArea, inserted.ConcentrationTime, inserted.ImperviousSurface,"
-        "        inserted.ParentWatershed_ID, inserted.GeometryGeoJSON"
-        " WHERE [Watershed_ID]=?",
-        name,
-        description,
-        surface_area,
-        concentration_time,
-        impervious_surface,
-        parent_watershed_id,
-        geometry_geojson,
-        watershed_id,
+    cursor.update(
+        "Watershed",
+        {
+            "Name": name,
+            "Description": description,
+            "SurfaceArea": surface_area,
+            "ConcentrationTime": concentration_time,
+            "ImperviousSurface": impervious_surface,
+            "ParentWatershed_ID": parent_watershed_id,
+            "GeometryGeoJSON": geometry_geojson,
+        },
+        where={
+            "Watershed_ID": watershed_id,
+        },
+        returning=["Watershed_ID", "Name", "Description", "SurfaceArea", "ConcentrationTime", "ImperviousSurface", "ParentWatershed_ID", "GeometryGeoJSON"],
     )
     row = cursor.fetchone()
     if row is None:

@@ -42,17 +42,16 @@ def create_control_loop(
 ) -> int:
     """Insert a ControlLoop row and return its ControlLoop_ID."""
     cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[ControlLoop]"
-        "    ([Name], [ControllerKind_ID], [FallbackControlLoop_ID],"
-        "     [AlgorithmReference], [Description])"
-        " OUTPUT INSERTED.[ControlLoop_ID]"
-        " VALUES (?, ?, ?, ?, ?)",
-        name,
-        controller_kind_id,
-        fallback_control_loop_id,
-        algorithm_reference,
-        description,
+    cursor.insert(
+        "ControlLoop",
+        {
+            "Name": name,
+            "ControllerKind_ID": controller_kind_id,
+            "FallbackControlLoop_ID": fallback_control_loop_id,
+            "AlgorithmReference": algorithm_reference,
+            "Description": description,
+        },
+        returning=["ControlLoop_ID"],
     )
     _row = cursor.fetchone()
     assert _row is not None
@@ -97,14 +96,14 @@ def add_loop_port(
     Raises IntegrityViolation if (ControlLoop_ID, Stream_ID) already exists.
     """
     cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[ControlLoopPort]"
-        "    ([ControlLoop_ID], [Stream_ID], [ControlLoopPortKind_ID])"
-        " OUTPUT INSERTED.[ControlLoopPort_ID]"
-        " VALUES (?, ?, ?)",
-        loop_id,
-        stream_id,
-        role_id,
+    cursor.insert(
+        "ControlLoopPort",
+        {
+            "ControlLoop_ID": loop_id,
+            "Stream_ID": stream_id,
+            "ControlLoopPortKind_ID": role_id,
+        },
+        returning=["ControlLoopPort_ID"],
     )
     _row = cursor.fetchone()
     assert _row is not None
@@ -161,17 +160,17 @@ def open_application(
             "Call retune or close the active Application first."
         )
     cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[ControlLoopApplication]"
-        "    ([ControlLoop_ID], [StartTime], [EndTime],"
-        "     [Parameters], [AppliedByPerson_ID], [Notes])"
-        " OUTPUT INSERTED.[ControlLoopApplication_ID]"
-        " VALUES (?, ?, NULL, ?, ?, ?)",
-        loop_id,
-        to_utc_naive(start_time),
-        parameters,
-        applied_by_person_id,
-        notes,
+    cursor.insert(
+        "ControlLoopApplication",
+        {
+            "ControlLoop_ID": loop_id,
+            "StartTime": to_utc_naive(start_time),
+            "EndTime": None,
+            "Parameters": parameters,
+            "AppliedByPerson_ID": applied_by_person_id,
+            "Notes": notes,
+        },
+        returning=["ControlLoopApplication_ID"],
     )
     _row = cursor.fetchone()
     assert _row is not None
@@ -217,17 +216,17 @@ def retune(
         close_application(conn, closed_id, end_time=start_naive)
 
     cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[ControlLoopApplication]"
-        "    ([ControlLoop_ID], [StartTime], [EndTime],"
-        "     [Parameters], [AppliedByPerson_ID], [Notes])"
-        " OUTPUT INSERTED.[ControlLoopApplication_ID]"
-        " VALUES (?, ?, NULL, ?, ?, ?)",
-        loop_id,
-        start_naive,
-        parameters,
-        applied_by_person_id,
-        notes,
+    cursor.insert(
+        "ControlLoopApplication",
+        {
+            "ControlLoop_ID": loop_id,
+            "StartTime": start_naive,
+            "EndTime": None,
+            "Parameters": parameters,
+            "AppliedByPerson_ID": applied_by_person_id,
+            "Notes": notes,
+        },
+        returning=["ControlLoopApplication_ID"],
     )
     _row = cursor.fetchone()
     assert _row is not None

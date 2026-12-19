@@ -33,6 +33,7 @@ from api.v1.errors import EntityNotFoundError, ValidationError
 from api.v1.repositories import annotation_repository as repo
 from api.v1.services import annotation_service as svc
 from api.v1.schemas.annotations import AnnotationCreate, AnnotationUpdate
+from tests.fake_db import recording_cursor
 
 _USER = {"user_id": 1, "role": "member"}
 
@@ -47,7 +48,7 @@ LAB = 2
 
 def _conn_returning(rows: list):
     conn = MagicMock()
-    cursor = MagicMock()
+    cursor = recording_cursor()
     cursor.fetchall.return_value = rows
     conn.cursor.return_value = cursor
     return conn, cursor
@@ -595,10 +596,10 @@ class TestRecentAnnotationsUnion:
         conn, cursor = _conn_returning([])
         repo.get_recent_annotations(conn, limit=5)
         sql = _sql(cursor)
-        # TOP wraps the UNION (outer select), so the limit spans both halves.
-        assert "TOP (?)" in sql
-        assert sql.index("TOP (?)") < sql.index("UNION ALL")
-        assert cursor.execute.call_args_list[0].args[1] == 5  # limit bound first
+        # The limit closes the outer select around the UNION, so it spans both halves.
+        assert sql.rstrip().endswith("FETCH NEXT ? ROWS ONLY")
+        assert sql.index("UNION ALL") < sql.index("FETCH NEXT ? ROWS ONLY")
+        assert cursor.execute.call_args_list[0].args[-1] == 5  # limit bound last
 
 
 class TestByKindAnnotationsUnion:

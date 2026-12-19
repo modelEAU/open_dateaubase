@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from api.dialect import Connection, IntegrityViolation
+from api.dialect import Connection, IntegrityViolation, NOW_UTC
 from open_dateaubase.datetime_utils import attach_utc, to_utc_naive
 
 
@@ -65,16 +65,17 @@ def get_equipment_by_id(conn: Connection, equipment_id: int) -> dict | None:
 
 def insert_equipment(conn: Connection, data: dict) -> dict | None:
     cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[Equipment] ([Identifier], [SerialNumber], [EquipmentModel_ID], [Owner], [PurchaseDate])"
-        " VALUES (?, ?, ?, ?, ?)",
-        data.get("identifier"),
-        data.get("serial_number"),
-        data.get("model_id"),
-        data.get("owner"),
-        data.get("purchase_date"),
+    cursor.insert(
+        "Equipment",
+        {
+            "Identifier": data.get("identifier"),
+            "SerialNumber": data.get("serial_number"),
+            "EquipmentModel_ID": data.get("model_id"),
+            "Owner": data.get("owner"),
+            "PurchaseDate": data.get("purchase_date"),
+        },
+        returning=["Equipment_ID"],
     )
-    cursor.execute("SELECT @@IDENTITY")
     _row = cursor.fetchone()
     assert _row is not None
     new_id = int(_row[0])
@@ -113,11 +114,11 @@ def set_owner(conn: Connection, equipment_id: int, user_id: int) -> tuple[int | 
     """
     cursor = conn.cursor()
     row = cursor.execute(
-        "UPDATE dbo.[Equipment] SET [OwnerAccount_ID] = ? "
-        "OUTPUT DELETED.[OwnerAccount_ID] WHERE [Equipment_ID] = ?",
-        user_id,
+        f"SELECT [OwnerAccount_ID] FROM {conn.locked('Equipment')} WHERE [Equipment_ID] = ?",
         equipment_id,
     ).fetchone()
+    if row is not None:
+        cursor.update("Equipment", {"OwnerAccount_ID": user_id}, {"Equipment_ID": equipment_id})
     cursor.close()
     return (row[0],) if row else None
 
@@ -217,17 +218,18 @@ def get_equipment_model_by_id(conn: Connection, model_id: int) -> dict | None:
 
 def insert_equipment_model(conn: Connection, data: dict) -> dict | None:
     cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[EquipmentModel] ([EquipmentModel], [Method], [Functions], [Manufacturer], [ManualLocation], [EquipmentKind_ID])"
-        " VALUES (?, ?, ?, ?, ?, ?)",
-        data.get("equipment_model"),
-        data.get("method"),
-        data.get("functions"),
-        data.get("manufacturer"),
-        data.get("manual_location"),
-        data.get("equipment_kind_id"),
+    cursor.insert(
+        "EquipmentModel",
+        {
+            "EquipmentModel": data.get("equipment_model"),
+            "Method": data.get("method"),
+            "Functions": data.get("functions"),
+            "Manufacturer": data.get("manufacturer"),
+            "ManualLocation": data.get("manual_location"),
+            "EquipmentKind_ID": data.get("equipment_kind_id"),
+        },
+        returning=["EquipmentModel_ID"],
     )
-    cursor.execute("SELECT @@IDENTITY")
     _row = cursor.fetchone()
     assert _row is not None
     new_id = int(_row[0])
@@ -302,9 +304,9 @@ def get_equipment_events(
                ee.[IsInstantaneous],
                ee.[EventDateTimeStart], ee.[EventDateTimeEnd],
                ee.[PerformedByPerson_ID],
-               CONCAT(per.[FirstName], ' ', per.[LastName]) AS PerformedByName,
+               CONCAT(per.[FirstName], ' ', per.[LastName]) AS [PerformedByName],
                ee.[RecordedByPerson_ID],
-               CONCAT(rec.[FirstName], ' ', rec.[LastName]) AS RecordedByName,
+               CONCAT(rec.[FirstName], ' ', rec.[LastName]) AS [RecordedByName],
                ee.[Notes]
         FROM [dbo].[Event] ee
         LEFT JOIN [dbo].[EventKind] eet
@@ -355,9 +357,9 @@ def get_equipment_installations(
     cursor.execute(
         f"""
         SELECT elh.[EquipmentLocationHistory_ID], elh.[SamplingPoint_ID],
-               sp.[SamplingPoint] AS LocationName,
+               sp.[SamplingPoint] AS [LocationName],
                elh.[ValidFrom], elh.[ValidTo],
-               elh.[Campaign_ID], c.[Name] AS CampaignName,
+               elh.[Campaign_ID], c.[Name] AS [CampaignName],
                elh.[Notes]
         FROM [dbo].[EquipmentLocationHistory] elh
         LEFT JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = elh.[SamplingPoint_ID]
@@ -396,11 +398,12 @@ def get_equipment_event_kinds(conn: Connection) -> list[dict]:
 
 def insert_equipment_event_kind(conn: Connection, name: str) -> dict:
     cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[EventKind] ([Name])"
-        " OUTPUT inserted.[EventKind_ID], inserted.[Name]"
-        " VALUES (?)",
-        name,
+    cursor.insert(
+        "EventKind",
+        {
+            "Name": name,
+        },
+        returning=["EventKind_ID", "Name"],
     )
     row = cursor.fetchone()
     assert row is not None
@@ -409,13 +412,15 @@ def insert_equipment_event_kind(conn: Connection, name: str) -> dict:
 
 def update_equipment_event_kind(conn: Connection, event_kind_id: int, name: str) -> dict | None:
     cursor = conn.cursor()
-    cursor.execute(
-        "UPDATE [dbo].[EventKind]"
-        " SET [Name]=?"
-        " OUTPUT inserted.[EventKind_ID], inserted.[Name]"
-        " WHERE [EventKind_ID]=?",
-        name,
-        event_kind_id,
+    cursor.update(
+        "EventKind",
+        {
+            "Name": name,
+        },
+        where={
+            "EventKind_ID": event_kind_id,
+        },
+        returning=["EventKind_ID", "Name"],
     )
     row = cursor.fetchone()
     if row is None:
@@ -435,23 +440,19 @@ def delete_equipment_event_kind(conn: Connection, event_kind_id: int) -> bool:
 def insert_equipment_event(conn: Connection, data: dict) -> dict:
     """Insert a new EquipmentEvent row and return the created record."""
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[Event]
-            ([Equipment_ID], [EventKind_ID], [IsInstantaneous],
-             [EventDateTimeStart], [EventDateTimeEnd],
-             [PerformedByPerson_ID], [RecordedByPerson_ID], [Notes])
-        OUTPUT INSERTED.[Event_ID]
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        data["equipment_id"],
-        data["event_type_id"],
-        int(data.get("is_instantaneous", False)),
-        to_utc_naive(data["start_datetime"]),
-        to_utc_naive(data.get("end_datetime")),
-        data.get("performed_by_person_id"),
-        data.get("recorded_by_person_id"),
-        data.get("notes"),
+    cursor.insert(
+        "Event",
+        {
+            "Equipment_ID": data["equipment_id"],
+            "EventKind_ID": data["event_type_id"],
+            "IsInstantaneous": int(data.get("is_instantaneous", False)),
+            "EventDateTimeStart": to_utc_naive(data["start_datetime"]),
+            "EventDateTimeEnd": to_utc_naive(data.get("end_datetime")),
+            "PerformedByPerson_ID": data.get("performed_by_person_id"),
+            "RecordedByPerson_ID": data.get("recorded_by_person_id"),
+            "Notes": data.get("notes"),
+        },
+        returning=["Event_ID"],
     )
     _id_row = cursor.fetchone()
     assert _id_row is not None
@@ -465,9 +466,9 @@ def insert_equipment_event(conn: Connection, data: dict) -> dict:
                ee.[IsInstantaneous],
                ee.[EventDateTimeStart], ee.[EventDateTimeEnd],
                ee.[PerformedByPerson_ID],
-               CONCAT(per.[FirstName], ' ', per.[LastName]) AS PerformedByName,
+               CONCAT(per.[FirstName], ' ', per.[LastName]) AS [PerformedByName],
                ee.[RecordedByPerson_ID],
-               CONCAT(rec.[FirstName], ' ', rec.[LastName]) AS RecordedByName,
+               CONCAT(rec.[FirstName], ' ', rec.[LastName]) AS [RecordedByName],
                ee.[Notes]
         FROM [dbo].[Event] ee
         LEFT JOIN [dbo].[EventKind] eet ON eet.[EventKind_ID] = ee.[EventKind_ID]
@@ -527,25 +528,20 @@ def commission_equipment(
         )
 
     cursor = conn.cursor()
-    cursor.execute(
-        "UPDATE [dbo].[Equipment] SET [IsActive] = 1 WHERE [Equipment_ID] = ?",
-        equipment_id,
-    )
+    cursor.update("Equipment", {"IsActive": True}, {"Equipment_ID": equipment_id})
     if cursor.rowcount == 0:
         raise ValueError(f"Equipment {equipment_id} not found.")
 
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[Event]
-            ([Equipment_ID], [EventKind_ID], [EventDateTimeStart],
-             [PerformedByPerson_ID], [Notes])
-        OUTPUT INSERTED.[Event_ID]
-        VALUES (?, ?, SYSUTCDATETIME(), ?, ?)
-        """,
-        equipment_id,
-        event_type_id,
-        performed_by_person_id,
-        notes,
+    cursor.insert(
+        "Event",
+        {
+            "Equipment_ID": equipment_id,
+            "EventKind_ID": event_type_id,
+            "EventDateTimeStart": NOW_UTC,
+            "PerformedByPerson_ID": performed_by_person_id,
+            "Notes": notes,
+        },
+        returning=["Event_ID"],
     )
     _row = cursor.fetchone()
     assert _row is not None
@@ -570,25 +566,20 @@ def decommission_equipment(
         )
 
     cursor = conn.cursor()
-    cursor.execute(
-        "UPDATE [dbo].[Equipment] SET [IsActive] = 0 WHERE [Equipment_ID] = ?",
-        equipment_id,
-    )
+    cursor.update("Equipment", {"IsActive": False}, {"Equipment_ID": equipment_id})
     if cursor.rowcount == 0:
         raise ValueError(f"Equipment {equipment_id} not found.")
 
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[Event]
-            ([Equipment_ID], [EventKind_ID], [EventDateTimeStart],
-             [PerformedByPerson_ID], [Notes])
-        OUTPUT INSERTED.[Event_ID]
-        VALUES (?, ?, SYSUTCDATETIME(), ?, ?)
-        """,
-        equipment_id,
-        event_type_id,
-        performed_by_person_id,
-        notes,
+    cursor.insert(
+        "Event",
+        {
+            "Equipment_ID": equipment_id,
+            "EventKind_ID": event_type_id,
+            "EventDateTimeStart": NOW_UTC,
+            "PerformedByPerson_ID": performed_by_person_id,
+            "Notes": notes,
+        },
+        returning=["Event_ID"],
     )
     _row = cursor.fetchone()
     assert _row is not None
@@ -605,7 +596,7 @@ def list_model_parameters(conn: Connection, model_id: int) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT p.[Parameter_ID], p.[Parameter] AS ParameterName, p.[Description]
+        SELECT p.[Parameter_ID], p.[Parameter] AS [ParameterName], p.[Description]
         FROM [dbo].[EquipmentModelHasParameter] emp
         JOIN [dbo].[Parameter] p ON p.[Parameter_ID] = emp.[Parameter_ID]
         WHERE emp.[EquipmentModel_ID] = ?

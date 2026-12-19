@@ -10,10 +10,10 @@ def get_unlinked_channels(conn: Connection) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT ChannelID, TagName, SignalInterfaceID, SignalInterfaceName,
-               ObservationCount, FirstObservation, LastObservation
+        SELECT [ChannelID], [TagName], [SignalInterfaceID], [SignalInterfaceName],
+               [ObservationCount], [FirstObservation], [LastObservation]
         FROM [dbo].[vw_UnlinkedChannels]
-        ORDER BY ObservationCount DESC
+        ORDER BY [ObservationCount] DESC
         """
     )
     return [
@@ -37,15 +37,15 @@ def get_inactive_parent_references(
 ) -> list[dict]:
     """Return active wiring rows still pointing at a soft-deleted interface/port."""
     sql = """
-        SELECT ReferenceType, WiringHistoryID, EquipmentID, ParentID, ParentLabel
+        SELECT [ReferenceType], [WiringHistoryID], [EquipmentID], [ParentID], [ParentLabel]
         FROM [dbo].[vw_InactiveParentReferences]
     """
     clauses, params = [], []
     if signal_interface_id is not None:
-        clauses.append("(ReferenceType = N'active-wiring->interface' AND ParentID = ?)")
+        clauses.append("([ReferenceType] = N'active-wiring->interface' AND [ParentID] = ?)")
         params.append(signal_interface_id)
     if signal_interface_port_id is not None:
-        clauses.append("(ReferenceType = N'active-wiring->port' AND ParentID = ?)")
+        clauses.append("([ReferenceType] = N'active-wiring->port' AND [ParentID] = ?)")
         params.append(signal_interface_port_id)
     if clauses:
         sql += " WHERE " + " OR ".join(clauses)
@@ -69,10 +69,10 @@ def get_unclassified_equipment(conn: Connection) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT EquipmentID, Identifier, IsActive, EquipmentModelID,
-               EquipmentModelName, Reason
+        SELECT [EquipmentID], [Identifier], [IsActive], [EquipmentModelID],
+               [EquipmentModelName], [Reason]
         FROM [dbo].[vw_UnclassifiedEquipment]
-        ORDER BY Reason, Identifier
+        ORDER BY [Reason], [Identifier]
         """
     )
     return [

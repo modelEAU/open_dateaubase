@@ -26,6 +26,7 @@ import pytest
 
 from open_dateaubase import lineage
 from api.v1.services import lineage_service
+from tests.fake_db import recording_cursor
 
 
 # ---------------------------------------------------------------------------
@@ -72,7 +73,7 @@ def test_persist_processing_has_no_processing_kind_id_param():
 def test_record_processing_writes_operationkind_and_stream_id():
     from open_dateaubase.meteaudata_bridge import record_processing
 
-    cursor = MagicMock()
+    cursor = recording_cursor()
     # Idempotency check returns no existing row; then OUTPUT returns the new ID.
     cursor.fetchall.return_value = []
     cursor.fetchone.side_effect = [(7,)]
@@ -113,7 +114,7 @@ def test_record_processing_serializes_parameters_deterministically():
     from open_dateaubase.meteaudata_bridge import record_processing
 
     def _run(params: dict) -> str:
-        cursor = MagicMock()
+        cursor = recording_cursor()
         cursor.fetchall.return_value = []
         cursor.fetchone.side_effect = [(1,)]
         conn = MagicMock()
@@ -152,7 +153,7 @@ def test_record_processing_has_no_processing_kind_id_param():
 
 
 def _run_and_capture(func, *args):
-    cursor = MagicMock()
+    cursor = recording_cursor()
     cursor.fetchall.return_value = []
     conn = MagicMock()
     conn.cursor.return_value = cursor
@@ -178,7 +179,7 @@ def test_lineage_sql_uses_operationkind_and_stream_not_processingkind(func):
 
 
 def test_forward_lineage_emits_operation_kind_id_key():
-    cursor = MagicMock()
+    cursor = recording_cursor()
     # One step row producing two output channels.
     cursor.fetchall.return_value = [
         (1, "step", None, "m", "v", 5, "{}", None, None, 20),
@@ -197,7 +198,7 @@ def test_forward_lineage_emits_operation_kind_id_key():
 
 
 def test_backward_lineage_groups_each_steps_inputs():
-    cursor = MagicMock()
+    cursor = recording_cursor()
     # Step 1 consumed two streams; step 2 consumed one.
     cursor.fetchall.return_value = [
         (1, "merge", None, "m", "v", 4, '{"w": 1}', None, None, 10),
@@ -217,7 +218,7 @@ def test_backward_lineage_groups_each_steps_inputs():
 
 
 def test_full_lineage_tree_nodes_carry_operation_kind_id():
-    cursor = MagicMock()
+    cursor = recording_cursor()
     # ancestor rows then descendant rows: (chan, step, name, opkind, other, depth)
     cursor.fetchall.side_effect = [
         [(3, 1, "clean", 2, 5, 1)],  # ancestors

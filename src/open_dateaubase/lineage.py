@@ -161,8 +161,8 @@ def get_full_lineage_tree(stream_id: int, conn) -> dict:
     """
     # Collect all ancestors (backward) using a recursive CTE.
     # A parent edge: out_c was produced by ps; in_dl is an input Stream of ps.
-    ancestor_sql = """
-        WITH Ancestors AS (
+    ancestor_sql = f"""
+        {conn.with_recursive} [Ancestors] AS (
             -- Anchor: direct parents of the seed node
             SELECT
                 in_dl.[Stream_ID]         AS [AncestorChannel_ID],
@@ -188,7 +188,7 @@ def get_full_lineage_tree(stream_id: int, conn) -> dict:
                 ps.[OperationKind_ID],
                 a.[AncestorChannel_ID],
                 a.[Depth] + 1
-            FROM Ancestors a
+            FROM [Ancestors] a
             JOIN [dbo].[Channel] AS out_c
                 ON out_c.[Stream_ID] = a.[AncestorChannel_ID]
             JOIN [dbo].[ProcessingStep] AS ps
@@ -198,14 +198,14 @@ def get_full_lineage_tree(stream_id: int, conn) -> dict:
         )
         SELECT DISTINCT [AncestorChannel_ID], [ProcessingStep_ID], [Name],
                         [OperationKind_ID], [ChildChannel_ID], [Depth]
-        FROM Ancestors
+        FROM [Ancestors]
         ORDER BY [Depth], [AncestorChannel_ID]
     """
 
     # Collect all descendants (forward).
     # A child edge: in_dl is an input Stream of ps; out_c was produced by ps.
-    descendant_sql = """
-        WITH Descendants AS (
+    descendant_sql = f"""
+        {conn.with_recursive} [Descendants] AS (
             SELECT
                 out_c.[Stream_ID]         AS [DescendantChannel_ID],
                 ps.[ProcessingStep_ID],
@@ -229,7 +229,7 @@ def get_full_lineage_tree(stream_id: int, conn) -> dict:
                 ps.[OperationKind_ID],
                 d.[DescendantChannel_ID],
                 d.[Depth] + 1
-            FROM Descendants d
+            FROM [Descendants] d
             JOIN [dbo].[ProcessingLineage] AS in_dl
                 ON in_dl.[Stream_ID] = d.[DescendantChannel_ID]
             JOIN [dbo].[ProcessingStep] AS ps
@@ -239,7 +239,7 @@ def get_full_lineage_tree(stream_id: int, conn) -> dict:
         )
         SELECT DISTINCT [DescendantChannel_ID], [ProcessingStep_ID], [Name],
                         [OperationKind_ID], [ParentChannel_ID], [Depth]
-        FROM Descendants
+        FROM [Descendants]
         ORDER BY [Depth], [DescendantChannel_ID]
     """
 

@@ -13,11 +13,12 @@ from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
 from api.v1.repositories import value_repository as vr
+from tests.fake_db import recording_cursor
 
 
 def _conn_returning(rows: list):
     conn = MagicMock()
-    cursor = MagicMock()
+    cursor = recording_cursor()
     cursor.fetchall.return_value = rows
     conn.cursor.return_value = cursor
     return conn, cursor
@@ -103,21 +104,21 @@ class TestSensorReadUnchanged:
 class TestOperationalStatusJoinUsesStreamId:
     """ADR 0004: Channel's PK is now Stream_ID; the Channel_ID column is gone
     from the Channel table. The operational_only status-channel subquery must
-    join the status Channel on statusC.[Stream_ID], not the nonexistent
-    statusC.[Channel_ID]. Observation child columns (o.[Channel_ID],
-    so.[Channel_ID], statusC.[ParentChannel_ID]) keep their names."""
+    join the status Channel on [statusC].[Stream_ID], not the nonexistent
+    [statusC].[Channel_ID]. Observation child columns (o.[Channel_ID],
+    so.[Channel_ID], [statusC].[ParentChannel_ID]) keep their names."""
 
     def test_status_subquery_joins_channel_on_stream_id(self):
         conn, cursor = _conn_returning([])
         vr.get_scalar_values(conn, 5, None, None, operational_only=True)
         sql = _sql(cursor)
         # Status Channel is reached via its PK, now Stream_ID.
-        assert "statusC.[Stream_ID]" in sql
+        assert "[statusC].[Stream_ID]" in sql
         # The retired Channel.Channel_ID parent PK must not be referenced.
-        assert "statusC.[Channel_ID]" not in sql
+        assert "[statusC].[Channel_ID]" not in sql
         # Observation/child columns are unchanged.
         assert "o.[Channel_ID] = ?" in sql
-        assert "statusC.[ParentChannel_ID] = o.[Channel_ID]" in sql
+        assert "[statusC].[ParentChannel_ID] = o.[Channel_ID]" in sql
 
 
 class TestChannelTraitNames:

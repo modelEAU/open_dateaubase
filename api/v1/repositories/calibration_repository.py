@@ -208,8 +208,10 @@ def _guard_owned_references(cursor, event_id: int) -> None:
     """Refuse to drop references another event's reading still points at."""
     cursor.execute(
         f"""
-        SELECT TOP 1 r.[Event_ID] FROM [dbo].[CalibrationReading] r
+        SELECT r.[Event_ID] FROM [dbo].[CalibrationReading] r
         WHERE r.[Event_ID] <> ? AND r.[ReferenceObservation_ID] IN ({_OWNED_OBSERVATIONS})
+        ORDER BY r.[Event_ID]
+        OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY
         """,
         event_id,
         event_id,
@@ -291,31 +293,29 @@ def _record_observation(
     cursor, *, experiment_id, series_id, sample_id, ref: dict, when, procedure_id
 ) -> int:
     """LabAnalysis, Observation and Value of one reference; returns the observation id."""
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[LabAnalysis]
-            ([LabExperiment_ID], [AnalysisSeries_ID], [Sample_ID], [Replicate],
-             [Laboratory_ID], [Procedure_ID], [Equipment_ID])
-        OUTPUT INSERTED.[LabAnalysis_ID]
-        VALUES (?, ?, ?, 1, ?, ?, ?)
-        """,
-        experiment_id,
-        series_id,
-        sample_id,
-        ref.get("laboratory_id"),
-        procedure_id,
-        ref.get("equipment_id"),
+    cursor.insert(
+        "LabAnalysis",
+        {
+            "LabExperiment_ID": experiment_id,
+            "AnalysisSeries_ID": series_id,
+            "Sample_ID": sample_id,
+            "Replicate": 1,
+            "Laboratory_ID": ref.get("laboratory_id"),
+            "Procedure_ID": procedure_id,
+            "Equipment_ID": ref.get("equipment_id"),
+        },
+        returning=["LabAnalysis_ID"],
     )
     analysis_id = cursor.fetchone()[0]
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[Observation] ([Channel_ID], [LabAnalysis_ID], [Timestamp], [ValueKind_ID])
-        OUTPUT INSERTED.[Observation_ID]
-        VALUES (NULL, ?, ?, ?)
-        """,
-        analysis_id,
-        when,
-        VALUE_KIND_SCALAR,
+    cursor.insert(
+        "Observation",
+        {
+            "Channel_ID": None,
+            "LabAnalysis_ID": analysis_id,
+            "Timestamp": when,
+            "ValueKind_ID": VALUE_KIND_SCALAR,
+        },
+        returning=["Observation_ID"],
     )
     observation_id = cursor.fetchone()[0]
     cursor.execute(
@@ -385,27 +385,25 @@ def _bottle_observation(tx, ref: dict) -> int:
     certificate_date = bottle["certificate_date"] if bottle else given_date
     series_id = _reference_series(tx, ref, "reference standard")
     if bottle is None:
-        cursor.execute(
-            """
-            INSERT INTO [dbo].[Sample] ([SampleKind_ID], [SampleDateTimeStart], [Identifier])
-            OUTPUT INSERTED.[Sample_ID]
-            VALUES (?, ?, ?)
-            """,
-            SAMPLE_KIND_MASTER_STANDARD,
-            certificate_date,
-            lot,
+        cursor.insert(
+            "Sample",
+            {
+                "SampleKind_ID": SAMPLE_KIND_MASTER_STANDARD,
+                "SampleDateTimeStart": certificate_date,
+                "Identifier": lot,
+            },
+            returning=["Sample_ID"],
         )
         sample_id = cursor.fetchone()[0]
     else:
         sample_id = bottle["sample_id"]
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[LabExperiment] ([Name], [ExperimentDateTime])
-        OUTPUT INSERTED.[LabExperiment_ID]
-        VALUES (?, ?)
-        """,
-        f"Certificate of lot {lot}",
-        certificate_date,
+    cursor.insert(
+        "LabExperiment",
+        {
+            "Name": f"Certificate of lot {lot}",
+            "ExperimentDateTime": certificate_date,
+        },
+        returning=["LabExperiment_ID"],
     )
     return _record_observation(
         cursor,
@@ -437,15 +435,14 @@ class _MeterReferences:
 
     def _experiment(self) -> int:
         if self._experiment_id is None:
-            self._cursor.execute(
-                """
-                INSERT INTO [dbo].[LabExperiment] ([Name], [ExperimentDateTime], [Event_ID])
-                OUTPUT INSERTED.[LabExperiment_ID]
-                VALUES (?, ?, ?)
-                """,
-                f"Reference measurements of event {self._event['event_id']}",
-                to_utc_naive(self._event["start_datetime"]),
-                self._event["event_id"],
+            self._cursor.insert(
+                "LabExperiment",
+                {
+                    "Name": f"Reference measurements of event {self._event['event_id']}",
+                    "ExperimentDateTime": to_utc_naive(self._event["start_datetime"]),
+                    "Event_ID": self._event["event_id"],
+                },
+                returning=["LabExperiment_ID"],
             )
             exp_id = int(self._cursor.fetchone()[0])
             self._experiment_id = exp_id
@@ -458,7 +455,7 @@ class _MeterReferences:
         when = to_utc_naive(self._event["start_datetime"])
         if point_id not in self._base:
             self._cursor.execute(
-                "SELECT ISNULL(MAX([Replicate]), 0) FROM [dbo].[Sample]"
+                "SELECT COALESCE(MAX([Replicate]), 0) FROM [dbo].[Sample]"
                 " WHERE [SamplingPoint_ID] = ? AND [SampleKind_ID] = ? AND [SampleDateTimeStart] = ?",
                 point_id,
                 SAMPLE_KIND_FIELD,
@@ -466,19 +463,16 @@ class _MeterReferences:
             )
             self._base[point_id] = self._cursor.fetchone()[0]
         if (point_id, n) not in self._samples:
-            self._cursor.execute(
-                """
-                INSERT INTO [dbo].[Sample]
-                    ([SamplingPoint_ID], [SampleKind_ID], [SampleCollectionKind_ID],
-                     [SampleDateTimeStart], [Replicate])
-                OUTPUT INSERTED.[Sample_ID]
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                point_id,
-                SAMPLE_KIND_FIELD,
-                SAMPLE_COLLECTION_KIND_IN_SITU,
-                when,
-                self._base[point_id] + n,
+            self._cursor.insert(
+                "Sample",
+                {
+                    "SamplingPoint_ID": point_id,
+                    "SampleKind_ID": SAMPLE_KIND_FIELD,
+                    "SampleCollectionKind_ID": SAMPLE_COLLECTION_KIND_IN_SITU,
+                    "SampleDateTimeStart": when,
+                    "Replicate": self._base[point_id] + n,
+                },
+                returning=["Sample_ID"],
             )
             self._samples[(point_id, n)] = self._cursor.fetchone()[0]
         return self._samples[(point_id, n)]
@@ -566,15 +560,16 @@ def upsert_curve(conn: Connection, event_id: int, curve: dict) -> dict:
             curve_id,
         )
     else:
-        cursor.execute(
-            "INSERT INTO [dbo].[CalibrationCurve]"
-            " ([Event_ID], [Channel_ID], [InputUnit_ID], [InputMin], [InputMax])"
-            " OUTPUT INSERTED.[CalibrationCurve_ID] VALUES (?, ?, ?, ?, ?)",
-            event_id,
-            curve["channel_id"],
-            curve["input_unit_id"],
-            curve.get("input_min"),
-            curve.get("input_max"),
+        cursor.insert(
+            "CalibrationCurve",
+            {
+                "Event_ID": event_id,
+                "Channel_ID": curve["channel_id"],
+                "InputUnit_ID": curve["input_unit_id"],
+                "InputMin": curve.get("input_min"),
+                "InputMax": curve.get("input_max"),
+            },
+            returning=["CalibrationCurve_ID"],
         )
         curve_id = cursor.fetchone()[0]
     for c in curve["coefficients"]:

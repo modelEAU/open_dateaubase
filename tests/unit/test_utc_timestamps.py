@@ -22,6 +22,7 @@ from pydantic import BaseModel, ValidationError
 from api.database import get_db
 from api.main import app
 from open_dateaubase.datetime_utils import UtcDatetime, UtcDatetimeOut, to_utc_naive
+from tests.fake_db import fake_connection, recording_cursor
 
 
 EXPECTED_AWARE_UTC = datetime(2025, 6, 1, 14, 0, 0, tzinfo=timezone.utc)
@@ -117,7 +118,7 @@ def api_client():
 
 
 def _install_mock_db(cursor: MagicMock):
-    conn = MagicMock()
+    conn = fake_connection()
     conn.cursor.return_value = cursor
     app.dependency_overrides[get_db] = lambda: conn
     return conn
@@ -126,7 +127,7 @@ def _install_mock_db(cursor: MagicMock):
 class TestEndpointUtcBoundary:
     @pytest.mark.parametrize("ts_str", [TS_MINUS_04, TS_PLUS_02])
     def test_ingest_sensor_passes_naive_utc_to_cursor(self, api_client, ts_str):
-        cursor = MagicMock()
+        cursor = recording_cursor()
         cursor.rowcount = 1
         _install_mock_db(cursor)
         try:
@@ -155,7 +156,7 @@ class TestEndpointUtcBoundary:
 
         assert resp.status_code == 201
         stage_call = next(
-            c for c in cursor.executemany.call_args_list if "INSERT INTO #obs_stage" in c.args[0]
+            c for c in cursor.executemany.call_args_list if "INSERT INTO [#obs_stage]" in c.args[0]
         )
         rows = stage_call.args[1]
         passed_ts = rows[0][0]
@@ -182,7 +183,7 @@ class TestEndpointUtcBoundary:
 
     @pytest.mark.parametrize("ts_str", [TS_MINUS_04, TS_PLUS_02])
     def test_ingest_samples_passes_naive_utc_to_cursor(self, api_client, ts_str):
-        cursor = MagicMock()
+        cursor = recording_cursor()
         cursor.fetchone.return_value = (55,)
         _install_mock_db(cursor)
         try:
@@ -220,7 +221,7 @@ class TestEndpointUtcBoundary:
 
     @pytest.mark.parametrize("ts_str", [TS_MINUS_04, TS_PLUS_02])
     def test_ingest_lab_passes_naive_utc_to_cursor(self, api_client, ts_str):
-        cursor = MagicMock()
+        cursor = recording_cursor()
         # fetchone sequence:
         # 1. insert_samples -> Sample_ID
         # 2. insert_lab_experiment -> LabExperiment_ID
@@ -279,7 +280,8 @@ class TestEndpointUtcBoundary:
         assert sample_params[3] == EXPECTED_NAIVE_UTC and sample_params[3].tzinfo is None
         assert exp_params[2] == EXPECTED_NAIVE_UTC and exp_params[2].tzinfo is None
         assert analysis_params[9] == EXPECTED_NAIVE_UTC and analysis_params[9].tzinfo is None
-        assert obs_params[1] == EXPECTED_NAIVE_UTC and obs_params[1].tzinfo is None
+        # Channel_ID, LabAnalysis_ID, Timestamp, ValueKind_ID
+        assert obs_params[2] == EXPECTED_NAIVE_UTC and obs_params[2].tzinfo is None
 
     def test_ingest_lab_rejects_naive_timestamp_with_422(self, api_client):
         _install_mock_db(MagicMock())
@@ -308,7 +310,7 @@ class TestEndpointUtcBoundary:
 
     @pytest.mark.parametrize("ts_str", [TS_MINUS_04, TS_PLUS_02])
     def test_create_event_passes_naive_utc_and_emits_explicit_utc(self, api_client, ts_str):
-        cursor = MagicMock()
+        cursor = recording_cursor()
         event_row = (
             9,
             1,
@@ -375,7 +377,7 @@ class TestEndpointUtcBoundary:
 
     @pytest.mark.parametrize("ts_str", [TS_MINUS_04, TS_PLUS_02])
     def test_create_annotation_passes_naive_utc_and_emits_explicit_utc(self, api_client, ts_str):
-        cursor = MagicMock()
+        cursor = recording_cursor()
         # create_annotation calls cursor.fetchone() -> (annotation_id, CreatedDateTime)
         cursor.fetchone.return_value = (15, EXPECTED_NAIVE_UTC)
         _install_mock_db(cursor)

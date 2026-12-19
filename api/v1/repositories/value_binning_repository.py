@@ -10,13 +10,13 @@ def list_binning_axes(conn: Connection) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT vba.ValueBinningAxis_ID, vba.Name, vba.Description,
-               vba.NumberOfBins, vba.Unit_ID, u.Unit AS UnitName,
-               bm.Name AS BinKindName
+        SELECT vba.[ValueBinningAxis_ID], vba.[Name], vba.[Description],
+               vba.[NumberOfBins], vba.[Unit_ID], u.[Unit] AS [UnitName],
+               bm.[Name] AS [BinKindName]
         FROM [dbo].[ValueBinningAxis] vba
-        LEFT JOIN [dbo].[Unit] u ON u.Unit_ID = vba.Unit_ID
-        LEFT JOIN [dbo].[BinKind] bm ON bm.BinKind_ID = vba.BinKind_ID
-        ORDER BY vba.Name
+        LEFT JOIN [dbo].[Unit] u ON u.[Unit_ID] = vba.[Unit_ID]
+        LEFT JOIN [dbo].[BinKind] bm ON bm.[BinKind_ID] = vba.[BinKind_ID]
+        ORDER BY vba.[Name]
         """
     )
     return [
@@ -38,13 +38,13 @@ def get_binning_axis(conn: Connection, axis_id: int) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT vba.ValueBinningAxis_ID, vba.Name, vba.Description,
-               vba.NumberOfBins, vba.Unit_ID, u.Unit AS UnitName,
-               bm.Name AS BinKindName
+        SELECT vba.[ValueBinningAxis_ID], vba.[Name], vba.[Description],
+               vba.[NumberOfBins], vba.[Unit_ID], u.[Unit] AS [UnitName],
+               bm.[Name] AS [BinKindName]
         FROM [dbo].[ValueBinningAxis] vba
-        LEFT JOIN [dbo].[Unit] u ON u.Unit_ID = vba.Unit_ID
-        LEFT JOIN [dbo].[BinKind] bm ON bm.BinKind_ID = vba.BinKind_ID
-        WHERE vba.ValueBinningAxis_ID = ?
+        LEFT JOIN [dbo].[Unit] u ON u.[Unit_ID] = vba.[Unit_ID]
+        LEFT JOIN [dbo].[BinKind] bm ON bm.[BinKind_ID] = vba.[BinKind_ID]
+        WHERE vba.[ValueBinningAxis_ID] = ?
         """,
         axis_id,
     )
@@ -65,10 +65,10 @@ def get_binning_axis(conn: Connection, axis_id: int) -> dict | None:
 
     cursor.execute(
         """
-        SELECT BinIndex, LowerBound, UpperBound, NominalValue
+        SELECT [BinIndex], [LowerBound], [UpperBound], [NominalValue]
         FROM [dbo].[ValueBin]
-        WHERE ValueBinningAxis_ID = ?
-        ORDER BY BinIndex
+        WHERE [ValueBinningAxis_ID] = ?
+        ORDER BY [BinIndex]
         """,
         axis_id,
     )
@@ -87,7 +87,7 @@ def get_binning_axis(conn: Connection, axis_id: int) -> dict | None:
 def _resolve_bin_kind_id(cursor: Cursor, bin_kind_name: str) -> int:
     """Look up BinKind_ID by name. Raises ValueError if not found."""
     cursor.execute(
-        "SELECT BinKind_ID FROM [dbo].[BinKind] WHERE Name = ?",
+        "SELECT [BinKind_ID] FROM [dbo].[BinKind] WHERE [Name] = ?",
         bin_kind_name,
     )
     row = cursor.fetchone()
@@ -103,25 +103,24 @@ def insert_binning_axis(conn: Connection, data: dict) -> int:
     number_of_bins = len(bins)
     bin_kind_id = _resolve_bin_kind_id(cursor, data["bin_kind"])
 
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[ValueBinningAxis] (Name, Description, NumberOfBins, Unit_ID, BinKind_ID)
-        VALUES (?, ?, ?, ?, ?)
-        """,
-        data["name"],
-        data.get("description"),
-        number_of_bins,
-        data["unit_id"],
-        bin_kind_id,
+    cursor.insert(
+        "ValueBinningAxis",
+        {
+            "Name": data["name"],
+            "Description": data.get("description"),
+            "NumberOfBins": number_of_bins,
+            "Unit_ID": data["unit_id"],
+            "BinKind_ID": bin_kind_id,
+        },
+        returning=["ValueBinningAxis_ID"],
     )
-    cursor.execute("SELECT @@IDENTITY")
     axis_id = int(cursor.fetchone()[0])
 
     for bin_item in bins:
         cursor.execute(
             """
             INSERT INTO [dbo].[ValueBin]
-                (ValueBinningAxis_ID, BinIndex, LowerBound, UpperBound, NominalValue)
+                ([ValueBinningAxis_ID], [BinIndex], [LowerBound], [UpperBound], [NominalValue])
             VALUES (?, ?, ?, ?, ?)
             """,
             axis_id,
@@ -171,14 +170,14 @@ def patch_binning_axis(conn: Connection, axis_id: int, data: dict) -> dict | Non
 
     if bins is not None:
         cursor.execute(
-            "DELETE FROM [dbo].[ValueBin] WHERE ValueBinningAxis_ID=?",
+            "DELETE FROM [dbo].[ValueBin] WHERE [ValueBinningAxis_ID]=?",
             axis_id,
         )
         for bin_item in bins:
             cursor.execute(
                 """
                 INSERT INTO [dbo].[ValueBin]
-                    (ValueBinningAxis_ID, BinIndex, LowerBound, UpperBound, NominalValue)
+                    ([ValueBinningAxis_ID], [BinIndex], [LowerBound], [UpperBound], [NominalValue])
                 VALUES (?, ?, ?, ?, ?)
                 """,
                 axis_id,
@@ -197,7 +196,7 @@ def delete_binning_axis(conn: Connection, axis_id: int) -> None:
 
     # Check if axis is referenced by any channels
     cursor.execute(
-        "SELECT COUNT(*) FROM [dbo].[ChannelAxis] WHERE ValueBinningAxis_ID = ?",
+        "SELECT COUNT(*) FROM [dbo].[ChannelAxis] WHERE [ValueBinningAxis_ID] = ?",
         axis_id,
     )
     count = cursor.fetchone()[0]
@@ -206,11 +205,11 @@ def delete_binning_axis(conn: Connection, axis_id: int) -> None:
 
     # Delete bins first, then the axis
     cursor.execute(
-        "DELETE FROM [dbo].[ValueBin] WHERE ValueBinningAxis_ID = ?",
+        "DELETE FROM [dbo].[ValueBin] WHERE [ValueBinningAxis_ID] = ?",
         axis_id,
     )
     cursor.execute(
-        "DELETE FROM [dbo].[ValueBinningAxis] WHERE ValueBinningAxis_ID = ?",
+        "DELETE FROM [dbo].[ValueBinningAxis] WHERE [ValueBinningAxis_ID] = ?",
         axis_id,
     )
 
@@ -228,7 +227,7 @@ def resolve_binning_axis(conn: Connection, data: dict) -> dict:
     cursor = conn.cursor()
 
     # Resolve unit_name → Unit_ID
-    cursor.execute("SELECT Unit_ID FROM [dbo].[Unit] WHERE Unit = ?", data["unit_name"])
+    cursor.execute("SELECT [Unit_ID] FROM [dbo].[Unit] WHERE [Unit] = ?", data["unit_name"])
     unit_row = cursor.fetchone()
     if unit_row is None:
         raise ValueError(f"Unit not found: {data['unit_name']!r}")
@@ -236,7 +235,7 @@ def resolve_binning_axis(conn: Connection, data: dict) -> dict:
 
     # Look up axis by name
     cursor.execute(
-        "SELECT ValueBinningAxis_ID FROM [dbo].[ValueBinningAxis] WHERE Name = ?",
+        "SELECT [ValueBinningAxis_ID] FROM [dbo].[ValueBinningAxis] WHERE [Name] = ?",
         data["name"],
     )
     existing = cursor.fetchone()
@@ -260,10 +259,10 @@ def resolve_binning_axis(conn: Connection, data: dict) -> dict:
     # Fetch existing bins
     cursor.execute(
         """
-        SELECT BinIndex, LowerBound, UpperBound, NominalValue
+        SELECT [BinIndex], [LowerBound], [UpperBound], [NominalValue]
         FROM [dbo].[ValueBin]
-        WHERE ValueBinningAxis_ID = ?
-        ORDER BY BinIndex
+        WHERE [ValueBinningAxis_ID] = ?
+        ORDER BY [BinIndex]
         """,
         axis_id,
     )
@@ -302,10 +301,10 @@ def lookup_binning_axes(conn: Connection) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT vba.ValueBinningAxis_ID, vba.Name, vba.NumberOfBins, bm.Name AS BinKindName
+        SELECT vba.[ValueBinningAxis_ID], vba.[Name], vba.[NumberOfBins], bm.[Name] AS [BinKindName]
         FROM [dbo].[ValueBinningAxis] vba
-        LEFT JOIN [dbo].[BinKind] bm ON bm.BinKind_ID = vba.BinKind_ID
-        ORDER BY vba.Name
+        LEFT JOIN [dbo].[BinKind] bm ON bm.[BinKind_ID] = vba.[BinKind_ID]
+        ORDER BY vba.[Name]
         """
     )
     return [

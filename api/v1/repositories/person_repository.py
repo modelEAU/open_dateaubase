@@ -5,20 +5,18 @@ from __future__ import annotations
 from api.dialect import Connection
 
 _PERSON_COLS = (
-    "[FirstName]",
-    "[LastName]",
-    "[Company]",
-    "[PersonRole_ID]",
-    "[AssignedFunctions]",
-    "[Email]",
-    "[Phone]",
-    "[Linkedin]",
-    "[Website]",
-    "[IsActive]",
+    "FirstName",
+    "LastName",
+    "Company",
+    "PersonRole_ID",
+    "AssignedFunctions",
+    "Email",
+    "Phone",
+    "Linkedin",
+    "Website",
+    "IsActive",
 )
-_PERSON_OUTPUT = "inserted.[Person_ID], " + ", ".join(
-    f"inserted.{c}" for c in _PERSON_COLS
-)
+_PERSON_RETURNING = ["Person_ID", *_PERSON_COLS]
 
 
 def _row_to_person(row) -> dict:
@@ -40,12 +38,7 @@ def _row_to_person(row) -> dict:
 def create_person(conn: Connection, values: tuple) -> dict:
     """Insert a Person row and return the created record."""
     cursor = conn.cursor()
-    cursor.execute(
-        f"INSERT INTO [dbo].[Person] ({', '.join(_PERSON_COLS)})"
-        f" OUTPUT {_PERSON_OUTPUT}"
-        f" VALUES ({', '.join(['?'] * len(_PERSON_COLS))})",
-        *values,
-    )
+    cursor.insert("Person", dict(zip(_PERSON_COLS, values, strict=True)), returning=_PERSON_RETURNING)
     row = cursor.fetchone()
     return _row_to_person(row)
 
@@ -53,13 +46,11 @@ def create_person(conn: Connection, values: tuple) -> dict:
 def update_person(conn: Connection, person_id: int, values: tuple) -> dict | None:
     """Update a Person row and return it, or None if not found."""
     cursor = conn.cursor()
-    cursor.execute(
-        f"UPDATE [dbo].[Person]"
-        f" SET {', '.join(f'{c}=?' for c in _PERSON_COLS)}"
-        f" OUTPUT {_PERSON_OUTPUT}"
-        f" WHERE [Person_ID]=?",
-        *values,
-        person_id,
+    cursor.update(
+        "Person",
+        dict(zip(_PERSON_COLS, values, strict=True)),
+        {"Person_ID": person_id},
+        returning=_PERSON_RETURNING,
     )
     row = cursor.fetchone()
     if row is None:

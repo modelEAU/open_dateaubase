@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 
-from api.dialect import Connection
+from api.dialect import NOW_UTC, Connection
 from open_dateaubase.datetime_utils import to_utc_naive
 
 logger = logging.getLogger(__name__)
@@ -114,10 +114,12 @@ def find_or_create_das(conn: Connection, das_name: str) -> tuple[int, bool]:
         return row[0], False
 
     stored_name = das_name.strip()
-    cursor.execute(
-        "INSERT INTO [dbo].[DataAcquisitionSystem] ([Name])"
-        " OUTPUT INSERTED.[DataAcquisitionSystem_ID] VALUES (?)",
-        stored_name,
+    cursor.insert(
+        "DataAcquisitionSystem",
+        {
+            "Name": stored_name,
+        },
+        returning=["DataAcquisitionSystem_ID"],
     )
     _row = cursor.fetchone()
     assert _row is not None
@@ -153,13 +155,13 @@ def find_or_create_signal_interface(
         return row[0], False
 
     stored_name = name.strip()
-    cursor.execute(
-        "INSERT INTO [dbo].[SignalInterface]"
-        "    ([DataAcquisitionSystem_ID], [Name])"
-        " OUTPUT INSERTED.[SignalInterface_ID]"
-        " VALUES (?, ?)",
-        das_id,
-        stored_name,
+    cursor.insert(
+        "SignalInterface",
+        {
+            "DataAcquisitionSystem_ID": das_id,
+            "Name": stored_name,
+        },
+        returning=["SignalInterface_ID"],
     )
     _row = cursor.fetchone()
     assert _row is not None
@@ -198,13 +200,13 @@ def find_or_create_signal_interface_port(
         return row[0], False
 
     stored_id = port_identifier.strip()
-    cursor.execute(
-        "INSERT INTO [dbo].[SignalInterfacePort]"
-        "    ([SignalInterface_ID], [PortIdentifier])"
-        " OUTPUT INSERTED.[SignalInterfacePort_ID]"
-        " VALUES (?, ?)",
-        signal_interface_id,
-        stored_id,
+    cursor.insert(
+        "SignalInterfacePort",
+        {
+            "SignalInterface_ID": signal_interface_id,
+            "PortIdentifier": stored_id,
+        },
+        returning=["SignalInterfacePort_ID"],
     )
     _row = cursor.fetchone()
     assert _row is not None
@@ -238,10 +240,12 @@ def find_or_create_equipment_by_identifier(
         return row[0], False
 
     stored_identifier = identifier.strip()
-    cursor.execute(
-        "INSERT INTO [dbo].[Equipment] ([Identifier])"
-        " OUTPUT INSERTED.[Equipment_ID] VALUES (?)",
-        stored_identifier,
+    cursor.insert(
+        "Equipment",
+        {
+            "Identifier": stored_identifier,
+        },
+        returning=["Equipment_ID"],
     )
     _row = cursor.fetchone()
     assert _row is not None
@@ -297,15 +301,15 @@ def open_equipment_wiring_history(
     Returns ``EquipmentWiringHistory_ID``.
     """
     cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[EquipmentWiringHistory]"
-        "    ([Equipment_ID], [SignalInterface_ID], [SignalInterfacePort_ID], [ValidFrom])"
-        " OUTPUT INSERTED.[EquipmentWiringHistory_ID]"
-        " VALUES (?, ?, ?, COALESCE(?, SYSUTCDATETIME()))",
-        equipment_id,
-        signal_interface_id,
-        signal_interface_port_id,
-        to_utc_naive(valid_from),
+    cursor.insert(
+        "EquipmentWiringHistory",
+        {
+            "Equipment_ID": equipment_id,
+            "SignalInterface_ID": signal_interface_id,
+            "SignalInterfacePort_ID": signal_interface_port_id,
+            "ValidFrom": NOW_UTC if valid_from is None else to_utc_naive(valid_from),
+        },
+        returning=["EquipmentWiringHistory_ID"],
     )
     _row = cursor.fetchone()
     assert _row is not None
@@ -380,20 +384,17 @@ def insert_das(
 ) -> dict:
     """Create a new DataAcquisitionSystem row and return a dict with all fields."""
     cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[DataAcquisitionSystem]"
-        "    ([Name], [Description], [DataAcquisitionSystemKind_ID],"
-        "     [Manufacturer], [Model], [ParentSystem_ID])"
-        " OUTPUT INSERTED.[DataAcquisitionSystem_ID], INSERTED.[Name],"
-        "        INSERTED.[Description], INSERTED.[DataAcquisitionSystemKind_ID],"
-        "        INSERTED.[Manufacturer], INSERTED.[Model], INSERTED.[ParentSystem_ID]"
-        " VALUES (?, ?, ?, ?, ?, ?)",
-        name.strip(),
-        description,
-        das_kind_id,
-        manufacturer,
-        model,
-        parent_system_id,
+    cursor.insert(
+        "DataAcquisitionSystem",
+        {
+            "Name": name.strip(),
+            "Description": description,
+            "DataAcquisitionSystemKind_ID": das_kind_id,
+            "Manufacturer": manufacturer,
+            "Model": model,
+            "ParentSystem_ID": parent_system_id,
+        },
+        returning=["DataAcquisitionSystem_ID", "Name", "Description", "DataAcquisitionSystemKind_ID", "Manufacturer", "Model", "ParentSystem_ID"],
     )
     row = cursor.fetchone()
     assert row is not None
@@ -421,21 +422,20 @@ def update_das(
 ) -> dict | None:
     """Update a DataAcquisitionSystem row and return a dict with all fields, or None if not found."""
     cursor = conn.cursor()
-    cursor.execute(
-        "UPDATE [dbo].[DataAcquisitionSystem]"
-        " SET [Name]=?, [Description]=?, [DataAcquisitionSystemKind_ID]=?,"
-        "     [Manufacturer]=?, [Model]=?, [ParentSystem_ID]=?"
-        " OUTPUT INSERTED.[DataAcquisitionSystem_ID], INSERTED.[Name],"
-        "        INSERTED.[Description], INSERTED.[DataAcquisitionSystemKind_ID],"
-        "        INSERTED.[Manufacturer], INSERTED.[Model], INSERTED.[ParentSystem_ID]"
-        " WHERE [DataAcquisitionSystem_ID]=?",
-        name.strip(),
-        description,
-        das_kind_id,
-        manufacturer,
-        model,
-        parent_system_id,
-        das_id,
+    cursor.update(
+        "DataAcquisitionSystem",
+        {
+            "Name": name.strip(),
+            "Description": description,
+            "DataAcquisitionSystemKind_ID": das_kind_id,
+            "Manufacturer": manufacturer,
+            "Model": model,
+            "ParentSystem_ID": parent_system_id,
+        },
+        where={
+            "DataAcquisitionSystem_ID": das_id,
+        },
+        returning=["DataAcquisitionSystem_ID", "Name", "Description", "DataAcquisitionSystemKind_ID", "Manufacturer", "Model", "ParentSystem_ID"],
     )
     row = cursor.fetchone()
     if row is None:
@@ -592,18 +592,17 @@ def create_signal_interface(
 ) -> int:
     """Insert a SignalInterface row and return the new SignalInterface_ID."""
     cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[SignalInterface]"
-        "    ([DataAcquisitionSystem_ID], [Name],"
-        "     [Manufacturer], [Model], [SerialNumber], [Description])"
-        " OUTPUT INSERTED.[SignalInterface_ID]"
-        " VALUES (?, ?, ?, ?, ?, ?)",
-        das_id,
-        name.strip(),
-        manufacturer,
-        model,
-        serial_number,
-        description,
+    cursor.insert(
+        "SignalInterface",
+        {
+            "DataAcquisitionSystem_ID": das_id,
+            "Name": name.strip(),
+            "Manufacturer": manufacturer,
+            "Model": model,
+            "SerialNumber": serial_number,
+            "Description": description,
+        },
+        returning=["SignalInterface_ID"],
     )
     _row = cursor.fetchone()
     assert _row is not None
@@ -747,14 +746,14 @@ def create_signal_interface_port(
 ) -> int:
     """Insert a SignalInterfacePort row and return the new SignalInterfacePort_ID."""
     cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[SignalInterfacePort]"
-        "    ([SignalInterface_ID], [PortIdentifier], [Description])"
-        " OUTPUT INSERTED.[SignalInterfacePort_ID]"
-        " VALUES (?, ?, ?)",
-        signal_interface_id,
-        port_identifier.strip(),
-        description,
+    cursor.insert(
+        "SignalInterfacePort",
+        {
+            "SignalInterface_ID": signal_interface_id,
+            "PortIdentifier": port_identifier.strip(),
+            "Description": description,
+        },
+        returning=["SignalInterfacePort_ID"],
     )
     _row = cursor.fetchone()
     assert _row is not None

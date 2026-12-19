@@ -25,13 +25,12 @@ def _insert_stream(cursor: Cursor, stream_kind_id: int) -> int:
     a Stream row is inserted first to mint the ID, then the subtype row is
     inserted with that Stream_ID as its primary key (ADR 0004).
     """
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[Stream] ([StreamKind_ID])
-        OUTPUT INSERTED.[Stream_ID]
-        VALUES (?)
-        """,
-        stream_kind_id,
+    cursor.insert(
+        "Stream",
+        {
+            "StreamKind_ID": stream_kind_id,
+        },
+        returning=["Stream_ID"],
     )
     return int(cursor.fetchone()[0])
 
@@ -46,19 +45,10 @@ def _write_channel_traits(
     OperationKind_ID) via the NOT EXISTS guard.
     """
     for operation_kind_id in sorted(operation_kind_ids):
-        cursor.execute(
-            """
-            IF NOT EXISTS (
-                SELECT 1 FROM [dbo].[ChannelTrait]
-                WHERE [Stream_ID] = ? AND [OperationKind_ID] = ?
-            )
-            INSERT INTO [dbo].[ChannelTrait] ([Stream_ID], [OperationKind_ID])
-            VALUES (?, ?)
-            """,
-            stream_id,
-            operation_kind_id,
-            stream_id,
-            operation_kind_id,
+        cursor.insert(
+            "ChannelTrait",
+            {"Stream_ID": stream_id, "OperationKind_ID": operation_kind_id},
+            unless_exists=["Stream_ID", "OperationKind_ID"],
         )
 
 
@@ -242,7 +232,7 @@ def find_or_create_derived_metadata(
         """
         SELECT [Stream_ID] FROM [dbo].[Channel]
         WHERE [ProducedByStep_ID] = ?
-          AND ([Parameter_ID] = ? OR ([Parameter_ID] IS NULL AND ? IS NULL))
+          AND ([Parameter_ID] = ? OR ([Parameter_ID] IS NULL AND CAST(? AS int) IS NULL))
           AND [ChannelKind_ID] = ?
         """,
         produced_by_step_id,
@@ -328,9 +318,9 @@ def find_or_create_analysis_series(
         SELECT [Stream_ID], [Unit_ID]
         FROM [dbo].[AnalysisSeries]
         WHERE [Parameter_ID] = ?
-          AND (([SamplingPoint_ID] IS NULL AND ? IS NULL) OR [SamplingPoint_ID] = ?)
+          AND (([SamplingPoint_ID] IS NULL AND CAST(? AS int) IS NULL) OR [SamplingPoint_ID] = ?)
           AND [ValueKind_ID] = ?
-          AND (([Laboratory_ID] IS NULL AND ? IS NULL) OR [Laboratory_ID] = ?)
+          AND (([Laboratory_ID] IS NULL AND CAST(? AS int) IS NULL) OR [Laboratory_ID] = ?)
         """,
         parameter_id,
         sampling_point_id,
@@ -392,19 +382,17 @@ def insert_lab_experiment(
 ) -> int:
     """Insert a LabExperiment row. Returns LabExperiment_ID."""
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[LabExperiment]
-            ([Name], [Campaign_ID], [ExperimentDateTime], [Description], [CreatedByPerson_ID], [LabPanel_ID])
-        OUTPUT INSERTED.[LabExperiment_ID]
-        VALUES (?, ?, ?, ?, ?, ?)
-        """,
-        name,
-        campaign_id,
-        to_utc_naive(experiment_datetime),
-        description,
-        created_by_person_id,
-        lab_panel_id,
+    cursor.insert(
+        "LabExperiment",
+        {
+            "Name": name,
+            "Campaign_ID": campaign_id,
+            "ExperimentDateTime": to_utc_naive(experiment_datetime),
+            "Description": description,
+            "CreatedByPerson_ID": created_by_person_id,
+            "LabPanel_ID": lab_panel_id,
+        },
+        returning=["LabExperiment_ID"],
     )
     new_id: int = cursor.fetchone()[0]
     return new_id
@@ -468,47 +456,39 @@ def insert_lab_analysis(
     effective_laboratory_id = series_lab if laboratory_id is None else laboratory_id
 
     if analysis_datetime is None:
-        cursor.execute(
-            """
-            INSERT INTO [dbo].[LabAnalysis]
-                ([LabExperiment_ID], [AnalysisSeries_ID], [Sample_ID], [Replicate],
-                 [QualityCode_ID], [Laboratory_ID], [AnalystPerson_ID], [Procedure_ID],
-                 [Equipment_ID], [Notes])
-            OUTPUT INSERTED.[LabAnalysis_ID]
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            lab_experiment_id,
-            analysis_series_id,
-            sample_id,
-            replicate,
-            quality_code_id,
-            effective_laboratory_id,
-            analyst_person_id,
-            procedure_id,
-            equipment_id,
-            notes,
+        cursor.insert(
+            "LabAnalysis",
+            {
+                "LabExperiment_ID": lab_experiment_id,
+                "AnalysisSeries_ID": analysis_series_id,
+                "Sample_ID": sample_id,
+                "Replicate": replicate,
+                "QualityCode_ID": quality_code_id,
+                "Laboratory_ID": effective_laboratory_id,
+                "AnalystPerson_ID": analyst_person_id,
+                "Procedure_ID": procedure_id,
+                "Equipment_ID": equipment_id,
+                "Notes": notes,
+            },
+            returning=["LabAnalysis_ID"],
         )
     else:
-        cursor.execute(
-            """
-            INSERT INTO [dbo].[LabAnalysis]
-                ([LabExperiment_ID], [AnalysisSeries_ID], [Sample_ID], [Replicate],
-                 [QualityCode_ID], [Laboratory_ID], [AnalystPerson_ID], [Procedure_ID],
-                 [Equipment_ID], [AnalysisDateTime], [Notes])
-            OUTPUT INSERTED.[LabAnalysis_ID]
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            lab_experiment_id,
-            analysis_series_id,
-            sample_id,
-            replicate,
-            quality_code_id,
-            effective_laboratory_id,
-            analyst_person_id,
-            procedure_id,
-            equipment_id,
-            to_utc_naive(analysis_datetime),
-            notes,
+        cursor.insert(
+            "LabAnalysis",
+            {
+                "LabExperiment_ID": lab_experiment_id,
+                "AnalysisSeries_ID": analysis_series_id,
+                "Sample_ID": sample_id,
+                "Replicate": replicate,
+                "QualityCode_ID": quality_code_id,
+                "Laboratory_ID": effective_laboratory_id,
+                "AnalystPerson_ID": analyst_person_id,
+                "Procedure_ID": procedure_id,
+                "Equipment_ID": equipment_id,
+                "AnalysisDateTime": to_utc_naive(analysis_datetime),
+                "Notes": notes,
+            },
+            returning=["LabAnalysis_ID"],
         )
     new_id: int = cursor.fetchone()[0]
     return new_id
@@ -522,21 +502,10 @@ def upsert_analysis_series_axis(
 ) -> None:
     """Create or update an AnalysisSeriesAxis row. AxisRole: 0=primary/row, 1=col."""
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        IF NOT EXISTS (
-            SELECT 1 FROM [dbo].[AnalysisSeriesAxis]
-            WHERE [AnalysisSeries_ID] = ? AND [AxisRole] = ?
-        )
-        INSERT INTO [dbo].[AnalysisSeriesAxis]
-            ([AnalysisSeries_ID], [AxisRole], [ValueBinningAxis_ID])
-        VALUES (?, ?, ?)
-        """,
-        analysis_series_id,
-        axis_role,
-        analysis_series_id,
-        axis_role,
-        binning_axis_id,
+    cursor.insert(
+        "AnalysisSeriesAxis",
+        {"AnalysisSeries_ID": analysis_series_id, "AxisRole": axis_role, "ValueBinningAxis_ID": binning_axis_id},
+        unless_exists=["AnalysisSeries_ID", "AxisRole"],
     )
 
 
@@ -592,16 +561,15 @@ def insert_lab_observation(
     Returns Observation_ID.
     """
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[Observation]
-            ([Channel_ID], [LabAnalysis_ID], [Timestamp], [ValueKind_ID])
-        OUTPUT INSERTED.[Observation_ID]
-        VALUES (NULL, ?, ?, ?)
-        """,
-        lab_analysis_id,
-        to_utc_naive(timestamp),
-        value_kind_id,
+    cursor.insert(
+        "Observation",
+        {
+            "Channel_ID": None,
+            "LabAnalysis_ID": lab_analysis_id,
+            "Timestamp": to_utc_naive(timestamp),
+            "ValueKind_ID": value_kind_id,
+        },
+        returning=["Observation_ID"],
     )
     obs_id: int = cursor.fetchone()[0]
 
@@ -699,21 +667,10 @@ def upsert_channel_axis(
 ) -> None:
     """Create or update a ChannelAxis row. AxisRole: 0=primary/row, 1=col."""
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        IF NOT EXISTS (
-            SELECT 1 FROM [dbo].[ChannelAxis]
-            WHERE [Channel_ID] = ? AND [AxisRole] = ?
-        )
-        INSERT INTO [dbo].[ChannelAxis]
-            ([Channel_ID], [AxisRole], [ValueBinningAxis_ID])
-        VALUES (?, ?, ?)
-        """,
-        channel_id,
-        axis_role,
-        channel_id,
-        axis_role,
-        binning_axis_id,
+    cursor.insert(
+        "ChannelAxis",
+        {"Channel_ID": channel_id, "AxisRole": axis_role, "ValueBinningAxis_ID": binning_axis_id},
+        unless_exists=["Channel_ID", "AxisRole"],
     )
 
 
@@ -767,10 +724,11 @@ def get_last_timestamp_for_channel(
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT TOP 1 [Timestamp]
+        SELECT [Timestamp]
         FROM [dbo].[Observation]
         WHERE [Channel_ID] = ?
         ORDER BY [Timestamp] DESC
+        OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY
         """,
         channel_id,
     )
@@ -801,28 +759,23 @@ def insert_sample(
     sample is rejected while a genuine second grab is not.
     """
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[Sample]
-            ([SamplingPoint_ID], [SampledByPerson_ID], [Campaign_ID],
-             [SampleDateTimeStart], [SampleDateTimeEnd],
-             [SampleCollectionKind_ID], [SampleKind_ID], [SampleMaterialKind_ID],
-             [SampleEquipment_ID], [Replicate], [Identifier], [Description])
-        OUTPUT INSERTED.[Sample_ID]
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        sampling_point_id,
-        sampled_by_person_id,
-        campaign_id,
-        to_utc_naive(sample_datetime_start),
-        to_utc_naive(sample_datetime_end),
-        sample_collection_kind_id,
-        sample_kind_id,
-        sample_material_kind_id,
-        sample_equipment_id,
-        replicate,
-        identifier,
-        description,
+    cursor.insert(
+        "Sample",
+        {
+            "SamplingPoint_ID": sampling_point_id,
+            "SampledByPerson_ID": sampled_by_person_id,
+            "Campaign_ID": campaign_id,
+            "SampleDateTimeStart": to_utc_naive(sample_datetime_start),
+            "SampleDateTimeEnd": to_utc_naive(sample_datetime_end),
+            "SampleCollectionKind_ID": sample_collection_kind_id,
+            "SampleKind_ID": sample_kind_id,
+            "SampleMaterialKind_ID": sample_material_kind_id,
+            "SampleEquipment_ID": sample_equipment_id,
+            "Replicate": replicate,
+            "Identifier": identifier,
+            "Description": description,
+        },
+        returning=["Sample_ID"],
     )
     new_id: int = cursor.fetchone()[0]
     return new_id
@@ -851,28 +804,23 @@ def insert_samples(conn: Connection, samples: list[dict]) -> list[int]:
             s.get("identifier"),
         )
         if key not in seen:
-            cursor.execute(
-                """
-                INSERT INTO [dbo].[Sample]
-                    ([SamplingPoint_ID], [SampledByPerson_ID], [Campaign_ID],
-                     [SampleDateTimeStart], [SampleDateTimeEnd],
-                     [SampleCollectionKind_ID], [SampleKind_ID], [SampleMaterialKind_ID],
-                     [SampleEquipment_ID], [Replicate], [Identifier], [Description])
-                OUTPUT INSERTED.[Sample_ID]
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                s["sampling_point_id"],
-                s.get("sampled_by_person_id"),
-                s.get("campaign_id"),
-                start_dt,
-                end_dt,
-                s.get("sample_collection_kind_id"),
-                s.get("sample_kind_id"),
-                s.get("sample_material_kind_id"),
-                s.get("sample_equipment_id"),
-                s.get("replicate", 1),
-                s.get("identifier"),
-                s.get("description"),
+            cursor.insert(
+                "Sample",
+                {
+                    "SamplingPoint_ID": s["sampling_point_id"],
+                    "SampledByPerson_ID": s.get("sampled_by_person_id"),
+                    "Campaign_ID": s.get("campaign_id"),
+                    "SampleDateTimeStart": start_dt,
+                    "SampleDateTimeEnd": end_dt,
+                    "SampleCollectionKind_ID": s.get("sample_collection_kind_id"),
+                    "SampleKind_ID": s.get("sample_kind_id"),
+                    "SampleMaterialKind_ID": s.get("sample_material_kind_id"),
+                    "SampleEquipment_ID": s.get("sample_equipment_id"),
+                    "Replicate": s.get("replicate", 1),
+                    "Identifier": s.get("identifier"),
+                    "Description": s.get("description"),
+                },
+                returning=["Sample_ID"],
             )
             seen[key] = int(cursor.fetchone()[0])
         ids.append(seen[key])
@@ -889,7 +837,7 @@ def list_lab_experiments_lookup(conn: Connection) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT TOP 50
+        SELECT
             le.[LabExperiment_ID],
             le.[Name],
             le.[ExperimentDateTime],
@@ -898,6 +846,7 @@ def list_lab_experiments_lookup(conn: Connection) -> list[dict]:
              WHERE la.[LabExperiment_ID] = le.[LabExperiment_ID]) AS [SeriesCount]
         FROM [dbo].[LabExperiment] le
         ORDER BY le.[ExperimentDateTime] DESC
+        OFFSET 0 ROWS FETCH NEXT 50 ROWS ONLY
         """
     )
     return [
@@ -924,7 +873,7 @@ def get_lab_experiment_series(
             as_.[Parameter_ID],
             p.[Parameter] AS [ParameterName],
             as_.[SamplingPoint_ID],
-            COALESCE(sp.[SamplingPoint], 'Point ' + CAST(sp.[SamplingPoint_ID] AS NVARCHAR)) AS [SamplingPointLabel],
+            COALESCE(sp.[SamplingPoint], CONCAT('Point ', sp.[SamplingPoint_ID])) AS [SamplingPointLabel],
             as_.[Unit_ID],
             u.[Unit],
             as_.[ValueKind_ID]
@@ -964,7 +913,7 @@ def list_analysis_series_lookup(conn: Connection) -> list[dict]:
             as_.[Parameter_ID],
             p.[Parameter] AS [ParameterName],
             as_.[SamplingPoint_ID],
-            COALESCE(sp.[SamplingPoint], 'Point ' + CAST(sp.[SamplingPoint_ID] AS NVARCHAR)) AS [SamplingPointLabel],
+            COALESCE(sp.[SamplingPoint], CONCAT('Point ', sp.[SamplingPoint_ID])) AS [SamplingPointLabel],
             as_.[Unit_ID],
             u.[Unit],
             as_.[ValueKind_ID],
@@ -1009,7 +958,7 @@ def get_analysis_series_by_id(
             as_.[Parameter_ID],
             p.[Parameter] AS [ParameterName],
             as_.[SamplingPoint_ID],
-            COALESCE(sp.[SamplingPoint], 'Point ' + CAST(sp.[SamplingPoint_ID] AS NVARCHAR)) AS [SamplingPointLabel],
+            COALESCE(sp.[SamplingPoint], CONCAT('Point ', sp.[SamplingPoint_ID])) AS [SamplingPointLabel],
             as_.[Unit_ID],
             u.[Unit],
             as_.[ValueKind_ID],
@@ -1064,9 +1013,9 @@ def create_analysis_series(
         SELECT [Stream_ID]
         FROM [dbo].[AnalysisSeries]
         WHERE [Parameter_ID] = ?
-          AND (([SamplingPoint_ID] IS NULL AND ? IS NULL) OR [SamplingPoint_ID] = ?)
+          AND (([SamplingPoint_ID] IS NULL AND CAST(? AS int) IS NULL) OR [SamplingPoint_ID] = ?)
           AND [ValueKind_ID] = ?
-          AND (([Laboratory_ID] IS NULL AND ? IS NULL) OR [Laboratory_ID] = ?)
+          AND (([Laboratory_ID] IS NULL AND CAST(? AS int) IS NULL) OR [Laboratory_ID] = ?)
         """,
         parameter_id,
         sampling_point_id,
@@ -1128,7 +1077,7 @@ def list_lab_panels(
             (SELECT COUNT(*) FROM [dbo].[LabPanelSeries] ts
              WHERE ts.[LabPanel_ID] = t.[LabPanel_ID]) AS [SeriesCount]
         FROM [dbo].[LabPanel] t
-        WHERE (? IS NULL) OR EXISTS (
+        WHERE (CAST(? AS int) IS NULL) OR EXISTS (
             SELECT 1
             FROM [dbo].[LabPanelSeries] lps
             JOIN [dbo].[AnalysisSeries] a ON a.[Stream_ID] = lps.[AnalysisSeries_ID]
@@ -1170,7 +1119,7 @@ def get_template_series(
             as_.[Parameter_ID],
             p.[Parameter] AS [ParameterName],
             as_.[SamplingPoint_ID],
-            COALESCE(sp.[SamplingPoint], 'Point ' + CAST(sp.[SamplingPoint_ID] AS NVARCHAR)) AS [SamplingPointLabel],
+            COALESCE(sp.[SamplingPoint], CONCAT('Point ', sp.[SamplingPoint_ID])) AS [SamplingPointLabel],
             as_.[Unit_ID],
             u.[Unit],
             as_.[ValueKind_ID]
@@ -1214,22 +1163,18 @@ def create_lab_panel(
 ) -> int:
     """Insert a template and its series rows in a transaction. Returns Template_ID."""
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[LabPanel]
-            ([Name], [Description], [CreatedByPerson_ID],
-             [DefaultSampleCollectionKind_ID], [DefaultSampleEquipment_ID],
-             [DefaultSampleKind_ID], [DefaultSampleMaterialKind_ID])
-        OUTPUT INSERTED.[LabPanel_ID]
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        """,
-        name,
-        description,
-        created_by_person_id,
-        default_sample_collection_kind_id,
-        default_sample_equipment_id,
-        default_sample_kind_id,
-        default_sample_material_kind_id,
+    cursor.insert(
+        "LabPanel",
+        {
+            "Name": name,
+            "Description": description,
+            "CreatedByPerson_ID": created_by_person_id,
+            "DefaultSampleCollectionKind_ID": default_sample_collection_kind_id,
+            "DefaultSampleEquipment_ID": default_sample_equipment_id,
+            "DefaultSampleKind_ID": default_sample_kind_id,
+            "DefaultSampleMaterialKind_ID": default_sample_material_kind_id,
+        },
+        returning=["LabPanel_ID"],
     )
     template_id: int = cursor.fetchone()[0]
     for sid in series_ids:
@@ -1250,20 +1195,10 @@ def add_series_to_template(
 ) -> None:
     """Add an AnalysisSeries to a template. No-op if already present."""
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        IF NOT EXISTS (
-            SELECT 1 FROM [dbo].[LabPanelSeries]
-            WHERE [LabPanel_ID] = ? AND [AnalysisSeries_ID] = ?
-        )
-        INSERT INTO [dbo].[LabPanelSeries]
-            ([LabPanel_ID], [AnalysisSeries_ID])
-        VALUES (?, ?)
-        """,
-        template_id,
-        analysis_series_id,
-        template_id,
-        analysis_series_id,
+    cursor.insert(
+        "LabPanelSeries",
+        {"LabPanel_ID": template_id, "AnalysisSeries_ID": analysis_series_id},
+        unless_exists=["LabPanel_ID", "AnalysisSeries_ID"],
     )
 
 

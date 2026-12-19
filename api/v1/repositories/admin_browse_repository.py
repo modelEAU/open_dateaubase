@@ -21,9 +21,12 @@ def list_browsable_tables(
 def read_table(
     conn: Connection, table: str, limit: int
 ) -> tuple[list[str], list[Row]]:
-    """Return ``(columns, rows)`` for ``SELECT TOP (limit) * FROM [dbo].[table]``."""
+    """Return ``(columns, rows)`` for the first ``limit`` rows of ``[dbo].[table]``."""
     cur = conn.cursor()
-    cur.execute(f"SELECT TOP (?) * FROM [dbo].[{table}]", limit)
+    cur.execute(
+        f"SELECT * FROM [dbo].[{table}] ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY",
+        limit,
+    )
     columns = [d[0] for d in cur.description]
     rows = cur.fetchall()
     return columns, rows

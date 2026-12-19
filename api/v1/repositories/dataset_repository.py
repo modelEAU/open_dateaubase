@@ -35,7 +35,7 @@ def list_datasets(conn: Connection, org_id: int, dataset_id: int | None = None) 
                 FROM dbo.[DatasetShare] s WHERE s.[Dataset_ID] = d.[Dataset_ID])
         FROM dbo.[Dataset] d
         JOIN dbo.[Organization] o ON o.[Organization_ID] = d.[OrgId]
-        WHERE ? IS NULL OR d.[Dataset_ID] = ?
+        WHERE CAST(? AS int) IS NULL OR d.[Dataset_ID] = ?
         ORDER BY d.[Dataset_ID]
         """,
         org_id,
@@ -76,15 +76,11 @@ def _set_channels(cursor, dataset_id: int, channel_ids: list[int]) -> None:
 
 def create_dataset(conn: Connection, data: dict) -> int:
     cursor = conn.cursor()
-    vals = [
-        to_utc_naive(data.get(k)) if k in ("start_datetime", "end_datetime") else data.get(k)
-        for k in _COLUMNS
-    ]
-    dataset_id = cursor.execute(
-        "INSERT INTO dbo.[Dataset] ([Name], [Description], [Purpose], [StartDateTime], [EndDateTime]) "
-        "OUTPUT INSERTED.[Dataset_ID] VALUES (?, ?, ?, ?, ?)",
-        *vals,
-    ).fetchone()[0]
+    values = {
+        col: to_utc_naive(data.get(k)) if k in ("start_datetime", "end_datetime") else data.get(k)
+        for k, col in _COLUMNS.items()
+    }
+    dataset_id = cursor.insert("Dataset", values, returning=["Dataset_ID"]).fetchone()[0]
     _set_channels(cursor, dataset_id, data.get("channel_ids") or [])
     cursor.close()
     return dataset_id

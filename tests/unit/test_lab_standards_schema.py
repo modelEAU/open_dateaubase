@@ -29,6 +29,7 @@ from api.v1.schemas.ingestion import (
 )
 from tools.schema_migrate.loader import load_schema
 from tools.schema_migrate.render import render_create_script, render_seed_script, resolve_dialect
+from tests.fake_db import fake_connection
 
 _TABLES_DIR = Path(__file__).parent.parent.parent / "schema_dictionary" / "tables"
 _WHEN = datetime(2026, 1, 5, tzinfo=timezone.utc)
@@ -240,7 +241,7 @@ class TestMasterStandardRoundTrip:
 
 
 def _capture_sql(call) -> str:
-    conn = MagicMock()
+    conn = fake_connection()
     cursor = conn.cursor.return_value
     cursor.fetchall.return_value = []
     cursor.fetchone.return_value = (1,) * 12

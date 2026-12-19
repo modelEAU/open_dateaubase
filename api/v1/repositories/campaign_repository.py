@@ -35,7 +35,7 @@ _CAMPAIGN_SELECT = """
         c.[CampaignStartDateTime],
         c.[CampaignEndDateTime],
         c.[ResponsiblePerson_ID],
-        CONCAT(p.[FirstName], ' ', p.[LastName]) AS ResponsiblePersonName
+        CONCAT(p.[FirstName], ' ', p.[LastName]) AS [ResponsiblePersonName]
     FROM [dbo].[Campaign] c
     LEFT JOIN [dbo].[CampaignKind] ct ON ct.[CampaignKind_ID] = c.[CampaignKind_ID]
     LEFT JOIN [dbo].[Person]       p  ON p.[Person_ID]        = c.[ResponsiblePerson_ID]
@@ -122,27 +122,26 @@ def get_campaign_by_id(conn: Connection, campaign_id: int) -> dict | None:
 
 def insert_campaign(conn: Connection, data: dict) -> dict | None:
     cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[Campaign]"
-        " ([Name], [CampaignKind_ID], [Description],"
-        " [CampaignStartDateTime], [CampaignEndDateTime], [ResponsiblePerson_ID])"
-        " VALUES (?, ?, ?, ?, ?, ?)",
-        data.get("name"),
-        data.get("campaign_kind_id"),
-        data.get("description"),
-        _campaign_dt(data.get("start_date")),
-        _campaign_dt(data.get("end_date")),
-        data.get("responsible_person_id"),
+    cursor.insert(
+        "Campaign",
+        {
+            "Name": data.get("name"),
+            "CampaignKind_ID": data.get("campaign_kind_id"),
+            "Description": data.get("description"),
+            "CampaignStartDateTime": _campaign_dt(data.get("start_date")),
+            "CampaignEndDateTime": _campaign_dt(data.get("end_date")),
+            "ResponsiblePerson_ID": data.get("responsible_person_id"),
+        },
+        returning=["Campaign_ID"],
     )
-    cursor.execute("SELECT @@IDENTITY")
     _row = cursor.fetchone()
     assert _row is not None
     new_id = int(_row[0])
     # The creating user (if any) starts as the campaign's admin.
     cursor.execute(
         "INSERT INTO [dbo].[CampaignMembership] ([Campaign_ID], [UserAccount_ID], [Role])"
-        " SELECT ?, CAST(SESSION_CONTEXT(N'UserId') AS int), 'admin'"
-        " WHERE SESSION_CONTEXT(N'UserId') IS NOT NULL",
+        f" SELECT ?, {conn.session_user_id}, 'admin'"
+        f" WHERE {conn.session_user_id} IS NOT NULL",
         new_id,
     )
     return get_campaign_by_id(conn, new_id)
@@ -378,7 +377,7 @@ def list_campaign_samples(conn: Connection, campaign_id: int, sample_id: int | N
     cursor = conn.cursor()
     rows = cursor.execute(
         f"SELECT [Sample_ID], {', '.join(f'[{c}]' for c in _SAMPLE_COLUMNS.values())}"
-        " FROM [dbo].[Sample] WHERE [Campaign_ID] = ? AND (? IS NULL OR [Sample_ID] = ?)"
+        " FROM [dbo].[Sample] WHERE [Campaign_ID] = ? AND (CAST(? AS int) IS NULL OR [Sample_ID] = ?)"
         " ORDER BY [SampleDateTimeStart], [Sample_ID]",
         campaign_id,
         sample_id,
@@ -576,20 +575,10 @@ def create_campaign_deployment(
         equipment_id,
     )
 
-    cursor.execute(
-        """
-        IF NOT EXISTS (
-            SELECT 1 FROM [dbo].[CampaignSamplingLocation]
-            WHERE [Campaign_ID] = ? AND [SamplingPoint_ID] = ?
-        )
-        INSERT INTO [dbo].[CampaignSamplingLocation]
-            ([Campaign_ID], [SamplingPoint_ID])
-        VALUES (?, ?)
-        """,
-        campaign_id,
-        sampling_point_id,
-        campaign_id,
-        sampling_point_id,
+    cursor.insert(
+        "CampaignSamplingLocation",
+        {"Campaign_ID": campaign_id, "SamplingPoint_ID": sampling_point_id},
+        unless_exists=["Campaign_ID", "SamplingPoint_ID"],
     )
 
     # Physically place the equipment at the sampling point.
@@ -724,15 +713,17 @@ def get_campaign_overview(conn: Connection, campaign_id: int) -> dict:
     cur = conn.cursor()
 
     # --- Watershed (via the campaign's derived site membership) -----------
-    # ponytail: TOP 1 — a multi-site campaign shows one watershed in the header.
+    # ponytail: first only — a multi-site campaign shows one watershed in the header.
     cur.execute(
         """
-        SELECT TOP 1 w.[Watershed_ID], w.[Name]
+        SELECT w.[Watershed_ID], w.[Name]
         FROM [dbo].[CampaignSamplingLocation] csl
         JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = csl.[SamplingPoint_ID]
         JOIN [dbo].[Site] s ON s.[Site_ID] = sp.[Site_ID]
         LEFT JOIN [dbo].[Watershed] w ON w.[Watershed_ID] = s.[Watershed_ID]
         WHERE csl.[Campaign_ID] = ? AND w.[Watershed_ID] IS NOT NULL
+        ORDER BY w.[Watershed_ID]
+        OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY
         """,
         campaign_id,
     )
@@ -785,14 +776,15 @@ def get_campaign_overview(conn: Connection, campaign_id: int) -> dict:
         SELECT
             e.[Equipment_ID], e.[Identifier], em.[EquipmentModel] AS model,
             ce.[Role], sp.[SamplingPoint] AS location, e.[IsActive],
-            (SELECT TOP 1 eek.[Name]
+            (SELECT eek.[Name]
              FROM [dbo].[Event] ev
              JOIN [dbo].[EventKind] eek
                  ON eek.[EventKind_ID] = ev.[EventKind_ID]
              WHERE ev.[Equipment_ID] = e.[Equipment_ID]
                AND ev.[EventDateTimeEnd] IS NULL
-               AND ev.[IsInstantaneous] = 0
-             ORDER BY ev.[EventDateTimeStart] DESC) AS ongoing_event
+               AND ev.[IsInstantaneous] = ?
+             ORDER BY ev.[EventDateTimeStart] DESC
+             OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY) AS ongoing_event
         FROM [dbo].[CampaignEquipment] ce
         JOIN [dbo].[Equipment] e ON e.[Equipment_ID] = ce.[Equipment_ID]
         LEFT JOIN [dbo].[EquipmentModel] em ON em.[EquipmentModel_ID] = e.[EquipmentModel_ID]
@@ -803,6 +795,7 @@ def get_campaign_overview(conn: Connection, campaign_id: int) -> dict:
         WHERE ce.[Campaign_ID] = ?
         ORDER BY e.[Identifier]
         """,
+        False,
         campaign_id,
     )
     equipment = [
@@ -955,5 +948,5 @@ def get_campaign_overview(conn: Connection, campaign_id: int) -> dict:
 def get_campaigns_lookup(conn: Connection) -> list[dict]:
     """Return lightweight campaigns list for dropdowns."""
     cursor = conn.cursor()
-    cursor.execute("SELECT Campaign_ID, Name FROM [dbo].[Campaign] ORDER BY Name")
+    cursor.execute("SELECT [Campaign_ID], [Name] FROM [dbo].[Campaign] ORDER BY [Name]")
     return [{"campaign_id": row[0], "name": row[1]} for row in cursor.fetchall()]

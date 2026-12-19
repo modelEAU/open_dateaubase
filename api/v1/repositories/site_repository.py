@@ -9,7 +9,7 @@ def get_all_sites(conn: Connection) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT s.[Site_ID], s.[Name], s.[SiteKind_ID], st.[Name] AS SiteKindName, s.[Description],
+        SELECT s.[Site_ID], s.[Name], s.[SiteKind_ID], st.[Name] AS [SiteKindName], s.[Description],
                s.[LatitudeWGS84], s.[LongitudeWGS84],
                s.[City], s.[Province], s.[Country]
         FROM [dbo].[Site] s
@@ -38,7 +38,7 @@ def get_site_by_id(conn: Connection, site_id: int) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT s.[Site_ID], s.[Name], s.[SiteKind_ID], st.[Name] AS SiteKindName, s.[Description],
+        SELECT s.[Site_ID], s.[Name], s.[SiteKind_ID], st.[Name] AS [SiteKindName], s.[Description],
                s.[LatitudeWGS84], s.[LongitudeWGS84],
                s.[City], s.[Province], s.[Country]
         FROM [dbo].[Site] s
@@ -66,24 +66,21 @@ def get_site_by_id(conn: Connection, site_id: int) -> dict | None:
 
 def insert_site(conn: Connection, data: dict) -> dict:
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[Site]
-            ([Name], [SiteKind_ID], [Watershed_ID], [Description], [LatitudeWGS84], [LongitudeWGS84],
-             [City], [Province], [Country])
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        data["name"],
-        data.get("site_kind_id"),
-        data.get("watershed_id"),
-        data.get("description"),
-        data.get("lat_wgs84"),
-        data.get("long_wgs84"),
-        data.get("city"),
-        data.get("province"),
-        data.get("country"),
+    cursor.insert(
+        "Site",
+        {
+            "Name": data["name"],
+            "SiteKind_ID": data.get("site_kind_id"),
+            "Watershed_ID": data.get("watershed_id"),
+            "Description": data.get("description"),
+            "LatitudeWGS84": data.get("lat_wgs84"),
+            "LongitudeWGS84": data.get("long_wgs84"),
+            "City": data.get("city"),
+            "Province": data.get("province"),
+            "Country": data.get("country"),
+        },
+        returning=["Site_ID"],
     )
-    cursor.execute("SELECT @@IDENTITY")
     _row = cursor.fetchone()
     assert _row is not None
     new_id = int(_row[0])
@@ -194,12 +191,13 @@ def get_site_kind_by_id(conn: Connection, site_kind_id: int) -> dict | None:
 def insert_site_kind(conn: Connection, name: str, description: str | None) -> dict:
     """Insert a new SiteKind row and return it."""
     cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[SiteKind] ([Name], [Description])"
-        " OUTPUT inserted.[SiteKind_ID], inserted.[Name], inserted.[Description]"
-        " VALUES (?, ?)",
-        name,
-        description,
+    cursor.insert(
+        "SiteKind",
+        {
+            "Name": name,
+            "Description": description,
+        },
+        returning=["SiteKind_ID", "Name", "Description"],
     )
     row = cursor.fetchone()
     assert row is not None
@@ -211,14 +209,16 @@ def update_site_kind(
 ) -> dict | None:
     """Update a SiteKind row and return it, or None if not found."""
     cursor = conn.cursor()
-    cursor.execute(
-        "UPDATE [dbo].[SiteKind]"
-        " SET [Name]=?, [Description]=?"
-        " OUTPUT inserted.[SiteKind_ID], inserted.[Name], inserted.[Description]"
-        " WHERE [SiteKind_ID]=?",
-        name,
-        description,
-        site_kind_id,
+    cursor.update(
+        "SiteKind",
+        {
+            "Name": name,
+            "Description": description,
+        },
+        where={
+            "SiteKind_ID": site_kind_id,
+        },
+        returning=["SiteKind_ID", "Name", "Description"],
     )
     row = cursor.fetchone()
     if row is None:
@@ -247,20 +247,18 @@ def insert_sampling_location(
     conn: Connection, site_id: int, data: dict
 ) -> dict:
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[SamplingPoint] ([Site_ID], [SamplingPoint], [Description],
-                                           [LatitudeWGS84], [LongitudeWGS84], [ProcessUnit_ID])
-        VALUES (?, ?, ?, ?, ?, ?)
-        """,
-        site_id,
-        data["name"],
-        data.get("description"),
-        data.get("latitude"),
-        data.get("longitude"),
-        data.get("process_unit_id"),
+    cursor.insert(
+        "SamplingPoint",
+        {
+            "Site_ID": site_id,
+            "SamplingPoint": data["name"],
+            "Description": data.get("description"),
+            "LatitudeWGS84": data.get("latitude"),
+            "LongitudeWGS84": data.get("longitude"),
+            "ProcessUnit_ID": data.get("process_unit_id"),
+        },
+        returning=["SamplingPoint_ID"],
     )
-    cursor.execute("SELECT @@IDENTITY")
     _row = cursor.fetchone()
     assert _row is not None
     new_id = int(_row[0])
@@ -285,7 +283,7 @@ def get_sampling_locations_for_site(
     cursor.execute(
         """
         SELECT sp.[SamplingPoint_ID], sp.[SamplingPoint], sp.[Description],
-               sp.[LatitudeWGS84], sp.[LongitudeWGS84], sp.[Site_ID], s.[Name] AS SiteName,
+               sp.[LatitudeWGS84], sp.[LongitudeWGS84], sp.[Site_ID], s.[Name] AS [SiteName],
                sp.[ProcessUnit_ID], sp.[PicturePath]
         FROM [dbo].[SamplingPoint] sp
         LEFT JOIN [dbo].[Site] s ON s.[Site_ID] = sp.[Site_ID]
@@ -328,7 +326,7 @@ def get_all_sampling_locations(
     cursor.execute(
         f"""
         SELECT sp.[SamplingPoint_ID], sp.[SamplingPoint], sp.[Description],
-               sp.[LatitudeWGS84], sp.[LongitudeWGS84], sp.[Site_ID], s.[Name] AS SiteName,
+               sp.[LatitudeWGS84], sp.[LongitudeWGS84], sp.[Site_ID], s.[Name] AS [SiteName],
                sp.[ProcessUnit_ID], sp.[PicturePath]
         FROM [dbo].[SamplingPoint] sp
         LEFT JOIN [dbo].[Site] s ON s.[Site_ID] = sp.[Site_ID]

@@ -14,6 +14,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 from api.v1.repositories import channel_repository
+from tests.fake_db import recording_cursor
 
 
 def test_channel_select_reads_from_resolved_view_not_base_table():
@@ -23,7 +24,7 @@ def test_channel_select_reads_from_resolved_view_not_base_table():
 
 
 def test_insert_channel_does_not_write_dropped_port_column():
-    cursor = MagicMock()
+    cursor = recording_cursor()
     # stream mint -> 42; set_channel_active_port SELECT active -> None;
     # CPH INSERT -> 77; get_channel_by_id SELECT -> None
     cursor.fetchone.side_effect = [(42,), None, (77,), None]
@@ -42,7 +43,7 @@ def test_insert_channel_does_not_write_dropped_port_column():
 
 
 def test_insert_channel_without_port_opens_no_cph_row():
-    cursor = MagicMock()
+    cursor = recording_cursor()
     cursor.fetchone.side_effect = [(42,), None]  # stream mint, get_channel_by_id
     conn = MagicMock()
     conn.cursor.return_value = cursor
@@ -54,7 +55,7 @@ def test_insert_channel_without_port_opens_no_cph_row():
 
 
 def test_set_active_port_unchanged_is_noop():
-    cursor = MagicMock()
+    cursor = recording_cursor()
     cursor.fetchone.return_value = (10, 5)  # active row id=10, port=5
     new_id, closed_id = channel_repository.set_channel_active_port(cursor, 1, 5)
     assert (new_id, closed_id) == (None, 10)
@@ -63,7 +64,7 @@ def test_set_active_port_unchanged_is_noop():
 
 
 def test_set_active_port_change_closes_then_opens():
-    cursor = MagicMock()
+    cursor = recording_cursor()
     cursor.fetchone.side_effect = [(10, 5), (10,), (11,)]  # active, closed id, new id
     new_id, closed_id = channel_repository.set_channel_active_port(cursor, 1, 7)
     assert (new_id, closed_id) == (11, 10)
@@ -73,7 +74,7 @@ def test_set_active_port_change_closes_then_opens():
 
 
 def test_set_active_port_clear_closes_without_opening():
-    cursor = MagicMock()
+    cursor = recording_cursor()
     cursor.fetchone.side_effect = [(10, 5), (10,)]  # active row, then closed id
     new_id, closed_id = channel_repository.set_channel_active_port(cursor, 1, None)
     assert (new_id, closed_id) == (None, 10)

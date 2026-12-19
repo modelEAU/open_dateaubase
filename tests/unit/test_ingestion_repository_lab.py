@@ -15,12 +15,13 @@ from unittest.mock import MagicMock
 import pytest
 from api.v1.errors import EntityNotFoundError
 from api.v1.repositories import ingestion_repository
+from tests.fake_db import recording_cursor
 
 
 def _conn_with_fetchone(returns: list):
     """Build a mock connection whose cursor.fetchone() returns items in order."""
     conn = MagicMock()
-    cursor = MagicMock()
+    cursor = recording_cursor()
     cursor.fetchone.side_effect = returns
     conn.cursor.return_value = cursor
     return conn, cursor
@@ -410,7 +411,7 @@ class TestFindOrCreateDerivedMetadata:
         #   (4) source ChannelTrait set -> rows {2, 3}
         #   (5) ProcessingStep OperationKind lookup -> (5,)  (Smoothing)
         conn = MagicMock()
-        cursor = MagicMock()
+        cursor = recording_cursor()
         cursor.fetchone.side_effect = [
             (7, 1, 5),  # source channel metadata
             None,  # derived channel does not yet exist
@@ -465,7 +466,7 @@ class TestFindOrCreateDerivedMetadata:
         — so this test is red on that implementation and green on the union one.
         """
         conn = MagicMock()
-        cursor = MagicMock()
+        cursor = recording_cursor()
         cursor.fetchone.side_effect = [
             (7, 1, 5),  # source channel metadata
             None,  # derived channel does not yet exist

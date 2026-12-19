@@ -75,13 +75,15 @@ def get_parameter_by_name(conn: Connection, name: str) -> dict | None:
 
 def insert_parameter(conn: Connection, data: dict) -> dict | None:
     cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[Parameter] ([Parameter], [Description], [Ontology_IRI]) VALUES (?, ?, ?)",
-        data.get("parameter"),
-        data.get("description"),
-        data.get("ontology_iri"),
+    cursor.insert(
+        "Parameter",
+        {
+            "Parameter": data.get("parameter"),
+            "Description": data.get("description"),
+            "Ontology_IRI": data.get("ontology_iri"),
+        },
+        returning=["Parameter_ID"],
     )
-    cursor.execute("SELECT @@IDENTITY")
     _row = cursor.fetchone()
     assert _row is not None
     new_id = int(_row[0])

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from api.dialect import Connection, Cursor
+from api.dialect import Connection, Cursor, NOW_UTC
 from open_dateaubase.datetime_utils import attach_utc, to_utc_naive
 from ..errors import EntityNotFoundError, ForbiddenError
 from . import temporal_history_repository
@@ -17,30 +17,30 @@ _CHANNEL_SELECT = """
     SELECT
         c.[Stream_ID],
         c.[SignalInterface_ID],
-        si.[Name]                    AS SignalInterfaceName,
+        si.[Name]                    AS [SignalInterfaceName],
         c.[TagName],
         c.[SignalInterfacePort_ID],
-        sip.[PortIdentifier]         AS SignalInterfacePortIdentifier,
+        sip.[PortIdentifier]         AS [SignalInterfacePortIdentifier],
         c.[ParentChannel_ID],
-        parent.[TagName]             AS ParentChannelTagName,
+        parent.[TagName]             AS [ParentChannelTagName],
         c.[ChannelKind_ID],
-        cr.[Name]                    AS ChannelKindName,
+        cr.[Name]                    AS [ChannelKindName],
         c.[Parameter_ID],
-        p.[Parameter]                AS ParameterName,
+        p.[Parameter]                AS [ParameterName],
         c.[DataProvenanceKind_ID],
-        dp.[Name]                    AS DataProvenanceKindName,
+        dp.[Name]                    AS [DataProvenanceKindName],
         c.[ProducedByStep_ID],
         c.[ValueKind_ID],
-        vt.[Name]                    AS ValueKindName,
+        vt.[Name]                    AS [ValueKindName],
         c.[Unit_ID],
-        u.[Unit]                     AS UnitName,
+        u.[Unit]                     AS [UnitName],
         ewh.[Equipment_ID],
-        e.[Identifier]               AS EquipmentIdentifier,
+        e.[Identifier]               AS [EquipmentIdentifier],
         COALESCE(
             c.[TagName],
             CASE WHEN p.[Parameter] IS NULL THEN ps.[Name]
                  ELSE CONCAT(p.[Parameter], N' (', ps.[Name], N')') END
-        )                            AS DisplayName
+        )                            AS [DisplayName]
     FROM [dbo].[vw_ChannelResolved] c
     LEFT JOIN [dbo].[SignalInterface]          si  ON si.[SignalInterface_ID]  = c.[SignalInterface_ID]
     LEFT JOIN [dbo].[SignalInterfacePort]      sip ON sip.[SignalInterfacePort_ID] = c.[SignalInterfacePort_ID]
@@ -65,30 +65,30 @@ _CHANNEL_SELECT_WITH_CAMPAIGN = """
     SELECT
         c.[Stream_ID],
         c.[SignalInterface_ID],
-        si.[Name]                    AS SignalInterfaceName,
+        si.[Name]                    AS [SignalInterfaceName],
         c.[TagName],
         c.[SignalInterfacePort_ID],
-        sip.[PortIdentifier]         AS SignalInterfacePortIdentifier,
+        sip.[PortIdentifier]         AS [SignalInterfacePortIdentifier],
         c.[ParentChannel_ID],
-        parent.[TagName]             AS ParentChannelTagName,
+        parent.[TagName]             AS [ParentChannelTagName],
         c.[ChannelKind_ID],
-        cr.[Name]                    AS ChannelKindName,
+        cr.[Name]                    AS [ChannelKindName],
         c.[Parameter_ID],
-        p.[Parameter]                AS ParameterName,
+        p.[Parameter]                AS [ParameterName],
         c.[DataProvenanceKind_ID],
-        dp.[Name]                    AS DataProvenanceKindName,
+        dp.[Name]                    AS [DataProvenanceKindName],
         c.[ProducedByStep_ID],
         c.[ValueKind_ID],
-        vt.[Name]                    AS ValueKindName,
+        vt.[Name]                    AS [ValueKindName],
         c.[Unit_ID],
-        u.[Unit]                     AS UnitName,
+        u.[Unit]                     AS [UnitName],
         ewh.[Equipment_ID],
-        e.[Identifier]               AS EquipmentIdentifier,
+        e.[Identifier]               AS [EquipmentIdentifier],
         COALESCE(
             c.[TagName],
             CASE WHEN p.[Parameter] IS NULL THEN ps.[Name]
                  ELSE CONCAT(p.[Parameter], N' (', ps.[Name], N')') END
-        )                            AS DisplayName
+        )                            AS [DisplayName]
     FROM [dbo].[vw_ChannelResolved] c
     LEFT JOIN [dbo].[SignalInterface]          si  ON si.[SignalInterface_ID]  = c.[SignalInterface_ID]
     LEFT JOIN [dbo].[SignalInterfacePort]      sip ON sip.[SignalInterfacePort_ID] = c.[SignalInterfacePort_ID]
@@ -235,10 +235,12 @@ def get_channel_by_id(conn: Connection, channel_id: int) -> dict | None:
 
 def _insert_stream(cursor: Cursor, stream_kind_id: int) -> int:
     """Mint a Stream supertype row and return its new Stream_ID (ADR 0004)."""
-    cursor.execute(
-        "INSERT INTO [dbo].[Stream] ([StreamKind_ID]) "
-        "OUTPUT INSERTED.[Stream_ID] VALUES (?)",
-        stream_kind_id,
+    cursor.insert(
+        "Stream",
+        {
+            "StreamKind_ID": stream_kind_id,
+        },
+        returning=["Stream_ID"],
     )
     return int(cursor.fetchone()[0])
 
@@ -287,44 +289,54 @@ def set_channel_active_port(
     closed_id: int | None = None
     if active is not None:
         if ts_dt is None:
-            cursor.execute(
-                "UPDATE [dbo].[ChannelPortHistory] SET [ValidTo] = SYSUTCDATETIME() "
-                "OUTPUT DELETED.[ChannelPortHistory_ID] "
-                "WHERE [Channel_ID] = ? AND [ValidTo] IS NULL",
-                channel_id,
+            cursor.update(
+                "ChannelPortHistory",
+                {
+                    "ValidTo": NOW_UTC,
+                },
+                where={
+                    "Channel_ID": channel_id,
+                    "ValidTo": None,
+                },
+                returning=["ChannelPortHistory_ID"],
             )
         else:
-            cursor.execute(
-                "UPDATE [dbo].[ChannelPortHistory] SET [ValidTo] = ? "
-                "OUTPUT DELETED.[ChannelPortHistory_ID] "
-                "WHERE [Channel_ID] = ? AND [ValidTo] IS NULL",
-                ts_dt,
-                channel_id,
+            cursor.update(
+                "ChannelPortHistory",
+                {
+                    "ValidTo": ts_dt,
+                },
+                where={
+                    "Channel_ID": channel_id,
+                    "ValidTo": None,
+                },
+                returning=["ChannelPortHistory_ID"],
             )
         closed_id = cursor.fetchone()[0]
 
     new_id: int | None = None
     if port_id is not None:
         if ts_dt is None:
-            cursor.execute(
-                "INSERT INTO [dbo].[ChannelPortHistory] "
-                "([Channel_ID], [SignalInterfacePort_ID], [ValidFrom], [GatingNote]) "
-                "OUTPUT INSERTED.[ChannelPortHistory_ID] "
-                "VALUES (?, ?, SYSUTCDATETIME(), ?)",
-                channel_id,
-                port_id,
-                gating_note,
+            cursor.insert(
+                "ChannelPortHistory",
+                {
+                    "Channel_ID": channel_id,
+                    "SignalInterfacePort_ID": port_id,
+                    "ValidFrom": NOW_UTC,
+                    "GatingNote": gating_note,
+                },
+                returning=["ChannelPortHistory_ID"],
             )
         else:
-            cursor.execute(
-                "INSERT INTO [dbo].[ChannelPortHistory] "
-                "([Channel_ID], [SignalInterfacePort_ID], [ValidFrom], [GatingNote]) "
-                "OUTPUT INSERTED.[ChannelPortHistory_ID] "
-                "VALUES (?, ?, ?, ?)",
-                channel_id,
-                port_id,
-                ts_dt,
-                gating_note,
+            cursor.insert(
+                "ChannelPortHistory",
+                {
+                    "Channel_ID": channel_id,
+                    "SignalInterfacePort_ID": port_id,
+                    "ValidFrom": ts_dt,
+                    "GatingNote": gating_note,
+                },
+                returning=["ChannelPortHistory_ID"],
             )
         new_id = int(cursor.fetchone()[0])
     return new_id, closed_id
@@ -335,8 +347,7 @@ def insert_channel(conn: Connection, data: dict) -> dict | None:
 
     Channel.Stream_ID is a shared (non-identity) primary key: a Stream row is
     minted first to obtain the id, then the Channel row is inserted with it
-    (ADR 0004). The previous ``SELECT @@IDENTITY`` path was invalid under the
-    Stream-supertype schema.
+    (ADR 0004).
     """
     cursor = conn.cursor()
     new_id = _insert_stream(cursor, STREAM_KIND_SENSOR)
@@ -779,8 +790,8 @@ def _resolve_derived_pedigree_sources(
     share a single unique value.
     """
     cur.execute(
-        """
-        WITH Ancestors AS (
+        f"""
+        {cur.connection.with_recursive} [Ancestors] AS (
             SELECT in_dl.[Stream_ID], 1 AS [Depth]
             FROM [dbo].[Channel] c
             JOIN [dbo].[ProcessingStep] ps
@@ -792,7 +803,7 @@ def _resolve_derived_pedigree_sources(
             UNION ALL
 
             SELECT in_dl.[Stream_ID], a.[Depth] + 1
-            FROM Ancestors a
+            FROM [Ancestors] a
             JOIN [dbo].[Channel] c
                 ON c.[Stream_ID] = a.[Stream_ID]
             JOIN [dbo].[ProcessingStep] ps
@@ -808,7 +819,7 @@ def _resolve_derived_pedigree_sources(
             si.[Name],
             das.[DataAcquisitionSystem_ID],
             das.[Name]
-        FROM Ancestors a
+        FROM [Ancestors] a
         JOIN [dbo].[Channel] ch
             ON ch.[Stream_ID] = a.[Stream_ID]
         LEFT JOIN [dbo].[SignalInterface] si
@@ -945,7 +956,7 @@ def get_stream_pedigree(
                 JOIN [dbo].[Equipment] e ON e.[Equipment_ID] = ewh.[Equipment_ID]
                 JOIN [dbo].[EquipmentLocationHistory] elh
                     ON elh.[Equipment_ID] = e.[Equipment_ID]
-                    AND ewh.[ValidFrom] <= ISNULL(elh.[ValidTo], SYSUTCDATETIME())
+                    AND ewh.[ValidFrom] <= COALESCE(elh.[ValidTo], {conn.now_utc})
                     AND (ewh.[ValidTo] IS NULL OR ewh.[ValidTo] >= elh.[ValidFrom])
                 WHERE {" AND ".join(where)}
                 ORDER BY elh.[ValidFrom]
@@ -999,15 +1010,15 @@ def get_processing_degrees(
     cursor.execute(
         """
         SELECT c.[Stream_ID], c.[ProducedByStep_ID],
-               COUNT(o.[Observation_ID]) AS ValueCount
+               COUNT(o.[Observation_ID]) AS [ValueCount]
         FROM [dbo].[Channel] c
         JOIN [dbo].[EquipmentWiringHistory] ewh
             ON ewh.[SignalInterface_ID] = c.[SignalInterface_ID]
            AND ewh.[ValidTo] IS NULL
         LEFT JOIN [dbo].[Observation] o
             ON o.[Channel_ID] = c.[Stream_ID]
-           AND (? IS NULL OR o.[Timestamp] >= ?)
-           AND (? IS NULL OR o.[Timestamp] <= ?)
+           AND o.[Timestamp] >= COALESCE(?, o.[Timestamp])
+           AND o.[Timestamp] <= COALESCE(?, o.[Timestamp])
         LEFT JOIN [dbo].[Value] v
             ON v.[Observation_ID] = o.[Observation_ID]
         WHERE ewh.[Equipment_ID] = ?
@@ -1016,8 +1027,6 @@ def get_processing_degrees(
         ORDER BY c.[ProducedByStep_ID], c.[Stream_ID]
         """,
         from_naive,
-        from_naive,
-        to_naive,
         to_naive,
         equipment_id,
         parameter_id,
@@ -1049,7 +1058,7 @@ def open_channel_port_history(
         raise
     cursor.execute(
         "SELECT [ChannelPortHistory_ID], [Channel_ID], [SignalInterfacePort_ID],"
-        "   CONVERT(VARCHAR(50), [ValidFrom], 127), [GatingNote]"
+        "   [ValidFrom], [GatingNote]"
         " FROM [dbo].[ChannelPortHistory]"
         " WHERE [Channel_ID] = ? AND [ValidTo] IS NULL",
         channel_id,
@@ -1059,7 +1068,7 @@ def open_channel_port_history(
         "channel_port_history_id": row[0],
         "channel_id": row[1],
         "signal_interface_port_id": row[2],
-        "valid_from": str(row[3]),
+        "valid_from": row[3].isoformat(),
         "gating_note": row[4],
     }
 

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from api.dialect import Connection, Cursor
+from api.dialect import Connection, Cursor, NOW_UTC
 from open_dateaubase.datetime_utils import to_utc_naive
 
 
@@ -41,13 +41,15 @@ def _assert_valid_from_ok(
     valid_from_naive = to_utc_naive(valid_from)
     cursor.execute(
         f"""
-        SELECT TOP 1 [ValidFrom], [ValidTo]
+        SELECT [ValidFrom], [ValidTo]
         FROM [dbo].[{table}]
         WHERE [{entity_col}] = ?
           AND (
                 ([ValidTo] IS NULL AND [ValidFrom] >= ?)
              OR ([ValidTo] IS NOT NULL AND [ValidFrom] <= ? AND ? < [ValidTo])
               )
+        ORDER BY [ValidFrom]
+        OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY
         """,
         entity_id,
         valid_from_naive,
@@ -148,33 +150,32 @@ def rewire_equipment(
     )
 
     # Close the active row, if any.
-    cursor.execute(
-        """
-        UPDATE [dbo].[EquipmentWiringHistory]
-        SET [ValidTo] = ?
-        OUTPUT DELETED.[EquipmentWiringHistory_ID]
-        WHERE [Equipment_ID] = ? AND [ValidTo] IS NULL
-        """,
-        swap_naive,
-        equipment_id,
+    cursor.update(
+        "EquipmentWiringHistory",
+        {
+            "ValidTo": swap_naive,
+        },
+        where={
+            "Equipment_ID": equipment_id,
+            "ValidTo": None,
+        },
+        returning=["EquipmentWiringHistory_ID"],
     )
     row = cursor.fetchone()
     if row:
         closed_id = row[0]
 
     # Open the new row.
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[EquipmentWiringHistory]
-            ([Equipment_ID], [SignalInterface_ID], [SignalInterfacePort_ID], [ValidFrom], [Note])
-        OUTPUT INSERTED.[EquipmentWiringHistory_ID]
-        VALUES (?, ?, ?, ?, ?)
-        """,
-        equipment_id,
-        new_signal_interface_id,
-        new_signal_interface_port_id,
-        swap_naive,
-        note,
+    cursor.insert(
+        "EquipmentWiringHistory",
+        {
+            "Equipment_ID": equipment_id,
+            "SignalInterface_ID": new_signal_interface_id,
+            "SignalInterfacePort_ID": new_signal_interface_port_id,
+            "ValidFrom": swap_naive,
+            "Note": note,
+        },
+        returning=["EquipmentWiringHistory_ID"],
     )
     new_id: int = cursor.fetchone()[0]
     return new_id, closed_id
@@ -208,17 +209,16 @@ def register_equipment_at_interface(
     cursor = conn.cursor()
     if start_time is None:
         # No start_time → "now", which is after all existing rows; no overlap risk.
-        cursor.execute(
-            """
-            INSERT INTO [dbo].[EquipmentWiringHistory]
-                ([Equipment_ID], [SignalInterface_ID], [SignalInterfacePort_ID], [ValidFrom], [Note])
-            OUTPUT INSERTED.[EquipmentWiringHistory_ID]
-            VALUES (?, ?, ?, SYSUTCDATETIME(), ?)
-            """,
-            equipment_id,
-            signal_interface_id,
-            signal_interface_port_id,
-            note,
+        cursor.insert(
+            "EquipmentWiringHistory",
+            {
+                "Equipment_ID": equipment_id,
+                "SignalInterface_ID": signal_interface_id,
+                "SignalInterfacePort_ID": signal_interface_port_id,
+                "ValidFrom": NOW_UTC,
+                "Note": note,
+            },
+            returning=["EquipmentWiringHistory_ID"],
         )
     else:
         start_naive = to_utc_naive(start_time)
@@ -226,18 +226,16 @@ def register_equipment_at_interface(
         _assert_valid_from_ok(
             cursor, "EquipmentWiringHistory", "Equipment_ID", equipment_id, start_naive
         )
-        cursor.execute(
-            """
-            INSERT INTO [dbo].[EquipmentWiringHistory]
-                ([Equipment_ID], [SignalInterface_ID], [SignalInterfacePort_ID], [ValidFrom], [Note])
-            OUTPUT INSERTED.[EquipmentWiringHistory_ID]
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            equipment_id,
-            signal_interface_id,
-            signal_interface_port_id,
-            start_naive,
-            note,
+        cursor.insert(
+            "EquipmentWiringHistory",
+            {
+                "Equipment_ID": equipment_id,
+                "SignalInterface_ID": signal_interface_id,
+                "SignalInterfacePort_ID": signal_interface_port_id,
+                "ValidFrom": start_naive,
+                "Note": note,
+            },
+            returning=["EquipmentWiringHistory_ID"],
         )
     new_id: int = cursor.fetchone()[0]
     return new_id
@@ -361,33 +359,32 @@ def relocate_equipment(
     )
 
     # Close the active row, if any.
-    cursor.execute(
-        """
-        UPDATE [dbo].[EquipmentLocationHistory]
-        SET [ValidTo] = ?
-        OUTPUT DELETED.[EquipmentLocationHistory_ID]
-        WHERE [Equipment_ID] = ? AND [ValidTo] IS NULL
-        """,
-        start_naive,
-        equipment_id,
+    cursor.update(
+        "EquipmentLocationHistory",
+        {
+            "ValidTo": start_naive,
+        },
+        where={
+            "Equipment_ID": equipment_id,
+            "ValidTo": None,
+        },
+        returning=["EquipmentLocationHistory_ID"],
     )
     row = cursor.fetchone()
     if row:
         closed_id = row[0]
 
     # Open the new row.
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[EquipmentLocationHistory]
-            ([Equipment_ID], [SamplingPoint_ID], [ValidFrom], [Campaign_ID], [Notes])
-        OUTPUT INSERTED.[EquipmentLocationHistory_ID]
-        VALUES (?, ?, ?, ?, ?)
-        """,
-        equipment_id,
-        new_sampling_point_id,
-        start_naive,
-        campaign_id,
-        notes,
+    cursor.insert(
+        "EquipmentLocationHistory",
+        {
+            "Equipment_ID": equipment_id,
+            "SamplingPoint_ID": new_sampling_point_id,
+            "ValidFrom": start_naive,
+            "Campaign_ID": campaign_id,
+            "Notes": notes,
+        },
+        returning=["EquipmentLocationHistory_ID"],
     )
     new_id: int = cursor.fetchone()[0]
     return new_id, closed_id
@@ -421,32 +418,31 @@ def open_location_for_campaign(
         cursor, "EquipmentLocationHistory", "Equipment_ID", equipment_id, start_naive
     )
 
-    cursor.execute(
-        """
-        UPDATE [dbo].[EquipmentLocationHistory]
-        SET [ValidTo] = ?
-        OUTPUT DELETED.[EquipmentLocationHistory_ID]
-        WHERE [Equipment_ID] = ? AND [ValidTo] IS NULL
-        """,
-        start_naive,
-        equipment_id,
+    cursor.update(
+        "EquipmentLocationHistory",
+        {
+            "ValidTo": start_naive,
+        },
+        where={
+            "Equipment_ID": equipment_id,
+            "ValidTo": None,
+        },
+        returning=["EquipmentLocationHistory_ID"],
     )
     row = cursor.fetchone()
     if row:
         closed_id = row[0]
 
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[EquipmentLocationHistory]
-            ([Equipment_ID], [SamplingPoint_ID], [ValidFrom], [Campaign_ID], [Notes])
-        OUTPUT INSERTED.[EquipmentLocationHistory_ID]
-        VALUES (?, ?, ?, ?, ?)
-        """,
-        equipment_id,
-        sampling_point_id,
-        start_naive,
-        campaign_id,
-        notes,
+    cursor.insert(
+        "EquipmentLocationHistory",
+        {
+            "Equipment_ID": equipment_id,
+            "SamplingPoint_ID": sampling_point_id,
+            "ValidFrom": start_naive,
+            "Campaign_ID": campaign_id,
+            "Notes": notes,
+        },
+        returning=["EquipmentLocationHistory_ID"],
     )
     new_id: int = cursor.fetchone()[0]
     return new_id, closed_id
@@ -571,33 +567,32 @@ def deploy_das(
     )
 
     # Close the active row, if any.
-    cursor.execute(
-        """
-        UPDATE [dbo].[DASLocationHistory]
-        SET [ValidTo] = ?
-        OUTPUT DELETED.[DASLocationHistory_ID]
-        WHERE [DataAcquisitionSystem_ID] = ? AND [ValidTo] IS NULL
-        """,
-        valid_from_naive,
-        das_id,
+    cursor.update(
+        "DASLocationHistory",
+        {
+            "ValidTo": valid_from_naive,
+        },
+        where={
+            "DataAcquisitionSystem_ID": das_id,
+            "ValidTo": None,
+        },
+        returning=["DASLocationHistory_ID"],
     )
     row = cursor.fetchone()
     if row:
         closed_id = row[0]
 
     # Open the new row.
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[DASLocationHistory]
-            ([DataAcquisitionSystem_ID], [Site_ID], [Campaign_ID], [ValidFrom], [Notes])
-        OUTPUT INSERTED.[DASLocationHistory_ID]
-        VALUES (?, ?, ?, ?, ?)
-        """,
-        das_id,
-        site_id,
-        campaign_id,
-        valid_from_naive,
-        notes,
+    cursor.insert(
+        "DASLocationHistory",
+        {
+            "DataAcquisitionSystem_ID": das_id,
+            "Site_ID": site_id,
+            "Campaign_ID": campaign_id,
+            "ValidFrom": valid_from_naive,
+            "Notes": notes,
+        },
+        returning=["DASLocationHistory_ID"],
     )
     new_id: int = cursor.fetchone()[0]
     return new_id, closed_id
@@ -674,19 +669,19 @@ def list_deployment_traces(
         union_sql = f"""
         UNION ALL
         SELECT DISTINCT
-            NULL                        AS EquipmentLocationHistory_ID,
+            NULL                        AS [EquipmentLocationHistory_ID],
             ch.[Stream_ID],
             e.[Equipment_ID],
             COALESCE(e.[Identifier], si.[Name]) AS equipment_identifier,
-            NULL                        AS SamplingPoint_ID,
+            NULL                        AS [SamplingPoint_ID],
             NULL                        AS sampling_point_label,
             p.[Parameter_ID],
             p.[Parameter]               AS parameter_name,
             ch.[ValueKind_ID],
-            NULL                        AS Campaign_ID,
+            NULL                        AS [Campaign_ID],
             NULL                        AS campaign_name,
-            NULL                        AS ValidFrom,
-            NULL                        AS ValidTo,
+            NULL                        AS [ValidFrom],
+            NULL                        AS [ValidTo],
             0                           AS is_deployed,
             ch.[TagName]            AS tag_name
         FROM [dbo].[vw_ChannelResolved] ch
@@ -742,7 +737,7 @@ def list_deployment_traces(
         JOIN [dbo].[Campaign]        c   ON c.[Campaign_ID]       = elh.[Campaign_ID]
         JOIN [dbo].[EquipmentWiringHistory] ewh
             ON ewh.[Equipment_ID] = elh.[Equipment_ID]
-            AND ewh.[ValidFrom]  <= ISNULL(elh.[ValidTo], SYSUTCDATETIME())
+            AND ewh.[ValidFrom]  <= COALESCE(elh.[ValidTo], {conn.now_utc})
             AND (ewh.[ValidTo] IS NULL OR ewh.[ValidTo] >= elh.[ValidFrom])
         JOIN [dbo].[vw_ChannelResolved] ch
             ON ch.[SignalInterface_ID] = ewh.[SignalInterface_ID]
@@ -862,7 +857,7 @@ def get_active_campaign_deployment(
     """
     cursor = conn.cursor()
     cursor.execute(
-        """
+        f"""
         SELECT
             c.[Campaign_ID],
             c.[Name]                            AS campaign_name,
@@ -874,7 +869,7 @@ def get_active_campaign_deployment(
         LEFT JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = elh.[SamplingPoint_ID]
         WHERE elh.[Equipment_ID] = ?
           AND elh.[ValidTo] IS NULL
-          AND (c.[CampaignEndDateTime] IS NULL OR c.[CampaignEndDateTime] > SYSUTCDATETIME())
+          AND (c.[CampaignEndDateTime] IS NULL OR c.[CampaignEndDateTime] > {conn.now_utc})
         """,
         equipment_id,
     )
@@ -937,7 +932,7 @@ def _channel_location(cursor, stream_id: int, at_time: datetime) -> dict | None:
     at_naive = to_utc_naive(at_time)
     cursor.execute(
         """
-        SELECT TOP 1
+        SELECT
             ewh.[Equipment_ID],
             e.[Identifier],
             elh.[EquipmentLocationHistory_ID],
@@ -977,6 +972,7 @@ def _channel_location(cursor, stream_id: int, at_time: datetime) -> dict | None:
             CASE WHEN ewh.[SignalInterfacePort_ID] = cph.[SignalInterfacePort_ID]
                  THEN 0 ELSE 1 END,
             elh.[EquipmentLocationHistory_ID] DESC
+        OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY
         """,
         stream_id,
         at_naive,
@@ -1003,7 +999,7 @@ def _channel_location(cursor, stream_id: int, at_time: datetime) -> dict | None:
     }
 
 
-def _lineage_source_ids(cursor, stream_id: int) -> list[int]:
+def _lineage_source_ids(cursor: Cursor, stream_id: int) -> list[int]:
     """The streams a Channel is ultimately made from, walking ProcessingLineage back.
 
     A channel produced by a ProcessingStep is replaced by that step's input
@@ -1012,8 +1008,8 @@ def _lineage_source_ids(cursor, stream_id: int) -> list[int]:
     ``stream_id`` is not a Channel.
     """
     cursor.execute(
-        """
-        WITH walk AS (
+        f"""
+        {cursor.connection.with_recursive} walk AS (
             SELECT c.[Stream_ID]
             FROM [dbo].[Channel] c
             WHERE c.[Stream_ID] = ?

@@ -49,6 +49,7 @@ from app.components.schema_registry import load_table
 from tools.schema_migrate.loader import load_schema
 from tools.schema_migrate.render import render_create_script, resolve_dialect
 from tools.schema_migrate.validate import validate_schema
+from tests.fake_db import fake_connection, recording_cursor
 
 _ROOT = Path(__file__).resolve().parents[2]
 _TABLES_DIR = _ROOT / "schema_dictionary" / "tables"
@@ -70,7 +71,7 @@ def rendered_ddl(schema):
 @pytest.fixture
 def mock_conn(monkeypatch):
     conn = MagicMock()
-    cursor = MagicMock()
+    cursor = recording_cursor()
     conn.cursor.return_value = cursor
     # The real get_db runs, so the request's commit and rollback are observed.
     monkeypatch.setattr(database, "get_connection", lambda *_args, **_kwargs: conn)
@@ -472,7 +473,7 @@ class TestLabBindingConsistency:
         conn.commit.assert_not_called()
 
     def test_insert_lab_analysis_derives_laboratory_from_series_when_omitted(self):
-        conn = MagicMock()
+        conn = fake_connection()
         cursor = conn.cursor.return_value
         cursor.fetchone.side_effect = [(None, 42, None, 5), (77,)]
 
@@ -550,7 +551,7 @@ class TestQualityCodeSync:
 
 class TestChannelPortHistoryGuard:
     def test_set_channel_active_port_rejects_inverted_valid_from(self, monkeypatch):
-        cursor = MagicMock()
+        cursor = recording_cursor()
         # Active row exists on port 5; caller switches to port 7 at backdated time
         cursor.fetchone.side_effect = [
             (10, 5),

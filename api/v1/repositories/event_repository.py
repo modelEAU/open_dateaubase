@@ -17,7 +17,7 @@ _EVENT_SELECT = """
     SELECT
         e.[Event_ID],
         e.[EventKind_ID],
-        ek.[Name]                         AS EventKindName,
+        ek.[Name]                         AS [EventKindName],
         e.[IsInstantaneous],
         e.[EventDateTimeStart],
         e.[EventDateTimeEnd],
@@ -87,12 +87,13 @@ def insert_event_kind(
 ) -> dict:
     """Insert a new EventKind row and return it."""
     cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[EventKind] ([Name], [Description])"
-        " OUTPUT inserted.[EventKind_ID], inserted.[Name], inserted.[Description]"
-        " VALUES (?, ?)",
-        name,
-        description,
+    cursor.insert(
+        "EventKind",
+        {
+            "Name": name,
+            "Description": description,
+        },
+        returning=["EventKind_ID", "Name", "Description"],
     )
     row = cursor.fetchone()
     return {"event_kind_id": row[0], "name": row[1], "description": row[2]}
@@ -106,14 +107,16 @@ def update_event_kind(
 ) -> dict | None:
     """Update an EventKind row and return it, or None if not found."""
     cursor = conn.cursor()
-    cursor.execute(
-        "UPDATE [dbo].[EventKind]"
-        " SET [Name]=?, [Description]=?"
-        " OUTPUT inserted.[EventKind_ID], inserted.[Name], inserted.[Description]"
-        " WHERE [EventKind_ID]=?",
-        name,
-        description,
-        event_kind_id,
+    cursor.update(
+        "EventKind",
+        {
+            "Name": name,
+            "Description": description,
+        },
+        where={
+            "EventKind_ID": event_kind_id,
+        },
+        returning=["EventKind_ID", "Name", "Description"],
     )
     row = cursor.fetchone()
     if row is None:
@@ -236,43 +239,26 @@ def get_event_by_id(conn: Connection, event_id: int) -> dict | None:
 def insert_event(conn: Connection, data: dict) -> dict:
     """INSERT INTO [dbo].[Event] from a dict of field values, return the new row."""
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[Event] (
-            [EventKind_ID],
-            [IsInstantaneous],
-            [EventDateTimeStart],
-            [EventDateTimeEnd],
-            [PerformedByPerson_ID],
-            [RecordedByPerson_ID],
-            [Notes],
-            [Channel_ID],
-            [Equipment_ID],
-            [SignalInterface_ID],
-            [DataAcquisitionSystem_ID],
-            [SamplingPoint_ID],
-            [ProcessUnit_ID],
-            [Site_ID],
-            [Campaign_ID]
-        )
-        OUTPUT INSERTED.[Event_ID]
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        data.get("event_kind_id"),
-        data.get("is_instantaneous", False),
-        to_utc_naive(data.get("start_datetime")),
-        to_utc_naive(data.get("end_datetime")),
-        data.get("performed_by_person_id"),
-        data.get("recorded_by_person_id"),
-        data.get("notes"),
-        data.get("channel_id"),
-        data.get("equipment_id"),
-        data.get("signal_interface_id"),
-        data.get("data_acquisition_system_id"),
-        data.get("sampling_point_id"),
-        data.get("process_unit_id"),
-        data.get("site_id"),
-        data.get("campaign_id"),
+    cursor.insert(
+        "Event",
+        {
+            "EventKind_ID": data.get("event_kind_id"),
+            "IsInstantaneous": data.get("is_instantaneous", False),
+            "EventDateTimeStart": to_utc_naive(data.get("start_datetime")),
+            "EventDateTimeEnd": to_utc_naive(data.get("end_datetime")),
+            "PerformedByPerson_ID": data.get("performed_by_person_id"),
+            "RecordedByPerson_ID": data.get("recorded_by_person_id"),
+            "Notes": data.get("notes"),
+            "Channel_ID": data.get("channel_id"),
+            "Equipment_ID": data.get("equipment_id"),
+            "SignalInterface_ID": data.get("signal_interface_id"),
+            "DataAcquisitionSystem_ID": data.get("data_acquisition_system_id"),
+            "SamplingPoint_ID": data.get("sampling_point_id"),
+            "ProcessUnit_ID": data.get("process_unit_id"),
+            "Site_ID": data.get("site_id"),
+            "Campaign_ID": data.get("campaign_id"),
+        },
+        returning=["Event_ID"],
     )
     row = cursor.fetchone()
     return get_event_by_id(conn, row[0])  # type: ignore[return-value]

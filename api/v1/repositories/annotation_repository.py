@@ -119,9 +119,9 @@ _ANNOTATION_SELECT = """
         a.[Title],
         a.[Comment],
         a.[AuthorPerson_ID],
-        CONCAT(p.[FirstName], ' ', p.[LastName]) AS AuthorName,
+        CONCAT(p.[FirstName], ' ', p.[LastName]) AS [AuthorName],
         a.[Campaign_ID],
-        c.[Name]                AS CampaignName,
+        c.[Name]                AS [CampaignName],
         a.[Event_ID],
         a.[CreatedDateTime],
         a.[ModifiedDateTime],
@@ -199,16 +199,16 @@ _FEED_SENSOR_HALF = """
         a.[Title],
         a.[Comment],
         a.[AuthorPerson_ID],
-        CONCAT(p.[FirstName], ' ', p.[LastName]) AS AuthorName,
+        CONCAT(p.[FirstName], ' ', p.[LastName]) AS [AuthorName],
         a.[Campaign_ID],
-        c.[Name]                  AS CampaignName,
+        c.[Name]                  AS [CampaignName],
         a.[Event_ID],
         a.[CreatedDateTime],
         a.[ModifiedDateTime],
         s.[StreamKind_ID],
         a.[Observation_ID],
-        CAST(NULL AS NVARCHAR(100)) AS LocationName,
-        par.[Parameter]           AS ParameterName
+        CAST(NULL AS VARCHAR(100)) AS [LocationName],
+        par.[Parameter]           AS [ParameterName]
     FROM [dbo].[Annotation] a
     JOIN [dbo].[AnnotationKind] at
         ON at.[AnnotationKind_ID] = a.[AnnotationKind_ID]
@@ -237,16 +237,16 @@ _FEED_LAB_HALF = """
         a.[Title],
         a.[Comment],
         a.[AuthorPerson_ID],
-        CONCAT(p.[FirstName], ' ', p.[LastName]) AS AuthorName,
+        CONCAT(p.[FirstName], ' ', p.[LastName]) AS [AuthorName],
         a.[Campaign_ID],
-        c.[Name]                  AS CampaignName,
+        c.[Name]                  AS [CampaignName],
         a.[Event_ID],
         a.[CreatedDateTime],
         a.[ModifiedDateTime],
         s.[StreamKind_ID],
         a.[Observation_ID],
-        sp.[SamplingPoint]        AS LocationName,
-        par.[Parameter]           AS ParameterName
+        sp.[SamplingPoint]        AS [LocationName],
+        par.[Parameter]           AS [ParameterName]
     FROM [dbo].[Annotation] a
     JOIN [dbo].[AnnotationKind] at
         ON at.[AnnotationKind_ID] = a.[AnnotationKind_ID]
@@ -314,7 +314,7 @@ def get_recent_annotations(
     limit: int = 20,
     annotation_kind_id: int | None = None,
 ) -> list[dict]:
-    # UNION ALL the sensor + lab halves, then apply TOP/ORDER BY to the combined
+    # UNION ALL the sensor + lab halves, then apply the limit and order to the combined
     # set so the limit and recency ordering span both streams (not per-half).
     kind_filter = ""
     half_params: list = []
@@ -326,13 +326,14 @@ def get_recent_annotations(
         _FEED_SENSOR_HALF + kind_filter + "\nUNION ALL\n" + _FEED_LAB_HALF + kind_filter
     )
     sql = (
-        "SELECT TOP (?) * FROM (\n"
+        "SELECT * FROM (\n"
         + union
         + "\n) AS feed\n"
-        + "ORDER BY feed.[CreatedDateTime] DESC"
+        + "ORDER BY feed.[CreatedDateTime] DESC\n"
+        + "OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY"
     )
-    # limit first, then the kind filter for each half (sensor, then lab).
-    params: list = [limit, *half_params, *half_params]
+    # the kind filter for each half (sensor, then lab), then the limit.
+    params: list = [*half_params, *half_params, limit]
     cursor = conn.cursor()
     cursor.execute(sql, *params)
     return [_feed_row(row) for row in cursor.fetchall()]
@@ -390,7 +391,7 @@ def get_observation_anchor(
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT COALESCE(o.[Channel_ID], la.[AnalysisSeries_ID]) AS Stream_ID
+        SELECT COALESCE(o.[Channel_ID], la.[AnalysisSeries_ID]) AS [Stream_ID]
         FROM [dbo].[Observation] o
         LEFT JOIN [dbo].[LabAnalysis] la
             ON la.[LabAnalysis_ID] = o.[LabAnalysis_ID]
@@ -431,27 +432,21 @@ def create_annotation(
     point pin (one exact Observation).
     """
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[Annotation] (
-            [Stream_ID], [AnnotationKind_ID],
-            [StartTime], [EndTime],
-            [AuthorPerson_ID], [Campaign_ID], [Event_ID],
-            [Title], [Comment], [Observation_ID]
-        )
-        OUTPUT INSERTED.[Annotation_ID], INSERTED.[CreatedDateTime]
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        stream_id,
-        annotation_kind_id,
-        to_utc_naive(start_time),
-        to_utc_naive(end_time),
-        author_person_id,
-        campaign_id,
-        event_id,
-        title,
-        comment,
-        observation_id,
+    cursor.insert(
+        "Annotation",
+        {
+            "Stream_ID": stream_id,
+            "AnnotationKind_ID": annotation_kind_id,
+            "StartTime": to_utc_naive(start_time),
+            "EndTime": to_utc_naive(end_time),
+            "AuthorPerson_ID": author_person_id,
+            "Campaign_ID": campaign_id,
+            "Event_ID": event_id,
+            "Title": title,
+            "Comment": comment,
+            "Observation_ID": observation_id,
+        },
+        returning=["Annotation_ID", "CreatedDateTime"],
     )
     row = cursor.fetchone()
     return {"annotation_id": row[0], "created_datetime": row[1]}
@@ -472,7 +467,7 @@ def update_annotation(
     title: str | None,
     comment: str | None,
 ) -> dict | None:
-    set_parts = ["[ModifiedDateTime] = SYSUTCDATETIME()"]
+    set_parts = [f"[ModifiedDateTime] = {conn.now_utc}"]
     params: list = []
 
     if annotation_kind_id is not None:
@@ -528,14 +523,14 @@ def insert_annotation_kind(
 ) -> dict:
     """Insert a new AnnotationKind row and return it."""
     cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[AnnotationKind] ([Name], [Description], [Color])"
-        " OUTPUT inserted.[AnnotationKind_ID], inserted.[Name],"
-        "        inserted.[Description], inserted.[Color]"
-        " VALUES (?, ?, ?)",
-        name,
-        description,
-        color,
+    cursor.insert(
+        "AnnotationKind",
+        {
+            "Name": name,
+            "Description": description,
+            "Color": color,
+        },
+        returning=["AnnotationKind_ID", "Name", "Description", "Color"],
     )
     row = cursor.fetchone()
     return {
@@ -555,16 +550,17 @@ def update_annotation_kind(
 ) -> dict | None:
     """Update an AnnotationKind row and return it, or None if not found."""
     cursor = conn.cursor()
-    cursor.execute(
-        "UPDATE [dbo].[AnnotationKind]"
-        " SET [Name]=?, [Description]=?, [Color]=?"
-        " OUTPUT inserted.[AnnotationKind_ID], inserted.[Name],"
-        "        inserted.[Description], inserted.[Color]"
-        " WHERE [AnnotationKind_ID]=?",
-        name,
-        description,
-        color,
-        annotation_kind_id,
+    cursor.update(
+        "AnnotationKind",
+        {
+            "Name": name,
+            "Description": description,
+            "Color": color,
+        },
+        where={
+            "AnnotationKind_ID": annotation_kind_id,
+        },
+        returning=["AnnotationKind_ID", "Name", "Description", "Color"],
     )
     row = cursor.fetchone()
     if row is None:
