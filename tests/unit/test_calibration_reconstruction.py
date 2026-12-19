@@ -427,3 +427,10 @@ def test_a_curve_whose_slope_is_lost_in_rounding_over_its_span_is_rejected():
     with pytest.raises(ValueError, match=r"Event 6.*not monotonic"):
         cr.build_segments([_event(6, 0, curve=curve)])
 
+
+def test_a_curve_whose_end_values_contradict_its_slope_is_rejected():
+    # (x - 1)^3 expanded: the slope over [1 - 1e-6, 1 + 1e-6] says increasing,
+    # while rounding makes the end values decrease.
+    curve = _curve(-1.0, 3.0, -3.0, 1.0, input_min=1 - 1e-6, input_max=1 + 1e-6)
+    with pytest.raises(ValueError, match=r"Event 7.*not monotonic"):
+        cr.build_segments([_event(7, 0, curve=curve)])

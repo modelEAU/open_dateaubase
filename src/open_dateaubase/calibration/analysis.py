@@ -361,7 +361,12 @@ def _prepare_inverter(
     has_neg = bool(np.any(d_mids < -noise))
     y_low = float(poly(low))
     y_high = float(poly(high))
-    if (has_pos and has_neg) or (not has_pos and not has_neg) or y_low == y_high:
+    if (
+        (has_pos and has_neg)
+        or (not has_pos and not has_neg)
+        or y_low == y_high
+        or has_pos != (y_high > y_low)
+    ):
         raise ValueError(
             f"{label}: the curve is not monotonic over its input range "
             f"[{low:g}, {high:g}], so it has no unique inverse."
