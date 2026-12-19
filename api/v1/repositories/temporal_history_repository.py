@@ -667,8 +667,8 @@ def list_deployment_traces(
     union_sql = ""
     if include_orphaned:
         union_sql = f"""
-        UNION ALL
-        SELECT DISTINCT
+        UNION
+        SELECT
             NULL                        AS [EquipmentLocationHistory_ID],
             ch.[Stream_ID],
             e.[Equipment_ID],
