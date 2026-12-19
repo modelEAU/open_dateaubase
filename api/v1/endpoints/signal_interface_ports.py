@@ -10,9 +10,9 @@ Covers:
 
 from __future__ import annotations
 
-import pyodbc
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from api.dialect import IntegrityViolation
 from api.database import get_db
 from ..repositories import signal_interface_repository
 from ..schemas.common import PaginatedResponse
@@ -114,7 +114,9 @@ def create_signal_interface_port(body: SignalInterfacePortIn, conn=Depends(get_d
             port_identifier=body.port_identifier,
             description=body.description,
         )
-    except pyodbc.IntegrityError as exc:
+    except IntegrityViolation as exc:
+        if exc.kind != "unique":
+            raise
         raise HTTPException(
             status_code=409,
             detail=(

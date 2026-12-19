@@ -8,6 +8,7 @@ import pyodbc
 import pytest
 
 from api import database
+from api.dialect import DatabaseError
 
 
 @pytest.fixture
@@ -136,7 +137,7 @@ def test_receiving_org_cannot_change_shared_rows(demo_org, receivers, demo_datas
 
     conn = database.get_connection(receiving)
     try:
-        with pytest.raises(pyodbc.Error):
+        with pytest.raises(DatabaseError):
             conn.cursor().execute(statement, channel_id)
     finally:
         conn.rollback()

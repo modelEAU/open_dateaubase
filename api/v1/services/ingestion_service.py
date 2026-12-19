@@ -5,9 +5,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 
-import pyodbc
-
-from api.dialect import Connection
+from api.dialect import Connection, IntegrityViolation
 from ..errors import BadRequestError, ConflictError, EntityNotFoundError, ValidationError
 from ..repositories import (
     channel_repository,
@@ -709,7 +707,7 @@ def ingest_lab_image(
     except BaseException as exc:
         for rel_path in written_paths:
             image_storage.delete_upload(rel_path)
-        if isinstance(exc, pyodbc.IntegrityError) and "UQ_ValueImage_LabImage" in str(exc):
+        if isinstance(exc, IntegrityViolation) and exc.constraint == "UQ_ValueImage_LabImage":
             raise ConflictError(
                 "These images were recorded for this sample and series by a concurrent upload."
             ) from exc

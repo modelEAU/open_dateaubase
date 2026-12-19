@@ -14,9 +14,9 @@ Covers:
 
 from __future__ import annotations
 
-import pyodbc
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from api.dialect import IntegrityViolation
 from api.database import get_db
 from ..repositories import control_loop_repository
 from ..schemas.common import UtcDatetime
@@ -196,7 +196,9 @@ def add_port(
             stream_id=body.stream_id,
             role_id=role_id,
         )
-    except pyodbc.IntegrityError as exc:
+    except IntegrityViolation as exc:
+        if exc.kind != "unique":
+            raise
         raise HTTPException(
             status_code=409,
             detail=(

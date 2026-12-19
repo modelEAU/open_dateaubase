@@ -16,12 +16,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import MagicMock
 
-import pyodbc
 import pytest
 from fastapi import Response
 from PIL import Image as PILImage
 
 from api.config import settings
+from api.dialect import IntegrityViolation
 from api.v1.endpoints import ingest as ingest_endpoint
 from api.v1.errors import ConflictError, ValidationError
 from api.v1.repositories import value_repository
@@ -249,8 +249,8 @@ class TestIngest:
 
     def test_concurrent_duplicate_is_a_conflict(self, repos):
         _, values, uploads = repos
-        values.insert_lab_image_value.side_effect = pyodbc.IntegrityError(
-            "23000", "Cannot insert duplicate key row with unique index 'UQ_ValueImage_LabImage'."
+        values.insert_lab_image_value.side_effect = IntegrityViolation(
+            "duplicate image", "unique", "UQ_ValueImage_LabImage"
         )
         with pytest.raises(ConflictError):
             _ingest([_png("blue")])

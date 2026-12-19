@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from api.dialect import Connection
+from api.dialect import Connection, IntegrityViolation
 
 
 # ---------------------------------------------------------------------------
@@ -118,8 +118,8 @@ def add_parameter_unit(conn: Connection, parameter_id: int, unit_id: int) -> dic
             parameter_id,
             unit_id,
         )
-    except Exception as exc:
-        if "PRIMARY KEY" in str(exc) or "UNIQUE" in str(exc) or "Violation" in str(exc):
+    except IntegrityViolation as exc:
+        if exc.kind == "unique":
             raise ValueError("Already linked") from exc
         raise
     return {"parameter_id": parameter_id, "unit_id": unit_id}

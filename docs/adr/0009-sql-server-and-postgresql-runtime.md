@@ -49,8 +49,11 @@ differs go through dialect helpers.**
   - the current UTC time, savepoints and row locks;
   - bulk staging, replacing `#temp` tables;
   - integrity-error classification: unique, foreign-key, check and not-null
-    violations with the constraint name, read from the driver's error rather
-    than from message text.
+    violations with the constraint name. PostgreSQL reports both as fields of
+    the error. SQL Server reports only a native error number (2601, 2627, 547,
+    515) and puts the constraint name in the message text, so on SQL Server
+    the name is read from that text. Every other refused statement is a plain
+    database error, never a driver exception.
 - `@@IDENTITY` is replaced by returned keys.
 - **Guards:** a unit check fails on new driver imports outside the database
   layer and on T-SQL-only constructs the translator does not handle. Every

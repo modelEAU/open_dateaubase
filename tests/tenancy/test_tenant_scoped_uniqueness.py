@@ -10,6 +10,7 @@ import pytest
 pyodbc = pytest.importorskip("pyodbc")
 
 from api import database  # noqa: E402
+from api.dialect import IntegrityViolation  # noqa: E402
 
 
 @pytest.mark.tenancy
@@ -85,7 +86,7 @@ def test_two_orgs_can_insert_identical_standards_blanks_and_analysis_series(two_
         conn_a = database.get_connection(org_a)
         try:
             cur_a = conn_a.cursor()
-            with pytest.raises(pyodbc.IntegrityError, match="UQ_Sample_MasterStandardLot"):
+            with pytest.raises(IntegrityViolation, match="UQ_Sample_MasterStandardLot"):
                 cur_a.execute(
                     "INSERT INTO dbo.Sample "
                     "(SampleKind_ID, SamplingPoint_ID, Identifier, SampleDateTimeStart, Replicate) "
@@ -95,7 +96,7 @@ def test_two_orgs_can_insert_identical_standards_blanks_and_analysis_series(two_
                 )
             conn_a.rollback()
 
-            with pytest.raises(pyodbc.IntegrityError, match="UQ_Sample_Identity"):
+            with pytest.raises(IntegrityViolation, match="UQ_Sample_Identity"):
                 cur_a.execute(
                     "INSERT INTO dbo.Sample "
                     "(SampleKind_ID, SamplingPoint_ID, Identifier, SampleDateTimeStart, Replicate) "
@@ -107,7 +108,7 @@ def test_two_orgs_can_insert_identical_standards_blanks_and_analysis_series(two_
             dup_stream = cur_a.execute(
                 "INSERT INTO dbo.Stream (StreamKind_ID) OUTPUT INSERTED.Stream_ID VALUES (2)"
             ).fetchone()[0]
-            with pytest.raises(pyodbc.IntegrityError, match="UQ_AnalysisSeries_Identity"):
+            with pytest.raises(IntegrityViolation, match="UQ_AnalysisSeries_Identity"):
                 cur_a.execute(
                     "INSERT INTO dbo.AnalysisSeries "
                     "(Stream_ID, Name, Parameter_ID, SamplingPoint_ID, ValueKind_ID, Unit_ID, Laboratory_ID) "

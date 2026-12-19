@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import secrets
 
-import pyodbc
 from fastapi import APIRouter, Depends, HTTPException
 
+from api.dialect import IntegrityViolation
 from api.database import get_connection, get_db, transaction
 from ..dependencies import require_org_admin, require_platform_admin
 from ..repositories import org_repository
@@ -38,7 +38,9 @@ def create_org(body: OrgIn, root: dict = Depends(require_platform_admin)):
                 resource_id=str(org_id),
                 details={"name": body.name, "invite_id": invite["invite_id"]},
             )
-    except pyodbc.IntegrityError as exc:
+    except IntegrityViolation as exc:
+        if exc.kind != "unique":
+            raise
         raise HTTPException(status_code=409, detail=f"An organization named {body.name!r} already exists.") from exc
     finally:
         conn.close()

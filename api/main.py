@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-import pyodbc
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
+from api.dialect import IntegrityViolation
 from .config import require_auth_secret, settings
 from .logging_config import configure_logging
 from .observability import RequestTimingMiddleware
@@ -217,14 +216,10 @@ _CONSTRAINT_MEANINGS = {
     ),
 }
 
-_CONSTRAINT_NAME = re.compile(r"(?:constraint|unique index) ['\"]([^'\"]+)['\"]")
-
-
-@app.exception_handler(pyodbc.IntegrityError)
-def _integrity_error_handler(_: Request, exc: pyodbc.IntegrityError) -> JSONResponse:
+@app.exception_handler(IntegrityViolation)
+def _integrity_error_handler(_: Request, exc: IntegrityViolation) -> JSONResponse:
     """Map database constraint violations to HTTP 409, naming the constraint."""
-    match = _CONSTRAINT_NAME.search(str(exc))
-    name = match.group(1) if match else None
+    name = exc.constraint
     detail = _CONSTRAINT_MEANINGS.get(name or "") or (
         f"The database rejected this write: constraint {name} was violated."
         if name

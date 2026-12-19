@@ -5,9 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
-import pyodbc
-
-from api.dialect import Connection
+from api.dialect import Connection, IntegrityViolation
 from api.database import stamp_org
 from ..display_name import display_name
 from ..errors import ConflictError
@@ -166,7 +164,9 @@ class AuthRepository:
                 person_id,
                 role,
             )
-        except pyodbc.IntegrityError as exc:
+        except IntegrityViolation as exc:
+            if exc.kind != "unique":
+                raise
             raise ConflictError("You are already joining this organization.") from exc
         cursor.close()
         return person_id

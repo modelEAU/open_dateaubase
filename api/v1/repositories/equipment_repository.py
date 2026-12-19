@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from api.dialect import Connection
+from api.dialect import Connection, IntegrityViolation
 from open_dateaubase.datetime_utils import attach_utc, to_utc_naive
 
 
@@ -628,8 +628,8 @@ def add_model_parameter(conn: Connection, model_id: int, parameter_id: int) -> d
             model_id,
             parameter_id,
         )
-    except Exception as exc:
-        if "PRIMARY KEY" in str(exc) or "UNIQUE" in str(exc) or "Violation" in str(exc):
+    except IntegrityViolation as exc:
+        if exc.kind == "unique":
             raise ValueError("Already linked") from exc
         raise
     return {"model_id": model_id, "parameter_id": parameter_id}
@@ -678,8 +678,8 @@ def add_model_procedure(conn: Connection, model_id: int, procedure_id: int) -> d
             model_id,
             procedure_id,
         )
-    except Exception as exc:
-        if "PRIMARY KEY" in str(exc) or "UNIQUE" in str(exc) or "Violation" in str(exc):
+    except IntegrityViolation as exc:
+        if exc.kind == "unique":
             raise ValueError("Already linked") from exc
         raise
     return {"model_id": model_id, "procedure_id": procedure_id}

@@ -14,6 +14,7 @@ import pytest
 
 pyodbc = pytest.importorskip("pyodbc")
 
+from api.dialect import IntegrityViolation  # noqa: E402
 from api.v1.endpoints import calibration as calibration_endpoints  # noqa: E402
 from api.v1.endpoints import events as event_endpoints  # noqa: E402
 from api.v1.errors import ConflictError  # noqa: E402
@@ -259,7 +260,7 @@ def test_the_database_allows_one_bottle_sample_per_lot(db) -> None:
         " VALUES (3, ?, SYSUTCDATETIME(), ?)"
     )
     cur.execute(insert, lot, 1)
-    with pytest.raises(pyodbc.IntegrityError, match="UQ_Sample_MasterStandardLot"):
+    with pytest.raises(IntegrityViolation, match="UQ_Sample_MasterStandardLot"):
         cur.execute(insert, lot, 2)
     db.rollback()
 
@@ -363,14 +364,14 @@ def test_an_event_has_at_most_one_reference_experiment(db, world) -> None:
     event = world.event()
     cur = db.cursor()
     cur.execute("INSERT INTO dbo.LabExperiment (Name, Event_ID) VALUES (N'a', ?)", event["event_id"])
-    with pytest.raises(pyodbc.IntegrityError, match="UQ_LabExperiment_Event"):
+    with pytest.raises(IntegrityViolation, match="UQ_LabExperiment_Event"):
         cur.execute("INSERT INTO dbo.LabExperiment (Name, Event_ID) VALUES (N'b', ?)", event["event_id"])
     db.rollback()
 
 
 def test_the_same_event_cannot_be_recorded_twice(db, world) -> None:
     world.event()
-    with pytest.raises(pyodbc.IntegrityError, match="UQ_Event_Identity"):
+    with pytest.raises(IntegrityViolation, match="UQ_Event_Identity"):
         world.event()
     db.rollback()
     world.event(kind=CLEANING)
@@ -381,10 +382,10 @@ def test_moving_an_event_onto_another_ones_identity_is_refused_by_the_index(db, 
     taken = world.event(kind=CLEANING)
     moved = world.event(kind=CLEANING, when=datetime(2026, 6, 1, 9, 0))
     patch = EventPatch(start_datetime=taken["start_datetime"].replace(tzinfo=timezone.utc))
-    with pytest.raises(pyodbc.IntegrityError, match="UQ_Event_Identity"):
+    with pytest.raises(IntegrityViolation, match="UQ_Event_Identity"):
         event_endpoints.update_event(moved["event_id"], patch, user=CALLER, conn=db)
     db.rollback()
-    with pytest.raises(pyodbc.IntegrityError, match="UQ_Event_Identity"):
+    with pytest.raises(IntegrityViolation, match="UQ_Event_Identity"):
         calibration_endpoints.put_event_record(
             moved["event_id"], EventRecordPatch(event=patch, readings=[], curves=[]), user=CALLER, conn=db
         )
@@ -401,7 +402,7 @@ def test_a_duplicate_event_record_leaves_nothing_behind(db, world) -> None:
     calibration_endpoints.post_event_record(body, conn=db)
     db.commit()
     before = _count(db, "Event"), _reference_rows(db)
-    with pytest.raises(pyodbc.IntegrityError, match="UQ_Event_Identity"):
+    with pytest.raises(IntegrityViolation, match="UQ_Event_Identity"):
         calibration_endpoints.post_event_record(body, conn=db)
     db.rollback()
     assert (_count(db, "Event"), _reference_rows(db)) == before
@@ -478,7 +479,7 @@ def test_the_database_refuses_two_steps_with_one_recipe(db, world) -> None:
     )
     text = f'{{"unique": "{uuid.uuid4().hex}"}}'
     cur.execute(insert, text)
-    with pytest.raises(pyodbc.IntegrityError, match="UQ_ProcessingStep_Reconstruction"):
+    with pytest.raises(IntegrityViolation, match="UQ_ProcessingStep_Reconstruction"):
         cur.execute(insert, text)
     db.rollback()
 
@@ -499,7 +500,7 @@ def test_the_recipe_hash_is_32_bytes_so_the_index_key_stays_small(db) -> None:
     ids=["no_method_name", "no_parameters"],
 )
 def test_a_reconstruction_step_needs_its_recipe(db, columns, values) -> None:
-    with pytest.raises(pyodbc.IntegrityError, match="CK_ProcessingStep_ReconstructionRecipe"):
+    with pytest.raises(IntegrityViolation, match="CK_ProcessingStep_ReconstructionRecipe"):
         db.cursor().execute(f"INSERT INTO dbo.ProcessingStep {columns} VALUES {values}")
     db.rollback()
 

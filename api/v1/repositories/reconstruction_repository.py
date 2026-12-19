@@ -12,9 +12,7 @@ import hashlib
 import json
 from datetime import datetime, timezone
 
-import pyodbc
-
-from api.dialect import Connection
+from api.dialect import Connection, IntegrityViolation
 from api.database import savepoint
 from api.v1.errors import EntityNotFoundError
 from open_dateaubase.calibration.registry import UNDO_ADJUSTMENTS
@@ -22,9 +20,6 @@ from open_dateaubase.meteaudata_bridge import record_processing
 
 from ..vocabulary import OPERATION_KIND_ADJUSTMENT_REVERSAL
 from . import ingestion_repository, value_repository
-
-_UNIQUE_VIOLATIONS = ("(2601)", "(2627)")
-
 
 def _incoming(values: list[dict]) -> list[tuple[datetime, float | None]]:
     rows = [(value_repository._utc_naive(v["timestamp"]), v["value"]) for v in values]
@@ -132,8 +127,8 @@ def upsert_reconstructed_series(
                 output_suffix=output_suffix,
                 left_out=left_out,
             )
-        except pyodbc.IntegrityError as exc:
-            if attempt == 1 or not any(code in str(exc) for code in _UNIQUE_VIOLATIONS):
+        except IntegrityViolation as exc:
+            if attempt == 1 or exc.kind != "unique":
                 raise
     raise AssertionError("unreachable")
 

@@ -17,6 +17,7 @@ from tests.tenancy.test_migration_v28 import FORWARD, ROLLBACK, V270, V280, _bui
 
 pyodbc = pytest.importorskip("pyodbc")
 
+from api.dialect import IntegrityViolation  # noqa: E402
 from api.v1.repositories import channel_repository, ingestion_repository  # noqa: E402
 from open_dateaubase.lineage import get_lineage_backward  # noqa: E402
 from open_dateaubase.meteaudata_bridge import record_processing  # noqa: E402
@@ -87,7 +88,7 @@ def bench(db):  # noqa: F811
 
 
 def _rejected(bench, constraint, **channel_args):
-    with pytest.raises(pyodbc.IntegrityError, match=constraint):
+    with pytest.raises(IntegrityViolation, match=constraint):
         bench.insert_channel(**channel_args)
     bench.db.rollback()
 
@@ -117,7 +118,7 @@ def test_a_step_consumes_a_stream_once(bench):
     step, source = bench.step(), bench.raw(f"in-{uuid.uuid4().hex[:6]}")
     insert = "INSERT INTO dbo.ProcessingLineage (ProcessingStep_ID, Stream_ID) VALUES (?, ?)"
     bench.cur.execute(insert, step, source)
-    with pytest.raises(pyodbc.IntegrityError, match="UQ_ProcessingLineage_StepStream"):
+    with pytest.raises(IntegrityViolation, match="UQ_ProcessingLineage_StepStream"):
         bench.cur.execute(insert, step, source)
 
 

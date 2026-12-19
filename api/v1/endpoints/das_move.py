@@ -11,9 +11,9 @@ Endpoints:
 
 from __future__ import annotations
 
-import pyodbc
 from fastapi import APIRouter, Depends, HTTPException
 
+from api.dialect import IntegrityViolation
 from api.database import get_db
 from ..repositories import temporal_history_repository
 from ..schemas.das_move import (
@@ -52,7 +52,9 @@ def deploy_das_endpoint(
             campaign_id=body.campaign_id,
             notes=body.notes,
         )
-    except pyodbc.IntegrityError as exc:
+    except IntegrityViolation as exc:
+        if exc.kind != "unique":
+            raise
         raise HTTPException(
             status_code=409,
             detail=(

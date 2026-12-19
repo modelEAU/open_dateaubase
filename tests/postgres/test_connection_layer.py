@@ -1,4 +1,4 @@
-"""The API's connection layer on PostgreSQL: T-SQL-quoted text, tenancy stamp, pool reset, savepoints."""
+"""The API's connection layer on PostgreSQL: T-SQL-quoted text, tenancy stamp, pool reset, savepoints, errors."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ pytest.importorskip("psycopg")
 
 from api import database  # noqa: E402
 from api.config import settings  # noqa: E402
+from api.dialect import DatabaseError, IntegrityViolation  # noqa: E402
 
 
 @pytest.fixture
@@ -117,3 +118,44 @@ def test_a_savepoint_undoes_only_its_own_block(api_db, sites, pg_owner):
     }
     pg_owner.execute('DELETE FROM "dbo"."Site" WHERE "Name" LIKE %s', (f"%-{tag}",))
     assert names == {f"kept-{tag}"}
+
+
+_CONSTRAINED = (
+    "CREATE TEMP TABLE [p] ([id] int PRIMARY KEY);"
+    "CREATE TEMP TABLE [t] ([u] int NOT NULL CONSTRAINT [uq_t_u] UNIQUE,"
+    " [p] int CONSTRAINT [fk_t_p] REFERENCES [p] ([id]), [c] int CONSTRAINT [ck_t_c] CHECK ([c] > 0));"
+    "INSERT INTO [p] VALUES (1); INSERT INTO [t] ([u]) VALUES (1)"
+)
+
+
+@pytest.mark.parametrize(
+    ("statement", "kind", "constraint"),
+    [
+        ("INSERT INTO [t] ([u]) VALUES (1)", "unique", "uq_t_u"),
+        ("INSERT INTO [t] ([u], [p]) VALUES (2, 9)", "foreign_key", "fk_t_p"),
+        ("INSERT INTO [t] ([u], [c]) VALUES (3, -1)", "check", "ck_t_c"),
+        ("INSERT INTO [t] ([u]) VALUES (NULL)", "not_null", None),
+    ],
+)
+def test_integrity_violations_are_classified(api_db, statement, kind, constraint):
+    conn = api_db.get_connection()
+    try:
+        conn.execute(_CONSTRAINED)
+        with pytest.raises(IntegrityViolation) as raised:
+            conn.execute(statement)
+        assert (raised.value.kind, raised.value.constraint) == (kind, constraint)
+    finally:
+        conn.rollback()
+        conn.close()
+
+
+def test_other_errors_are_database_errors(api_db):
+    conn = api_db.get_connection()
+    try:
+        with pytest.raises(DatabaseError) as raised:
+            conn.execute("SELECT 1 / 0")
+        assert not isinstance(raised.value, IntegrityViolation)
+        assert "division by zero" in str(raised.value)
+    finally:
+        conn.rollback()
+        conn.close()

@@ -13,11 +13,13 @@ unchanged. On PostgreSQL :func:`translate` rewrites only that lexical layer:
 String literals, comments and double-quoted identifiers are never rewritten.
 Everything else must already mean the same on both platforms.
 
-Repositories see :class:`Connection` and :class:`Cursor`, never a driver object.
+Repositories see :class:`Connection` and :class:`Cursor`, never a driver object,
+and a failed statement raises :class:`DatabaseError`, never a driver exception.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Iterator, Sequence
 from typing import Any, Literal, Protocol, cast
 
@@ -26,7 +28,17 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.engine import Row as SARow
 from sqlalchemy.exc import DBAPIError
 
-__all__ = ["PLATFORMS", "Connection", "Cursor", "Platform", "Row", "translate"]
+__all__ = [
+    "PLATFORMS",
+    "Connection",
+    "Cursor",
+    "DatabaseError",
+    "IntegrityKind",
+    "IntegrityViolation",
+    "Platform",
+    "Row",
+    "translate",
+]
 
 Platform = Literal["mssql", "postgres"]
 
@@ -186,7 +198,10 @@ class Connection:
         return self.cursor().execute(sql, *params)
 
     def commit(self) -> None:
-        self._sa.commit()
+        try:
+            self._sa.commit()
+        except DBAPIError as exc:
+            raise _database_error(exc, self.platform) from exc
 
     def rollback(self) -> None:
         self._sa.rollback()
@@ -198,6 +213,80 @@ class Connection:
         try:
             return self._sa.exec_driver_sql(translate(sql, self.platform), params)
         except DBAPIError as exc:
-            if exc.orig is None:
-                raise
-            raise exc.orig from exc
+            raise _database_error(exc, self.platform) from exc
+
+
+IntegrityKind = Literal["unique", "foreign_key", "check", "not_null"]
+
+
+class DatabaseError(Exception):
+    """The database refused a statement; the message is the database's own."""
+
+
+class IntegrityViolation(DatabaseError):
+    """A write broke a uniqueness, reference, check or not-null rule.
+
+    ``constraint`` names the rule when the database reports one; a not-null
+    violation has none.
+    """
+
+    def __init__(self, message: str, kind: IntegrityKind, constraint: str | None) -> None:
+        super().__init__(message)
+        self.kind: IntegrityKind = kind
+        self.constraint = constraint
+
+
+# PostgreSQL SQLSTATEs of the integrity violations a schema constraint raises.
+_PG_INTEGRITY: dict[str, IntegrityKind] = {
+    "23505": "unique",
+    "23503": "foreign_key",
+    "23514": "check",
+    "23502": "not_null",
+}
+
+# SQL Server reports the native error number after the message, as "(2627) (SQLExecDirectW)".
+_MSSQL_NATIVE_ERROR = re.compile(r"\((\d+)\) \(SQL\w*\)")
+_MSSQL_CONSTRAINT = re.compile(r"(?:constraint|unique index) ['\"]([^'\"]+)['\"]")
+
+
+def _mssql_kind(native: int, message: str) -> IntegrityKind | None:
+    if native in (2601, 2627):
+        return "unique"
+    if native == 515:
+        return "not_null"
+    if native == 547:
+        if "FOREIGN KEY constraint" in message or "REFERENCE constraint" in message:
+            return "foreign_key"
+        if "CHECK constraint" in message:
+            return "check"
+    return None
+
+
+def _driver_message(orig: BaseException) -> str:
+    """The database's message: pyodbc carries it after the SQLSTATE, psycopg alone."""
+    args = orig.args
+    if len(args) == 2 and all(isinstance(a, str) for a in args):
+        return args[1]
+    return str(orig)
+
+
+def _database_error(exc: DBAPIError, platform: Platform) -> DatabaseError:
+    """The driver's error as a :class:`DatabaseError`, classified when it is an integrity violation.
+
+    PostgreSQL reports the kind and constraint as fields of the error. SQL Server
+    reports them only in the message text, so they are read from it.
+    """
+    orig = exc.orig
+    message = _driver_message(orig) if orig is not None else str(exc)
+    if platform == "postgres":
+        kind = _PG_INTEGRITY.get(getattr(orig, "sqlstate", None) or "")
+        if kind is not None:
+            diag = getattr(orig, "diag", None)
+            return IntegrityViolation(message, kind, getattr(diag, "constraint_name", None))
+        return DatabaseError(message)
+    match = _MSSQL_NATIVE_ERROR.search(message)
+    kind = _mssql_kind(int(match.group(1)), message) if match else None
+    if kind is not None:
+        name = _MSSQL_CONSTRAINT.search(message)
+        return IntegrityViolation(message, kind, name.group(1) if name else None)
+    return DatabaseError(message)

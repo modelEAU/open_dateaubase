@@ -12,9 +12,9 @@ Covers:
 
 from __future__ import annotations
 
-import pyodbc
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from api.dialect import IntegrityViolation
 from api.database import get_db
 from ..dependencies import get_current_user
 from ..repositories import channel_repository, signal_interface_repository
@@ -151,7 +151,9 @@ def create_das(body: DasCreateIn, conn=Depends(get_db, scope="function")):
             body.model,
             body.parent_system_id,
         )
-    except pyodbc.IntegrityError as exc:
+    except IntegrityViolation as exc:
+        if exc.kind != "unique":
+            raise
         raise HTTPException(
             status_code=409,
             detail=f"A DataAcquisitionSystem named {body.name!r} already exists. Database error: {exc}",
@@ -248,7 +250,9 @@ def create_signal_interface(body: SignalInterfaceIn, conn=Depends(get_db, scope=
             serial_number=body.serial_number,
             description=body.description,
         )
-    except pyodbc.IntegrityError as exc:
+    except IntegrityViolation as exc:
+        if exc.kind != "unique":
+            raise
         raise HTTPException(
             status_code=409,
             detail=f"A SignalInterface with name {body.name!r} already exists in DAS {body.data_acquisition_system_id}. Database error: {exc}",
@@ -374,7 +378,9 @@ def create_port_under_interface(
             port_identifier=body.port_identifier,
             description=body.description,
         )
-    except pyodbc.IntegrityError as exc:
+    except IntegrityViolation as exc:
+        if exc.kind != "unique":
+            raise
         raise HTTPException(
             status_code=409,
             detail=f"Port {body.port_identifier!r} already exists on interface {signal_interface_id}. Database error: {exc}",

@@ -94,7 +94,7 @@ def add_loop_port(
     """Associate a Stream with a ControlLoop via a role.
 
     Returns ControlLoopPort_ID.
-    Raises pyodbc.IntegrityError if (ControlLoop_ID, Stream_ID) already exists.
+    Raises IntegrityViolation if (ControlLoop_ID, Stream_ID) already exists.
     """
     cursor = conn.cursor()
     cursor.execute(

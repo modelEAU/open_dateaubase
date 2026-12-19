@@ -17,9 +17,9 @@ the surrounding window flagged, they record it themselves.
 
 from __future__ import annotations
 
-import pyodbc
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from api.dialect import DatabaseError, IntegrityViolation
 from api.database import get_db
 from ..dependencies import owner_or_admin
 from ..repositories import temporal_history_repository
@@ -71,17 +71,18 @@ def rewire_equipment_endpoint(
             swap_time=body.valid_from,
             note=body.note,
         )
-    except pyodbc.Error as exc:
-        sqlstate = exc.args[0] if exc.args else None
-        if sqlstate == "23000":
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    f"Could not open a new wiring history row for equipment {equipment_id}: "
-                    "a concurrent active row already exists. "
-                    f"Database error: {exc}"
-                ),
-            ) from exc
+    except IntegrityViolation as exc:
+        if exc.kind != "unique":
+            raise
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Could not open a new wiring history row for equipment {equipment_id}: "
+                "a concurrent active row already exists. "
+                f"Database error: {exc}"
+            ),
+        ) from exc
+    except DatabaseError as exc:
         raise HTTPException(
             status_code=422,
             detail=(
@@ -170,17 +171,18 @@ def relocate_equipment_endpoint(
             campaign_id=body.campaign_id,
             notes=body.notes,
         )
-    except pyodbc.Error as exc:
-        sqlstate = exc.args[0] if exc.args else None
-        if sqlstate == "23000":
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    f"Could not open a new location history row for equipment {equipment_id}: "
-                    "a concurrent active row already exists. "
-                    f"Database error: {exc}"
-                ),
-            ) from exc
+    except IntegrityViolation as exc:
+        if exc.kind != "unique":
+            raise
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Could not open a new location history row for equipment {equipment_id}: "
+                "a concurrent active row already exists. "
+                f"Database error: {exc}"
+            ),
+        ) from exc
+    except DatabaseError as exc:
         raise HTTPException(
             status_code=422,
             detail=(

@@ -5,11 +5,11 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-import pyodbc
 import pytest
 from fastapi.testclient import TestClient
 
 from api import database
+from api.dialect import DatabaseError
 from api.main import app
 from api.v1.services.auth_service import AuthService
 from tools.schema_migrate.loader import load_schema
@@ -82,7 +82,7 @@ def test_rows_cannot_be_moved_to_another_org(demo_org, fresh_org, table):
     try:
         if _count(conn, table) == 0:
             pytest.skip(f"no demo rows in {table}")
-        with pytest.raises(pyodbc.Error):
+        with pytest.raises(DatabaseError):
             conn.cursor().execute(f"UPDATE TOP (1) dbo.[{table}] SET OrgId = ?", fresh_org)
     finally:
         conn.rollback()
@@ -105,7 +105,7 @@ def test_value_cannot_be_written_onto_another_orgs_observation(demo_org, fresh_o
 
     conn = database.get_connection(fresh_org)
     try:
-        with pytest.raises(pyodbc.Error):
+        with pytest.raises(DatabaseError):
             conn.cursor().execute("INSERT INTO dbo.[Value] (Observation_ID, [Value]) VALUES (?, 1.0)", obs_id)
     finally:
         conn.rollback()

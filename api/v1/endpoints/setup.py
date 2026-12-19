@@ -14,9 +14,9 @@ import secrets
 import threading
 from pathlib import Path
 
-import pyodbc
 from fastapi import APIRouter, HTTPException
 
+from api.dialect import IntegrityViolation
 from api.config import settings
 from api.database import get_connection, transaction
 from ..rate_limit import auth_rate_limiter
@@ -138,7 +138,9 @@ def complete_setup(body: SetupIn):
                     resource_id=str(result["org_id"]),
                     details={"name": body.org_name, "demo": body.load_demo},
                 )
-        except pyodbc.IntegrityError as exc:
+        except IntegrityViolation as exc:
+            if exc.kind != "unique":
+                raise
             raise HTTPException(status_code=409, detail="That account or organization already exists.") from exc
         finally:
             conn.close()
