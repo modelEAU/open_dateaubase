@@ -160,6 +160,7 @@ def test_set_up_makes_a_platform_admin_who_administers_the_first_org():
     calls = [c[0] for c in repo.method_calls]
     assert calls.index("enter_org") < calls.index("join_org")
     assert result["user"]["is_platform_admin"] is True
+    assert (result["user"]["org_id"], result["user"]["role"]) == (9, "admin")
     claims = jwt.decode(
         result["access_token"],
         settings.auth_secret,

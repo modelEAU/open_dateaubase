@@ -144,16 +144,13 @@ class AuthService:
             self.repo.update_password_hash(user["user_id"], self._hash_password(password))
 
         org_id = self.repo.first_org_id(user["user_id"])
-        person_id = None
         if org_id is not None:
             self.repo.enter_org(org_id)
-            person_id = self.repo.org_membership(user["user_id"], org_id)["person_id"]
-        token = self._generate_token(user, org_id)
 
         return {
-            "access_token": token,
+            "access_token": self._generate_token(user, org_id),
             "token_type": "bearer",
-            "user": {**self._public_user(user), "person_id": person_id},
+            "user": self._signed_in_user(user, org_id),
             "org_id": org_id,
         }
 
@@ -189,7 +186,7 @@ class AuthService:
         return {
             "access_token": self._generate_token(account, org_id),
             "token_type": "bearer",
-            "user": user,
+            "user": self._signed_in_user(account, org_id),
             "org_id": org_id,
             "platform_admin_entry": not member,
         }
@@ -283,11 +280,11 @@ class AuthService:
         )
         self.repo.grant_platform_admin(user["user_id"])
         self.repo.enter_org(org_id)
-        person_id = self.repo.join_org(user, org_id, "admin")
+        self.repo.join_org(user, org_id, "admin")
         return {
             "access_token": self._generate_token(user, org_id),
             "token_type": "bearer",
-            "user": {**self._public_user({**user, "is_platform_admin": True}), "person_id": person_id},
+            "user": self._signed_in_user({**user, "is_platform_admin": True}, org_id),
             "org_id": org_id,
         }
 
@@ -308,9 +305,15 @@ class AuthService:
         if not user["is_active"]:
             raise ForbiddenError("This account is inactive.")
 
-        public = self._public_user(user)
         org = payload.get("org")
-        org_id = int(org) if org is not None else None
+        return self._signed_in_user(user, int(org) if org is not None else None)
+
+    def _signed_in_user(self, user: dict, org_id: int | None) -> dict:
+        """The public view of ``user`` with their role and person in the active ``org_id``.
+
+        A platform admin acts as an admin of any organization they enter.
+        """
+        public = self._public_user(user)
         role = person_id = None
         if org_id is not None:
             membership = self.repo.org_membership(public["user_id"], org_id)

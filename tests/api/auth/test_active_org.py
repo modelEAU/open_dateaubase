@@ -58,6 +58,30 @@ def test_login_token_carries_first_membership_org():
     repo.first_org_id.assert_called_once_with(1)
 
 
+def test_login_returns_the_role_and_person_of_the_org_it_enters():
+    repo = MagicMock()
+    svc = AuthService(repo)
+    repo.get_user_by_email.return_value = _user(password_hash=svc._hash_password("pw"))
+    repo.first_org_id.return_value = 7
+    repo.org_membership.return_value = {"role": "member", "person_id": 42}
+
+    user = svc.login("alice@example.com", "pw")["user"]
+
+    assert (user["org_id"], user["role"], user["person_id"]) == (7, "member", 42)
+    repo.org_membership.assert_called_once_with(1, 7)
+
+
+def test_switch_org_returns_the_role_in_the_org_switched_to():
+    repo = MagicMock()
+    repo.is_member.return_value = True
+    repo.get_user_by_id.return_value = _user()
+    repo.org_membership.return_value = {"role": "viewer", "person_id": 5}
+
+    user = AuthService(repo).switch_org({**_user(), "org_id": 1, "role": "admin"}, 9)["user"]
+
+    assert (user["org_id"], user["role"], user["person_id"]) == (9, "viewer", 5)
+
+
 def test_switch_org_refuses_non_member():
     repo = MagicMock()
     repo.is_member.return_value = False
@@ -161,6 +185,7 @@ def test_switching_org_writes_no_person(client_with_repo):
     client, repo = client_with_repo
     repo.is_member.return_value = True
     repo.get_user_by_id.return_value = _user(user_id=0)
+    repo.org_membership.return_value = {"role": "member", "person_id": 4}
     person_repo = MagicMock()
 
     with (
