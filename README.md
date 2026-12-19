@@ -11,7 +11,7 @@ Run the full stack (database + API + web app) with a single command:
 ```bash
 # 1. Copy and edit env file for Docker
 cp .env.docker.example .env.docker
-# Edit .env.docker: set DB_PASSWORD to a strong password
+# Edit .env.docker: set DB_PASSWORD (the API's login) and DB_ADMIN_PASSWORD (SA) to two strong passwords
 
 # 2. Start the database
 docker-compose up -d db

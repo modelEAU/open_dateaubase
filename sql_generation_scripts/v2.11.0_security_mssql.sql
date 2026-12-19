@@ -238,3 +238,12 @@ CREATE SECURITY POLICY rls.OrgPolicy
     ADD BLOCK PREDICATE rls.fn_Observation_write([Observation_ID]) ON dbo.[ValueVector] BEFORE DELETE
     WITH (STATE = ON);
 GO
+
+-- The application connects as a database user in this role. The role reads
+-- and writes rows but owns nothing, so it can neither alter a table nor turn
+-- the security policy off.
+IF DATABASE_PRINCIPAL_ID(N'dateaubase_app') IS NULL
+    CREATE ROLE [dateaubase_app];
+GO
+GRANT SELECT, INSERT, UPDATE, DELETE ON SCHEMA::[dbo] TO [dateaubase_app];
+GO

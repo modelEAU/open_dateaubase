@@ -10,7 +10,7 @@ import pytest
 pytest.importorskip("psycopg")
 
 from api.dialect import NOW_UTC  # noqa: E402
-from tools.schema_migrate.render import POSTGRES_APP_ROLE  # noqa: E402
+from tools.schema_migrate.render import APP_ROLE  # noqa: E402
 
 
 @pytest.fixture
@@ -21,7 +21,7 @@ def conn(api_db, pg_owner, sites):
         f'CREATE TABLE "dbo"."{name}" ("Probe_ID" int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,'
         ' "Name" varchar(50) NOT NULL, "Kind" int NULL, "Note" varchar(50) NULL, "At" timestamp(6) NULL)'
     )
-    pg_owner.execute(f'GRANT SELECT, INSERT, UPDATE, DELETE ON "dbo"."{name}" TO {POSTGRES_APP_ROLE}')
+    pg_owner.execute(f'GRANT SELECT, INSERT, UPDATE, DELETE ON "dbo"."{name}" TO {APP_ROLE}')
     connection = api_db.get_connection(next(iter(sites)), user_id=42)
     connection.probe = name
     yield connection

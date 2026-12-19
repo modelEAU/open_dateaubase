@@ -35,19 +35,22 @@ Copy the Docker environment file and set a strong password:
 cp .env.docker.example .env.docker
 ```
 
-Open `.env.docker` in any editor. The only value you must change before a first run is `DB_PASSWORD`:
+Open `.env.docker` in any editor. Before a first run, set two different strong passwords:
 
 ```
 DB_HOST=db
 DB_PORT=1433
 DB_NAME=open_dateaubase
-DB_USER=SA
-DB_PASSWORD=StrongPwd123!        # change this to a strong password
+DB_USER=dateaubase_api
+DB_PASSWORD=ApiPwd123!           # the API's login: change this
+DB_ADMIN_PASSWORD=AdminPwd123!   # the SA administrator: change this too
 DB_DRIVER=ODBC Driver 18 for SQL Server
 ```
 
+`db-init` creates `DB_USER` as a login in the `dateaubase_app` role, and the API connects with it. The role reads and writes rows under row-level security but owns nothing, so it can neither alter a table nor turn the security policy off. Only `db` and `db-init` use `DB_ADMIN_PASSWORD`.
+
 !!! warning "Password requirements"
-    SQL Server requires passwords of at least 8 characters containing uppercase, lowercase, digits, and symbols. The default `StrongPwd123!` is acceptable for local development only — never use it in any shared or internet-facing environment.
+    SQL Server requires passwords of at least 8 characters containing uppercase, lowercase, digits, and symbols. `DB_PASSWORD` must not contain a single quote. The sample passwords are acceptable for local development only — never use them in any shared or internet-facing environment.
 
 ---
 
@@ -84,7 +87,9 @@ The same stack runs on PostgreSQL 17 instead of SQL Server:
 docker compose -f docker-compose.yml -f docker-compose.postgres.yml up --build -d
 ```
 
-`db` is then PostgreSQL, and `db-init` loads `sql/init_postgres.sql`: the schema, the vocabulary and row-level security. The database holds no organization yet, so the app opens on first-run setup. The API connects as `dateaubase_api`, a login that belongs to `dateaubase_app`. That role neither owns the tables nor bypasses row-level security. `DB_PASSWORD` in `.env.docker` is the password of this login and of the `postgres` owner. The database is published on host port 15432, so set `HOST_DB_PORT` and a separate `COMPOSE_PROJECT_NAME` in `.env` (see `.env.stack.example`) to run it beside a SQL Server stack.
+`db` is then PostgreSQL, and `db-init` loads `sql/init_postgres.sql`: the schema, the vocabulary and row-level security. The API connects as `DB_USER`, here too a login in `dateaubase_app`, which neither owns the tables nor bypasses row-level security. `DB_ADMIN_PASSWORD` is the password of the `postgres` owner.
+
+This is its own compose project, `open_dateaubase_pg`, so it runs beside the SQL Server stack: its containers are named `open_dateaubase_pg_<service>`, and it is published on ports 15432 (database), 8020 (API), 8521 (app) and 8022 (docs). Set `HOST_PG_*` in `.env` to change them. In a checkout whose `.env` sets `COMPOSE_PROJECT_NAME`, add `-p <that name>_pg` to the command (see `.env.stack.example`).
 
 ---
 

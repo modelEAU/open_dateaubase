@@ -24,7 +24,7 @@ from api.config import settings  # noqa: E402
 from tools.ontology_query import build_parameter_has_unit_inserts  # noqa: E402
 from tools.schema_migrate.loader import load_schema, load_views  # noqa: E402
 from tools.schema_migrate.render import (  # noqa: E402
-    POSTGRES_APP_ROLE,
+    APP_ROLE,
     render_create_script_with_views,
     render_security_policy_script,
     render_seed_script,
@@ -81,7 +81,7 @@ def pg_scratch() -> Iterator[dict]:
         with _connect(dbname, autocommit=True) as conn:
             for script in _schema_scripts():
                 conn.execute(script)
-        admin.execute(f"CREATE ROLE \"{login}\" LOGIN PASSWORD '{password}' IN ROLE {POSTGRES_APP_ROLE}")
+        admin.execute(f"CREATE ROLE \"{login}\" LOGIN PASSWORD '{password}' IN ROLE {APP_ROLE}")
         yield {"host": _HOST, "port": _PORT, "dbname": dbname, "user": login, "password": password}
     finally:
         admin.execute(f'DROP DATABASE IF EXISTS "{dbname}" WITH (FORCE)')

@@ -287,3 +287,10 @@ def test_application_role_cannot_bypass_row_level_security(pg_rls: str) -> None:
     assert 'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "dbo" TO dateaubase_app;' in pg_rls
     assert 'GRANT USAGE ON ALL SEQUENCES IN SCHEMA "dbo" TO dateaubase_app;' in pg_rls
     assert pg_rls.index("CREATE ROLE") > pg_rls.rindex("CREATE POLICY")
+
+
+def test_sql_server_application_role_reads_and_writes_rows_only(schema: dict) -> None:
+    rls = render_security_policy_script(schema)
+    assert "IF DATABASE_PRINCIPAL_ID(N'dateaubase_app') IS NULL\n    CREATE ROLE [dateaubase_app];" in rls
+    assert "GRANT SELECT, INSERT, UPDATE, DELETE ON SCHEMA::[dbo] TO [dateaubase_app];" in rls
+    assert rls.index("CREATE SECURITY POLICY") < rls.index("CREATE ROLE [dateaubase_app]")

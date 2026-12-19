@@ -1206,7 +1206,7 @@ def _shared_read(schema: dict[str, dict], table: str) -> dict | None:
     return (schema[table]["table"].get("row_level_security") or {}).get("shared_read")
 
 
-POSTGRES_APP_ROLE = "dateaubase_app"
+APP_ROLE = "dateaubase_app"
 
 
 def _render_postgres_security_policy_script(schema: dict[str, dict]) -> str:
@@ -1288,17 +1288,17 @@ def _render_postgres_security_policy_script(schema: dict[str, dict]) -> str:
         "-- owns the tables nor bypasses row-level security.",
         "DO $$",
         "BEGIN",
-        f"    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{POSTGRES_APP_ROLE}') THEN",
-        f"        CREATE ROLE {POSTGRES_APP_ROLE} NOLOGIN NOSUPERUSER NOBYPASSRLS;",
+        f"    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{APP_ROLE}') THEN",
+        f"        CREATE ROLE {APP_ROLE} NOLOGIN NOSUPERUSER NOBYPASSRLS;",
         "    END IF;",
         "END",
         "$$;",
     ]
     for sch in schemas:
         lines += [
-            f'GRANT USAGE ON SCHEMA "{sch}" TO {POSTGRES_APP_ROLE};',
-            f'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "{sch}" TO {POSTGRES_APP_ROLE};',
-            f'GRANT USAGE ON ALL SEQUENCES IN SCHEMA "{sch}" TO {POSTGRES_APP_ROLE};',
+            f'GRANT USAGE ON SCHEMA "{sch}" TO {APP_ROLE};',
+            f'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "{sch}" TO {APP_ROLE};',
+            f'GRANT USAGE ON ALL SEQUENCES IN SCHEMA "{sch}" TO {APP_ROLE};',
         ]
 
     return "\n".join(lines).rstrip() + "\n"
@@ -1317,6 +1317,9 @@ def render_security_policy_script(schema: dict[str, dict], platform: str = "mssq
     predicate function's lookups are not themselves filtered by row-level
     security. Run after seeding: the policy filters every login, sysadmin
     included.
+
+    Both platforms also get the role the application's login is granted: it
+    reads and writes rows, and owns nothing.
 
     A table with ``row_level_security: {shared_read: {columns, exists}}`` is
     also readable by other sessions when ``exists`` (a subquery over the named
@@ -1416,5 +1419,15 @@ def render_security_policy_script(schema: dict[str, dict], platform: str = "mssq
         ",\n".join(clauses),
         "    WITH (STATE = ON);",
         "GO",
+        "",
+        "-- The application connects as a database user in this role. The role reads",
+        "-- and writes rows but owns nothing, so it can neither alter a table nor turn",
+        "-- the security policy off.",
+        f"IF DATABASE_PRINCIPAL_ID(N'{APP_ROLE}') IS NULL",
+        f"    CREATE ROLE [{APP_ROLE}];",
+        "GO",
     ]
+    for sch in sorted({doc["table"].get("schema", "dbo") for doc in schema.values()}):
+        lines.append(f"GRANT SELECT, INSERT, UPDATE, DELETE ON SCHEMA::[{sch}] TO [{APP_ROLE}];")
+    lines.append("GO")
     return "\n".join(lines) + "\n"

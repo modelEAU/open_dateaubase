@@ -17,9 +17,9 @@ services:
     environment:
       ACCEPT_EULA: "Y"
       MSSQL_PID: "Developer"
-    # SA password comes from DB_PASSWORD in env_file. Compose-level ${} interpolation
+    # SA password comes from DB_ADMIN_PASSWORD in env_file. Compose-level ${} interpolation
     # reads only the optional .env (stack name + host ports, see .env.stack.example).
-    entrypoint: ["/bin/bash", "-c", "MSSQL_SA_PASSWORD=\"$$DB_PASSWORD\" exec /opt/mssql/bin/launch_sqlservr.sh /opt/mssql/bin/sqlservr"]
+    entrypoint: ["/bin/bash", "-c", "MSSQL_SA_PASSWORD=\"$$DB_ADMIN_PASSWORD\" exec /opt/mssql/bin/launch_sqlservr.sh /opt/mssql/bin/sqlservr"]
     ports:
       - "127.0.0.1:${HOST_DB_PORT:-14330}:1433"
     volumes:
@@ -49,14 +49,21 @@ services:
       SQLCMD=/opt/mssql-tools18/bin/sqlcmd
       [ -x "$$SQLCMD" ] || SQLCMD=/opt/mssql-tools/bin/sqlcmd
 
+      # The API logs in as DB_USER, a login of its own; SA keeps DB_ADMIN_PASSWORD.
+      if [ -z "$${DB_ADMIN_PASSWORD:-}" ] || [ "$$DB_USER" = "SA" ] || [ "$$DB_PASSWORD" = "$$DB_ADMIN_PASSWORD" ]; then
+        echo "Set DB_ADMIN_PASSWORD for SA, and DB_USER/DB_PASSWORD for a separate API login, in .env.docker (see .env.docker.example)." >&2
+        exit 1
+      fi
+      case "$$DB_PASSWORD" in *"'"'"'"*) echo "DB_PASSWORD must not contain a single quote." >&2; exit 1 ;; esac
+
       echo "Waiting for SQL Server..."
       for i in $$(seq 1 60); do
-        "$$SQLCMD" -S db,1433 -U SA -P "$$DB_PASSWORD" -Q "SELECT 1" > /dev/null 2>&1 && break
+        "$$SQLCMD" -S db,1433 -U SA -P "$$DB_ADMIN_PASSWORD" -Q "SELECT 1" > /dev/null 2>&1 && break
         sleep 2
       done
 
       # Check if DB is already initialised; skip if so
-      INITIALIZED=$$("$$SQLCMD" -S db,1433 -U SA -P "$$DB_PASSWORD" -h-1 \
+      INITIALIZED=$$("$$SQLCMD" -S db,1433 -U SA -P "$$DB_ADMIN_PASSWORD" -h-1 \
         -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM sys.databases WHERE name = '"'"'open_dateaubase'"'"'" \
         2>/dev/null | tr -d " \r\n")
       if [ "$$INITIALIZED" = "1" ]; then
@@ -65,12 +72,14 @@ services:
       fi
 
       echo "Running init.sql..."
-      "$$SQLCMD" -S db,1433 -U SA -P "$$DB_PASSWORD" -b -V 11 -r 1 -I -i /sql/init.sql
+      "$$SQLCMD" -S db,1433 -U SA -P "$$DB_ADMIN_PASSWORD" -b -V 11 -r 1 -I -i /sql/init.sql
+      API_LOGIN="$$DB_USER" API_PASSWORD="$$DB_PASSWORD" \
+        "$$SQLCMD" -S db,1433 -U SA -P "$$DB_ADMIN_PASSWORD" -b -I -i /sql/api_login_mssql.sql
 
       # Dev auto-login: register API_SERVICE_TOKEN as a service token of the demo organization.
       if [ -n "$${API_SERVICE_TOKEN:-}" ]; then
         TOKEN_HASH=$$(printf "%s" "$$API_SERVICE_TOKEN" | sha256sum | cut -d" " -f1)
-        "$$SQLCMD" -S db,1433 -U SA -P "$$DB_PASSWORD" -d open_dateaubase -b -I -Q \
+        "$$SQLCMD" -S db,1433 -U SA -P "$$DB_ADMIN_PASSWORD" -d open_dateaubase -b -I -Q \
           "INSERT INTO dbo.ServiceToken (Organization_ID, Label, TokenHash) SELECT Organization_ID, N'"'"'dev auto-login'"'"', '"'"'$$TOKEN_HASH'"'"' FROM dbo.Organization WHERE Name = N'"'"'modelEAU'"'"';"
       fi
       echo "Done."
