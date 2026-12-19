@@ -1,0 +1,60 @@
+# Runs the stack on PostgreSQL instead of SQL Server:
+#   docker compose -f docker-compose.yml -f docker-compose.postgres.yml up --build -d
+# The database starts empty of organizations and the app opens on setup.
+# DB_PASSWORD in .env.docker is the password of both the postgres owner and the
+# API's login, which belongs to dateaubase_app and so is held to row-level security.
+
+services:
+  db:
+    image: postgres:17
+    platform: !reset null
+    env_file:
+      - .env.docker
+    environment: !override
+      POSTGRES_DB: open_dateaubase
+    entrypoint: !override ["/bin/bash", "-c", "POSTGRES_PASSWORD=\"$$DB_PASSWORD\" exec docker-entrypoint.sh postgres"]
+    ports: !override
+      - "127.0.0.1:${HOST_DB_PORT:-15432}:5432"
+    volumes: !override
+      - postgres17_data:/var/lib/postgresql/data
+
+  db-init:
+    image: postgres:17
+    platform: !reset null
+    environment: !override {}
+    volumes: !override
+      - ./sql:/sql
+      - ./sql_generation_scripts:/sql_generation_scripts
+    entrypoint: !override
+      - /bin/bash
+      - -c
+      - |
+        set -euo pipefail
+        export PGHOST=db PGUSER=postgres PGDATABASE=open_dateaubase PGPASSWORD="$$DB_PASSWORD"
+
+        echo "Waiting for PostgreSQL..."
+        for i in $$(seq 1 60); do
+          pg_isready -q && psql -qtAc "SELECT 1" > /dev/null 2>&1 && break
+          sleep 2
+        done
+
+        if [ "$$(psql -qtAc "SELECT to_regclass('dbo.\"SchemaVersion\"') IS NOT NULL")" = "t" ]; then
+          echo "Database already initialized, skipping."
+          exit 0
+        fi
+
+        echo "Running init_postgres.sql..."
+        psql -q -v ON_ERROR_STOP=1 -f /sql/init_postgres.sql
+        psql -q -v ON_ERROR_STOP=1 -v login=dateaubase_api -v password="$$DB_PASSWORD" <<'SQL'
+        CREATE ROLE :"login" LOGIN PASSWORD :'password' IN ROLE dateaubase_app;
+        SQL
+        echo "Done."
+
+  api:
+    environment:
+      DB_PLATFORM: postgres
+      DB_PORT: "5432"
+      DB_USER: dateaubase_api
+
+volumes:
+  postgres17_data:

@@ -11,6 +11,8 @@ These tests run without a database and validate:
 import re
 from pathlib import Path
 
+import pytest
+
 
 REPO_ROOT = Path(__file__).parent.parent.parent
 TABLES_DIR = REPO_ROOT / "schema_dictionary" / "tables"
@@ -336,3 +338,51 @@ def test_generated_artifacts_match_committed_files(tmp_path: Path) -> None:
         "Committed generated artifacts are stale — re-run scripts/generate_from_yaml.py:\n"
         + "\n".join(diffs)
     )
+
+
+# ---------------------------------------------------------------------------
+# Test 8: Committed SQL scripts are fresh, and each init script loads them
+# ---------------------------------------------------------------------------
+
+_INIT_SCRIPTS = {"mssql": REPO_ROOT / "sql" / "init.sql", "postgres": REPO_ROOT / "sql" / "init_postgres.sql"}
+
+
+def _without_timestamp(script: str) -> str:
+    return re.sub(r"^-- Generated: .*$", "", script, flags=re.MULTILINE)
+
+
+@pytest.mark.parametrize("platform", sorted(_INIT_SCRIPTS))
+def test_committed_sql_scripts_match_a_fresh_generation(tmp_path: Path, platform: str) -> None:
+    import sys
+
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    from generate_from_yaml import generate_all_from_yaml
+
+    version = _schema_version()
+    sql_dir = tmp_path / "sql"
+    generate_all_from_yaml(
+        tables_dir=TABLES_DIR,
+        views_dir=VIEWS_DIR,
+        docs_dir=tmp_path / "docs",
+        assets_dir=tmp_path / "assets",
+        sql_dir=sql_dir,
+        platform=platform,
+        version=version,
+    )
+
+    stale = []
+    for generated in sorted(sql_dir.glob(f"v{version}_*_{platform}.sql")):
+        committed = REPO_ROOT / "sql_generation_scripts" / generated.name
+        if not committed.exists() or _without_timestamp(committed.read_text(encoding="utf-8")) != _without_timestamp(
+            generated.read_text(encoding="utf-8")
+        ):
+            stale.append(generated.name)
+    assert stale == [], f"Re-run scripts/generate_from_yaml.py for {platform}: {stale} missing or stale"
+
+
+@pytest.mark.parametrize("platform", sorted(_INIT_SCRIPTS))
+def test_the_init_script_loads_this_versions_scripts(platform: str) -> None:
+    init = _INIT_SCRIPTS[platform].read_text(encoding="utf-8")
+    version = _schema_version()
+    loaded = re.findall(r"^(?::r|\\i) /sql_generation_scripts/(\S+)$", init, flags=re.MULTILINE)
+    assert loaded == [f"v{version}_{kind}_{platform}.sql" for kind in ("create", "seed", "security")]
