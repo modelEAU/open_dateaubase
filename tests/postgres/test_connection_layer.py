@@ -41,6 +41,17 @@ def test_a_connection_returned_to_the_pool_carries_no_stamp(api_db, sites):
         reused.close()
 
 
+def test_a_statement_repeated_across_many_committed_checkouts_keeps_running(api_db, sites):
+    org_id, name = next(iter(sites.items()))
+    for _ in range(12):
+        conn = api_db.get_connection(org_id)
+        try:
+            assert _site_names(conn) == [name]
+            conn.commit()
+        finally:
+            conn.close()
+
+
 def test_the_organization_cannot_be_restamped(api_db, sites):
     first, second = list(sites)
     conn = api_db.get_connection(first)

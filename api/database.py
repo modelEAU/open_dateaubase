@@ -113,7 +113,12 @@ def get_engine() -> Engine:
     global _engine
     if _engine is None:
         _assert_configured()
-        driver_options = {"fast_executemany": True} if platform() == "mssql" else {}
+        if platform() == "mssql":
+            driver_options: dict = {"fast_executemany": True}
+        else:
+            # DISCARD ALL at check-in drops server-side prepared statements, and
+            # psycopg notices only the first one per connection: let it prepare none.
+            driver_options = {"connect_args": {"prepare_threshold": None}}
         _engine = create_engine(
             _engine_url(),
             pool_pre_ping=True,  # validate a pooled connection before handing it out
