@@ -30,7 +30,7 @@ jobs:
         run: uv sync --frozen --all-extras
 
       - name: Run unit, contract, and app tests
-        run: uv run pytest -m "not db and not tenancy and not browser" --strict-markers --tb=short -q
+        run: uv run pytest -m "not db and not tenancy and not browser and not postgres" --strict-markers --tb=short -q
 
       - name: Validate YAML schema
         run: |
@@ -212,7 +212,7 @@ jobs:
         run: uv sync --frozen --all-extras
 
       - name: Run unit, contract, and app tests
-        run: uv run pytest -m "not db and not tenancy and not browser" --strict-markers --tb=short -q
+        run: uv run pytest -m "not db and not tenancy and not browser and not postgres" --strict-markers --tb=short -q
 
   postgres-ddl-validation:
     runs-on: ubuntu-latest
@@ -278,3 +278,11 @@ jobs:
             -f "/tmp/pg_sql/v${SCHEMA_VERSION}_seed_postgres.sql"
           psql -h 127.0.0.1 -p 5432 -U postgres -d open_dateaubase -v ON_ERROR_STOP=1 \
             -f "/tmp/pg_sql/v${SCHEMA_VERSION}_security_postgres.sql"
+
+      - name: Check row-level security as the application role
+        env:
+          PG_HOST: 127.0.0.1
+          PG_PORT: "5432"
+          PG_USER: postgres
+          PG_PASSWORD: StrongPwd123!
+        run: uv run pytest tests/postgres -m postgres --strict-markers --tb=short -q

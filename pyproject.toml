@@ -29,11 +29,13 @@ test = [
 ]
 db = [
     "pyodbc>=5.1",
+    "psycopg[binary]>=3.2",
 ]
 api = [
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.32.0",
     "pyodbc>=5.1",
+    "psycopg[binary]>=3.2",
     "sqlalchemy>=2.0",
     "python-dotenv>=1.0.0",
     "pillow>=10.0.0",
@@ -64,6 +66,7 @@ markers = [
     "db: requires running MSSQL Docker container",
     "browser: requires running app+API+seeded DB (tests/e2e, opt-in via -m browser)",
     "tenancy: row-level security checks against the dev SQL Server container (tests/tenancy)",
+    "postgres: checks against a PostgreSQL server (tests/postgres, skipped when PG_HOST is unreachable)",
     "unit: mark test as unit test (fast, isolated)",
     "integration: mark test as integration test (slower, uses multiple modules)",
     "slow: mark test as slow running",
