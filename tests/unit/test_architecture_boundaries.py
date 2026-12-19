@@ -12,6 +12,7 @@ Verifies:
   ``transaction`` block is the unit of work, never a repository call.
 - Every ``get_db`` dependency ends before the response is sent, so a failed
   commit reaches the client as an error.
+- Only the database layer imports a database driver.
 - Only the database layer sets the organization and user a connection acts for:
   PostgreSQL lets any session change ``app.org_id``, so nothing else may name it.
 """
@@ -168,6 +169,23 @@ def test_every_get_db_dependency_ends_before_the_response() -> None:
         'Depends(get_db) needs scope="function" so the commit runs before the response: '
         f"{offenders}"
     )
+
+
+_DRIVERS = ("pyodbc", "psycopg", "psycopg2")
+
+
+def test_only_the_database_layer_imports_a_driver() -> None:
+    offenders: list[str] = []
+    for root in ("api", "src", "app"):
+        for path in sorted((REPO_ROOT / root).rglob("*.py")):
+            if path in DATABASE_LAYER:
+                continue
+            offenders.extend(
+                f"{path.relative_to(REPO_ROOT)} imports {target}"
+                for target in _imported_targets(_parse(path))
+                if target.split(".")[0] in _DRIVERS
+            )
+    assert not offenders, f"Only api/database.py and api/dialect.py may import a database driver; found: {offenders}"
 
 
 _SESSION_STAMP_MARKERS = ("app.org_id", "app.user_id", "set_config", "sp_set_session_context")
