@@ -35,11 +35,14 @@
 --
 -- Laboratories, binning axes (with their bins) and watersheds (with their land
 -- use and hydrological characteristics) belong to an organization, and are
--- unique by name within it. Each goes to the one organization whose rows use
--- it (analysis series and lab analyses; axis assignments; sites, also those of
--- sub-watersheds), or to the founding organization when none does. A row used
--- by several organizations stops the migration: giving it to one would hide it
--- from the others. A watershed now needs a name; one without stops the migration.
+-- unique by name within it. Each organization whose rows use one gets its own:
+-- the row itself goes to the lowest-numbered of them (a laboratory at a site:
+-- the site's organization), each other organization gets a copy, and its rows
+-- (analysis series and lab analyses; axis assignments, vectors and matrices;
+-- sites, also those of sub-watersheds) are repointed to it. A copied
+-- laboratory has no site; a copied watershed hangs under its organization's
+-- copy of the parent. A row no one uses goes to the founding organization. A
+-- watershed now needs a name; one without stops the migration.
 --
 -- Procedures belong to an organization or, with no OrgId, are shared by every
 -- organization and changed by none; existing procedures stay shared. A
@@ -228,7 +231,9 @@ IF COL_LENGTH(N'dbo.Procedures', N'OrgId') IS NULL
         [OwnerAccount_ID] INT NULL DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int);
 GO
 
--- The organizations whose rows use each laboratory, axis and watershed.
+-- The organizations whose rows use each laboratory, axis and watershed. A
+-- watershed is used by the sites of its whole subtree; an axis also by the
+-- vectors and matrices recorded on its bins.
 WITH tree AS (
     SELECT [Watershed_ID] AS [root], [Watershed_ID] AS [node] FROM [dbo].[Watershed]
     UNION ALL
@@ -239,21 +244,13 @@ SELECT DISTINCT [tbl], [id], [OrgId] INTO #users FROM (
     UNION ALL SELECT N'Laboratory', [Laboratory_ID], [OrgId] FROM [dbo].[LabAnalysis] WHERE [Laboratory_ID] IS NOT NULL
     UNION ALL SELECT N'ValueBinningAxis', [ValueBinningAxis_ID], [OrgId] FROM [dbo].[AnalysisSeriesAxis]
     UNION ALL SELECT N'ValueBinningAxis', [ValueBinningAxis_ID], [OrgId] FROM [dbo].[ChannelAxis]
+    UNION ALL SELECT N'ValueBinningAxis', b.[ValueBinningAxis_ID], o.[OrgId] FROM [dbo].[ValueVector] v
+        JOIN [dbo].[ValueBin] b ON b.[ValueBin_ID] = v.[ValueBin_ID] JOIN [dbo].[Observation] o ON o.[Observation_ID] = v.[Observation_ID]
+    UNION ALL SELECT N'ValueBinningAxis', b.[ValueBinningAxis_ID], o.[OrgId] FROM [dbo].[ValueMatrix] v
+        JOIN [dbo].[ValueBin] b ON b.[ValueBin_ID] IN (v.[RowValueBin_ID], v.[ColValueBin_ID]) JOIN [dbo].[Observation] o ON o.[Observation_ID] = v.[Observation_ID]
     UNION ALL SELECT N'Watershed', t.[root], s.[OrgId] FROM tree t JOIN [dbo].[Site] s ON s.[Watershed_ID] = t.[node]
-) AS used;
-GO
-
-DECLARE @shared NVARCHAR(MAX) = (
-    SELECT STRING_AGG(CONCAT([tbl], N' ', [id]), N', ') WITHIN GROUP (ORDER BY [tbl], [id])
-    FROM (SELECT [tbl], [id] FROM #users GROUP BY [tbl], [id] HAVING COUNT(*) > 1) AS many
-);
-IF @shared IS NOT NULL
-BEGIN
-    DECLARE @message NVARCHAR(2048) = LEFT(
-        N'Rows used by more than one organization: ' + @shared
-        + N'. Give each organization its own row, then migrate again.', 2048);
-    THROW 51000, @message, 1;
-END
+) AS used
+OPTION (MAXRECURSION 0);
 GO
 
 DECLARE @unnamed NVARCHAR(MAX) = (
@@ -271,21 +268,122 @@ BEGIN
 END
 GO
 
+-- Each organization that uses a row gets one: the original goes to the
+-- lowest-numbered of them (a laboratory at a site: the site's organization; a
+-- row no one uses: the founding organization), every other one gets a copy,
+-- and its rows are repointed to its copy.
 DECLARE @founder INT = (SELECT MIN([Organization_ID]) FROM [dbo].[Organization]);
 
-UPDATE l SET l.[OrgId] = COALESCE(u.[OrgId], @founder)
-FROM [dbo].[Laboratory] l LEFT JOIN #users u ON u.[tbl] = N'Laboratory' AND u.[id] = l.[Laboratory_ID]
-WHERE l.[OrgId] IS NULL;
+UPDATE l SET l.[OrgId] = COALESCE(s.[OrgId], u.[OrgId], @founder)
+FROM [dbo].[Laboratory] l
+LEFT JOIN [dbo].[Site] s ON s.[Site_ID] = l.[Site_ID]
+OUTER APPLY (SELECT MIN([OrgId]) AS [OrgId] FROM #users WHERE [tbl] = N'Laboratory' AND [id] = l.[Laboratory_ID]) u;
+
+CREATE TABLE #lab_map ([old_id] INT, [OrgId] INT, [new_id] INT);
+MERGE [dbo].[Laboratory] AS l
+USING (
+    SELECT x.[Laboratory_ID], x.[Name], x.[Description], u.[OrgId]
+    FROM #users u JOIN [dbo].[Laboratory] x ON x.[Laboratory_ID] = u.[id]
+    WHERE u.[tbl] = N'Laboratory' AND u.[OrgId] <> x.[OrgId]
+) AS src ON 1 = 0
+WHEN NOT MATCHED THEN INSERT ([Name], [Description], [OrgId]) VALUES (src.[Name], src.[Description], src.[OrgId])
+OUTPUT src.[Laboratory_ID], src.[OrgId], inserted.[Laboratory_ID] INTO #lab_map;
+
+UPDATE t SET t.[Laboratory_ID] = m.[new_id]
+FROM [dbo].[AnalysisSeries] t JOIN #lab_map m ON m.[old_id] = t.[Laboratory_ID] AND m.[OrgId] = t.[OrgId];
+UPDATE t SET t.[Laboratory_ID] = m.[new_id]
+FROM [dbo].[LabAnalysis] t JOIN #lab_map m ON m.[old_id] = t.[Laboratory_ID] AND m.[OrgId] = t.[OrgId];
 
 UPDATE a SET a.[OrgId] = COALESCE(u.[OrgId], @founder)
-FROM [dbo].[ValueBinningAxis] a LEFT JOIN #users u ON u.[tbl] = N'ValueBinningAxis' AND u.[id] = a.[ValueBinningAxis_ID]
-WHERE a.[OrgId] IS NULL;
+FROM [dbo].[ValueBinningAxis] a
+OUTER APPLY (SELECT MIN([OrgId]) AS [OrgId] FROM #users WHERE [tbl] = N'ValueBinningAxis' AND [id] = a.[ValueBinningAxis_ID]) u;
 
-UPDATE w SET w.[OrgId] = COALESCE(u.[OrgId], @founder)
-FROM [dbo].[Watershed] w LEFT JOIN #users u ON u.[tbl] = N'Watershed' AND u.[id] = w.[Watershed_ID]
-WHERE w.[OrgId] IS NULL;
+CREATE TABLE #axis_map ([old_id] INT, [OrgId] INT, [new_id] INT);
+MERGE [dbo].[ValueBinningAxis] AS a
+USING (
+    SELECT x.[ValueBinningAxis_ID], x.[Name], x.[Description], x.[NumberOfBins], x.[Unit_ID], x.[BinKind_ID], u.[OrgId]
+    FROM #users u JOIN [dbo].[ValueBinningAxis] x ON x.[ValueBinningAxis_ID] = u.[id]
+    WHERE u.[tbl] = N'ValueBinningAxis' AND u.[OrgId] <> x.[OrgId]
+) AS src ON 1 = 0
+WHEN NOT MATCHED THEN
+    INSERT ([Name], [Description], [NumberOfBins], [Unit_ID], [BinKind_ID], [OrgId])
+    VALUES (src.[Name], src.[Description], src.[NumberOfBins], src.[Unit_ID], src.[BinKind_ID], src.[OrgId])
+OUTPUT src.[ValueBinningAxis_ID], src.[OrgId], inserted.[ValueBinningAxis_ID] INTO #axis_map;
 
-DROP TABLE #users;
+CREATE TABLE #bin_map ([old_id] INT, [OrgId] INT, [new_id] INT);
+MERGE [dbo].[ValueBin] AS b
+USING (
+    SELECT x.[ValueBin_ID], m.[new_id] AS [axis], m.[OrgId], x.[BinIndex], x.[LowerBound], x.[UpperBound], x.[NominalValue]
+    FROM [dbo].[ValueBin] x JOIN #axis_map m ON m.[old_id] = x.[ValueBinningAxis_ID]
+) AS src ON 1 = 0
+WHEN NOT MATCHED THEN
+    INSERT ([ValueBinningAxis_ID], [BinIndex], [LowerBound], [UpperBound], [NominalValue])
+    VALUES (src.[axis], src.[BinIndex], src.[LowerBound], src.[UpperBound], src.[NominalValue])
+OUTPUT src.[ValueBin_ID], src.[OrgId], inserted.[ValueBin_ID] INTO #bin_map;
+
+UPDATE t SET t.[ValueBinningAxis_ID] = m.[new_id]
+FROM [dbo].[AnalysisSeriesAxis] t JOIN #axis_map m ON m.[old_id] = t.[ValueBinningAxis_ID] AND m.[OrgId] = t.[OrgId];
+UPDATE t SET t.[ValueBinningAxis_ID] = m.[new_id]
+FROM [dbo].[ChannelAxis] t JOIN #axis_map m ON m.[old_id] = t.[ValueBinningAxis_ID] AND m.[OrgId] = t.[OrgId];
+UPDATE v SET v.[ValueBin_ID] = m.[new_id]
+FROM [dbo].[ValueVector] v JOIN [dbo].[Observation] o ON o.[Observation_ID] = v.[Observation_ID]
+JOIN #bin_map m ON m.[old_id] = v.[ValueBin_ID] AND m.[OrgId] = o.[OrgId];
+UPDATE v SET v.[RowValueBin_ID] = m.[new_id]
+FROM [dbo].[ValueMatrix] v JOIN [dbo].[Observation] o ON o.[Observation_ID] = v.[Observation_ID]
+JOIN #bin_map m ON m.[old_id] = v.[RowValueBin_ID] AND m.[OrgId] = o.[OrgId];
+UPDATE v SET v.[ColValueBin_ID] = m.[new_id]
+FROM [dbo].[ValueMatrix] v JOIN [dbo].[Observation] o ON o.[Observation_ID] = v.[Observation_ID]
+JOIN #bin_map m ON m.[old_id] = v.[ColValueBin_ID] AND m.[OrgId] = o.[OrgId];
+
+-- A watershed no site uses follows its parent's organization.
+SELECT [id], [OrgId] INTO #sheds FROM #users WHERE [tbl] = N'Watershed';
+WHILE 1 = 1
+BEGIN
+    INSERT INTO #sheds ([id], [OrgId])
+    SELECT w.[Watershed_ID], COALESCE(p.[OrgId], @founder)
+    FROM [dbo].[Watershed] w
+    OUTER APPLY (SELECT MIN([OrgId]) AS [OrgId] FROM #sheds WHERE [id] = w.[ParentWatershed_ID]) p
+    WHERE NOT EXISTS (SELECT 1 FROM #sheds s WHERE s.[id] = w.[Watershed_ID])
+      AND (w.[ParentWatershed_ID] IS NULL OR p.[OrgId] IS NOT NULL);
+    IF @@ROWCOUNT = 0 BREAK;
+END;
+
+UPDATE w SET w.[OrgId] = o.[OrgId]
+FROM [dbo].[Watershed] w JOIN (SELECT [id], MIN([OrgId]) AS [OrgId] FROM #sheds GROUP BY [id]) o ON o.[id] = w.[Watershed_ID];
+
+CREATE TABLE #shed_map ([old_id] INT, [OrgId] INT, [new_id] INT);
+INSERT INTO #shed_map SELECT [Watershed_ID], [OrgId], [Watershed_ID] FROM [dbo].[Watershed];
+MERGE [dbo].[Watershed] AS w
+USING (
+    SELECT x.[Watershed_ID], x.[Name], x.[Description], x.[SurfaceArea], x.[ConcentrationTime], x.[ImperviousSurface],
+           x.[GeometryGeoJSON], s.[OrgId]
+    FROM #sheds s JOIN [dbo].[Watershed] x ON x.[Watershed_ID] = s.[id]
+    WHERE s.[OrgId] <> x.[OrgId]
+) AS src ON 1 = 0
+WHEN NOT MATCHED THEN
+    INSERT ([Name], [Description], [SurfaceArea], [ConcentrationTime], [ImperviousSurface], [GeometryGeoJSON], [OrgId])
+    VALUES (src.[Name], src.[Description], src.[SurfaceArea], src.[ConcentrationTime], src.[ImperviousSurface],
+            src.[GeometryGeoJSON], src.[OrgId])
+OUTPUT src.[Watershed_ID], src.[OrgId], inserted.[Watershed_ID] INTO #shed_map;
+
+UPDATE w SET w.[ParentWatershed_ID] = parent.[new_id]
+FROM [dbo].[Watershed] w
+JOIN #shed_map m ON m.[new_id] = w.[Watershed_ID]
+JOIN [dbo].[Watershed] original ON original.[Watershed_ID] = m.[old_id]
+JOIN #shed_map parent ON parent.[old_id] = original.[ParentWatershed_ID] AND parent.[OrgId] = m.[OrgId];
+
+UPDATE s SET s.[Watershed_ID] = m.[new_id]
+FROM [dbo].[Site] s JOIN #shed_map m ON m.[old_id] = s.[Watershed_ID] AND m.[OrgId] = s.[OrgId];
+
+INSERT INTO [dbo].[LandUse] ([Watershed_ID], [Commercial], [GreenSpaces], [Industrial], [Institutional], [Residential], [Agricultural], [Recreational])
+SELECT m.[new_id], x.[Commercial], x.[GreenSpaces], x.[Industrial], x.[Institutional], x.[Residential], x.[Agricultural], x.[Recreational]
+FROM [dbo].[LandUse] x JOIN #shed_map m ON m.[old_id] = x.[Watershed_ID] AND m.[new_id] <> m.[old_id];
+
+INSERT INTO [dbo].[HydrologicalCharacteristics] ([Watershed_ID], [UrbanArea], [Forest], [Wetlands], [Cropland], [Meadow], [Grassland])
+SELECT m.[new_id], x.[UrbanArea], x.[Forest], x.[Wetlands], x.[Cropland], x.[Meadow], x.[Grassland]
+FROM [dbo].[HydrologicalCharacteristics] x JOIN #shed_map m ON m.[old_id] = x.[Watershed_ID] AND m.[new_id] <> m.[old_id];
+
+DROP TABLE #users, #lab_map, #axis_map, #bin_map, #sheds, #shed_map;
 GO
 
 ALTER TABLE [dbo].[Laboratory] ALTER COLUMN [OrgId] INT NOT NULL;

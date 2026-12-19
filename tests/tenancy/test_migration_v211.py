@@ -154,24 +154,80 @@ def test_rows_go_to_the_organization_that_uses_them(scratch_db):  # noqa: F811
     ]
 
 
-def test_a_row_used_by_two_organizations_stops_the_migration(scratch_db):  # noqa: F811
+SHARED_ROWS = (
+    STEPS
+    + """
+    INSERT INTO dbo.Organization (Name) VALUES (N'Other');
+    INSERT INTO dbo.Laboratory (Name) VALUES (N'Shared');
+    INSERT INTO dbo.ValueBinningAxis (Name, NumberOfBins, Unit_ID) VALUES (N'Size', 2, 1);
+    INSERT INTO dbo.ValueBin (ValueBinningAxis_ID, BinIndex, NominalValue) VALUES (1, 0, 1.0), (1, 1, 2.0);
+    INSERT INTO dbo.Watershed (Name) VALUES (N'Basin');
+    INSERT INTO dbo.Watershed (Name, ParentWatershed_ID) VALUES (N'Creek', 1), (N'Brook', 1);
+    INSERT INTO dbo.Watershed (Name, ParentWatershed_ID) VALUES (N'Spring', 3);
+    INSERT INTO dbo.LandUse (Watershed_ID, Residential) VALUES (1, 0.5);
+    INSERT INTO dbo.Procedures (ProcedureName) VALUES (N'Calibrate');
+    INSERT INTO dbo.EquipmentModel (EquipmentModel) VALUES (N'Probe');
+    INSERT INTO dbo.EquipmentModelHasProcedures (EquipmentModel_ID, Procedure_ID) VALUES (1, 1);
+    EXEC sp_set_session_context N'OrgId', 1;
+    INSERT INTO dbo.Stream (StreamKind_ID) VALUES (2);
+    DECLARE @series1 INT = SCOPE_IDENTITY();
+    INSERT INTO dbo.AnalysisSeries (Stream_ID, Name, Parameter_ID, Unit_ID, Laboratory_ID) VALUES (@series1, N'COD', 1, 1, 1);
+    INSERT INTO dbo.AnalysisSeriesAxis (AnalysisSeries_ID, AxisRole, ValueBinningAxis_ID) VALUES (@series1, 0, 1);
+    INSERT INTO dbo.Site (Name, Watershed_ID) VALUES (N'Ours', 2);
+    EXEC sp_set_session_context N'OrgId', 2;
+    INSERT INTO dbo.Stream (StreamKind_ID) VALUES (2);
+    DECLARE @series2 INT = SCOPE_IDENTITY();
+    INSERT INTO dbo.AnalysisSeries (Stream_ID, Name, Parameter_ID, Unit_ID, Laboratory_ID) VALUES (@series2, N'TSS', 1, 1, 1);
+    INSERT INTO dbo.AnalysisSeriesAxis (AnalysisSeries_ID, AxisRole, ValueBinningAxis_ID) VALUES (@series2, 0, 1);
+    INSERT INTO dbo.Site (Name, Watershed_ID) VALUES (N'Theirs', 3);
+    """
+)
+
+
+def test_each_organization_that_uses_a_row_gets_its_own_copy(scratch_db):  # noqa: F811
     old = _build(scratch_db, V2100)
-    _run(
-        old,
-        OWNED_ROWS
-        + """
-        EXEC sp_set_session_context N'OrgId', 1;
-        INSERT INTO dbo.Stream (StreamKind_ID) VALUES (2);
-        INSERT INTO dbo.AnalysisSeries (Stream_ID, Name, Parameter_ID, Unit_ID, Laboratory_ID) VALUES (SCOPE_IDENTITY(), N'TSS', 1, 1, 2);
-        """,
-    )
-    before = _schema(old)
+    _run(old, SHARED_ROWS)
 
-    with pytest.raises(pyodbc.Error, match=r"more than one organization: Laboratory 2\."):
-        _run(old, FORWARD)
+    _run(old, FORWARD)
 
-    assert _version(old) == "2.10.0"
-    assert _schema(old) == before
+    assert _all_rows(old, "SELECT Laboratory_ID, Name, OrgId FROM dbo.Laboratory ORDER BY 1") == [
+        (1, "Shared", 1),
+        (2, "Shared", 2),
+    ]
+    assert _all_rows(old, "SELECT Name, Laboratory_ID FROM dbo.AnalysisSeries ORDER BY Stream_ID") == [
+        ("COD", 1),
+        ("TSS", 2),
+    ]
+    assert _all_rows(old, "SELECT ValueBinningAxis_ID, Name, OrgId FROM dbo.ValueBinningAxis ORDER BY 1") == [
+        (1, "Size", 1),
+        (2, "Size", 2),
+    ]
+    assert _all_rows(old, "SELECT ValueBinningAxis_ID, BinIndex, NominalValue FROM dbo.ValueBin ORDER BY 1, 2") == [
+        (1, 0, 1.0),
+        (1, 1, 2.0),
+        (2, 0, 1.0),
+        (2, 1, 2.0),
+    ]
+    assert _all_rows(old, "SELECT OrgId, ValueBinningAxis_ID FROM dbo.AnalysisSeriesAxis ORDER BY 1") == [(1, 1), (2, 2)]
+    # The other organization's sub-watershed hangs under its own copy of the
+    # basin; an unused sub-watershed follows its parent.
+    assert _all_rows(old, "SELECT Watershed_ID, Name, OrgId, ParentWatershed_ID FROM dbo.Watershed ORDER BY 1") == [
+        (1, "Basin", 1, None),
+        (2, "Creek", 1, 1),
+        (3, "Brook", 2, 5),
+        (4, "Spring", 2, 3),
+        (5, "Basin", 2, None),
+    ]
+    assert _all_rows(old, "SELECT Name, Watershed_ID FROM dbo.Site ORDER BY Site_ID") == [("Ours", 2), ("Theirs", 3)]
+    assert _all_rows(old, "SELECT Watershed_ID, Residential FROM dbo.LandUse ORDER BY 1") == [(1, 0.5), (5, 0.5)]
+    # Existing model-procedure links are shared, like their procedures.
+    assert _all_rows(old, "SELECT EquipmentModel_ID, Procedure_ID, OrgId FROM dbo.EquipmentModelHasProcedures") == [
+        (1, 1, None)
+    ]
+
+    _run(old, ROLLBACK)
+    assert _all_rows(old, "SELECT EquipmentModel_ID, Procedure_ID FROM dbo.EquipmentModelHasProcedures") == [(1, 1)]
+    assert _all_rows(old, "SELECT Name FROM dbo.Laboratory ORDER BY Laboratory_ID") == [("Shared",), ("Shared",)]
 
 
 def test_a_reference_to_another_organizations_row_stops_the_migration(scratch_db):  # noqa: F811
@@ -193,6 +249,29 @@ def test_a_reference_to_another_organizations_row_stops_the_migration(scratch_db
 
     assert _version(old) == "2.10.0"
     assert _schema(old) == before
+
+
+def test_rollback_merges_the_organizations_links_of_a_model(scratch_db):  # noqa: F811
+    old = _build(scratch_db, V2100)
+    _run(old, SHARED_ROWS)
+    _run(old, FORWARD)
+    _run(
+        old,
+        """
+        EXEC sp_set_session_context N'OrgId', 1;
+        INSERT INTO dbo.Procedures (ProcedureName) VALUES (N'Clean');
+        INSERT INTO dbo.EquipmentModelHasProcedures (EquipmentModel_ID, Procedure_ID) VALUES (1, 2);
+        EXEC sp_set_session_context N'OrgId', 2;
+        INSERT INTO dbo.EquipmentModelHasProcedures (EquipmentModel_ID, Procedure_ID) VALUES (1, 1);
+        """,
+    )
+
+    _run(old, ROLLBACK)
+
+    assert _all_rows(old, "SELECT EquipmentModel_ID, Procedure_ID FROM dbo.EquipmentModelHasProcedures ORDER BY 2") == [
+        (1, 1),
+        (1, 2),
+    ]
 
 
 def test_rollback_returns_the_manual_location_to_its_model(scratch_db):  # noqa: F811
