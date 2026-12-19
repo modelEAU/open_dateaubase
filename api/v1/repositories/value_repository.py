@@ -473,7 +473,6 @@ def insert_scalar_values(
     cursor.execute("IF OBJECT_ID('tempdb..#obs_stage') IS NOT NULL DROP TABLE #obs_stage")
     cursor.execute("""
         CREATE TABLE #obs_stage (
-            row_num  INT            NOT NULL,
             ts       DATETIME2      NOT NULL,
             val      FLOAT              NULL,
             qc       INT                NULL
@@ -481,11 +480,8 @@ def insert_scalar_values(
     """)
 
     cursor.executemany(
-        "INSERT INTO #obs_stage (row_num, ts, val, qc) VALUES (?, ?, ?, ?)",
-        [
-            (i, _utc_naive(v["timestamp"]), v["value"], v.get("quality_code"))
-            for i, v in enumerate(values)
-        ],
+        "INSERT INTO #obs_stage (ts, val, qc) VALUES (?, ?, ?)",
+        [(_utc_naive(v["timestamp"]), v["value"], v.get("quality_code")) for v in values],
     )
 
     # Remove any rows that already exist in Observation so the INSERT below
@@ -501,34 +497,30 @@ def insert_scalar_values(
         channel_id,
     )
 
-    cursor.execute("SELECT row_num FROM #obs_stage ORDER BY row_num")
-    remaining = [row[0] for row in cursor.fetchall()]
-
-    if not remaining:
-        conn.commit()
-        cursor.execute("DROP TABLE #obs_stage")
-        return 0
-
     cursor.execute(
         """
         INSERT INTO [dbo].[Observation] ([Channel_ID], [Timestamp], [ValueKind_ID])
-        OUTPUT INSERTED.[Observation_ID]
-        SELECT ?, ts, 1 FROM #obs_stage ORDER BY row_num
+        SELECT ?, ts, 1 FROM #obs_stage
         """,
         channel_id,
     )
-    obs_ids = [row[0] for row in cursor.fetchall()]
 
-    cursor.executemany(
-        "INSERT INTO [dbo].[Value] ([Observation_ID], [Value], [QualityCode]) VALUES (?, ?, ?)",
-        [
-            (obs_ids[j], values[remaining[j]]["value"], values[remaining[j]].get("quality_code"))
-            for j in range(len(obs_ids))
-        ],
+    # Each value reaches its observation through the (Channel, Timestamp, kind)
+    # key, never through the order in which the observation rows were inserted.
+    cursor.execute(
+        """
+        INSERT INTO [dbo].[Value] ([Observation_ID], [Value], [QualityCode])
+        SELECT o.[Observation_ID], s.val, s.qc
+        FROM #obs_stage s
+        JOIN [dbo].[Observation] o
+          ON o.[Channel_ID] = ? AND o.[Timestamp] = s.ts AND o.[ValueKind_ID] = 1
+        """,
+        channel_id,
     )
+    written = cursor.rowcount
     conn.commit()
     cursor.execute("DROP TABLE #obs_stage")
-    return len(obs_ids)
+    return written
 
 
 def insert_vector_values(
