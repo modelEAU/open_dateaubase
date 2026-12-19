@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import socket
+import urllib.parse
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -19,6 +20,9 @@ pyodbc = pytest.importorskip("pyodbc")
 
 from api import database  # noqa: E402  (sets pyodbc.pooling before any connect)
 from api.config import settings  # noqa: E402
+from api.dialect import Connection  # noqa: E402
+from sqlalchemy import create_engine  # noqa: E402
+from sqlalchemy.pool import NullPool  # noqa: E402
 from tests.tenancy.test_migration import _run  # noqa: E402
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -211,23 +215,35 @@ def db(odbc_str):
     name = assert_safe_test_db(f"records_{uuid.uuid4().hex[:8]}")
     master = pyodbc.connect(re.sub(r"DATABASE=[^;]*;", "DATABASE=master;", odbc_str), autocommit=True)
     created = False
+    engine = None
     conn = None
     try:
         master.execute(f"CREATE DATABASE [{name}]")
         created = True
-        conn = pyodbc.connect(re.sub(r"DATABASE=[^;]*;", f"DATABASE={name};", odbc_str), autocommit=True)
-        for script in _SCHEMA_SCRIPTS:
-            _run(conn, script)
-        _run(
-            conn,
-            "INSERT INTO dbo.Organization (Name) VALUES (N'Org'); EXEC sp_set_session_context N'OrgId', 1;"
-            "INSERT INTO dbo.Site (Name) VALUES (N'Site');",
+        db_str = re.sub(r"DATABASE=[^;]*;", f"DATABASE={name};", odbc_str)
+        raw = pyodbc.connect(db_str, autocommit=True)
+        try:
+            for script in _SCHEMA_SCRIPTS:
+                _run(raw, script)
+            _run(
+                raw,
+                "INSERT INTO dbo.Organization (Name) VALUES (N'Org'); EXEC sp_set_session_context N'OrgId', 1;"
+                "INSERT INTO dbo.Site (Name) VALUES (N'Site');",
+            )
+        finally:
+            raw.close()
+        engine = create_engine(
+            "mssql+pyodbc:///?odbc_connect=" + urllib.parse.quote_plus(db_str), poolclass=NullPool
         )
-        conn.autocommit = False
+        conn = Connection(engine.connect(), "mssql")
+        conn.execute("EXEC sp_set_session_context N'OrgId', 1")
+        conn.commit()
         yield conn
     finally:
         if conn is not None:
             conn.close()
+        if engine is not None:
+            engine.dispose()
         try:
             if created:
                 master.execute(f"ALTER DATABASE [{name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE")

@@ -21,6 +21,8 @@ def _load_schema_version() -> str:
 
 
 class Settings:
+    # "mssql" (SQL Server through pyodbc) or "postgres" (PostgreSQL through psycopg).
+    db_platform: str = os.getenv("DB_PLATFORM", "mssql")
     db_host: str = os.getenv("DB_HOST", "")
     db_port: int = int(os.getenv("DB_PORT", "1433"))
     db_name: str = os.getenv("DB_NAME", "")

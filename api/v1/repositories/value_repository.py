@@ -468,7 +468,6 @@ def insert_scalar_values(
         return 0
 
     cursor = conn.cursor()
-    cursor.fast_executemany = True
 
     cursor.execute("IF OBJECT_ID('tempdb..#obs_stage') IS NOT NULL DROP TABLE #obs_stage")
     cursor.execute("""
@@ -581,7 +580,6 @@ def insert_vector_values(
             all_vv_rows.append((obs_id, bin_id, value, quality_code))
 
     if all_vv_rows:
-        cursor.fast_executemany = True
         cursor.executemany(
             """
             INSERT INTO [dbo].[ValueVector]

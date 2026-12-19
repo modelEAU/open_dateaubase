@@ -3,8 +3,9 @@
 Connections are served from a process-wide SQLAlchemy ``QueuePool`` rather than
 opened per request. ``pool_pre_ping`` validates a pooled connection before
 handing it out (SQL Server idle-closes connections), and ``pool_recycle`` caps
-connection age. ``get_db()`` yields a raw DBAPI (pyodbc-compatible) connection,
-so repository code works on ``conn.cursor()`` directly.
+connection age. ``get_db()`` yields a :class:`api.dialect.Connection`, which
+runs the same T-SQL-quoted text on SQL Server (``DB_PLATFORM=mssql``, pyodbc)
+and PostgreSQL (``DB_PLATFORM=postgres``, psycopg).
 
 Closing a yielded connection returns it to the pool instead of tearing down the
 TCP/auth session, which is what eliminates the ~400ms cold-connect cost that was
@@ -14,11 +15,12 @@ Repositories never commit. The unit of work is the request: ``get_db`` commits
 once the endpoint returns and rolls back if it raises. Work outside a request
 runs inside ``transaction``.
 
-Each checkout is stamped read-only with the request's organization
-(``SESSION_CONTEXT(N'OrgId')``), which row-level security filters on. Each
-return to the pool runs ``sp_reset_connection`` to clear the stamp, so a reused
-connection never carries another organization's identity. ODBC driver-manager
-pooling is off: it hands back connections without resetting session state.
+Each checkout is stamped with the request's organization, which row-level
+security filters on: ``SESSION_CONTEXT(N'OrgId')`` (read-only) on SQL Server,
+the ``app.org_id`` setting on PostgreSQL. Each return to the pool clears the
+stamp (``sp_reset_connection`` / ``DISCARD ALL``), so a reused connection never
+carries another organization's identity. ODBC driver-manager pooling is off: it
+hands back connections without resetting session state.
 """
 
 from __future__ import annotations
@@ -26,22 +28,33 @@ from __future__ import annotations
 import time
 import urllib.parse
 from contextlib import contextmanager
-from collections.abc import Generator, Iterator
+from collections.abc import Generator
 
 from typing import cast
 
 import pyodbc
 from fastapi import HTTPException, Request
 from sqlalchemy import create_engine, event
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import URL, Engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from .config import settings
+from .dialect import PLATFORMS, Connection, Platform
 
 pyodbc.pooling = False
 
 # Process-wide engine, created lazily on first use (see get_engine).
 _engine: Engine | None = None
+
+# Session keys the stamp writes, per platform.
+_PG_SETTINGS = {"OrgId": "app.org_id", "UserId": "app.user_id"}
+
+
+def platform() -> Platform:
+    """The configured database platform."""
+    if settings.db_platform not in PLATFORMS:
+        raise RuntimeError(f"DB_PLATFORM must be one of {PLATFORMS}, got {settings.db_platform!r}.")
+    return cast(Platform, settings.db_platform)
 
 
 def _build_odbc_str() -> str:
@@ -59,6 +72,20 @@ def _build_odbc_str() -> str:
         "Encrypt=no;"
         "TrustServerCertificate=yes;"
         "Connection Timeout=10;"
+    )
+
+
+def _engine_url() -> str | URL:
+    if platform() == "mssql":
+        return "mssql+pyodbc:///?odbc_connect=" + urllib.parse.quote_plus(_build_odbc_str())
+    return URL.create(
+        "postgresql+psycopg",
+        username=settings.db_user,
+        password=settings.db_password,
+        host=settings.db_host,
+        port=settings.db_port,
+        database=settings.db_name,
+        query={"connect_timeout": "10"},
     )
 
 
@@ -86,34 +113,46 @@ def get_engine() -> Engine:
     global _engine
     if _engine is None:
         _assert_configured()
-        url = "mssql+pyodbc:///?odbc_connect=" + urllib.parse.quote_plus(_build_odbc_str())
+        driver_options = {"fast_executemany": True} if platform() == "mssql" else {}
         _engine = create_engine(
-            url,
+            _engine_url(),
             pool_pre_ping=True,  # validate a pooled connection before handing it out
             pool_size=5,
             max_overflow=10,
             pool_recycle=1800,  # recycle connections older than 30 min
             pool_timeout=30,
             pool_reset_on_return=None,  # replaced by _reset_session
+            **driver_options,
         )
         event.listen(_engine, "reset", _reset_session)
     return _engine
 
 
 def _reset_session(dbapi_conn, _record, reset_state) -> None:
-    """Clear session state, including the read-only OrgId stamp, before reuse."""
+    """Clear session state, including the OrgId stamp, before reuse."""
     if reset_state.terminate_only:
         return
-    cursor = dbapi_conn.cursor()
-    cursor.execute("{call sys.sp_reset_connection}")
-    cursor.close()
+    if platform() == "mssql":
+        cursor = dbapi_conn.cursor()
+        cursor.execute("{call sys.sp_reset_connection}")
+        cursor.close()
+        dbapi_conn.rollback()
+        return
+    # DISCARD ALL refuses to run inside a transaction block.
     dbapi_conn.rollback()
+    cursor = dbapi_conn.cursor()
+    dbapi_conn.autocommit = True
+    try:
+        cursor.execute("DISCARD ALL")
+    finally:
+        cursor.close()
+        dbapi_conn.autocommit = False
 
 
-def get_connection(org_id: int | None = None, user_id: int | None = None) -> pyodbc.Connection:
-    """Return a pooled raw DBAPI (pyodbc-compatible) connection.
+def get_connection(org_id: int | None = None, user_id: int | None = None) -> Connection:
+    """Return a pooled connection.
 
-    The connection is stamped read-only with ``org_id``; without one it sees no
+    The connection is stamped with ``org_id``; without one it sees no
     organization-owned rows. ``user_id``, when given, is stamped too and becomes
     the owner of the rows the session creates.
 
@@ -124,7 +163,7 @@ def get_connection(org_id: int | None = None, user_id: int | None = None) -> pyo
     """
     _assert_configured()
     try:
-        conn = get_engine().raw_connection()
+        conn = Connection(get_engine().connect(), platform())
     except SQLAlchemyError as exc:
         raise HTTPException(
             status_code=503,
@@ -135,13 +174,15 @@ def get_connection(org_id: int | None = None, user_id: int | None = None) -> pyo
             stamp_org(conn, org_id)
         if user_id is not None:
             _stamp(conn, "UserId", user_id)
+        # A PostgreSQL setting made in a transaction is undone if it rolls back.
+        conn.commit()
     except BaseException:
         conn.close()
         raise
-    return cast(pyodbc.Connection, conn)
+    return conn
 
 
-def stamp_org(conn, org_id: int) -> None:
+def stamp_org(conn: Connection, org_id: int) -> None:
     """Fix the session's organization for the rest of its checkout.
 
     The stamp is read-only: a second call on the same checkout fails.
@@ -149,14 +190,21 @@ def stamp_org(conn, org_id: int) -> None:
     _stamp(conn, "OrgId", org_id)
 
 
-def _stamp(conn, key: str, value: int) -> None:
+def _stamp(conn: Connection, key: str, value: int) -> None:
     cursor = conn.cursor()
-    cursor.execute("EXEC sp_set_session_context ?, ?, @read_only = 1", key, value)
+    if conn.platform == "mssql":
+        cursor.execute("EXEC sp_set_session_context ?, ?, @read_only = 1", key, value)
+    else:
+        name = _PG_SETTINGS[key]
+        current = cursor.execute("SELECT current_setting(?, true)", name).fetchone()
+        if current is not None and current[0]:
+            raise RuntimeError(f"{name} is already set on this connection; it cannot be changed.")
+        cursor.execute("SELECT set_config(?, ?, false)", name, str(value))
     cursor.close()
 
 
 @contextmanager
-def transaction(conn) -> Iterator:
+def transaction(conn: Connection) -> Generator[Connection]:
     """Run work on a connection no request owns as one all-or-nothing write.
 
     Commits once when the block ends, or rolls everything back if it raises.
@@ -170,24 +218,14 @@ def transaction(conn) -> Iterator:
 
 
 @contextmanager
-def savepoint(conn, name: str) -> Iterator:
+def savepoint(conn: Connection) -> Generator[Connection]:
     """Undo only this block's writes if it raises, leaving the enclosing unit of work open.
 
     For a write that may lose a race and be retried: rolling back the whole
     transaction would discard what the request wrote before it.
     """
-    if not name.isidentifier():
-        raise ValueError(f"Savepoint name must be an identifier, got {name!r}.")
-    cursor = conn.cursor()
-    # SAVE TRANSACTION does not open an implicit transaction; make sure one is open.
-    cursor.execute(f"IF @@TRANCOUNT = 0 BEGIN TRANSACTION; SAVE TRANSACTION [{name}];")
-    try:
+    with conn.sa_connection.begin_nested():
         yield conn
-    except BaseException:
-        cursor.execute(f"IF XACT_STATE() = 1 ROLLBACK TRANSACTION [{name}];")
-        raise
-    finally:
-        cursor.close()
 
 
 def get_db(request: Request = cast(Request, None)) -> Generator:

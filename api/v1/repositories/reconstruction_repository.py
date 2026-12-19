@@ -154,7 +154,7 @@ def _record(
     left_out: int | None = None,
 ) -> dict:
     resolved_left_out = int(method_parameters.get("left_out", 0)) if left_out is None else left_out
-    with savepoint(conn, "reconstruction"):
+    with savepoint(conn):
         cursor = conn.cursor()
         _assert_reconstructable_cursor(cursor, source_channel_id)
 
