@@ -198,8 +198,6 @@ def test_missing_row_is_left_to_the_endpoint():
         ("delete", "/api/v1/vocab/procedures/10"),
         ("patch", "/api/v1/value-binning-axes/10"),
         ("delete", "/api/v1/value-binning-axes/10"),
-        ("post", "/api/v1/equipment/models/1/procedures"),
-        ("delete", "/api/v1/equipment/models/1/procedures/10"),
     ],
 )
 def test_edit_routes_refuse_a_non_owner(method, path):
@@ -207,16 +205,10 @@ def test_edit_routes_refuse_a_non_owner(method, path):
     app.dependency_overrides[get_current_user] = lambda: principal
     app.dependency_overrides[get_db] = lambda: _conn_owning(2)
     try:
-        resp = getattr(TestClient(app), method)(path, **({} if method == "delete" else {"json": _BODIES.get(path, {})}))
+        resp = getattr(TestClient(app), method)(path, **({} if method == "delete" else {"json": {}}))
     finally:
         app.dependency_overrides.pop(get_db, None)
     assert resp.status_code == 403
-
-
-# Bodies the routes validate before their guard runs.
-_BODIES = {
-    "/api/v1/equipment/models/1/procedures": {"procedure_id": 10},
-}
 
 
 @pytest.mark.parametrize(
@@ -247,15 +239,48 @@ def test_admin_edits_the_organizations_own_procedure():
     check_procedure(SimpleNamespace(path_params={"procedure_id": 4}), _principal("admin"), _conn_owning(7))
 
 
-@pytest.mark.parametrize("owner, status", [(None, 403), (..., 404)])
-def test_model_links_only_the_organizations_own_procedures(as_user, owner, status):
-    app.dependency_overrides[get_current_user] = lambda: _principal("admin")
-    app.dependency_overrides[get_db] = lambda: _conn_owning(owner)
-    try:
-        resp = TestClient(app).post("/api/v1/equipment/models/1/procedures", json={"procedure_id": 4})
-    finally:
-        app.dependency_overrides.pop(get_db, None)
+@pytest.fixture
+def links(monkeypatch):
+    """Stub the model-procedure link lookups: ``links(procedure_org, link_orgs)``."""
+    from api.v1.repositories import equipment_repository, ownership_repository
+
+    def _set(procedure_org, link_orgs: list):
+        monkeypatch.setattr(ownership_repository, "get_row_org", lambda *a: procedure_org)
+        monkeypatch.setattr(equipment_repository, "model_procedure_link_orgs", lambda *a: link_orgs)
+        removed = MagicMock(return_value=True)
+        monkeypatch.setattr(equipment_repository, "remove_model_procedure", removed)
+        return removed
+
+    return _set
+
+
+@pytest.mark.parametrize("procedure_org", [(None,), (4,)])
+def test_member_links_a_curated_or_own_procedure_for_the_organization(as_user, links, procedure_org):
+    links(procedure_org, [])
+    resp = as_user(_principal("member")).post("/api/v1/equipment/models/1/procedures", json={"procedure_id": 4})
+    assert resp.status_code == 201
+    assert resp.json()["curated"] is False
+
+
+@pytest.mark.parametrize("procedure_org, link_orgs, status", [(None, [], 404), ((None,), [None], 409), ((4,), [4], 409)])
+def test_model_link_needs_a_visible_procedure_and_no_existing_link(as_user, links, procedure_org, link_orgs, status):
+    links(procedure_org, link_orgs)
+    resp = as_user(_principal("member")).post("/api/v1/equipment/models/1/procedures", json={"procedure_id": 4})
     assert resp.status_code == status
+
+
+@pytest.mark.parametrize("link_orgs, status, removed", [([4], 204, True), ([None], 403, False), ([], 404, False)])
+def test_only_the_organizations_own_model_link_is_removed(as_user, links, link_orgs, status, removed):
+    remove = links((None,), link_orgs)
+    resp = as_user(_principal("member")).delete("/api/v1/equipment/models/1/procedures/4")
+    assert resp.status_code == status
+    assert remove.called is removed
+
+
+def test_guest_cannot_link_procedures(as_user, links):
+    links((None,), [])
+    resp = as_user(_principal("guest")).post("/api/v1/equipment/models/1/procedures", json={"procedure_id": 4})
+    assert resp.status_code == 403
 
 
 def test_equipment_owner_change_is_admin_only(as_user):

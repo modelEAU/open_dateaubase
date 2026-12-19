@@ -141,6 +141,7 @@ class EquipmentModelProcedureOut(BaseModel):
     model_id: int
     procedure_id: int
     procedure_name: str | None = None
+    curated: bool = Field(False, description="Shared by every organization; none may remove it")
 
 
 class EquipmentStoryOut(BaseModel):

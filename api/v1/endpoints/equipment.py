@@ -8,7 +8,6 @@ from api.database import get_db
 from ..dependencies import (
     PLATFORM_ADMIN_ONLY,
     caller_person_id,
-    ensure_owner_or_admin,
     owner_or_admin,
     require_org_admin,
     require_org_member,
@@ -43,8 +42,6 @@ from ..schemas.metadata import EquipmentEventKindIn
 router = APIRouter()
 
 _equipment_owner = owner_or_admin("Equipment", "Equipment_ID", "equipment_id")
-# A model's procedure links belong to the organization owning the procedure.
-_linked_procedure_owner = owner_or_admin("Procedures", "Procedure_ID", "procedure_id", curated=True)
 
 
 @router.get("", response_model=list[EquipmentOut])
@@ -179,26 +176,34 @@ def list_model_procedures(model_id: int, conn=Depends(get_db, scope="function"))
     return equipment_repository.list_model_procedures(conn, model_id)
 
 
-@router.post("/models/{model_id}/procedures", response_model=EquipmentModelProcedureOut, status_code=201)
-def add_model_procedure(
-    model_id: int,
-    body: EquipmentModelProcedureIn,
-    user: dict = Depends(require_org_member),
-    conn=Depends(get_db, scope="function"),
-):
+@router.post(
+    "/models/{model_id}/procedures",
+    response_model=EquipmentModelProcedureOut,
+    status_code=201,
+    dependencies=[Depends(require_org_member)],
+)
+def add_model_procedure(model_id: int, body: EquipmentModelProcedureIn, conn=Depends(get_db, scope="function")):
+    """Link a curated procedure, or one of the organization's, to a model for the organization."""
     if ownership_repository.get_row_org(conn, "Procedures", "Procedure_ID", body.procedure_id) is None:
         raise HTTPException(status_code=404, detail=f"Procedure {body.procedure_id} not found.")
-    ensure_owner_or_admin(conn, user, "Procedures", "Procedure_ID", body.procedure_id, curated=True)
     try:
         return equipment_repository.add_model_procedure(conn, model_id, body.procedure_id)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-@router.delete("/models/{model_id}/procedures/{procedure_id}", status_code=204, dependencies=[Depends(_linked_procedure_owner)])
+@router.delete(
+    "/models/{model_id}/procedures/{procedure_id}",
+    status_code=204,
+    dependencies=[Depends(require_org_member)],
+)
 def remove_model_procedure(model_id: int, procedure_id: int, conn=Depends(get_db, scope="function")):
-    if not equipment_repository.remove_model_procedure(conn, model_id, procedure_id):
+    orgs = equipment_repository.model_procedure_link_orgs(conn, model_id, procedure_id)
+    if not orgs:
         raise HTTPException(status_code=404, detail="Association not found.")
+    if all(org is None for org in orgs):
+        raise HTTPException(status_code=403, detail="This link is shared by every organization; none may change it.")
+    equipment_repository.remove_model_procedure(conn, model_id, procedure_id)
 
 
 @router.get("/lookup", response_model=list[dict])

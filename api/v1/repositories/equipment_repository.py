@@ -643,10 +643,11 @@ def remove_model_parameter(conn: Connection, model_id: int, parameter_id: int) -
 
 
 def list_model_procedures(conn: Connection, model_id: int) -> list[dict]:
+    """The model's procedure links the session reads: curated ones and its organization's."""
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT p.[Procedure_ID], p.[ProcedureName]
+        SELECT p.[Procedure_ID], p.[ProcedureName], CASE WHEN emp.[OrgId] IS NULL THEN 1 ELSE 0 END
         FROM [dbo].[EquipmentModelHasProcedures] emp
         JOIN [dbo].[Procedures] p ON p.[Procedure_ID] = emp.[Procedure_ID]
         WHERE emp.[EquipmentModel_ID] = ?
@@ -655,12 +656,30 @@ def list_model_procedures(conn: Connection, model_id: int) -> list[dict]:
         model_id,
     )
     return [
-        {"model_id": model_id, "procedure_id": row[0], "procedure_name": row[1]}
+        {"model_id": model_id, "procedure_id": row[0], "procedure_name": row[1], "curated": bool(row[2])}
         for row in cursor.fetchall()
     ]
 
 
+def model_procedure_link_orgs(conn: Connection, model_id: int, procedure_id: int) -> list[int | None]:
+    """The organizations (None for curated) of the visible links between a model and a procedure."""
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT [OrgId] FROM [dbo].[EquipmentModelHasProcedures] WHERE [EquipmentModel_ID] = ? AND [Procedure_ID] = ?",
+        model_id,
+        procedure_id,
+    )
+    return [row[0] for row in cursor.fetchall()]
+
+
 def add_model_procedure(conn: Connection, model_id: int, procedure_id: int) -> dict:
+    """Link a procedure to a model for the session's organization.
+
+    Raises:
+        ValueError: If the session already reads a link between them, curated or its own.
+    """
+    if model_procedure_link_orgs(conn, model_id, procedure_id):
+        raise ValueError("Already linked")
     cursor = conn.cursor()
     try:
         cursor.execute(
@@ -673,14 +692,15 @@ def add_model_procedure(conn: Connection, model_id: int, procedure_id: int) -> d
         if exc.kind == "unique":
             raise ValueError("Already linked") from exc
         raise
-    return {"model_id": model_id, "procedure_id": procedure_id}
+    return {"model_id": model_id, "procedure_id": procedure_id, "curated": False}
 
 
 def remove_model_procedure(conn: Connection, model_id: int, procedure_id: int) -> bool:
+    """Remove the session organization's link; curated links stay."""
     cursor = conn.cursor()
     cursor.execute(
         "DELETE FROM [dbo].[EquipmentModelHasProcedures]"
-        " WHERE [EquipmentModel_ID] = ? AND [Procedure_ID] = ?",
+        " WHERE [EquipmentModel_ID] = ? AND [Procedure_ID] = ? AND [OrgId] IS NOT NULL",
         model_id,
         procedure_id,
     )
