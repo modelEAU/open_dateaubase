@@ -16,6 +16,26 @@ GO
 DELETE FROM [dbo].[SchemaVersion] WHERE [Version] = N'2.11.0';
 GO
 
+IF EXISTS (
+    SELECT 1 FROM sys.computed_columns
+    WHERE [object_id] = OBJECT_ID(N'dbo.ProcessingStep') AND [name] = N'MethodParametersHash'
+      AND [definition] LIKE N'%UTF8%'
+)
+BEGIN
+    IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_ProcessingStep_Reconstruction' AND [object_id] = OBJECT_ID(N'dbo.ProcessingStep'))
+        DROP INDEX [UQ_ProcessingStep_Reconstruction] ON [dbo].[ProcessingStep];
+    ALTER TABLE [dbo].[ProcessingStep] DROP COLUMN [MethodParametersHash];
+END
+GO
+
+IF COL_LENGTH(N'dbo.ProcessingStep', N'MethodParametersHash') IS NULL
+    ALTER TABLE [dbo].[ProcessingStep] ADD [MethodParametersHash] AS (CAST(HASHBYTES('SHA2_256', [MethodParameters]) AS VARBINARY(32))) PERSISTED;
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_ProcessingStep_Reconstruction' AND [object_id] = OBJECT_ID(N'dbo.ProcessingStep'))
+    CREATE UNIQUE INDEX [UQ_ProcessingStep_Reconstruction] ON [dbo].[ProcessingStep] ([OrgId], [MethodName], [MethodParametersHash]) WHERE [OperationKind_ID] = 8;
+GO
+
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'UQ_ValueImage_LabImage' AND object_id = OBJECT_ID(N'dbo.ValueImage'))
     DROP INDEX [UQ_ValueImage_LabImage] ON [dbo].[ValueImage];
 GO

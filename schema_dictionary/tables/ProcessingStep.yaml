@@ -60,13 +60,14 @@ table:
       max_length: 32
       nullable: true
       computed:
-        mssql: "HASHBYTES('SHA2_256', [MethodParameters])"
+        mssql: "HASHBYTES('SHA2_256', CAST([MethodParameters] COLLATE Latin1_General_100_BIN2_UTF8 AS VARCHAR(MAX)))"
         postgres: '"dbo"."utf8_sha256"("MethodParameters")'
       persisted: true
       description: >
-        SHA-256 of MethodParameters, computed by the database. Lets the recipe
-        of a step be compared and kept unique without comparing the text.
-        NULL when the step has no parameters.
+        SHA-256 of the UTF-8 bytes of MethodParameters, computed by the
+        database. Lets the recipe of a step be compared and kept unique without
+        comparing the text. Identical on every platform, so a step keeps its
+        hash when moved between instances. NULL when the step has no parameters.
 
     - name: ExecutedDateTime
       logical_type: timestamp

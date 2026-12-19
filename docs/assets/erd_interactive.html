@@ -4591,7 +4591,7 @@
           "is_fk": false,
           "is_required": false,
           "fk_target": null,
-          "description": "SHA-256 of MethodParameters, computed by the database. Lets the recipe of a step be compared and kept unique without comparing the text. NULL when the step has no parameters.\n"
+          "description": "SHA-256 of the UTF-8 bytes of MethodParameters, computed by the database. Lets the recipe of a step be compared and kept unique without comparing the text. Identical on every platform, so a step keeps its hash when moved between instances. NULL when the step has no parameters.\n"
         },
         {
           "name": "ExecutedDateTime",

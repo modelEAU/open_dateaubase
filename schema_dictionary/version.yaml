@@ -4,5 +4,6 @@ description: >
   MethodReference, RequiresCalibration, OutputSuffix) to ProcessingStep;
   add UserAccount.TokenVersion for bearer-token revocation; record
   ValueImage.ImageSha256 and lab image identity so a lab image is stored once
-  per sample and analysis series.
+  per sample and analysis series; hash ProcessingStep.MethodParameters as
+  UTF-8 so the hash is the same on SQL Server and PostgreSQL.
 date: "2026-12-18"

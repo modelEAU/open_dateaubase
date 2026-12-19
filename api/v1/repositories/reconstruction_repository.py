@@ -66,19 +66,24 @@ def assert_reconstructable_channel(conn: pyodbc.Connection, source_channel_id: i
     _assert_reconstructable_cursor(cursor, source_channel_id)
 
 
+def parameters_hash(recipe_text: str) -> bytes:
+    """``ProcessingStep.MethodParametersHash`` of ``recipe_text``: SHA-256 of its UTF-8 bytes."""
+    return hashlib.sha256(recipe_text.encode("utf-8")).digest()
+
+
 def _find_run(cursor, method_name: str, recipe_text: str) -> tuple[int, int] | None:
-    """(channel, step) of the run with this recipe, matched on the database's own hash."""
+    """(channel, step) of the run with this recipe, matched on the stored parameters hash."""
     cursor.execute(
         """
         SELECT c.[Stream_ID], s.[ProcessingStep_ID]
         FROM [dbo].[ProcessingStep] s
         JOIN [dbo].[Channel] c ON c.[ProducedByStep_ID] = s.[ProcessingStep_ID]
         WHERE s.[MethodName] = ? AND s.[OperationKind_ID] = ?
-          AND s.[MethodParametersHash] = HASHBYTES('SHA2_256', CAST(? AS NVARCHAR(MAX)))
+          AND s.[MethodParametersHash] = ?
         """,
         method_name,
         OPERATION_KIND_ADJUSTMENT_REVERSAL,
-        recipe_text,
+        parameters_hash(recipe_text),
     )
     row = cursor.fetchone()
     return (int(row[0]), int(row[1])) if row else None

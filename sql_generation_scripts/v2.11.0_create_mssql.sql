@@ -1,6 +1,6 @@
 -- Baseline CREATE script for schema v2.11.0
 -- Platform: mssql
--- Generated: 2026-12-18 23:19:09 UTC
+-- Generated: 2026-12-19 02:31:47 UTC
 
 CREATE TABLE [dbo].[AnnotationKind] (
     [AnnotationKind_ID] INT NOT NULL,
@@ -801,7 +801,7 @@ CREATE TABLE [dbo].[ProcessingStep] (
     [MethodVersion] NVARCHAR(100),
     [OperationKind_ID] INT,
     [MethodParameters] NVARCHAR(MAX),
-    [MethodParametersHash] AS (CAST(HASHBYTES('SHA2_256', [MethodParameters]) AS VARBINARY(32))) PERSISTED,
+    [MethodParametersHash] AS (CAST(HASHBYTES('SHA2_256', CAST([MethodParameters] COLLATE Latin1_General_100_BIN2_UTF8 AS VARCHAR(MAX))) AS VARBINARY(32))) PERSISTED,
     [ExecutedDateTime] DATETIME2(7),
     [ExecutedByPerson_ID] INT,
     [Dataset_ID] INT,
@@ -1692,4 +1692,4 @@ LEFT JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = elh.[SamplingPoint
 GO
 -- Schema version stamp (from schema_dictionary/version.yaml)
 INSERT INTO [dbo].[SchemaVersion] ([Version], [Description])
-VALUES (N'2.11.0', N'Add metEAUdata-aligned FunctionInfo provenance columns (MethodAuthor, MethodReference, RequiresCalibration, OutputSuffix) to ProcessingStep; add UserAccount.TokenVersion for bearer-token revocation; record ValueImage.ImageSha256 and lab image identity so a lab image is stored once per sample and analysis series.');
+VALUES (N'2.11.0', N'Add metEAUdata-aligned FunctionInfo provenance columns (MethodAuthor, MethodReference, RequiresCalibration, OutputSuffix) to ProcessingStep; add UserAccount.TokenVersion for bearer-token revocation; record ValueImage.ImageSha256 and lab image identity so a lab image is stored once per sample and analysis series; hash ProcessingStep.MethodParameters as UTF-8 so the hash is the same on SQL Server and PostgreSQL.');

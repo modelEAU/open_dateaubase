@@ -20,6 +20,10 @@
 --     FK_ValueImage_ObservationSource (through the derived
 --     Observation.LabAnalysisKey) and FK_ValueImage_LabAnalysis.
 --   - UQ_ValueImage_LabImage: one copy of an image per sample and series.
+--
+-- dbo.ProcessingStep.MethodParametersHash hashes the UTF-8 bytes of
+-- MethodParameters, as PostgreSQL does, instead of its UTF-16 bytes. The
+-- column is recomputed, so UQ_ProcessingStep_Reconstruction is rebuilt.
 
 SET QUOTED_IDENTIFIER ON;
 SET ANSI_NULLS ON;
@@ -131,10 +135,30 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'UQ_ValueImage_LabImage' 
         WHERE [LabAnalysis_ID] IS NOT NULL AND [ImageSha256] IS NOT NULL;
 GO
 
+IF EXISTS (
+    SELECT 1 FROM sys.computed_columns
+    WHERE [object_id] = OBJECT_ID(N'dbo.ProcessingStep') AND [name] = N'MethodParametersHash'
+      AND [definition] NOT LIKE N'%UTF8%'
+)
+BEGIN
+    IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_ProcessingStep_Reconstruction' AND [object_id] = OBJECT_ID(N'dbo.ProcessingStep'))
+        DROP INDEX [UQ_ProcessingStep_Reconstruction] ON [dbo].[ProcessingStep];
+    ALTER TABLE [dbo].[ProcessingStep] DROP COLUMN [MethodParametersHash];
+END
+GO
+
+IF COL_LENGTH(N'dbo.ProcessingStep', N'MethodParametersHash') IS NULL
+    ALTER TABLE [dbo].[ProcessingStep] ADD [MethodParametersHash] AS (CAST(HASHBYTES('SHA2_256', CAST([MethodParameters] COLLATE Latin1_General_100_BIN2_UTF8 AS VARCHAR(MAX))) AS VARBINARY(32))) PERSISTED;
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_ProcessingStep_Reconstruction' AND [object_id] = OBJECT_ID(N'dbo.ProcessingStep'))
+    CREATE UNIQUE INDEX [UQ_ProcessingStep_Reconstruction] ON [dbo].[ProcessingStep] ([OrgId], [MethodName], [MethodParametersHash]) WHERE [OperationKind_ID] = 8;
+GO
+
 INSERT INTO [dbo].[SchemaVersion] ([Version], [Description])
 VALUES (
     N'2.11.0',
-    N'Add metEAUdata-aligned FunctionInfo provenance columns (MethodAuthor, MethodReference, RequiresCalibration, OutputSuffix) to ProcessingStep; add UserAccount.TokenVersion for bearer-token revocation.'
+    N'Add metEAUdata-aligned FunctionInfo provenance columns (MethodAuthor, MethodReference, RequiresCalibration, OutputSuffix) to ProcessingStep; add UserAccount.TokenVersion for bearer-token revocation; record ValueImage.ImageSha256 and lab image identity so a lab image is stored once per sample and analysis series; hash ProcessingStep.MethodParameters as UTF-8 so the hash is the same on SQL Server and PostgreSQL.'
 );
 GO
 
