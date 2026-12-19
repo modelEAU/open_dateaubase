@@ -178,3 +178,30 @@ class TestTimestampDefaults:
         }
         errors = validate_schema(schema)
         assert errors == []
+
+
+class TestSharedWhenUnowned:
+    def _owned(self, org_nullable: bool, rls: dict | None) -> dict:
+        table = _table("Method", [
+            _col("Method_ID", nullable=False),
+            _col("OrgId", nullable=org_nullable),
+        ])
+        if rls is not None:
+            table["table"]["row_level_security"] = rls
+        return {"Method": table}
+
+    def test_nullable_org_with_the_marker_is_valid(self):
+        assert validate_schema(self._owned(True, {"shared_when_unowned": True})) == []
+
+    def test_nullable_org_needs_the_marker(self):
+        errors = validate_schema(self._owned(True, None))
+        assert any("shared_when_unowned" in e for e in errors)
+
+    def test_marker_needs_a_nullable_org(self):
+        errors = validate_schema(self._owned(False, {"shared_when_unowned": True}))
+        assert any("shared_when_unowned" in e for e in errors)
+
+    def test_marker_cannot_combine_with_shared_read(self):
+        rls = {"shared_when_unowned": True, "shared_read": {"columns": ["Method_ID"], "exists": "SELECT 1"}}
+        errors = validate_schema(self._owned(True, rls))
+        assert any("cannot combine" in e for e in errors)

@@ -1,6 +1,6 @@
 -- Seed data for schema v2.11.0
 -- Platform: postgres
--- Generated: 2026-12-19 05:26:15 UTC
+-- Generated: 2026-12-19 22:18:08 UTC
 -- AnnotationKind
 INSERT INTO "dbo"."AnnotationKind" ("AnnotationKind_ID", "Name", "Description", "Color") VALUES (4, 'Anomaly', 'Unexplained behaviour — something happened here that no known event accounts for', '#FF69B4');
 INSERT INTO "dbo"."AnnotationKind" ("AnnotationKind_ID", "Name", "Description", "Color") VALUES (7, 'Data Quality', 'Suspect data quality (drift, fouling); cite the Event that caused it if known', '#AA44FF');

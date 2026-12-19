@@ -10,7 +10,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 
 from api.database import get_db
-from ..dependencies import PLATFORM_ADMIN_ONLY
+from ..dependencies import PLATFORM_ADMIN_ONLY, owner_or_admin
 from ..repositories import lookup_repository
 from ..schemas.channel import UnitIn
 from ..schemas.ingestion import (
@@ -36,8 +36,10 @@ from ..schemas.metadata import LaboratoryIn
 from ..services import image_storage, ingestion_service
 
 router = APIRouter()
-# Units and laboratories every organization shares.
+# Units every organization shares.
 shared_lookup_router = APIRouter()
+
+_laboratory_owner = owner_or_admin("Laboratory", "Laboratory_ID", "laboratory_id")
 
 
 # ---------------------------------------------------------------------------
@@ -94,13 +96,13 @@ def delete_unit(unit_id: int, conn=Depends(get_db, scope="function")):
         raise HTTPException(status_code=404, detail=f"Unit {unit_id} not found.")
 
 
-@shared_lookup_router.get("/lookup/laboratories")
+@router.get("/lookup/laboratories")
 def get_laboratories_lookup(conn=Depends(get_db, scope="function")):
     """Return laboratories list for dropdowns."""
     return lookup_repository.get_laboratories_lookup(conn)
 
 
-@shared_lookup_router.post("/lookup/laboratories", status_code=201, dependencies=PLATFORM_ADMIN_ONLY)
+@router.post("/lookup/laboratories", status_code=201)
 def create_laboratory(body: LaboratoryIn, conn=Depends(get_db, scope="function")):
     """Create a new laboratory."""
     name = (body.name or "").strip()
@@ -111,7 +113,7 @@ def create_laboratory(body: LaboratoryIn, conn=Depends(get_db, scope="function")
     )
 
 
-@shared_lookup_router.put("/lookup/laboratories/{laboratory_id}", dependencies=PLATFORM_ADMIN_ONLY)
+@router.put("/lookup/laboratories/{laboratory_id}", dependencies=[Depends(_laboratory_owner)])
 def update_laboratory(laboratory_id: int, body: LaboratoryIn, conn=Depends(get_db, scope="function")):
     """Update a laboratory."""
     name = (body.name or "").strip()
@@ -127,7 +129,7 @@ def update_laboratory(laboratory_id: int, body: LaboratoryIn, conn=Depends(get_d
     return updated
 
 
-@shared_lookup_router.delete("/lookup/laboratories/{laboratory_id}", status_code=204, dependencies=PLATFORM_ADMIN_ONLY)
+@router.delete("/lookup/laboratories/{laboratory_id}", status_code=204, dependencies=[Depends(_laboratory_owner)])
 def delete_laboratory(laboratory_id: int, conn=Depends(get_db, scope="function")):
     """Delete a laboratory."""
     if not lookup_repository.delete_laboratory(conn, laboratory_id):

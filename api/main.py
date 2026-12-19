@@ -229,6 +229,8 @@ _CONSTRAINT_MEANINGS = {
     "UQ_LabPanel_Name": "A lab panel with this name already exists.",
     "UQ_ValueBinningAxis_Name": "A binning axis with this name already exists.",
     "UQ_DataAcquisitionSystem_Name": "A data acquisition system with this name already exists.",
+    "UQ_Watershed_Name": "A watershed with this name already exists.",
+    "UQ_Procedures_Name": "A procedure with this name already exists.",
     "UQ_SamplingPoint_Name": "This site already has a sampling point with this name.",
     "UQ_Annotation_Identity": (
         "An annotation of this kind on this stream, starting at this time, is already recorded."

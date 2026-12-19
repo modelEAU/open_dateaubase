@@ -46,7 +46,7 @@ from .endpoints.process_units import (
     treatment_stages_router,
     process_units_router,
 )
-from .endpoints.vocab import router as vocab_router
+from .endpoints.vocab import org_router as org_vocab_router, router as vocab_router
 from .endpoints.convert import router as convert_router
 from .endpoints.deployment_traces import router as deployment_traces_router
 from .endpoints.streams import router as streams_router
@@ -140,6 +140,7 @@ protected.include_router(
 protected.include_router(
     data_health_router, prefix="/data-health", tags=["data-health"]
 )
+protected.include_router(org_vocab_router, prefix="/vocab", tags=["vocabulary"])
 protected.include_router(events_router, prefix="/events", tags=["events"])
 protected.include_router(calibration_router, prefix="/events", tags=["events"])
 protected.include_router(calibration_history_router, prefix="/channels", tags=["channels"])

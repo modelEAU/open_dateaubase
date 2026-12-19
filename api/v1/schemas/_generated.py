@@ -319,6 +319,7 @@ class EquipmentBase(BaseModel):
     serial_number: str | None = Field(default=None, max_length=100, description='Serial number of the equipment')
     owner: str | None = Field(default=None, description='Name of the owner of the equipment')
     storage_location: str | None = Field(default=None, max_length=100, description='Where the equipment is stored when not deployed')
+    manual_location: str | None = Field(default=None, max_length=1000, description="Where this organization keeps the equipment's manual (e.g. a SharePoint URL)")
     purchase_date: date | None = Field(default=None, description='Date when the equipment was bought.')
     is_active: bool = Field(default=True, description='Whether this equipment is currently in service. Set to false when decommissioned. Decommissioning should also be recorded as an EquipmentEvent for auditability.')
 
@@ -348,7 +349,6 @@ class EquipmentModelBase(BaseModel):
     method: str | None = Field(default=None, max_length=100, description='Method behind the equipment')
     functions: str | None = Field(default=None, description='Description of the functions of the equipment')
     manufacturer: str | None = Field(default=None, max_length=100, description='Name of the manufacturer')
-    manual_location: str | None = Field(default=None, max_length=1000, description='Location where the manual is stored (e.g. a SharePoint URL)')
     equipment_kind_id: int | None = Field(default=None, description='Category of equipment this model belongs to. Drives which pickers offer it — only models classified as Sampler appear in the laboratory forms.')
 
 
@@ -586,7 +586,7 @@ class ProcedureKindBase(BaseModel):
 class ProceduresBase(BaseModel):
     """Stores details for different measurement procedures (e.g., calibration, validation, standard operating procedures, ISO methods)"""
 
-    procedure_name: str | None = Field(default=None, max_length=100, description='Title name of the procedure')
+    procedure_name: str = Field(max_length=100, description='Title name of the procedure')
     procedure_kind_id: int | None = Field(default=None, description='FK to ProcedureKind — controlled vocabulary for the type of procedure')
     description: str | None = Field(default=None, description='Description of the procedure')
     procedure_location: str | None = Field(default=None, max_length=100, description='Where is the procedure stored (URL)')
@@ -905,7 +905,7 @@ class ValueVectorBase(BaseModel):
 class WatershedBase(BaseModel):
     """Stores general information about the watershed area, including surface area, concentration time, and impervious surface percentage"""
 
-    name: str | None = Field(default=None, max_length=100, description='Name of the watershed')
+    name: str = Field(max_length=100, description='Name of the watershed')
     description: str | None = Field(default=None, description='Description of the watershed')
     surface_area: float | None = Field(default=None, description='Surface area of the watershed [ha]')
     concentration_time: int | None = Field(default=None, description='Concentration time in minutes [min]')

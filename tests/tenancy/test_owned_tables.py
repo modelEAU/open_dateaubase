@@ -20,7 +20,13 @@ OWNED, CHILDREN = org_scoped_tables(SCHEMA)
 SCOPED = sorted([*OWNED, *CHILDREN])
 GLOBAL = sorted(set(SCHEMA) - set(SCOPED))
 
-SHARED_READ = {t for t in OWNED if (SCHEMA[t]["table"].get("row_level_security") or {}).get("shared_read")}
+def _rls(table: str) -> dict:
+    return SCHEMA[table]["table"].get("row_level_security") or {}
+
+
+# Tables whose rows are not all writable by everyone who reads them.
+CURATED = {t for t in OWNED if _rls(t).get("shared_when_unowned")}
+SHARED_READ = {t for t in OWNED if _rls(t).get("shared_read")} | CURATED
 SHARED_READ |= {child for child, (parent, _) in CHILDREN.items() if parent in SHARED_READ}
 
 ALL_PREDICATES = {("FILTER", None), ("BLOCK", "AFTER INSERT"), ("BLOCK", "AFTER UPDATE")}
@@ -44,15 +50,27 @@ def _count(conn, table: str) -> int:
 
 def test_dictionary_marks_the_expected_tables():
     assert {"Site", "Person", "Observation", "Campaign", "Equipment", "CampaignMembership", "CampaignChannel"} <= set(OWNED)
-    assert set(CHILDREN) == {"Value", "ValueVector", "ValueMatrix", "ValueImage"}
-    assert {"Unit", "Parameter", "SiteKind", "EquipmentModel", "Watershed", "Laboratory"} <= set(GLOBAL)
+    assert {"Laboratory", "Watershed", "ValueBinningAxis", "Procedures"} <= set(OWNED)
+    assert set(CHILDREN) == {
+        "Value",
+        "ValueVector",
+        "ValueMatrix",
+        "ValueImage",
+        "ValueBin",
+        "LandUse",
+        "HydrologicalCharacteristics",
+        "EquipmentModelHasProcedures",
+    }
+    assert CURATED == {"Procedures"}
+    assert {"Unit", "Parameter", "SiteKind", "EquipmentModel"} <= set(GLOBAL)
 
 
 @pytest.mark.parametrize("table", SCOPED)
 def test_scoped_table_has_filter_and_block_predicates(odbc_str, table):
     conn = database.get_connection(None)
     try:
-        expected = ALL_PREDICATES | ({("BLOCK", "BEFORE DELETE")} if table in SHARED_READ else set())
+        shared = {("BLOCK", "BEFORE UPDATE"), ("BLOCK", "BEFORE DELETE")} if table in SHARED_READ else set()
+        expected = ALL_PREDICATES | shared
         assert _predicates(conn, table) == expected
     finally:
         conn.close()
@@ -71,6 +89,9 @@ def test_global_table_has_no_predicates(odbc_str, table):
 def test_other_org_sees_none_of_the_demo_rows(demo_org, fresh_org, table):
     conn = database.get_connection(fresh_org)
     try:
+        if table in CURATED:
+            assert conn.cursor().execute(f"SELECT COUNT(*) FROM dbo.[{table}] WHERE OrgId IS NOT NULL").fetchone()[0] == 0
+            return
         assert _count(conn, table) == 0
     finally:
         conn.close()
@@ -158,3 +179,64 @@ def test_cross_org_image_request_returns_404(demo_org, fresh_org, demo_image):
         other = client.get(url, headers={"Authorization": f"Bearer {tokens._generate_token({"user_id": 1, "email": 'a@b.c', "token_version": 0}, fresh_org)}"})
     assert own.status_code == 200 and own.content == b"thumb"
     assert other.status_code == 404
+
+
+NAMED = {
+    "Laboratory": "INSERT INTO dbo.Laboratory (Name) VALUES (?)",
+    "Watershed": "INSERT INTO dbo.Watershed (Name) VALUES (?)",
+    "ValueBinningAxis": "INSERT INTO dbo.ValueBinningAxis (Name, NumberOfBins, Unit_ID) VALUES (?, 4, 1)",
+    "Procedures": "INSERT INTO dbo.Procedures (ProcedureName) VALUES (?)",
+}
+
+
+@pytest.mark.parametrize("table", sorted(NAMED))
+def test_a_name_is_unique_within_an_organization_only(demo_org, fresh_org, table):
+    ours, theirs = database.get_connection(demo_org), database.get_connection(fresh_org)
+    try:
+        ours.cursor().execute(NAMED[table], "Shared name")
+        theirs.cursor().execute(NAMED[table], "Shared name")
+        with pytest.raises(DatabaseError):
+            theirs.cursor().execute(NAMED[table], "Shared name")
+    finally:
+        for conn in (ours, theirs):
+            conn.rollback()
+            conn.close()
+
+
+SHARED_PROCEDURE = "SELECT TOP (1) Procedure_ID FROM dbo.Procedures WHERE OrgId IS NULL"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "UPDATE dbo.Procedures SET ProcedureName = N'Renamed' WHERE Procedure_ID = ?",
+        "UPDATE dbo.Procedures SET OrgId = CAST(SESSION_CONTEXT(N'OrgId') AS INT) WHERE Procedure_ID = ?",
+        "DELETE FROM dbo.Procedures WHERE Procedure_ID = ?",
+    ],
+    ids=["rename", "claim", "delete"],
+)
+def test_a_shared_procedure_is_read_but_never_changed(fresh_org, change):
+    conn = database.get_connection(fresh_org)
+    try:
+        shared = conn.cursor().execute(SHARED_PROCEDURE).fetchone()
+        assert shared is not None
+        with pytest.raises(DatabaseError):
+            conn.cursor().execute(change, shared[0])
+    finally:
+        conn.rollback()
+        conn.close()
+
+
+def test_an_organization_edits_its_own_procedure(fresh_org):
+    conn = database.get_connection(fresh_org)
+    try:
+        cur = conn.cursor()
+        own = cur.execute(
+            "INSERT INTO dbo.Procedures (ProcedureName) OUTPUT INSERTED.Procedure_ID, INSERTED.OrgId VALUES (N'Ours')"
+        ).fetchone()
+        assert own[1] == fresh_org
+        assert cur.execute("UPDATE dbo.Procedures SET ProcedureName = N'Still ours' WHERE Procedure_ID = ?", own[0]).rowcount == 1
+        assert cur.execute("DELETE FROM dbo.Procedures WHERE Procedure_ID = ?", own[0]).rowcount == 1
+    finally:
+        conn.rollback()
+        conn.close()

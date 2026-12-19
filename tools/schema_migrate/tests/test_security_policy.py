@@ -74,5 +74,44 @@ def test_child_of_shared_parent_reads_through_the_share_and_writes_through_the_o
     assert "ADD BLOCK PREDICATE rls.fn_Owner_write([Owner_ID]) ON dbo.[Child] BEFORE DELETE" in sql
 
 
-def test_unshared_tables_need_no_delete_block():
-    assert "BEFORE DELETE" not in render_security_policy_script(SCHEMA)
+
+
+CURATED = {
+    "Owner": _table(
+        "Owner",
+        [{"name": "Owner_ID", "logical_type": "integer"}, {"name": "OrgId", "logical_type": "integer", "nullable": True}],
+        row_level_security={"shared_when_unowned": True},
+    ),
+    "Child": SCHEMA["Child"],
+}
+
+
+def test_rows_without_an_org_are_read_by_every_org_and_written_by_none():
+    sql = render_security_policy_script(CURATED)
+    assert "CREATE FUNCTION rls.fn_read_Owner(@OrgId int)" in sql
+    assert "OR @OrgId IS NULL;" in sql
+    assert "ADD FILTER PREDICATE rls.fn_read_Owner([OrgId]) ON dbo.[Owner]" in sql
+    assert "ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Owner] AFTER INSERT" in sql
+    assert "ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Owner] BEFORE DELETE" in sql
+    assert "ADD FILTER PREDICATE rls.fn_Owner([Owner_ID]) ON dbo.[Child]" in sql
+    assert "ADD BLOCK PREDICATE rls.fn_Owner_write([Owner_ID]) ON dbo.[Child] AFTER INSERT" in sql
+
+
+def test_postgres_reads_rows_without_an_org_and_writes_own_rows_only():
+    sql = render_security_policy_script(CURATED, "postgres")
+    assert 'USING ("OrgId" = NULLIF(current_setting(\'app.org_id\', true), \'\')::integer OR "OrgId" IS NULL)' in sql
+    assert 'CREATE POLICY org_insert ON "dbo"."Owner" FOR INSERT WITH CHECK ("OrgId" = ' in sql
+    assert 'CREATE POLICY org_read ON "dbo"."Child" FOR SELECT USING (EXISTS (SELECT 1 FROM "dbo"."Owner" AS p' in sql
+
+
+def test_rows_read_through_a_share_cannot_be_taken_over_by_an_update():
+    for schema in (SHARED, CURATED):
+        sql = render_security_policy_script(schema)
+        assert "ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Owner] BEFORE UPDATE" in sql
+        assert "ADD BLOCK PREDICATE rls.fn_Owner_write([Owner_ID]) ON dbo.[Child] BEFORE UPDATE" in sql
+
+
+def test_unshared_tables_need_no_delete_or_pre_update_block():
+    sql = render_security_policy_script(SCHEMA)
+    assert "BEFORE DELETE" not in sql
+    assert "BEFORE UPDATE" not in sql

@@ -33,3 +33,11 @@ def get_row_owner(
     row = cursor.execute(sql, row_id).fetchone()
     cursor.close()
     return (row[0],) if row is not None else None
+
+
+def get_row_org(conn: Connection, table: str, key_column: str, row_id: object) -> tuple[int | None] | None:
+    """Return ``(org_id,)`` for ``row_id`` in ``table``, or None if missing or hidden."""
+    cursor = conn.cursor()
+    row = cursor.execute(f"SELECT [OrgId] FROM dbo.[{table}] WHERE [{key_column}] = ?", row_id).fetchone()
+    cursor.close()
+    return (row[0],) if row is not None else None

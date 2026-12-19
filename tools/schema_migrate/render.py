@@ -1206,6 +1206,14 @@ def _shared_read(schema: dict[str, dict], table: str) -> dict | None:
     return (schema[table]["table"].get("row_level_security") or {}).get("shared_read")
 
 
+def _shared_when_unowned(schema: dict[str, dict], table: str) -> bool:
+    return bool((schema[table]["table"].get("row_level_security") or {}).get("shared_when_unowned"))
+
+
+def _widens_read(schema: dict[str, dict], table: str) -> bool:
+    return bool(_shared_read(schema, table)) or _shared_when_unowned(schema, table)
+
+
 APP_ROLE = "dateaubase_app"
 
 
@@ -1224,11 +1232,15 @@ def _render_postgres_security_policy_script(schema: dict[str, dict]) -> str:
         lines.append(f"ALTER TABLE {full_tbl} ENABLE ROW LEVEL SECURITY;")
         lines.append(f"ALTER TABLE {full_tbl} FORCE ROW LEVEL SECURITY;")
         shared = _shared_read(schema, table)
-        if shared:
-            exists_sql = " ".join(resolve_dialect(shared["exists"], "postgres").split())
+        if shared or _shared_when_unowned(schema, table):
+            if shared:
+                exists_sql = " ".join(resolve_dialect(shared["exists"], "postgres").split())
+                widened = f"EXISTS ({exists_sql})"
+            else:
+                widened = f'"{ORG_COLUMN}" IS NULL'
             lines.append(
                 f"CREATE POLICY org_read ON {full_tbl} FOR SELECT "
-                f'USING ("{ORG_COLUMN}" = {session_org} OR EXISTS ({exists_sql}));'
+                f'USING ("{ORG_COLUMN}" = {session_org} OR {widened});'
             )
             lines.append(
                 f"CREATE POLICY org_insert ON {full_tbl} FOR INSERT "
@@ -1263,7 +1275,7 @@ def _render_postgres_security_policy_script(schema: dict[str, dict]) -> str:
             f'EXISTS (SELECT 1 FROM {full_parent} AS p '
             f'WHERE p."{pk}" = "{table}"."{fk}" AND p."{ORG_COLUMN}" = {session_org})'
         )
-        if _shared_read(schema, parent):
+        if _widens_read(schema, parent):
             read_check = (
                 f'EXISTS (SELECT 1 FROM {full_parent} AS p '
                 f'WHERE p."{pk}" = "{table}"."{fk}")'
@@ -1325,6 +1337,10 @@ def render_security_policy_script(schema: dict[str, dict], platform: str = "mssq
     also readable by other sessions when ``exists`` (a subquery over the named
     columns, passed as ``@<column>``) finds a row. Writes, deletes included,
     stay with the owning organization.
+
+    A table with ``row_level_security: {shared_when_unowned: true}`` has a
+    nullable ``OrgId``: every session reads the rows without one, which only
+    the seed (run before the policy) writes.
     """
     if platform == "postgres":
         return _render_postgres_security_policy_script(schema)
@@ -1350,6 +1366,20 @@ def render_security_policy_script(schema: dict[str, dict], platform: str = "mssq
 
     read_predicate: dict[str, tuple[str, list[str]]] = {}
     for table in owners:
+        if _shared_when_unowned(schema, table):
+            lines += [
+                f"CREATE FUNCTION rls.fn_read_{table}(@{ORG_COLUMN} int)",
+                "RETURNS TABLE",
+                "WITH SCHEMABINDING",
+                "AS RETURN",
+                "    SELECT 1 AS allowed",
+                f"    WHERE @{ORG_COLUMN} = {session_org}",
+                f"       OR @{ORG_COLUMN} IS NULL;",
+                "GO",
+                "",
+            ]
+            read_predicate[table] = (f"rls.fn_read_{table}", [ORG_COLUMN])
+            continue
         shared = _shared_read(schema, table)
         if not shared:
             continue
@@ -1413,7 +1443,12 @@ def render_security_policy_script(schema: dict[str, dict], platform: str = "mssq
             f"    ADD BLOCK PREDICATE {write} ON dbo.[{table}] AFTER UPDATE",
         ]
         if read != write:
-            clauses.append(f"    ADD BLOCK PREDICATE {write} ON dbo.[{table}] BEFORE DELETE")
+            # A row read through a share must not be changed or removed: AFTER
+            # UPDATE alone would let an update move it into the session's org.
+            clauses += [
+                f"    ADD BLOCK PREDICATE {write} ON dbo.[{table}] BEFORE UPDATE",
+                f"    ADD BLOCK PREDICATE {write} ON dbo.[{table}] BEFORE DELETE",
+            ]
     lines += [
         "CREATE SECURITY POLICY rls.OrgPolicy",
         ",\n".join(clauses),

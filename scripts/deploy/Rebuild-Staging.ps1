@@ -194,7 +194,7 @@ UNION ALL SELECT 'equipment_models',    CONVERT(varchar(50), COUNT(*)) FROM dbo.
 UNION ALL SELECT 'wiring_rows',         CONVERT(varchar(50), COUNT(*)) FROM dbo.EquipmentWiringHistory
 UNION ALL SELECT 'sampling_points',     CONVERT(varchar(50), COUNT(*)) FROM dbo.SamplingPoint
 UNION ALL SELECT 'process_units',       CONVERT(varchar(50), COUNT(*)) FROM dbo.ProcessUnit
-UNION ALL SELECT 'manualloc_maxlen',    CONVERT(varchar(50), MAX(LEN(ManualLocation))) FROM dbo.EquipmentModel
+UNION ALL SELECT 'manualloc_maxlen',    CONVERT(varchar(50), MAX(LEN(ManualLocation))) FROM dbo.Equipment
 UNION ALL SELECT 'wiring_validfrom_min',CONVERT(varchar(50), MIN(ValidFrom)) FROM dbo.EquipmentWiringHistory
 UNION ALL SELECT 'wiring_validfrom_max',CONVERT(varchar(50), MAX(ValidFrom)) FROM dbo.EquipmentWiringHistory;
 '@

@@ -5,8 +5,15 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from api.database import get_db
-from ..dependencies import PLATFORM_ADMIN_ONLY, caller_person_id, owner_or_admin, require_org_admin
-from ..repositories import org_repository
+from ..dependencies import (
+    PLATFORM_ADMIN_ONLY,
+    caller_person_id,
+    ensure_owner_or_admin,
+    owner_or_admin,
+    require_org_admin,
+    require_org_member,
+)
+from ..repositories import org_repository, ownership_repository
 from ..repositories.audit_repository import AuditRepository
 from ..schemas.common import UtcDatetime
 from ..schemas.org import OwnerIn, OwnerOut
@@ -36,6 +43,8 @@ from ..schemas.metadata import EquipmentEventKindIn
 router = APIRouter()
 
 _equipment_owner = owner_or_admin("Equipment", "Equipment_ID", "equipment_id")
+# A model's procedure links belong to the organization owning the procedure.
+_linked_procedure_owner = owner_or_admin("Procedures", "Procedure_ID", "procedure_id", curated=True)
 
 
 @router.get("", response_model=list[EquipmentOut])
@@ -170,15 +179,23 @@ def list_model_procedures(model_id: int, conn=Depends(get_db, scope="function"))
     return equipment_repository.list_model_procedures(conn, model_id)
 
 
-@router.post("/models/{model_id}/procedures", response_model=EquipmentModelProcedureOut, status_code=201, dependencies=PLATFORM_ADMIN_ONLY)
-def add_model_procedure(model_id: int, body: EquipmentModelProcedureIn, conn=Depends(get_db, scope="function")):
+@router.post("/models/{model_id}/procedures", response_model=EquipmentModelProcedureOut, status_code=201)
+def add_model_procedure(
+    model_id: int,
+    body: EquipmentModelProcedureIn,
+    user: dict = Depends(require_org_member),
+    conn=Depends(get_db, scope="function"),
+):
+    if ownership_repository.get_row_org(conn, "Procedures", "Procedure_ID", body.procedure_id) is None:
+        raise HTTPException(status_code=404, detail=f"Procedure {body.procedure_id} not found.")
+    ensure_owner_or_admin(conn, user, "Procedures", "Procedure_ID", body.procedure_id, curated=True)
     try:
         return equipment_repository.add_model_procedure(conn, model_id, body.procedure_id)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-@router.delete("/models/{model_id}/procedures/{procedure_id}", status_code=204, dependencies=PLATFORM_ADMIN_ONLY)
+@router.delete("/models/{model_id}/procedures/{procedure_id}", status_code=204, dependencies=[Depends(_linked_procedure_owner)])
 def remove_model_procedure(model_id: int, procedure_id: int, conn=Depends(get_db, scope="function")):
     if not equipment_repository.remove_model_procedure(conn, model_id, procedure_id):
         raise HTTPException(status_code=404, detail="Association not found.")

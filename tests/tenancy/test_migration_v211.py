@@ -107,3 +107,94 @@ def test_names_that_break_a_new_key_are_numbered(scratch_db):  # noqa: F811
     assert [tuple(r) for r in campaigns] == [(1, "Survey"), (1, "Survey (2)"), (1, "Survey (3)"), (2, "Survey")]
     assert [r[0] for r in sessions] == ["Run", "Run (2)", "Run"]
     assert [r[0] for r in labs] == ["Lab", "Lab (2)"]
+
+
+OWNED_ROWS = (
+    STEPS
+    + """
+    INSERT INTO dbo.Organization (Name) VALUES (N'Other');
+    INSERT INTO dbo.Laboratory (Name) VALUES (N'Unused'), (N'Theirs');
+    INSERT INTO dbo.Watershed (Name) VALUES (N'Basin');
+    INSERT INTO dbo.Watershed (Name, ParentWatershed_ID) VALUES (N'Creek', 1);
+    INSERT INTO dbo.Watershed (Name) VALUES (N'Idle');
+    INSERT INTO dbo.EquipmentModel (EquipmentModel, ManualLocation) VALUES (N'Probe', N'https://example.org/probe.pdf');
+    EXEC sp_set_session_context N'OrgId', 2;
+    INSERT INTO dbo.Stream (StreamKind_ID) VALUES (2);
+    INSERT INTO dbo.AnalysisSeries (Stream_ID, Name, Parameter_ID, Unit_ID, Laboratory_ID) VALUES (SCOPE_IDENTITY(), N'COD', 1, 1, 2);
+    INSERT INTO dbo.Site (Name, Watershed_ID) VALUES (N'Outlet', 2);
+    INSERT INTO dbo.Equipment (Identifier, EquipmentModel_ID) VALUES (N'P1', 1);
+    """
+)
+
+
+def _all_rows(conn, sql: str) -> list[tuple]:
+    cur = conn.cursor()
+    cur.execute("ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = OFF)")
+    rows = [tuple(r) for r in cur.execute(sql).fetchall()]
+    cur.execute("ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON)")
+    return rows
+
+
+def test_rows_go_to_the_organization_that_uses_them(scratch_db):  # noqa: F811
+    old = _build(scratch_db, V2100)
+    _run(old, OWNED_ROWS)
+
+    _run(old, FORWARD)
+
+    assert _all_rows(old, "SELECT Name, OrgId FROM dbo.Laboratory ORDER BY Laboratory_ID") == [("Unused", 1), ("Theirs", 2)]
+    # A watershed goes with its sites and those of its sub-watersheds.
+    assert _all_rows(old, "SELECT Name, OrgId FROM dbo.Watershed ORDER BY Watershed_ID") == [
+        ("Basin", 2),
+        ("Creek", 2),
+        ("Idle", 1),
+    ]
+    assert _all_rows(old, "SELECT DISTINCT OrgId FROM dbo.Procedures") == [(None,)]
+    assert _all_rows(old, "SELECT Identifier, ManualLocation FROM dbo.Equipment") == [
+        ("P1", "https://example.org/probe.pdf")
+    ]
+
+
+def test_a_row_used_by_two_organizations_stops_the_migration(scratch_db):  # noqa: F811
+    old = _build(scratch_db, V2100)
+    _run(
+        old,
+        OWNED_ROWS
+        + """
+        EXEC sp_set_session_context N'OrgId', 1;
+        INSERT INTO dbo.Stream (StreamKind_ID) VALUES (2);
+        INSERT INTO dbo.AnalysisSeries (Stream_ID, Name, Parameter_ID, Unit_ID, Laboratory_ID) VALUES (SCOPE_IDENTITY(), N'TSS', 1, 1, 2);
+        """,
+    )
+    before = _schema(old)
+
+    with pytest.raises(pyodbc.Error, match=r"more than one organization: Laboratory 2\."):
+        _run(old, FORWARD)
+
+    assert _version(old) == "2.10.0"
+    assert _schema(old) == before
+
+
+def test_rollback_returns_the_manual_location_to_its_model(scratch_db):  # noqa: F811
+    old = _build(scratch_db, V2100)
+    _run(old, OWNED_ROWS)
+    _run(old, FORWARD)
+
+    _run(old, ROLLBACK)
+    _run(old, ROLLBACK)
+
+    assert _all_rows(old, "SELECT EquipmentModel, ManualLocation FROM dbo.EquipmentModel") == [
+        ("Probe", "https://example.org/probe.pdf")
+    ]
+
+
+def test_rollback_stops_when_a_models_equipment_disagree_on_its_manual(scratch_db):  # noqa: F811
+    old = _build(scratch_db, V2100)
+    _run(old, OWNED_ROWS)
+    _run(old, FORWARD)
+    _run(old, "EXEC sp_set_session_context N'OrgId', 1;"
+         " INSERT INTO dbo.Equipment (Identifier, EquipmentModel_ID, ManualLocation) VALUES (N'P2', 1, N'elsewhere');")
+
+    with pytest.raises(pyodbc.Error, match=r"different manual locations: 1\."):
+        _run(old, ROLLBACK)
+
+    assert _version(old) == "2.11.0"

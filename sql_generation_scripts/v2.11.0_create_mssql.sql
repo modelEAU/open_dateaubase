@@ -1,6 +1,6 @@
 -- Baseline CREATE script for schema v2.11.0
 -- Platform: mssql
--- Generated: 2026-12-19 15:49:50 UTC
+-- Generated: 2026-12-19 22:18:01 UTC
 
 CREATE TABLE [dbo].[AnnotationKind] (
     [AnnotationKind_ID] INT NOT NULL,
@@ -506,6 +506,7 @@ CREATE TABLE [dbo].[Equipment] (
     [SerialNumber] NVARCHAR(100),
     [Owner] NVARCHAR(MAX),
     [StorageLocation] NVARCHAR(100),
+    [ManualLocation] NVARCHAR(1000),
     [PurchaseDate] DATE,
     [IsActive] BIT NOT NULL DEFAULT 1,
     [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
@@ -532,7 +533,6 @@ CREATE TABLE [dbo].[EquipmentModel] (
     [Method] NVARCHAR(100),
     [Functions] NVARCHAR(MAX),
     [Manufacturer] NVARCHAR(100),
-    [ManualLocation] NVARCHAR(1000),
     [EquipmentKind_ID] INT,
     CONSTRAINT [PK_EquipmentModel] PRIMARY KEY ([EquipmentModel_ID])
 );
@@ -683,6 +683,8 @@ CREATE TABLE [dbo].[Laboratory] (
     [Name] NVARCHAR(200) NOT NULL,
     [Site_ID] INT,
     [Description] NVARCHAR(500),
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    [OwnerAccount_ID] INT DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int),
     CONSTRAINT [PK_Laboratory] PRIMARY KEY ([Laboratory_ID])
 );
 
@@ -760,10 +762,12 @@ CREATE TABLE [dbo].[Person] (
 
 CREATE TABLE [dbo].[Procedures] (
     [Procedure_ID] INT IDENTITY(1,1) NOT NULL,
-    [ProcedureName] NVARCHAR(100),
+    [ProcedureName] NVARCHAR(100) NOT NULL,
     [ProcedureKind_ID] INT,
     [Description] NVARCHAR(MAX),
     [ProcedureLocation] NVARCHAR(100),
+    [OrgId] INT DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    [OwnerAccount_ID] INT DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int),
     CONSTRAINT [PK_Procedures] PRIMARY KEY ([Procedure_ID])
 );
 
@@ -950,6 +954,8 @@ CREATE TABLE [dbo].[ValueBinningAxis] (
     [NumberOfBins] INT NOT NULL,
     [Unit_ID] INT NOT NULL,
     [BinKind_ID] INT NOT NULL DEFAULT 1,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    [OwnerAccount_ID] INT DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int),
     CONSTRAINT [PK_ValueBinningAxis] PRIMARY KEY ([ValueBinningAxis_ID])
 );
 
@@ -996,13 +1002,15 @@ CREATE TABLE [dbo].[ValueVector] (
 
 CREATE TABLE [dbo].[Watershed] (
     [Watershed_ID] INT IDENTITY(1,1) NOT NULL,
-    [Name] NVARCHAR(100),
+    [Name] NVARCHAR(100) NOT NULL,
     [Description] NVARCHAR(MAX),
     [SurfaceArea] REAL,
     [ConcentrationTime] INT,
     [ImperviousSurface] REAL,
     [ParentWatershed_ID] INT,
     [GeometryGeoJSON] NVARCHAR(MAX),
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    [OwnerAccount_ID] INT DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int),
     CONSTRAINT [PK_Watershed] PRIMARY KEY ([Watershed_ID])
 );
 
@@ -1142,7 +1150,8 @@ CREATE INDEX [IX_LabPanel_OrgId] ON [dbo].[LabPanel] ([OrgId]);
 
 CREATE INDEX [IX_LabPanelSeries_OrgId] ON [dbo].[LabPanelSeries] ([OrgId]);
 
-CREATE UNIQUE INDEX [UQ_Laboratory_Name] ON [dbo].[Laboratory] ([Name]);
+CREATE UNIQUE INDEX [UQ_Laboratory_Name] ON [dbo].[Laboratory] ([OrgId], [Name]);
+CREATE INDEX [IX_Laboratory_OrgId] ON [dbo].[Laboratory] ([OrgId]);
 
 
 
@@ -1155,6 +1164,8 @@ CREATE INDEX [IX_Observation_OrgId] ON [dbo].[Observation] ([OrgId]);
 CREATE UNIQUE INDEX [UQ_Person_Org_Email] ON [dbo].[Person] ([OrgId], [Email]) WHERE [Email] IS NOT NULL;
 CREATE INDEX [IX_Person_OrgId] ON [dbo].[Person] ([OrgId]);
 
+CREATE UNIQUE INDEX [UQ_Procedures_Name] ON [dbo].[Procedures] ([OrgId], [ProcedureName]);
+CREATE INDEX [IX_Procedures_OrgId] ON [dbo].[Procedures] ([OrgId]);
 
 CREATE INDEX [IX_ProcessUnit_OrgId] ON [dbo].[ProcessUnit] ([OrgId]);
 
@@ -1187,12 +1198,15 @@ CREATE INDEX [IX_Stream_OrgId] ON [dbo].[Stream] ([OrgId]);
 
 
 
-CREATE UNIQUE INDEX [UQ_ValueBinningAxis_Name] ON [dbo].[ValueBinningAxis] ([Name]);
+CREATE UNIQUE INDEX [UQ_ValueBinningAxis_Name] ON [dbo].[ValueBinningAxis] ([OrgId], [Name]);
+CREATE INDEX [IX_ValueBinningAxis_OrgId] ON [dbo].[ValueBinningAxis] ([OrgId]);
 
 CREATE UNIQUE INDEX [UQ_ValueImage_LabImage] ON [dbo].[ValueImage] ([AnalysisSeries_ID], [Sample_ID], [ImageSha256]) WHERE [LabAnalysis_ID] IS NOT NULL AND [ImageSha256] IS NOT NULL;
 
 
 
+CREATE UNIQUE INDEX [UQ_Watershed_Name] ON [dbo].[Watershed] ([OrgId], [Name]);
+CREATE INDEX [IX_Watershed_OrgId] ON [dbo].[Watershed] ([OrgId]);
 
 ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT [FK_AnalysisSeries_Stream_ID] FOREIGN KEY ([Stream_ID]) REFERENCES [dbo].[Stream] ([Stream_ID]);
 ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT [FK_AnalysisSeries_Parameter_ID] FOREIGN KEY ([Parameter_ID]) REFERENCES [dbo].[Parameter] ([Parameter_ID]);
@@ -1350,6 +1364,8 @@ ALTER TABLE [dbo].[LabPanelSeries] ADD CONSTRAINT [FK_LabPanelSeries_LabPanel_ID
 ALTER TABLE [dbo].[LabPanelSeries] ADD CONSTRAINT [FK_LabPanelSeries_AnalysisSeries_ID] FOREIGN KEY ([AnalysisSeries_ID]) REFERENCES [dbo].[AnalysisSeries] ([Stream_ID]);
 ALTER TABLE [dbo].[LabPanelSeries] ADD CONSTRAINT [FK_LabPanelSeries_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
 ALTER TABLE [dbo].[Laboratory] ADD CONSTRAINT [FK_Laboratory_Site_ID] FOREIGN KEY ([Site_ID]) REFERENCES [dbo].[Site] ([Site_ID]);
+ALTER TABLE [dbo].[Laboratory] ADD CONSTRAINT [FK_Laboratory_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[Laboratory] ADD CONSTRAINT [FK_Laboratory_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
 ALTER TABLE [dbo].[LandUse] ADD CONSTRAINT [FK_LandUse_Watershed_ID] FOREIGN KEY ([Watershed_ID]) REFERENCES [dbo].[Watershed] ([Watershed_ID]);
 ALTER TABLE [dbo].[Membership] ADD CONSTRAINT [FK_Membership_UserAccount_ID] FOREIGN KEY ([UserAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
 ALTER TABLE [dbo].[Membership] ADD CONSTRAINT [FK_Membership_Organization_ID] FOREIGN KEY ([Organization_ID]) REFERENCES [dbo].[Organization] ([Organization_ID]);
@@ -1364,6 +1380,8 @@ ALTER TABLE [dbo].[ParameterHasUnit] ADD CONSTRAINT [FK_ParameterHasUnit_Unit_ID
 ALTER TABLE [dbo].[Person] ADD CONSTRAINT [FK_Person_PersonRole_ID] FOREIGN KEY ([PersonRole_ID]) REFERENCES [dbo].[PersonRole] ([PersonRole_ID]);
 ALTER TABLE [dbo].[Person] ADD CONSTRAINT [FK_Person_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
 ALTER TABLE [dbo].[Procedures] ADD CONSTRAINT [FK_Procedures_ProcedureKind_ID] FOREIGN KEY ([ProcedureKind_ID]) REFERENCES [dbo].[ProcedureKind] ([ProcedureKind_ID]);
+ALTER TABLE [dbo].[Procedures] ADD CONSTRAINT [FK_Procedures_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[Procedures] ADD CONSTRAINT [FK_Procedures_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
 ALTER TABLE [dbo].[ProcessUnit] ADD CONSTRAINT [FK_ProcessUnit_Site_ID] FOREIGN KEY ([Site_ID]) REFERENCES [dbo].[Site] ([Site_ID]);
 ALTER TABLE [dbo].[ProcessUnit] ADD CONSTRAINT [FK_ProcessUnit_ProcessUnitKind_ID] FOREIGN KEY ([ProcessUnitKind_ID]) REFERENCES [dbo].[ProcessUnitKind] ([ProcessUnitKind_ID]);
 ALTER TABLE [dbo].[ProcessUnit] ADD CONSTRAINT [FK_ProcessUnit_TreatmentStage_ID] FOREIGN KEY ([TreatmentStage_ID]) REFERENCES [dbo].[TreatmentStage] ([TreatmentStage_ID]);
@@ -1409,6 +1427,8 @@ ALTER TABLE [dbo].[Value] ADD CONSTRAINT [FK_Value_ObservationKind] FOREIGN KEY 
 ALTER TABLE [dbo].[ValueBin] ADD CONSTRAINT [FK_ValueBin_ValueBinningAxis_ID] FOREIGN KEY ([ValueBinningAxis_ID]) REFERENCES [dbo].[ValueBinningAxis] ([ValueBinningAxis_ID]);
 ALTER TABLE [dbo].[ValueBinningAxis] ADD CONSTRAINT [FK_ValueBinningAxis_Unit_ID] FOREIGN KEY ([Unit_ID]) REFERENCES [dbo].[Unit] ([Unit_ID]);
 ALTER TABLE [dbo].[ValueBinningAxis] ADD CONSTRAINT [FK_ValueBinningAxis_BinKind_ID] FOREIGN KEY ([BinKind_ID]) REFERENCES [dbo].[BinKind] ([BinKind_ID]);
+ALTER TABLE [dbo].[ValueBinningAxis] ADD CONSTRAINT [FK_ValueBinningAxis_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[ValueBinningAxis] ADD CONSTRAINT [FK_ValueBinningAxis_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
 ALTER TABLE [dbo].[ValueImage] ADD CONSTRAINT [FK_ValueImage_Observation_ID] FOREIGN KEY ([Observation_ID]) REFERENCES [dbo].[Observation] ([Observation_ID]);
 ALTER TABLE [dbo].[ValueImage] ADD CONSTRAINT [FK_ValueImage_QualityCode] FOREIGN KEY ([QualityCode]) REFERENCES [dbo].[QualityCode] ([QualityCode_ID]);
 ALTER TABLE [dbo].[ValueImage] ADD CONSTRAINT [FK_ValueImage_ObservationKind] FOREIGN KEY ([Observation_ID], [ValueKind_ID]) REFERENCES [dbo].[Observation] ([Observation_ID], [ValueKind_ID]);
@@ -1424,6 +1444,8 @@ ALTER TABLE [dbo].[ValueVector] ADD CONSTRAINT [FK_ValueVector_ValueBin_ID] FORE
 ALTER TABLE [dbo].[ValueVector] ADD CONSTRAINT [FK_ValueVector_QualityCode] FOREIGN KEY ([QualityCode]) REFERENCES [dbo].[QualityCode] ([QualityCode_ID]);
 ALTER TABLE [dbo].[ValueVector] ADD CONSTRAINT [FK_ValueVector_ObservationKind] FOREIGN KEY ([Observation_ID], [ValueKind_ID]) REFERENCES [dbo].[Observation] ([Observation_ID], [ValueKind_ID]);
 ALTER TABLE [dbo].[Watershed] ADD CONSTRAINT [FK_Watershed_ParentWatershed_ID] FOREIGN KEY ([ParentWatershed_ID]) REFERENCES [dbo].[Watershed] ([Watershed_ID]);
+ALTER TABLE [dbo].[Watershed] ADD CONSTRAINT [FK_Watershed_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[Watershed] ADD CONSTRAINT [FK_Watershed_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
 
 -- Views
 GO

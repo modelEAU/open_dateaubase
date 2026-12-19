@@ -36,6 +36,10 @@ table:
       nullable: true
       description: "Nominal (center or exact) value of this bin in the axis unit; NULL for 'interval' mode bins"
   primary_key: [ValueBin_ID]
+
+  row_level_security:
+    parent: ValueBinningAxis
+
   unique_constraints:
     - name: UQ_ValueBin_AxisIndex
       columns: [ValueBinningAxis_ID, BinIndex]

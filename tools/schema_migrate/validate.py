@@ -241,9 +241,19 @@ def validate_schema(schema: dict[str, dict]) -> list[str]:
             ck_name = ck.get("name", "<unnamed>")
             _validate_dialect_expr(ck.get("expression"), f"{table_name}.check.{ck_name}", errors)
 
-        shared_read = (tbl.get("row_level_security") or {}).get("shared_read")
+        rls = tbl.get("row_level_security") or {}
+        shared_read = rls.get("shared_read")
         if isinstance(shared_read, dict) and "exists" in shared_read:
             _validate_dialect_expr(shared_read.get("exists"), f"{table_name}.rls.shared_read.exists", errors)
+        org_col = next((c for c in columns if c.get("name") == "OrgId"), None)
+        shared_unowned = bool(rls.get("shared_when_unowned"))
+        if shared_unowned and shared_read:
+            errors.append(f"{table_name}: row_level_security cannot combine shared_read and shared_when_unowned.")
+        if org_col is not None and bool(org_col.get("nullable")) != shared_unowned:
+            errors.append(
+                f"{table_name}: a nullable OrgId and row_level_security.shared_when_unowned go together; "
+                f"rows without an organization are read by every organization."
+            )
 
         # ── Check 4: unique_constraint columns exist ─────────────────────────
         for uq in tbl.get("unique_constraints", []) or []:

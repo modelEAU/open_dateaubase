@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ._generated import EquipmentModelBase
 from .common import UtcDatetime, UtcDatetimeOut
@@ -17,6 +17,7 @@ class EquipmentOut(BaseModel):
     manufacturer: str | None
     owner: str | None
     purchase_date: str | None
+    manual_location: str | None = None
 
 
 class EquipmentEventOut(BaseModel):
@@ -50,6 +51,7 @@ class EquipmentIn(BaseModel):
     model_id: int | None = None
     owner: str | None = None
     purchase_date: str | None = None  # ISO date string, e.g. "2024-01-15"
+    manual_location: str | None = Field(default=None, max_length=1000)
 
 
 class EquipmentPatch(BaseModel):
@@ -60,6 +62,7 @@ class EquipmentPatch(BaseModel):
     model_id: int | None = None
     owner: str | None = None
     purchase_date: str | None = None
+    manual_location: str | None = Field(default=None, max_length=1000)
 
 
 class EquipmentModelLookupOut(BaseModel):
@@ -80,7 +83,6 @@ class EquipmentModelOut(BaseModel):
     method: str | None = None
     functions: str | None = None
     manufacturer: str | None = None
-    manual_location: str | None = None
     equipment_kind_id: int | None = None
 
 

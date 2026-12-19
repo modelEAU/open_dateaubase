@@ -14,7 +14,7 @@ def list_equipment(conn: Connection) -> list[dict]:
         """
         SELECT e.[Equipment_ID], e.[Identifier], e.[SerialNumber],
                e.[EquipmentModel_ID], em.[EquipmentModel], em.[Manufacturer],
-               e.[Owner], e.[PurchaseDate]
+               e.[Owner], e.[PurchaseDate], e.[ManualLocation]
         FROM [dbo].[Equipment] e
         LEFT JOIN [dbo].[EquipmentModel] em ON em.[EquipmentModel_ID] = e.[EquipmentModel_ID]
         ORDER BY e.[Equipment_ID]
@@ -30,6 +30,7 @@ def list_equipment(conn: Connection) -> list[dict]:
             "manufacturer": row[5],
             "owner": row[6],
             "purchase_date": str(row[7]) if row[7] else None,
+            "manual_location": row[8],
         }
         for row in cursor.fetchall()
     ]
@@ -41,7 +42,7 @@ def get_equipment_by_id(conn: Connection, equipment_id: int) -> dict | None:
         """
         SELECT e.[Equipment_ID], e.[Identifier], e.[SerialNumber],
                e.[EquipmentModel_ID], em.[EquipmentModel], em.[Manufacturer],
-               e.[Owner], e.[PurchaseDate]
+               e.[Owner], e.[PurchaseDate], e.[ManualLocation]
         FROM [dbo].[Equipment] e
         LEFT JOIN [dbo].[EquipmentModel] em ON em.[EquipmentModel_ID] = e.[EquipmentModel_ID]
         WHERE e.[Equipment_ID] = ?
@@ -60,6 +61,7 @@ def get_equipment_by_id(conn: Connection, equipment_id: int) -> dict | None:
         "manufacturer": row[5],
         "owner": row[6],
         "purchase_date": str(row[7]) if row[7] else None,
+        "manual_location": row[8],
     }
 
 
@@ -73,6 +75,7 @@ def insert_equipment(conn: Connection, data: dict) -> dict | None:
             "EquipmentModel_ID": data.get("model_id"),
             "Owner": data.get("owner"),
             "PurchaseDate": data.get("purchase_date"),
+            "ManualLocation": data.get("manual_location"),
         },
         returning=["Equipment_ID"],
     )
@@ -88,13 +91,14 @@ def update_equipment(
     cursor = conn.cursor()
     cursor.execute(
         "UPDATE [dbo].[Equipment]"
-        " SET [Identifier]=?, [SerialNumber]=?, [EquipmentModel_ID]=?, [Owner]=?, [PurchaseDate]=?"
+        " SET [Identifier]=?, [SerialNumber]=?, [EquipmentModel_ID]=?, [Owner]=?, [PurchaseDate]=?, [ManualLocation]=?"
         " WHERE [Equipment_ID]=?",
         data.get("identifier"),
         data.get("serial_number"),
         data.get("model_id"),
         data.get("owner"),
         data.get("purchase_date"),
+        data.get("manual_location"),
         equipment_id,
     )
     return get_equipment_by_id(conn, equipment_id)
@@ -146,6 +150,9 @@ def patch_equipment(
     if "purchase_date" in data:
         fields.append("[PurchaseDate]=?")
         values.append(data.get("purchase_date"))
+    if "manual_location" in data:
+        fields.append("[ManualLocation]=?")
+        values.append(data.get("manual_location"))
 
     if not fields:
         return existing
@@ -175,7 +182,7 @@ def list_equipment_models(conn: Connection) -> list[dict]:
     """Return all equipment models (full rows)."""
     cursor = conn.cursor()
     cursor.execute(
-        "SELECT [EquipmentModel_ID], [EquipmentModel], [Method], [Functions], [Manufacturer], [ManualLocation], [EquipmentKind_ID]"
+        "SELECT [EquipmentModel_ID], [EquipmentModel], [Method], [Functions], [Manufacturer], [EquipmentKind_ID]"
         " FROM [dbo].[EquipmentModel] ORDER BY [EquipmentModel_ID]"
     )
     return [
@@ -185,8 +192,7 @@ def list_equipment_models(conn: Connection) -> list[dict]:
             "method": row[2],
             "functions": row[3],
             "manufacturer": row[4],
-            "manual_location": row[5],
-            "equipment_kind_id": row[6],
+            "equipment_kind_id": row[5],
         }
         for row in cursor.fetchall()
     ]
@@ -195,7 +201,7 @@ def list_equipment_models(conn: Connection) -> list[dict]:
 def get_equipment_model_by_id(conn: Connection, model_id: int) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
-        "SELECT [EquipmentModel_ID], [EquipmentModel], [Method], [Functions], [Manufacturer], [ManualLocation], [EquipmentKind_ID]"
+        "SELECT [EquipmentModel_ID], [EquipmentModel], [Method], [Functions], [Manufacturer], [EquipmentKind_ID]"
         " FROM [dbo].[EquipmentModel] WHERE [EquipmentModel_ID]=?",
         model_id,
     )
@@ -208,8 +214,7 @@ def get_equipment_model_by_id(conn: Connection, model_id: int) -> dict | None:
         "method": row[2],
         "functions": row[3],
         "manufacturer": row[4],
-        "manual_location": row[5],
-        "equipment_kind_id": row[6],
+        "equipment_kind_id": row[5],
     }
 
 
@@ -222,7 +227,6 @@ def insert_equipment_model(conn: Connection, data: dict) -> dict | None:
             "Method": data.get("method"),
             "Functions": data.get("functions"),
             "Manufacturer": data.get("manufacturer"),
-            "ManualLocation": data.get("manual_location"),
             "EquipmentKind_ID": data.get("equipment_kind_id"),
         },
         returning=["EquipmentModel_ID"],
@@ -237,13 +241,12 @@ def update_equipment_model(conn: Connection, model_id: int, data: dict) -> dict 
     cursor = conn.cursor()
     cursor.execute(
         "UPDATE [dbo].[EquipmentModel]"
-        " SET [EquipmentModel]=?, [Method]=?, [Functions]=?, [Manufacturer]=?, [ManualLocation]=?, [EquipmentKind_ID]=?"
+        " SET [EquipmentModel]=?, [Method]=?, [Functions]=?, [Manufacturer]=?, [EquipmentKind_ID]=?"
         " WHERE [EquipmentModel_ID]=?",
         data.get("equipment_model"),
         data.get("method"),
         data.get("functions"),
         data.get("manufacturer"),
-        data.get("manual_location"),
         data.get("equipment_kind_id"),
         model_id,
     )

@@ -13,7 +13,7 @@ table:
     - name: ProcedureName
       logical_type: string
       max_length: 100
-      nullable: true
+      nullable: false
       description: "Title name of the procedure"
     - name: ProcedureKind_ID
       logical_type: integer
@@ -31,8 +31,38 @@ table:
       max_length: 100
       nullable: true
       description: "Where is the procedure stored (URL)"
+    - name: OrgId
+      logical_type: integer
+      nullable: true
+      default: session_org_id
+      description: "Owning organization; defaults to the session's organization and is enforced by row-level security. NULL marks a method curated in the schema dictionary, which every organization reads and none can change"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
+    - name: OwnerAccount_ID
+      logical_type: integer
+      nullable: true
+      default: session_user_id
+      description: "User account that owns the row and may edit it besides org admins; defaults to the creating user, changed only by an org admin. NULL on curated methods"
+      foreign_key:
+        table: UserAccount
+        column: UserAccount_ID
 
   primary_key: [Procedure_ID]
+
+  row_level_security:
+    shared_when_unowned: true
+
+  indexes:
+    - name: UQ_Procedures_Name
+      columns: [OrgId, ProcedureName]
+      unique: true
+      nulls_not_distinct: true
+      description: >
+        A procedure is identified by its name within its organization; curated
+        methods (no organization) have names unique among themselves.
+    - name: IX_Procedures_OrgId
+      columns: [OrgId]
 
   seed_data:
     - { Procedure_ID: 1, ProcedureName: "Grab sampling",      Description: "Manual grab sample collected at water surface",                          ProcedureLocation: "/procedures/grab_sampling.pdf" }

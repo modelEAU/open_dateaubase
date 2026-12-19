@@ -27,7 +27,6 @@ GUEST = {
 SHARED_READS = [
     "/parameters",
     "/ingest/lookup/units",
-    "/ingest/lookup/laboratories",
     "/sample-kinds",
     "/sample-material-kinds",
     "/sample-collection-kinds",
@@ -36,10 +35,18 @@ SHARED_READS = [
     "/event-kinds",
     "/process-unit-kinds",
     "/treatment-stages",
-    "/vocab/procedures",
 ]
 
-ORG_DATA = ["/sites", "/ingest/lookup/samples", "/ingest/lookup/sampling-points", "/persons"]
+ORG_DATA = [
+    "/sites",
+    "/ingest/lookup/samples",
+    "/ingest/lookup/sampling-points",
+    "/persons",
+    "/ingest/lookup/laboratories",
+    "/vocab/procedures",
+    "/vocab/watersheds",
+    "/value-binning-axes",
+]
 
 
 @pytest.fixture

@@ -189,6 +189,17 @@ def test_missing_row_is_left_to_the_endpoint():
         ("delete", "/api/v1/campaigns/10"),
         ("post", "/api/v1/campaigns/10/deployments"),
         ("delete", "/api/v1/campaigns/10/deployments/5"),
+        ("put", "/api/v1/ingest/lookup/laboratories/10"),
+        ("delete", "/api/v1/ingest/lookup/laboratories/10"),
+        ("put", "/api/v1/vocab/watersheds/10"),
+        ("delete", "/api/v1/vocab/watersheds/10"),
+        ("put", "/api/v1/vocab/watersheds/10/land-use"),
+        ("put", "/api/v1/vocab/procedures/10"),
+        ("delete", "/api/v1/vocab/procedures/10"),
+        ("patch", "/api/v1/value-binning-axes/10"),
+        ("delete", "/api/v1/value-binning-axes/10"),
+        ("post", "/api/v1/equipment/models/1/procedures"),
+        ("delete", "/api/v1/equipment/models/1/procedures/10"),
     ],
 )
 def test_edit_routes_refuse_a_non_owner(method, path):
@@ -196,10 +207,55 @@ def test_edit_routes_refuse_a_non_owner(method, path):
     app.dependency_overrides[get_current_user] = lambda: principal
     app.dependency_overrides[get_db] = lambda: _conn_owning(2)
     try:
-        resp = getattr(TestClient(app), method)(path, **({} if method == "delete" else {"json": {}}))
+        resp = getattr(TestClient(app), method)(path, **({} if method == "delete" else {"json": _BODIES.get(path, {})}))
     finally:
         app.dependency_overrides.pop(get_db, None)
     assert resp.status_code == 403
+
+
+# Bodies the routes validate before their guard runs.
+_BODIES = {
+    "/api/v1/equipment/models/1/procedures": {"procedure_id": 10},
+}
+
+
+@pytest.mark.parametrize(
+    "path, body",
+    [
+        ("/api/v1/ingest/lookup/laboratories", {"name": "Lab"}),
+        ("/api/v1/vocab/watersheds", {"name": "Basin"}),
+        ("/api/v1/vocab/procedures", {"procedure_name": "SOP"}),
+        ("/api/v1/value-binning-axes", {}),
+    ],
+)
+def test_members_create_their_organizations_records(as_user, path, body):
+    as_user(_principal("member"))
+    assert TestClient(app, raise_server_exceptions=False).post(path, json=body).status_code != 403
+
+
+check_procedure = owner_or_admin("Procedures", "Procedure_ID", "procedure_id", curated=True)
+
+
+def test_no_one_edits_a_procedure_every_organization_shares():
+    shared = SimpleNamespace(path_params={"procedure_id": 4})
+    with pytest.raises(HTTPException) as exc:
+        check_procedure(shared, _principal("admin"), _conn_owning(None))
+    assert exc.value.status_code == 403
+
+
+def test_admin_edits_the_organizations_own_procedure():
+    check_procedure(SimpleNamespace(path_params={"procedure_id": 4}), _principal("admin"), _conn_owning(7))
+
+
+@pytest.mark.parametrize("owner, status", [(None, 403), (..., 404)])
+def test_model_links_only_the_organizations_own_procedures(as_user, owner, status):
+    app.dependency_overrides[get_current_user] = lambda: _principal("admin")
+    app.dependency_overrides[get_db] = lambda: _conn_owning(owner)
+    try:
+        resp = TestClient(app).post("/api/v1/equipment/models/1/procedures", json={"procedure_id": 4})
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+    assert resp.status_code == status
 
 
 def test_equipment_owner_change_is_admin_only(as_user):

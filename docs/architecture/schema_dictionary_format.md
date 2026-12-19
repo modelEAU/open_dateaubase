@@ -79,6 +79,8 @@ table:
     shared_read:               # optional; grants read access to rows shared across orgs
       columns: [<col>, ...]    # column values bound as @<Col> in the EXISTS predicate
       exists: "<SQL SELECT 1 ... predicate>"
+    shared_when_unowned: true  # optional; rows with a NULL OrgId are read by every org
+    parent: <OwnerTable>       # optional; a table without OrgId follows this owner's rows
 
   columns:
     - name: <ColumnName>       # PascalCase
@@ -133,7 +135,7 @@ Controlled vocabularies (such as `CampaignKind`, `ChannelKind`, `PersonRole`, `S
 
 ### `row_level_security`
 
-Organization-owned tables declare an `OrgId` column referencing `Organization(Organization_ID)`. Tables that permit cross-organization read sharing (such as `Channel`, `Observation`, `AnalysisSeries`, `Dataset`) also declare `row_level_security.shared_read`, specifying the `columns` passed to the inline table-valued predicate function and the `exists` SQL predicate. `tools/schema_migrate/render.py` uses this metadata to generate `v{version}_security_{platform}.sql`.
+Organization-owned tables declare an `OrgId` column referencing `Organization(Organization_ID)`. Tables that permit cross-organization read sharing (such as `Channel`, `Observation`, `AnalysisSeries`, `Dataset`) also declare `row_level_security.shared_read`, specifying the `columns` passed to the inline table-valued predicate function and the `exists` SQL predicate. A table whose `OrgId` is nullable declares `row_level_security.shared_when_unowned: true`: rows without an organization are curated in `seed_data`, every organization reads them, and none can write them. A table without `OrgId` that belongs to an owned row declares `row_level_security.parent`; it is visible and writable exactly when its parent row is. `tools/schema_migrate/render.py` uses this metadata to generate `v{version}_security_{platform}.sql`.
 
 ---
 

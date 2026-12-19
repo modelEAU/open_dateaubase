@@ -52,13 +52,9 @@ VALUES (@WatershedID, 15.0, 8.0, 12.0, 5.0, 45.0, 5.0, 10.0);
 -- ============================================================
 -- Laboratory (TEST_ row)
 -- ============================================================
-SET @LaboratoryID = (SELECT [Laboratory_ID] FROM [dbo].[Laboratory] WHERE [Name] = N'TEST_modelEAU Water Quality Lab');
-IF @LaboratoryID IS NULL
-BEGIN
-    INSERT INTO [dbo].[Laboratory] ([Name], [Site_ID], [Description])
-    VALUES (N'TEST_modelEAU Water Quality Lab', NULL, N'TEST lab — in-house water quality analysis at Université Laval');
-    SET @LaboratoryID = SCOPE_IDENTITY();
-END
+INSERT INTO [dbo].[Laboratory] ([Name], [Site_ID], [Description])
+VALUES (N'TEST_modelEAU Water Quality Lab', NULL, N'TEST lab — in-house water quality analysis at Université Laval');
+SET @LaboratoryID = SCOPE_IDENTITY();
 
 -- ============================================================
 -- Persons (3 rows)
@@ -367,16 +363,12 @@ INSERT INTO [dbo].[Value] ([Observation_ID], [Value], [QualityCode]) VALUES (@Ob
 -- --- Vector: lab UV-Vis absorbance spectra (self-contained 6-bin axis) ---
 DECLARE @LabUVAxis INT, @AS_AbsVec INT, @ExpAbs INT;
 
-SET @LabUVAxis = (SELECT [ValueBinningAxis_ID] FROM [dbo].[ValueBinningAxis] WHERE [Name] = N'TEST_ Lab UV-Vis wavelengths');
-IF @LabUVAxis IS NULL
-BEGIN
-    INSERT INTO [dbo].[ValueBinningAxis] ([Name], [Description], [NumberOfBins], [Unit_ID], [BinKind_ID])
-    VALUES (N'TEST_ Lab UV-Vis wavelengths', N'6-point UV-Vis wavelength grid for the lab absorbance demo', 6, 6, 3); -- nm, nominal
-    SET @LabUVAxis = SCOPE_IDENTITY();
-    INSERT INTO [dbo].[ValueBin] ([ValueBinningAxis_ID], [BinIndex], [NominalValue]) VALUES
-        (@LabUVAxis, 0, 220), (@LabUVAxis, 1, 254), (@LabUVAxis, 2, 300),
-        (@LabUVAxis, 3, 360), (@LabUVAxis, 4, 440), (@LabUVAxis, 5, 550);
-END
+INSERT INTO [dbo].[ValueBinningAxis] ([Name], [Description], [NumberOfBins], [Unit_ID], [BinKind_ID])
+VALUES (N'TEST_ Lab UV-Vis wavelengths', N'6-point UV-Vis wavelength grid for the lab absorbance demo', 6, 6, 3); -- nm, nominal
+SET @LabUVAxis = SCOPE_IDENTITY();
+INSERT INTO [dbo].[ValueBin] ([ValueBinningAxis_ID], [BinIndex], [NominalValue]) VALUES
+    (@LabUVAxis, 0, 220), (@LabUVAxis, 1, 254), (@LabUVAxis, 2, 300),
+    (@LabUVAxis, 3, 360), (@LabUVAxis, 4, 440), (@LabUVAxis, 5, 550);
 
 INSERT INTO [dbo].[Stream] ([StreamKind_ID]) VALUES (2); SET @AS_AbsVec = SCOPE_IDENTITY();
 INSERT INTO [dbo].[AnalysisSeries] ([Stream_ID], [Name], [Parameter_ID], [SamplingPoint_ID], [ValueKind_ID], [Unit_ID], [Campaign_ID], [Laboratory_ID])
@@ -421,16 +413,12 @@ DECLARE @U_mh INT = (SELECT [Unit_ID] FROM [dbo].[Unit] WHERE [Unit] = N'm/h');
 DECLARE @U_pct INT = (SELECT [Unit_ID] FROM [dbo].[Unit] WHERE [Unit] = N'%');
 DECLARE @P_vicas INT = (SELECT [Parameter_ID] FROM [dbo].[Parameter] WHERE [Parameter] = N'TSS mass fraction');
 
-SET @ViCAsAxis = (SELECT [ValueBinningAxis_ID] FROM [dbo].[ValueBinningAxis] WHERE [Name] = N'TEST_ ViCAs settling velocity');
-IF @ViCAsAxis IS NULL
-BEGIN
-    INSERT INTO [dbo].[ValueBinningAxis] ([Name], [Description], [NumberOfBins], [Unit_ID], [BinKind_ID])
-    VALUES (N'TEST_ ViCAs settling velocity', N'7-class settling-velocity grid for the ViCAs distribution demo', 7, @U_mh, 3); -- m/h, nominal
-    SET @ViCAsAxis = SCOPE_IDENTITY();
-    INSERT INTO [dbo].[ValueBin] ([ValueBinningAxis_ID], [BinIndex], [NominalValue]) VALUES
-        (@ViCAsAxis, 0, 55.0), (@ViCAsAxis, 1, 38.2), (@ViCAsAxis, 2, 20.3),
-        (@ViCAsAxis, 3, 8.0),  (@ViCAsAxis, 4, 3.8),  (@ViCAsAxis, 5, 2.0), (@ViCAsAxis, 6, 0.7);
-END
+INSERT INTO [dbo].[ValueBinningAxis] ([Name], [Description], [NumberOfBins], [Unit_ID], [BinKind_ID])
+VALUES (N'TEST_ ViCAs settling velocity', N'7-class settling-velocity grid for the ViCAs distribution demo', 7, @U_mh, 3); -- m/h, nominal
+SET @ViCAsAxis = SCOPE_IDENTITY();
+INSERT INTO [dbo].[ValueBin] ([ValueBinningAxis_ID], [BinIndex], [NominalValue]) VALUES
+    (@ViCAsAxis, 0, 55.0), (@ViCAsAxis, 1, 38.2), (@ViCAsAxis, 2, 20.3),
+    (@ViCAsAxis, 3, 8.0),  (@ViCAsAxis, 4, 3.8),  (@ViCAsAxis, 5, 2.0), (@ViCAsAxis, 6, 0.7);
 
 INSERT INTO [dbo].[Stream] ([StreamKind_ID]) VALUES (2); SET @AS_ViCAs = SCOPE_IDENTITY();
 INSERT INTO [dbo].[AnalysisSeries] ([Stream_ID], [Name], [Parameter_ID], [SamplingPoint_ID], [ValueKind_ID], [Unit_ID], [Campaign_ID], [Laboratory_ID])
@@ -476,26 +464,18 @@ DECLARE @U_nm INT = (SELECT [Unit_ID] FROM [dbo].[Unit] WHERE [Unit] = N'nm');
 DECLARE @U_RU INT = (SELECT [Unit_ID] FROM [dbo].[Unit] WHERE [Unit] = N'RU');
 DECLARE @P_fluor INT = (SELECT [Parameter_ID] FROM [dbo].[Parameter] WHERE [Parameter] = N'Fluorescence');
 
-SET @EEMExAxis = (SELECT [ValueBinningAxis_ID] FROM [dbo].[ValueBinningAxis] WHERE [Name] = N'TEST_ EEM excitation wavelength');
-IF @EEMExAxis IS NULL
-BEGIN
-    INSERT INTO [dbo].[ValueBinningAxis] ([Name], [Description], [NumberOfBins], [Unit_ID], [BinKind_ID])
-    VALUES (N'TEST_ EEM excitation wavelength', N'5-point excitation grid for the fluorescence EEM demo', 5, @U_nm, 3);
-    SET @EEMExAxis = SCOPE_IDENTITY();
-    INSERT INTO [dbo].[ValueBin] ([ValueBinningAxis_ID], [BinIndex], [NominalValue]) VALUES
-        (@EEMExAxis, 0, 250), (@EEMExAxis, 1, 275), (@EEMExAxis, 2, 300), (@EEMExAxis, 3, 340), (@EEMExAxis, 4, 380);
-END
+INSERT INTO [dbo].[ValueBinningAxis] ([Name], [Description], [NumberOfBins], [Unit_ID], [BinKind_ID])
+VALUES (N'TEST_ EEM excitation wavelength', N'5-point excitation grid for the fluorescence EEM demo', 5, @U_nm, 3);
+SET @EEMExAxis = SCOPE_IDENTITY();
+INSERT INTO [dbo].[ValueBin] ([ValueBinningAxis_ID], [BinIndex], [NominalValue]) VALUES
+    (@EEMExAxis, 0, 250), (@EEMExAxis, 1, 275), (@EEMExAxis, 2, 300), (@EEMExAxis, 3, 340), (@EEMExAxis, 4, 380);
 
-SET @EEMEmAxis = (SELECT [ValueBinningAxis_ID] FROM [dbo].[ValueBinningAxis] WHERE [Name] = N'TEST_ EEM emission wavelength');
-IF @EEMEmAxis IS NULL
-BEGIN
-    INSERT INTO [dbo].[ValueBinningAxis] ([Name], [Description], [NumberOfBins], [Unit_ID], [BinKind_ID])
-    VALUES (N'TEST_ EEM emission wavelength', N'7-point emission grid for the fluorescence EEM demo', 7, @U_nm, 3);
-    SET @EEMEmAxis = SCOPE_IDENTITY();
-    INSERT INTO [dbo].[ValueBin] ([ValueBinningAxis_ID], [BinIndex], [NominalValue]) VALUES
-        (@EEMEmAxis, 0, 300), (@EEMEmAxis, 1, 340), (@EEMEmAxis, 2, 380), (@EEMEmAxis, 3, 420),
-        (@EEMEmAxis, 4, 460), (@EEMEmAxis, 5, 500), (@EEMEmAxis, 6, 540);
-END
+INSERT INTO [dbo].[ValueBinningAxis] ([Name], [Description], [NumberOfBins], [Unit_ID], [BinKind_ID])
+VALUES (N'TEST_ EEM emission wavelength', N'7-point emission grid for the fluorescence EEM demo', 7, @U_nm, 3);
+SET @EEMEmAxis = SCOPE_IDENTITY();
+INSERT INTO [dbo].[ValueBin] ([ValueBinningAxis_ID], [BinIndex], [NominalValue]) VALUES
+    (@EEMEmAxis, 0, 300), (@EEMEmAxis, 1, 340), (@EEMEmAxis, 2, 380), (@EEMEmAxis, 3, 420),
+    (@EEMEmAxis, 4, 460), (@EEMEmAxis, 5, 500), (@EEMEmAxis, 6, 540);
 
 INSERT INTO [dbo].[Stream] ([StreamKind_ID]) VALUES (2); SET @AS_EEM = SCOPE_IDENTITY();
 INSERT INTO [dbo].[AnalysisSeries] ([Stream_ID], [Name], [Parameter_ID], [SamplingPoint_ID], [ValueKind_ID], [Unit_ID], [Campaign_ID], [Laboratory_ID])

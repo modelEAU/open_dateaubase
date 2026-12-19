@@ -38,3 +38,6 @@ table:
       description: "Percentage [%] of grasslands"
 
   primary_key: [Watershed_ID]
+
+  row_level_security:
+    parent: Watershed

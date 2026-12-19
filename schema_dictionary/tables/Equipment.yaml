@@ -38,6 +38,11 @@ table:
       max_length: 100
       nullable: true
       description: "Where the equipment is stored when not deployed"
+    - name: ManualLocation
+      logical_type: string
+      max_length: 1000
+      nullable: true
+      description: "Where this organization keeps the equipment's manual (e.g. a SharePoint URL)"
     - name: PurchaseDate
       logical_type: date
       nullable: true

@@ -89,8 +89,8 @@ def test_browsable_tables_keeps_only_allowlisted_tables():
 def test_allowlist_partitions_are_disjoint_and_exclude_sensitive_tables():
     assert _RLS_DOMAIN_TABLES.isdisjoint(_SHARED_VOCAB_TABLES)
     assert ALLOWED_TABLES == _RLS_DOMAIN_TABLES | _SHARED_VOCAB_TABLES
-    assert len(_RLS_DOMAIN_TABLES) == 45
-    assert len(_SHARED_VOCAB_TABLES) == 37
+    assert len(_RLS_DOMAIN_TABLES) == 53
+    assert len(_SHARED_VOCAB_TABLES) == 29
     assert len(ALLOWED_TABLES) == 82
     assert ALLOWED_TABLES.isdisjoint(BLOCKED_TABLES)
 

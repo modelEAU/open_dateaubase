@@ -121,8 +121,44 @@ def require_platform_admin(user: dict = Depends(get_current_user)) -> dict:
 
 
 # Route dependency for writes to tables every organization shares (vocabulary,
-# equipment models, watersheds, laboratories, ...).
+# equipment models, ...).
 PLATFORM_ADMIN_ONLY = [Depends(require_platform_admin)]
+
+
+def ensure_owner_or_admin(
+    conn,
+    user: dict,
+    table: str,
+    key_column: str,
+    row_id: object,
+    *,
+    parent: tuple[str, str] | None = None,
+    curated: bool = False,
+) -> None:
+    """Refuse unless ``user`` owns the row or is an org admin.
+
+    A row no one owns is editable by admins only. A row that does not exist (or
+    that row-level security hides) is left to the caller, which answers 404.
+    When ``parent`` is ``(parent_table, fk_column)``, ownership is resolved from
+    that parent table (e.g. ``SamplingPoint`` / ``ProcessUnit`` via ``Site``).
+    When ``curated``, a row with no organization is one every organization
+    reads and none may change.
+    """
+    if curated:
+        org = ownership_repository.get_row_org(conn, table, key_column, row_id)
+        if org is not None and org[0] is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"This {table} row is shared by every organization; none may change it.",
+            )
+    if user["role"] == "admin":
+        return
+    row = ownership_repository.get_row_owner(conn, table, key_column, row_id, parent=parent)
+    if row is not None and row[0] != user["user_id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Only the {table}'s owner or an organization admin may change it.",
+        )
 
 
 def owner_or_admin(
@@ -131,30 +167,18 @@ def owner_or_admin(
     path_param: str,
     *,
     parent: tuple[str, str] | None = None,
+    curated: bool = False,
 ) -> Callable[..., None]:
-    """Guard an edit route: only the row's owner or an org admin may change it.
-
-    A row no one owns is editable by admins only. A row that does not exist (or
-    that row-level security hides) is left to the endpoint, which answers 404.
-    When ``parent`` is ``(parent_table, fk_column)``, ownership is resolved from
-    that parent table (e.g. ``SamplingPoint`` / ``ProcessUnit`` via ``Site``).
-    """
+    """Guard an edit route with :func:`ensure_owner_or_admin`, the row named by ``path_param``."""
 
     def check(
         request: Request,
         user: dict = Depends(require_org_member),
         conn=Depends(get_db, scope="function"),
     ) -> None:
-        if user["role"] == "admin":
-            return
-        row = ownership_repository.get_row_owner(
-            conn, table, key_column, request.path_params[path_param], parent=parent
+        ensure_owner_or_admin(
+            conn, user, table, key_column, request.path_params[path_param], parent=parent, curated=curated
         )
-        if row is not None and row[0] != user["user_id"]:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Only the {table}'s owner or an organization admin may change it.",
-            )
 
     return check
 
@@ -196,6 +220,7 @@ __all__ = [
     "get_auth_service",
     "get_client_ip",
     "get_current_user",
+    "ensure_owner_or_admin",
     "owner_or_admin",
     "PLATFORM_ADMIN_ONLY",
     "require_org_admin",

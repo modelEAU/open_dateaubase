@@ -32,6 +32,26 @@
 -- by name; a name used more than once is numbered "Name (2)", "Name (3)" in
 -- creation order. Annotations and history rows are unique by subject and start;
 -- duplicates of those stop the migration on the index that refuses them.
+--
+-- Laboratories, binning axes (with their bins) and watersheds (with their land
+-- use and hydrological characteristics) belong to an organization, and are
+-- unique by name within it. Each goes to the one organization whose rows use
+-- it (analysis series and lab analyses; axis assignments; sites, also those of
+-- sub-watersheds), or to the founding organization when none does. A row used
+-- by several organizations stops the migration: giving it to one would hide it
+-- from the others. A watershed now needs a name; one without stops the migration.
+--
+-- Procedures belong to an organization or, with no OrgId, are shared by every
+-- organization and changed by none; existing procedures stay shared. A
+-- procedure needs a name and is unique by name among the shared ones and within
+-- each organization; one without a name stops the migration. Links between
+-- equipment models and procedures follow their procedure.
+--
+-- An equipment's manual location moves from its model to the equipment: each
+-- equipment gets its model's value.
+--
+-- A row read through a share (a shared dataset's rows, a shared procedure) can
+-- no longer be updated into the session's organization.
 
 SET QUOTED_IDENTIFIER ON;
 SET ANSI_NULLS ON;
@@ -184,14 +204,146 @@ GO
 ALTER TABLE [dbo].[ProcessingStep] ALTER COLUMN [ExecutedDateTime] DATETIME2(7) NOT NULL;
 GO
 
+IF COL_LENGTH(N'dbo.Laboratory', N'OrgId') IS NULL
+    ALTER TABLE [dbo].[Laboratory] ADD [OrgId] INT NULL, [OwnerAccount_ID] INT NULL;
+GO
+
+IF COL_LENGTH(N'dbo.ValueBinningAxis', N'OrgId') IS NULL
+    ALTER TABLE [dbo].[ValueBinningAxis] ADD [OrgId] INT NULL, [OwnerAccount_ID] INT NULL;
+GO
+
+IF COL_LENGTH(N'dbo.Watershed', N'OrgId') IS NULL
+    ALTER TABLE [dbo].[Watershed] ADD [OrgId] INT NULL, [OwnerAccount_ID] INT NULL;
+GO
+
+IF COL_LENGTH(N'dbo.Procedures', N'OrgId') IS NULL
+    ALTER TABLE [dbo].[Procedures] ADD
+        [OrgId] INT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+        [OwnerAccount_ID] INT NULL DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int);
+GO
+
+-- The organizations whose rows use each laboratory, axis and watershed.
+WITH tree AS (
+    SELECT [Watershed_ID] AS [root], [Watershed_ID] AS [node] FROM [dbo].[Watershed]
+    UNION ALL
+    SELECT t.[root], w.[Watershed_ID] FROM tree t JOIN [dbo].[Watershed] w ON w.[ParentWatershed_ID] = t.[node]
+)
+SELECT DISTINCT [tbl], [id], [OrgId] INTO #users FROM (
+    SELECT N'Laboratory' AS [tbl], [Laboratory_ID] AS [id], [OrgId] FROM [dbo].[AnalysisSeries] WHERE [Laboratory_ID] IS NOT NULL
+    UNION ALL SELECT N'Laboratory', [Laboratory_ID], [OrgId] FROM [dbo].[LabAnalysis] WHERE [Laboratory_ID] IS NOT NULL
+    UNION ALL SELECT N'ValueBinningAxis', [ValueBinningAxis_ID], [OrgId] FROM [dbo].[AnalysisSeriesAxis]
+    UNION ALL SELECT N'ValueBinningAxis', [ValueBinningAxis_ID], [OrgId] FROM [dbo].[ChannelAxis]
+    UNION ALL SELECT N'Watershed', t.[root], s.[OrgId] FROM tree t JOIN [dbo].[Site] s ON s.[Watershed_ID] = t.[node]
+) AS used;
+GO
+
+DECLARE @shared NVARCHAR(MAX) = (
+    SELECT STRING_AGG(CONCAT([tbl], N' ', [id]), N', ') WITHIN GROUP (ORDER BY [tbl], [id])
+    FROM (SELECT [tbl], [id] FROM #users GROUP BY [tbl], [id] HAVING COUNT(*) > 1) AS many
+);
+IF @shared IS NOT NULL
+BEGIN
+    DECLARE @message NVARCHAR(2048) = LEFT(
+        N'Rows used by more than one organization: ' + @shared
+        + N'. Give each organization its own row, then migrate again.', 2048);
+    THROW 51000, @message, 1;
+END
+GO
+
+DECLARE @unnamed NVARCHAR(MAX) = (
+    SELECT STRING_AGG(CONCAT([tbl], N' ', [id]), N', ') WITHIN GROUP (ORDER BY [tbl], [id])
+    FROM (
+        SELECT N'Watershed' AS [tbl], [Watershed_ID] AS [id] FROM [dbo].[Watershed] WHERE [Name] IS NULL
+        UNION ALL SELECT N'Procedures', [Procedure_ID] FROM [dbo].[Procedures] WHERE [ProcedureName] IS NULL
+    ) AS nameless
+);
+IF @unnamed IS NOT NULL
+BEGIN
+    DECLARE @message NVARCHAR(2048) = LEFT(
+        N'Rows without a name: ' + @unnamed + N'. Name each one, then migrate again.', 2048);
+    THROW 51000, @message, 1;
+END
+GO
+
+DECLARE @founder INT = (SELECT MIN([Organization_ID]) FROM [dbo].[Organization]);
+
+UPDATE l SET l.[OrgId] = COALESCE(u.[OrgId], @founder)
+FROM [dbo].[Laboratory] l LEFT JOIN #users u ON u.[tbl] = N'Laboratory' AND u.[id] = l.[Laboratory_ID]
+WHERE l.[OrgId] IS NULL;
+
+UPDATE a SET a.[OrgId] = COALESCE(u.[OrgId], @founder)
+FROM [dbo].[ValueBinningAxis] a LEFT JOIN #users u ON u.[tbl] = N'ValueBinningAxis' AND u.[id] = a.[ValueBinningAxis_ID]
+WHERE a.[OrgId] IS NULL;
+
+UPDATE w SET w.[OrgId] = COALESCE(u.[OrgId], @founder)
+FROM [dbo].[Watershed] w LEFT JOIN #users u ON u.[tbl] = N'Watershed' AND u.[id] = w.[Watershed_ID]
+WHERE w.[OrgId] IS NULL;
+
+DROP TABLE #users;
+GO
+
+ALTER TABLE [dbo].[Laboratory] ALTER COLUMN [OrgId] INT NOT NULL;
+ALTER TABLE [dbo].[ValueBinningAxis] ALTER COLUMN [OrgId] INT NOT NULL;
+ALTER TABLE [dbo].[Watershed] ALTER COLUMN [OrgId] INT NOT NULL;
+ALTER TABLE [dbo].[Watershed] ALTER COLUMN [Name] NVARCHAR(100) NOT NULL;
+ALTER TABLE [dbo].[Procedures] ALTER COLUMN [ProcedureName] NVARCHAR(100) NOT NULL;
+GO
+
+ALTER TABLE [dbo].[Laboratory] ADD DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int) FOR [OrgId],
+    DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int) FOR [OwnerAccount_ID];
+ALTER TABLE [dbo].[ValueBinningAxis] ADD DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int) FOR [OrgId],
+    DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int) FOR [OwnerAccount_ID];
+ALTER TABLE [dbo].[Watershed] ADD DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int) FOR [OrgId],
+    DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int) FOR [OwnerAccount_ID];
+GO
+
+ALTER TABLE [dbo].[Laboratory] ADD
+    CONSTRAINT [FK_Laboratory_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]),
+    CONSTRAINT [FK_Laboratory_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+ALTER TABLE [dbo].[ValueBinningAxis] ADD
+    CONSTRAINT [FK_ValueBinningAxis_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]),
+    CONSTRAINT [FK_ValueBinningAxis_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+ALTER TABLE [dbo].[Watershed] ADD
+    CONSTRAINT [FK_Watershed_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]),
+    CONSTRAINT [FK_Watershed_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+ALTER TABLE [dbo].[Procedures] ADD
+    CONSTRAINT [FK_Procedures_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]),
+    CONSTRAINT [FK_Procedures_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+GO
+
+IF COL_LENGTH(N'dbo.Equipment', N'ManualLocation') IS NULL
+    ALTER TABLE [dbo].[Equipment] ADD [ManualLocation] NVARCHAR(1000) NULL;
+GO
+
+IF COL_LENGTH(N'dbo.EquipmentModel', N'ManualLocation') IS NOT NULL
+BEGIN
+    EXEC(N'UPDATE e SET e.[ManualLocation] = m.[ManualLocation]
+        FROM [dbo].[Equipment] e JOIN [dbo].[EquipmentModel] m ON m.[EquipmentModel_ID] = e.[EquipmentModel_ID]
+        WHERE m.[ManualLocation] IS NOT NULL');
+    ALTER TABLE [dbo].[EquipmentModel] DROP COLUMN [ManualLocation];
+END
+GO
+
 WITH numbered AS (
-    SELECT [Name], ROW_NUMBER() OVER (PARTITION BY [Name] ORDER BY [Laboratory_ID]) AS n FROM [dbo].[Laboratory]
+    SELECT [Name], ROW_NUMBER() OVER (PARTITION BY [OrgId], [Name] ORDER BY [Watershed_ID]) AS n FROM [dbo].[Watershed]
+)
+UPDATE numbered SET [Name] = LEFT([Name], 100 - LEN(CONCAT(N' (', n, N')'))) + CONCAT(N' (', n, N')') WHERE n > 1;
+GO
+
+WITH numbered AS (
+    SELECT [ProcedureName], ROW_NUMBER() OVER (PARTITION BY [OrgId], [ProcedureName] ORDER BY [Procedure_ID]) AS n FROM [dbo].[Procedures]
+)
+UPDATE numbered SET [ProcedureName] = LEFT([ProcedureName], 100 - LEN(CONCAT(N' (', n, N')'))) + CONCAT(N' (', n, N')') WHERE n > 1;
+GO
+
+WITH numbered AS (
+    SELECT [Name], ROW_NUMBER() OVER (PARTITION BY [OrgId], [Name] ORDER BY [Laboratory_ID]) AS n FROM [dbo].[Laboratory]
 )
 UPDATE numbered SET [Name] = LEFT([Name], 200 - LEN(CONCAT(N' (', n, N')'))) + CONCAT(N' (', n, N')') WHERE n > 1;
 GO
 
 WITH numbered AS (
-    SELECT [Name], ROW_NUMBER() OVER (PARTITION BY [Name] ORDER BY [ValueBinningAxis_ID]) AS n FROM [dbo].[ValueBinningAxis]
+    SELECT [Name], ROW_NUMBER() OVER (PARTITION BY [OrgId], [Name] ORDER BY [ValueBinningAxis_ID]) AS n FROM [dbo].[ValueBinningAxis]
 )
 UPDATE numbered SET [Name] = LEFT([Name], 200 - LEN(CONCAT(N' (', n, N')'))) + CONCAT(N' (', n, N')') WHERE n > 1;
 GO
@@ -238,7 +390,7 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_LabExperiment_Sessi
 GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Laboratory_Name' AND [object_id] = OBJECT_ID(N'dbo.Laboratory'))
-    CREATE UNIQUE INDEX [UQ_Laboratory_Name] ON [dbo].[Laboratory] ([Name]);
+    CREATE UNIQUE INDEX [UQ_Laboratory_Name] ON [dbo].[Laboratory] ([OrgId], [Name]);
 GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Campaign_Name' AND [object_id] = OBJECT_ID(N'dbo.Campaign'))
@@ -250,7 +402,7 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_LabPanel_Name' AND 
 GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_ValueBinningAxis_Name' AND [object_id] = OBJECT_ID(N'dbo.ValueBinningAxis'))
-    CREATE UNIQUE INDEX [UQ_ValueBinningAxis_Name] ON [dbo].[ValueBinningAxis] ([Name]);
+    CREATE UNIQUE INDEX [UQ_ValueBinningAxis_Name] ON [dbo].[ValueBinningAxis] ([OrgId], [Name]);
 GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_DataAcquisitionSystem_Name' AND [object_id] = OBJECT_ID(N'dbo.DataAcquisitionSystem'))
@@ -281,10 +433,124 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_ChannelPortHistory_
     CREATE UNIQUE INDEX [UQ_ChannelPortHistory_Start] ON [dbo].[ChannelPortHistory] ([Channel_ID], [ValidFrom]);
 GO
 
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Watershed_Name' AND [object_id] = OBJECT_ID(N'dbo.Watershed'))
+    CREATE UNIQUE INDEX [UQ_Watershed_Name] ON [dbo].[Watershed] ([OrgId], [Name]);
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Procedures_Name' AND [object_id] = OBJECT_ID(N'dbo.Procedures'))
+    CREATE UNIQUE INDEX [UQ_Procedures_Name] ON [dbo].[Procedures] ([OrgId], [ProcedureName]);
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'IX_Laboratory_OrgId' AND [object_id] = OBJECT_ID(N'dbo.Laboratory'))
+    CREATE INDEX [IX_Laboratory_OrgId] ON [dbo].[Laboratory] ([OrgId]);
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'IX_ValueBinningAxis_OrgId' AND [object_id] = OBJECT_ID(N'dbo.ValueBinningAxis'))
+    CREATE INDEX [IX_ValueBinningAxis_OrgId] ON [dbo].[ValueBinningAxis] ([OrgId]);
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'IX_Watershed_OrgId' AND [object_id] = OBJECT_ID(N'dbo.Watershed'))
+    CREATE INDEX [IX_Watershed_OrgId] ON [dbo].[Watershed] ([OrgId]);
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'IX_Procedures_OrgId' AND [object_id] = OBJECT_ID(N'dbo.Procedures'))
+    CREATE INDEX [IX_Procedures_OrgId] ON [dbo].[Procedures] ([OrgId]);
+GO
+
+CREATE FUNCTION rls.fn_read_Procedures(@OrgId int)
+RETURNS TABLE
+WITH SCHEMABINDING
+AS RETURN
+    SELECT 1 AS allowed
+    WHERE @OrgId = CAST(SESSION_CONTEXT(N'OrgId') AS int)
+       OR @OrgId IS NULL;
+GO
+
+CREATE FUNCTION rls.fn_Procedures(@Procedure_ID INT)
+RETURNS TABLE
+WITH SCHEMABINDING
+AS RETURN
+    SELECT 1 AS allowed
+    FROM dbo.[Procedures] AS p
+    CROSS APPLY rls.fn_read_Procedures(p.[OrgId])
+    WHERE p.[Procedure_ID] = @Procedure_ID;
+GO
+
+CREATE FUNCTION rls.fn_Procedures_write(@Procedure_ID INT)
+RETURNS TABLE
+WITH SCHEMABINDING
+AS RETURN
+    SELECT 1 AS allowed
+    FROM dbo.[Procedures] AS p
+    CROSS APPLY rls.fn_org(p.[OrgId])
+    WHERE p.[Procedure_ID] = @Procedure_ID;
+GO
+
+CREATE FUNCTION rls.fn_ValueBinningAxis(@ValueBinningAxis_ID INT)
+RETURNS TABLE
+WITH SCHEMABINDING
+AS RETURN
+    SELECT 1 AS allowed
+    FROM dbo.[ValueBinningAxis] AS p
+    CROSS APPLY rls.fn_org(p.[OrgId])
+    WHERE p.[ValueBinningAxis_ID] = @ValueBinningAxis_ID;
+GO
+
+CREATE FUNCTION rls.fn_Watershed(@Watershed_ID INT)
+RETURNS TABLE
+WITH SCHEMABINDING
+AS RETURN
+    SELECT 1 AS allowed
+    FROM dbo.[Watershed] AS p
+    CROSS APPLY rls.fn_org(p.[OrgId])
+    WHERE p.[Watershed_ID] = @Watershed_ID;
+GO
+
+EXEC(N'ALTER SECURITY POLICY rls.OrgPolicy
+    ADD FILTER PREDICATE rls.fn_org([OrgId]) ON dbo.[Laboratory],
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Laboratory] AFTER INSERT,
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Laboratory] AFTER UPDATE,
+    ADD FILTER PREDICATE rls.fn_read_Procedures([OrgId]) ON dbo.[Procedures],
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Procedures] AFTER INSERT,
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Procedures] AFTER UPDATE,
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Procedures] BEFORE UPDATE,
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Procedures] BEFORE DELETE,
+    ADD FILTER PREDICATE rls.fn_org([OrgId]) ON dbo.[ValueBinningAxis],
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[ValueBinningAxis] AFTER INSERT,
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[ValueBinningAxis] AFTER UPDATE,
+    ADD FILTER PREDICATE rls.fn_org([OrgId]) ON dbo.[Watershed],
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Watershed] AFTER INSERT,
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Watershed] AFTER UPDATE,
+    ADD FILTER PREDICATE rls.fn_Procedures([Procedure_ID]) ON dbo.[EquipmentModelHasProcedures],
+    ADD BLOCK PREDICATE rls.fn_Procedures_write([Procedure_ID]) ON dbo.[EquipmentModelHasProcedures] AFTER INSERT,
+    ADD BLOCK PREDICATE rls.fn_Procedures_write([Procedure_ID]) ON dbo.[EquipmentModelHasProcedures] AFTER UPDATE,
+    ADD BLOCK PREDICATE rls.fn_Procedures_write([Procedure_ID]) ON dbo.[EquipmentModelHasProcedures] BEFORE UPDATE,
+    ADD BLOCK PREDICATE rls.fn_Procedures_write([Procedure_ID]) ON dbo.[EquipmentModelHasProcedures] BEFORE DELETE,
+    ADD FILTER PREDICATE rls.fn_Watershed([Watershed_ID]) ON dbo.[HydrologicalCharacteristics],
+    ADD BLOCK PREDICATE rls.fn_Watershed([Watershed_ID]) ON dbo.[HydrologicalCharacteristics] AFTER INSERT,
+    ADD BLOCK PREDICATE rls.fn_Watershed([Watershed_ID]) ON dbo.[HydrologicalCharacteristics] AFTER UPDATE,
+    ADD FILTER PREDICATE rls.fn_Watershed([Watershed_ID]) ON dbo.[LandUse],
+    ADD BLOCK PREDICATE rls.fn_Watershed([Watershed_ID]) ON dbo.[LandUse] AFTER INSERT,
+    ADD BLOCK PREDICATE rls.fn_Watershed([Watershed_ID]) ON dbo.[LandUse] AFTER UPDATE,
+    ADD FILTER PREDICATE rls.fn_ValueBinningAxis([ValueBinningAxis_ID]) ON dbo.[ValueBin],
+    ADD BLOCK PREDICATE rls.fn_ValueBinningAxis([ValueBinningAxis_ID]) ON dbo.[ValueBin] AFTER INSERT,
+    ADD BLOCK PREDICATE rls.fn_ValueBinningAxis([ValueBinningAxis_ID]) ON dbo.[ValueBin] AFTER UPDATE,
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Channel] BEFORE UPDATE,
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Dataset] BEFORE UPDATE,
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[DatasetChannel] BEFORE UPDATE,
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[DatasetShare] BEFORE UPDATE,
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Observation] BEFORE UPDATE,
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Stream] BEFORE UPDATE,
+    ADD BLOCK PREDICATE rls.fn_Observation_write([Observation_ID]) ON dbo.[Value] BEFORE UPDATE,
+    ADD BLOCK PREDICATE rls.fn_Observation_write([Observation_ID]) ON dbo.[ValueImage] BEFORE UPDATE,
+    ADD BLOCK PREDICATE rls.fn_Observation_write([Observation_ID]) ON dbo.[ValueMatrix] BEFORE UPDATE,
+    ADD BLOCK PREDICATE rls.fn_Observation_write([Observation_ID]) ON dbo.[ValueVector] BEFORE UPDATE');
+GO
+
 INSERT INTO [dbo].[SchemaVersion] ([Version], [Description])
 VALUES (
     N'2.11.0',
-    N'Add metEAUdata-aligned FunctionInfo provenance columns (MethodAuthor, MethodReference, RequiresCalibration, OutputSuffix) to ProcessingStep; add UserAccount.TokenVersion for bearer-token revocation; record ValueImage.ImageSha256 and lab image identity so a lab image is stored once per sample and analysis series; hash ProcessingStep.MethodParameters as UTF-8 on every platform; add natural keys.'
+    N'ProcessingStep FunctionInfo provenance columns and natural keys; UserAccount.TokenVersion; ValueImage digests and lab identity; UTF-8 MethodParametersHash; organization-owned laboratories, binning axes, watersheds and procedures (procedures may be shared); ManualLocation moves to Equipment.'
 );
 GO
 

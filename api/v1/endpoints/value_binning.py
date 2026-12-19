@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 
 from api.database import get_db
-from ..dependencies import PLATFORM_ADMIN_ONLY
+from ..dependencies import owner_or_admin
 from ..repositories import lookup_repository, value_binning_repository
 from ..schemas.metadata import BinKindOut
 from ..schemas.value_binning import (
@@ -18,6 +18,8 @@ from ..schemas.value_binning import (
 )
 
 router = APIRouter()
+
+_axis_owner = owner_or_admin("ValueBinningAxis", "ValueBinningAxis_ID", "axis_id")
 
 
 @router.get("/bin-kinds", response_model=list[BinKindOut])
@@ -63,7 +65,7 @@ def resolve_binning_axis(body: ValueBinningAxisResolveRequest, conn=Depends(get_
     return result
 
 
-@router.post("", response_model=ValueBinningAxisOut, status_code=201, dependencies=PLATFORM_ADMIN_ONLY)
+@router.post("", response_model=ValueBinningAxisOut, status_code=201)
 def create_binning_axis(body: ValueBinningAxisIn, conn=Depends(get_db, scope="function")):
     """Create a new ValueBinningAxis with bins."""
     axis_id = value_binning_repository.insert_binning_axis(conn, body.model_dump())
@@ -75,7 +77,7 @@ def create_binning_axis(body: ValueBinningAxisIn, conn=Depends(get_db, scope="fu
     return axis
 
 
-@router.patch("/{axis_id}", response_model=ValueBinningAxisOut, dependencies=PLATFORM_ADMIN_ONLY)
+@router.patch("/{axis_id}", response_model=ValueBinningAxisOut, dependencies=[Depends(_axis_owner)])
 def patch_binning_axis(axis_id: int, body: ValueBinningAxisUpdate, conn=Depends(get_db, scope="function")):
     """Partial update of a ValueBinningAxis."""
     try:
@@ -92,7 +94,7 @@ def patch_binning_axis(axis_id: int, body: ValueBinningAxisUpdate, conn=Depends(
     return updated
 
 
-@router.delete("/{axis_id}", status_code=204, dependencies=PLATFORM_ADMIN_ONLY)
+@router.delete("/{axis_id}", status_code=204, dependencies=[Depends(_axis_owner)])
 def delete_binning_axis(axis_id: int, conn=Depends(get_db, scope="function")):
     """Delete a ValueBinningAxis and its bins."""
     try:

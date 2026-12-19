@@ -55,6 +55,15 @@ AS RETURN
        OR EXISTS (SELECT 1 FROM dbo.[DatasetChannel] AS dc JOIN dbo.[DatasetShare] AS s ON s.[Dataset_ID] = dc.[Dataset_ID] JOIN dbo.[Dataset] AS d ON d.[Dataset_ID] = dc.[Dataset_ID] WHERE dc.[Channel_ID] = @Channel_ID AND dc.[OrgId] = @OrgId AND s.[OrgId] = @OrgId AND d.[OrgId] = @OrgId AND s.[Organization_ID] = CAST(SESSION_CONTEXT(N'OrgId') AS int) AND @Timestamp >= d.[StartDateTime] AND @Timestamp <= d.[EndDateTime]);
 GO
 
+CREATE FUNCTION rls.fn_read_Procedures(@OrgId int)
+RETURNS TABLE
+WITH SCHEMABINDING
+AS RETURN
+    SELECT 1 AS allowed
+    WHERE @OrgId = CAST(SESSION_CONTEXT(N'OrgId') AS int)
+       OR @OrgId IS NULL;
+GO
+
 CREATE FUNCTION rls.fn_read_Stream(@OrgId int, @Stream_ID INT)
 RETURNS TABLE
 WITH SCHEMABINDING
@@ -82,6 +91,46 @@ AS RETURN
     FROM dbo.[Observation] AS p
     CROSS APPLY rls.fn_org(p.[OrgId])
     WHERE p.[Observation_ID] = @Observation_ID;
+GO
+
+CREATE FUNCTION rls.fn_Procedures(@Procedure_ID INT)
+RETURNS TABLE
+WITH SCHEMABINDING
+AS RETURN
+    SELECT 1 AS allowed
+    FROM dbo.[Procedures] AS p
+    CROSS APPLY rls.fn_read_Procedures(p.[OrgId])
+    WHERE p.[Procedure_ID] = @Procedure_ID;
+GO
+
+CREATE FUNCTION rls.fn_Procedures_write(@Procedure_ID INT)
+RETURNS TABLE
+WITH SCHEMABINDING
+AS RETURN
+    SELECT 1 AS allowed
+    FROM dbo.[Procedures] AS p
+    CROSS APPLY rls.fn_org(p.[OrgId])
+    WHERE p.[Procedure_ID] = @Procedure_ID;
+GO
+
+CREATE FUNCTION rls.fn_ValueBinningAxis(@ValueBinningAxis_ID INT)
+RETURNS TABLE
+WITH SCHEMABINDING
+AS RETURN
+    SELECT 1 AS allowed
+    FROM dbo.[ValueBinningAxis] AS p
+    CROSS APPLY rls.fn_org(p.[OrgId])
+    WHERE p.[ValueBinningAxis_ID] = @ValueBinningAxis_ID;
+GO
+
+CREATE FUNCTION rls.fn_Watershed(@Watershed_ID INT)
+RETURNS TABLE
+WITH SCHEMABINDING
+AS RETURN
+    SELECT 1 AS allowed
+    FROM dbo.[Watershed] AS p
+    CROSS APPLY rls.fn_org(p.[OrgId])
+    WHERE p.[Watershed_ID] = @Watershed_ID;
 GO
 
 CREATE SECURITY POLICY rls.OrgPolicy
@@ -124,6 +173,7 @@ CREATE SECURITY POLICY rls.OrgPolicy
     ADD FILTER PREDICATE rls.fn_read_Channel([OrgId], [Stream_ID]) ON dbo.[Channel],
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Channel] AFTER INSERT,
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Channel] AFTER UPDATE,
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Channel] BEFORE UPDATE,
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Channel] BEFORE DELETE,
     ADD FILTER PREDICATE rls.fn_org([OrgId]) ON dbo.[ChannelAxis],
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[ChannelAxis] AFTER INSERT,
@@ -152,14 +202,17 @@ CREATE SECURITY POLICY rls.OrgPolicy
     ADD FILTER PREDICATE rls.fn_read_Dataset([OrgId], [Dataset_ID]) ON dbo.[Dataset],
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Dataset] AFTER INSERT,
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Dataset] AFTER UPDATE,
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Dataset] BEFORE UPDATE,
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Dataset] BEFORE DELETE,
     ADD FILTER PREDICATE rls.fn_read_DatasetChannel([OrgId], [Dataset_ID]) ON dbo.[DatasetChannel],
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[DatasetChannel] AFTER INSERT,
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[DatasetChannel] AFTER UPDATE,
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[DatasetChannel] BEFORE UPDATE,
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[DatasetChannel] BEFORE DELETE,
     ADD FILTER PREDICATE rls.fn_read_DatasetShare([OrgId], [Organization_ID]) ON dbo.[DatasetShare],
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[DatasetShare] AFTER INSERT,
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[DatasetShare] AFTER UPDATE,
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[DatasetShare] BEFORE UPDATE,
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[DatasetShare] BEFORE DELETE,
     ADD FILTER PREDICATE rls.fn_org([OrgId]) ON dbo.[Equipment],
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Equipment] AFTER INSERT,
@@ -185,13 +238,22 @@ CREATE SECURITY POLICY rls.OrgPolicy
     ADD FILTER PREDICATE rls.fn_org([OrgId]) ON dbo.[LabPanelSeries],
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[LabPanelSeries] AFTER INSERT,
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[LabPanelSeries] AFTER UPDATE,
+    ADD FILTER PREDICATE rls.fn_org([OrgId]) ON dbo.[Laboratory],
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Laboratory] AFTER INSERT,
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Laboratory] AFTER UPDATE,
     ADD FILTER PREDICATE rls.fn_read_Observation([OrgId], [Channel_ID], [Timestamp]) ON dbo.[Observation],
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Observation] AFTER INSERT,
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Observation] AFTER UPDATE,
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Observation] BEFORE UPDATE,
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Observation] BEFORE DELETE,
     ADD FILTER PREDICATE rls.fn_org([OrgId]) ON dbo.[Person],
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Person] AFTER INSERT,
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Person] AFTER UPDATE,
+    ADD FILTER PREDICATE rls.fn_read_Procedures([OrgId]) ON dbo.[Procedures],
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Procedures] AFTER INSERT,
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Procedures] AFTER UPDATE,
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Procedures] BEFORE UPDATE,
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Procedures] BEFORE DELETE,
     ADD FILTER PREDICATE rls.fn_org([OrgId]) ON dbo.[ProcessUnit],
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[ProcessUnit] AFTER INSERT,
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[ProcessUnit] AFTER UPDATE,
@@ -219,22 +281,47 @@ CREATE SECURITY POLICY rls.OrgPolicy
     ADD FILTER PREDICATE rls.fn_read_Stream([OrgId], [Stream_ID]) ON dbo.[Stream],
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Stream] AFTER INSERT,
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Stream] AFTER UPDATE,
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Stream] BEFORE UPDATE,
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Stream] BEFORE DELETE,
+    ADD FILTER PREDICATE rls.fn_org([OrgId]) ON dbo.[ValueBinningAxis],
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[ValueBinningAxis] AFTER INSERT,
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[ValueBinningAxis] AFTER UPDATE,
+    ADD FILTER PREDICATE rls.fn_org([OrgId]) ON dbo.[Watershed],
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Watershed] AFTER INSERT,
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[Watershed] AFTER UPDATE,
+    ADD FILTER PREDICATE rls.fn_Procedures([Procedure_ID]) ON dbo.[EquipmentModelHasProcedures],
+    ADD BLOCK PREDICATE rls.fn_Procedures_write([Procedure_ID]) ON dbo.[EquipmentModelHasProcedures] AFTER INSERT,
+    ADD BLOCK PREDICATE rls.fn_Procedures_write([Procedure_ID]) ON dbo.[EquipmentModelHasProcedures] AFTER UPDATE,
+    ADD BLOCK PREDICATE rls.fn_Procedures_write([Procedure_ID]) ON dbo.[EquipmentModelHasProcedures] BEFORE UPDATE,
+    ADD BLOCK PREDICATE rls.fn_Procedures_write([Procedure_ID]) ON dbo.[EquipmentModelHasProcedures] BEFORE DELETE,
+    ADD FILTER PREDICATE rls.fn_Watershed([Watershed_ID]) ON dbo.[HydrologicalCharacteristics],
+    ADD BLOCK PREDICATE rls.fn_Watershed([Watershed_ID]) ON dbo.[HydrologicalCharacteristics] AFTER INSERT,
+    ADD BLOCK PREDICATE rls.fn_Watershed([Watershed_ID]) ON dbo.[HydrologicalCharacteristics] AFTER UPDATE,
+    ADD FILTER PREDICATE rls.fn_Watershed([Watershed_ID]) ON dbo.[LandUse],
+    ADD BLOCK PREDICATE rls.fn_Watershed([Watershed_ID]) ON dbo.[LandUse] AFTER INSERT,
+    ADD BLOCK PREDICATE rls.fn_Watershed([Watershed_ID]) ON dbo.[LandUse] AFTER UPDATE,
     ADD FILTER PREDICATE rls.fn_Observation([Observation_ID]) ON dbo.[Value],
     ADD BLOCK PREDICATE rls.fn_Observation_write([Observation_ID]) ON dbo.[Value] AFTER INSERT,
     ADD BLOCK PREDICATE rls.fn_Observation_write([Observation_ID]) ON dbo.[Value] AFTER UPDATE,
+    ADD BLOCK PREDICATE rls.fn_Observation_write([Observation_ID]) ON dbo.[Value] BEFORE UPDATE,
     ADD BLOCK PREDICATE rls.fn_Observation_write([Observation_ID]) ON dbo.[Value] BEFORE DELETE,
+    ADD FILTER PREDICATE rls.fn_ValueBinningAxis([ValueBinningAxis_ID]) ON dbo.[ValueBin],
+    ADD BLOCK PREDICATE rls.fn_ValueBinningAxis([ValueBinningAxis_ID]) ON dbo.[ValueBin] AFTER INSERT,
+    ADD BLOCK PREDICATE rls.fn_ValueBinningAxis([ValueBinningAxis_ID]) ON dbo.[ValueBin] AFTER UPDATE,
     ADD FILTER PREDICATE rls.fn_Observation([Observation_ID]) ON dbo.[ValueImage],
     ADD BLOCK PREDICATE rls.fn_Observation_write([Observation_ID]) ON dbo.[ValueImage] AFTER INSERT,
     ADD BLOCK PREDICATE rls.fn_Observation_write([Observation_ID]) ON dbo.[ValueImage] AFTER UPDATE,
+    ADD BLOCK PREDICATE rls.fn_Observation_write([Observation_ID]) ON dbo.[ValueImage] BEFORE UPDATE,
     ADD BLOCK PREDICATE rls.fn_Observation_write([Observation_ID]) ON dbo.[ValueImage] BEFORE DELETE,
     ADD FILTER PREDICATE rls.fn_Observation([Observation_ID]) ON dbo.[ValueMatrix],
     ADD BLOCK PREDICATE rls.fn_Observation_write([Observation_ID]) ON dbo.[ValueMatrix] AFTER INSERT,
     ADD BLOCK PREDICATE rls.fn_Observation_write([Observation_ID]) ON dbo.[ValueMatrix] AFTER UPDATE,
+    ADD BLOCK PREDICATE rls.fn_Observation_write([Observation_ID]) ON dbo.[ValueMatrix] BEFORE UPDATE,
     ADD BLOCK PREDICATE rls.fn_Observation_write([Observation_ID]) ON dbo.[ValueMatrix] BEFORE DELETE,
     ADD FILTER PREDICATE rls.fn_Observation([Observation_ID]) ON dbo.[ValueVector],
     ADD BLOCK PREDICATE rls.fn_Observation_write([Observation_ID]) ON dbo.[ValueVector] AFTER INSERT,
     ADD BLOCK PREDICATE rls.fn_Observation_write([Observation_ID]) ON dbo.[ValueVector] AFTER UPDATE,
+    ADD BLOCK PREDICATE rls.fn_Observation_write([Observation_ID]) ON dbo.[ValueVector] BEFORE UPDATE,
     ADD BLOCK PREDICATE rls.fn_Observation_write([Observation_ID]) ON dbo.[ValueVector] BEFORE DELETE
     WITH (STATE = ON);
 GO

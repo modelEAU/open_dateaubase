@@ -140,6 +140,10 @@ ALTER TABLE "dbo"."LabPanelSeries" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "dbo"."LabPanelSeries" FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_isolation ON "dbo"."LabPanelSeries" FOR ALL USING ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer) WITH CHECK ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer);
 
+ALTER TABLE "dbo"."Laboratory" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "dbo"."Laboratory" FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_isolation ON "dbo"."Laboratory" FOR ALL USING ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer) WITH CHECK ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer);
+
 ALTER TABLE "dbo"."Observation" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "dbo"."Observation" FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_read ON "dbo"."Observation" FOR SELECT USING ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer OR EXISTS (SELECT 1 FROM "dbo"."DatasetChannel" AS dc JOIN "dbo"."DatasetShare" AS s ON s."Dataset_ID" = dc."Dataset_ID" JOIN "dbo"."Dataset" AS d ON d."Dataset_ID" = dc."Dataset_ID" WHERE dc."Channel_ID" = "Observation"."Channel_ID" AND dc."OrgId" = "Observation"."OrgId" AND s."OrgId" = "Observation"."OrgId" AND d."OrgId" = "Observation"."OrgId" AND s."Organization_ID" = NULLIF(current_setting('app.org_id', true), '')::integer AND "Observation"."Timestamp" >= d."StartDateTime" AND "Observation"."Timestamp" <= d."EndDateTime"));
@@ -150,6 +154,13 @@ CREATE POLICY org_delete ON "dbo"."Observation" FOR DELETE USING ("OrgId" = NULL
 ALTER TABLE "dbo"."Person" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "dbo"."Person" FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_isolation ON "dbo"."Person" FOR ALL USING ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer) WITH CHECK ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer);
+
+ALTER TABLE "dbo"."Procedures" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "dbo"."Procedures" FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_read ON "dbo"."Procedures" FOR SELECT USING ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer OR "OrgId" IS NULL);
+CREATE POLICY org_insert ON "dbo"."Procedures" FOR INSERT WITH CHECK ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer);
+CREATE POLICY org_update ON "dbo"."Procedures" FOR UPDATE USING ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer) WITH CHECK ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer);
+CREATE POLICY org_delete ON "dbo"."Procedures" FOR DELETE USING ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer);
 
 ALTER TABLE "dbo"."ProcessUnit" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "dbo"."ProcessUnit" FORCE ROW LEVEL SECURITY;
@@ -190,12 +201,39 @@ CREATE POLICY org_insert ON "dbo"."Stream" FOR INSERT WITH CHECK ("OrgId" = NULL
 CREATE POLICY org_update ON "dbo"."Stream" FOR UPDATE USING ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer) WITH CHECK ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer);
 CREATE POLICY org_delete ON "dbo"."Stream" FOR DELETE USING ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer);
 
+ALTER TABLE "dbo"."ValueBinningAxis" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "dbo"."ValueBinningAxis" FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_isolation ON "dbo"."ValueBinningAxis" FOR ALL USING ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer) WITH CHECK ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer);
+
+ALTER TABLE "dbo"."Watershed" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "dbo"."Watershed" FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_isolation ON "dbo"."Watershed" FOR ALL USING ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer) WITH CHECK ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer);
+
+ALTER TABLE "dbo"."EquipmentModelHasProcedures" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "dbo"."EquipmentModelHasProcedures" FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_read ON "dbo"."EquipmentModelHasProcedures" FOR SELECT USING (EXISTS (SELECT 1 FROM "dbo"."Procedures" AS p WHERE p."Procedure_ID" = "EquipmentModelHasProcedures"."Procedure_ID"));
+CREATE POLICY org_insert ON "dbo"."EquipmentModelHasProcedures" FOR INSERT WITH CHECK (EXISTS (SELECT 1 FROM "dbo"."Procedures" AS p WHERE p."Procedure_ID" = "EquipmentModelHasProcedures"."Procedure_ID" AND p."OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer));
+CREATE POLICY org_update ON "dbo"."EquipmentModelHasProcedures" FOR UPDATE USING (EXISTS (SELECT 1 FROM "dbo"."Procedures" AS p WHERE p."Procedure_ID" = "EquipmentModelHasProcedures"."Procedure_ID" AND p."OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer)) WITH CHECK (EXISTS (SELECT 1 FROM "dbo"."Procedures" AS p WHERE p."Procedure_ID" = "EquipmentModelHasProcedures"."Procedure_ID" AND p."OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer));
+CREATE POLICY org_delete ON "dbo"."EquipmentModelHasProcedures" FOR DELETE USING (EXISTS (SELECT 1 FROM "dbo"."Procedures" AS p WHERE p."Procedure_ID" = "EquipmentModelHasProcedures"."Procedure_ID" AND p."OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer));
+
+ALTER TABLE "dbo"."HydrologicalCharacteristics" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "dbo"."HydrologicalCharacteristics" FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_isolation ON "dbo"."HydrologicalCharacteristics" FOR ALL USING (EXISTS (SELECT 1 FROM "dbo"."Watershed" AS p WHERE p."Watershed_ID" = "HydrologicalCharacteristics"."Watershed_ID" AND p."OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer)) WITH CHECK (EXISTS (SELECT 1 FROM "dbo"."Watershed" AS p WHERE p."Watershed_ID" = "HydrologicalCharacteristics"."Watershed_ID" AND p."OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer));
+
+ALTER TABLE "dbo"."LandUse" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "dbo"."LandUse" FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_isolation ON "dbo"."LandUse" FOR ALL USING (EXISTS (SELECT 1 FROM "dbo"."Watershed" AS p WHERE p."Watershed_ID" = "LandUse"."Watershed_ID" AND p."OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer)) WITH CHECK (EXISTS (SELECT 1 FROM "dbo"."Watershed" AS p WHERE p."Watershed_ID" = "LandUse"."Watershed_ID" AND p."OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer));
+
 ALTER TABLE "dbo"."Value" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "dbo"."Value" FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_read ON "dbo"."Value" FOR SELECT USING (EXISTS (SELECT 1 FROM "dbo"."Observation" AS p WHERE p."Observation_ID" = "Value"."Observation_ID"));
 CREATE POLICY org_insert ON "dbo"."Value" FOR INSERT WITH CHECK (EXISTS (SELECT 1 FROM "dbo"."Observation" AS p WHERE p."Observation_ID" = "Value"."Observation_ID" AND p."OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer));
 CREATE POLICY org_update ON "dbo"."Value" FOR UPDATE USING (EXISTS (SELECT 1 FROM "dbo"."Observation" AS p WHERE p."Observation_ID" = "Value"."Observation_ID" AND p."OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer)) WITH CHECK (EXISTS (SELECT 1 FROM "dbo"."Observation" AS p WHERE p."Observation_ID" = "Value"."Observation_ID" AND p."OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer));
 CREATE POLICY org_delete ON "dbo"."Value" FOR DELETE USING (EXISTS (SELECT 1 FROM "dbo"."Observation" AS p WHERE p."Observation_ID" = "Value"."Observation_ID" AND p."OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer));
+
+ALTER TABLE "dbo"."ValueBin" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "dbo"."ValueBin" FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_isolation ON "dbo"."ValueBin" FOR ALL USING (EXISTS (SELECT 1 FROM "dbo"."ValueBinningAxis" AS p WHERE p."ValueBinningAxis_ID" = "ValueBin"."ValueBinningAxis_ID" AND p."OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer)) WITH CHECK (EXISTS (SELECT 1 FROM "dbo"."ValueBinningAxis" AS p WHERE p."ValueBinningAxis_ID" = "ValueBin"."ValueBinningAxis_ID" AND p."OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer));
 
 ALTER TABLE "dbo"."ValueImage" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "dbo"."ValueImage" FORCE ROW LEVEL SECURITY;

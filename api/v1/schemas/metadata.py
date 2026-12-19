@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from ._generated import (
     CampaignKindBase,
@@ -252,7 +252,7 @@ class ProcedureKindIn(ProcedureKindBase):
 
 class ProcedureOut(BaseModel):
     procedure_id: int
-    procedure_name: str | None
+    procedure_name: str
     procedure_kind_id: int | None
     description: str | None
     procedure_location: str | None
@@ -285,7 +285,7 @@ class LandUseOut(BaseModel):
 
 class WatershedOut(BaseModel):
     watershed_id: int
-    name: str | None
+    name: str
     description: str | None
     surface_area: float | None
     concentration_time: int | None
@@ -295,7 +295,7 @@ class WatershedOut(BaseModel):
 
 
 class WatershedIn(BaseModel):
-    name: str | None = None
+    name: str = Field(min_length=1, max_length=100)
     description: str | None = None
     surface_area: float | None = None
     concentration_time: int | None = None

@@ -21,3 +21,6 @@ table:
         column: Procedure_ID
 
   primary_key: [EquipmentModel_ID, Procedure_ID]
+
+  row_level_security:
+    parent: Procedures
