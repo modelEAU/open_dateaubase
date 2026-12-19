@@ -8,44 +8,7 @@ import pytest
 
 pytest.importorskip("psycopg")
 
-from api import database  # noqa: E402
-from api.config import settings  # noqa: E402
 from api.dialect import DatabaseError, IntegrityViolation  # noqa: E402
-
-
-@pytest.fixture
-def api_db(pg_scratch, monkeypatch):
-    """Point ``api.database`` at the scratch database as the application login."""
-    for attr, value in {
-        "db_platform": "postgres",
-        "db_host": pg_scratch["host"],
-        "db_port": pg_scratch["port"],
-        "db_name": pg_scratch["dbname"],
-        "db_user": pg_scratch["user"],
-        "db_password": pg_scratch["password"],
-    }.items():
-        monkeypatch.setattr(settings, attr, value)
-    monkeypatch.setattr(database, "_engine", None)
-    yield database
-    if database._engine is not None:
-        database._engine.dispose()
-
-
-@pytest.fixture
-def sites(pg_owner):
-    """One site in each of two organizations: ``{org_id: site_name}``."""
-    tag = uuid.uuid4().hex[:8]
-    out: dict[int, str] = {}
-    for key in ("a", "b"):
-        org_id = pg_owner.execute(
-            'INSERT INTO "dbo"."Organization" ("Name") VALUES (%s) RETURNING "Organization_ID"', (f"cl-{key}-{tag}",)
-        ).fetchone()[0]
-        name = f"site-{key}-{tag}"
-        pg_owner.execute('INSERT INTO "dbo"."Site" ("Name", "OrgId") VALUES (%s, %s)', (name, org_id))
-        out[org_id] = name
-    yield out
-    pg_owner.execute('DELETE FROM "dbo"."Site" WHERE "OrgId" = ANY(%s)', (list(out),))
-    pg_owner.execute('DELETE FROM "dbo"."Organization" WHERE "Organization_ID" = ANY(%s)', (list(out),))
 
 
 def _site_names(conn) -> list[str]:

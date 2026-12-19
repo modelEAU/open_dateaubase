@@ -13,6 +13,11 @@ unchanged. On PostgreSQL :func:`translate` rewrites only that lexical layer:
 String literals, comments and double-quoted identifiers are never rewritten.
 Everything else must already mean the same on both platforms.
 
+What the text cannot say the same way on both platforms goes through a helper:
+writes that return values (:meth:`Cursor.insert`, :meth:`Cursor.update`,
+:meth:`Cursor.delete`), the current UTC time, the session's user, recursive
+common table expressions, table locks and staging tables.
+
 Repositories see :class:`Connection` and :class:`Cursor`, never a driver object,
 and a failed statement raises :class:`DatabaseError`, never a driver exception.
 """
@@ -20,9 +25,24 @@ and a failed statement raises :class:`DatabaseError`, never a driver exception.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import Any, Literal, Protocol, cast
 
+from sqlalchemy import (
+    ColumnElement,
+    Executable,
+    column,
+    delete,
+    exists,
+    insert,
+    literal,
+    literal_column,
+    quoted_name,
+    select,
+    table,
+    text,
+    update,
+)
 from sqlalchemy.engine import Connection as SAConnection
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.engine import Row as SARow
@@ -35,12 +55,36 @@ __all__ = [
     "DatabaseError",
     "IntegrityKind",
     "IntegrityViolation",
+    "NOW_UTC",
     "Platform",
     "Row",
     "translate",
 ]
 
 Platform = Literal["mssql", "postgres"]
+
+
+class _NowUtc:
+    def __repr__(self) -> str:
+        return "NOW_UTC"
+
+
+NOW_UTC = _NowUtc()
+"""A value for :meth:`Cursor.insert` and :meth:`Cursor.update`: the database's UTC time."""
+
+_NOW_UTC_SQL: dict[str, str] = {
+    "mssql": "SYSUTCDATETIME()",
+    "postgres": "(statement_timestamp() AT TIME ZONE 'UTC')",
+}
+_SESSION_USER_SQL: dict[str, str] = {
+    "mssql": "CAST(SESSION_CONTEXT(N'UserId') AS int)",
+    "postgres": "CAST(NULLIF(current_setting('app.user_id', true), '') AS int)",
+}
+_STAGING_TYPES: dict[str, dict[str, str]] = {
+    "mssql": {"timestamp": "DATETIME2", "float": "FLOAT", "int": "INT"},
+    "postgres": {"timestamp": "TIMESTAMP(6)", "float": "DOUBLE PRECISION", "int": "INTEGER"},
+}
+StagingType = Literal["timestamp", "float", "int"]
 
 
 class Row(Protocol):
@@ -141,6 +185,58 @@ class Cursor:
         if rows:
             self._result = self._conn._run(sql, rows)
 
+    def insert(
+        self,
+        table_name: str,
+        values: Mapping[str, Any],
+        returning: Sequence[str] = (),
+        unless_exists: Sequence[str] = (),
+    ) -> Cursor:
+        """Insert one row into ``dbo.<table_name>``; fetch the ``returning`` columns of the new row.
+
+        With ``unless_exists``, the row is inserted only when no row already holds
+        its values in those columns; otherwise nothing is inserted or returned.
+        """
+        target = _table(table_name, [*values, *returning])
+        row = {k: self._conn._value(v) for k, v in values.items()}
+        if unless_exists:
+            existing = select(literal(1)).select_from(target)
+            existing = existing.where(*(_equals(target, k, row[k]) for k in unless_exists))
+            source = select(*(literal(v) if not isinstance(v, ColumnElement) else v for v in row.values()))
+            stmt = insert(target).from_select(list(row), source.where(~exists(existing)))
+        else:
+            stmt = insert(target).values(row)
+        return self._run_core(stmt.returning(*(target.c[c] for c in returning)) if returning else stmt)
+
+    def update(
+        self,
+        table_name: str,
+        values: Mapping[str, Any],
+        where: Mapping[str, Any],
+        returning: Sequence[str] = (),
+        condition: str | None = None,
+    ) -> Cursor:
+        """Update the rows of ``dbo.<table_name>`` matching ``where``; fetch their ``returning`` columns.
+
+        ``where`` maps each column to the value it must equal, or to ``None`` for IS NULL.
+        ``condition`` adds a predicate without parameters, quoted like any other text
+        of this module, such as ``f"[ExpiresAt] > {conn.now_utc}"``.
+        A returned column holds its new value, so return only columns the update leaves unchanged
+        when the old value is meant.
+        """
+        target = _table(table_name, [*values, *where, *returning])
+        stmt = update(target).values({k: self._conn._value(v) for k, v in values.items()})
+        stmt = stmt.where(*(_equals(target, k, self._conn._value(v)) for k, v in where.items()))
+        if condition is not None:
+            stmt = stmt.where(text(translate(condition, self._conn.platform)))
+        return self._run_core(stmt.returning(*(target.c[c] for c in returning)) if returning else stmt)
+
+    def delete(self, table_name: str, where: Mapping[str, Any], returning: Sequence[str] = ()) -> Cursor:
+        """Delete the rows of ``dbo.<table_name>`` matching ``where``; fetch their ``returning`` columns."""
+        target = _table(table_name, [*where, *returning])
+        stmt = delete(target).where(*(_equals(target, k, self._conn._value(v)) for k, v in where.items()))
+        return self._run_core(stmt.returning(*(target.c[c] for c in returning)) if returning else stmt)
+
     def fetchone(self) -> Row | None:
         return cast(Row | None, self._require_result().fetchone())
 
@@ -151,6 +247,11 @@ class Cursor:
         """Advance to the next result set of a multi-statement batch."""
         result = self._require_result()
         return bool(result.cursor is not None and result.cursor.nextset())
+
+    @property
+    def connection(self) -> Connection:
+        """The connection this cursor runs on."""
+        return self._conn
 
     @property
     def rowcount(self) -> int:
@@ -166,6 +267,14 @@ class Cursor:
         if self._result is not None:
             self._result.close()
             self._result = None
+
+    def _run_core(self, stmt: Executable) -> Cursor:
+        try:
+            result = self._conn.sa_connection.execute(stmt.execution_options(preserve_rowcount=True))
+            self._result = cast(CursorResult[Any], result)
+        except DBAPIError as exc:
+            raise _database_error(exc, self._conn.platform) from exc
+        return self
 
     def _require_result(self) -> CursorResult[Any]:
         if self._result is None:
@@ -209,11 +318,69 @@ class Connection:
     def close(self) -> None:
         self._sa.close()
 
+    @property
+    def now_utc(self) -> str:
+        """SQL for the database's current UTC time, read once per statement."""
+        return _NOW_UTC_SQL[self.platform]
+
+    @property
+    def session_user_id(self) -> str:
+        """SQL for the user account stamped on this session, NULL when there is none."""
+        return _SESSION_USER_SQL[self.platform]
+
+    @property
+    def with_recursive(self) -> str:
+        """The keyword that opens a recursive common table expression."""
+        return "WITH RECURSIVE" if self.platform == "postgres" else "WITH"
+
+    def locked(self, table_name: str) -> str:
+        """Lock ``dbo.<table_name>`` against concurrent writes until the transaction ends.
+
+        Returns the table reference to read it through. A check made through it
+        (counting rows, testing that none exist) stays true until commit: SQL Server
+        holds update and range locks on what the read touches, PostgreSQL locks the
+        whole table against other writers before the read.
+        """
+        if self.platform == "postgres":
+            self.execute(f"LOCK TABLE [dbo].[{table_name}] IN SHARE ROW EXCLUSIVE MODE")
+            return f"[dbo].[{table_name}]"
+        return f"[dbo].[{table_name}] WITH (UPDLOCK, HOLDLOCK)"
+
+    def create_staging_table(self, name: str, columns: Mapping[str, StagingType]) -> str:
+        """Create an empty session-private table for bulk loads; return the name to query it by.
+
+        A table of that name left by an earlier load in the session is replaced.
+        """
+        types = _STAGING_TYPES[self.platform]
+        body = ", ".join(f"[{col}] {types[kind]} NULL" for col, kind in columns.items())
+        if self.platform == "postgres":
+            self.execute(f"DROP TABLE IF EXISTS pg_temp.[{name}]")
+            self.execute(f"CREATE TEMPORARY TABLE [{name}] ({body})")
+            return f"[{name}]"
+        self.execute(f"IF OBJECT_ID('tempdb..#{name}') IS NOT NULL DROP TABLE [#{name}]")
+        self.execute(f"CREATE TABLE [#{name}] ({body})")
+        return f"[#{name}]"
+
+    def _value(self, value: Any) -> Any:
+        return literal_column(self.now_utc) if value is NOW_UTC else value
+
     def _run(self, sql: str, params: tuple[Any, ...] | list[tuple[Any, ...]]) -> CursorResult[Any]:
         try:
             return self._sa.exec_driver_sql(translate(sql, self.platform), params)
         except DBAPIError as exc:
             raise _database_error(exc, self.platform) from exc
+
+
+_DBO = quoted_name("dbo", quote=True)
+
+
+def _table(name: str, columns: Iterable[str]) -> Any:
+    return table(name, *(column(c) for c in dict.fromkeys(columns)), schema=_DBO)
+
+
+def _equals(target: Any, name: str, value: Any) -> Any:
+    col = target.c[name]
+    return col.is_(None) if value is None else col == value
 
 
 IntegrityKind = Literal["unique", "foreign_key", "check", "not_null"]
