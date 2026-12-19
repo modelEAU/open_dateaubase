@@ -18,6 +18,7 @@ from tests.tenancy.test_migration_v28 import FORWARD, ROLLBACK, V270, V280, _bui
 pyodbc = pytest.importorskip("pyodbc")
 
 from api.v1.repositories import channel_repository, ingestion_repository  # noqa: E402
+from open_dateaubase.lineage import get_lineage_backward  # noqa: E402
 from open_dateaubase.meteaudata_bridge import record_processing  # noqa: E402
 
 TURBIDITY, AMMONIUM, NTU, MG_PER_L, SENSOR = 9, 11, 2, 1, 1
@@ -193,6 +194,26 @@ def test_the_same_method_on_other_inputs_is_another_step(bench):
     assert _record(bench, [a, a], params) == first  # an input listed twice is still one input
     assert bench.one("SELECT COUNT(*) FROM dbo.ProcessingLineage WHERE ProcessingStep_ID = ?", first) == 1
 
+
+
+def test_method_parameters_are_stored_on_the_step_as_json(bench):
+    run = uuid.uuid4().hex
+    step = _record(bench, [bench.raw(f"p-{run[:6]}")], {"window": 3, "run": run})
+
+    stored = bench.one("SELECT MethodParameters FROM dbo.ProcessingStep WHERE ProcessingStep_ID = ?", step)
+
+    assert stored == f'{{"run": "{run}", "window": 3}}'
+
+
+def test_backward_lineage_lists_every_input_of_the_producing_step(bench):
+    a, b = bench.raw(f"a-{uuid.uuid4().hex[:6]}"), bench.raw(f"b-{uuid.uuid4().hex[:6]}")
+    step = _record(bench, [b, a], {"run": uuid.uuid4().hex})
+    out = bench.derived(a, step)
+
+    (produced,) = get_lineage_backward(out, bench.db)
+
+    assert produced["processing_step"]["ProcessingStep_ID"] == step
+    assert produced["input_channel_ids"] == sorted([a, b])
 
 # --- upgrading and rolling back a database that has derived channels ---------
 
