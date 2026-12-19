@@ -78,6 +78,7 @@ def world(db):
             row = event_repository.insert_event(
                 db, {"event_kind_id": kind, "start_datetime": when, "channel_id": stream}
             )
+            db.commit()
             return row
 
     return World
@@ -178,6 +179,7 @@ def test_an_event_whose_references_another_event_uses_cannot_be_deleted(db, worl
     calibration_repository.replace_readings(
         db, other, [{**_reading(world.channel), "reference_observation_id": observation}]
     )
+    db.commit()
     with pytest.raises(ConflictError, match="remove that reading first"):
         event_repository.delete_event(db, owner["event_id"])
     db.rollback()
@@ -192,6 +194,7 @@ def test_replacing_readings_refuses_while_another_event_uses_their_references(db
     calibration_repository.replace_readings(
         db, other, [{**_reading(world.channel), "reference_observation_id": observation}]
     )
+    db.commit()
     before = _reference_rows(db), _count(db, "CalibrationReading")
     with pytest.raises(ConflictError, match="remove that reading first"):
         calibration_repository.replace_readings(db, owner, meter)
@@ -238,6 +241,7 @@ def test_a_known_lot_keeps_its_certified_value_date_and_unit(db, world) -> None:
     lot = f"LOT-{uuid.uuid4().hex[:6]}"
     event = world.event()
     calibration_repository.replace_readings(db, event, [_reading(world.channel, _bottle(lot))])
+    db.commit()
     for ref, message in [
         (_bottle(lot, value=101.0), "different value or unit"),
         (_bottle(lot, date=datetime(2026, 2, 1)), "one certificate date"),
@@ -289,6 +293,7 @@ def test_a_sensor_observation_is_not_a_reference(db, world) -> None:
 def test_a_failed_save_leaves_no_reference_rows(db, world) -> None:
     lot = f"LOT-{uuid.uuid4().hex[:6]}"
     calibration_repository.replace_readings(db, world.event(), [_reading(world.channel, _bottle(lot))])
+    db.commit()
     event = world.event(when=datetime(2026, 5, 4, 9, 0))
     before = _reference_rows(db), _count(db, "CalibrationReading")
     readings = [
@@ -394,6 +399,7 @@ def test_a_duplicate_event_record_leaves_nothing_behind(db, world) -> None:
                       "reference": _meter(world.sampling_points[0])}],
     })
     calibration_endpoints.post_event_record(body, conn=db)
+    db.commit()
     before = _count(db, "Event"), _reference_rows(db)
     with pytest.raises(pyodbc.IntegrityError, match="UQ_Event_Identity"):
         calibration_endpoints.post_event_record(body, conn=db)
