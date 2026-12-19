@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-import pyodbc
-
+from api.dialect import Connection
 from open_dateaubase.datetime_utils import to_utc_naive
 
 # ---------------------------------------------------------------------------
@@ -13,7 +12,7 @@ from open_dateaubase.datetime_utils import to_utc_naive
 # ---------------------------------------------------------------------------
 
 
-def get_annotation_kinds(conn: pyodbc.Connection) -> list[dict]:
+def get_annotation_kinds(conn: Connection) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -34,7 +33,7 @@ def get_annotation_kinds(conn: pyodbc.Connection) -> list[dict]:
 
 
 def get_annotation_kind_by_id(
-    conn: pyodbc.Connection, annotation_kind_id: int
+    conn: Connection, annotation_kind_id: int
 ) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
@@ -56,7 +55,7 @@ def get_annotation_kind_by_id(
     }
 
 
-def get_annotation_kind_by_name(conn: pyodbc.Connection, name: str) -> dict | None:
+def get_annotation_kind_by_name(conn: Connection, name: str) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -150,7 +149,7 @@ _ANNOTATION_SELECT = """
 
 
 def get_annotations_for_stream(
-    conn: pyodbc.Connection,
+    conn: Connection,
     stream_id: int,
     from_dt: datetime,
     to_dt: datetime,
@@ -275,7 +274,7 @@ def _feed_row(row) -> dict:
 
 
 def get_annotations_by_kind(
-    conn: pyodbc.Connection,
+    conn: Connection,
     annotation_kind_id: int,
     from_dt: datetime,
     to_dt: datetime,
@@ -311,7 +310,7 @@ def get_annotations_by_kind(
 
 
 def get_recent_annotations(
-    conn: pyodbc.Connection,
+    conn: Connection,
     limit: int = 20,
     annotation_kind_id: int | None = None,
 ) -> list[dict]:
@@ -345,7 +344,7 @@ def get_recent_annotations(
 
 
 def list_annotations(
-    conn: pyodbc.Connection,
+    conn: Connection,
     stream_id: int | None = None,
 ) -> list[dict]:
     where = " WHERE a.[Stream_ID] = ?" if stream_id is not None else ""
@@ -363,7 +362,7 @@ def list_annotations(
 # ---------------------------------------------------------------------------
 
 
-def get_annotation_by_id(conn: pyodbc.Connection, annotation_id: int) -> dict | None:
+def get_annotation_by_id(conn: Connection, annotation_id: int) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
         _ANNOTATION_SELECT + " WHERE a.[Annotation_ID] = ?",
@@ -379,7 +378,7 @@ def get_annotation_by_id(conn: pyodbc.Connection, annotation_id: int) -> dict | 
 
 
 def get_observation_anchor(
-    conn: pyodbc.Connection, observation_id: int
+    conn: Connection, observation_id: int
 ) -> int | None:
     """Resolve an Observation to the Stream_ID it belongs to.
 
@@ -411,7 +410,7 @@ def get_observation_anchor(
 
 
 def create_annotation(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     stream_id: int,
     annotation_kind_id: int,
@@ -464,7 +463,7 @@ def create_annotation(
 
 
 def update_annotation(
-    conn: pyodbc.Connection,
+    conn: Connection,
     annotation_id: int,
     *,
     annotation_kind_id: int | None,
@@ -506,7 +505,7 @@ def update_annotation(
 # ---------------------------------------------------------------------------
 
 
-def delete_annotation(conn: pyodbc.Connection, annotation_id: int) -> bool:
+def delete_annotation(conn: Connection, annotation_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute(
         "DELETE FROM [dbo].[Annotation] WHERE [Annotation_ID] = ?",
@@ -522,7 +521,7 @@ def delete_annotation(conn: pyodbc.Connection, annotation_id: int) -> bool:
 
 
 def insert_annotation_kind(
-    conn: pyodbc.Connection,
+    conn: Connection,
     name: str,
     description: str | None,
     color: str | None = None,
@@ -548,7 +547,7 @@ def insert_annotation_kind(
 
 
 def update_annotation_kind(
-    conn: pyodbc.Connection,
+    conn: Connection,
     annotation_kind_id: int,
     name: str,
     description: str | None,
@@ -578,7 +577,7 @@ def update_annotation_kind(
     }
 
 
-def delete_annotation_kind(conn: pyodbc.Connection, annotation_kind_id: int) -> bool:
+def delete_annotation_kind(conn: Connection, annotation_kind_id: int) -> bool:
     """Delete an AnnotationKind row. Returns True if a row was deleted."""
     cursor = conn.cursor()
     cursor.execute(

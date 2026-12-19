@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-import pyodbc
-
+from api.dialect import Connection
 from open_dateaubase.datetime_utils import to_utc_naive
 
 from . import calibration_repository
@@ -66,7 +65,7 @@ def _row_to_event(row) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def get_event_kinds(conn: pyodbc.Connection) -> list[dict]:
+def get_event_kinds(conn: Connection) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -82,7 +81,7 @@ def get_event_kinds(conn: pyodbc.Connection) -> list[dict]:
 
 
 def insert_event_kind(
-    conn: pyodbc.Connection,
+    conn: Connection,
     name: str,
     description: str | None,
 ) -> dict:
@@ -100,7 +99,7 @@ def insert_event_kind(
 
 
 def update_event_kind(
-    conn: pyodbc.Connection,
+    conn: Connection,
     event_kind_id: int,
     name: str,
     description: str | None,
@@ -122,7 +121,7 @@ def update_event_kind(
     return {"event_kind_id": row[0], "name": row[1], "description": row[2]}
 
 
-def delete_event_kind(conn: pyodbc.Connection, event_kind_id: int) -> bool:
+def delete_event_kind(conn: Connection, event_kind_id: int) -> bool:
     """Delete an EventKind row. Returns True if a row was deleted."""
     cursor = conn.cursor()
     cursor.execute(
@@ -150,7 +149,7 @@ _ARC_DB_COLUMNS = {
 
 
 def get_events(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     channel_id: int | None = None,
     equipment_id: int | None = None,
@@ -187,7 +186,7 @@ def get_events(
 
 
 def get_context_events(
-    conn: pyodbc.Connection,
+    conn: Connection,
     targets: list[dict],
     *,
     window_start: datetime | None = None,
@@ -227,14 +226,14 @@ def get_context_events(
     return [_row_to_event(row) for row in cursor.fetchall()]
 
 
-def get_event_by_id(conn: pyodbc.Connection, event_id: int) -> dict | None:
+def get_event_by_id(conn: Connection, event_id: int) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(_EVENT_SELECT + " WHERE e.[Event_ID] = ?", event_id)
     row = cursor.fetchone()
     return _row_to_event(row) if row else None
 
 
-def insert_event(conn: pyodbc.Connection, data: dict) -> dict:
+def insert_event(conn: Connection, data: dict) -> dict:
     """INSERT INTO [dbo].[Event] from a dict of field values, return the new row."""
     cursor = conn.cursor()
     cursor.execute(
@@ -279,7 +278,7 @@ def insert_event(conn: pyodbc.Connection, data: dict) -> dict:
     return get_event_by_id(conn, row[0])  # type: ignore[return-value]
 
 
-def update_event(conn: pyodbc.Connection, event_id: int, data: dict) -> dict | None:
+def update_event(conn: Connection, event_id: int, data: dict) -> dict | None:
     """Partial update of an Event row from a dict. Only non-None values are applied."""
     # Map Python keys → DB column names
     column_map = {
@@ -319,7 +318,7 @@ def update_event(conn: pyodbc.Connection, event_id: int, data: dict) -> dict | N
     return get_event_by_id(conn, event_id)
 
 
-def delete_event(conn: pyodbc.Connection, event_id: int) -> bool:
+def delete_event(conn: Connection, event_id: int) -> bool:
     """Hard-delete an Event with its readings, curves and meter references."""
     cursor = conn.cursor()
     calibration_repository.delete_for_event(cursor, event_id)

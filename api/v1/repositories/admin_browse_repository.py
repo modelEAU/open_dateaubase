@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import pyodbc
+from api.dialect import Connection, Row
 
 
 def list_browsable_tables(
-    conn: pyodbc.Connection, allowed_tables: frozenset[str]
+    conn: Connection, allowed_tables: frozenset[str]
 ) -> list[str]:
     """Return base tables in dbo filtered to ``allowed_tables``."""
     cur = conn.cursor()
@@ -19,8 +19,8 @@ def list_browsable_tables(
 
 
 def read_table(
-    conn: pyodbc.Connection, table: str, limit: int
-) -> tuple[list[str], list[pyodbc.Row]]:
+    conn: Connection, table: str, limit: int
+) -> tuple[list[str], list[Row]]:
     """Return ``(columns, rows)`` for ``SELECT TOP (limit) * FROM [dbo].[table]``."""
     cur = conn.cursor()
     cur.execute(f"SELECT TOP (?) * FROM [dbo].[{table}]", limit)

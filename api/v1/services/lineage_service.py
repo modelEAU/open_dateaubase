@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-import pyodbc
-
+from api.dialect import Connection
 from open_dateaubase.lineage import (
     get_full_lineage_tree,
     get_lineage_backward,
@@ -18,19 +17,19 @@ from open_dateaubase.meteaudata_bridge import record_processing
 from ..repositories import channel_repository, ingestion_repository
 
 
-def forward_lineage(conn: pyodbc.Connection, channel_id: int) -> list[dict]:
+def forward_lineage(conn: Connection, channel_id: int) -> list[dict]:
     return get_lineage_forward(channel_id, conn)
 
 
-def backward_lineage(conn: pyodbc.Connection, channel_id: int) -> list[dict]:
+def backward_lineage(conn: Connection, channel_id: int) -> list[dict]:
     return get_lineage_backward(channel_id, conn)
 
 
-def full_lineage_tree(conn: pyodbc.Connection, channel_id: int) -> dict:
+def full_lineage_tree(conn: Connection, channel_id: int) -> dict:
     return get_full_lineage_tree(channel_id, conn)
 
 
-def _resolve_node(conn: pyodbc.Connection, stream_id: int, root_id: int) -> dict | None:
+def _resolve_node(conn: Connection, stream_id: int, root_id: int) -> dict | None:
     """Resolve a Stream_ID into a display- and plot-ready node dict.
 
     Routes Channel vs AnalysisSeries by trying the channel resolver first: a lab
@@ -95,7 +94,7 @@ def _resolve_node(conn: pyodbc.Connection, stream_id: int, root_id: int) -> dict
     return None
 
 
-def resolved_provenance(conn: pyodbc.Connection, stream_id: int) -> dict:
+def resolved_provenance(conn: Connection, stream_id: int) -> dict:
     """Return a fully-resolved provenance graph rooted at ``stream_id``.
 
     Composes the raw lineage DAG (``get_full_lineage_tree``) with per-node label
@@ -145,7 +144,7 @@ def resolved_provenance(conn: pyodbc.Connection, stream_id: int) -> dict:
 
 
 def persist_processing(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     source_metadata_ids: list[int],
     method_name: str,

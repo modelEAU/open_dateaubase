@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 
 import pyodbc
 
+from api.dialect import Connection
 from api.database import savepoint
 from api.v1.errors import EntityNotFoundError
 from open_dateaubase.calibration.registry import UNDO_ADJUSTMENTS
@@ -60,7 +61,7 @@ def _assert_reconstructable_cursor(cursor, source_channel_id: int) -> None:
         raise ValueError(f"Channel {source_channel_id} is itself a reconstruction.")
 
 
-def assert_reconstructable_channel(conn: pyodbc.Connection, source_channel_id: int) -> None:
+def assert_reconstructable_channel(conn: Connection, source_channel_id: int) -> None:
     """Verify ``source_channel_id`` exists and is not itself a reconstruction."""
     cursor = conn.cursor()
     _assert_reconstructable_cursor(cursor, source_channel_id)
@@ -90,7 +91,7 @@ def _find_run(cursor, method_name: str, recipe_text: str) -> tuple[int, int] | N
 
 
 def upsert_reconstructed_series(
-    conn: pyodbc.Connection,
+    conn: Connection,
     source_channel_id: int,
     method_parameters: dict,
     values: list[dict],
@@ -138,7 +139,7 @@ def upsert_reconstructed_series(
 
 
 def _record(
-    conn: pyodbc.Connection,
+    conn: Connection,
     source_channel_id: int,
     method_parameters: dict,
     values: list[dict],
@@ -197,7 +198,7 @@ def _record(
     }
 
 
-def list_runs(conn: pyodbc.Connection, source_channel_id: int) -> list[dict]:
+def list_runs(conn: Connection, source_channel_id: int) -> list[dict]:
     """The channel's reconstruction runs, newest first."""
     cursor = conn.cursor()
     cursor.execute("SELECT 1 FROM [dbo].[Channel] WHERE [Stream_ID] = ?", source_channel_id)

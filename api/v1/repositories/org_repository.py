@@ -8,12 +8,11 @@ from __future__ import annotations
 
 from typing import Optional
 
-import pyodbc
-
+from api.dialect import Connection
 from ..display_name import display_name
 
 
-def list_members(conn: pyodbc.Connection, org_id: int) -> list[dict]:
+def list_members(conn: Connection, org_id: int) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -30,7 +29,7 @@ def list_members(conn: pyodbc.Connection, org_id: int) -> list[dict]:
     return [{"user_id": r[0], "email": r[1], "full_name": display_name(r[2], r[3]), "role": r[4]} for r in rows]
 
 
-def member_role(conn: pyodbc.Connection, org_id: int, user_id: int) -> Optional[str]:
+def member_role(conn: Connection, org_id: int, user_id: int) -> Optional[str]:
     cursor = conn.cursor()
     cursor.execute(
         "SELECT [Role] FROM dbo.[Membership] WHERE [Organization_ID] = ? AND [UserAccount_ID] = ?",
@@ -42,7 +41,7 @@ def member_role(conn: pyodbc.Connection, org_id: int, user_id: int) -> Optional[
     return row[0] if row else None
 
 
-def set_role(conn: pyodbc.Connection, org_id: int, user_id: int, role: str) -> None:
+def set_role(conn: Connection, org_id: int, user_id: int, role: str) -> None:
     cursor = conn.cursor()
     cursor.execute(
         "UPDATE dbo.[Membership] SET [Role] = ? WHERE [Organization_ID] = ? AND [UserAccount_ID] = ?",
@@ -53,7 +52,7 @@ def set_role(conn: pyodbc.Connection, org_id: int, user_id: int, role: str) -> N
     cursor.close()
 
 
-def remove_member(conn: pyodbc.Connection, org_id: int, user_id: int) -> None:
+def remove_member(conn: Connection, org_id: int, user_id: int) -> None:
     """Remove the membership and the user's campaign roles; the connection must
     be stamped with ``org_id`` (campaign roles are filtered by row-level security)."""
     cursor = conn.cursor()
@@ -66,7 +65,7 @@ def remove_member(conn: pyodbc.Connection, org_id: int, user_id: int) -> None:
     cursor.close()
 
 
-def admin_count(conn: pyodbc.Connection, org_id: int) -> int:
+def admin_count(conn: Connection, org_id: int) -> int:
     """Admin memberships of ``org_id``, locked until the transaction ends so two
     concurrent demotions can't both see a second admin."""
     cursor = conn.cursor()
@@ -80,7 +79,7 @@ def admin_count(conn: pyodbc.Connection, org_id: int) -> int:
     return count
 
 
-def create_service_token(conn: pyodbc.Connection, org_id: int, label: str, token_hash: str, created_by: int) -> dict:
+def create_service_token(conn: Connection, org_id: int, label: str, token_hash: str, created_by: int) -> dict:
     cursor = conn.cursor()
     row = cursor.execute(
         """
@@ -97,7 +96,7 @@ def create_service_token(conn: pyodbc.Connection, org_id: int, label: str, token
     return {"service_token_id": row[0], "label": label, "created_at": row[1], "revoked_at": None}
 
 
-def list_service_tokens(conn: pyodbc.Connection, org_id: int) -> list[dict]:
+def list_service_tokens(conn: Connection, org_id: int) -> list[dict]:
     cursor = conn.cursor()
     rows = cursor.execute(
         "SELECT [ServiceToken_ID], [Label], [CreatedAt], [RevokedAt] FROM dbo.[ServiceToken] "
@@ -108,7 +107,7 @@ def list_service_tokens(conn: pyodbc.Connection, org_id: int) -> list[dict]:
     return [{"service_token_id": r[0], "label": r[1], "created_at": r[2], "revoked_at": r[3]} for r in rows]
 
 
-def revoke_service_token(conn: pyodbc.Connection, org_id: int, token_id: int) -> bool:
+def revoke_service_token(conn: Connection, org_id: int, token_id: int) -> bool:
     """Revoke an unrevoked token of ``org_id``; False when there is none."""
     cursor = conn.cursor()
     cursor.execute(

@@ -11,8 +11,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-import pyodbc
-
+from api.dialect import Connection
 from open_dateaubase.datetime_utils import attach_utc, to_utc_naive
 
 _VALUE_TYPE_SCALAR = 1
@@ -36,7 +35,7 @@ _utc_naive = to_utc_naive
 # ---------------------------------------------------------------------------
 
 
-def get_channel_trait_names(conn: pyodbc.Connection, channel_id: int) -> list[str]:
+def get_channel_trait_names(conn: Connection, channel_id: int) -> list[str]:
     """Return a channel's accumulated ChannelTrait set as OperationKind names.
 
     ADR 0005 retired the single ProcessingKind string in favour of the
@@ -72,7 +71,7 @@ def _analysis_series_source(analysis_series_id: int) -> tuple[str, str, list]:
 
 
 def _scalar_values_by_source(
-    conn: pyodbc.Connection,
+    conn: Connection,
     source_join: str,
     source_where: str,
     params: list,
@@ -136,7 +135,7 @@ def _scalar_values_by_source(
 
 
 def get_scalar_values(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,
@@ -149,7 +148,7 @@ def get_scalar_values(
 
 
 def get_analysis_series_scalar_values(
-    conn: pyodbc.Connection,
+    conn: Connection,
     analysis_series_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,
@@ -159,7 +158,7 @@ def get_analysis_series_scalar_values(
 
 
 def _vector_values_by_source(
-    conn: pyodbc.Connection,
+    conn: Connection,
     source_join: str,
     source_where: str,
     params: list,
@@ -208,7 +207,7 @@ def _vector_values_by_source(
 
 
 def get_vector_values(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,
@@ -218,7 +217,7 @@ def get_vector_values(
 
 
 def get_analysis_series_vector_values(
-    conn: pyodbc.Connection,
+    conn: Connection,
     analysis_series_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,
@@ -228,7 +227,7 @@ def get_analysis_series_vector_values(
 
 
 def _matrix_values_by_source(
-    conn: pyodbc.Connection,
+    conn: Connection,
     source_join: str,
     source_where: str,
     params: list,
@@ -291,7 +290,7 @@ def _matrix_values_by_source(
 
 
 def get_matrix_values(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,
@@ -301,7 +300,7 @@ def get_matrix_values(
 
 
 def get_analysis_series_matrix_values(
-    conn: pyodbc.Connection,
+    conn: Connection,
     analysis_series_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,
@@ -311,7 +310,7 @@ def get_analysis_series_matrix_values(
 
 
 def _image_values_by_source(
-    conn: pyodbc.Connection,
+    conn: Connection,
     source_join: str,
     source_where: str,
     params: list,
@@ -358,7 +357,7 @@ def _image_values_by_source(
 
 
 def get_image_values(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,
@@ -368,7 +367,7 @@ def get_image_values(
 
 
 def get_analysis_series_image_values(
-    conn: pyodbc.Connection,
+    conn: Connection,
     analysis_series_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,
@@ -411,7 +410,7 @@ def get_image_metadata(conn, observation_id: int) -> dict | None:
 
 
 def get_values_for_metadata(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     value_kind_id: int | None,
     from_dt: datetime | None,
@@ -431,7 +430,7 @@ def get_values_for_metadata(
 
 
 def get_analysis_series_values_for_metadata(
-    conn: pyodbc.Connection,
+    conn: Connection,
     analysis_series_id: int,
     value_kind_id: int | None,
     from_dt: datetime | None,
@@ -453,7 +452,7 @@ def get_analysis_series_values_for_metadata(
 
 
 def insert_scalar_values(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     values: list[dict],
 ) -> int:
@@ -522,7 +521,7 @@ def insert_scalar_values(
 
 
 def insert_vector_values(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     binning_axis_id: int,
     observations: list[dict],
@@ -593,7 +592,7 @@ def insert_vector_values(
 
 
 def insert_matrix_values(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     row_axis_id: int,
     col_axis_id: int,
@@ -675,7 +674,7 @@ def insert_matrix_values(
 
 
 def insert_image_value(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     channel_id: int,
     timestamp: datetime,
@@ -735,7 +734,7 @@ def insert_image_value(
 
 
 def insert_lab_image_value(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     lab_analysis_id: int,
     analysis_series_id: int,
@@ -807,7 +806,7 @@ def insert_lab_image_value(
 
 
 def find_lab_images_by_digest(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     analysis_series_id: int,
     sample_id: int,
@@ -847,7 +846,7 @@ def find_lab_images_by_digest(
 
 
 def count_lab_images(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     lab_experiment_id: int,
     analysis_series_id: int,
@@ -917,7 +916,7 @@ _STATS_TABLE = {
 
 
 def _stats_by_source(
-    conn: pyodbc.Connection,
+    conn: Connection,
     value_kind_id: int,
     source_join: str,
     source_where: str,
@@ -947,7 +946,7 @@ def _stats_by_source(
 
 
 def get_channel_stats(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     value_kind_id: int,
 ) -> dict:
@@ -965,7 +964,7 @@ def get_channel_stats(
 
 
 def get_analysis_series_stats(
-    conn: pyodbc.Connection,
+    conn: Connection,
     analysis_series_id: int,
     value_kind_id: int,
 ) -> dict:
@@ -983,7 +982,7 @@ def get_analysis_series_stats(
 
 
 def bulk_set_quality_code(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     value_kind_id: int,
     from_dt: datetime,

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import pyodbc
+from api.dialect import Connection
 
 
-def is_uninitialized(conn: pyodbc.Connection) -> bool:
+def is_uninitialized(conn: Connection) -> bool:
     """Return True if no Organization row exists yet (locking against concurrent setup)."""
     cursor = conn.cursor()
     row = cursor.execute(
@@ -15,7 +15,7 @@ def is_uninitialized(conn: pyodbc.Connection) -> bool:
     return row[0] == 1
 
 
-def load_demo_sql(conn: pyodbc.Connection, sql_text: str) -> None:
+def load_demo_sql(conn: Connection, sql_text: str) -> None:
     """Execute the demo seed SQL batch on ``conn``."""
     cursor = conn.cursor()
     cursor.execute(sql_text)

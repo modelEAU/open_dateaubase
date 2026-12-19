@@ -18,14 +18,26 @@ Repositories see :class:`Connection` and :class:`Cursor`, never a driver object.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
-from typing import Any, Literal
+from collections.abc import Iterable, Iterator, Sequence
+from typing import Any, Literal, Protocol, cast
 
 from sqlalchemy.engine import Connection as SAConnection
-from sqlalchemy.engine import CursorResult, Row
+from sqlalchemy.engine import CursorResult
+from sqlalchemy.engine import Row as SARow
 from sqlalchemy.exc import DBAPIError
 
+__all__ = ["PLATFORMS", "Connection", "Cursor", "Platform", "Row", "translate"]
+
 Platform = Literal["mssql", "postgres"]
+
+
+class Row(Protocol):
+    """A fetched row: read by position, by column name as an attribute, or unpacked."""
+
+    def __getitem__(self, index: int | slice) -> Any: ...
+    def __iter__(self) -> Iterator[Any]: ...
+    def __len__(self) -> int: ...
+    def __getattr__(self, name: str) -> Any: ...
 PLATFORMS: tuple[Platform, ...] = ("mssql", "postgres")
 
 
@@ -96,7 +108,7 @@ def _end_of_quoted(sql: str, start: int, close: str) -> int:
 
 def _params(args: tuple[Any, ...]) -> tuple[Any, ...]:
     """Parameters as pyodbc reads them: a lone list or tuple is the whole sequence."""
-    if len(args) == 1 and isinstance(args[0], (list, tuple, Row)):
+    if len(args) == 1 and isinstance(args[0], (list, tuple, SARow)):
         return tuple(args[0])
     return args
 
@@ -117,11 +129,11 @@ class Cursor:
         if rows:
             self._result = self._conn._run(sql, rows)
 
-    def fetchone(self) -> Row[Any] | None:
-        return self._require_result().fetchone()
+    def fetchone(self) -> Row | None:
+        return cast(Row | None, self._require_result().fetchone())
 
-    def fetchall(self) -> list[Row[Any]]:
-        return list(self._require_result().fetchall())
+    def fetchall(self) -> list[Row]:
+        return cast(list[Row], list(self._require_result().fetchall()))
 
     def nextset(self) -> bool:
         """Advance to the next result set of a multi-statement batch."""

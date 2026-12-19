@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-import pyodbc
-
+from api.dialect import Connection
 from open_dateaubase.calibration.registry import UNDO_ADJUSTMENTS, get_method
 from open_dateaubase.datetime_utils import utc_isoformat
 
@@ -18,7 +17,7 @@ from ..repositories import (
 
 
 def reconstruct_channel(
-    conn: pyodbc.Connection,
+    conn: Connection,
     source_channel_id: int,
     *,
     method_name: str = UNDO_ADJUSTMENTS.name,

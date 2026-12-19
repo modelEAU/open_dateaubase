@@ -1,6 +1,6 @@
 """Lineage query functions for the open_dateaubase processing provenance graph.
 
-All functions accept a pyodbc connection to an open_dateaubase MSSQL instance.
+All functions accept a connection to an open_dateaubase database.
 
 Graph model (ADR 0004 / ADR 0005):
   * ``ProcessingLineage`` holds only INPUT edges: each row asserts that a
@@ -25,7 +25,7 @@ def get_lineage_forward(stream_id: int, conn) -> list[dict]:
 
     Args:
         stream_id: The source Stream (Channel or AnalysisSeries) to trace forward.
-        conn: A pyodbc connection to open_dateaubase.
+        conn: A connection to open_dateaubase.
 
     Returns:
         List of dicts, each with keys:
@@ -86,7 +86,7 @@ def get_lineage_backward(stream_id: int, conn) -> list[dict]:
 
     Args:
         stream_id: The target Channel (Stream_ID) to trace backward.
-        conn: A pyodbc connection to open_dateaubase.
+        conn: A connection to open_dateaubase.
 
     Returns:
         List of dicts, each with keys:
@@ -149,7 +149,7 @@ def get_full_lineage_tree(stream_id: int, conn) -> dict:
 
     Args:
         stream_id: The Channel row (Stream_ID) at the root of the tree.
-        conn: A pyodbc connection to open_dateaubase.
+        conn: A connection to open_dateaubase.
 
     Returns:
         A tree dict:
@@ -292,7 +292,7 @@ def get_traits_for_stream(stream_id: int, conn) -> list[dict]:
 
     Args:
         stream_id: The Stream (Channel or AnalysisSeries) to read traits for.
-        conn: A pyodbc connection to open_dateaubase.
+        conn: A connection to open_dateaubase.
 
     Returns:
         List of dicts ``{operation_kind_id, name}`` ordered by OperationKind_ID
@@ -319,7 +319,7 @@ def get_processing_step_detail(step_id: int, conn) -> dict | None:
 
     Args:
         step_id: ProcessingStep_ID.
-        conn: A pyodbc connection to open_dateaubase.
+        conn: A connection to open_dateaubase.
 
     Returns:
         A dict of the step's columns (plus ``operation_kind_name``,
@@ -413,7 +413,7 @@ def get_channel_traits(
         parameter_id: The measured parameter.
         from_dt: Start of the time window (inclusive).
         to_dt: End of the time window (inclusive).
-        conn: A pyodbc connection to open_dateaubase.
+        conn: A connection to open_dateaubase.
 
     Returns:
         List of dicts, each with keys:

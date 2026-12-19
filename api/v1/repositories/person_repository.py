@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import pyodbc
+from api.dialect import Connection
 
 _PERSON_COLS = (
     "[FirstName]",
@@ -37,7 +37,7 @@ def _row_to_person(row) -> dict:
     }
 
 
-def create_person(conn: pyodbc.Connection, values: tuple) -> dict:
+def create_person(conn: Connection, values: tuple) -> dict:
     """Insert a Person row and return the created record."""
     cursor = conn.cursor()
     cursor.execute(
@@ -50,7 +50,7 @@ def create_person(conn: pyodbc.Connection, values: tuple) -> dict:
     return _row_to_person(row)
 
 
-def update_person(conn: pyodbc.Connection, person_id: int, values: tuple) -> dict | None:
+def update_person(conn: Connection, person_id: int, values: tuple) -> dict | None:
     """Update a Person row and return it, or None if not found."""
     cursor = conn.cursor()
     cursor.execute(
@@ -67,7 +67,7 @@ def update_person(conn: pyodbc.Connection, person_id: int, values: tuple) -> dic
     return _row_to_person(row)
 
 
-def delete_person(conn: pyodbc.Connection, person_id: int) -> bool:
+def delete_person(conn: Connection, person_id: int) -> bool:
     """Delete a Person row by ID. Returns True if a row was deleted."""
     cursor = conn.cursor()
     cursor.execute(

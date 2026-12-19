@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import pyodbc
+from api.dialect import Connection
 
 
-def get_parameters_lookup(conn: pyodbc.Connection) -> list[dict]:
+def get_parameters_lookup(conn: Connection) -> list[dict]:
     """Return all parameters for dropdowns (id + name + value kind)."""
     cursor = conn.cursor()
     cursor.execute(
@@ -18,7 +18,7 @@ def get_parameters_lookup(conn: pyodbc.Connection) -> list[dict]:
     ]
 
 
-def list_parameters(conn: pyodbc.Connection) -> list[dict]:
+def list_parameters(conn: Connection) -> list[dict]:
     """Return all parameters (full rows)."""
     cursor = conn.cursor()
     cursor.execute(
@@ -36,7 +36,7 @@ def list_parameters(conn: pyodbc.Connection) -> list[dict]:
     ]
 
 
-def get_parameter_by_id(conn: pyodbc.Connection, param_id: int) -> dict | None:
+def get_parameter_by_id(conn: Connection, param_id: int) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
         "SELECT [Parameter_ID], [Parameter], [Description], [Ontology_IRI]"
@@ -54,7 +54,7 @@ def get_parameter_by_id(conn: pyodbc.Connection, param_id: int) -> dict | None:
     }
 
 
-def get_parameter_by_name(conn: pyodbc.Connection, name: str) -> dict | None:
+def get_parameter_by_name(conn: Connection, name: str) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
         "SELECT [Parameter_ID], [Parameter], [Description], [Ontology_IRI], [ValueKind_ID]"
@@ -73,7 +73,7 @@ def get_parameter_by_name(conn: pyodbc.Connection, name: str) -> dict | None:
     }
 
 
-def insert_parameter(conn: pyodbc.Connection, data: dict) -> dict | None:
+def insert_parameter(conn: Connection, data: dict) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
         "INSERT INTO [dbo].[Parameter] ([Parameter], [Description], [Ontology_IRI]) VALUES (?, ?, ?)",
@@ -88,7 +88,7 @@ def insert_parameter(conn: pyodbc.Connection, data: dict) -> dict | None:
     return get_parameter_by_id(conn, new_id)
 
 
-def update_parameter(conn: pyodbc.Connection, param_id: int, data: dict) -> dict | None:
+def update_parameter(conn: Connection, param_id: int, data: dict) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
         "UPDATE [dbo].[Parameter]"
@@ -102,7 +102,7 @@ def update_parameter(conn: pyodbc.Connection, param_id: int, data: dict) -> dict
     return get_parameter_by_id(conn, param_id)
 
 
-def delete_parameter(conn: pyodbc.Connection, param_id: int) -> bool:
+def delete_parameter(conn: Connection, param_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute("DELETE FROM [dbo].[Parameter] WHERE [Parameter_ID]=?", param_id)
     return cursor.rowcount > 0

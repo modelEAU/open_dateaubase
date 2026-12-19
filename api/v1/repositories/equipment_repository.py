@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from datetime import datetime
 
-import pyodbc
-
+from api.dialect import Connection
 from open_dateaubase.datetime_utils import attach_utc, to_utc_naive
 
 
-def list_equipment(conn: pyodbc.Connection) -> list[dict]:
+def list_equipment(conn: Connection) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -36,7 +35,7 @@ def list_equipment(conn: pyodbc.Connection) -> list[dict]:
     ]
 
 
-def get_equipment_by_id(conn: pyodbc.Connection, equipment_id: int) -> dict | None:
+def get_equipment_by_id(conn: Connection, equipment_id: int) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -64,7 +63,7 @@ def get_equipment_by_id(conn: pyodbc.Connection, equipment_id: int) -> dict | No
     }
 
 
-def insert_equipment(conn: pyodbc.Connection, data: dict) -> dict | None:
+def insert_equipment(conn: Connection, data: dict) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
         "INSERT INTO [dbo].[Equipment] ([Identifier], [SerialNumber], [EquipmentModel_ID], [Owner], [PurchaseDate])"
@@ -83,7 +82,7 @@ def insert_equipment(conn: pyodbc.Connection, data: dict) -> dict | None:
 
 
 def update_equipment(
-    conn: pyodbc.Connection, equipment_id: int, data: dict
+    conn: Connection, equipment_id: int, data: dict
 ) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
@@ -100,13 +99,13 @@ def update_equipment(
     return get_equipment_by_id(conn, equipment_id)
 
 
-def delete_equipment(conn: pyodbc.Connection, equipment_id: int) -> bool:
+def delete_equipment(conn: Connection, equipment_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute("DELETE FROM [dbo].[Equipment] WHERE [Equipment_ID]=?", equipment_id)
     return cursor.rowcount > 0
 
 
-def set_owner(conn: pyodbc.Connection, equipment_id: int, user_id: int) -> tuple[int | None] | None:
+def set_owner(conn: Connection, equipment_id: int, user_id: int) -> tuple[int | None] | None:
     """Make ``user_id`` the equipment's owning account.
 
     Returns a 1-tuple holding the previous owner, or None if there is no such
@@ -124,7 +123,7 @@ def set_owner(conn: pyodbc.Connection, equipment_id: int, user_id: int) -> tuple
 
 
 def patch_equipment(
-    conn: pyodbc.Connection, equipment_id: int, data: dict
+    conn: Connection, equipment_id: int, data: dict
 ) -> dict | None:
     """Partial update of equipment - only updates fields that are present in data."""
     existing = get_equipment_by_id(conn, equipment_id)
@@ -162,7 +161,7 @@ def patch_equipment(
     return get_equipment_by_id(conn, equipment_id)
 
 
-def get_models_lookup(conn: pyodbc.Connection) -> list[dict]:
+def get_models_lookup(conn: Connection) -> list[dict]:
     """Return equipment models for dropdowns."""
     cursor = conn.cursor()
     cursor.execute(
@@ -174,7 +173,7 @@ def get_models_lookup(conn: pyodbc.Connection) -> list[dict]:
     ]
 
 
-def list_equipment_models(conn: pyodbc.Connection) -> list[dict]:
+def list_equipment_models(conn: Connection) -> list[dict]:
     """Return all equipment models (full rows)."""
     cursor = conn.cursor()
     cursor.execute(
@@ -195,7 +194,7 @@ def list_equipment_models(conn: pyodbc.Connection) -> list[dict]:
     ]
 
 
-def get_equipment_model_by_id(conn: pyodbc.Connection, model_id: int) -> dict | None:
+def get_equipment_model_by_id(conn: Connection, model_id: int) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
         "SELECT [EquipmentModel_ID], [EquipmentModel], [Method], [Functions], [Manufacturer], [ManualLocation], [EquipmentKind_ID]"
@@ -216,7 +215,7 @@ def get_equipment_model_by_id(conn: pyodbc.Connection, model_id: int) -> dict | 
     }
 
 
-def insert_equipment_model(conn: pyodbc.Connection, data: dict) -> dict | None:
+def insert_equipment_model(conn: Connection, data: dict) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
         "INSERT INTO [dbo].[EquipmentModel] ([EquipmentModel], [Method], [Functions], [Manufacturer], [ManualLocation], [EquipmentKind_ID])"
@@ -235,7 +234,7 @@ def insert_equipment_model(conn: pyodbc.Connection, data: dict) -> dict | None:
     return get_equipment_model_by_id(conn, new_id)
 
 
-def update_equipment_model(conn: pyodbc.Connection, model_id: int, data: dict) -> dict | None:
+def update_equipment_model(conn: Connection, model_id: int, data: dict) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
         "UPDATE [dbo].[EquipmentModel]"
@@ -252,13 +251,13 @@ def update_equipment_model(conn: pyodbc.Connection, model_id: int, data: dict) -
     return get_equipment_model_by_id(conn, model_id)
 
 
-def delete_equipment_model(conn: pyodbc.Connection, model_id: int) -> bool:
+def delete_equipment_model(conn: Connection, model_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute("DELETE FROM [dbo].[EquipmentModel] WHERE [EquipmentModel_ID]=?", model_id)
     return cursor.rowcount > 0
 
 
-def get_equipment_lookup(conn: pyodbc.Connection) -> list[dict]:
+def get_equipment_lookup(conn: Connection) -> list[dict]:
     """Return all equipment for dropdowns (id + identifier + model + model kind)."""
     cursor = conn.cursor()
     cursor.execute(
@@ -281,7 +280,7 @@ def get_equipment_lookup(conn: pyodbc.Connection) -> list[dict]:
 
 
 def get_equipment_events(
-    conn: pyodbc.Connection,
+    conn: Connection,
     equipment_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,
@@ -336,7 +335,7 @@ def get_equipment_events(
 
 
 def get_equipment_installations(
-    conn: pyodbc.Connection,
+    conn: Connection,
     equipment_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,
@@ -383,7 +382,7 @@ def get_equipment_installations(
     ]
 
 
-def get_equipment_event_kinds(conn: pyodbc.Connection) -> list[dict]:
+def get_equipment_event_kinds(conn: Connection) -> list[dict]:
     """Return all EquipmentEventKind rows for dropdowns."""
     cursor = conn.cursor()
     cursor.execute(
@@ -395,7 +394,7 @@ def get_equipment_event_kinds(conn: pyodbc.Connection) -> list[dict]:
     ]
 
 
-def insert_equipment_event_kind(conn: pyodbc.Connection, name: str) -> dict:
+def insert_equipment_event_kind(conn: Connection, name: str) -> dict:
     cursor = conn.cursor()
     cursor.execute(
         "INSERT INTO [dbo].[EventKind] ([Name])"
@@ -408,7 +407,7 @@ def insert_equipment_event_kind(conn: pyodbc.Connection, name: str) -> dict:
     return {"event_type_id": row[0], "event_type_name": row[1]}
 
 
-def update_equipment_event_kind(conn: pyodbc.Connection, event_kind_id: int, name: str) -> dict | None:
+def update_equipment_event_kind(conn: Connection, event_kind_id: int, name: str) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
         "UPDATE [dbo].[EventKind]"
@@ -424,7 +423,7 @@ def update_equipment_event_kind(conn: pyodbc.Connection, event_kind_id: int, nam
     return {"event_type_id": row[0], "event_type_name": row[1]}
 
 
-def delete_equipment_event_kind(conn: pyodbc.Connection, event_kind_id: int) -> bool:
+def delete_equipment_event_kind(conn: Connection, event_kind_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute(
         "DELETE FROM [dbo].[EventKind] WHERE [EventKind_ID]=?",
@@ -433,7 +432,7 @@ def delete_equipment_event_kind(conn: pyodbc.Connection, event_kind_id: int) -> 
     return cursor.rowcount > 0
 
 
-def insert_equipment_event(conn: pyodbc.Connection, data: dict) -> dict:
+def insert_equipment_event(conn: Connection, data: dict) -> dict:
     """Insert a new EquipmentEvent row and return the created record."""
     cursor = conn.cursor()
     cursor.execute(
@@ -500,7 +499,7 @@ def insert_equipment_event(conn: pyodbc.Connection, data: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def _find_event_kind_id_by_name(conn: pyodbc.Connection, name: str) -> int | None:
+def _find_event_kind_id_by_name(conn: Connection, name: str) -> int | None:
     cursor = conn.cursor()
     cursor.execute(
         "SELECT [EventKind_ID] FROM [dbo].[EventKind]"
@@ -512,7 +511,7 @@ def _find_event_kind_id_by_name(conn: pyodbc.Connection, name: str) -> int | Non
 
 
 def commission_equipment(
-    conn: pyodbc.Connection,
+    conn: Connection,
     equipment_id: int,
     notes: str | None = None,
     performed_by_person_id: int | None = None,
@@ -555,7 +554,7 @@ def commission_equipment(
 
 
 def decommission_equipment(
-    conn: pyodbc.Connection,
+    conn: Connection,
     equipment_id: int,
     notes: str | None = None,
     performed_by_person_id: int | None = None,
@@ -602,7 +601,7 @@ def decommission_equipment(
 # ---------------------------------------------------------------------------
 
 
-def list_model_parameters(conn: pyodbc.Connection, model_id: int) -> list[dict]:
+def list_model_parameters(conn: Connection, model_id: int) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -620,7 +619,7 @@ def list_model_parameters(conn: pyodbc.Connection, model_id: int) -> list[dict]:
     ]
 
 
-def add_model_parameter(conn: pyodbc.Connection, model_id: int, parameter_id: int) -> dict:
+def add_model_parameter(conn: Connection, model_id: int, parameter_id: int) -> dict:
     cursor = conn.cursor()
     try:
         cursor.execute(
@@ -636,7 +635,7 @@ def add_model_parameter(conn: pyodbc.Connection, model_id: int, parameter_id: in
     return {"model_id": model_id, "parameter_id": parameter_id}
 
 
-def remove_model_parameter(conn: pyodbc.Connection, model_id: int, parameter_id: int) -> bool:
+def remove_model_parameter(conn: Connection, model_id: int, parameter_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute(
         "DELETE FROM [dbo].[EquipmentModelHasParameter]"
@@ -652,7 +651,7 @@ def remove_model_parameter(conn: pyodbc.Connection, model_id: int, parameter_id:
 # ---------------------------------------------------------------------------
 
 
-def list_model_procedures(conn: pyodbc.Connection, model_id: int) -> list[dict]:
+def list_model_procedures(conn: Connection, model_id: int) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -670,7 +669,7 @@ def list_model_procedures(conn: pyodbc.Connection, model_id: int) -> list[dict]:
     ]
 
 
-def add_model_procedure(conn: pyodbc.Connection, model_id: int, procedure_id: int) -> dict:
+def add_model_procedure(conn: Connection, model_id: int, procedure_id: int) -> dict:
     cursor = conn.cursor()
     try:
         cursor.execute(
@@ -686,7 +685,7 @@ def add_model_procedure(conn: pyodbc.Connection, model_id: int, procedure_id: in
     return {"model_id": model_id, "procedure_id": procedure_id}
 
 
-def remove_model_procedure(conn: pyodbc.Connection, model_id: int, procedure_id: int) -> bool:
+def remove_model_procedure(conn: Connection, model_id: int, procedure_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute(
         "DELETE FROM [dbo].[EquipmentModelHasProcedures]"
@@ -702,7 +701,7 @@ def remove_model_procedure(conn: pyodbc.Connection, model_id: int, procedure_id:
 # ---------------------------------------------------------------------------
 
 
-def get_equipment_story(conn: pyodbc.Connection, equipment_id: int) -> dict | None:
+def get_equipment_story(conn: Connection, equipment_id: int) -> dict | None:
     """Assemble the lifetime story for one piece of equipment.
 
     Returns basics (+ current location, in-service flag), the campaigns it has

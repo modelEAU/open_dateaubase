@@ -5,8 +5,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 
-import pyodbc
-
+from api.dialect import Connection
 from open_dateaubase.datetime_utils import to_utc_naive
 
 logger = logging.getLogger(__name__)
@@ -17,7 +16,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
-def find_channel_kind_by_name(conn: pyodbc.Connection, name: str) -> int | None:
+def find_channel_kind_by_name(conn: Connection, name: str) -> int | None:
     """Return ChannelKind_ID for *name* (case-insensitive, trimmed). None if not found."""
     cursor = conn.cursor()
     cursor.execute(
@@ -29,7 +28,7 @@ def find_channel_kind_by_name(conn: pyodbc.Connection, name: str) -> int | None:
     return row[0] if row else None
 
 
-def find_parameter_by_name(conn: pyodbc.Connection, name: str) -> int | None:
+def find_parameter_by_name(conn: Connection, name: str) -> int | None:
     """Return Parameter_ID for *name* (case-insensitive, trimmed). None if not found."""
     cursor = conn.cursor()
     cursor.execute(
@@ -41,7 +40,7 @@ def find_parameter_by_name(conn: pyodbc.Connection, name: str) -> int | None:
     return row[0] if row else None
 
 
-def find_unit_by_name(conn: pyodbc.Connection, name: str) -> int | None:
+def find_unit_by_name(conn: Connection, name: str) -> int | None:
     """Return Unit_ID for *name* (case-insensitive, trimmed). None if not found."""
     cursor = conn.cursor()
     cursor.execute(
@@ -52,7 +51,7 @@ def find_unit_by_name(conn: pyodbc.Connection, name: str) -> int | None:
     return row[0] if row else None
 
 
-def find_signal_interface_by_name(conn: pyodbc.Connection, name: str) -> int | None:
+def find_signal_interface_by_name(conn: Connection, name: str) -> int | None:
     """Return SignalInterface_ID for *name* (case-insensitive, trimmed). None if not found."""
     cursor = conn.cursor()
     cursor.execute(
@@ -65,7 +64,7 @@ def find_signal_interface_by_name(conn: pyodbc.Connection, name: str) -> int | N
 
 
 def find_signal_interface_by_das_and_name(
-    conn: pyodbc.Connection, das_id: int, name: str
+    conn: Connection, das_id: int, name: str
 ) -> int | None:
     """Return SignalInterface_ID for *(das_id, name)* (case-insensitive, trimmed). None if not found."""
     cursor = conn.cursor()
@@ -85,7 +84,7 @@ def find_signal_interface_by_das_and_name(
 # ---------------------------------------------------------------------------
 
 
-def find_das_by_name(conn: pyodbc.Connection, das_name: str) -> int | None:
+def find_das_by_name(conn: Connection, das_name: str) -> int | None:
     """Return DataAcquisitionSystem_ID for *das_name* (case-insensitive, trimmed). None if not found."""
     cursor = conn.cursor()
     cursor.execute(
@@ -97,7 +96,7 @@ def find_das_by_name(conn: pyodbc.Connection, das_name: str) -> int | None:
     return row[0] if row else None
 
 
-def find_or_create_das(conn: pyodbc.Connection, das_name: str) -> tuple[int, bool]:
+def find_or_create_das(conn: Connection, das_name: str) -> tuple[int, bool]:
     """Find or create a DataAcquisitionSystem by name (case-insensitive, trimmed).
 
     Returns ``(DataAcquisitionSystem_ID, created)`` where *created* is True when a
@@ -130,7 +129,7 @@ def find_or_create_das(conn: pyodbc.Connection, das_name: str) -> tuple[int, boo
 
 
 def find_or_create_signal_interface(
-    conn: pyodbc.Connection,
+    conn: Connection,
     das_id: int,
     name: str,
 ) -> tuple[int, bool]:
@@ -175,7 +174,7 @@ def find_or_create_signal_interface(
 
 
 def find_or_create_signal_interface_port(
-    conn: pyodbc.Connection,
+    conn: Connection,
     signal_interface_id: int,
     port_identifier: str,
 ) -> tuple[int, bool]:
@@ -220,7 +219,7 @@ def find_or_create_signal_interface_port(
 
 
 def find_or_create_equipment_by_identifier(
-    conn: pyodbc.Connection, identifier: str
+    conn: Connection, identifier: str
 ) -> tuple[int, bool]:
     """Find or create an Equipment row by Identifier (case-insensitive, trimmed).
 
@@ -261,7 +260,7 @@ def find_or_create_equipment_by_identifier(
 
 
 def find_active_equipment_wiring(
-    conn: pyodbc.Connection,
+    conn: Connection,
     equipment_id: int,
 ) -> tuple[int, int | None] | None:
     """Return the active (ValidTo IS NULL) wiring for an equipment.
@@ -281,7 +280,7 @@ def find_active_equipment_wiring(
 
 
 def open_equipment_wiring_history(
-    conn: pyodbc.Connection,
+    conn: Connection,
     equipment_id: int,
     signal_interface_id: int,
     signal_interface_port_id: int | None,
@@ -315,7 +314,7 @@ def open_equipment_wiring_history(
 
 
 def lower_equipment_wiring_valid_from(
-    conn: pyodbc.Connection,
+    conn: Connection,
     equipment_id: int,
     valid_from: datetime,
 ) -> None:
@@ -355,7 +354,7 @@ def generate_tagless_tagname(equipment_identifier: str, parameter_name: str) -> 
 # ---------------------------------------------------------------------------
 
 
-def list_das(conn: pyodbc.Connection) -> list[dict]:
+def list_das(conn: Connection) -> list[dict]:
     """Return all DataAcquisitionSystem rows ordered by name."""
     cursor = conn.cursor()
     cursor.execute(
@@ -371,7 +370,7 @@ def list_das(conn: pyodbc.Connection) -> list[dict]:
 
 
 def insert_das(
-    conn: pyodbc.Connection,
+    conn: Connection,
     name: str,
     description: str | None = None,
     das_kind_id: int | None = None,
@@ -411,7 +410,7 @@ def insert_das(
 
 
 def update_das(
-    conn: pyodbc.Connection,
+    conn: Connection,
     das_id: int,
     name: str,
     description: str | None,
@@ -453,7 +452,7 @@ def update_das(
     }
 
 
-def delete_das(conn: pyodbc.Connection, das_id: int) -> bool:
+def delete_das(conn: Connection, das_id: int) -> bool:
     """Delete a DataAcquisitionSystem row. Returns True if a row was deleted."""
     cursor = conn.cursor()
     cursor.execute(
@@ -484,7 +483,7 @@ _SELECT_SIGNAL_INTERFACE = """
 """
 
 
-def list_signal_interfaces_lookup(conn: pyodbc.Connection) -> list[dict]:
+def list_signal_interfaces_lookup(conn: Connection) -> list[dict]:
     """Return a lightweight list of all SignalInterfaces for dropdowns.
 
     Includes ``das_name`` so callers can build ``DAS › name`` labels without
@@ -505,7 +504,7 @@ def list_signal_interfaces_lookup(conn: pyodbc.Connection) -> list[dict]:
 
 
 def list_signal_interfaces(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     das_id: int | None = None,
     is_active: bool | None = None,
@@ -566,7 +565,7 @@ def list_signal_interfaces(
 
 
 def get_signal_interface_by_id(
-    conn: pyodbc.Connection, signal_interface_id: int
+    conn: Connection, signal_interface_id: int
 ) -> dict | None:
     """Return a single SignalInterface row with DAS and type names resolved, or None."""
     cursor = conn.cursor()
@@ -582,7 +581,7 @@ def get_signal_interface_by_id(
 
 
 def create_signal_interface(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     das_id: int,
     name: str,
@@ -613,7 +612,7 @@ def create_signal_interface(
 
 
 def patch_signal_interface(
-    conn: pyodbc.Connection,
+    conn: Connection,
     signal_interface_id: int,
     data: dict,
 ) -> dict | None:
@@ -674,7 +673,7 @@ _SELECT_SIGNAL_INTERFACE_PORT = """
 
 
 def list_signal_interface_ports(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     signal_interface_id: int | None = None,
     is_active: bool | None = None,
@@ -724,7 +723,7 @@ def list_signal_interface_ports(
 
 
 def get_signal_interface_port_by_id(
-    conn: pyodbc.Connection, signal_interface_port_id: int
+    conn: Connection, signal_interface_port_id: int
 ) -> dict | None:
     """Return a single SignalInterfacePort row with kind and interface names resolved, or None."""
     cursor = conn.cursor()
@@ -740,7 +739,7 @@ def get_signal_interface_port_by_id(
 
 
 def create_signal_interface_port(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     signal_interface_id: int,
     port_identifier: str,
@@ -764,7 +763,7 @@ def create_signal_interface_port(
 
 
 def patch_signal_interface_port(
-    conn: pyodbc.Connection,
+    conn: Connection,
     signal_interface_port_id: int,
     data: dict,
 ) -> dict | None:
@@ -813,7 +812,7 @@ def patch_signal_interface_port(
 # ---------------------------------------------------------------------------
 
 
-def delete_signal_interface(conn: pyodbc.Connection, signal_interface_id: int) -> bool:
+def delete_signal_interface(conn: Connection, signal_interface_id: int) -> bool:
     """Delete a SignalInterface row. Returns True if a row was deleted."""
     cursor = conn.cursor()
     cursor.execute(
@@ -824,7 +823,7 @@ def delete_signal_interface(conn: pyodbc.Connection, signal_interface_id: int) -
 
 
 def delete_signal_interface_port(
-    conn: pyodbc.Connection, signal_interface_port_id: int
+    conn: Connection, signal_interface_port_id: int
 ) -> bool:
     """Delete a SignalInterfacePort row. Returns True if a row was deleted."""
     cursor = conn.cursor()
@@ -840,7 +839,7 @@ def delete_signal_interface_port(
 # ---------------------------------------------------------------------------
 
 
-def find_signal_port_type_by_name(conn: pyodbc.Connection, name: str) -> int | None:
+def find_signal_port_type_by_name(conn: Connection, name: str) -> int | None:
     """Deprecated stub — maps to ChannelKind lookup for backward compatibility.
 
     Old signal_port_type values (value, status, alarm, uncertainty) now map
@@ -859,7 +858,7 @@ def generate_tagless_tag(equipment_identifier: str, parameter_name: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def list_channel_kinds(conn: pyodbc.Connection) -> list[dict]:
+def list_channel_kinds(conn: Connection) -> list[dict]:
     """Return all ChannelKind rows ordered by ID."""
     cursor = conn.cursor()
     cursor.execute(

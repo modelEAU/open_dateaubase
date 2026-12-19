@@ -5,8 +5,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 
-import pyodbc
-
+from api.dialect import Connection
 from open_dateaubase.datetime_utils import to_utc_naive
 
 logger = logging.getLogger(__name__)
@@ -17,7 +16,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
-def list_control_loops(conn: pyodbc.Connection) -> list[dict]:
+def list_control_loops(conn: Connection) -> list[dict]:
     """Return all ControlLoop rows ordered by ControlLoop_ID, joined with kind name."""
     cursor = conn.cursor()
     cursor.execute(
@@ -34,7 +33,7 @@ def list_control_loops(conn: pyodbc.Connection) -> list[dict]:
 
 
 def create_control_loop(
-    conn: pyodbc.Connection,
+    conn: Connection,
     name: str,
     controller_kind_id: int,
     fallback_control_loop_id: int | None = None,
@@ -61,7 +60,7 @@ def create_control_loop(
     return new_id
 
 
-def get_control_loop(conn: pyodbc.Connection, loop_id: int) -> dict | None:
+def get_control_loop(conn: Connection, loop_id: int) -> dict | None:
     """Return a ControlLoop row as a dict, or None if not found."""
     cursor = conn.cursor()
     cursor.execute(
@@ -87,7 +86,7 @@ def get_control_loop(conn: pyodbc.Connection, loop_id: int) -> dict | None:
 
 
 def add_loop_port(
-    conn: pyodbc.Connection,
+    conn: Connection,
     loop_id: int,
     stream_id: int,
     role_id: int,
@@ -113,7 +112,7 @@ def add_loop_port(
     return new_id
 
 
-def get_loop_ports(conn: pyodbc.Connection, loop_id: int) -> list[dict]:
+def get_loop_ports(conn: Connection, loop_id: int) -> list[dict]:
     """Return all ControlLoopPort rows for a loop, joined with role name."""
     cursor = conn.cursor()
     cursor.execute(
@@ -141,7 +140,7 @@ def get_loop_ports(conn: pyodbc.Connection, loop_id: int) -> list[dict]:
 
 
 def open_application(
-    conn: pyodbc.Connection,
+    conn: Connection,
     loop_id: int,
     start_time: datetime,
     parameters: str | None = None,
@@ -181,7 +180,7 @@ def open_application(
 
 
 def close_application(
-    conn: pyodbc.Connection,
+    conn: Connection,
     application_id: int,
     end_time: datetime,
 ) -> None:
@@ -197,7 +196,7 @@ def close_application(
 
 
 def retune(
-    conn: pyodbc.Connection,
+    conn: Connection,
     loop_id: int,
     start_time: datetime,
     parameters: str | None = None,
@@ -236,7 +235,7 @@ def retune(
     return new_id, closed_id
 
 
-def get_active_application(conn: pyodbc.Connection, loop_id: int) -> dict | None:
+def get_active_application(conn: Connection, loop_id: int) -> dict | None:
     """Return the active (EndTime IS NULL) Application for a loop, or None."""
     cursor = conn.cursor()
     cursor.execute(
@@ -254,7 +253,7 @@ def get_active_application(conn: pyodbc.Connection, loop_id: int) -> dict | None
 
 
 def get_application_at(
-    conn: pyodbc.Connection, loop_id: int, at_time: datetime
+    conn: Connection, loop_id: int, at_time: datetime
 ) -> dict | None:
     """Return the Application row whose window covers *at_time*.
 
@@ -286,7 +285,7 @@ def get_application_at(
 # ---------------------------------------------------------------------------
 
 
-def get_fallback_chain(conn: pyodbc.Connection, loop_id: int) -> list[dict]:
+def get_fallback_chain(conn: Connection, loop_id: int) -> list[dict]:
     """Return the full fallback chain starting from *loop_id*.
 
     The first element is the loop itself; each subsequent element is the loop
@@ -311,7 +310,7 @@ def get_fallback_chain(conn: pyodbc.Connection, loop_id: int) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
-def find_role_by_name(conn: pyodbc.Connection, name: str) -> int | None:
+def find_role_by_name(conn: Connection, name: str) -> int | None:
     """Return ControlLoopPortKind_ID for *name* (case-insensitive). None if not found."""
     cursor = conn.cursor()
     cursor.execute(

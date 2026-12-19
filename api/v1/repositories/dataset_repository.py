@@ -6,8 +6,7 @@ its organization; ``shared_by`` tells the two apart.
 
 from __future__ import annotations
 
-import pyodbc
-
+from api.dialect import Connection
 from open_dateaubase.datetime_utils import to_utc_naive
 
 _COLUMNS = {
@@ -23,7 +22,7 @@ def _ids(csv: str | None) -> list[int]:
     return sorted(int(x) for x in csv.split(",")) if csv else []
 
 
-def list_datasets(conn: pyodbc.Connection, org_id: int, dataset_id: int | None = None) -> list[dict]:
+def list_datasets(conn: Connection, org_id: int, dataset_id: int | None = None) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -62,7 +61,7 @@ def list_datasets(conn: pyodbc.Connection, org_id: int, dataset_id: int | None =
     ]
 
 
-def get_dataset(conn: pyodbc.Connection, org_id: int, dataset_id: int) -> dict | None:
+def get_dataset(conn: Connection, org_id: int, dataset_id: int) -> dict | None:
     found = list_datasets(conn, org_id, dataset_id)
     return found[0] if found else None
 
@@ -75,7 +74,7 @@ def _set_channels(cursor, dataset_id: int, channel_ids: list[int]) -> None:
         )
 
 
-def create_dataset(conn: pyodbc.Connection, data: dict) -> int:
+def create_dataset(conn: Connection, data: dict) -> int:
     cursor = conn.cursor()
     vals = [
         to_utc_naive(data.get(k)) if k in ("start_datetime", "end_datetime") else data.get(k)
@@ -91,7 +90,7 @@ def create_dataset(conn: pyodbc.Connection, data: dict) -> int:
     return dataset_id
 
 
-def patch_dataset(conn: pyodbc.Connection, dataset_id: int, data: dict) -> None:
+def patch_dataset(conn: Connection, dataset_id: int, data: dict) -> None:
     cursor = conn.cursor()
     fields = [k for k in _COLUMNS if k in data]
     if fields:
@@ -109,7 +108,7 @@ def patch_dataset(conn: pyodbc.Connection, dataset_id: int, data: dict) -> None:
     cursor.close()
 
 
-def foreign_channels(conn: pyodbc.Connection, org_id: int, channel_ids: list[int]) -> list[int]:
+def foreign_channels(conn: Connection, org_id: int, channel_ids: list[int]) -> list[int]:
     """The ids in ``channel_ids`` that are not channels of ``org_id``."""
     if not channel_ids:
         return []
@@ -127,14 +126,14 @@ def foreign_channels(conn: pyodbc.Connection, org_id: int, channel_ids: list[int
     return sorted(set(channel_ids) - owned)
 
 
-def org_exists(conn: pyodbc.Connection, org_id: int) -> bool:
+def org_exists(conn: Connection, org_id: int) -> bool:
     cursor = conn.cursor()
     row = cursor.execute("SELECT 1 FROM dbo.[Organization] WHERE [Organization_ID] = ?", org_id).fetchone()
     cursor.close()
     return row is not None
 
 
-def share(conn: pyodbc.Connection, dataset_id: int, org_id: int) -> None:
+def share(conn: Connection, dataset_id: int, org_id: int) -> None:
     """Grant the dataset to ``org_id``; sharing twice is a no-op."""
     cursor = conn.cursor()
     cursor.execute(
@@ -151,7 +150,7 @@ def share(conn: pyodbc.Connection, dataset_id: int, org_id: int) -> None:
     cursor.close()
 
 
-def unshare(conn: pyodbc.Connection, dataset_id: int, org_id: int) -> bool:
+def unshare(conn: Connection, dataset_id: int, org_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute(
         "DELETE FROM dbo.[DatasetShare] WHERE [Dataset_ID] = ? AND [Organization_ID] = ?", dataset_id, org_id

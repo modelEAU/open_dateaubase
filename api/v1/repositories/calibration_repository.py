@@ -5,9 +5,8 @@ from __future__ import annotations
 import math
 from datetime import datetime
 
-import pyodbc
 
-
+from api.dialect import Connection
 from ..calibration_constants import READING_KINDS
 from ..errors import ConflictError
 from ..vocabulary import (
@@ -27,7 +26,7 @@ from . import ingestion_repository
 
 
 def get_equipment_channel_ids(
-    conn: pyodbc.Connection, equipment_id: int, at: datetime
+    conn: Connection, equipment_id: int, at: datetime
 ) -> set[int]:
     """Channels wired to the equipment at a moment (same match as the channel read model)."""
     cursor = conn.cursor()
@@ -80,13 +79,13 @@ def _row_to_reading(row) -> dict:
     }
 
 
-def get_readings(conn: pyodbc.Connection, event_id: int) -> list[dict]:
+def get_readings(conn: Connection, event_id: int) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(_READING_SELECT, event_id)
     return [_row_to_reading(row) for row in cursor.fetchall()]
 
 
-def replace_readings(conn: pyodbc.Connection, event: dict, readings: list[dict]) -> list[dict]:
+def replace_readings(conn: Connection, event: dict, readings: list[dict]) -> list[dict]:
     """Replace the event's readings, and the meter references it owns, in one transaction.
 
     A reading carries either the id of an existing lab observation or a
@@ -129,7 +128,7 @@ def replace_readings(conn: pyodbc.Connection, event: dict, readings: list[dict])
     return get_readings(conn, event_id)
 
 
-def has_record(conn: pyodbc.Connection, event_id: int) -> bool:
+def has_record(conn: Connection, event_id: int) -> bool:
     """True when the event holds a reading or a curve."""
     cursor = conn.cursor()
     cursor.execute(
@@ -509,7 +508,7 @@ _CURVE_SELECT = """
 """
 
 
-def _attach_coefficients(conn: pyodbc.Connection, curves: list[dict]) -> list[dict]:
+def _attach_coefficients(conn: Connection, curves: list[dict]) -> list[dict]:
     for curve in curves:
         cursor = conn.cursor()
         cursor.execute(
@@ -535,13 +534,13 @@ def _row_to_curve(row) -> dict:
     }
 
 
-def get_curves(conn: pyodbc.Connection, event_id: int) -> list[dict]:
+def get_curves(conn: Connection, event_id: int) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(_CURVE_SELECT + " WHERE cc.[Event_ID] = ? ORDER BY cc.[Channel_ID]", event_id)
     return _attach_coefficients(conn, [_row_to_curve(row) for row in cursor.fetchall()])
 
 
-def upsert_curve(conn: pyodbc.Connection, event_id: int, curve: dict) -> dict:
+def upsert_curve(conn: Connection, event_id: int, curve: dict) -> dict:
     """Create or update the event's curve for the channel, replacing its coefficients."""
     cursor = conn.cursor()
     cursor.execute(
@@ -591,7 +590,7 @@ def upsert_curve(conn: pyodbc.Connection, event_id: int, curve: dict) -> dict:
     return _attach_coefficients(conn, [_row_to_curve(cursor.fetchone())])[0]
 
 
-def delete_curve(conn: pyodbc.Connection, event_id: int, channel_id: int) -> bool:
+def delete_curve(conn: Connection, event_id: int, channel_id: int) -> bool:
     """Delete the event's curve for the channel with its coefficients."""
     cursor = conn.cursor()
     cursor.execute(
@@ -610,7 +609,7 @@ def delete_curve(conn: pyodbc.Connection, event_id: int, channel_id: int) -> boo
     return deleted
 
 
-def replace_curves(conn: pyodbc.Connection, event_id: int, curves: list[dict]) -> list[dict]:
+def replace_curves(conn: Connection, event_id: int, curves: list[dict]) -> list[dict]:
     """Replace all the event's curves in one transaction."""
     cursor = conn.cursor()
     cursor.execute(
@@ -669,7 +668,7 @@ def _history_filter(
 
 
 def get_channel_calibration_history(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     start: datetime | None = None,
     end: datetime | None = None,

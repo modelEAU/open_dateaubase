@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import pyodbc
+from api.dialect import Connection
 
 
 # ---------------------------------------------------------------------------
@@ -18,7 +18,7 @@ _CATEGORY_ORDER = (
 )
 
 
-def get_all_process_unit_types(conn: pyodbc.Connection) -> list[dict]:
+def get_all_process_unit_types(conn: Connection) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         "SELECT [ProcessUnitKind_ID], [Name], [Category], [Description] "
@@ -36,7 +36,7 @@ def get_all_process_unit_types(conn: pyodbc.Connection) -> list[dict]:
 
 
 def insert_process_unit_type(
-    conn: pyodbc.Connection, name: str, description: str | None, category: str | None = None
+    conn: Connection, name: str, description: str | None, category: str | None = None
 ) -> dict:
     cursor = conn.cursor()
     cursor.execute(
@@ -61,7 +61,7 @@ def insert_process_unit_type(
 
 
 def update_process_unit_type(
-    conn: pyodbc.Connection,
+    conn: Connection,
     process_unit_kind_id: int,
     name: str,
     description: str | None,
@@ -92,7 +92,7 @@ def update_process_unit_type(
     }
 
 
-def delete_process_unit_type(conn: pyodbc.Connection, process_unit_kind_id: int) -> bool:
+def delete_process_unit_type(conn: Connection, process_unit_kind_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute(
         "DELETE FROM [dbo].[ProcessUnitKind] WHERE [ProcessUnitKind_ID]=?",
@@ -110,7 +110,7 @@ def delete_process_unit_type(conn: pyodbc.Connection, process_unit_kind_id: int)
 # ---------------------------------------------------------------------------
 
 
-def get_all_treatment_stages(conn: pyodbc.Connection) -> list[dict]:
+def get_all_treatment_stages(conn: Connection) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         "SELECT [TreatmentStage_ID], [Name], [Description] "
@@ -166,7 +166,7 @@ def _row_to_dict(row) -> dict:
 
 
 def get_all_process_units(
-    conn: pyodbc.Connection, site_id: int | None = None
+    conn: Connection, site_id: int | None = None
 ) -> list[dict]:
     cursor = conn.cursor()
     if site_id is not None:
@@ -179,7 +179,7 @@ def get_all_process_units(
     return [_row_to_dict(row) for row in cursor.fetchall()]
 
 
-def get_process_unit_by_id(conn: pyodbc.Connection, process_unit_id: int) -> dict | None:
+def get_process_unit_by_id(conn: Connection, process_unit_id: int) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
         _SELECT_UNIT + " WHERE pu.[ProcessUnit_ID]=?",
@@ -190,7 +190,7 @@ def get_process_unit_by_id(conn: pyodbc.Connection, process_unit_id: int) -> dic
 
 
 def get_process_units_lookup(
-    conn: pyodbc.Connection, site_id: int | None = None
+    conn: Connection, site_id: int | None = None
 ) -> list[dict]:
     cursor = conn.cursor()
     if site_id is not None:
@@ -210,7 +210,7 @@ def get_process_units_lookup(
     ]
 
 
-def get_process_unit_tree(conn: pyodbc.Connection, site_id: int) -> list[dict]:
+def get_process_unit_tree(conn: Connection, site_id: int) -> list[dict]:
     """Return the process unit hierarchy for a site as a nested tree."""
     flat = get_all_process_units(conn, site_id=site_id)
     nodes: dict[int, dict] = {row["id"]: {**row, "children": []} for row in flat}
@@ -223,7 +223,7 @@ def get_process_unit_tree(conn: pyodbc.Connection, site_id: int) -> list[dict]:
     return roots
 
 
-def insert_process_unit(conn: pyodbc.Connection, data: dict) -> dict | None:
+def insert_process_unit(conn: Connection, data: dict) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -248,7 +248,7 @@ def insert_process_unit(conn: pyodbc.Connection, data: dict) -> dict | None:
 
 
 def update_process_unit(
-    conn: pyodbc.Connection, process_unit_id: int, data: dict
+    conn: Connection, process_unit_id: int, data: dict
 ) -> dict | None:
     existing = get_process_unit_by_id(conn, process_unit_id)
     if existing is None:
@@ -274,7 +274,7 @@ def update_process_unit(
 
 
 def patch_process_unit(
-    conn: pyodbc.Connection, process_unit_id: int, data: dict
+    conn: Connection, process_unit_id: int, data: dict
 ) -> dict | None:
     existing = get_process_unit_by_id(conn, process_unit_id)
     if existing is None:
@@ -305,7 +305,7 @@ def patch_process_unit(
     return get_process_unit_by_id(conn, process_unit_id)
 
 
-def delete_process_unit(conn: pyodbc.Connection, process_unit_id: int) -> bool:
+def delete_process_unit(conn: Connection, process_unit_id: int) -> bool:
     cursor = conn.cursor()
 
     cursor.execute(

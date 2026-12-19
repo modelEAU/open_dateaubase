@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import pyodbc
+from api.dialect import Connection, Cursor
 
 
-def list_binning_axes(conn: pyodbc.Connection) -> list[dict]:
+def list_binning_axes(conn: Connection) -> list[dict]:
     """Return all ValueBinningAxis rows with unit names."""
     cursor = conn.cursor()
     cursor.execute(
@@ -33,7 +33,7 @@ def list_binning_axes(conn: pyodbc.Connection) -> list[dict]:
     ]
 
 
-def get_binning_axis(conn: pyodbc.Connection, axis_id: int) -> dict | None:
+def get_binning_axis(conn: Connection, axis_id: int) -> dict | None:
     """Return a single ValueBinningAxis with its bins."""
     cursor = conn.cursor()
     cursor.execute(
@@ -84,7 +84,7 @@ def get_binning_axis(conn: pyodbc.Connection, axis_id: int) -> dict | None:
     return result
 
 
-def _resolve_bin_kind_id(cursor: pyodbc.Cursor, bin_kind_name: str) -> int:
+def _resolve_bin_kind_id(cursor: Cursor, bin_kind_name: str) -> int:
     """Look up BinKind_ID by name. Raises ValueError if not found."""
     cursor.execute(
         "SELECT BinKind_ID FROM [dbo].[BinKind] WHERE Name = ?",
@@ -96,7 +96,7 @@ def _resolve_bin_kind_id(cursor: pyodbc.Cursor, bin_kind_name: str) -> int:
     return int(row[0])
 
 
-def insert_binning_axis(conn: pyodbc.Connection, data: dict) -> int:
+def insert_binning_axis(conn: Connection, data: dict) -> int:
     """Insert a new ValueBinningAxis and its bins. Returns the new axis ID."""
     cursor = conn.cursor()
     bins = data["bins"]
@@ -134,7 +134,7 @@ def insert_binning_axis(conn: pyodbc.Connection, data: dict) -> int:
     return axis_id
 
 
-def patch_binning_axis(conn: pyodbc.Connection, axis_id: int, data: dict) -> dict | None:
+def patch_binning_axis(conn: Connection, axis_id: int, data: dict) -> dict | None:
     """Partial update of a ValueBinningAxis. Replaces bins if 'bins' key is present."""
     if get_binning_axis(conn, axis_id) is None:
         return None
@@ -191,7 +191,7 @@ def patch_binning_axis(conn: pyodbc.Connection, axis_id: int, data: dict) -> dic
     return get_binning_axis(conn, axis_id)
 
 
-def delete_binning_axis(conn: pyodbc.Connection, axis_id: int) -> None:
+def delete_binning_axis(conn: Connection, axis_id: int) -> None:
     """Delete a ValueBinningAxis and its bins. Raises ValueError if axis is in use."""
     cursor = conn.cursor()
 
@@ -215,7 +215,7 @@ def delete_binning_axis(conn: pyodbc.Connection, axis_id: int) -> None:
     )
 
 
-def resolve_binning_axis(conn: pyodbc.Connection, data: dict) -> dict:
+def resolve_binning_axis(conn: Connection, data: dict) -> dict:
     """Find-or-create a ValueBinningAxis by name + bin fingerprint.
 
     - Resolves unit_name → Unit_ID.
@@ -297,7 +297,7 @@ def resolve_binning_axis(conn: pyodbc.Connection, data: dict) -> dict:
     return {"axis_id": axis_id, "created": False, "warnings": []}
 
 
-def lookup_binning_axes(conn: pyodbc.Connection) -> list[dict]:
+def lookup_binning_axes(conn: Connection) -> list[dict]:
     """Return lightweight list for dropdowns."""
     cursor = conn.cursor()
     cursor.execute(

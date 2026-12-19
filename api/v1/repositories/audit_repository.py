@@ -6,8 +6,7 @@ import json
 from datetime import datetime
 from typing import Any, Optional
 
-import pyodbc
-
+from api.dialect import Connection
 from open_dateaubase.datetime_utils import to_utc_naive
 
 from ..display_name import display_name
@@ -38,7 +37,7 @@ def audit_actor_kwargs(
 
 
 class AuditRepository:
-    def __init__(self, conn: pyodbc.Connection):
+    def __init__(self, conn: Connection):
         self.conn = conn
 
     def log(

@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import pyodbc
+from api.dialect import Connection
 
 
 def get_row_owner(
-    conn: pyodbc.Connection,
+    conn: Connection,
     table: str,
     key_column: str,
     row_id: object,

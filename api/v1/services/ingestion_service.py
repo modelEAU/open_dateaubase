@@ -7,6 +7,7 @@ from datetime import datetime
 
 import pyodbc
 
+from api.dialect import Connection
 from ..errors import BadRequestError, ConflictError, EntityNotFoundError, ValidationError
 from ..repositories import (
     channel_repository,
@@ -34,7 +35,7 @@ logger = logging.getLogger(__name__)
 
 
 def _resolve_tag_inputs(
-    conn: pyodbc.Connection,
+    conn: Connection,
     das_name: str,
     tag: str,
     channel_kind: str,
@@ -135,7 +136,7 @@ def _resolve_tag_inputs(
 
 
 def _resolve_parent_channel_id(
-    conn: pyodbc.Connection, data, *, signal_interface_id: int, param_id: int
+    conn: Connection, data, *, signal_interface_id: int, param_id: int
 ) -> int | None:
     """Channel_ID of the sub-signal's parent, or None when no ``parent_tag`` is given."""
     if data.parent_tag is None:
@@ -162,7 +163,7 @@ def _min_timestamp(values) -> datetime | None:
 
 
 def _resolve_tagless_inputs(
-    conn: pyodbc.Connection,
+    conn: Connection,
     das_name: str,
     equipment_name: str,
     parameter_name: str,
@@ -291,7 +292,7 @@ def _resolve_tagless_inputs(
     return signal_interface_id, tag_name, param_id, unit_id, collected_warnings
 
 
-def get_last_timestamp(conn: pyodbc.Connection, channel_id: int) -> dict:
+def get_last_timestamp(conn: Connection, channel_id: int) -> dict:
     """Return the most-recent ingested Timestamp for a sensor channel."""
     ts = ingestion_repository.get_last_timestamp_for_channel(
         conn, channel_id=channel_id
@@ -300,7 +301,7 @@ def get_last_timestamp(conn: pyodbc.Connection, channel_id: int) -> dict:
 
 
 def resolve_channel(
-    conn: pyodbc.Connection, data: SensorChannelResolveRequest
+    conn: Connection, data: SensorChannelResolveRequest
 ) -> dict:
     """Resolve (or create) a tagged sensor channel without writing any values."""
     (
@@ -340,7 +341,7 @@ def resolve_channel(
 
 
 def resolve_channel_tagless(
-    conn: pyodbc.Connection, data: TaglessSensorChannelResolveRequest
+    conn: Connection, data: TaglessSensorChannelResolveRequest
 ) -> dict:
     """Resolve (or create) a tagless sensor channel without writing any values."""
     (
@@ -372,7 +373,7 @@ def resolve_channel_tagless(
     return {"channel_id": channel_id, "warnings": warnings}
 
 
-def ingest_sensor(conn: pyodbc.Connection, data: SensorIngestRequest) -> dict:
+def ingest_sensor(conn: Connection, data: SensorIngestRequest) -> dict:
     """Resolve/create tagged sensor channel and insert scalar observations."""
     (
         signal_interface_id,
@@ -421,7 +422,7 @@ def ingest_sensor(conn: pyodbc.Connection, data: SensorIngestRequest) -> dict:
 
 
 def ingest_sensor_tagless(
-    conn: pyodbc.Connection, data: TaglessSensorIngestRequest
+    conn: Connection, data: TaglessSensorIngestRequest
 ) -> dict:
     """Resolve/create tagless sensor channel and insert scalar observations."""
     (
@@ -463,7 +464,7 @@ def ingest_sensor_tagless(
     }
 
 
-def ingest_lab(conn: pyodbc.Connection, data: LabIngestRequest) -> dict:
+def ingest_lab(conn: Connection, data: LabIngestRequest) -> dict:
     """Ingest one LabExperiment session worth of lab measurements in one transaction."""
     if data.experiment_id is not None and not ingestion_repository.lab_experiment_exists(
         conn, data.experiment_id
@@ -575,7 +576,7 @@ def ingest_lab(conn: pyodbc.Connection, data: LabIngestRequest) -> dict:
 
 
 def ingest_lab_image(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     name: str,
     experiment_datetime: str,
@@ -723,7 +724,7 @@ def ingest_lab_image(
 
 
 def _replay_lab_image_upload(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     recorded: list[dict],
     digests: list[bytes],
@@ -769,7 +770,7 @@ def _replay_lab_image_upload(
     }
 
 
-def ingest_processed(conn: pyodbc.Connection, data: ProcessedIngestRequest) -> dict:
+def ingest_processed(conn: Connection, data: ProcessedIngestRequest) -> dict:
     """Ingest processed data with full lineage tracking in one transaction."""
     if not data.source_channel_ids:
         raise BadRequestError("source_channel_ids must not be empty.")
@@ -807,7 +808,7 @@ def ingest_processed(conn: pyodbc.Connection, data: ProcessedIngestRequest) -> d
 
 
 def ingest_sensor_vector(
-    conn: pyodbc.Connection, data: VectorSensorIngestRequest
+    conn: Connection, data: VectorSensorIngestRequest
 ) -> dict:
     """Ingest tagged vector sensor data."""
     (
@@ -853,7 +854,7 @@ def ingest_sensor_vector(
 
 
 def ingest_sensor_vector_tagless(
-    conn: pyodbc.Connection, data: TaglessVectorSensorIngestRequest
+    conn: Connection, data: TaglessVectorSensorIngestRequest
 ) -> dict:
     """Ingest tagless vector sensor data."""
     (
@@ -897,7 +898,7 @@ def ingest_sensor_vector_tagless(
 
 
 def ingest_sensor_matrix(
-    conn: pyodbc.Connection, data: MatrixSensorIngestRequest
+    conn: Connection, data: MatrixSensorIngestRequest
 ) -> dict:
     """Ingest tagged matrix sensor data."""
     (
@@ -946,7 +947,7 @@ def ingest_sensor_matrix(
 
 
 def ingest_sensor_matrix_tagless(
-    conn: pyodbc.Connection, data: TaglessMatrixSensorIngestRequest
+    conn: Connection, data: TaglessMatrixSensorIngestRequest
 ) -> dict:
     """Ingest tagless matrix sensor data."""
     (
@@ -993,7 +994,7 @@ def ingest_sensor_matrix_tagless(
 
 
 def ingest_sensor_image(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     das_name: str,
     tag: str | None,
@@ -1099,7 +1100,7 @@ def ingest_sensor_image(
     }
 
 
-def create_sample(conn: pyodbc.Connection, data: SampleCreateRequest) -> dict:
+def create_sample(conn: Connection, data: SampleCreateRequest) -> dict:
     """Create a new sample and return its ID."""
     sample_id = ingestion_repository.insert_sample(
         conn,

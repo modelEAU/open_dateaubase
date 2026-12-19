@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from typing import Any, cast
 
 import pytest
 from fastapi import Depends, FastAPI, HTTPException
@@ -83,9 +84,9 @@ def test_a_failed_commit_reaches_the_client_as_an_error(monkeypatch: pytest.Monk
 
 def test_a_transaction_block_commits_once_at_the_end() -> None:
     conn = FakeConn()
-    with transaction(conn) as tx:
-        tx.write()
-        tx.write()
+    with transaction(cast(Any, conn)) as tx:
+        cast(FakeConn, tx).write()
+        cast(FakeConn, tx).write()
         assert "commit" not in conn.events
     assert conn.events == ["write", "write", "commit"]
 
@@ -93,7 +94,7 @@ def test_a_transaction_block_commits_once_at_the_end() -> None:
 def test_a_failure_inside_a_transaction_block_rolls_it_all_back() -> None:
     conn = FakeConn()
     with pytest.raises(ValueError, match="halfway"):
-        with transaction(conn) as tx:
-            tx.write()
+        with transaction(cast(Any, conn)) as tx:
+            cast(FakeConn, tx).write()
             raise ValueError("halfway")
     assert conn.events == ["write", "rollback"]

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import pyodbc
+from api.dialect import Connection
 
 
-def get_unlinked_channels(conn: pyodbc.Connection) -> list[dict]:
+def get_unlinked_channels(conn: Connection) -> list[dict]:
     """Return raw channels that carry observations but have no active wiring."""
     cursor = conn.cursor()
     cursor.execute(
@@ -31,7 +31,7 @@ def get_unlinked_channels(conn: pyodbc.Connection) -> list[dict]:
 
 
 def get_inactive_parent_references(
-    conn: pyodbc.Connection,
+    conn: Connection,
     signal_interface_id: int | None = None,
     signal_interface_port_id: int | None = None,
 ) -> list[dict]:
@@ -64,7 +64,7 @@ def get_inactive_parent_references(
     ]
 
 
-def get_unclassified_equipment(conn: pyodbc.Connection) -> list[dict]:
+def get_unclassified_equipment(conn: Connection) -> list[dict]:
     """Return equipment with no model or a model with no kind."""
     cursor = conn.cursor()
     cursor.execute(

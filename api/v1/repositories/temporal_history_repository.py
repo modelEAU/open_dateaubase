@@ -16,13 +16,12 @@ from __future__ import annotations
 
 from datetime import datetime
 
-import pyodbc
-
+from api.dialect import Connection, Cursor
 from open_dateaubase.datetime_utils import to_utc_naive
 
 
 def _assert_valid_from_ok(
-    cursor: pyodbc.Cursor,
+    cursor: Cursor,
     table: str,
     entity_col: str,
     entity_id: int,
@@ -71,7 +70,7 @@ def _assert_valid_from_ok(
 
 
 def get_active_wiring_for_equipment(
-    conn: pyodbc.Connection, equipment_id: int
+    conn: Connection, equipment_id: int
 ) -> dict | None:
     """Return the currently active EquipmentWiringHistory row, or None."""
     cursor = conn.cursor()
@@ -111,7 +110,7 @@ def get_active_wiring_for_equipment(
 
 
 def rewire_equipment(
-    conn: pyodbc.Connection,
+    conn: Connection,
     equipment_id: int,
     new_signal_interface_id: int,
     new_signal_interface_port_id: int | None,
@@ -182,7 +181,7 @@ def rewire_equipment(
 
 
 def register_equipment_at_interface(
-    conn: pyodbc.Connection,
+    conn: Connection,
     equipment_id: int,
     signal_interface_id: int,
     signal_interface_port_id: int | None,
@@ -245,7 +244,7 @@ def register_equipment_at_interface(
 
 
 def get_wiring_at_time(
-    conn: pyodbc.Connection, equipment_id: int, at_time: datetime
+    conn: Connection, equipment_id: int, at_time: datetime
 ) -> dict | None:
     """Return the wiring that was active at ``at_time``, or None."""
     at_naive = to_utc_naive(at_time)
@@ -293,7 +292,7 @@ def get_wiring_at_time(
 
 
 def get_active_location_for_equipment(
-    conn: pyodbc.Connection, equipment_id: int
+    conn: Connection, equipment_id: int
 ) -> dict | None:
     """Return the currently active EquipmentLocationHistory row, or None."""
     cursor = conn.cursor()
@@ -328,7 +327,7 @@ def get_active_location_for_equipment(
 
 
 def relocate_equipment(
-    conn: pyodbc.Connection,
+    conn: Connection,
     equipment_id: int,
     new_sampling_point_id: int,
     start_time: datetime,
@@ -395,7 +394,7 @@ def relocate_equipment(
 
 
 def open_location_for_campaign(
-    conn: pyodbc.Connection,
+    conn: Connection,
     equipment_id: int,
     sampling_point_id: int,
     start_time: datetime,
@@ -454,7 +453,7 @@ def open_location_for_campaign(
 
 
 def get_location_at_time(
-    conn: pyodbc.Connection, equipment_id: int, at_time: datetime
+    conn: Connection, equipment_id: int, at_time: datetime
 ) -> dict | None:
     """Return the SamplingPoint that was active at ``at_time``, or None."""
     at_naive = to_utc_naive(at_time)
@@ -499,7 +498,7 @@ def get_location_at_time(
 
 
 def get_active_das_deployment(
-    conn: pyodbc.Connection, das_id: int
+    conn: Connection, das_id: int
 ) -> dict | None:
     """Return the currently active DASLocationHistory row, or None."""
     cursor = conn.cursor()
@@ -539,7 +538,7 @@ def get_active_das_deployment(
 
 
 def deploy_das(
-    conn: pyodbc.Connection,
+    conn: Connection,
     das_id: int,
     site_id: int,
     valid_from: datetime,
@@ -605,7 +604,7 @@ def deploy_das(
 
 
 def list_deployment_traces(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     sampling_point_id: int | None = None,
     campaign_id: int | None = None,
@@ -783,7 +782,7 @@ def list_deployment_traces(
 
 
 def get_das_conflict(
-    conn: pyodbc.Connection, das_id: int, site_id: int
+    conn: Connection, das_id: int, site_id: int
 ) -> dict | None:
     """Return the active deployment if the DAS is currently at a *different* site.
 
@@ -799,7 +798,7 @@ def get_das_conflict(
 
 
 def get_das_move_equipment_conflicts(
-    conn: pyodbc.Connection, das_id: int, new_site_id: int
+    conn: Connection, das_id: int, new_site_id: int
 ) -> list[dict]:
     """Equipment that would be left stranded if this DAS moves to ``new_site_id``
     (consistency audit F1).
@@ -850,7 +849,7 @@ def get_das_move_equipment_conflicts(
 
 
 def get_active_campaign_deployment(
-    conn: pyodbc.Connection, equipment_id: int
+    conn: Connection, equipment_id: int
 ) -> dict | None:
     """The still-active campaign whose deployment placed this equipment, if any
     (consistency audit F13).
@@ -1040,7 +1039,7 @@ def _lineage_source_ids(cursor, stream_id: int) -> list[int]:
 
 
 def get_stream_location_at(
-    conn: pyodbc.Connection, stream_id: int, at_time: datetime
+    conn: Connection, stream_id: int, at_time: datetime
 ) -> dict | None:
     """Return the SamplingPoint a Stream was sourced from at ``at_time``.
 

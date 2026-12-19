@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-import pyodbc
-
+from api.dialect import Connection
 from open_dateaubase.datetime_utils import attach_utc, to_utc_naive
 
 from ..display_name import display_name
@@ -54,7 +53,7 @@ _CAMPAIGN_SITES_SQL = """
 """
 
 
-def _campaign_sites(conn: pyodbc.Connection, campaign_id: int) -> list[dict]:
+def _campaign_sites(conn: Connection, campaign_id: int) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(_CAMPAIGN_SITES_SQL, campaign_id)
     return [
@@ -79,7 +78,7 @@ def _row_to_dict(row, sites: list[dict]) -> dict:
 
 
 def list_campaigns(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     site_id: int | None = None,
     campaign_kind_id: int | None = None,
@@ -114,14 +113,14 @@ def list_campaigns(
     return [_row_to_dict(row, _campaign_sites(conn, row[0])) for row in rows]
 
 
-def get_campaign_by_id(conn: pyodbc.Connection, campaign_id: int) -> dict | None:
+def get_campaign_by_id(conn: Connection, campaign_id: int) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(_CAMPAIGN_SELECT + " WHERE c.[Campaign_ID] = ?", campaign_id)
     row = cursor.fetchone()
     return _row_to_dict(row, _campaign_sites(conn, row[0])) if row else None
 
 
-def insert_campaign(conn: pyodbc.Connection, data: dict) -> dict | None:
+def insert_campaign(conn: Connection, data: dict) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
         "INSERT INTO [dbo].[Campaign]"
@@ -150,7 +149,7 @@ def insert_campaign(conn: pyodbc.Connection, data: dict) -> dict | None:
 
 
 def update_campaign(
-    conn: pyodbc.Connection, campaign_id: int, data: dict
+    conn: Connection, campaign_id: int, data: dict
 ) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
@@ -169,7 +168,7 @@ def update_campaign(
     return get_campaign_by_id(conn, campaign_id)
 
 
-def delete_campaign(conn: pyodbc.Connection, campaign_id: int) -> bool:
+def delete_campaign(conn: Connection, campaign_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute("DELETE FROM [dbo].[CampaignMembership] WHERE [Campaign_ID]=?", campaign_id)
     cursor.execute("DELETE FROM [dbo].[CampaignChannel] WHERE [Campaign_ID]=?", campaign_id)
@@ -178,7 +177,7 @@ def delete_campaign(conn: pyodbc.Connection, campaign_id: int) -> bool:
 
 
 def patch_campaign(
-    conn: pyodbc.Connection, campaign_id: int, data: dict
+    conn: Connection, campaign_id: int, data: dict
 ) -> dict | None:
     """Partial update of a campaign - only updates fields that are present in data."""
     existing = get_campaign_by_id(conn, campaign_id)
@@ -219,7 +218,7 @@ def patch_campaign(
     return get_campaign_by_id(conn, campaign_id)
 
 
-def collaborator_role(conn: pyodbc.Connection, campaign_id: int, user_id: int) -> tuple[str | None] | None:
+def collaborator_role(conn: Connection, campaign_id: int, user_id: int) -> tuple[str | None] | None:
     """``(role,)`` of ``user_id`` in the campaign (role None when they hold none);
     None when the campaign does not exist."""
     cursor = conn.cursor()
@@ -235,7 +234,7 @@ def collaborator_role(conn: pyodbc.Connection, campaign_id: int, user_id: int) -
     return (row[0],) if row else None
 
 
-def list_collaborators(conn: pyodbc.Connection, campaign_id: int) -> list[dict]:
+def list_collaborators(conn: Connection, campaign_id: int) -> list[dict]:
     cursor = conn.cursor()
     rows = cursor.execute(
         "SELECT ua.[UserAccount_ID], ua.[Email], ua.[FirstName], ua.[LastName], cm.[Role]"
@@ -248,7 +247,7 @@ def list_collaborators(conn: pyodbc.Connection, campaign_id: int) -> list[dict]:
     return [{"user_id": r[0], "email": r[1], "full_name": display_name(r[2], r[3]), "role": r[4]} for r in rows]
 
 
-def set_collaborator(conn: pyodbc.Connection, campaign_id: int, user_id: int, role: str) -> None:
+def set_collaborator(conn: Connection, campaign_id: int, user_id: int, role: str) -> None:
     cursor = conn.cursor()
     cursor.execute(
         "UPDATE [dbo].[CampaignMembership] SET [Role] = ? WHERE [Campaign_ID] = ? AND [UserAccount_ID] = ?",
@@ -266,7 +265,7 @@ def set_collaborator(conn: pyodbc.Connection, campaign_id: int, user_id: int, ro
     cursor.close()
 
 
-def remove_collaborator(conn: pyodbc.Connection, campaign_id: int, user_id: int) -> bool:
+def remove_collaborator(conn: Connection, campaign_id: int, user_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute(
         "DELETE FROM [dbo].[CampaignMembership] WHERE [Campaign_ID] = ? AND [UserAccount_ID] = ?",
@@ -278,7 +277,7 @@ def remove_collaborator(conn: pyodbc.Connection, campaign_id: int, user_id: int)
     return removed
 
 
-def list_campaign_channels(conn: pyodbc.Connection, campaign_id: int) -> list[dict]:
+def list_campaign_channels(conn: Connection, campaign_id: int) -> list[dict]:
     cursor = conn.cursor()
     rows = cursor.execute(
         "SELECT ch.[Stream_ID], ch.[TagName], ch.[Parameter_ID], ch.[Unit_ID], ch.[ValueKind_ID],"
@@ -298,7 +297,7 @@ def list_campaign_channels(conn: pyodbc.Connection, campaign_id: int) -> list[di
     ]
 
 
-def add_campaign_channel(conn: pyodbc.Connection, campaign_id: int, channel_id: int) -> None:
+def add_campaign_channel(conn: Connection, campaign_id: int, channel_id: int) -> None:
     cursor = conn.cursor()
     cursor.execute(
         "INSERT INTO [dbo].[CampaignChannel] ([Campaign_ID], [Channel_ID])"
@@ -312,7 +311,7 @@ def add_campaign_channel(conn: pyodbc.Connection, campaign_id: int, channel_id: 
     cursor.close()
 
 
-def remove_campaign_channel(conn: pyodbc.Connection, campaign_id: int, channel_id: int) -> bool:
+def remove_campaign_channel(conn: Connection, campaign_id: int, channel_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute(
         "DELETE FROM [dbo].[CampaignChannel] WHERE [Campaign_ID] = ? AND [Channel_ID] = ?",
@@ -324,7 +323,7 @@ def remove_campaign_channel(conn: pyodbc.Connection, campaign_id: int, channel_i
     return removed
 
 
-def campaign_has_channel(conn: pyodbc.Connection, campaign_id: int, channel_id: int) -> bool:
+def campaign_has_channel(conn: Connection, campaign_id: int, channel_id: int) -> bool:
     cursor = conn.cursor()
     row = cursor.execute(
         "SELECT 1 FROM [dbo].[CampaignChannel] WHERE [Campaign_ID] = ? AND [Channel_ID] = ?",
@@ -335,7 +334,7 @@ def campaign_has_channel(conn: pyodbc.Connection, campaign_id: int, channel_id: 
     return row is not None
 
 
-def list_campaign_sampling_points(conn: pyodbc.Connection, campaign_id: int) -> list[dict]:
+def list_campaign_sampling_points(conn: Connection, campaign_id: int) -> list[dict]:
     cursor = conn.cursor()
     rows = cursor.execute(
         "SELECT sp.[SamplingPoint_ID], sp.[SamplingPoint], sp.[Site_ID], s.[Name]"
@@ -349,7 +348,7 @@ def list_campaign_sampling_points(conn: pyodbc.Connection, campaign_id: int) -> 
     return [{"sampling_point_id": r[0], "name": r[1], "site_id": r[2], "site_name": r[3]} for r in rows]
 
 
-def list_campaign_equipment(conn: pyodbc.Connection, campaign_id: int) -> list[dict]:
+def list_campaign_equipment(conn: Connection, campaign_id: int) -> list[dict]:
     cursor = conn.cursor()
     rows = cursor.execute(
         "SELECT e.[Equipment_ID], e.[Identifier], ce.[Role]"
@@ -375,7 +374,7 @@ _SAMPLE_COLUMNS = {
 }
 
 
-def list_campaign_samples(conn: pyodbc.Connection, campaign_id: int, sample_id: int | None = None) -> list[dict]:
+def list_campaign_samples(conn: Connection, campaign_id: int, sample_id: int | None = None) -> list[dict]:
     cursor = conn.cursor()
     rows = cursor.execute(
         f"SELECT [Sample_ID], {', '.join(f'[{c}]' for c in _SAMPLE_COLUMNS.values())}"
@@ -389,7 +388,7 @@ def list_campaign_samples(conn: pyodbc.Connection, campaign_id: int, sample_id: 
     return [{"sample_id": r[0], **dict(zip(_SAMPLE_COLUMNS, r[1:]))} for r in rows]
 
 
-def patch_sample(conn: pyodbc.Connection, sample_id: int, data: dict) -> None:
+def patch_sample(conn: Connection, sample_id: int, data: dict) -> None:
     if not data:
         return
     vals = [
@@ -405,7 +404,7 @@ def patch_sample(conn: pyodbc.Connection, sample_id: int, data: dict) -> None:
     cursor.close()
 
 
-def get_campaign_kinds(conn: pyodbc.Connection) -> list[dict]:
+def get_campaign_kinds(conn: Connection) -> list[dict]:
     """Return all campaign kinds for dropdowns."""
     cursor = conn.cursor()
     cursor.execute(
@@ -414,7 +413,7 @@ def get_campaign_kinds(conn: pyodbc.Connection) -> list[dict]:
     return [{"campaign_kind_id": row[0], "name": row[1], "description": row[2]} for row in cursor.fetchall()]
 
 
-def get_campaign_context(conn: pyodbc.Connection, campaign_id: int) -> dict:
+def get_campaign_context(conn: Connection, campaign_id: int) -> dict:
     """Aggregate full context for a campaign."""
     cursor = conn.cursor()
 
@@ -491,7 +490,7 @@ def get_campaign_context(conn: pyodbc.Connection, campaign_id: int) -> dict:
     }
 
 
-def list_campaign_deployments(conn: pyodbc.Connection, campaign_id: int) -> list[dict]:
+def list_campaign_deployments(conn: Connection, campaign_id: int) -> list[dict]:
     """Return all deployments (equipment + sampling point pairs) for a campaign."""
     cursor = conn.cursor()
     cursor.execute(
@@ -529,7 +528,7 @@ def list_campaign_deployments(conn: pyodbc.Connection, campaign_id: int) -> list
 
 
 def create_campaign_deployment(
-    conn: pyodbc.Connection,
+    conn: Connection,
     campaign_id: int,
     equipment_id: int,
     sampling_point_id: int,
@@ -607,7 +606,7 @@ def create_campaign_deployment(
 
 
 def delete_campaign_deployment(
-    conn: pyodbc.Connection,
+    conn: Connection,
     campaign_id: int,
     equipment_id: int,
     sampling_point_id: int | None,
@@ -672,7 +671,7 @@ def delete_campaign_deployment(
 
 
 def delete_campaign_deployment_by_installation(
-    conn: pyodbc.Connection,
+    conn: Connection,
     campaign_id: int,
     installation_id: int,
 ) -> bool:
@@ -714,7 +713,7 @@ def delete_campaign_deployment_by_installation(
 # ---------------------------------------------------------------------------
 
 
-def get_campaign_overview(conn: pyodbc.Connection, campaign_id: int) -> dict:
+def get_campaign_overview(conn: Connection, campaign_id: int) -> dict:
     """Assemble the read-only story data for a campaign in one round-trip.
 
     Returns watershed, data acquisition systems, deployed equipment (with a
@@ -953,7 +952,7 @@ def get_campaign_overview(conn: pyodbc.Connection, campaign_id: int) -> dict:
     }
 
 
-def get_campaigns_lookup(conn: pyodbc.Connection) -> list[dict]:
+def get_campaigns_lookup(conn: Connection) -> list[dict]:
     """Return lightweight campaigns list for dropdowns."""
     cursor = conn.cursor()
     cursor.execute("SELECT Campaign_ID, Name FROM [dbo].[Campaign] ORDER BY Name")

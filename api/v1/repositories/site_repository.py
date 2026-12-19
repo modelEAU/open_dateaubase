@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import pyodbc
+from api.dialect import Connection
 
 
-def get_all_sites(conn: pyodbc.Connection) -> list[dict]:
+def get_all_sites(conn: Connection) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -34,7 +34,7 @@ def get_all_sites(conn: pyodbc.Connection) -> list[dict]:
     ]
 
 
-def get_site_by_id(conn: pyodbc.Connection, site_id: int) -> dict | None:
+def get_site_by_id(conn: Connection, site_id: int) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -64,7 +64,7 @@ def get_site_by_id(conn: pyodbc.Connection, site_id: int) -> dict | None:
     }
 
 
-def insert_site(conn: pyodbc.Connection, data: dict) -> dict:
+def insert_site(conn: Connection, data: dict) -> dict:
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -90,7 +90,7 @@ def insert_site(conn: pyodbc.Connection, data: dict) -> dict:
     return get_site_by_id(conn, new_id)  # type: ignore[return-value]
 
 
-def update_site(conn: pyodbc.Connection, site_id: int, data: dict) -> dict | None:
+def update_site(conn: Connection, site_id: int, data: dict) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -114,7 +114,7 @@ def update_site(conn: pyodbc.Connection, site_id: int, data: dict) -> dict | Non
     return get_site_by_id(conn, site_id)
 
 
-def delete_site(conn: pyodbc.Connection, site_id: int) -> bool:
+def delete_site(conn: Connection, site_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute(
         "DELETE FROM [dbo].[Site] WHERE [Site_ID]=?",
@@ -123,7 +123,7 @@ def delete_site(conn: pyodbc.Connection, site_id: int) -> bool:
     return cursor.rowcount > 0
 
 
-def patch_site(conn: pyodbc.Connection, site_id: int, data: dict) -> dict | None:
+def patch_site(conn: Connection, site_id: int, data: dict) -> dict | None:
     """Partial update of a site - only updates fields that are present in data."""
     # First check if site exists
     existing = get_site_by_id(conn, site_id)
@@ -171,14 +171,14 @@ def patch_site(conn: pyodbc.Connection, site_id: int, data: dict) -> dict | None
     return get_site_by_id(conn, site_id)
 
 
-def get_all_site_kinds(conn: pyodbc.Connection) -> list[dict]:
+def get_all_site_kinds(conn: Connection) -> list[dict]:
     """Return all site kinds for dropdowns."""
     cursor = conn.cursor()
     cursor.execute("SELECT [SiteKind_ID], [Name], [Description] FROM [dbo].[SiteKind] ORDER BY [Name]")
     return [{"id": row[0], "name": row[1], "description": row[2]} for row in cursor.fetchall()]
 
 
-def get_site_kind_by_id(conn: pyodbc.Connection, site_kind_id: int) -> dict | None:
+def get_site_kind_by_id(conn: Connection, site_kind_id: int) -> dict | None:
     """Return a single SiteKind by ID."""
     cursor = conn.cursor()
     cursor.execute(
@@ -191,7 +191,7 @@ def get_site_kind_by_id(conn: pyodbc.Connection, site_kind_id: int) -> dict | No
     return {"id": row[0], "name": row[1], "description": row[2]}
 
 
-def insert_site_kind(conn: pyodbc.Connection, name: str, description: str | None) -> dict:
+def insert_site_kind(conn: Connection, name: str, description: str | None) -> dict:
     """Insert a new SiteKind row and return it."""
     cursor = conn.cursor()
     cursor.execute(
@@ -207,7 +207,7 @@ def insert_site_kind(conn: pyodbc.Connection, name: str, description: str | None
 
 
 def update_site_kind(
-    conn: pyodbc.Connection, site_kind_id: int, name: str, description: str | None
+    conn: Connection, site_kind_id: int, name: str, description: str | None
 ) -> dict | None:
     """Update a SiteKind row and return it, or None if not found."""
     cursor = conn.cursor()
@@ -226,7 +226,7 @@ def update_site_kind(
     return {"id": row[0], "name": row[1], "description": row[2]}
 
 
-def delete_site_kind(conn: pyodbc.Connection, site_kind_id: int) -> bool:
+def delete_site_kind(conn: Connection, site_kind_id: int) -> bool:
     """Delete a SiteKind row. Returns True if a row was deleted."""
     cursor = conn.cursor()
     cursor.execute(
@@ -236,7 +236,7 @@ def delete_site_kind(conn: pyodbc.Connection, site_kind_id: int) -> bool:
     return cursor.rowcount > 0
 
 
-def get_sites_lookup(conn: pyodbc.Connection) -> list[dict]:
+def get_sites_lookup(conn: Connection) -> list[dict]:
     """Return lightweight site list for dropdowns (id, name only)."""
     cursor = conn.cursor()
     cursor.execute("SELECT [Site_ID], [Name] FROM [dbo].[Site] ORDER BY [Name]")
@@ -244,7 +244,7 @@ def get_sites_lookup(conn: pyodbc.Connection) -> list[dict]:
 
 
 def insert_sampling_location(
-    conn: pyodbc.Connection, site_id: int, data: dict
+    conn: Connection, site_id: int, data: dict
 ) -> dict:
     cursor = conn.cursor()
     cursor.execute(
@@ -279,7 +279,7 @@ def insert_sampling_location(
 
 
 def get_sampling_locations_for_site(
-    conn: pyodbc.Connection, site_id: int
+    conn: Connection, site_id: int
 ) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
@@ -311,7 +311,7 @@ def get_sampling_locations_for_site(
 
 
 def get_all_sampling_locations(
-    conn: pyodbc.Connection,
+    conn: Connection,
     site_id: int | None = None,
     process_unit_id: int | None = None,
 ) -> list[dict]:
@@ -354,7 +354,7 @@ def get_all_sampling_locations(
 
 
 def update_sampling_location(
-    conn: pyodbc.Connection, sp_id: int, data: dict
+    conn: Connection, sp_id: int, data: dict
 ) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
@@ -377,7 +377,7 @@ def update_sampling_location(
     return next((r for r in rows if r["id"] == sp_id), None)
 
 
-def delete_sampling_location(conn: pyodbc.Connection, sp_id: int) -> bool:
+def delete_sampling_location(conn: Connection, sp_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute(
         "DELETE FROM [dbo].[SamplingPoint] WHERE [SamplingPoint_ID]=?", sp_id
@@ -386,7 +386,7 @@ def delete_sampling_location(conn: pyodbc.Connection, sp_id: int) -> bool:
 
 
 def update_sampling_location_picture(
-    conn: pyodbc.Connection, sp_id: int, path: str | None
+    conn: Connection, sp_id: int, path: str | None
 ) -> None:
     cursor = conn.cursor()
     cursor.execute(

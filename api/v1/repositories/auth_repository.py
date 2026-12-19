@@ -7,6 +7,7 @@ from typing import Optional
 
 import pyodbc
 
+from api.dialect import Connection
 from api.database import stamp_org
 from ..display_name import display_name
 from ..errors import ConflictError
@@ -37,7 +38,7 @@ _USER_COLUMNS = (
 
 
 class AuthRepository:
-    def __init__(self, conn: pyodbc.Connection):
+    def __init__(self, conn: Connection):
         self.conn = conn
 
     def get_user_by_email(self, email: str) -> Optional[dict]:

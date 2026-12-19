@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import pyodbc
+from api.dialect import Connection
 
 
 # ---------------------------------------------------------------------------
@@ -13,7 +13,7 @@ import pyodbc
 # ---------------------------------------------------------------------------
 
 
-def _list_kinds(conn: pyodbc.Connection, table: str, id_col: str, id_key: str) -> list[dict]:
+def _list_kinds(conn: Connection, table: str, id_col: str, id_key: str) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         f"SELECT [{id_col}], [Name], [Description]"
@@ -26,7 +26,7 @@ def _list_kinds(conn: pyodbc.Connection, table: str, id_col: str, id_key: str) -
 
 
 def _insert_kind(
-    conn: pyodbc.Connection, table: str, id_col: str, id_key: str,
+    conn: Connection, table: str, id_col: str, id_key: str,
     name: str, description: str | None = None,
 ) -> dict:
     cursor = conn.cursor()
@@ -42,7 +42,7 @@ def _insert_kind(
 
 
 def _update_kind(
-    conn: pyodbc.Connection, table: str, id_col: str, id_key: str,
+    conn: Connection, table: str, id_col: str, id_key: str,
     kind_id: int, name: str, description: str | None = None,
 ) -> dict | None:
     cursor = conn.cursor()
@@ -61,13 +61,13 @@ def _update_kind(
     return {id_key: row[0], "name": row[1], "description": row[2]}
 
 
-def _delete_kind(conn: pyodbc.Connection, table: str, id_col: str, kind_id: int) -> bool:
+def _delete_kind(conn: Connection, table: str, id_col: str, kind_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute(f"DELETE FROM [dbo].[{table}] WHERE [{id_col}]=?", kind_id)
     return cursor.rowcount > 0
 
 
-def get_unit_by_id(conn: pyodbc.Connection, unit_id: int) -> dict | None:
+def get_unit_by_id(conn: Connection, unit_id: int) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
         "SELECT [Unit_ID], [Unit], [QUDT_IRI], [UnitVector], [SI_Multiplier], [SI_Offset]"
@@ -87,7 +87,7 @@ def get_unit_by_id(conn: pyodbc.Connection, unit_id: int) -> dict | None:
     }
 
 
-def get_units_valid_for_parameter(conn: pyodbc.Connection, parameter_id: int) -> list[dict]:
+def get_units_valid_for_parameter(conn: Connection, parameter_id: int) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         "SELECT u.[Unit_ID], u.[Unit], u.[QUDT_IRI], u.[UnitVector], u.[SI_Multiplier], u.[SI_Offset]"
@@ -110,7 +110,7 @@ def get_units_valid_for_parameter(conn: pyodbc.Connection, parameter_id: int) ->
     ]
 
 
-def add_parameter_unit(conn: pyodbc.Connection, parameter_id: int, unit_id: int) -> dict:
+def add_parameter_unit(conn: Connection, parameter_id: int, unit_id: int) -> dict:
     cursor = conn.cursor()
     try:
         cursor.execute(
@@ -125,7 +125,7 @@ def add_parameter_unit(conn: pyodbc.Connection, parameter_id: int, unit_id: int)
     return {"parameter_id": parameter_id, "unit_id": unit_id}
 
 
-def remove_parameter_unit(conn: pyodbc.Connection, parameter_id: int, unit_id: int) -> bool:
+def remove_parameter_unit(conn: Connection, parameter_id: int, unit_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute(
         "DELETE FROM [dbo].[ParameterHasUnit] WHERE [Parameter_ID] = ? AND [Unit_ID] = ?",
@@ -135,7 +135,7 @@ def remove_parameter_unit(conn: pyodbc.Connection, parameter_id: int, unit_id: i
     return cursor.rowcount > 0
 
 
-def get_units_lookup(conn: pyodbc.Connection) -> list[dict]:
+def get_units_lookup(conn: Connection) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         "SELECT [Unit_ID], [Unit], [QUDT_IRI], [UnitVector] FROM [dbo].[Unit] ORDER BY [Unit_ID]"
@@ -147,7 +147,7 @@ def get_units_lookup(conn: pyodbc.Connection) -> list[dict]:
 
 
 def insert_unit(
-    conn: pyodbc.Connection,
+    conn: Connection,
     unit: str,
     qudt_iri: str | None = None,
     unit_vector: str | None = None,
@@ -177,7 +177,7 @@ def insert_unit(
 
 
 def update_unit(
-    conn: pyodbc.Connection,
+    conn: Connection,
     unit_id: int,
     unit: str,
     qudt_iri: str | None = None,
@@ -208,13 +208,13 @@ def update_unit(
     }
 
 
-def delete_unit(conn: pyodbc.Connection, unit_id: int) -> bool:
+def delete_unit(conn: Connection, unit_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute("DELETE FROM [dbo].[Unit] WHERE [Unit_ID]=?", unit_id)
     return cursor.rowcount > 0
 
 
-def get_laboratories_lookup(conn: pyodbc.Connection) -> list[dict]:
+def get_laboratories_lookup(conn: Connection) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         "SELECT [Laboratory_ID], [Name], [Site_ID], [Description] FROM [dbo].[Laboratory] ORDER BY [Name]"
@@ -231,7 +231,7 @@ def get_laboratories_lookup(conn: pyodbc.Connection) -> list[dict]:
 
 
 def insert_laboratory(
-    conn: pyodbc.Connection,
+    conn: Connection,
     name: str,
     site_id: int | None = None,
     description: str | None = None,
@@ -256,7 +256,7 @@ def insert_laboratory(
 
 
 def update_laboratory(
-    conn: pyodbc.Connection,
+    conn: Connection,
     laboratory_id: int,
     name: str,
     site_id: int | None = None,
@@ -285,7 +285,7 @@ def update_laboratory(
     }
 
 
-def delete_laboratory(conn: pyodbc.Connection, laboratory_id: int) -> bool:
+def delete_laboratory(conn: Connection, laboratory_id: int) -> bool:
     """Delete a Laboratory row. Returns True if a row was deleted."""
     cursor = conn.cursor()
     cursor.execute(
@@ -295,7 +295,7 @@ def delete_laboratory(conn: pyodbc.Connection, laboratory_id: int) -> bool:
     return cursor.rowcount > 0
 
 
-def get_procedures_lookup(conn: pyodbc.Connection) -> list[dict]:
+def get_procedures_lookup(conn: Connection) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         "SELECT Procedure_ID, ProcedureName FROM [dbo].[Procedures] ORDER BY ProcedureName"
@@ -305,7 +305,7 @@ def get_procedures_lookup(conn: pyodbc.Connection) -> list[dict]:
     ]
 
 
-def get_samples_lookup(conn: pyodbc.Connection) -> list[dict]:
+def get_samples_lookup(conn: Connection) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -327,7 +327,7 @@ def get_samples_lookup(conn: pyodbc.Connection) -> list[dict]:
 
 
 def get_sampling_points_lookup(
-    conn: pyodbc.Connection, campaign_id: int | None = None
+    conn: Connection, campaign_id: int | None = None
 ) -> list[dict]:
     cursor = conn.cursor()
     if campaign_id is None:
@@ -355,7 +355,7 @@ def get_sampling_points_lookup(
     return [{"sampling_point_id": row[0], "label": row[1]} for row in cursor.fetchall()]
 
 
-def get_equipment_events_lookup(conn: pyodbc.Connection) -> list[dict]:
+def get_equipment_events_lookup(conn: Connection) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -374,7 +374,7 @@ def get_equipment_events_lookup(conn: pyodbc.Connection) -> list[dict]:
     ]
 
 
-def get_data_provenance_kind_lookup(conn: pyodbc.Connection) -> list[dict]:
+def get_data_provenance_kind_lookup(conn: Connection) -> list[dict]:
     """Return all data provenance kinds for dropdowns."""
     cursor = conn.cursor()
     cursor.execute(
@@ -387,7 +387,7 @@ def get_data_provenance_kind_lookup(conn: pyodbc.Connection) -> list[dict]:
 
 
 def get_data_provenance_kind_by_id(
-    conn: pyodbc.Connection, provenance_id: int
+    conn: Connection, provenance_id: int
 ) -> dict | None:
     """Return a single data provenance kind by ID."""
     cursor = conn.cursor()
@@ -401,7 +401,7 @@ def get_data_provenance_kind_by_id(
     return None
 
 
-def get_persons_lookup(conn: pyodbc.Connection) -> list[dict]:
+def get_persons_lookup(conn: Connection) -> list[dict]:
     """Return all persons as {person_id, label, email, is_active} for dropdowns.
 
     The e-mail rides along so a form can pre-select the signed-in account's own
@@ -425,7 +425,7 @@ def get_persons_lookup(conn: pyodbc.Connection) -> list[dict]:
     ]
 
 
-def get_person_roles(conn: pyodbc.Connection) -> list[dict]:
+def get_person_roles(conn: Connection) -> list[dict]:
     """Return all PersonRole rows for dropdowns."""
     cursor = conn.cursor()
     cursor.execute(
@@ -438,7 +438,7 @@ def get_person_roles(conn: pyodbc.Connection) -> list[dict]:
     ]
 
 
-def get_all_persons(conn: pyodbc.Connection) -> list[dict]:
+def get_all_persons(conn: Connection) -> list[dict]:
     """Return all persons with full fields."""
     cursor = conn.cursor()
     cursor.execute(
@@ -473,7 +473,7 @@ def get_all_persons(conn: pyodbc.Connection) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
-def get_quality_codes(conn: pyodbc.Connection) -> list[dict]:
+def get_quality_codes(conn: Connection) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         "SELECT [QualityCode_ID], [Name], [Description], [IsUsable]"
@@ -491,7 +491,7 @@ def get_quality_codes(conn: pyodbc.Connection) -> list[dict]:
 
 
 def insert_quality_code(
-    conn: pyodbc.Connection, name: str, description: str | None, is_usable: bool
+    conn: Connection, name: str, description: str | None, is_usable: bool
 ) -> dict:
     cursor = conn.cursor()
     cursor.execute(
@@ -513,7 +513,7 @@ def insert_quality_code(
 
 
 def update_quality_code(
-    conn: pyodbc.Connection,
+    conn: Connection,
     qc_id: int,
     name: str,
     description: str | None,
@@ -542,7 +542,7 @@ def update_quality_code(
     }
 
 
-def delete_quality_code(conn: pyodbc.Connection, qc_id: int) -> bool:
+def delete_quality_code(conn: Connection, qc_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute(
         "DELETE FROM [dbo].[QualityCode] WHERE [QualityCode_ID]=?",
@@ -556,7 +556,7 @@ def delete_quality_code(conn: pyodbc.Connection, qc_id: int) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def get_sample_kinds(conn: pyodbc.Connection) -> list[dict]:
+def get_sample_kinds(conn: Connection) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         "SELECT [SampleKind_ID], [Name], [Description]"
@@ -569,7 +569,7 @@ def get_sample_kinds(conn: pyodbc.Connection) -> list[dict]:
 
 
 def insert_sample_kind(
-    conn: pyodbc.Connection, name: str, description: str | None
+    conn: Connection, name: str, description: str | None
 ) -> dict:
     cursor = conn.cursor()
     cursor.execute(
@@ -584,7 +584,7 @@ def insert_sample_kind(
 
 
 def update_sample_kind(
-    conn: pyodbc.Connection, sample_kind_id: int, name: str, description: str | None
+    conn: Connection, sample_kind_id: int, name: str, description: str | None
 ) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
@@ -602,7 +602,7 @@ def update_sample_kind(
     return {"sample_kind_id": row[0], "name": row[1], "description": row[2]}
 
 
-def delete_sample_kind(conn: pyodbc.Connection, sample_kind_id: int) -> bool:
+def delete_sample_kind(conn: Connection, sample_kind_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute(
         "DELETE FROM [dbo].[SampleKind] WHERE [SampleKind_ID]=?",
@@ -616,14 +616,14 @@ def delete_sample_kind(conn: pyodbc.Connection, sample_kind_id: int) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def get_sample_material_kinds(conn: pyodbc.Connection) -> list[dict]:
+def get_sample_material_kinds(conn: Connection) -> list[dict]:
     return _list_kinds(
         conn, "SampleMaterialKind", "SampleMaterialKind_ID", "sample_material_kind_id"
     )
 
 
 def insert_sample_material_kind(
-    conn: pyodbc.Connection, name: str, description: str | None = None
+    conn: Connection, name: str, description: str | None = None
 ) -> dict:
     return _insert_kind(
         conn, "SampleMaterialKind", "SampleMaterialKind_ID", "sample_material_kind_id",
@@ -632,7 +632,7 @@ def insert_sample_material_kind(
 
 
 def update_sample_material_kind(
-    conn: pyodbc.Connection, sample_material_kind_id: int, name: str, description: str | None = None
+    conn: Connection, sample_material_kind_id: int, name: str, description: str | None = None
 ) -> dict | None:
     return _update_kind(
         conn, "SampleMaterialKind", "SampleMaterialKind_ID", "sample_material_kind_id",
@@ -640,7 +640,7 @@ def update_sample_material_kind(
     )
 
 
-def delete_sample_material_kind(conn: pyodbc.Connection, sample_material_kind_id: int) -> bool:
+def delete_sample_material_kind(conn: Connection, sample_material_kind_id: int) -> bool:
     return _delete_kind(conn, "SampleMaterialKind", "SampleMaterialKind_ID", sample_material_kind_id)
 
 
@@ -649,7 +649,7 @@ def delete_sample_material_kind(conn: pyodbc.Connection, sample_material_kind_id
 # ---------------------------------------------------------------------------
 
 
-def get_sample_collection_kinds(conn: pyodbc.Connection) -> list[dict]:
+def get_sample_collection_kinds(conn: Connection) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         "SELECT [SampleCollectionKind_ID], [Name], [Description]"
@@ -662,7 +662,7 @@ def get_sample_collection_kinds(conn: pyodbc.Connection) -> list[dict]:
 
 
 def insert_sample_collection_kind(
-    conn: pyodbc.Connection, name: str, description: str | None
+    conn: Connection, name: str, description: str | None
 ) -> dict:
     cursor = conn.cursor()
     cursor.execute(
@@ -677,7 +677,7 @@ def insert_sample_collection_kind(
 
 
 def update_sample_collection_kind(
-    conn: pyodbc.Connection, sample_collection_kind_id: int, name: str, description: str | None
+    conn: Connection, sample_collection_kind_id: int, name: str, description: str | None
 ) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
@@ -695,7 +695,7 @@ def update_sample_collection_kind(
     return {"sample_collection_kind_id": row[0], "name": row[1], "description": row[2]}
 
 
-def delete_sample_collection_kind(conn: pyodbc.Connection, sample_collection_kind_id: int) -> bool:
+def delete_sample_collection_kind(conn: Connection, sample_collection_kind_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute(
         "DELETE FROM [dbo].[SampleCollectionKind] WHERE [SampleCollectionKind_ID]=?",
@@ -709,7 +709,7 @@ def delete_sample_collection_kind(conn: pyodbc.Connection, sample_collection_kin
 # ---------------------------------------------------------------------------
 
 
-def get_bin_kinds(conn: pyodbc.Connection) -> list[dict]:
+def get_bin_kinds(conn: Connection) -> list[dict]:
     return _list_kinds(conn, "BinKind", "BinKind_ID", "bin_kind_id")
 
 
@@ -718,7 +718,7 @@ def get_bin_kinds(conn: pyodbc.Connection) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
-def get_channel_kinds(conn: pyodbc.Connection) -> list[dict]:
+def get_channel_kinds(conn: Connection) -> list[dict]:
     return _list_kinds(conn, "ChannelKind", "ChannelKind_ID", "channel_kind_id")
 
 
@@ -727,7 +727,7 @@ def get_channel_kinds(conn: pyodbc.Connection) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
-def get_operation_kinds(conn: pyodbc.Connection) -> list[dict]:
+def get_operation_kinds(conn: Connection) -> list[dict]:
     return _list_kinds(conn, "OperationKind", "OperationKind_ID", "operation_kind_id")
 
 
@@ -736,12 +736,12 @@ def get_operation_kinds(conn: pyodbc.Connection) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
-def insert_campaign_kind(conn: pyodbc.Connection, name: str, description: str | None = None) -> dict:
+def insert_campaign_kind(conn: Connection, name: str, description: str | None = None) -> dict:
     return _insert_kind(conn, "CampaignKind", "CampaignKind_ID", "campaign_kind_id", name, description)
 
 
 def update_campaign_kind(
-    conn: pyodbc.Connection, campaign_kind_id: int, name: str, description: str | None = None
+    conn: Connection, campaign_kind_id: int, name: str, description: str | None = None
 ) -> dict | None:
     return _update_kind(
         conn, "CampaignKind", "CampaignKind_ID", "campaign_kind_id",
@@ -749,7 +749,7 @@ def update_campaign_kind(
     )
 
 
-def delete_campaign_kind(conn: pyodbc.Connection, campaign_kind_id: int) -> bool:
+def delete_campaign_kind(conn: Connection, campaign_kind_id: int) -> bool:
     return _delete_kind(conn, "CampaignKind", "CampaignKind_ID", campaign_kind_id)
 
 
@@ -762,16 +762,16 @@ def delete_campaign_kind(conn: pyodbc.Connection, campaign_kind_id: int) -> bool
 # ---------------------------------------------------------------------------
 
 
-def get_procedure_kinds(conn: pyodbc.Connection) -> list[dict]:
+def get_procedure_kinds(conn: Connection) -> list[dict]:
     return _list_kinds(conn, "ProcedureKind", "ProcedureKind_ID", "procedure_kind_id")
 
 
-def insert_procedure_kind(conn: pyodbc.Connection, name: str, description: str | None = None) -> dict:
+def insert_procedure_kind(conn: Connection, name: str, description: str | None = None) -> dict:
     return _insert_kind(conn, "ProcedureKind", "ProcedureKind_ID", "procedure_kind_id", name, description)
 
 
 def update_procedure_kind(
-    conn: pyodbc.Connection, procedure_kind_id: int, name: str, description: str | None = None
+    conn: Connection, procedure_kind_id: int, name: str, description: str | None = None
 ) -> dict | None:
     return _update_kind(
         conn, "ProcedureKind", "ProcedureKind_ID", "procedure_kind_id",
@@ -779,7 +779,7 @@ def update_procedure_kind(
     )
 
 
-def delete_procedure_kind(conn: pyodbc.Connection, procedure_kind_id: int) -> bool:
+def delete_procedure_kind(conn: Connection, procedure_kind_id: int) -> bool:
     return _delete_kind(conn, "ProcedureKind", "ProcedureKind_ID", procedure_kind_id)
 
 
@@ -788,7 +788,7 @@ def delete_procedure_kind(conn: pyodbc.Connection, procedure_kind_id: int) -> bo
 # ---------------------------------------------------------------------------
 
 
-def get_procedures(conn: pyodbc.Connection) -> list[dict]:
+def get_procedures(conn: Connection) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         "SELECT [Procedure_ID], ProcedureName, ProcedureKind_ID, [Description], ProcedureLocation"
@@ -807,7 +807,7 @@ def get_procedures(conn: pyodbc.Connection) -> list[dict]:
 
 
 def insert_procedure(
-    conn: pyodbc.Connection,
+    conn: Connection,
     procedure_name: str | None,
     procedure_kind_id: int | None,
     description: str | None,
@@ -836,7 +836,7 @@ def insert_procedure(
 
 
 def update_procedure(
-    conn: pyodbc.Connection,
+    conn: Connection,
     procedure_id: int,
     procedure_name: str | None,
     procedure_kind_id: int | None,
@@ -868,7 +868,7 @@ def update_procedure(
     }
 
 
-def delete_procedure(conn: pyodbc.Connection, procedure_id: int) -> bool:
+def delete_procedure(conn: Connection, procedure_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute(
         "DELETE FROM [dbo].[Procedures] WHERE [Procedure_ID]=?", procedure_id
@@ -881,7 +881,7 @@ def delete_procedure(conn: pyodbc.Connection, procedure_id: int) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def get_watersheds(conn: pyodbc.Connection) -> list[dict]:
+def get_watersheds(conn: Connection) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         "SELECT [Watershed_ID], Name, [Description], SurfaceArea,"
@@ -904,7 +904,7 @@ def get_watersheds(conn: pyodbc.Connection) -> list[dict]:
 
 
 def insert_watershed(
-    conn: pyodbc.Connection,
+    conn: Connection,
     name: str | None,
     description: str | None,
     surface_area: float | None,
@@ -944,7 +944,7 @@ def insert_watershed(
 
 
 def update_watershed(
-    conn: pyodbc.Connection,
+    conn: Connection,
     watershed_id: int,
     name: str | None,
     description: str | None,
@@ -988,7 +988,7 @@ def update_watershed(
     }
 
 
-def delete_watershed(conn: pyodbc.Connection, watershed_id: int) -> bool:
+def delete_watershed(conn: Connection, watershed_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute(
         "DELETE FROM [dbo].[Watershed] WHERE [Watershed_ID]=?", watershed_id
@@ -1009,7 +1009,7 @@ def _land_use_row(row) -> dict:
     }
 
 
-def get_land_use(conn: pyodbc.Connection, watershed_id: int) -> dict | None:
+def get_land_use(conn: Connection, watershed_id: int) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
         "SELECT [Watershed_ID], [Commercial], [GreenSpaces], [Industrial],"
@@ -1022,7 +1022,7 @@ def get_land_use(conn: pyodbc.Connection, watershed_id: int) -> dict | None:
 
 
 def upsert_land_use(
-    conn: pyodbc.Connection,
+    conn: Connection,
     watershed_id: int,
     commercial: float | None,
     green_spaces: float | None,
@@ -1064,7 +1064,7 @@ def upsert_land_use(
 # ---------------------------------------------------------------------------
 
 
-def get_das_kinds(conn: pyodbc.Connection) -> list[dict]:
+def get_das_kinds(conn: Connection) -> list[dict]:
     return _list_kinds(
         conn, "DataAcquisitionSystemKind", "DataAcquisitionSystemKind_ID", "das_kind_id"
     )
@@ -1075,7 +1075,7 @@ def get_das_kinds(conn: pyodbc.Connection) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
-def get_equipment_kinds(conn: pyodbc.Connection) -> list[dict]:
+def get_equipment_kinds(conn: Connection) -> list[dict]:
     return _list_kinds(conn, "EquipmentKind", "EquipmentKind_ID", "equipment_kind_id")
 
 
@@ -1084,5 +1084,5 @@ def get_equipment_kinds(conn: pyodbc.Connection) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
-def get_controller_kinds(conn: pyodbc.Connection) -> list[dict]:
+def get_controller_kinds(conn: Connection) -> list[dict]:
     return _list_kinds(conn, "ControllerKind", "ControllerKind_ID", "controller_kind_id")

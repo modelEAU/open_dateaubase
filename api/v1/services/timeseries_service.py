@@ -8,8 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-import pyodbc
-
+from api.dialect import Connection
 from ..errors import EntityNotFoundError
 from ..repositories import channel_repository, value_repository, ingestion_repository
 
@@ -17,7 +16,7 @@ _VALUE_KIND_NAMES = {1: "Scalar", 2: "Vector", 3: "Matrix", 4: "Image"}
 
 
 def get_analysis_series_timeseries(
-    conn: pyodbc.Connection,
+    conn: Connection,
     analysis_series_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,
@@ -54,7 +53,7 @@ def get_analysis_series_timeseries(
 
 
 def get_timeseries(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,
@@ -95,7 +94,7 @@ def get_timeseries(
 
 
 def get_timeseries_by_context(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     equipment_id: int | None,
     parameter_id: int | None,
@@ -114,7 +113,7 @@ def get_timeseries_by_context(
 
 
 def get_full_context(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,

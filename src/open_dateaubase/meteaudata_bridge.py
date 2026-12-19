@@ -9,7 +9,7 @@ Provides two public functions:
 * ``record_processing`` — persist a ProcessingStep + ProcessingLineage rows after
   metEAUdata has applied a transformation, closing the full provenance loop.
 
-Both functions accept a plain pyodbc connection and are transport-agnostic:
+Both functions accept a database connection and are transport-agnostic:
 the caller (e.g. OpenDateaubaseAdapter in meteaudata) manages connection
 lifecycle and transaction boundaries.
 """
@@ -34,7 +34,7 @@ def load_signal_context(channel_id: int, conn) -> dict:
 
     Args:
         channel_id: Stream_ID of the Channel row.
-        conn: A pyodbc connection to open_dateaubase.
+        conn: A connection to open_dateaubase.
 
     Returns:
         A dict with the following keys (all nullable values may be None):
@@ -142,7 +142,7 @@ def record_processing(
         method_parameters: Dict of method parameters; serialised to JSON for storage.
         executed_at: UTC datetime when the processing ran.
         executed_by_person_id: Person_ID of the operator, or None.
-        conn: A pyodbc connection to open_dateaubase.
+        conn: A connection to open_dateaubase.
         description: Optional free-text description of the processing step.
         method_author: Optional author/organization of the processing function.
         method_reference: Optional URL or citation for the processing function.

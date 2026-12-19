@@ -5,8 +5,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 
-import pyodbc
-
+from api.dialect import Connection, Cursor
 from api.v1.errors import ConflictError, EntityNotFoundError
 from open_dateaubase.datetime_utils import attach_utc, to_utc_naive
 
@@ -19,7 +18,7 @@ _STREAM_KIND_LAB = 2  # "Lab" → AnalysisSeries
 _OPERATION_KIND_UNPROCESSED = 1  # "Unprocessed" — raw channel trait
 
 
-def _insert_stream(cursor: pyodbc.Cursor, stream_kind_id: int) -> int:
+def _insert_stream(cursor: Cursor, stream_kind_id: int) -> int:
     """Insert a Stream supertype row and return its new Stream_ID.
 
     Every Channel (and AnalysisSeries) is identified by a shared Stream_ID:
@@ -38,7 +37,7 @@ def _insert_stream(cursor: pyodbc.Cursor, stream_kind_id: int) -> int:
 
 
 def _write_channel_traits(
-    cursor: pyodbc.Cursor, stream_id: int, operation_kind_ids: set[int]
+    cursor: Cursor, stream_id: int, operation_kind_ids: set[int]
 ) -> None:
     """Insert one ChannelTrait(Stream_ID, OperationKind_ID) row per distinct id.
 
@@ -63,7 +62,7 @@ def _write_channel_traits(
         )
 
 
-def _get_channel_trait_set(cursor: pyodbc.Cursor, stream_id: int) -> set[int]:
+def _get_channel_trait_set(cursor: Cursor, stream_id: int) -> set[int]:
     """Return the set of OperationKind_IDs in a Channel's ChannelTrait set."""
     cursor.execute(
         """
@@ -75,7 +74,7 @@ def _get_channel_trait_set(cursor: pyodbc.Cursor, stream_id: int) -> set[int]:
     return {int(r[0]) for r in cursor.fetchall()}
 
 
-def _get_step_input_trait_union(cursor: pyodbc.Cursor, step_id: int) -> set[int]:
+def _get_step_input_trait_union(cursor: Cursor, step_id: int) -> set[int]:
     """Union the ChannelTrait sets of every input stream of a ProcessingStep.
 
     The producing step's input edges live in ProcessingLineage (one row per
@@ -98,7 +97,7 @@ def _get_step_input_trait_union(cursor: pyodbc.Cursor, step_id: int) -> set[int]
 
 
 def find_or_create_sensor_metadata(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     signal_interface_id: int,
     tag_name: str,
@@ -201,7 +200,7 @@ def _ensure_lineage_edge(cursor, step_id: int, stream_id: int) -> None:
 
 
 def find_or_create_derived_metadata(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     source_channel_id: int,
     produced_by_step_id: int,
@@ -297,7 +296,7 @@ def find_or_create_derived_metadata(
 
 
 def find_or_create_analysis_series(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     parameter_id: int,
     sampling_point_id: int | None,
@@ -371,7 +370,7 @@ def find_or_create_analysis_series(
     return stream_id
 
 
-def lab_experiment_exists(conn: pyodbc.Connection, experiment_id: int) -> bool:
+def lab_experiment_exists(conn: Connection, experiment_id: int) -> bool:
     """Return True if a LabExperiment row with the given ID exists."""
     cursor = conn.cursor()
     cursor.execute(
@@ -382,7 +381,7 @@ def lab_experiment_exists(conn: pyodbc.Connection, experiment_id: int) -> bool:
 
 
 def insert_lab_experiment(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     name: str,
     experiment_datetime: datetime,
@@ -412,7 +411,7 @@ def insert_lab_experiment(
 
 
 def insert_lab_analysis(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     lab_experiment_id: int,
     analysis_series_id: int,
@@ -516,7 +515,7 @@ def insert_lab_analysis(
 
 
 def upsert_analysis_series_axis(
-    conn: pyodbc.Connection,
+    conn: Connection,
     analysis_series_id: int,
     axis_role: int,
     binning_axis_id: int,
@@ -542,7 +541,7 @@ def upsert_analysis_series_axis(
 
 
 def _get_analysis_series_axes(
-    cursor: pyodbc.Cursor, analysis_series_id: int
+    cursor: Cursor, analysis_series_id: int
 ) -> dict[int, int]:
     """Return mapping AxisRole → ValueBinningAxis_ID for the given series."""
     cursor.execute(
@@ -556,7 +555,7 @@ def _get_analysis_series_axes(
     return {int(r[0]): int(r[1]) for r in cursor.fetchall()}
 
 
-def _get_value_bins(cursor: pyodbc.Cursor, binning_axis_id: int) -> dict[int, int]:
+def _get_value_bins(cursor: Cursor, binning_axis_id: int) -> dict[int, int]:
     """Return mapping BinIndex → ValueBin_ID for a binning axis."""
     cursor.execute(
         """
@@ -569,7 +568,7 @@ def _get_value_bins(cursor: pyodbc.Cursor, binning_axis_id: int) -> dict[int, in
 
 
 def insert_lab_observation(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     lab_analysis_id: int,
     analysis_series_id: int,
@@ -693,7 +692,7 @@ def insert_lab_observation(
 
 
 def upsert_channel_axis(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     axis_role: int,
     binning_axis_id: int,
@@ -719,7 +718,7 @@ def upsert_channel_axis(
 
 
 def get_sample_collection_time(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     sample_id: int,
 ) -> datetime:
@@ -740,7 +739,7 @@ def get_sample_collection_time(
 
 
 def get_sample_sampling_point_id(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     sample_id: int,
 ) -> int | None:
@@ -760,7 +759,7 @@ def get_sample_sampling_point_id(
 
 
 def get_last_timestamp_for_channel(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     channel_id: int,
 ) -> datetime | None:
@@ -780,7 +779,7 @@ def get_last_timestamp_for_channel(
 
 
 def insert_sample(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     sampling_point_id: int | None,
     sampled_by_person_id: int | None,
@@ -829,7 +828,7 @@ def insert_sample(
     return new_id
 
 
-def insert_samples(conn: pyodbc.Connection, samples: list[dict]) -> list[int]:
+def insert_samples(conn: Connection, samples: list[dict]) -> list[int]:
     """Insert many Sample rows. Returns their IDs, in order.
 
     Samples repeating an identity within the batch are inserted once and share
@@ -885,7 +884,7 @@ def insert_samples(conn: pyodbc.Connection, samples: list[dict]) -> list[int]:
 # ---------------------------------------------------------------------------
 
 
-def list_lab_experiments_lookup(conn: pyodbc.Connection) -> list[dict]:
+def list_lab_experiments_lookup(conn: Connection) -> list[dict]:
     """Return recent LabExperiments with series count for dropdowns."""
     cursor = conn.cursor()
     cursor.execute(
@@ -913,7 +912,7 @@ def list_lab_experiments_lookup(conn: pyodbc.Connection) -> list[dict]:
 
 
 def get_lab_experiment_series(
-    conn: pyodbc.Connection, lab_experiment_id: int
+    conn: Connection, lab_experiment_id: int
 ) -> list[dict]:
     """Return distinct AnalysisSeries used in a LabExperiment."""
     cursor = conn.cursor()
@@ -954,7 +953,7 @@ def get_lab_experiment_series(
     ]
 
 
-def list_analysis_series_lookup(conn: pyodbc.Connection) -> list[dict]:
+def list_analysis_series_lookup(conn: Connection) -> list[dict]:
     """Return all AnalysisSeries for dropdown."""
     cursor = conn.cursor()
     cursor.execute(
@@ -998,7 +997,7 @@ def list_analysis_series_lookup(conn: pyodbc.Connection) -> list[dict]:
 
 
 def get_analysis_series_by_id(
-    conn: pyodbc.Connection, analysis_series_id: int
+    conn: Connection, analysis_series_id: int
 ) -> dict | None:
     """Return one AnalysisSeries with resolved labels, or None if not found."""
     cursor = conn.cursor()
@@ -1041,7 +1040,7 @@ def get_analysis_series_by_id(
 
 
 def create_analysis_series(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     parameter_id: int,
     sampling_point_id: int | None,
@@ -1104,7 +1103,7 @@ def create_analysis_series(
 
 
 def list_lab_panels(
-    conn: pyodbc.Connection, campaign_id: int | None = None
+    conn: Connection, campaign_id: int | None = None
 ) -> list[dict]:
     """Return templates with series count.
 
@@ -1159,7 +1158,7 @@ def list_lab_panels(
 
 
 def get_template_series(
-    conn: pyodbc.Connection, template_id: int
+    conn: Connection, template_id: int
 ) -> list[dict]:
     """Return series list for a template (joined with lookup names)."""
     cursor = conn.cursor()
@@ -1202,7 +1201,7 @@ def get_template_series(
 
 
 def create_lab_panel(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     name: str,
     description: str | None = None,
@@ -1247,7 +1246,7 @@ def create_lab_panel(
 
 
 def add_series_to_template(
-    conn: pyodbc.Connection, template_id: int, analysis_series_id: int
+    conn: Connection, template_id: int, analysis_series_id: int
 ) -> None:
     """Add an AnalysisSeries to a template. No-op if already present."""
     cursor = conn.cursor()
@@ -1269,7 +1268,7 @@ def add_series_to_template(
 
 
 def remove_series_from_template(
-    conn: pyodbc.Connection, template_id: int, analysis_series_id: int
+    conn: Connection, template_id: int, analysis_series_id: int
 ) -> None:
     """Remove an AnalysisSeries from a template."""
     cursor = conn.cursor()
@@ -1284,7 +1283,7 @@ def remove_series_from_template(
 
 
 def patch_lab_panel(
-    conn: pyodbc.Connection,
+    conn: Connection,
     lab_panel_id: int,
     data: dict,
 ) -> dict | None:
@@ -1339,7 +1338,7 @@ def patch_lab_panel(
     return next((p for p in updated if p["lab_panel_id"] == lab_panel_id), None)
 
 
-def delete_lab_panel(conn: pyodbc.Connection, lab_panel_id: int) -> None:
+def delete_lab_panel(conn: Connection, lab_panel_id: int) -> None:
     """Delete a LabPanel and all its LabPanelSeries rows in a transaction."""
     cursor = conn.cursor()
     cursor.execute(

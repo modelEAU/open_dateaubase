@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-import pyodbc
-
+from api.dialect import Connection
 from ..errors import EntityNotFoundError, ValidationError
 from ..repositories import (
     annotation_repository,
@@ -20,7 +19,7 @@ from ..schemas.annotations import AnnotationCreate, AnnotationUpdate
 _STREAM_KIND_LAB = 2
 
 
-def _resolve_annotation_type(conn: pyodbc.Connection, annotation_type: str | int) -> dict:
+def _resolve_annotation_type(conn: Connection, annotation_type: str | int) -> dict:
     """Resolve annotation_type (name or ID) to a full AnnotationKind dict. Raises 404 if not found."""
     if isinstance(annotation_type, int):
         at = annotation_repository.get_annotation_kind_by_id(conn, annotation_type)
@@ -33,7 +32,7 @@ def _resolve_annotation_type(conn: pyodbc.Connection, annotation_type: str | int
 
 
 def _assert_pin_in_anchor(
-    conn: pyodbc.Connection,
+    conn: Connection,
     observation_id: int,
     stream_id: int,
 ) -> None:
@@ -88,7 +87,7 @@ def _build_annotation_response(row: dict) -> dict:
     }
 
 
-def get_annotation_kinds(conn: pyodbc.Connection) -> dict:
+def get_annotation_kinds(conn: Connection) -> dict:
     rows = annotation_repository.get_annotation_kinds(conn)
     return {
         "annotation_types": [
@@ -104,7 +103,7 @@ def get_annotation_kinds(conn: pyodbc.Connection) -> dict:
 
 
 def get_annotations_for_timeseries(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     from_dt: datetime,
     to_dt: datetime,
@@ -131,7 +130,7 @@ def get_annotations_for_timeseries(
 
 
 def create_annotation(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     data: AnnotationCreate,
 ) -> dict:
@@ -176,7 +175,7 @@ def create_annotation(
     }
 
 
-def _require_series(conn: pyodbc.Connection, series_id: int) -> dict:
+def _require_series(conn: Connection, series_id: int) -> dict:
     """Resolve an AnalysisSeries or raise 404 (mirrors the channel guard)."""
     series = ingestion_repository.get_analysis_series_by_id(conn, series_id)
     if series is None:
@@ -185,7 +184,7 @@ def _require_series(conn: pyodbc.Connection, series_id: int) -> dict:
 
 
 def get_annotations_for_series(
-    conn: pyodbc.Connection,
+    conn: Connection,
     series_id: int,
     from_dt: datetime,
     to_dt: datetime,
@@ -210,7 +209,7 @@ def get_annotations_for_series(
 
 
 def create_annotation_for_series(
-    conn: pyodbc.Connection,
+    conn: Connection,
     series_id: int,
     data: AnnotationCreate,
 ) -> dict:
@@ -254,7 +253,7 @@ def create_annotation_for_series(
 
 
 def update_annotation(
-    conn: pyodbc.Connection,
+    conn: Connection,
     annotation_id: int,
     data: AnnotationUpdate,
     *,
@@ -295,7 +294,7 @@ def update_annotation(
 
 
 def delete_annotation(
-    conn: pyodbc.Connection,
+    conn: Connection,
     annotation_id: int,
     *,
     user: dict,
@@ -313,7 +312,7 @@ def delete_annotation(
 
 
 def get_recent_annotations(
-    conn: pyodbc.Connection,
+    conn: Connection,
     limit: int = 20,
     type_filter: str | int | None = None,
 ) -> dict:
@@ -334,7 +333,7 @@ def get_recent_annotations(
 
 
 def list_annotations(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int | None = None,
 ) -> dict:
     rows = annotation_repository.list_annotations(conn, channel_id)
@@ -348,7 +347,7 @@ def list_annotations(
 
 
 def get_annotations_by_kind(
-    conn: pyodbc.Connection,
+    conn: Connection,
     type_name: str,
     from_dt: datetime,
     to_dt: datetime,

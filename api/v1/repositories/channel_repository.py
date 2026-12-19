@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-import pyodbc
-
+from api.dialect import Connection, Cursor
 from open_dateaubase.datetime_utils import attach_utc, to_utc_naive
 from ..errors import EntityNotFoundError, ForbiddenError
 from . import temporal_history_repository
@@ -140,7 +139,7 @@ def _row_to_dict(row) -> dict:
 
 
 def list_channels(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     parameter_id: int | None = None,
     data_provenance_kind_id: int | None = None,
@@ -227,14 +226,14 @@ def list_channels(
     return items, total
 
 
-def get_channel_by_id(conn: pyodbc.Connection, channel_id: int) -> dict | None:
+def get_channel_by_id(conn: Connection, channel_id: int) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(_CHANNEL_SELECT + " WHERE c.[Stream_ID] = ?", channel_id)
     row = cursor.fetchone()
     return _row_to_dict(row) if row else None
 
 
-def _insert_stream(cursor: pyodbc.Cursor, stream_kind_id: int) -> int:
+def _insert_stream(cursor: Cursor, stream_kind_id: int) -> int:
     """Mint a Stream supertype row and return its new Stream_ID (ADR 0004)."""
     cursor.execute(
         "INSERT INTO [dbo].[Stream] ([StreamKind_ID]) "
@@ -253,7 +252,7 @@ def _coerce_utc_naive(ts: datetime | str) -> datetime:
 
 
 def set_channel_active_port(
-    cursor: pyodbc.Cursor,
+    cursor: Cursor,
     channel_id: int,
     port_id: int | None,
     valid_from: datetime | str | None = None,
@@ -331,7 +330,7 @@ def set_channel_active_port(
     return new_id, closed_id
 
 
-def insert_channel(conn: pyodbc.Connection, data: dict) -> dict | None:
+def insert_channel(conn: Connection, data: dict) -> dict | None:
     """Insert a new channel and return the created record.
 
     Channel.Stream_ID is a shared (non-identity) primary key: a Stream row is
@@ -366,7 +365,7 @@ def insert_channel(conn: pyodbc.Connection, data: dict) -> dict | None:
 
 
 def is_valid_parameter_unit(
-    conn: pyodbc.Connection, parameter_id: int, unit_id: int
+    conn: Connection, parameter_id: int, unit_id: int
 ) -> bool:
     """Return True if *(parameter_id, unit_id)* is permitted in ParameterHasUnit."""
     cursor = conn.cursor()
@@ -379,7 +378,7 @@ def is_valid_parameter_unit(
     return cursor.fetchone() is not None
 
 
-def update_channel(conn: pyodbc.Connection, channel_id: int, data: dict) -> dict | None:
+def update_channel(conn: Connection, channel_id: int, data: dict) -> dict | None:
     """Update an existing channel and return the updated record.
 
     ``Unit_ID`` is strictly immutable after creation and is never modified here.
@@ -408,7 +407,7 @@ def update_channel(conn: pyodbc.Connection, channel_id: int, data: dict) -> dict
     return get_channel_by_id(conn, channel_id)
 
 
-def delete_channel(conn: pyodbc.Connection, channel_id: int) -> bool:
+def delete_channel(conn: Connection, channel_id: int) -> bool:
     """Delete a channel and its parent Stream row. Returns True if deleted, False if not found."""
     cursor = conn.cursor()
     cursor.execute("DELETE FROM [dbo].[Channel] WHERE [Stream_ID]=?", channel_id)
@@ -419,7 +418,7 @@ def delete_channel(conn: pyodbc.Connection, channel_id: int) -> bool:
 
 
 def find_channel_by_signal_interface_tag(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     signal_interface_id: int,
     tag_name: str,
@@ -441,7 +440,7 @@ def find_channel_by_signal_interface_tag(
 
 
 def find_channel_by_identity(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     signal_interface_id: int | None,
     tag_name: str,
@@ -477,7 +476,7 @@ def find_channel_by_identity(
 
 
 def find_or_create_channel(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     signal_interface_id: int,
     tag_name: str,
@@ -507,7 +506,7 @@ def find_or_create_channel(
 
 
 def get_channel_ids_for_equipment(
-    conn: pyodbc.Connection, equipment_id: int
+    conn: Connection, equipment_id: int
 ) -> list[int]:
     """Return all Channel_IDs currently associated with *equipment_id* via active wiring.
 
@@ -542,7 +541,7 @@ def get_channel_ids_for_equipment(
 # ---------------------------------------------------------------------------
 
 
-def get_stream_story(conn: pyodbc.Connection, stream_id: int) -> dict | None:
+def get_stream_story(conn: Connection, stream_id: int) -> dict | None:
     """Summarise one stream: what it records, its data span, where it has been,
     and the annotations on it. Returns None if the stream id is unknown."""
     cur = conn.cursor()
@@ -666,7 +665,7 @@ def get_stream_story(conn: pyodbc.Connection, stream_id: int) -> dict | None:
             "location_history": locations, "annotations": annotations}
 
 
-def _pedigree_sampling_point(cur: pyodbc.Cursor, sp_id: int | None):
+def _pedigree_sampling_point(cur: Cursor, sp_id: int | None):
     """Resolve (sampling_location, process_unit, site) for a sampling point."""
     if sp_id is None:
         return None, None, None
@@ -699,7 +698,7 @@ def _pedigree_sampling_point(cur: pyodbc.Cursor, sp_id: int | None):
     return location, process_unit, site
 
 
-def _pedigree_campaign(cur: pyodbc.Cursor, campaign_id: int | None):
+def _pedigree_campaign(cur: Cursor, campaign_id: int | None):
     """Resolve (campaign, responsible_person, site_fallback) for a campaign."""
     if campaign_id is None:
         return None, None, None
@@ -770,7 +769,7 @@ def _pedigree_segment(cur, valid_from, valid_to, equipment_id,
 
 
 def _resolve_derived_pedigree_sources(
-    cur: pyodbc.Cursor, stream_id: int
+    cur: Cursor, stream_id: int
 ) -> tuple[list[int], dict | None, dict | None]:
     """Traverse ProcessingLineage backward from a derived Channel to find raw
     ancestor Channel(s) that carry a non-NULL SignalInterface_ID.
@@ -840,7 +839,7 @@ def _resolve_derived_pedigree_sources(
 
 
 def get_stream_pedigree(
-    conn: pyodbc.Connection,
+    conn: Connection,
     stream_id: int,
     *,
     from_dt: datetime | None = None,
@@ -987,7 +986,7 @@ def get_stream_pedigree(
 
 
 def get_processing_degrees(
-    conn: pyodbc.Connection,
+    conn: Connection,
     equipment_id: int | None,
     parameter_id: int | None,
     from_dt: datetime | None,
@@ -1030,7 +1029,7 @@ def get_processing_degrees(
 
 
 def open_channel_port_history(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     signal_interface_port_id: int | None,
     valid_from: datetime | str,
@@ -1066,7 +1065,7 @@ def open_channel_port_history(
 
 
 def set_produced_by_step(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     step_id: int,
     *,
