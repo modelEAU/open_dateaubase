@@ -280,3 +280,10 @@ def test_utf8_sha256_is_defined_immutable_before_any_table(pg_ddl: str) -> None:
     helper = pg_ddl.index('CREATE OR REPLACE FUNCTION "dbo"."utf8_sha256"')
     assert "IMMUTABLE" in pg_ddl[helper : pg_ddl.index(";", helper)]
     assert helper < pg_ddl.index("CREATE TABLE")
+
+
+def test_application_role_cannot_bypass_row_level_security(pg_rls: str) -> None:
+    assert "CREATE ROLE dateaubase_app NOLOGIN NOSUPERUSER NOBYPASSRLS;" in pg_rls
+    assert 'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "dbo" TO dateaubase_app;' in pg_rls
+    assert 'GRANT USAGE ON ALL SEQUENCES IN SCHEMA "dbo" TO dateaubase_app;' in pg_rls
+    assert pg_rls.index("CREATE ROLE") > pg_rls.rindex("CREATE POLICY")

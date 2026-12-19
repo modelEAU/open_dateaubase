@@ -1206,6 +1206,9 @@ def _shared_read(schema: dict[str, dict], table: str) -> dict | None:
     return (schema[table]["table"].get("row_level_security") or {}).get("shared_read")
 
 
+POSTGRES_APP_ROLE = "dateaubase_app"
+
+
 def _render_postgres_security_policy_script(schema: dict[str, dict]) -> str:
     """Render PostgreSQL row-level security DDL for organization-scoped tables."""
     owners, children = org_scoped_tables(schema)
@@ -1278,6 +1281,25 @@ def _render_postgres_security_policy_script(schema: dict[str, dict]) -> str:
                 f"USING ({own_check}) WITH CHECK ({own_check});"
             )
         lines.append("")
+
+    schemas = sorted({doc["table"].get("schema", "dbo") for doc in schema.values()})
+    lines += [
+        "-- The application connects as a login granted this role. The role neither",
+        "-- owns the tables nor bypasses row-level security.",
+        "DO $$",
+        "BEGIN",
+        f"    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{POSTGRES_APP_ROLE}') THEN",
+        f"        CREATE ROLE {POSTGRES_APP_ROLE} NOLOGIN NOSUPERUSER NOBYPASSRLS;",
+        "    END IF;",
+        "END",
+        "$$;",
+    ]
+    for sch in schemas:
+        lines += [
+            f'GRANT USAGE ON SCHEMA "{sch}" TO {POSTGRES_APP_ROLE};',
+            f'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "{sch}" TO {POSTGRES_APP_ROLE};',
+            f'GRANT USAGE ON ALL SEQUENCES IN SCHEMA "{sch}" TO {POSTGRES_APP_ROLE};',
+        ]
 
     return "\n".join(lines).rstrip() + "\n"
 
