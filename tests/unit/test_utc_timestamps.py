@@ -127,8 +127,7 @@ class TestEndpointUtcBoundary:
     @pytest.mark.parametrize("ts_str", [TS_MINUS_04, TS_PLUS_02])
     def test_ingest_sensor_passes_naive_utc_to_cursor(self, api_client, ts_str):
         cursor = MagicMock()
-        # SELECT row_num FROM #obs_stage, then INSERT OUTPUT Observation_ID
-        cursor.fetchall.side_effect = [[(0,)], [(101,)]]
+        cursor.rowcount = 1
         _install_mock_db(cursor)
         try:
             with (
@@ -159,7 +158,7 @@ class TestEndpointUtcBoundary:
             c for c in cursor.executemany.call_args_list if "INSERT INTO #obs_stage" in c.args[0]
         )
         rows = stage_call.args[1]
-        passed_ts = rows[0][1]
+        passed_ts = rows[0][0]
         assert passed_ts == EXPECTED_NAIVE_UTC
         assert passed_ts.tzinfo is None
 

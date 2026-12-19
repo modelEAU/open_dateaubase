@@ -29,6 +29,8 @@ from api.v1.schemas.events import EventPatch  # noqa: E402
 AMMONIUM, MG_PER_L, G_PER_L = 11, 1, 2
 CALIBRATION, CLEANING, VALIDATION = 1, 2, 7
 START = datetime(2026, 5, 1, 9, 0, tzinfo=timezone.utc)
+# A caller with no user account: audit rows record no actor.
+CALLER: dict = {}
 
 
 def _scalar(db, sql: str, *params):
@@ -196,7 +198,7 @@ def test_replacing_readings_refuses_while_another_event_uses_their_references(db
     db.rollback()
     body = EventRecordPatch(readings=[], curves=[])
     with pytest.raises(ConflictError):
-        calibration_endpoints.put_event_record(owner["event_id"], body, conn=db)
+        calibration_endpoints.put_event_record(owner["event_id"], body, user=CALLER, conn=db)
     db.rollback()
     assert (_reference_rows(db), _count(db, "CalibrationReading")) == before
 
@@ -308,8 +310,8 @@ def test_an_event_with_readings_refuses_a_kind_change(db, world) -> None:
     event = world.event()
     calibration_repository.replace_readings(db, event, [_reading(world.channel, _bottle(f"L-{uuid.uuid4().hex[:6]}"))])
     with pytest.raises(ConflictError):
-        event_endpoints.update_event(event["event_id"], EventPatch(event_kind_id=CLEANING), conn=db)
-    event_endpoints.update_event(event["event_id"], EventPatch(notes="fine"), conn=db)
+        event_endpoints.update_event(event["event_id"], EventPatch(event_kind_id=CLEANING), user=CALLER, conn=db)
+    event_endpoints.update_event(event["event_id"], EventPatch(notes="fine"), user=CALLER, conn=db)
 
 
 def test_record_is_all_or_nothing(db, world) -> None:
@@ -342,7 +344,7 @@ def test_record_saves_event_readings_references_and_curve_together(db, world) ->
     out = calibration_endpoints.post_event_record(body, conn=db)
     assert len(out.readings) == 1 and len(out.curves) == 1
     replaced = calibration_endpoints.put_event_record(
-        out.event.event_id, EventRecordPatch(readings=[], curves=[]), conn=db
+        out.event.event_id, EventRecordPatch(readings=[], curves=[]), user=CALLER, conn=db
     )
     assert replaced.readings == [] and replaced.curves == []
 
@@ -375,11 +377,11 @@ def test_moving_an_event_onto_another_ones_identity_is_refused_by_the_index(db, 
     moved = world.event(kind=CLEANING, when=datetime(2026, 6, 1, 9, 0))
     patch = EventPatch(start_datetime=taken["start_datetime"].replace(tzinfo=timezone.utc))
     with pytest.raises(pyodbc.IntegrityError, match="UQ_Event_Identity"):
-        event_endpoints.update_event(moved["event_id"], patch, conn=db)
+        event_endpoints.update_event(moved["event_id"], patch, user=CALLER, conn=db)
     db.rollback()
     with pytest.raises(pyodbc.IntegrityError, match="UQ_Event_Identity"):
         calibration_endpoints.put_event_record(
-            moved["event_id"], EventRecordPatch(event=patch, readings=[], curves=[]), conn=db
+            moved["event_id"], EventRecordPatch(event=patch, readings=[], curves=[]), user=CALLER, conn=db
         )
     db.rollback()
     assert _scalar(db, "SELECT EventDateTimeStart FROM dbo.Event WHERE Event_ID = ?", moved["event_id"]) == datetime(2026, 6, 1, 9, 0)
@@ -512,7 +514,7 @@ def test_server_side_reconstruct_channel_persists_function_info_and_respects_bou
     # Record calibration adjustment + scalar observations
     calibration_repository.upsert_curve(
         db,
-        world.event,
+        world.event()["event_id"],
         {
             "channel_id": world.channel,
             "input_unit_id": MG_PER_L,
@@ -549,7 +551,7 @@ def test_server_side_reconstruct_channel_persists_function_info_and_respects_bou
     ).fetchone()
     assert tuple(row) == (
         "undo_adjustments",
-        "1.0.0",
+        "2.0.0",
         "modelEAU",
         "https://github.com/modelEAU/open_dateaubase",
         True,
