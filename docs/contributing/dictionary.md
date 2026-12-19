@@ -213,6 +213,21 @@ uv run python scripts/generate_from_yaml.py \
     "$VERSION"
 ```
 
+Then generate the PostgreSQL scripts beside them. The docs are written to a scratch directory because the committed reference pages come from the SQL Server run:
+
+```bash
+uv run python scripts/generate_from_yaml.py \
+    schema_dictionary/tables \
+    schema_dictionary/views \
+    "$(mktemp -d)" \
+    "$(mktemp -d)" \
+    sql_generation_scripts \
+    postgres \
+    "$VERSION"
+```
+
+A unit test fails while either platform's committed scripts differ from a fresh generation. On a version bump, point `sql/init.sql` and `sql/init_postgres.sql` at the new scripts.
+
 And to build or preview the docs site:
 
 ```bash

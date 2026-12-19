@@ -76,6 +76,16 @@ docker compose logs -f api app
 
 The API is ready when you see `Application startup complete` in the `api` log.
 
+### Running on PostgreSQL
+
+The same stack runs on PostgreSQL 17 instead of SQL Server:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.postgres.yml up --build -d
+```
+
+`db` is then PostgreSQL, and `db-init` loads `sql/init_postgres.sql`: the schema, the vocabulary and row-level security. The database holds no organization yet, so the app opens on first-run setup. The API connects as `dateaubase_api`, a login that belongs to `dateaubase_app`. That role neither owns the tables nor bypasses row-level security. `DB_PASSWORD` in `.env.docker` is the password of this login and of the `postgres` owner. The database is published on host port 15432, so set `HOST_DB_PORT` and a separate `COMPOSE_PROJECT_NAME` in `.env` (see `.env.stack.example`) to run it beside a SQL Server stack.
+
 ---
 
 ## 3. Verify the stack is running
