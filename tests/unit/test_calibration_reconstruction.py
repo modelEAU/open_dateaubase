@@ -334,3 +334,103 @@ def test_an_offset_only_curve_is_undone_as_y_equals_x_plus_c0():
 def test_an_action_that_changed_nothing_adds_no_segment():
     events = [_event(1, 10, readings=[(5.0, 5.0), (8.0, 8.0)])]
     assert len(cr.build_segments(events, UNIT)) == 1
+
+
+def test_fouling_pairs_compare_reconstructed_as_found_with_reconstructed_as_left():
+    def shown(x: float) -> float:
+        return 0.5 + 1.1 * x
+
+    events = [
+        _event(1, 10, curve=_curve(0.5, 1.1)),
+        {
+            "event_id": 2,
+            "event_kind_name": "Cleaning",
+            "start_datetime": _stamp(30),
+            "readings": [
+                {"as_found_value": shown(9.0), "as_left_value": shown(7.0), "reference": None},
+            ],
+            "curve": None,
+        },
+    ]
+    transform = cr.pair_transform(cr.build_segments(events))
+    (pair,) = ca.build_pairs(events, ca.MODES["Fouling drift"], transform)
+    assert (pair.sensor, pair.reference) == pytest.approx((9.0, 7.0))
+    assert pair.error == pytest.approx(2.0)
+
+
+def test_timestamps_with_an_offset_are_converted_to_utc():
+    expected = datetime(2026, 1, 1, 12)
+    assert cr.parse_timestamp("2026-01-01T07:00:00-05:00") == expected
+    assert cr.parse_timestamp("2026-01-01T12:00:00Z") == expected
+    assert cr.parse_timestamp(datetime.fromisoformat("2026-01-01T14:00:00+02:00")) == expected
+
+
+def test_a_row_stamped_in_another_offset_falls_on_its_utc_side_of_a_calibration():
+    segments = cr.build_segments([_event(1, 10, curve=_curve(1.0, 1.0))])
+    rows = [
+        {"timestamp": "2026-01-01T07:00:00-05:00", "value": 6.0},  # 12:00 UTC, after
+        {"timestamp": "2026-01-01T04:00:00-05:00", "value": 6.0},  # 09:00 UTC, before
+    ]
+    by_stamp = {r["timestamp"]: r["value"] for r in cr.reconstruct_rows(rows, segments)}
+    assert by_stamp == {
+        "2026-01-01T04:00:00-05:00": pytest.approx(6.0),
+        "2026-01-01T07:00:00-05:00": pytest.approx(5.0),
+    }
+
+
+def test_rows_out_of_order_are_reconstructed_by_their_time():
+    truth = _truth_series(40)
+    events = [_event(1, 10, curve=_curve(-1.0, 1.2)), _event(2, 25, curve=_curve(0.3, 0.9))]
+
+    def shown(h: int) -> float:
+        if h < 10:
+            return truth(h)
+        if h < 25:
+            return -1.0 + 1.2 * truth(h)
+        return 0.3 + 0.9 * truth(h)
+
+    rows = _recorded(40, shown)
+    shuffled = rows[25:] + rows[:10][::-1] + rows[10:25][::-1]
+    _, out = _reconstruct(shuffled, events)
+    assert len(out) == 40
+    by_stamp = {r["timestamp"]: r["value"] for r in out}
+    for h in range(40):
+        assert by_stamp[_stamp(h)] == pytest.approx(truth(h))
+
+
+def test_a_curve_flat_to_machine_precision_over_its_span_is_rejected():
+    curve = _curve(1.0, 0.0, 1e-20, input_min=1.0, input_max=2.0)
+    with pytest.raises(ValueError, match=r"Event 4.*not monotonic"):
+        cr.build_segments([_event(4, 0, curve=curve)])
+
+
+def test_back_to_back_estimates_form_one_estimated_span():
+    events = [
+        _event(1, 10, [(5.0, 5.5)]),
+        _event(2, 20, [(5.0, 5.2)]),
+        _event(3, 30, curve=_curve(0.0, 1.0)),
+        _event(4, 40, [(5.0, 5.1)]),
+    ]
+    segments = cr.build_segments(events)
+    assert [s.estimated for s in segments] == [False, True, True, False, True]
+    assert cr.estimated_spans(segments, START + timedelta(hours=50)) == [
+        (START + timedelta(hours=10), START + timedelta(hours=30)),
+        (START + timedelta(hours=40), START + timedelta(hours=50)),
+    ]
+
+
+def test_a_curve_whose_slope_is_lost_in_rounding_over_its_span_is_rejected():
+    # 1e12 (x - 1)^3 expanded: the slope over [1 - 1e-7, 1 + 1e-7] is below rounding noise
+    # everywhere, while the end values still differ by rounding.
+    k = 1e12
+    curve = _curve(-k, 3 * k, -3 * k, k, input_min=1 - 1e-7, input_max=1 + 1e-7)
+    with pytest.raises(ValueError, match=r"Event 6.*not monotonic"):
+        cr.build_segments([_event(6, 0, curve=curve)])
+
+
+def test_a_curve_whose_end_values_contradict_its_slope_is_rejected():
+    # (x - 1)^3 expanded: the slope over [1 - 1e-6, 1 + 1e-6] says increasing,
+    # while rounding makes the end values decrease.
+    curve = _curve(-1.0, 3.0, -3.0, 1.0, input_min=1 - 1e-6, input_max=1 + 1e-6)
+    with pytest.raises(ValueError, match=r"Event 7.*not monotonic"):
+        cr.build_segments([_event(7, 0, curve=curve)])

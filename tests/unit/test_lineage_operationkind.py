@@ -196,6 +196,26 @@ def test_forward_lineage_emits_operation_kind_id_key():
     assert out[0]["output_channel_ids"] == [20, 21]
 
 
+def test_backward_lineage_groups_each_steps_inputs():
+    cursor = MagicMock()
+    # Step 1 consumed two streams; step 2 consumed one.
+    cursor.fetchall.return_value = [
+        (1, "merge", None, "m", "v", 4, '{"w": 1}', None, None, 10),
+        (1, "merge", None, "m", "v", 4, '{"w": 1}', None, None, 11),
+        (2, "clean", None, "c", "v", 2, None, None, None, 12),
+    ]
+    conn = MagicMock()
+    conn.cursor.return_value = cursor
+
+    out = lineage.get_lineage_backward(30, conn)
+
+    assert [s["processing_step"]["ProcessingStep_ID"] for s in out] == [1, 2]
+    assert out[0]["processing_step"]["MethodParameters"] == '{"w": 1}'
+    assert out[0]["processing_step"]["OperationKind_ID"] == 4
+    assert out[0]["input_channel_ids"] == [10, 11]
+    assert out[1]["input_channel_ids"] == [12]
+
+
 def test_full_lineage_tree_nodes_carry_operation_kind_id():
     cursor = MagicMock()
     # ancestor rows then descendant rows: (chan, step, name, opkind, other, depth)
