@@ -337,7 +337,9 @@ def test_an_action_that_changed_nothing_adds_no_segment():
 
 
 def test_fouling_pairs_compare_reconstructed_as_found_with_reconstructed_as_left():
-    shown = lambda x: 0.5 + 1.1 * x  # noqa: E731
+    def shown(x: float) -> float:
+        return 0.5 + 1.1 * x
+
     events = [
         _event(1, 10, curve=_curve(0.5, 1.1)),
         {
@@ -424,3 +426,4 @@ def test_a_curve_whose_slope_is_lost_in_rounding_over_its_span_is_rejected():
     curve = _curve(-k, 3 * k, -3 * k, k, input_min=1 - 1e-7, input_max=1 + 1e-7)
     with pytest.raises(ValueError, match=r"Event 6.*not monotonic"):
         cr.build_segments([_event(6, 0, curve=curve)])
+

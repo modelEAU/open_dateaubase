@@ -195,7 +195,6 @@ def test_the_same_method_on_other_inputs_is_another_step(bench):
     assert bench.one("SELECT COUNT(*) FROM dbo.ProcessingLineage WHERE ProcessingStep_ID = ?", first) == 1
 
 
-
 def test_method_parameters_are_stored_on_the_step_as_json(bench):
     run = uuid.uuid4().hex
     step = _record(bench, [bench.raw(f"p-{run[:6]}")], {"window": 3, "run": run})
@@ -214,6 +213,7 @@ def test_backward_lineage_lists_every_input_of_the_producing_step(bench):
 
     assert produced["processing_step"]["ProcessingStep_ID"] == step
     assert produced["input_channel_ids"] == sorted([a, b])
+
 
 # --- upgrading and rolling back a database that has derived channels ---------
 
