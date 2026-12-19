@@ -75,7 +75,6 @@ class AuthRepository:
             password_hash,
         )
         row = cursor.fetchone()
-        self.conn.commit()
         cursor.close()
         return _user_row(row)
 
@@ -168,7 +167,6 @@ class AuthRepository:
             )
         except pyodbc.IntegrityError as exc:
             raise ConflictError("You are already joining this organization.") from exc
-        self.conn.commit()
         cursor.close()
         return person_id
 
@@ -198,7 +196,6 @@ class AuthRepository:
     def grant_platform_admin(self, user_id: int) -> None:
         cursor = self.conn.cursor()
         cursor.execute("UPDATE dbo.[UserAccount] SET [IsPlatformAdmin] = 1 WHERE [UserAccount_ID] = ?", user_id)
-        self.conn.commit()
         cursor.close()
 
     def update_password_hash(self, user_id: int, password_hash: str) -> None:
@@ -209,7 +206,6 @@ class AuthRepository:
             password_hash,
             user_id,
         )
-        self.conn.commit()
         cursor.close()
 
     def revoke_tokens(self, user_id: int) -> None:
@@ -219,7 +215,6 @@ class AuthRepository:
             "UPDATE dbo.[UserAccount] SET [TokenVersion] = [TokenVersion] + 1 WHERE [UserAccount_ID] = ?",
             user_id,
         )
-        self.conn.commit()
         cursor.close()
 
     def create_org(self, name: str) -> int:
@@ -228,7 +223,6 @@ class AuthRepository:
             "INSERT INTO dbo.[Organization] ([Name]) OUTPUT INSERTED.[Organization_ID] VALUES (?)",
             name,
         ).fetchone()
-        self.conn.commit()
         cursor.close()
         return row[0]
 
@@ -259,7 +253,6 @@ class AuthRepository:
             campaign_id,
             campaign_role,
         ).fetchone()
-        self.conn.commit()
         cursor.close()
         return row[0], row[1]
 
@@ -278,7 +271,6 @@ class AuthRepository:
             """,
             token_hash,
         ).fetchone()
-        self.conn.commit()
         cursor.close()
         if row is None:
             return None
@@ -303,7 +295,6 @@ class AuthRepository:
             user_id,
             invite_id,
         )
-        self.conn.commit()
         cursor.close()
 
     def add_campaign_role(self, campaign_id: int, user_id: int, role: str) -> None:

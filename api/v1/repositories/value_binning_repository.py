@@ -131,7 +131,6 @@ def insert_binning_axis(conn: pyodbc.Connection, data: dict) -> int:
             bin_item.get("nominal_value"),
         )
 
-    conn.commit()
     return axis_id
 
 
@@ -189,7 +188,6 @@ def patch_binning_axis(conn: pyodbc.Connection, axis_id: int, data: dict) -> dic
                 bin_item.get("nominal_value"),
             )
 
-    conn.commit()
     return get_binning_axis(conn, axis_id)
 
 
@@ -215,7 +213,6 @@ def delete_binning_axis(conn: pyodbc.Connection, axis_id: int) -> None:
         "DELETE FROM [dbo].[ValueBinningAxis] WHERE ValueBinningAxis_ID = ?",
         axis_id,
     )
-    conn.commit()
 
 
 def resolve_binning_axis(conn: pyodbc.Connection, data: dict) -> dict:

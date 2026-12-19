@@ -505,7 +505,6 @@ def insert_scalar_values(
     remaining = [row[0] for row in cursor.fetchall()]
 
     if not remaining:
-        conn.commit()
         cursor.execute("DROP TABLE #obs_stage")
         return 0
 
@@ -526,7 +525,6 @@ def insert_scalar_values(
             for j in range(len(obs_ids))
         ],
     )
-    conn.commit()
     cursor.execute("DROP TABLE #obs_stage")
     return len(obs_ids)
 
@@ -600,7 +598,6 @@ def insert_vector_values(
             all_vv_rows,
         )
 
-    conn.commit()
     return len(all_vv_rows)
 
 
@@ -683,7 +680,6 @@ def insert_matrix_values(
                 )
                 total_rows += 1
 
-    conn.commit()
     return total_rows
 
 
@@ -744,7 +740,6 @@ def insert_image_value(
         thumbnail,
         quality_code,
     )
-    conn.commit()
     return obs_id
 
 
@@ -816,7 +811,6 @@ def insert_lab_image_value(
             lab_analysis_id,
             quality_code,
         )
-    conn.commit()
     return obs_id
 
 
@@ -1014,5 +1008,4 @@ def bulk_set_quality_code(
     cursor = conn.cursor()
     cursor.execute(_BULK_QC_SQL[vt], quality_code, channel_id, to_utc_naive(from_dt), to_utc_naive(to_dt))
     updated = cursor.rowcount
-    conn.commit()
     return updated

@@ -23,8 +23,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api.config import settings
+import api.database as database
 from api.database import get_db
 from api.main import app
+from api.v1.endpoints import auth as auth_endpoint
 from api.v1.endpoints import setup
 from api.v1.errors import AuthenticationError, TooManyRequestsError
 from api.v1.rate_limit import SlidingWindowRateLimiter, auth_rate_limiter
@@ -118,35 +120,48 @@ class TestRateLimitingAndFailedLoginAudit:
             repo.get_user_by_email.return_value = user
             repo.first_org_id.return_value = 4
 
-            app.dependency_overrides[get_db] = lambda: MagicMock()
-            try:
-                with (
-                    patch("api.v1.endpoints.auth.AuthRepository", return_value=repo),
-                    patch("api.v1.endpoints.auth.AuditRepository") as audit_cls,
-                    TestClient(app) as client,
-                ):
-                    for _ in range(3):
-                        r = client.post(
-                            "/api/v1/auth/login",
-                            json={"email": "sec@example.com", "password": "wrong-secret-password"},
-                        )
-                        assert r.status_code == 401
+            # The real get_db runs; each connection opened is kept to inspect.
+            opened: list[MagicMock] = []
 
-                    # 4th attempt exceeds per-account limit of 3 -> 429 with Retry-After.
-                    blocked = client.post(
+            def _open(*_args, **_kwargs):
+                opened.append(MagicMock())
+                return opened[-1]
+
+            monkeypatch.setattr(database, "get_connection", _open)
+            monkeypatch.setattr(auth_endpoint, "get_connection", _open)
+            with (
+                patch("api.v1.endpoints.auth.AuthRepository", return_value=repo),
+                patch("api.v1.endpoints.auth.AuditRepository") as audit_cls,
+                TestClient(app) as client,
+            ):
+                for _ in range(3):
+                    r = client.post(
                         "/api/v1/auth/login",
                         json={"email": "sec@example.com", "password": "wrong-secret-password"},
                     )
-                    assert blocked.status_code == 429
-                    assert int(blocked.headers["Retry-After"]) >= 1
+                    assert r.status_code == 401
 
-                    # Failed attempts recorded in AuditRepository without plaintext password.
-                    assert audit_cls.return_value.log.call_count == 3
-                    for call in audit_cls.return_value.log.call_args_list:
-                        assert call.kwargs["action"] == "LOGIN_FAILED"
-                        assert "wrong-secret-password" not in repr(call.kwargs)
-            finally:
-                app.dependency_overrides.clear()
+                # 4th attempt exceeds per-account limit of 3 -> 429 with Retry-After.
+                blocked = client.post(
+                    "/api/v1/auth/login",
+                    json={"email": "sec@example.com", "password": "wrong-secret-password"},
+                )
+                assert blocked.status_code == 429
+                assert int(blocked.headers["Retry-After"]) >= 1
+
+                # Failed attempts recorded in AuditRepository without plaintext password.
+                assert audit_cls.return_value.log.call_count == 3
+                for call in audit_cls.return_value.log.call_args_list:
+                    assert call.kwargs["action"] == "LOGIN_FAILED"
+                    assert "wrong-secret-password" not in repr(call.kwargs)
+
+                # Every rejected request rolls back (3 x 401, 1 x 429); each LOGIN_FAILED
+                # record commits on a connection of its own.
+                rolled_back = [c for c in opened if c.rollback.called]
+                committed = [c for c in opened if c.commit.called]
+                assert len(rolled_back) == 4
+                assert len(committed) == 3
+                assert not set(map(id, rolled_back)) & set(map(id, committed))
         finally:
             auth_rate_limiter.configure(account_limit=5, window_seconds=60.0, enabled=True)
 
@@ -225,7 +240,15 @@ class TestRateLimitingAndFailedLoginAudit:
         try:
             repo = MagicMock()
             repo.get_user_by_email.return_value = None
-            app.dependency_overrides[get_db] = lambda: MagicMock()
+            # The real get_db runs; each connection opened is kept to inspect.
+            opened: list[MagicMock] = []
+
+            def _open(*_args, **_kwargs):
+                opened.append(MagicMock())
+                return opened[-1]
+
+            monkeypatch.setattr(database, "get_connection", _open)
+            monkeypatch.setattr(auth_endpoint, "get_connection", _open)
             try:
                 with (
                     patch("api.v1.endpoints.auth.AuthRepository", return_value=repo),

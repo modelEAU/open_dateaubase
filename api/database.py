@@ -4,11 +4,15 @@ Connections are served from a process-wide SQLAlchemy ``QueuePool`` rather than
 opened per request. ``pool_pre_ping`` validates a pooled connection before
 handing it out (SQL Server idle-closes connections), and ``pool_recycle`` caps
 connection age. ``get_db()`` yields a raw DBAPI (pyodbc-compatible) connection,
-so repository code that calls ``conn.cursor()`` / ``conn.commit()`` is unchanged.
+so repository code works on ``conn.cursor()`` directly.
 
 Closing a yielded connection returns it to the pool instead of tearing down the
 TCP/auth session, which is what eliminates the ~400ms cold-connect cost that was
 paid on every lookup request.
+
+Repositories never commit. The unit of work is the request: ``get_db`` commits
+once the endpoint returns and rolls back if it raises. Work outside a request
+runs inside ``transaction``.
 
 Each checkout is stamped read-only with the request's organization
 (``SESSION_CONTEXT(N'OrgId')``), which row-level security filters on. Each
@@ -151,34 +155,39 @@ def _stamp(conn, key: str, value: int) -> None:
     cursor.close()
 
 
-class _DeferredCommit:
-    """A connection whose ``commit`` the surrounding transaction performs instead."""
-
-    def __init__(self, conn):
-        self._conn = conn
-
-    def __getattr__(self, name):
-        return getattr(self._conn, name)
-
-    def commit(self) -> None:
-        """Deliberately nothing — ``transaction`` commits once, at the end."""
-
-
 @contextmanager
 def transaction(conn) -> Iterator:
-    """Run several repository calls as one all-or-nothing write.
+    """Run work on a connection no request owns as one all-or-nothing write.
 
-    The repository functions commit as they go, which is right for a single
-    write and wrong for a batch: half an import must never survive. Give them
-    the connection this yields instead — their commits are held back, and one
-    commit lands when the block ends, or everything rolls back.
+    Commits once when the block ends, or rolls everything back if it raises.
     """
     try:
-        yield _DeferredCommit(conn)
+        yield conn
     except BaseException:
         conn.rollback()
         raise
     conn.commit()
+
+
+@contextmanager
+def savepoint(conn, name: str) -> Iterator:
+    """Undo only this block's writes if it raises, leaving the enclosing unit of work open.
+
+    For a write that may lose a race and be retried: rolling back the whole
+    transaction would discard what the request wrote before it.
+    """
+    if not name.isidentifier():
+        raise ValueError(f"Savepoint name must be an identifier, got {name!r}.")
+    cursor = conn.cursor()
+    # SAVE TRANSACTION does not open an implicit transaction; make sure one is open.
+    cursor.execute(f"IF @@TRANCOUNT = 0 BEGIN TRANSACTION; SAVE TRANSACTION [{name}];")
+    try:
+        yield conn
+    except BaseException:
+        cursor.execute(f"IF XACT_STATE() = 1 ROLLBACK TRANSACTION [{name}];")
+        raise
+    finally:
+        cursor.close()
 
 
 def get_db(request: Request = cast(Request, None)) -> Generator:
@@ -191,6 +200,11 @@ def get_db(request: Request = cast(Request, None)) -> Generator:
 
     The connection is stamped with the active organization and the user the
     request's token names (``request.state.org_id`` / ``request.state.user_id``).
+
+    The request is the unit of work: everything it wrote commits once the
+    endpoint returns, or rolls back if it raises. Depend on it with
+    ``scope="function"`` so the commit runs before the response is sent and a
+    failed commit reaches the client as an error.
     """
     start = time.perf_counter()
     state = request.state if request is not None else None
@@ -201,5 +215,10 @@ def get_db(request: Request = cast(Request, None)) -> Generator:
         request.state.db_connect_ms = round(prior + connect_ms, 1)
     try:
         yield conn
+    except BaseException:
+        conn.rollback()
+        raise
+    else:
+        conn.commit()
     finally:
         conn.close()

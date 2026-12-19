@@ -123,7 +123,6 @@ def find_or_create_das(conn: pyodbc.Connection, das_name: str) -> tuple[int, boo
     _row = cursor.fetchone()
     assert _row is not None
     new_id: int = _row[0]
-    conn.commit()
     logger.warning(
         "DataAcquisitionSystem %r not found — auto-created (ID=%d)", stored_name, new_id
     )
@@ -166,7 +165,6 @@ def find_or_create_signal_interface(
     _row = cursor.fetchone()
     assert _row is not None
     new_id: int = _row[0]
-    conn.commit()
     logger.warning(
         "SignalInterface name=%r (DAS ID=%d) not found — auto-created (ID=%d)",
         stored_name,
@@ -212,7 +210,6 @@ def find_or_create_signal_interface_port(
     _row = cursor.fetchone()
     assert _row is not None
     new_id: int = _row[0]
-    conn.commit()
     logger.warning(
         "SignalInterfacePort identifier=%r (Interface ID=%d) not found — auto-created (ID=%d)",
         stored_id,
@@ -250,7 +247,6 @@ def find_or_create_equipment_by_identifier(
     _row = cursor.fetchone()
     assert _row is not None
     new_id: int = _row[0]
-    conn.commit()
     logger.warning(
         "Equipment identifier=%r not found — auto-created (ID=%d)",
         stored_identifier,
@@ -315,7 +311,6 @@ def open_equipment_wiring_history(
     _row = cursor.fetchone()
     assert _row is not None
     new_id: int = _row[0]
-    conn.commit()
     return new_id
 
 
@@ -339,7 +334,6 @@ def lower_equipment_wiring_valid_from(
         equipment_id,
         valid_from_naive,
     )
-    conn.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -387,38 +381,33 @@ def insert_das(
 ) -> dict:
     """Create a new DataAcquisitionSystem row and return a dict with all fields."""
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "INSERT INTO [dbo].[DataAcquisitionSystem]"
-            "    ([Name], [Description], [DataAcquisitionSystemKind_ID],"
-            "     [Manufacturer], [Model], [ParentSystem_ID])"
-            " OUTPUT INSERTED.[DataAcquisitionSystem_ID], INSERTED.[Name],"
-            "        INSERTED.[Description], INSERTED.[DataAcquisitionSystemKind_ID],"
-            "        INSERTED.[Manufacturer], INSERTED.[Model], INSERTED.[ParentSystem_ID]"
-            " VALUES (?, ?, ?, ?, ?, ?)",
-            name.strip(),
-            description,
-            das_kind_id,
-            manufacturer,
-            model,
-            parent_system_id,
-        )
-        row = cursor.fetchone()
-        assert row is not None
-        conn.commit()
-        return {
-            "das_id": row[0],
-            "name": row[1],
-            "description": row[2],
-            "das_kind_id": row[3],
-            "manufacturer": row[4],
-            "model": row[5],
-            "parent_system_id": row[6],
-            "das_kind_name": None,
-        }
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "INSERT INTO [dbo].[DataAcquisitionSystem]"
+        "    ([Name], [Description], [DataAcquisitionSystemKind_ID],"
+        "     [Manufacturer], [Model], [ParentSystem_ID])"
+        " OUTPUT INSERTED.[DataAcquisitionSystem_ID], INSERTED.[Name],"
+        "        INSERTED.[Description], INSERTED.[DataAcquisitionSystemKind_ID],"
+        "        INSERTED.[Manufacturer], INSERTED.[Model], INSERTED.[ParentSystem_ID]"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        name.strip(),
+        description,
+        das_kind_id,
+        manufacturer,
+        model,
+        parent_system_id,
+    )
+    row = cursor.fetchone()
+    assert row is not None
+    return {
+        "das_id": row[0],
+        "name": row[1],
+        "description": row[2],
+        "das_kind_id": row[3],
+        "manufacturer": row[4],
+        "model": row[5],
+        "parent_system_id": row[6],
+        "das_kind_name": None,
+    }
 
 
 def update_das(
@@ -433,55 +422,45 @@ def update_das(
 ) -> dict | None:
     """Update a DataAcquisitionSystem row and return a dict with all fields, or None if not found."""
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "UPDATE [dbo].[DataAcquisitionSystem]"
-            " SET [Name]=?, [Description]=?, [DataAcquisitionSystemKind_ID]=?,"
-            "     [Manufacturer]=?, [Model]=?, [ParentSystem_ID]=?"
-            " OUTPUT INSERTED.[DataAcquisitionSystem_ID], INSERTED.[Name],"
-            "        INSERTED.[Description], INSERTED.[DataAcquisitionSystemKind_ID],"
-            "        INSERTED.[Manufacturer], INSERTED.[Model], INSERTED.[ParentSystem_ID]"
-            " WHERE [DataAcquisitionSystem_ID]=?",
-            name.strip(),
-            description,
-            das_kind_id,
-            manufacturer,
-            model,
-            parent_system_id,
-            das_id,
-        )
-        row = cursor.fetchone()
-        conn.commit()
-        if row is None:
-            return None
-        return {
-            "das_id": row[0],
-            "name": row[1],
-            "description": row[2],
-            "das_kind_id": row[3],
-            "manufacturer": row[4],
-            "model": row[5],
-            "parent_system_id": row[6],
-            "das_kind_name": None,
-        }
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "UPDATE [dbo].[DataAcquisitionSystem]"
+        " SET [Name]=?, [Description]=?, [DataAcquisitionSystemKind_ID]=?,"
+        "     [Manufacturer]=?, [Model]=?, [ParentSystem_ID]=?"
+        " OUTPUT INSERTED.[DataAcquisitionSystem_ID], INSERTED.[Name],"
+        "        INSERTED.[Description], INSERTED.[DataAcquisitionSystemKind_ID],"
+        "        INSERTED.[Manufacturer], INSERTED.[Model], INSERTED.[ParentSystem_ID]"
+        " WHERE [DataAcquisitionSystem_ID]=?",
+        name.strip(),
+        description,
+        das_kind_id,
+        manufacturer,
+        model,
+        parent_system_id,
+        das_id,
+    )
+    row = cursor.fetchone()
+    if row is None:
+        return None
+    return {
+        "das_id": row[0],
+        "name": row[1],
+        "description": row[2],
+        "das_kind_id": row[3],
+        "manufacturer": row[4],
+        "model": row[5],
+        "parent_system_id": row[6],
+        "das_kind_name": None,
+    }
 
 
 def delete_das(conn: pyodbc.Connection, das_id: int) -> bool:
     """Delete a DataAcquisitionSystem row. Returns True if a row was deleted."""
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "DELETE FROM [dbo].[DataAcquisitionSystem] WHERE [DataAcquisitionSystem_ID]=?",
-            das_id,
-        )
-        conn.commit()
-        return cursor.rowcount > 0
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "DELETE FROM [dbo].[DataAcquisitionSystem] WHERE [DataAcquisitionSystem_ID]=?",
+        das_id,
+    )
+    return cursor.rowcount > 0
 
 
 # ---------------------------------------------------------------------------
@@ -614,28 +593,23 @@ def create_signal_interface(
 ) -> int:
     """Insert a SignalInterface row and return the new SignalInterface_ID."""
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "INSERT INTO [dbo].[SignalInterface]"
-            "    ([DataAcquisitionSystem_ID], [Name],"
-            "     [Manufacturer], [Model], [SerialNumber], [Description])"
-            " OUTPUT INSERTED.[SignalInterface_ID]"
-            " VALUES (?, ?, ?, ?, ?, ?)",
-            das_id,
-            name.strip(),
-            manufacturer,
-            model,
-            serial_number,
-            description,
-        )
-        _row = cursor.fetchone()
-        assert _row is not None
-        new_id: int = _row[0]
-        conn.commit()
-        return new_id
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "INSERT INTO [dbo].[SignalInterface]"
+        "    ([DataAcquisitionSystem_ID], [Name],"
+        "     [Manufacturer], [Model], [SerialNumber], [Description])"
+        " OUTPUT INSERTED.[SignalInterface_ID]"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        das_id,
+        name.strip(),
+        manufacturer,
+        model,
+        serial_number,
+        description,
+    )
+    _row = cursor.fetchone()
+    assert _row is not None
+    new_id: int = _row[0]
+    return new_id
 
 
 def patch_signal_interface(
@@ -672,18 +646,13 @@ def patch_signal_interface(
 
     params.append(signal_interface_id)
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "UPDATE [dbo].[SignalInterface] SET "
-            + ", ".join(set_clauses)
-            + " WHERE [SignalInterface_ID] = ?",
-            *params,
-        )
-        conn.commit()
-        return get_signal_interface_by_id(conn, signal_interface_id)
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "UPDATE [dbo].[SignalInterface] SET "
+        + ", ".join(set_clauses)
+        + " WHERE [SignalInterface_ID] = ?",
+        *params,
+    )
+    return get_signal_interface_by_id(conn, signal_interface_id)
 
 
 # ---------------------------------------------------------------------------
@@ -779,24 +748,19 @@ def create_signal_interface_port(
 ) -> int:
     """Insert a SignalInterfacePort row and return the new SignalInterfacePort_ID."""
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "INSERT INTO [dbo].[SignalInterfacePort]"
-            "    ([SignalInterface_ID], [PortIdentifier], [Description])"
-            " OUTPUT INSERTED.[SignalInterfacePort_ID]"
-            " VALUES (?, ?, ?)",
-            signal_interface_id,
-            port_identifier.strip(),
-            description,
-        )
-        _row = cursor.fetchone()
-        assert _row is not None
-        new_id: int = _row[0]
-        conn.commit()
-        return new_id
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "INSERT INTO [dbo].[SignalInterfacePort]"
+        "    ([SignalInterface_ID], [PortIdentifier], [Description])"
+        " OUTPUT INSERTED.[SignalInterfacePort_ID]"
+        " VALUES (?, ?, ?)",
+        signal_interface_id,
+        port_identifier.strip(),
+        description,
+    )
+    _row = cursor.fetchone()
+    assert _row is not None
+    new_id: int = _row[0]
+    return new_id
 
 
 def patch_signal_interface_port(
@@ -830,18 +794,13 @@ def patch_signal_interface_port(
 
     params.append(signal_interface_port_id)
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "UPDATE [dbo].[SignalInterfacePort] SET "
-            + ", ".join(set_clauses)
-            + " WHERE [SignalInterfacePort_ID] = ?",
-            *params,
-        )
-        conn.commit()
-        return get_signal_interface_port_by_id(conn, signal_interface_port_id)
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "UPDATE [dbo].[SignalInterfacePort] SET "
+        + ", ".join(set_clauses)
+        + " WHERE [SignalInterfacePort_ID] = ?",
+        *params,
+    )
+    return get_signal_interface_port_by_id(conn, signal_interface_port_id)
 
 
 # ---------------------------------------------------------------------------
@@ -857,16 +816,11 @@ def patch_signal_interface_port(
 def delete_signal_interface(conn: pyodbc.Connection, signal_interface_id: int) -> bool:
     """Delete a SignalInterface row. Returns True if a row was deleted."""
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "DELETE FROM [dbo].[SignalInterface] WHERE [SignalInterface_ID]=?",
-            signal_interface_id,
-        )
-        conn.commit()
-        return cursor.rowcount > 0
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "DELETE FROM [dbo].[SignalInterface] WHERE [SignalInterface_ID]=?",
+        signal_interface_id,
+    )
+    return cursor.rowcount > 0
 
 
 def delete_signal_interface_port(
@@ -874,16 +828,11 @@ def delete_signal_interface_port(
 ) -> bool:
     """Delete a SignalInterfacePort row. Returns True if a row was deleted."""
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "DELETE FROM [dbo].[SignalInterfacePort] WHERE [SignalInterfacePort_ID]=?",
-            signal_interface_port_id,
-        )
-        conn.commit()
-        return cursor.rowcount > 0
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "DELETE FROM [dbo].[SignalInterfacePort] WHERE [SignalInterfacePort_ID]=?",
+        signal_interface_port_id,
+    )
+    return cursor.rowcount > 0
 
 
 # ---------------------------------------------------------------------------

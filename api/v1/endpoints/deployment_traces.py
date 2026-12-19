@@ -25,7 +25,7 @@ def list_deployment_traces_lookup(
     value_kind_id: int | None = Query(default=None),
     from_dt: UtcDatetime | None = Query(default=None),
     to_dt: UtcDatetime | None = Query(default=None),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Return Deployment Traces for the Data Explorer picker.
 

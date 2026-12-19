@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
-from api.database import get_db, transaction
+from api.database import get_db
 from ..dependencies import PLATFORM_ADMIN_ONLY, caller_person_id, get_current_user
 from ..repositories import calibration_repository, event_repository
 from ..repositories.audit_repository import AuditRepository, audit_actor_kwargs
@@ -27,20 +27,20 @@ event_kinds_router = APIRouter()
 
 
 @event_kinds_router.get("", response_model=list[EventKindOut])
-def list_event_kinds(conn=Depends(get_db)):
+def list_event_kinds(conn=Depends(get_db, scope="function")):
     """List all EventKind vocabulary entries."""
     return event_repository.get_event_kinds(conn)
 
 
 @event_kinds_router.post("", response_model=EventKindOut, status_code=201, dependencies=PLATFORM_ADMIN_ONLY)
-def create_event_kind(body: EventKindIn, conn=Depends(get_db)):
+def create_event_kind(body: EventKindIn, conn=Depends(get_db, scope="function")):
     """Create a new EventKind."""
     row = event_repository.insert_event_kind(conn, body.name, body.description)
     return EventKindOut(**row)
 
 
 @event_kinds_router.put("/{event_kind_id}", response_model=EventKindOut, dependencies=PLATFORM_ADMIN_ONLY)
-def update_event_kind(event_kind_id: int, body: EventKindIn, conn=Depends(get_db)):
+def update_event_kind(event_kind_id: int, body: EventKindIn, conn=Depends(get_db, scope="function")):
     """Replace an EventKind name/description."""
     row = event_repository.update_event_kind(
         conn, event_kind_id, body.name, body.description
@@ -53,7 +53,7 @@ def update_event_kind(event_kind_id: int, body: EventKindIn, conn=Depends(get_db
 
 
 @event_kinds_router.delete("/{event_kind_id}", status_code=204, dependencies=PLATFORM_ADMIN_ONLY)
-def delete_event_kind(event_kind_id: int, conn=Depends(get_db)):
+def delete_event_kind(event_kind_id: int, conn=Depends(get_db, scope="function")):
     """Delete an EventKind by ID."""
     deleted = event_repository.delete_event_kind(conn, event_kind_id)
     if not deleted:
@@ -80,7 +80,7 @@ def list_events(
     process_unit_id: int | None = Query(None),
     site_id: int | None = Query(None),
     campaign_id: int | None = Query(None),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """List events, optionally filtered by any of the 8 arc-target FK columns."""
     return event_repository.get_events(
@@ -97,7 +97,7 @@ def list_events(
 
 
 @events_router.post("/context", response_model=list[EventOut])
-def list_context_events(body: EventContextQuery, conn=Depends(get_db)):
+def list_context_events(body: EventContextQuery, conn=Depends(get_db, scope="function")):
     """Events filed on any of the given targets (channel, wire, logger, equipment,
     sampling point, process unit, site, campaign) while each was in force, within
     the view window. A read; POST only because the target list is a body."""
@@ -110,7 +110,7 @@ def list_context_events(body: EventContextQuery, conn=Depends(get_db)):
 
 
 @events_router.post("", response_model=EventOut, status_code=201)
-def create_event(body: EventIn, person_id: int | None = Depends(caller_person_id), conn=Depends(get_db)):
+def create_event(body: EventIn, person_id: int | None = Depends(caller_person_id), conn=Depends(get_db, scope="function")):
     """Create a new Event (exactly one arc-target FK must be provided).
 
     The caller's person in the organization is recorded as who entered it.
@@ -120,7 +120,7 @@ def create_event(body: EventIn, person_id: int | None = Depends(caller_person_id
 
 
 @events_router.get("/{event_id}", response_model=EventOut)
-def get_event(event_id: int, conn=Depends(get_db)):
+def get_event(event_id: int, conn=Depends(get_db, scope="function")):
     """Retrieve a single Event by ID."""
     row = event_repository.get_event_by_id(conn, event_id)
     if row is None:
@@ -133,7 +133,7 @@ def update_event(
     event_id: int,
     body: EventPatch,
     user: dict = Depends(get_current_user),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Partial-update an Event (fields omitted or None are left unchanged)."""
     current = event_repository.get_event_by_id(conn, event_id)
@@ -164,15 +164,14 @@ def update_event(
     rules.check_event_change(current, changes, calibration_repository.has_record(conn, event_id))
     if not changes:
         return EventOut(**current)
-    with transaction(conn) as tx:
-        updated = event_repository.update_event(tx, event_id, changes)
-        assert updated is not None
-        AuditRepository(tx).log(
-            action="UPDATE",
-            resource_type="Event",
-            resource_id=str(event_id),
-            **audit_actor_kwargs(user, {"fields": sorted(changes.keys())}),
-        )
+    updated = event_repository.update_event(conn, event_id, changes)
+    assert updated is not None
+    AuditRepository(conn).log(
+        action="UPDATE",
+        resource_type="Event",
+        resource_id=str(event_id),
+        **audit_actor_kwargs(user, {"fields": sorted(changes.keys())}),
+    )
     return EventOut(**updated)
 
 
@@ -180,17 +179,16 @@ def update_event(
 def delete_event(
     event_id: int,
     user: dict = Depends(get_current_user),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Hard-delete an Event with its readings, curves and meter references."""
-    with transaction(conn) as tx:
-        deleted = event_repository.delete_event(tx, event_id)
-        if not deleted:
-            raise HTTPException(status_code=404, detail=f"Event {event_id} not found.")
-        AuditRepository(tx).log(
-            action="DELETE",
-            resource_type="Event",
-            resource_id=str(event_id),
-            **audit_actor_kwargs(user),
-        )
+    deleted = event_repository.delete_event(conn, event_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Event {event_id} not found.")
+    AuditRepository(conn).log(
+        action="DELETE",
+        resource_type="Event",
+        resource_id=str(event_id),
+        **audit_actor_kwargs(user),
+    )
     return Response(status_code=204)

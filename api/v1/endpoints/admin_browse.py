@@ -154,7 +154,7 @@ def _cell(value):
 
 
 @router.get("", response_model=list[TableInfo])
-def list_browsable_tables(conn=Depends(get_db)):
+def list_browsable_tables(conn=Depends(get_db, scope="function")):
     return [TableInfo(name=n) for n in _browsable_tables(conn)]
 
 
@@ -162,7 +162,7 @@ def list_browsable_tables(conn=Depends(get_db)):
 def read_table(
     table: str,
     limit: int = Query(_DEFAULT_LIMIT, ge=1, le=_MAX_LIMIT),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     # Validate against the explicit allow-list and catalog before querying.
     if table not in ALLOWED_TABLES or table not in _browsable_tables(conn):

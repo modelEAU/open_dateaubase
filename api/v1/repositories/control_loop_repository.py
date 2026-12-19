@@ -58,7 +58,6 @@ def create_control_loop(
     _row = cursor.fetchone()
     assert _row is not None
     new_id: int = _row[0]
-    conn.commit()
     return new_id
 
 
@@ -111,7 +110,6 @@ def add_loop_port(
     _row = cursor.fetchone()
     assert _row is not None
     new_id: int = _row[0]
-    conn.commit()
     return new_id
 
 
@@ -179,7 +177,6 @@ def open_application(
     _row = cursor.fetchone()
     assert _row is not None
     new_id: int = _row[0]
-    conn.commit()
     return new_id
 
 
@@ -197,7 +194,6 @@ def close_application(
         to_utc_naive(end_time),
         application_id,
     )
-    conn.commit()
 
 
 def retune(
@@ -237,7 +233,6 @@ def retune(
     _row = cursor.fetchone()
     assert _row is not None
     new_id: int = _row[0]
-    conn.commit()
     return new_id, closed_id
 
 

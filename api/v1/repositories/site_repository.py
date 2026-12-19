@@ -87,7 +87,6 @@ def insert_site(conn: pyodbc.Connection, data: dict) -> dict:
     _row = cursor.fetchone()
     assert _row is not None
     new_id = int(_row[0])
-    conn.commit()
     return get_site_by_id(conn, new_id)  # type: ignore[return-value]
 
 
@@ -112,7 +111,6 @@ def update_site(conn: pyodbc.Connection, site_id: int, data: dict) -> dict | Non
         data.get("country"),
         site_id,
     )
-    conn.commit()
     return get_site_by_id(conn, site_id)
 
 
@@ -122,7 +120,6 @@ def delete_site(conn: pyodbc.Connection, site_id: int) -> bool:
         "DELETE FROM [dbo].[Site] WHERE [Site_ID]=?",
         site_id,
     )
-    conn.commit()
     return cursor.rowcount > 0
 
 
@@ -171,7 +168,6 @@ def patch_site(conn: pyodbc.Connection, site_id: int, data: dict) -> dict | None
         f"UPDATE [dbo].[Site] SET {', '.join(fields)} WHERE [Site_ID]=?",
         *values,
     )
-    conn.commit()
     return get_site_by_id(conn, site_id)
 
 
@@ -198,21 +194,16 @@ def get_site_kind_by_id(conn: pyodbc.Connection, site_kind_id: int) -> dict | No
 def insert_site_kind(conn: pyodbc.Connection, name: str, description: str | None) -> dict:
     """Insert a new SiteKind row and return it."""
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "INSERT INTO [dbo].[SiteKind] ([Name], [Description])"
-            " OUTPUT inserted.[SiteKind_ID], inserted.[Name], inserted.[Description]"
-            " VALUES (?, ?)",
-            name,
-            description,
-        )
-        row = cursor.fetchone()
-        assert row is not None
-        conn.commit()
-        return {"id": row[0], "name": row[1], "description": row[2]}
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "INSERT INTO [dbo].[SiteKind] ([Name], [Description])"
+        " OUTPUT inserted.[SiteKind_ID], inserted.[Name], inserted.[Description]"
+        " VALUES (?, ?)",
+        name,
+        description,
+    )
+    row = cursor.fetchone()
+    assert row is not None
+    return {"id": row[0], "name": row[1], "description": row[2]}
 
 
 def update_site_kind(
@@ -220,39 +211,29 @@ def update_site_kind(
 ) -> dict | None:
     """Update a SiteKind row and return it, or None if not found."""
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "UPDATE [dbo].[SiteKind]"
-            " SET [Name]=?, [Description]=?"
-            " OUTPUT inserted.[SiteKind_ID], inserted.[Name], inserted.[Description]"
-            " WHERE [SiteKind_ID]=?",
-            name,
-            description,
-            site_kind_id,
-        )
-        row = cursor.fetchone()
-        conn.commit()
-        if row is None:
-            return None
-        return {"id": row[0], "name": row[1], "description": row[2]}
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "UPDATE [dbo].[SiteKind]"
+        " SET [Name]=?, [Description]=?"
+        " OUTPUT inserted.[SiteKind_ID], inserted.[Name], inserted.[Description]"
+        " WHERE [SiteKind_ID]=?",
+        name,
+        description,
+        site_kind_id,
+    )
+    row = cursor.fetchone()
+    if row is None:
+        return None
+    return {"id": row[0], "name": row[1], "description": row[2]}
 
 
 def delete_site_kind(conn: pyodbc.Connection, site_kind_id: int) -> bool:
     """Delete a SiteKind row. Returns True if a row was deleted."""
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "DELETE FROM [dbo].[SiteKind] WHERE [SiteKind_ID]=?",
-            site_kind_id,
-        )
-        conn.commit()
-        return cursor.rowcount > 0
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "DELETE FROM [dbo].[SiteKind] WHERE [SiteKind_ID]=?",
+        site_kind_id,
+    )
+    return cursor.rowcount > 0
 
 
 def get_sites_lookup(conn: pyodbc.Connection) -> list[dict]:
@@ -283,7 +264,6 @@ def insert_sampling_location(
     _row = cursor.fetchone()
     assert _row is not None
     new_id = int(_row[0])
-    conn.commit()
     rows = get_sampling_locations_for_site(conn, site_id)
     match = next((r for r in rows if r["id"] == new_id), None)
     return match or {
@@ -391,7 +371,6 @@ def update_sampling_location(
         data.get("process_unit_id"),
         sp_id,
     )
-    conn.commit()
     if cursor.rowcount == 0:
         return None
     rows = get_all_sampling_locations(conn)
@@ -403,7 +382,6 @@ def delete_sampling_location(conn: pyodbc.Connection, sp_id: int) -> bool:
     cursor.execute(
         "DELETE FROM [dbo].[SamplingPoint] WHERE [SamplingPoint_ID]=?", sp_id
     )
-    conn.commit()
     return cursor.rowcount > 0
 
 
@@ -416,4 +394,3 @@ def update_sampling_location_picture(
         path,
         sp_id,
     )
-    conn.commit()

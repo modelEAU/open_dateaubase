@@ -21,25 +21,25 @@ router = APIRouter()
 
 
 @router.get("/bin-kinds", response_model=list[BinKindOut])
-def list_bin_kinds(conn=Depends(get_db)):
+def list_bin_kinds(conn=Depends(get_db, scope="function")):
     """Return all BinKind vocabulary entries."""
     return lookup_repository.get_bin_kinds(conn)
 
 
 @router.get("", response_model=list[ValueBinningAxisOut])
-def list_binning_axes(conn=Depends(get_db)):
+def list_binning_axes(conn=Depends(get_db, scope="function")):
     """Return all ValueBinningAxis rows with unit names."""
     return value_binning_repository.list_binning_axes(conn)
 
 
 @router.get("/lookup", response_model=list[dict])
-def lookup_binning_axes(conn=Depends(get_db)):
+def lookup_binning_axes(conn=Depends(get_db, scope="function")):
     """Return lightweight list for dropdowns."""
     return value_binning_repository.lookup_binning_axes(conn)
 
 
 @router.get("/{axis_id}", response_model=ValueBinningAxisDetail)
-def get_binning_axis(axis_id: int, conn=Depends(get_db)):
+def get_binning_axis(axis_id: int, conn=Depends(get_db, scope="function")):
     """Return a single ValueBinningAxis with its bins."""
     axis = value_binning_repository.get_binning_axis(conn, axis_id)
     if axis is None:
@@ -50,7 +50,7 @@ def get_binning_axis(axis_id: int, conn=Depends(get_db)):
 
 
 @router.post("/resolve", response_model=ValueBinningAxisResolveResponse, status_code=200)
-def resolve_binning_axis(body: ValueBinningAxisResolveRequest, conn=Depends(get_db)):
+def resolve_binning_axis(body: ValueBinningAxisResolveRequest, conn=Depends(get_db, scope="function")):
     """Find-or-create a ValueBinningAxis by name + bin fingerprint.
 
     Returns axis_id and whether it was newly created.
@@ -64,7 +64,7 @@ def resolve_binning_axis(body: ValueBinningAxisResolveRequest, conn=Depends(get_
 
 
 @router.post("", response_model=ValueBinningAxisOut, status_code=201, dependencies=PLATFORM_ADMIN_ONLY)
-def create_binning_axis(body: ValueBinningAxisIn, conn=Depends(get_db)):
+def create_binning_axis(body: ValueBinningAxisIn, conn=Depends(get_db, scope="function")):
     """Create a new ValueBinningAxis with bins."""
     axis_id = value_binning_repository.insert_binning_axis(conn, body.model_dump())
     axis = value_binning_repository.get_binning_axis(conn, axis_id)
@@ -76,7 +76,7 @@ def create_binning_axis(body: ValueBinningAxisIn, conn=Depends(get_db)):
 
 
 @router.patch("/{axis_id}", response_model=ValueBinningAxisOut, dependencies=PLATFORM_ADMIN_ONLY)
-def patch_binning_axis(axis_id: int, body: ValueBinningAxisUpdate, conn=Depends(get_db)):
+def patch_binning_axis(axis_id: int, body: ValueBinningAxisUpdate, conn=Depends(get_db, scope="function")):
     """Partial update of a ValueBinningAxis."""
     try:
         updated = value_binning_repository.patch_binning_axis(
@@ -93,7 +93,7 @@ def patch_binning_axis(axis_id: int, body: ValueBinningAxisUpdate, conn=Depends(
 
 
 @router.delete("/{axis_id}", status_code=204, dependencies=PLATFORM_ADMIN_ONLY)
-def delete_binning_axis(axis_id: int, conn=Depends(get_db)):
+def delete_binning_axis(axis_id: int, conn=Depends(get_db, scope="function")):
     """Delete a ValueBinningAxis and its bins."""
     try:
         value_binning_repository.delete_binning_axis(conn, axis_id)

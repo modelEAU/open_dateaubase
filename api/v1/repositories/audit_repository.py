@@ -69,7 +69,6 @@ class AuditRepository:
             resource_id,
             details_json,
         )
-        self.conn.commit()
         cursor.close()
 
     def list_logs(

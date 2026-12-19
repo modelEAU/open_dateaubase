@@ -52,7 +52,6 @@ def insert_process_unit_type(
     )
     row = cursor.fetchone()
     assert row is not None
-    conn.commit()
     return {
         "process_unit_kind_id": row[0],
         "name": row[1],
@@ -83,7 +82,6 @@ def update_process_unit_type(
         process_unit_kind_id,
     )
     row = cursor.fetchone()
-    conn.commit()
     if row is None:
         return None
     return {
@@ -104,7 +102,6 @@ def delete_process_unit_type(conn: pyodbc.Connection, process_unit_kind_id: int)
     _row = cursor.fetchone()
     assert _row is not None
     deleted = _row[0] > 0
-    conn.commit()
     return deleted
 
 
@@ -247,7 +244,6 @@ def insert_process_unit(conn: pyodbc.Connection, data: dict) -> dict | None:
     _row = cursor.fetchone()
     assert _row is not None
     new_id = int(_row[0])
-    conn.commit()
     return get_process_unit_by_id(conn, new_id)
 
 
@@ -274,7 +270,6 @@ def update_process_unit(
         data.get("parent_id"),
         process_unit_id,
     )
-    conn.commit()
     return get_process_unit_by_id(conn, process_unit_id)
 
 
@@ -307,7 +302,6 @@ def patch_process_unit(
         *values,
         process_unit_id,
     )
-    conn.commit()
     return get_process_unit_by_id(conn, process_unit_id)
 
 
@@ -348,5 +342,4 @@ def delete_process_unit(conn: pyodbc.Connection, process_unit_id: int) -> bool:
     _r3 = cursor.fetchone()
     assert _r3 is not None
     deleted = _r3[0] > 0
-    conn.commit()
     return deleted

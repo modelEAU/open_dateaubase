@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 
 import pyodbc
 
-from api.database import transaction
+from api.database import savepoint
 from api.v1.errors import EntityNotFoundError
 from open_dateaubase.calibration.registry import UNDO_ADJUSTMENTS
 from open_dateaubase.meteaudata_bridge import record_processing
@@ -104,9 +104,10 @@ def upsert_reconstructed_series(
 
     ``executed_by_person_id`` is the person who ran it; None for an automated run.
 
-    Step, channel and values are written in one transaction. When a concurrent
-    save records the same recipe first, the unique index rejects this one and
-    the retry finds the winner's run.
+    Step, channel and values are written together. When a concurrent save
+    records the same recipe first, the unique index rejects this one, its
+    writes are undone back to the savepoint, and the retry finds the winner's
+    run.
     """
     for attempt in range(2):
         try:
@@ -148,8 +149,8 @@ def _record(
     left_out: int | None = None,
 ) -> dict:
     resolved_left_out = int(method_parameters.get("left_out", 0)) if left_out is None else left_out
-    with transaction(conn) as tx:
-        cursor = tx.cursor()
+    with savepoint(conn, "reconstruction"):
+        cursor = conn.cursor()
         _assert_reconstructable_cursor(cursor, source_channel_id)
 
         recipe = _recipe(source_channel_id, method_parameters, values)
@@ -164,7 +165,7 @@ def _record(
                 "status": "unchanged",
             }
         step_id = record_processing(
-            conn=tx,
+            conn=conn,
             source_metadata_ids=[source_channel_id],
             method_name=method_name,
             method_version=method_version,
@@ -179,9 +180,9 @@ def _record(
             output_suffix=output_suffix,
         )
         channel_id = ingestion_repository.find_or_create_derived_metadata(
-            tx, source_channel_id=source_channel_id, produced_by_step_id=step_id
+            conn, source_channel_id=source_channel_id, produced_by_step_id=step_id
         )
-        rows = value_repository.insert_scalar_values(tx, channel_id, values)
+        rows = value_repository.insert_scalar_values(conn, channel_id, values)
     return {
         "channel_id": channel_id,
         "processing_step_id": step_id,

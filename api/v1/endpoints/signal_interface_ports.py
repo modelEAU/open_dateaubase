@@ -55,7 +55,7 @@ def list_signal_interface_ports(
     is_active: bool | None = Query(default=None, description="Filter by IsActive flag"),
     page: int = Query(default=1, ge=1, description="1-based page number"),
     page_size: int = Query(default=100, ge=1, le=1000, description="Rows per page"),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Return a paginated list of SignalInterfacePorts with optional filters."""
     items, total = signal_interface_repository.list_signal_interface_ports(
@@ -75,7 +75,7 @@ def list_signal_interface_ports(
 
 
 @router.get("/{signal_interface_port_id}", response_model=SignalInterfacePortOut)
-def get_signal_interface_port(signal_interface_port_id: int, conn=Depends(get_db)):
+def get_signal_interface_port(signal_interface_port_id: int, conn=Depends(get_db, scope="function")):
     """Return a SignalInterfacePort by ID."""
     row = signal_interface_repository.get_signal_interface_port_by_id(
         conn, signal_interface_port_id
@@ -89,7 +89,7 @@ def get_signal_interface_port(signal_interface_port_id: int, conn=Depends(get_db
 
 
 @router.post("/provision", response_model=SignalInterfacePortOut, status_code=201)
-def provision_signal_interface_port(body: SignalInterfacePortProvisionIn, conn=Depends(get_db)):
+def provision_signal_interface_port(body: SignalInterfacePortProvisionIn, conn=Depends(get_db, scope="function")):
     """Find or create a SignalInterfacePort by signal_interface_id + port_identifier.
 
     Idempotent: returns the existing port if one matches (signal_interface_id, port_identifier).
@@ -102,7 +102,7 @@ def provision_signal_interface_port(body: SignalInterfacePortProvisionIn, conn=D
 
 
 @router.post("", response_model=SignalInterfacePortOut, status_code=201)
-def create_signal_interface_port(body: SignalInterfacePortIn, conn=Depends(get_db)):
+def create_signal_interface_port(body: SignalInterfacePortIn, conn=Depends(get_db, scope="function")):
     """Create a new SignalInterfacePort.
 
     Returns 409 when a port with the same identifier already exists in the same interface.
@@ -131,7 +131,7 @@ def create_signal_interface_port(body: SignalInterfacePortIn, conn=Depends(get_d
 def patch_signal_interface_port(
     signal_interface_port_id: int,
     body: SignalInterfacePortPatchRequest,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Partially update a SignalInterfacePort (description, is_active).
 
@@ -157,7 +157,7 @@ def patch_signal_interface_port(
 
 
 @router.delete("/{signal_interface_port_id}", status_code=204)
-def delete_signal_interface_port(signal_interface_port_id: int, conn=Depends(get_db)):
+def delete_signal_interface_port(signal_interface_port_id: int, conn=Depends(get_db, scope="function")):
     """Delete a SignalInterfacePort by ID."""
     if not signal_interface_repository.delete_signal_interface_port(
         conn, signal_interface_port_id

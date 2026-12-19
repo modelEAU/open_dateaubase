@@ -262,8 +262,7 @@ def set_channel_active_port(
     """Make ``port_id`` the channel's active ChannelPortHistory row.
 
     The single writer of the CPH active-row invariant: closes the current
-    active row (if any) and opens a new one, in the caller's transaction (does
-    NOT commit). No-op when the requested port already matches the active row,
+    active row (if any) and opens a new one. No-op when the requested port already matches the active row,
     so it never churns rows. Passing ``port_id=None`` closes the active row
     without opening a new one (the channel becomes untraced).
 
@@ -363,7 +362,6 @@ def insert_channel(conn: pyodbc.Connection, data: dict) -> dict | None:
     # ChannelPortHistory row. Only when a port is actually supplied.
     if data.get("signal_interface_port_id") is not None:
         set_channel_active_port(cursor, new_id, data["signal_interface_port_id"])
-    conn.commit()
     return get_channel_by_id(conn, new_id)
 
 
@@ -407,7 +405,6 @@ def update_channel(conn: pyodbc.Connection, channel_id: int, data: dict) -> dict
     # (a PATCH that omits it must not clear the port).
     if "signal_interface_port_id" in data:
         set_channel_active_port(cursor, channel_id, data["signal_interface_port_id"])
-    conn.commit()
     return get_channel_by_id(conn, channel_id)
 
 
@@ -418,7 +415,6 @@ def delete_channel(conn: pyodbc.Connection, channel_id: int) -> bool:
     deleted = cursor.rowcount > 0
     if deleted:
         cursor.execute("DELETE FROM [dbo].[Stream] WHERE [Stream_ID]=?", channel_id)
-    conn.commit()
     return deleted
 
 
@@ -1051,9 +1047,7 @@ def open_channel_port_history(
             gating_note,
         )
     except ValueError:
-        conn.rollback()
         raise
-    conn.commit()
     cursor.execute(
         "SELECT [ChannelPortHistory_ID], [Channel_ID], [SignalInterfacePort_ID],"
         "   CONVERT(VARCHAR(50), [ValidFrom], 127), [GatingNote]"
@@ -1106,5 +1100,4 @@ def set_produced_by_step(
         channel_id,
     )
     cursor.close()
-    conn.commit()
     return previous_step_id

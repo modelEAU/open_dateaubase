@@ -55,7 +55,7 @@ _equipment_owner = owner_or_admin("Equipment", "Equipment_ID", "equipment_id")
 def rewire_equipment_endpoint(
     equipment_id: int,
     body: EquipmentRewireRequest,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Replace the signal interface behind a piece of equipment.
 
@@ -111,7 +111,7 @@ def rewire_equipment_endpoint(
 def register_equipment_interface_endpoint(
     equipment_id: int,
     body: EquipmentRegisterInterfaceRequest,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Register equipment against a signal interface that has no active wiring row.
 
@@ -153,7 +153,7 @@ def register_equipment_interface_endpoint(
 def relocate_equipment_endpoint(
     equipment_id: int,
     body: EquipmentRelocateRequest,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Move equipment to a new SamplingPoint.
 
@@ -208,7 +208,7 @@ def relocate_equipment_endpoint(
 def get_wiring_at_time_endpoint(
     equipment_id: int,
     at_time: UtcDatetime = Query(..., alias="at", description="ISO 8601 timestamp"),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Return the wiring that was active at *at_time*, or None."""
     row = temporal_history_repository.get_wiring_at_time(conn, equipment_id, at_time)
@@ -244,7 +244,7 @@ def get_wiring_at_time_endpoint(
 def get_location_at_time_endpoint(
     equipment_id: int,
     at_time: UtcDatetime = Query(..., alias="at", description="ISO 8601 timestamp"),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Return the location that was active at *at_time*, or None."""
     row = temporal_history_repository.get_location_at_time(conn, equipment_id, at_time)
@@ -275,7 +275,7 @@ def get_location_at_time_endpoint(
 )
 def get_active_campaign_endpoint(
     equipment_id: int,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Return the still-running campaign whose deployment placed this equipment.
 

@@ -46,13 +46,13 @@ shared_lookup_router = APIRouter()
 
 
 @shared_lookup_router.get("/lookup/units")
-def get_units_lookup(conn=Depends(get_db)):
+def get_units_lookup(conn=Depends(get_db, scope="function")):
     """Return units list for dropdowns."""
     return lookup_repository.get_units_lookup(conn)
 
 
 @shared_lookup_router.post("/lookup/units", status_code=201, dependencies=PLATFORM_ADMIN_ONLY)
-def create_unit(body: UnitIn, conn=Depends(get_db)):
+def create_unit(body: UnitIn, conn=Depends(get_db, scope="function")):
     """Create a new unit."""
     unit_name = (body.unit or "").strip()
     if not unit_name:
@@ -68,7 +68,7 @@ def create_unit(body: UnitIn, conn=Depends(get_db)):
 
 
 @shared_lookup_router.put("/lookup/units/{unit_id}", dependencies=PLATFORM_ADMIN_ONLY)
-def update_unit(unit_id: int, body: UnitIn, conn=Depends(get_db)):
+def update_unit(unit_id: int, body: UnitIn, conn=Depends(get_db, scope="function")):
     """Update a unit."""
     unit_name = (body.unit or "").strip()
     if not unit_name:
@@ -88,20 +88,20 @@ def update_unit(unit_id: int, body: UnitIn, conn=Depends(get_db)):
 
 
 @shared_lookup_router.delete("/lookup/units/{unit_id}", status_code=204, dependencies=PLATFORM_ADMIN_ONLY)
-def delete_unit(unit_id: int, conn=Depends(get_db)):
+def delete_unit(unit_id: int, conn=Depends(get_db, scope="function")):
     """Delete a unit."""
     if not lookup_repository.delete_unit(conn, unit_id):
         raise HTTPException(status_code=404, detail=f"Unit {unit_id} not found.")
 
 
 @shared_lookup_router.get("/lookup/laboratories")
-def get_laboratories_lookup(conn=Depends(get_db)):
+def get_laboratories_lookup(conn=Depends(get_db, scope="function")):
     """Return laboratories list for dropdowns."""
     return lookup_repository.get_laboratories_lookup(conn)
 
 
 @shared_lookup_router.post("/lookup/laboratories", status_code=201, dependencies=PLATFORM_ADMIN_ONLY)
-def create_laboratory(body: LaboratoryIn, conn=Depends(get_db)):
+def create_laboratory(body: LaboratoryIn, conn=Depends(get_db, scope="function")):
     """Create a new laboratory."""
     name = (body.name or "").strip()
     if not name:
@@ -112,7 +112,7 @@ def create_laboratory(body: LaboratoryIn, conn=Depends(get_db)):
 
 
 @shared_lookup_router.put("/lookup/laboratories/{laboratory_id}", dependencies=PLATFORM_ADMIN_ONLY)
-def update_laboratory(laboratory_id: int, body: LaboratoryIn, conn=Depends(get_db)):
+def update_laboratory(laboratory_id: int, body: LaboratoryIn, conn=Depends(get_db, scope="function")):
     """Update a laboratory."""
     name = (body.name or "").strip()
     if not name:
@@ -128,7 +128,7 @@ def update_laboratory(laboratory_id: int, body: LaboratoryIn, conn=Depends(get_d
 
 
 @shared_lookup_router.delete("/lookup/laboratories/{laboratory_id}", status_code=204, dependencies=PLATFORM_ADMIN_ONLY)
-def delete_laboratory(laboratory_id: int, conn=Depends(get_db)):
+def delete_laboratory(laboratory_id: int, conn=Depends(get_db, scope="function")):
     """Delete a laboratory."""
     if not lookup_repository.delete_laboratory(conn, laboratory_id):
         raise HTTPException(
@@ -137,31 +137,31 @@ def delete_laboratory(laboratory_id: int, conn=Depends(get_db)):
 
 
 @router.get("/lookup/procedures")
-def get_procedures_lookup(conn=Depends(get_db)):
+def get_procedures_lookup(conn=Depends(get_db, scope="function")):
     """Return procedures list for dropdowns."""
     return lookup_repository.get_procedures_lookup(conn)
 
 
 @router.get("/lookup/samples")
-def get_samples_lookup(conn=Depends(get_db)):
+def get_samples_lookup(conn=Depends(get_db, scope="function")):
     """Return samples list for dropdowns (most recent first)."""
     return lookup_repository.get_samples_lookup(conn)
 
 
 @router.get("/lookup/sampling-points")
-def get_sampling_points_lookup(campaign_id: int | None = None, conn=Depends(get_db)):
+def get_sampling_points_lookup(campaign_id: int | None = None, conn=Depends(get_db, scope="function")):
     """Return sampling points list for dropdowns, optionally scoped to a campaign."""
     return lookup_repository.get_sampling_points_lookup(conn, campaign_id=campaign_id)
 
 
 @router.get("/lookup/equipment-events")
-def get_equipment_events_lookup(conn=Depends(get_db)):
+def get_equipment_events_lookup(conn=Depends(get_db, scope="function")):
     """Return equipment events list for dropdowns."""
     return lookup_repository.get_equipment_events_lookup(conn)
 
 
 @router.get("/lookup/data-provenance")
-def get_data_provenance_lookup(conn=Depends(get_db)):
+def get_data_provenance_lookup(conn=Depends(get_db, scope="function")):
     """Return data provenance types for dropdowns."""
     return lookup_repository.get_data_provenance_kind_lookup(conn)
 
@@ -174,7 +174,7 @@ def get_data_provenance_lookup(conn=Depends(get_db)):
 @router.get("/last-timestamp")
 def get_last_timestamp(
     channel_id: int,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Return the most-recent ingested Timestamp for a sensor channel.
 
@@ -190,7 +190,7 @@ def get_last_timestamp(
 
 
 @router.post("/resolve-channel", response_model=ChannelResolveResponse, status_code=200)
-def resolve_channel(data: SensorChannelResolveRequest, conn=Depends(get_db)):
+def resolve_channel(data: SensorChannelResolveRequest, conn=Depends(get_db, scope="function")):
     """Resolve (or create) a tagged sensor channel without writing any values."""
     return ChannelResolveResponse(**ingestion_service.resolve_channel(conn, data))
 
@@ -199,26 +199,26 @@ def resolve_channel(data: SensorChannelResolveRequest, conn=Depends(get_db)):
     "/resolve-channel-tagless", response_model=ChannelResolveResponse, status_code=200
 )
 def resolve_channel_tagless(
-    data: TaglessSensorChannelResolveRequest, conn=Depends(get_db)
+    data: TaglessSensorChannelResolveRequest, conn=Depends(get_db, scope="function")
 ):
     """Resolve (or create) a tagless sensor channel without writing any values."""
     return ChannelResolveResponse(**ingestion_service.resolve_channel_tagless(conn, data))
 
 
 @router.post("/sensor", response_model=IngestResponse, status_code=201)
-def ingest_sensor(data: SensorIngestRequest, conn=Depends(get_db)):
+def ingest_sensor(data: SensorIngestRequest, conn=Depends(get_db, scope="function")):
     """Ingest raw sensor measurements."""
     return IngestResponse(**ingestion_service.ingest_sensor(conn, data))
 
 
 @router.post("/sensor-tagless", response_model=IngestResponse, status_code=201)
-def ingest_sensor_tagless(data: TaglessSensorIngestRequest, conn=Depends(get_db)):
+def ingest_sensor_tagless(data: TaglessSensorIngestRequest, conn=Depends(get_db, scope="function")):
     """Ingest raw sensor measurements from a direct-connect station (no SCADA tag)."""
     return IngestResponse(**ingestion_service.ingest_sensor_tagless(conn, data))
 
 
 @router.post("/lab", response_model=LabIngestResponse, status_code=201)
-def ingest_lab(data: LabIngestRequest, conn=Depends(get_db)):
+def ingest_lab(data: LabIngestRequest, conn=Depends(get_db, scope="function")):
     """Ingest one LabExperiment session worth of lab measurements."""
     return LabIngestResponse(**ingestion_service.ingest_lab(conn, data))
 
@@ -242,7 +242,7 @@ def ingest_lab_image(
     quality_code: int | None = Form(None),
     notes: str | None = Form(None),
     images: list[UploadFile] = File(...),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Ingest one or more lab images (multiple files = replicates of the same measurement).
 
@@ -279,31 +279,31 @@ def ingest_lab_image(
 
 
 @router.post("/processed", response_model=IngestResponse, status_code=201)
-def ingest_processed(data: ProcessedIngestRequest, conn=Depends(get_db)):
+def ingest_processed(data: ProcessedIngestRequest, conn=Depends(get_db, scope="function")):
     """Ingest processed data with full lineage tracking."""
     return IngestResponse(**ingestion_service.ingest_processed(conn, data))
 
 
 @router.post("/sensor-vector", response_model=IngestResponse, status_code=201)
-def ingest_sensor_vector(data: VectorSensorIngestRequest, conn=Depends(get_db)):
+def ingest_sensor_vector(data: VectorSensorIngestRequest, conn=Depends(get_db, scope="function")):
     """Ingest vector sensor data (spectral or distribution measurements)."""
     return IngestResponse(**ingestion_service.ingest_sensor_vector(conn, data))
 
 
 @router.post("/sensor-vector-tagless", response_model=IngestResponse, status_code=201)
-def ingest_sensor_vector_tagless(data: TaglessVectorSensorIngestRequest, conn=Depends(get_db)):
+def ingest_sensor_vector_tagless(data: TaglessVectorSensorIngestRequest, conn=Depends(get_db, scope="function")):
     """Ingest vector sensor data from a direct-connect station (no SCADA tag)."""
     return IngestResponse(**ingestion_service.ingest_sensor_vector_tagless(conn, data))
 
 
 @router.post("/sensor-matrix", response_model=IngestResponse, status_code=201)
-def ingest_sensor_matrix(data: MatrixSensorIngestRequest, conn=Depends(get_db)):
+def ingest_sensor_matrix(data: MatrixSensorIngestRequest, conn=Depends(get_db, scope="function")):
     """Ingest matrix sensor data (2D distribution measurements)."""
     return IngestResponse(**ingestion_service.ingest_sensor_matrix(conn, data))
 
 
 @router.post("/sensor-matrix-tagless", response_model=IngestResponse, status_code=201)
-def ingest_sensor_matrix_tagless(data: TaglessMatrixSensorIngestRequest, conn=Depends(get_db)):
+def ingest_sensor_matrix_tagless(data: TaglessMatrixSensorIngestRequest, conn=Depends(get_db, scope="function")):
     """Ingest matrix sensor data from a direct-connect station (no SCADA tag)."""
     return IngestResponse(**ingestion_service.ingest_sensor_matrix_tagless(conn, data))
 
@@ -321,7 +321,7 @@ def ingest_sensor_image(
     quality_code: int | None = Form(None),
     data_provenance_kind_id: int = Form(1),
     image: UploadFile = File(...),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Ingest an image file from a sensor."""
     result = ingestion_service.ingest_sensor_image(
@@ -343,6 +343,6 @@ def ingest_sensor_image(
 
 
 @router.post("/samples", response_model=SampleCreateResponse, status_code=201)
-def create_sample(data: SampleCreateRequest, conn=Depends(get_db)):
+def create_sample(data: SampleCreateRequest, conn=Depends(get_db, scope="function")):
     """Create a new sample and return its ID."""
     return SampleCreateResponse(**ingestion_service.create_sample(conn, data))

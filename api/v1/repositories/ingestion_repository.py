@@ -175,7 +175,6 @@ def find_or_create_sensor_metadata(
         channel_kind_id,
     )
     _write_channel_traits(cursor, stream_id, {_OPERATION_KIND_UNPROCESSED})
-    conn.commit()
     return stream_id
 
 
@@ -255,7 +254,6 @@ def find_or_create_derived_metadata(
     existing = cursor.fetchone()
     if existing is not None:
         _ensure_lineage_edge(cursor, produced_by_step_id, source_channel_id)
-        conn.commit()
         return int(existing[0])
 
     stream_id = _insert_stream(cursor, _STREAM_KIND_SENSOR)
@@ -295,7 +293,6 @@ def find_or_create_derived_metadata(
         trait_ids.add(int(step_row[0]))
     _write_channel_traits(cursor, stream_id, trait_ids)
 
-    conn.commit()
     return stream_id
 
 
@@ -371,7 +368,6 @@ def find_or_create_analysis_series(
         laboratory_id,
         campaign_id,
     )
-    conn.commit()
     return stream_id
 
 
@@ -412,7 +408,6 @@ def insert_lab_experiment(
         lab_panel_id,
     )
     new_id: int = cursor.fetchone()[0]
-    conn.commit()
     return new_id
 
 
@@ -517,7 +512,6 @@ def insert_lab_analysis(
             notes,
         )
     new_id: int = cursor.fetchone()[0]
-    conn.commit()
     return new_id
 
 
@@ -545,7 +539,6 @@ def upsert_analysis_series_axis(
         axis_role,
         binning_axis_id,
     )
-    conn.commit()
 
 
 def _get_analysis_series_axes(
@@ -696,7 +689,6 @@ def insert_lab_observation(
             quality_code,
         )
 
-    conn.commit()
     return obs_id
 
 
@@ -724,7 +716,6 @@ def upsert_channel_axis(
         axis_role,
         binning_axis_id,
     )
-    conn.commit()
 
 
 def get_sample_collection_time(
@@ -835,17 +826,16 @@ def insert_sample(
         description,
     )
     new_id: int = cursor.fetchone()[0]
-    conn.commit()
     return new_id
 
 
 def insert_samples(conn: pyodbc.Connection, samples: list[dict]) -> list[int]:
-    """Insert many Sample rows in one transaction. Returns their IDs, in order.
+    """Insert many Sample rows. Returns their IDs, in order.
 
     Samples repeating an identity within the batch are inserted once and share
     the returned ID — several source rows may describe one physical sample. An
-    identity already on record is *not* reused: UQ_Sample_Identity rejects it,
-    nothing is committed, and the whole batch fails, which is what stops a
+    identity already on record is *not* reused: UQ_Sample_Identity rejects it
+    and the whole batch fails, which is what stops a
     sheet being imported twice.
     """
     cursor = conn.cursor()
@@ -887,7 +877,6 @@ def insert_samples(conn: pyodbc.Connection, samples: list[dict]) -> list[int]:
             )
             seen[key] = int(cursor.fetchone()[0])
         ids.append(seen[key])
-    conn.commit()
     return ids
 
 
@@ -1111,7 +1100,6 @@ def create_analysis_series(
         laboratory_id,
         campaign_id,
     )
-    conn.commit()
     return stream_id
 
 
@@ -1255,7 +1243,6 @@ def create_lab_panel(
             template_id,
             sid,
         )
-    conn.commit()
     return template_id
 
 
@@ -1279,7 +1266,6 @@ def add_series_to_template(
         template_id,
         analysis_series_id,
     )
-    conn.commit()
 
 
 def remove_series_from_template(
@@ -1295,7 +1281,6 @@ def remove_series_from_template(
         template_id,
         analysis_series_id,
     )
-    conn.commit()
 
 
 def patch_lab_panel(
@@ -1350,7 +1335,6 @@ def patch_lab_panel(
                 series_id,
             )
 
-    conn.commit()
     updated = list_lab_panels(conn)
     return next((p for p in updated if p["lab_panel_id"] == lab_panel_id), None)
 
@@ -1366,4 +1350,3 @@ def delete_lab_panel(conn: pyodbc.Connection, lab_panel_id: int) -> None:
         "DELETE FROM [dbo].[LabPanel] WHERE [LabPanel_ID] = ?",
         lab_panel_id,
     )
-    conn.commit()

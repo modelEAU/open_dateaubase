@@ -178,7 +178,6 @@ def rewire_equipment(
         note,
     )
     new_id: int = cursor.fetchone()[0]
-    conn.commit()
     return new_id, closed_id
 
 
@@ -242,7 +241,6 @@ def register_equipment_at_interface(
             note,
         )
     new_id: int = cursor.fetchone()[0]
-    conn.commit()
     return new_id
 
 
@@ -393,7 +391,6 @@ def relocate_equipment(
         notes,
     )
     new_id: int = cursor.fetchone()[0]
-    conn.commit()
     return new_id, closed_id
 
 
@@ -408,11 +405,9 @@ def open_location_for_campaign(
     """Close any active EquipmentLocationHistory row and open a new one
     tagged with ``Campaign_ID``.
 
-    Caller owns the transaction — this function does NOT commit. Use this
-    inside a multi-step deployment transaction (see
+    Part of a campaign deployment (see
     ``campaign_repository.create_campaign_deployment``); for standalone moves
-    use :func:`relocate_equipment`, which commits internally and does not
-    record a Campaign_ID.
+    use :func:`relocate_equipment`, which does not record a Campaign_ID.
 
     Returns ``(new_history_id, closed_history_id)``; ``closed_history_id`` is
     ``None`` when there was no active row to close.
@@ -606,7 +601,6 @@ def deploy_das(
         notes,
     )
     new_id: int = cursor.fetchone()[0]
-    conn.commit()
     return new_id, closed_id
 
 

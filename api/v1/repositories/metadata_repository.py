@@ -85,7 +85,6 @@ def insert_parameter(conn: pyodbc.Connection, data: dict) -> dict | None:
     _row = cursor.fetchone()
     assert _row is not None
     new_id = int(_row[0])
-    conn.commit()
     return get_parameter_by_id(conn, new_id)
 
 
@@ -100,12 +99,10 @@ def update_parameter(conn: pyodbc.Connection, param_id: int, data: dict) -> dict
         data.get("ontology_iri"),
         param_id,
     )
-    conn.commit()
     return get_parameter_by_id(conn, param_id)
 
 
 def delete_parameter(conn: pyodbc.Connection, param_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute("DELETE FROM [dbo].[Parameter] WHERE [Parameter_ID]=?", param_id)
-    conn.commit()
     return cursor.rowcount > 0

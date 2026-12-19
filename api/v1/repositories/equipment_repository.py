@@ -79,7 +79,6 @@ def insert_equipment(conn: pyodbc.Connection, data: dict) -> dict | None:
     _row = cursor.fetchone()
     assert _row is not None
     new_id = int(_row[0])
-    conn.commit()
     return get_equipment_by_id(conn, new_id)
 
 
@@ -98,14 +97,12 @@ def update_equipment(
         data.get("purchase_date"),
         equipment_id,
     )
-    conn.commit()
     return get_equipment_by_id(conn, equipment_id)
 
 
 def delete_equipment(conn: pyodbc.Connection, equipment_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute("DELETE FROM [dbo].[Equipment] WHERE [Equipment_ID]=?", equipment_id)
-    conn.commit()
     return cursor.rowcount > 0
 
 
@@ -122,7 +119,6 @@ def set_owner(conn: pyodbc.Connection, equipment_id: int, user_id: int) -> tuple
         user_id,
         equipment_id,
     ).fetchone()
-    conn.commit()
     cursor.close()
     return (row[0],) if row else None
 
@@ -163,7 +159,6 @@ def patch_equipment(
         f"UPDATE [dbo].[Equipment] SET {', '.join(fields)} WHERE [Equipment_ID]=?",
         *values,
     )
-    conn.commit()
     return get_equipment_by_id(conn, equipment_id)
 
 
@@ -237,7 +232,6 @@ def insert_equipment_model(conn: pyodbc.Connection, data: dict) -> dict | None:
     _row = cursor.fetchone()
     assert _row is not None
     new_id = int(_row[0])
-    conn.commit()
     return get_equipment_model_by_id(conn, new_id)
 
 
@@ -255,14 +249,12 @@ def update_equipment_model(conn: pyodbc.Connection, model_id: int, data: dict) -
         data.get("equipment_kind_id"),
         model_id,
     )
-    conn.commit()
     return get_equipment_model_by_id(conn, model_id)
 
 
 def delete_equipment_model(conn: pyodbc.Connection, model_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute("DELETE FROM [dbo].[EquipmentModel] WHERE [EquipmentModel_ID]=?", model_id)
-    conn.commit()
     return cursor.rowcount > 0
 
 
@@ -405,55 +397,40 @@ def get_equipment_event_kinds(conn: pyodbc.Connection) -> list[dict]:
 
 def insert_equipment_event_kind(conn: pyodbc.Connection, name: str) -> dict:
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "INSERT INTO [dbo].[EventKind] ([Name])"
-            " OUTPUT inserted.[EventKind_ID], inserted.[Name]"
-            " VALUES (?)",
-            name,
-        )
-        row = cursor.fetchone()
-        assert row is not None
-        conn.commit()
-        return {"event_type_id": row[0], "event_type_name": row[1]}
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "INSERT INTO [dbo].[EventKind] ([Name])"
+        " OUTPUT inserted.[EventKind_ID], inserted.[Name]"
+        " VALUES (?)",
+        name,
+    )
+    row = cursor.fetchone()
+    assert row is not None
+    return {"event_type_id": row[0], "event_type_name": row[1]}
 
 
 def update_equipment_event_kind(conn: pyodbc.Connection, event_kind_id: int, name: str) -> dict | None:
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "UPDATE [dbo].[EventKind]"
-            " SET [Name]=?"
-            " OUTPUT inserted.[EventKind_ID], inserted.[Name]"
-            " WHERE [EventKind_ID]=?",
-            name,
-            event_kind_id,
-        )
-        row = cursor.fetchone()
-        conn.commit()
-        if row is None:
-            return None
-        return {"event_type_id": row[0], "event_type_name": row[1]}
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "UPDATE [dbo].[EventKind]"
+        " SET [Name]=?"
+        " OUTPUT inserted.[EventKind_ID], inserted.[Name]"
+        " WHERE [EventKind_ID]=?",
+        name,
+        event_kind_id,
+    )
+    row = cursor.fetchone()
+    if row is None:
+        return None
+    return {"event_type_id": row[0], "event_type_name": row[1]}
 
 
 def delete_equipment_event_kind(conn: pyodbc.Connection, event_kind_id: int) -> bool:
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "DELETE FROM [dbo].[EventKind] WHERE [EventKind_ID]=?",
-            event_kind_id,
-        )
-        conn.commit()
-        return cursor.rowcount > 0
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "DELETE FROM [dbo].[EventKind] WHERE [EventKind_ID]=?",
+        event_kind_id,
+    )
+    return cursor.rowcount > 0
 
 
 def insert_equipment_event(conn: pyodbc.Connection, data: dict) -> dict:
@@ -480,7 +457,6 @@ def insert_equipment_event(conn: pyodbc.Connection, data: dict) -> dict:
     _id_row = cursor.fetchone()
     assert _id_row is not None
     event_id = _id_row[0]
-    conn.commit()
 
     # Re-fetch with joins for the full response
     cursor.execute(
@@ -557,7 +533,6 @@ def commission_equipment(
         equipment_id,
     )
     if cursor.rowcount == 0:
-        conn.rollback()
         raise ValueError(f"Equipment {equipment_id} not found.")
 
     cursor.execute(
@@ -576,7 +551,6 @@ def commission_equipment(
     _row = cursor.fetchone()
     assert _row is not None
     event_id: int = _row[0]
-    conn.commit()
     return {"equipment_id": equipment_id, "is_active": True, "equipment_event_id": event_id}
 
 
@@ -602,7 +576,6 @@ def decommission_equipment(
         equipment_id,
     )
     if cursor.rowcount == 0:
-        conn.rollback()
         raise ValueError(f"Equipment {equipment_id} not found.")
 
     cursor.execute(
@@ -621,7 +594,6 @@ def decommission_equipment(
     _row = cursor.fetchone()
     assert _row is not None
     event_id: int = _row[0]
-    conn.commit()
     return {"equipment_id": equipment_id, "is_active": False, "equipment_event_id": event_id}
 
 
@@ -657,9 +629,7 @@ def add_model_parameter(conn: pyodbc.Connection, model_id: int, parameter_id: in
             model_id,
             parameter_id,
         )
-        conn.commit()
     except Exception as exc:
-        conn.rollback()
         if "PRIMARY KEY" in str(exc) or "UNIQUE" in str(exc) or "Violation" in str(exc):
             raise ValueError("Already linked") from exc
         raise
@@ -674,7 +644,6 @@ def remove_model_parameter(conn: pyodbc.Connection, model_id: int, parameter_id:
         model_id,
         parameter_id,
     )
-    conn.commit()
     return cursor.rowcount > 0
 
 
@@ -710,9 +679,7 @@ def add_model_procedure(conn: pyodbc.Connection, model_id: int, procedure_id: in
             model_id,
             procedure_id,
         )
-        conn.commit()
     except Exception as exc:
-        conn.rollback()
         if "PRIMARY KEY" in str(exc) or "UNIQUE" in str(exc) or "Violation" in str(exc):
             raise ValueError("Already linked") from exc
         raise
@@ -727,7 +694,6 @@ def remove_model_procedure(conn: pyodbc.Connection, model_id: int, procedure_id:
         model_id,
         procedure_id,
     )
-    conn.commit()
     return cursor.rowcount > 0
 
 

@@ -6,7 +6,6 @@ from datetime import datetime
 
 import pyodbc
 
-from api.database import transaction
 from ..errors import EntityNotFoundError, ValidationError
 from ..repositories import (
     annotation_repository,
@@ -271,27 +270,26 @@ def update_annotation(
         annotation_kind_id = at["annotation_kind_id"]
 
     changed_fields = sorted(data.model_dump(exclude_unset=True).keys())
-    with transaction(conn) as tx:
-        updated = annotation_repository.update_annotation(
-            tx,
-            annotation_id,
-            annotation_kind_id=annotation_kind_id,
-            start_time=data.start_time,
-            end_time=data.end_time,
-            title=data.title,
-            comment=data.comment,
-        )
-        if updated is None:
-            raise EntityNotFoundError(f"Annotation {annotation_id} not found after update.")
-        AuditRepository(tx).log(
-            action="UPDATE",
-            resource_type="Annotation",
-            resource_id=str(annotation_id),
-            **audit_actor_kwargs(
-                user,
-                {"stream_id": existing.get("stream_id"), "fields": changed_fields},
-            ),
-        )
+    updated = annotation_repository.update_annotation(
+        conn,
+        annotation_id,
+        annotation_kind_id=annotation_kind_id,
+        start_time=data.start_time,
+        end_time=data.end_time,
+        title=data.title,
+        comment=data.comment,
+    )
+    if updated is None:
+        raise EntityNotFoundError(f"Annotation {annotation_id} not found after update.")
+    AuditRepository(conn).log(
+        action="UPDATE",
+        resource_type="Annotation",
+        resource_id=str(annotation_id),
+        **audit_actor_kwargs(
+            user,
+            {"stream_id": existing.get("stream_id"), "fields": changed_fields},
+        ),
+    )
 
     return _build_annotation_response(updated)
 
@@ -305,14 +303,13 @@ def delete_annotation(
     existing = annotation_repository.get_annotation_by_id(conn, annotation_id)
     if existing is None:
         raise EntityNotFoundError(f"Annotation {annotation_id} not found.")
-    with transaction(conn) as tx:
-        annotation_repository.delete_annotation(tx, annotation_id)
-        AuditRepository(tx).log(
-            action="DELETE",
-            resource_type="Annotation",
-            resource_id=str(annotation_id),
-            **audit_actor_kwargs(user, {"stream_id": existing.get("stream_id")}),
-        )
+    annotation_repository.delete_annotation(conn, annotation_id)
+    AuditRepository(conn).log(
+        action="DELETE",
+        resource_type="Annotation",
+        resource_id=str(annotation_id),
+        **audit_actor_kwargs(user, {"stream_id": existing.get("stream_id")}),
+    )
 
 
 def get_recent_annotations(

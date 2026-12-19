@@ -6,7 +6,6 @@ from datetime import datetime
 
 import pyodbc
 
-from api.database import transaction
 from open_dateaubase.datetime_utils import to_utc_naive
 
 from . import calibration_repository
@@ -89,20 +88,15 @@ def insert_event_kind(
 ) -> dict:
     """Insert a new EventKind row and return it."""
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "INSERT INTO [dbo].[EventKind] ([Name], [Description])"
-            " OUTPUT inserted.[EventKind_ID], inserted.[Name], inserted.[Description]"
-            " VALUES (?, ?)",
-            name,
-            description,
-        )
-        row = cursor.fetchone()
-        conn.commit()
-        return {"event_kind_id": row[0], "name": row[1], "description": row[2]}
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "INSERT INTO [dbo].[EventKind] ([Name], [Description])"
+        " OUTPUT inserted.[EventKind_ID], inserted.[Name], inserted.[Description]"
+        " VALUES (?, ?)",
+        name,
+        description,
+    )
+    row = cursor.fetchone()
+    return {"event_kind_id": row[0], "name": row[1], "description": row[2]}
 
 
 def update_event_kind(
@@ -113,39 +107,29 @@ def update_event_kind(
 ) -> dict | None:
     """Update an EventKind row and return it, or None if not found."""
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "UPDATE [dbo].[EventKind]"
-            " SET [Name]=?, [Description]=?"
-            " OUTPUT inserted.[EventKind_ID], inserted.[Name], inserted.[Description]"
-            " WHERE [EventKind_ID]=?",
-            name,
-            description,
-            event_kind_id,
-        )
-        row = cursor.fetchone()
-        conn.commit()
-        if row is None:
-            return None
-        return {"event_kind_id": row[0], "name": row[1], "description": row[2]}
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "UPDATE [dbo].[EventKind]"
+        " SET [Name]=?, [Description]=?"
+        " OUTPUT inserted.[EventKind_ID], inserted.[Name], inserted.[Description]"
+        " WHERE [EventKind_ID]=?",
+        name,
+        description,
+        event_kind_id,
+    )
+    row = cursor.fetchone()
+    if row is None:
+        return None
+    return {"event_kind_id": row[0], "name": row[1], "description": row[2]}
 
 
 def delete_event_kind(conn: pyodbc.Connection, event_kind_id: int) -> bool:
     """Delete an EventKind row. Returns True if a row was deleted."""
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "DELETE FROM [dbo].[EventKind] WHERE [EventKind_ID]=?",
-            event_kind_id,
-        )
-        conn.commit()
-        return cursor.rowcount > 0
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "DELETE FROM [dbo].[EventKind] WHERE [EventKind_ID]=?",
+        event_kind_id,
+    )
+    return cursor.rowcount > 0
 
 
 # ---------------------------------------------------------------------------
@@ -253,51 +237,46 @@ def get_event_by_id(conn: pyodbc.Connection, event_id: int) -> dict | None:
 def insert_event(conn: pyodbc.Connection, data: dict) -> dict:
     """INSERT INTO [dbo].[Event] from a dict of field values, return the new row."""
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            """
-            INSERT INTO [dbo].[Event] (
-                [EventKind_ID],
-                [IsInstantaneous],
-                [EventDateTimeStart],
-                [EventDateTimeEnd],
-                [PerformedByPerson_ID],
-                [RecordedByPerson_ID],
-                [Notes],
-                [Channel_ID],
-                [Equipment_ID],
-                [SignalInterface_ID],
-                [DataAcquisitionSystem_ID],
-                [SamplingPoint_ID],
-                [ProcessUnit_ID],
-                [Site_ID],
-                [Campaign_ID]
-            )
-            OUTPUT INSERTED.[Event_ID]
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            data.get("event_kind_id"),
-            data.get("is_instantaneous", False),
-            to_utc_naive(data.get("start_datetime")),
-            to_utc_naive(data.get("end_datetime")),
-            data.get("performed_by_person_id"),
-            data.get("recorded_by_person_id"),
-            data.get("notes"),
-            data.get("channel_id"),
-            data.get("equipment_id"),
-            data.get("signal_interface_id"),
-            data.get("data_acquisition_system_id"),
-            data.get("sampling_point_id"),
-            data.get("process_unit_id"),
-            data.get("site_id"),
-            data.get("campaign_id"),
+    cursor.execute(
+        """
+        INSERT INTO [dbo].[Event] (
+            [EventKind_ID],
+            [IsInstantaneous],
+            [EventDateTimeStart],
+            [EventDateTimeEnd],
+            [PerformedByPerson_ID],
+            [RecordedByPerson_ID],
+            [Notes],
+            [Channel_ID],
+            [Equipment_ID],
+            [SignalInterface_ID],
+            [DataAcquisitionSystem_ID],
+            [SamplingPoint_ID],
+            [ProcessUnit_ID],
+            [Site_ID],
+            [Campaign_ID]
         )
-        row = cursor.fetchone()
-        conn.commit()
-        return get_event_by_id(conn, row[0])  # type: ignore[return-value]
-    except Exception:
-        conn.rollback()
-        raise
+        OUTPUT INSERTED.[Event_ID]
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        data.get("event_kind_id"),
+        data.get("is_instantaneous", False),
+        to_utc_naive(data.get("start_datetime")),
+        to_utc_naive(data.get("end_datetime")),
+        data.get("performed_by_person_id"),
+        data.get("recorded_by_person_id"),
+        data.get("notes"),
+        data.get("channel_id"),
+        data.get("equipment_id"),
+        data.get("signal_interface_id"),
+        data.get("data_acquisition_system_id"),
+        data.get("sampling_point_id"),
+        data.get("process_unit_id"),
+        data.get("site_id"),
+        data.get("campaign_id"),
+    )
+    row = cursor.fetchone()
+    return get_event_by_id(conn, row[0])  # type: ignore[return-value]
 
 
 def update_event(conn: pyodbc.Connection, event_id: int, data: dict) -> dict | None:
@@ -333,23 +312,17 @@ def update_event(conn: pyodbc.Connection, event_id: int, data: dict) -> dict | N
 
     params.append(event_id)
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            f"UPDATE [dbo].[Event] SET {', '.join(set_parts)} WHERE [Event_ID] = ?",
-            *params,
-        )
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        f"UPDATE [dbo].[Event] SET {', '.join(set_parts)} WHERE [Event_ID] = ?",
+        *params,
+    )
     return get_event_by_id(conn, event_id)
 
 
 def delete_event(conn: pyodbc.Connection, event_id: int) -> bool:
     """Hard-delete an Event with its readings, curves and meter references."""
-    with transaction(conn) as tx:
-        cursor = tx.cursor()
-        calibration_repository.delete_for_event(cursor, event_id)
-        calibration_repository.delete_event_references(cursor, event_id)
-        cursor.execute("DELETE FROM [dbo].[Event] WHERE [Event_ID] = ?", event_id)
-        return cursor.rowcount > 0
+    cursor = conn.cursor()
+    calibration_repository.delete_for_event(cursor, event_id)
+    calibration_repository.delete_event_references(cursor, event_id)
+    cursor.execute("DELETE FROM [dbo].[Event] WHERE [Event_ID] = ?", event_id)
+    return cursor.rowcount > 0

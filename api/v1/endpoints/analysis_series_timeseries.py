@@ -24,7 +24,7 @@ def get_analysis_series_timeseries(
     analysis_series_id: int,
     from_dt: UtcDatetime | None = Query(None, alias="from"),
     to_dt: UtcDatetime | None = Query(None, alias="to"),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Return the time series for a lab AnalysisSeries."""
     return timeseries_service.get_analysis_series_timeseries(
@@ -35,7 +35,7 @@ def get_analysis_series_timeseries(
 @router.get("/{analysis_series_id}/stats")
 def get_analysis_series_stats(
     analysis_series_id: int,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Return min/max sample-collection time and measurement count."""
     series = ingestion_repository.get_analysis_series_by_id(conn, analysis_series_id)

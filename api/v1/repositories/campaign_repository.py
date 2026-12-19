@@ -146,7 +146,6 @@ def insert_campaign(conn: pyodbc.Connection, data: dict) -> dict | None:
         " WHERE SESSION_CONTEXT(N'UserId') IS NOT NULL",
         new_id,
     )
-    conn.commit()
     return get_campaign_by_id(conn, new_id)
 
 
@@ -167,7 +166,6 @@ def update_campaign(
         data.get("responsible_person_id"),
         campaign_id,
     )
-    conn.commit()
     return get_campaign_by_id(conn, campaign_id)
 
 
@@ -176,7 +174,6 @@ def delete_campaign(conn: pyodbc.Connection, campaign_id: int) -> bool:
     cursor.execute("DELETE FROM [dbo].[CampaignMembership] WHERE [Campaign_ID]=?", campaign_id)
     cursor.execute("DELETE FROM [dbo].[CampaignChannel] WHERE [Campaign_ID]=?", campaign_id)
     cursor.execute("DELETE FROM [dbo].[Campaign] WHERE [Campaign_ID]=?", campaign_id)
-    conn.commit()
     return cursor.rowcount > 0
 
 
@@ -219,7 +216,6 @@ def patch_campaign(
         f"UPDATE [dbo].[Campaign] SET {', '.join(fields)} WHERE [Campaign_ID]=?",
         *values,
     )
-    conn.commit()
     return get_campaign_by_id(conn, campaign_id)
 
 
@@ -267,7 +263,6 @@ def set_collaborator(conn: pyodbc.Connection, campaign_id: int, user_id: int, ro
             user_id,
             role,
         )
-    conn.commit()
     cursor.close()
 
 
@@ -279,7 +274,6 @@ def remove_collaborator(conn: pyodbc.Connection, campaign_id: int, user_id: int)
         user_id,
     )
     removed = cursor.rowcount > 0
-    conn.commit()
     cursor.close()
     return removed
 
@@ -315,7 +309,6 @@ def add_campaign_channel(conn: pyodbc.Connection, campaign_id: int, channel_id: 
         campaign_id,
         channel_id,
     )
-    conn.commit()
     cursor.close()
 
 
@@ -327,7 +320,6 @@ def remove_campaign_channel(conn: pyodbc.Connection, campaign_id: int, channel_i
         channel_id,
     )
     removed = cursor.rowcount > 0
-    conn.commit()
     cursor.close()
     return removed
 
@@ -410,7 +402,6 @@ def patch_sample(conn: pyodbc.Connection, sample_id: int, data: dict) -> None:
         *vals,
         sample_id,
     )
-    conn.commit()
     cursor.close()
 
 
@@ -602,8 +593,7 @@ def create_campaign_deployment(
         sampling_point_id,
     )
 
-    # Physically place the equipment at the sampling point (BUG-5).
-    # open_location_for_campaign does not commit — we own the transaction.
+    # Physically place the equipment at the sampling point.
     temporal_history_repository.open_location_for_campaign(
         conn,
         equipment_id=equipment_id,
@@ -613,7 +603,6 @@ def create_campaign_deployment(
         notes=notes,
     )
 
-    conn.commit()
     return equipment_id
 
 
@@ -680,7 +669,6 @@ def delete_campaign_deployment(
             campaign_id,
         )
 
-    conn.commit()
 
 
 def delete_campaign_deployment_by_installation(

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response, FileResponse
 
 from api.config import settings
-from api.database import get_db, transaction
+from api.database import get_db
 from ..dependencies import get_current_user
 from ..schemas.common import UtcDatetime
 from ..schemas.timeseries import TimeseriesOut, QualityCodePatch, BulkQualityCodeResult
@@ -31,7 +31,7 @@ def get_timeseries(
     operational_only: bool = Query(
         False, description="Filter to values where sensor was operational"
     ),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Return the time series for a Channel entry, dispatching to the correct value table."""
     return timeseries_service.get_timeseries(
@@ -42,7 +42,7 @@ def get_timeseries(
 @router.get("/{channel_id}/stats")
 def get_channel_stats(
     channel_id: int,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Return min/max timestamp and observation count without loading data rows."""
     channel = channel_repository.get_channel_by_id(conn, channel_id)
@@ -57,7 +57,7 @@ def get_full_context(
     channel_id: int,
     from_dt: UtcDatetime | None = Query(None, alias="from"),
     to_dt: UtcDatetime | None = Query(None, alias="to"),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Return the full context: all processing degrees, equipment events, lineage."""
     return timeseries_service.get_full_context(conn, channel_id, from_dt, to_dt)
@@ -69,7 +69,7 @@ def get_timeseries_by_context(
     parameter_id: int | None = Query(None, description="Parameter ID"),
     from_dt: UtcDatetime | None = Query(None, alias="from"),
     to_dt: UtcDatetime | None = Query(None, alias="to"),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Find all time series matching equipment + parameter."""
     return timeseries_service.get_timeseries_by_context(
@@ -86,37 +86,36 @@ def bulk_set_quality_code(
     channel_id: int,
     body: QualityCodePatch,
     user: dict = Depends(get_current_user),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Bulk-assign a quality code to all value rows for a channel within a time range."""
     channel = channel_repository.get_channel_by_id(conn, channel_id)
     if channel is None:
         raise HTTPException(status_code=404, detail=f"Channel {channel_id} not found.")
 
-    with transaction(conn) as tx:
-        updated = value_repository.bulk_set_quality_code(
-            tx,
-            channel_id=channel_id,
-            value_kind_id=channel.get("value_kind_id") or 1,
-            from_dt=body.start_time,
-            to_dt=body.end_time,
-            quality_code=body.quality_code_id,
-        )
-        AuditRepository(tx).log(
-            action="UPDATE",
-            resource_type="Channel",
-            resource_id=str(channel_id),
-            **audit_actor_kwargs(
-                user,
-                {
-                    "channel_id": channel_id,
-                    "quality_code_id": body.quality_code_id,
-                    "updated_count": updated,
-                    "start_time": body.start_time.isoformat(),
-                    "end_time": body.end_time.isoformat(),
-                },
-            ),
-        )
+    updated = value_repository.bulk_set_quality_code(
+        conn,
+        channel_id=channel_id,
+        value_kind_id=channel.get("value_kind_id") or 1,
+        from_dt=body.start_time,
+        to_dt=body.end_time,
+        quality_code=body.quality_code_id,
+    )
+    AuditRepository(conn).log(
+        action="UPDATE",
+        resource_type="Channel",
+        resource_id=str(channel_id),
+        **audit_actor_kwargs(
+            user,
+            {
+                "channel_id": channel_id,
+                "quality_code_id": body.quality_code_id,
+                "updated_count": updated,
+                "start_time": body.start_time.isoformat(),
+                "end_time": body.end_time.isoformat(),
+            },
+        ),
+    )
     return {"updated_count": updated}
 
 
@@ -126,7 +125,7 @@ def bulk_set_quality_code(
 @router.get("/images/{observation_id}/thumbnail")
 def get_image_thumbnail(
     observation_id: int,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Return the JPEG thumbnail bytes for a stored image (from DB Thumbnail column)."""
     thumbnail = value_repository.get_image_thumbnail(conn, observation_id)
@@ -142,7 +141,7 @@ def get_image_thumbnail(
 @router.get("/images/{observation_id}/file")
 def get_image_file(
     observation_id: int,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Return the full-resolution image file for a stored image (from filesystem)."""
     meta = value_repository.get_image_metadata(conn, observation_id)

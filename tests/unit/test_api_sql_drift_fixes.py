@@ -158,7 +158,7 @@ def test_update_site_persists_watershed_id():
         "Canada",
         3,
     ]
-    conn.commit.assert_called_once()
+    conn.commit.assert_not_called()
 
 
 def test_retired_sensor_status_routes_are_unmounted():
