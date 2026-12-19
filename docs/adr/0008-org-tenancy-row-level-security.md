@@ -78,6 +78,9 @@ API.**
   (2022 as fallback), so that RLS behavior matches production.
 - Shipped as schema v2.7, with a migration and a rollback. Existing data and users
   belong to the `modelEAU` organization.
+- On PostgreSQL the same boundary is built from `CREATE POLICY` and
+  `current_setting('app.org_id')`, and the organization stamp is not read-only;
+  see [ADR-0009](0009-sql-server-and-postgresql-runtime.md).
 
 ## Alternatives rejected
 
