@@ -237,13 +237,13 @@ class TestIngest:
             _ingest([a, a])
         ingestion.find_or_create_analysis_series.assert_not_called()
 
-    def test_failure_rolls_back_and_removes_written_files(self, repos):
+    def test_failure_leaves_the_transaction_to_the_request_and_removes_written_files(self, repos):
         _, values, uploads = repos
         values.insert_lab_image_value.side_effect = [400, RuntimeError("db down")]
         conn = MagicMock()
         with pytest.raises(RuntimeError):
             _ingest([_png("blue"), _png("red")], conn=conn)
-        conn.rollback.assert_called_once()
+        conn.rollback.assert_not_called()
         conn.commit.assert_not_called()
         assert not [p for p in uploads.rglob("*") if p.is_file()]
 

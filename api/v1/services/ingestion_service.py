@@ -655,57 +655,56 @@ def ingest_lab_image(
 
     written_paths: list[str] = []
     try:
-        with transaction(conn) as tx:
-            lab_experiment_id = ingestion_repository.insert_lab_experiment(
-                tx,
-                name=name,
-                experiment_datetime=ts,
-                campaign_id=campaign_id,
-                description=description,
-                created_by_person_id=created_by_person_id,
-            )
-            for replicate, (image_bytes, meta) in enumerate(validated_images, start=1):
-                try:
-                    lab_analysis_id = ingestion_repository.insert_lab_analysis(
-                        tx,
-                        lab_experiment_id=lab_experiment_id,
-                        analysis_series_id=analysis_series_id,
-                        sample_id=sample_id,
-                        laboratory_id=laboratory_id,
-                        analyst_person_id=analyst_person_id,
-                        procedure_id=procedure_id,
-                        replicate=replicate,
-                        quality_code_id=quality_code,
-                        notes=notes,
-                    )
-                except ValueError as exc:
-                    raise ValidationError(str(exc)) from exc
-
-                rel_path = image_storage.save_lab_image(
-                    image_bytes,
+        lab_experiment_id = ingestion_repository.insert_lab_experiment(
+            conn,
+            name=name,
+            experiment_datetime=ts,
+            campaign_id=campaign_id,
+            description=description,
+            created_by_person_id=created_by_person_id,
+        )
+        for replicate, (image_bytes, meta) in enumerate(validated_images, start=1):
+            try:
+                lab_analysis_id = ingestion_repository.insert_lab_analysis(
+                    conn,
                     lab_experiment_id=lab_experiment_id,
-                    replicate=replicate,
-                    timestamp=ts,
-                    file_ext=meta.file_ext,
-                )
-                written_paths.append(rel_path)
-
-                value_repository.insert_lab_image_value(
-                    tx,
-                    lab_analysis_id=lab_analysis_id,
                     analysis_series_id=analysis_series_id,
                     sample_id=sample_id,
-                    timestamp=obs_timestamp,
-                    image_width=meta.width,
-                    image_height=meta.height,
-                    number_of_channels=meta.n_channels,
-                    image_format=meta.image_format,
-                    file_size_bytes=len(image_bytes),
-                    storage_path=rel_path,
-                    image_sha256=bytes.fromhex(meta.sha256),
-                    quality_code=quality_code,
-                    thumbnail=meta.thumbnail_bytes,
+                    laboratory_id=laboratory_id,
+                    analyst_person_id=analyst_person_id,
+                    procedure_id=procedure_id,
+                    replicate=replicate,
+                    quality_code_id=quality_code,
+                    notes=notes,
                 )
+            except ValueError as exc:
+                raise ValidationError(str(exc)) from exc
+
+            rel_path = image_storage.save_lab_image(
+                image_bytes,
+                lab_experiment_id=lab_experiment_id,
+                replicate=replicate,
+                timestamp=ts,
+                file_ext=meta.file_ext,
+            )
+            written_paths.append(rel_path)
+
+            value_repository.insert_lab_image_value(
+                conn,
+                lab_analysis_id=lab_analysis_id,
+                analysis_series_id=analysis_series_id,
+                sample_id=sample_id,
+                timestamp=obs_timestamp,
+                image_width=meta.width,
+                image_height=meta.height,
+                number_of_channels=meta.n_channels,
+                image_format=meta.image_format,
+                file_size_bytes=len(image_bytes),
+                storage_path=rel_path,
+                image_sha256=bytes.fromhex(meta.sha256),
+                quality_code=quality_code,
+                thumbnail=meta.thumbnail_bytes,
+            )
     except BaseException as exc:
         for rel_path in written_paths:
             image_storage.delete_upload(rel_path)
