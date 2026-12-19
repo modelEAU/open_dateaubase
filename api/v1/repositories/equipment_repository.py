@@ -113,10 +113,7 @@ def set_owner(conn: Connection, equipment_id: int, user_id: int) -> tuple[int | 
     equipment.
     """
     cursor = conn.cursor()
-    row = cursor.execute(
-        f"SELECT [OwnerAccount_ID] FROM {conn.locked('Equipment')} WHERE [Equipment_ID] = ?",
-        equipment_id,
-    ).fetchone()
+    row = cursor.select_for_update("Equipment", ["OwnerAccount_ID"], {"Equipment_ID": equipment_id}).fetchone()
     if row is not None:
         cursor.update("Equipment", {"OwnerAccount_ID": user_id}, {"Equipment_ID": equipment_id})
     cursor.close()

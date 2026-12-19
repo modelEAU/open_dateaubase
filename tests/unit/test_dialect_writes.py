@@ -117,3 +117,15 @@ def test_staging_tables_are_session_private_on_both_platforms(platform, expected
     name = conn.create_staging_table("stage", {"At": "timestamp", "V": "float"})
     assert sent == expected
     assert name == ("[#stage]" if platform == "mssql" else "[stage]")
+
+
+def test_select_for_update_locks_the_rows_read_on_both_platforms():
+    mssql, params = _statement("mssql", "select_for_update", "Equipment", ["OwnerAccount_ID"], {"Equipment_ID": 3})
+    assert mssql == (
+        "SELECT [dbo].[Equipment].[OwnerAccount_ID] FROM [dbo].[Equipment] WITH (UPDLOCK, HOLDLOCK)"
+        " WHERE [dbo].[Equipment].[Equipment_ID] = ?"
+    )
+    assert list(params.values()) == [3]
+
+    pg, _ = _statement("postgres", "select_for_update", "Equipment", ["OwnerAccount_ID"], {"Equipment_ID": 3})
+    assert pg.endswith('WHERE "dbo"."Equipment"."Equipment_ID" = %(Equipment_ID_1)s::INTEGER FOR UPDATE')

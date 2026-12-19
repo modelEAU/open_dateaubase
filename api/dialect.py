@@ -237,6 +237,19 @@ class Cursor:
         stmt = delete(target).where(*(_equals(target, k, self._conn._value(v)) for k, v in where.items()))
         return self._run_core(stmt.returning(*(target.c[c] for c in returning)) if returning else stmt)
 
+    def select_for_update(self, table_name: str, columns: Sequence[str], where: Mapping[str, Any]) -> Cursor:
+        """Read ``columns`` of the rows of ``dbo.<table_name>`` matching ``where``, locked until the transaction ends.
+
+        Only the rows read are locked against other writers, so what was read stays
+        current until commit. To keep a check about rows that do not exist yet
+        true, lock the table with :meth:`Connection.locked` instead.
+        """
+        target = _table(table_name, [*columns, *where])
+        stmt = select(*(target.c[c] for c in columns))
+        stmt = stmt.where(*(_equals(target, k, self._conn._value(v)) for k, v in where.items()))
+        stmt = stmt.with_hint(target, "WITH (UPDLOCK, HOLDLOCK)", dialect_name="mssql").with_for_update()
+        return self._run_core(stmt)
+
     def fetchone(self) -> Row | None:
         return cast(Row | None, self._require_result().fetchone())
 

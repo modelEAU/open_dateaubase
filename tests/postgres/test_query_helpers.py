@@ -87,7 +87,7 @@ def test_with_recursive_opens_a_recursive_query(conn):
     assert conn.execute(sql, 5).fetchone()[0] == 5
 
 
-@pytest.mark.parametrize("table_name", ["Membership", "Organization", "Equipment"])
+@pytest.mark.parametrize("table_name", ["Membership", "Organization"])
 def test_the_application_role_can_lock_the_tables_it_checks(conn, table_name):
     reference = conn.locked(table_name)
     conn.execute(f"SELECT COUNT(*) FROM {reference}").fetchone()
@@ -96,6 +96,23 @@ def test_the_application_role_can_lock_the_tables_it_checks(conn, table_name):
         f'"dbo"."{table_name}"',
     ).fetchall()
     assert ("ShareRowExclusiveLock",) in [tuple(row) for row in held]
+
+
+def test_select_for_update_locks_only_the_rows_it_reads(conn):
+    cursor = conn.cursor()
+    cursor.insert(conn.probe, {"Name": "a", "Kind": 1})
+    cursor.insert(conn.probe, {"Name": "b", "Kind": 2})
+
+    row = cursor.select_for_update(conn.probe, ["Kind"], {"Name": "a"}).fetchone()
+
+    assert row[0] == 1
+    held = conn.execute(
+        "SELECT [mode] FROM [pg_locks] WHERE [pid] = pg_backend_pid() AND [relation] = CAST(? AS regclass)",
+        f'"dbo"."{conn.probe}"',
+    ).fetchall()
+    modes = {r[0] for r in held}
+    assert "RowShareLock" in modes
+    assert not modes & {"ShareLock", "ShareRowExclusiveLock", "ExclusiveLock", "AccessExclusiveLock"}
 
 
 def test_a_staging_table_is_replaced_when_created_again(conn):

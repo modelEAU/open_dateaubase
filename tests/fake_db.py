@@ -39,20 +39,20 @@ def fake_connection() -> MagicMock:
 
 
 def recording_cursor(conn: MagicMock | None = None) -> MagicMock:
-    """A mock cursor on ``conn`` whose insert, update and delete arrive at ``execute`` as SQL."""
+    """A mock cursor on ``conn`` whose insert, update, delete and select_for_update arrive at ``execute`` as SQL."""
     if conn is None:
         conn = fake_connection()
         return conn.cursor.return_value
     cursor = MagicMock()
     cursor.execute.return_value = cursor
     cursor.connection = conn
-    for method in ("insert", "update", "delete"):
+    for method in ("insert", "update", "delete", "select_for_update"):
         getattr(cursor, method).side_effect = _as_execute(cursor, method)
     return cursor
 
 
 class CoreWrites:
-    """Gives a hand-written fake cursor the dialect cursor's insert, update and delete.
+    """Gives a hand-written fake cursor the dialect cursor's insert, update, delete and select_for_update.
 
     Each one reaches the fake's own ``execute`` as SQL Server text.
     """
@@ -72,6 +72,9 @@ class CoreWrites:
 
     def delete(self, *args: Any, **kwargs: Any) -> Any:
         return self.execute(*mssql_statement("delete", *args, **kwargs))
+
+    def select_for_update(self, *args: Any, **kwargs: Any) -> Any:
+        return self.execute(*mssql_statement("select_for_update", *args, **kwargs))
 
 
 def mssql_statement(method: str, *args: Any, **kwargs: Any) -> tuple[Any, ...]:
