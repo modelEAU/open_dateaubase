@@ -31,6 +31,7 @@ from typing import Any, Literal, Protocol, cast
 from sqlalchemy import (
     ColumnElement,
     Executable,
+    bindparam,
     column,
     delete,
     exists,
@@ -47,6 +48,8 @@ from sqlalchemy.engine import Connection as SAConnection
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.engine import Row as SARow
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.dialects.mssql.base import MSDialect, MSSQLCompiler
+from sqlalchemy.sql.dml import UpdateBase
 
 __all__ = [
     "PLATFORMS",
@@ -206,7 +209,7 @@ class Cursor:
             stmt = insert(target).from_select(list(row), source.where(~exists(existing)))
         else:
             stmt = insert(target).values(row)
-        return self._run_core(stmt.returning(*(target.c[c] for c in returning)) if returning else stmt)
+        return self._run_returning(stmt, target, returning)
 
     def update(
         self,
@@ -229,13 +232,13 @@ class Cursor:
         stmt = stmt.where(*(_equals(target, k, self._conn._value(v)) for k, v in where.items()))
         if condition is not None:
             stmt = stmt.where(text(translate(condition, self._conn.platform)))
-        return self._run_core(stmt.returning(*(target.c[c] for c in returning)) if returning else stmt)
+        return self._run_returning(stmt, target, returning)
 
     def delete(self, table_name: str, where: Mapping[str, Any], returning: Sequence[str] = ()) -> Cursor:
         """Delete the rows of ``dbo.<table_name>`` matching ``where``; fetch their ``returning`` columns."""
         target = _table(table_name, [*where, *returning])
         stmt = delete(target).where(*(_equals(target, k, self._conn._value(v)) for k, v in where.items()))
-        return self._run_core(stmt.returning(*(target.c[c] for c in returning)) if returning else stmt)
+        return self._run_returning(stmt, target, returning)
 
     def select_for_update(self, table_name: str, columns: Sequence[str], where: Mapping[str, Any]) -> Cursor:
         """Read ``columns`` of the rows of ``dbo.<table_name>`` matching ``where``, locked until the transaction ends.
@@ -280,6 +283,30 @@ class Cursor:
         if self._result is not None:
             self._result.close()
             self._result = None
+
+    def _run_returning(self, stmt: UpdateBase, target: Any, returning: Sequence[str]) -> Cursor:
+        """Run a write, then make its ``returning`` columns this cursor's rows.
+
+        SQL Server refuses an ``OUTPUT`` clause without ``INTO`` on a table that
+        has a trigger, so there the rows go into a session table shaped like the
+        returned columns and are read back from it.
+        """
+        if not returning:
+            return self._run_core(stmt)
+        stmt = stmt.returning(*(target.c[c] for c in returning))
+        if self._conn.platform == "postgres":
+            return self._run_core(stmt)
+        names = ", ".join(f"[{c}]" for c in returning)
+        source = f"[dbo].[{target.name}]"
+        self._conn.execute(f"DROP TABLE IF EXISTS {_RETURNED}")
+        # A union copies the columns' types but not an identity property.
+        self._conn.execute(
+            f"SELECT TOP 0 {names} INTO {_RETURNED} FROM {source} UNION ALL SELECT TOP 0 {names} FROM {source}"
+        )
+        write = stmt.compile(dialect=_OUTPUT_INTO)
+        params = [bindparam(name, b.effective_value, type_=b.type) for b, name in write.bind_names.items()]
+        self._run_core(text(write.string).bindparams(*params))
+        return self.execute(f"SELECT {names} FROM {_RETURNED}")
 
     def _run_core(self, stmt: Executable) -> Cursor:
         try:
@@ -385,6 +412,23 @@ class Connection:
 
 
 _DBO = quoted_name("dbo", quote=True)
+
+# The session table a SQL Server write puts its returned rows in.
+_RETURNED = "[#returned]"
+
+
+class _OutputIntoCompiler(MSSQLCompiler):
+    def returning_clause(self, *args: Any, **kwargs: Any) -> str:
+        return f"{super().returning_clause(*args, **kwargs)} INTO {_RETURNED}"
+
+
+class _OutputIntoDialect(MSDialect):
+    statement_compiler = _OutputIntoCompiler
+
+
+# Compiles a SQL Server write whose OUTPUT clause puts its rows into _RETURNED,
+# with named parameters so the text keeps the write's typed bind parameters.
+_OUTPUT_INTO = _OutputIntoDialect(paramstyle="named")
 
 
 def _table(name: str, columns: Iterable[str]) -> Any:

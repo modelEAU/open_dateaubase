@@ -10,26 +10,48 @@ from sqlalchemy.dialects.postgresql import psycopg as pg_psycopg
 from sqlalchemy.sql import ClauseElement
 from sqlalchemy.sql.compiler import SQLCompiler
 
-from api.dialect import NOW_UTC, Connection, Cursor
+from api.dialect import NOW_UTC, Connection, Cursor, translate
 
 _DIALECTS = {"mssql": mssql_pyodbc.dialect(paramstyle="qmark"), "postgres": pg_psycopg.dialect()}
 
 
-def _statement(platform: str, method: str, *args: Any, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+def _sent(platform: str, method: str, *args: Any, **kwargs: Any) -> tuple[list[str], tuple[str, dict[str, Any]]]:
+    """The SQL texts the call sends around its write, and the write itself with its parameters."""
     conn = Connection.__new__(Connection)
     conn.platform = platform  # type: ignore[assignment]
+    texts: list[str] = []
     built: list[ClauseElement] = []
     cursor = Cursor(conn)
+
+    def text_sent(sql: str, *_: Any) -> Cursor:
+        texts.append(translate(sql, platform))  # type: ignore[arg-type]
+        return cursor
+
+    conn.execute = text_sent  # type: ignore[method-assign]
+    cursor.execute = text_sent  # type: ignore[method-assign]
     cursor._run_core = lambda stmt: built.append(stmt) or cursor  # type: ignore[method-assign]
     getattr(cursor, method)(*args, **kwargs)
     compiled = cast(SQLCompiler, built[0].compile(dialect=_DIALECTS[platform]))
-    return " ".join(str(compiled).split()), dict(compiled.params)
+    return texts, (" ".join(str(compiled).split()), dict(compiled.params))
 
 
-def test_insert_returning_uses_output_on_sql_server_and_returning_on_postgres():
-    mssql, params = _statement("mssql", "insert", "Site", {"Name": "A"}, returning=["Site_ID"])
-    assert mssql == "INSERT INTO [dbo].[Site] ([Name]) OUTPUT inserted.[Site_ID] VALUES (?)"
+def _statement(platform: str, method: str, *args: Any, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+    return _sent(platform, method, *args, **kwargs)[1]
+
+
+def _returned_via_session_table(table: str, columns: str) -> list[str]:
+    return [
+        "DROP TABLE IF EXISTS [#returned]",
+        f"SELECT TOP 0 {columns} INTO [#returned] FROM [dbo].[{table}] UNION ALL SELECT TOP 0 {columns} FROM [dbo].[{table}]",
+        f"SELECT {columns} FROM [#returned]",
+    ]
+
+
+def test_insert_returning_uses_output_into_on_sql_server_and_returning_on_postgres():
+    texts, (mssql, params) = _sent("mssql", "insert", "Site", {"Name": "A"}, returning=["Site_ID"])
+    assert mssql == "INSERT INTO [dbo].[Site] ([Name]) OUTPUT inserted.[Site_ID] INTO [#returned] VALUES (?)"
     assert list(params.values()) == ["A"]
+    assert texts == _returned_via_session_table("Site", "[Site_ID]")
 
     pg, _ = _statement("postgres", "insert", "Site", {"Name": "A"}, returning=["Site_ID"])
     assert pg == 'INSERT INTO "dbo"."Site" ("Name") VALUES (%(Name)s) RETURNING "dbo"."Site"."Site_ID"'
@@ -76,9 +98,16 @@ def test_update_matches_none_with_is_null_and_appends_the_condition_translated()
 
 
 def test_delete_returning_on_sql_server_reads_the_deleted_row():
-    sql, params = _statement("mssql", "delete", "Site", {"Site_ID": 4}, returning=["Name"])
-    assert sql == "DELETE FROM [dbo].[Site] OUTPUT deleted.[Name] WHERE [dbo].[Site].[Site_ID] = ?"
+    texts, (sql, params) = _sent("mssql", "delete", "Site", {"Site_ID": 4}, returning=["Name"])
+    assert sql == "DELETE FROM [dbo].[Site] OUTPUT deleted.[Name] INTO [#returned] WHERE [dbo].[Site].[Site_ID] = ?"
     assert list(params.values()) == [4]
+    assert texts == _returned_via_session_table("Site", "[Name]")
+
+
+def test_a_write_without_returning_sends_only_itself():
+    texts, (sql, _) = _sent("mssql", "update", "Site", {"Name": "B"}, {"Site_ID": 4})
+    assert texts == []
+    assert "OUTPUT" not in sql
 
 
 def test_a_column_named_in_both_values_and_returning_is_declared_once():
@@ -107,8 +136,6 @@ def test_a_column_named_in_both_values_and_returning_is_declared_once():
 )
 def test_staging_tables_are_session_private_on_both_platforms(platform, expected):
     from unittest.mock import MagicMock
-
-    from api.dialect import translate
 
     conn = Connection.__new__(Connection)
     conn.platform = platform  # type: ignore[assignment]
