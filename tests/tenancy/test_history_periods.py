@@ -62,3 +62,24 @@ def test_stretching_a_period_over_the_next_is_refused(db, placed):
     with pytest.raises(IntegrityViolation) as refused:
         db.cursor().update("EquipmentLocationHistory", {"ValidTo": MAR}, where={"EquipmentLocationHistory_ID": first})
     assert refused.value.constraint == RULE
+
+
+def test_one_write_of_two_overlapping_rows_is_refused(db, placed):
+    equipment, point = placed
+    with pytest.raises(IntegrityViolation) as refused:
+        db.execute(
+            "INSERT INTO dbo.EquipmentLocationHistory (Equipment_ID, SamplingPoint_ID, ValidFrom, ValidTo)"
+            " VALUES (?, ?, ?, ?), (?, ?, ?, ?)",
+            *(equipment, point, JAN, MAR, equipment, point, FEB, None),
+        )
+    assert refused.value.constraint == RULE
+
+
+def test_moving_a_period_onto_a_subject_it_overlaps_is_refused(db, placed):
+    equipment, point = placed
+    _place(db, placed, JAN, None)
+    other = db.cursor().insert("Equipment", {"Identifier": "P2"}, returning=["Equipment_ID"]).fetchone()[0]
+    moved = _place(db, (other, point), FEB, MAR)
+    with pytest.raises(IntegrityViolation) as refused:
+        db.cursor().update("EquipmentLocationHistory", {"Equipment_ID": equipment}, where={"EquipmentLocationHistory_ID": moved})
+    assert refused.value.constraint == RULE
