@@ -92,3 +92,9 @@ table:
       expression:
         mssql: "[ValidTo] IS NULL OR [ValidTo] > [ValidFrom]"
         postgres: '"ValidTo" IS NULL OR "ValidTo" > "ValidFrom"'
+
+  no_overlap:
+    - name: EX_EquipmentLocationHistory_NoOverlap
+      partition_by: [Equipment_ID]
+      period: [ValidFrom, ValidTo]
+      message: "A piece of equipment is at one sampling point at a time; its location periods do not overlap."

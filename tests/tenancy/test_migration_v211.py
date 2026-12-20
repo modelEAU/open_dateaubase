@@ -395,3 +395,59 @@ def test_a_value_off_its_streams_axis_stops_the_migration(scratch_db):  # noqa: 
 
     assert _version(old) == "2.10.0"
     assert _schema(old) == before
+
+
+PLACED = (
+    STEPS
+    + """
+    INSERT INTO dbo.Site (Name) VALUES (N'Outlet');
+    INSERT INTO dbo.SamplingPoint (Site_ID, SamplingPoint) VALUES (1, N'Inlet');
+    INSERT INTO dbo.Equipment (Identifier) VALUES (N'P1');
+    """
+)
+
+
+def test_exact_copies_of_a_history_row_are_removed(scratch_db):  # noqa: F811
+    old = _build(scratch_db, V2100)
+    _run(
+        old,
+        PLACED
+        + """
+        INSERT INTO dbo.EquipmentLocationHistory (Equipment_ID, SamplingPoint_ID, ValidFrom, ValidTo, Notes) VALUES
+            (1, 1, '2026-01-01', '2026-02-01', NULL),
+            (1, 1, '2026-01-01', '2026-02-01', NULL),
+            (1, 1, '2026-02-01', NULL, N'moved back');
+        """,
+    )
+
+    _run(old, FORWARD)
+
+    assert _all_rows(old, "SELECT EquipmentLocationHistory_ID FROM dbo.EquipmentLocationHistory ORDER BY 1") == [(1,), (3,)]
+    with pytest.raises(pyodbc.Error, match="EX_EquipmentLocationHistory_NoOverlap"):
+        _run(
+            old,
+            "EXEC sp_set_session_context N'OrgId', 1;"
+            " INSERT INTO dbo.EquipmentLocationHistory (Equipment_ID, SamplingPoint_ID, ValidFrom, ValidTo)"
+            " VALUES (1, 1, '2026-01-15', '2026-01-20');",
+        )
+
+
+def test_overlapping_history_periods_stop_the_migration(scratch_db):  # noqa: F811
+    old = _build(scratch_db, V2100)
+    _run(
+        old,
+        PLACED
+        + """
+        INSERT INTO dbo.EquipmentLocationHistory (Equipment_ID, SamplingPoint_ID, ValidFrom, ValidTo) VALUES
+            (1, 1, '2026-01-01', '2026-03-01'),
+            (1, 1, '2026-02-01', '2026-04-01'),
+            (1, 1, '2026-04-01', NULL);
+        """,
+    )
+    before = _schema(old)
+
+    with pytest.raises(pyodbc.Error, match=r"periods overlap: EquipmentLocationHistory 1 and 2\."):
+        _run(old, FORWARD)
+
+    assert _version(old) == "2.10.0"
+    assert _schema(old) == before

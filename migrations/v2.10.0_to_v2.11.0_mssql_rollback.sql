@@ -17,6 +17,10 @@ DELETE FROM [dbo].[SchemaVersion] WHERE [Version] = N'2.11.0';
 GO
 
 -- Rules spanning several rows are no longer kept.
+DROP TRIGGER [dbo].[EX_ChannelPortHistory_NoOverlap];
+DROP TRIGGER [dbo].[EX_DASLocationHistory_NoOverlap];
+DROP TRIGGER [dbo].[EX_EquipmentLocationHistory_NoOverlap];
+DROP TRIGGER [dbo].[EX_EquipmentWiringHistory_NoOverlap];
 DROP TRIGGER [dbo].[TR_ValueVector_BinnedValuesOffAxis];
 DROP TRIGGER [dbo].[TR_ValueMatrix_BinnedValuesOffAxis];
 DROP TRIGGER [dbo].[TR_ValueBin_BinnedValuesOffAxis];

@@ -92,3 +92,9 @@ table:
       expression:
         mssql: "[ValidTo] IS NULL OR [ValidTo] > [ValidFrom]"
         postgres: '"ValidTo" IS NULL OR "ValidTo" > "ValidFrom"'
+
+  no_overlap:
+    - name: EX_DASLocationHistory_NoOverlap
+      partition_by: [DataAcquisitionSystem_ID]
+      period: [ValidFrom, ValidTo]
+      message: "A data acquisition system is at one site at a time; its location periods do not overlap."

@@ -348,6 +348,9 @@ Controlled vocabulary describing what kind of information a Channel carries (Val
 Temporal record of which SignalInterfacePort (if any) a given Channel is gated through over time. Needed to model multiplexers like TresCON, where a single physical port on the parent interface emits a sequence of distinct streams distinguished by a gating discipline (round-robin, tag mapping, etc.). Also used for backfill: when a Channel is created with no port known, a row with NULL SignalInterfacePort_ID opens; when the wire is later traced, that row is closed and a new row with the port is opened. At most one row per Channel may have ValidTo IS NULL.
 
 
+**No overlap** (`EX_ChannelPortHistory_NoOverlap`): rows sharing `Channel_ID` never have overlapping periods from `ValidFrom` up to `ValidTo`. A channel has one port record at a time; its port periods do not overlap.
+
+
 #### Fields
 
 | Field | SQL Type | Value Set | Required | Description | Constraints |
@@ -468,6 +471,9 @@ Controlled vocabulary for control loop algorithm classes
 ### DASLocationHistory
 
 Temporal record of where a Data Acquisition System (DAS) is physically deployed (which Site and Campaign). At most one row per DAS may have ValidTo IS NULL (the DAS's current deployment). Used by the campaign wizard to warn when a DAS is being reused at a different site while still marked as active elsewhere.
+
+
+**No overlap** (`EX_DASLocationHistory_NoOverlap`): rows sharing `DataAcquisitionSystem_ID` never have overlapping periods from `ValidFrom` up to `ValidTo`. A data acquisition system is at one site at a time; its location periods do not overlap.
 
 
 #### Fields
@@ -632,6 +638,9 @@ Controlled vocabulary for categories of equipment models
 Temporal record of where a piece of Equipment is physically installed (which SamplingPoint). Independent from EquipmentWiringHistory: a probe can be relocated without changing its wiring, and vice versa. At most one row per Equipment may have ValidTo IS NULL (the equipment's current location).
 
 
+**No overlap** (`EX_EquipmentLocationHistory_NoOverlap`): rows sharing `Equipment_ID` never have overlapping periods from `ValidFrom` up to `ValidTo`. A piece of equipment is at one sampling point at a time; its location periods do not overlap.
+
+
 #### Fields
 
 | Field | SQL Type | Value Set | Required | Description | Constraints |
@@ -698,6 +707,9 @@ Links equipment models to the relevant maintenance procedures. A link with no or
 ### EquipmentWiringHistory
 
 Temporal record of how a piece of Equipment is wired to a SignalInterface (and optionally a specific SignalInterfacePort). When a sensor probe is swapped, rewired to a different input, or temporarily disconnected, a closed row is written and (usually) a new open row is opened. The port reference is nullable: at ingest time the interface + tag are always known, but the physical port may not have been traced yet. At most one row per Equipment may have ValidTo IS NULL (the equipment's current wiring).
+
+
+**No overlap** (`EX_EquipmentWiringHistory_NoOverlap`): rows sharing `Equipment_ID` never have overlapping periods from `ValidFrom` up to `ValidTo`. A piece of equipment is wired to one interface at a time; its wiring periods do not overlap.
 
 
 #### Fields

@@ -94,3 +94,9 @@ table:
       expression:
         mssql: "[ValidTo] IS NULL OR [ValidTo] > [ValidFrom]"
         postgres: '"ValidTo" IS NULL OR "ValidTo" > "ValidFrom"'
+
+  no_overlap:
+    - name: EX_EquipmentWiringHistory_NoOverlap
+      partition_by: [Equipment_ID]
+      period: [ValidFrom, ValidTo]
+      message: "A piece of equipment is wired to one interface at a time; its wiring periods do not overlap."

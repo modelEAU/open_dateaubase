@@ -465,6 +465,7 @@ _PG_INTEGRITY: dict[str, IntegrityKind] = {
     "23505": "unique",
     "23503": "foreign_key",
     "23514": "check",
+    "23P01": "check",
     "23502": "not_null",
 }
 
@@ -472,8 +473,8 @@ _PG_INTEGRITY: dict[str, IntegrityKind] = {
 _MSSQL_NATIVE_ERROR = re.compile(r"\((\d+)\) \(SQL\w*\)")
 _MSSQL_CONSTRAINT = re.compile(r"(?:constraint|unique index|rule) ['\"]([^'\"]+)['\"]")
 
-# The error number a trigger raises when a write would put a row in a view the
-# schema keeps empty; it names the view as the broken rule.
+# The error number a trigger raises when a write breaks a schema rule (a view
+# kept empty, or periods kept apart); it names the broken rule.
 _MSSQL_RULE_ERROR = 51001
 
 

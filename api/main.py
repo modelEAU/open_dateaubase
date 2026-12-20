@@ -258,6 +258,18 @@ _CONSTRAINT_MEANINGS = {
     "vw_RedundantProcedureLinks": (
         "This procedure is already linked to this equipment model for every organization."
     ),
+    "EX_ChannelPortHistory_NoOverlap": (
+        "A channel has one port record at a time; its port periods do not overlap."
+    ),
+    "EX_DASLocationHistory_NoOverlap": (
+        "A data acquisition system is at one site at a time; its location periods do not overlap."
+    ),
+    "EX_EquipmentLocationHistory_NoOverlap": (
+        "A piece of equipment is at one sampling point at a time; its location periods do not overlap."
+    ),
+    "EX_EquipmentWiringHistory_NoOverlap": (
+        "A piece of equipment is wired to one interface at a time; its wiring periods do not overlap."
+    ),
 }
 
 @app.exception_handler(IntegrityViolation)

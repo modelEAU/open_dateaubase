@@ -1,6 +1,6 @@
 -- Baseline CREATE script for schema v2.11.0
 -- Platform: mssql
--- Generated: 2026-12-20 22:50:14 UTC
+-- Generated: 2026-12-20 22:55:00 UTC
 
 CREATE TABLE [dbo].[AnnotationKind] (
     [AnnotationKind_ID] INT NOT NULL,
@@ -1477,6 +1477,53 @@ ALTER TABLE [dbo].[ValueVector] ADD CONSTRAINT [FK_ValueVector_ObservationKind] 
 ALTER TABLE [dbo].[Watershed] ADD CONSTRAINT [FK_Watershed_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
 ALTER TABLE [dbo].[Watershed] ADD CONSTRAINT [FK_Watershed_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
 ALTER TABLE [dbo].[Watershed] ADD CONSTRAINT [FK_Watershed_ParentWatershed_ID] FOREIGN KEY ([OrgId], [ParentWatershed_ID]) REFERENCES [dbo].[Watershed] ([OrgId], [Watershed_ID]);
+
+-- Periods that must not overlap
+GO
+CREATE OR ALTER TRIGGER [dbo].[EX_ChannelPortHistory_NoOverlap] ON [dbo].[ChannelPortHistory]
+AFTER INSERT, UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM inserted AS i JOIN [dbo].[ChannelPortHistory] AS t WITH (UPDLOCK, HOLDLOCK)
+        ON t.[Channel_ID] = i.[Channel_ID] AND NOT (t.[ChannelPortHistory_ID] = i.[ChannelPortHistory_ID])
+        WHERE (i.[ValidTo] IS NULL OR t.[ValidFrom] < i.[ValidTo]) AND (t.[ValidTo] IS NULL OR i.[ValidFrom] < t.[ValidTo]))
+        THROW 51001, N'The rule "EX_ChannelPortHistory_NoOverlap" was broken: A channel has one port record at a time; its port periods do not overlap.', 1;
+END;
+GO
+CREATE OR ALTER TRIGGER [dbo].[EX_DASLocationHistory_NoOverlap] ON [dbo].[DASLocationHistory]
+AFTER INSERT, UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM inserted AS i JOIN [dbo].[DASLocationHistory] AS t WITH (UPDLOCK, HOLDLOCK)
+        ON t.[DataAcquisitionSystem_ID] = i.[DataAcquisitionSystem_ID] AND NOT (t.[DASLocationHistory_ID] = i.[DASLocationHistory_ID])
+        WHERE (i.[ValidTo] IS NULL OR t.[ValidFrom] < i.[ValidTo]) AND (t.[ValidTo] IS NULL OR i.[ValidFrom] < t.[ValidTo]))
+        THROW 51001, N'The rule "EX_DASLocationHistory_NoOverlap" was broken: A data acquisition system is at one site at a time; its location periods do not overlap.', 1;
+END;
+GO
+CREATE OR ALTER TRIGGER [dbo].[EX_EquipmentLocationHistory_NoOverlap] ON [dbo].[EquipmentLocationHistory]
+AFTER INSERT, UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM inserted AS i JOIN [dbo].[EquipmentLocationHistory] AS t WITH (UPDLOCK, HOLDLOCK)
+        ON t.[Equipment_ID] = i.[Equipment_ID] AND NOT (t.[EquipmentLocationHistory_ID] = i.[EquipmentLocationHistory_ID])
+        WHERE (i.[ValidTo] IS NULL OR t.[ValidFrom] < i.[ValidTo]) AND (t.[ValidTo] IS NULL OR i.[ValidFrom] < t.[ValidTo]))
+        THROW 51001, N'The rule "EX_EquipmentLocationHistory_NoOverlap" was broken: A piece of equipment is at one sampling point at a time; its location periods do not overlap.', 1;
+END;
+GO
+CREATE OR ALTER TRIGGER [dbo].[EX_EquipmentWiringHistory_NoOverlap] ON [dbo].[EquipmentWiringHistory]
+AFTER INSERT, UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM inserted AS i JOIN [dbo].[EquipmentWiringHistory] AS t WITH (UPDLOCK, HOLDLOCK)
+        ON t.[Equipment_ID] = i.[Equipment_ID] AND NOT (t.[EquipmentWiringHistory_ID] = i.[EquipmentWiringHistory_ID])
+        WHERE (i.[ValidTo] IS NULL OR t.[ValidFrom] < i.[ValidTo]) AND (t.[ValidTo] IS NULL OR i.[ValidFrom] < t.[ValidTo]))
+        THROW 51001, N'The rule "EX_EquipmentWiringHistory_NoOverlap" was broken: A piece of equipment is wired to one interface at a time; its wiring periods do not overlap.', 1;
+END;
+GO
 
 -- Views
 GO

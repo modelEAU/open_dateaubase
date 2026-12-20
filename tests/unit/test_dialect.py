@@ -138,3 +138,19 @@ def test_other_sql_server_errors_are_database_errors():
         conn.execute("INSERT ...")
     assert not isinstance(raised.value, IntegrityViolation)
     assert "block predicate" in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("sqlstate", "kind"),
+    [("23505", "unique"), ("23503", "foreign_key"), ("23514", "check"), ("23P01", "check"), ("23502", "not_null")],
+)
+def test_postgres_integrity_errors_are_classified(sqlstate, kind):
+    class PgError(Exception):
+        pass
+
+    orig = PgError("violates EX_T_NoOverlap")
+    orig.sqlstate = sqlstate  # type: ignore[attr-defined]
+    orig.diag = MagicMock(constraint_name="EX_T_NoOverlap")  # type: ignore[attr-defined]
+    with pytest.raises(IntegrityViolation) as raised:
+        _failing("postgres", orig).execute("INSERT ...")
+    assert (raised.value.kind, raised.value.constraint) == (kind, "EX_T_NoOverlap")

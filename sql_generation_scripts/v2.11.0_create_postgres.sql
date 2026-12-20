@@ -1,12 +1,14 @@
 -- Baseline CREATE script for schema v2.11.0
 -- Platform: postgres
--- Generated: 2026-12-20 21:52:56 UTC
+-- Generated: 2026-12-20 22:55:05 UTC
 
 CREATE SCHEMA IF NOT EXISTS "dbo";
 
 CREATE OR REPLACE FUNCTION "dbo"."utf8_sha256"(value text) RETURNS bytea
     LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
     AS $$ SELECT sha256(convert_to(value, 'UTF8')) $$;
+
+CREATE EXTENSION IF NOT EXISTS btree_gist;
 
 CREATE TABLE "dbo"."AnnotationKind" (
     "AnnotationKind_ID" INTEGER NOT NULL,
@@ -1483,6 +1485,12 @@ ALTER TABLE "dbo"."ValueVector" ADD CONSTRAINT "FK_ValueVector_ObservationKind" 
 ALTER TABLE "dbo"."Watershed" ADD CONSTRAINT "FK_Watershed_OrgId" FOREIGN KEY ("OrgId") REFERENCES "dbo"."Organization" ("Organization_ID");
 ALTER TABLE "dbo"."Watershed" ADD CONSTRAINT "FK_Watershed_OwnerAccount_ID" FOREIGN KEY ("OwnerAccount_ID") REFERENCES "dbo"."UserAccount" ("UserAccount_ID");
 ALTER TABLE "dbo"."Watershed" ADD CONSTRAINT "FK_Watershed_ParentWatershed_ID" FOREIGN KEY ("OrgId", "ParentWatershed_ID") REFERENCES "dbo"."Watershed" ("OrgId", "Watershed_ID");
+
+-- Periods that must not overlap
+ALTER TABLE "dbo"."ChannelPortHistory" ADD CONSTRAINT "EX_ChannelPortHistory_NoOverlap" EXCLUDE USING gist ("Channel_ID" WITH =, tsrange("ValidFrom", "ValidTo") WITH &&);
+ALTER TABLE "dbo"."DASLocationHistory" ADD CONSTRAINT "EX_DASLocationHistory_NoOverlap" EXCLUDE USING gist ("DataAcquisitionSystem_ID" WITH =, tsrange("ValidFrom", "ValidTo") WITH &&);
+ALTER TABLE "dbo"."EquipmentLocationHistory" ADD CONSTRAINT "EX_EquipmentLocationHistory_NoOverlap" EXCLUDE USING gist ("Equipment_ID" WITH =, tsrange("ValidFrom", "ValidTo") WITH &&);
+ALTER TABLE "dbo"."EquipmentWiringHistory" ADD CONSTRAINT "EX_EquipmentWiringHistory_NoOverlap" EXCLUDE USING gist ("Equipment_ID" WITH =, tsrange("ValidFrom", "ValidTo") WITH &&);
 
 -- Views
 CREATE OR REPLACE VIEW "dbo"."vw_BinnedValuesOffAxis" AS

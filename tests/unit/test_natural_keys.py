@@ -34,6 +34,14 @@ NATURAL_KEYS: list[tuple[str, str, list[str], bool]] = [
     ("ChannelPortHistory", "UQ_ChannelPortHistory_Start", ["Channel_ID", "ValidFrom"], False),
 ]
 
+# (table, rule name, subject column) for histories whose periods never overlap
+NO_OVERLAP: list[tuple[str, str, str]] = [
+    ("EquipmentWiringHistory", "EX_EquipmentWiringHistory_NoOverlap", "Equipment_ID"),
+    ("EquipmentLocationHistory", "EX_EquipmentLocationHistory_NoOverlap", "Equipment_ID"),
+    ("DASLocationHistory", "EX_DASLocationHistory_NoOverlap", "DataAcquisitionSystem_ID"),
+    ("ChannelPortHistory", "EX_ChannelPortHistory_NoOverlap", "Channel_ID"),
+]
+
 
 @pytest.fixture(scope="module")
 def schema() -> dict[str, dict]:
@@ -76,6 +84,21 @@ def test_the_natural_key_is_rendered_on_both_platforms(schema, table, name, colu
 
 @pytest.mark.parametrize(("table", "name", "columns", "nulls_equal"), NATURAL_KEYS)
 def test_a_duplicate_is_explained_to_the_user(table, name, columns, nulls_equal):
+    assert name in _CONSTRAINT_MEANINGS
+
+
+@pytest.mark.parametrize(("table", "name", "subject"), NO_OVERLAP)
+def test_a_history_keeps_its_periods_apart_on_both_platforms(schema, table, name, subject):
+    (rule,) = schema[table]["table"]["no_overlap"]
+    assert (rule["name"], rule["partition_by"], rule["period"]) == (name, [subject], ["ValidFrom", "ValidTo"])
+    mssql = render_create_script(schema, version="0.0.0", platform="mssql")
+    postgres = render_create_script(schema, version="0.0.0", platform="postgres")
+    assert f"CREATE OR ALTER TRIGGER [dbo].[{name}] ON [dbo].[{table}]" in mssql
+    assert f'ADD CONSTRAINT "{name}" EXCLUDE USING gist ("{subject}" WITH =, tsrange("ValidFrom", "ValidTo") WITH &&);' in postgres
+
+
+@pytest.mark.parametrize(("table", "name", "subject"), NO_OVERLAP)
+def test_an_overlap_is_explained_to_the_user(table, name, subject):
     assert name in _CONSTRAINT_MEANINGS
 
 

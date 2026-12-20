@@ -89,3 +89,9 @@ table:
       expression:
         mssql: "[ValidTo] IS NULL OR [ValidTo] > [ValidFrom]"
         postgres: '"ValidTo" IS NULL OR "ValidTo" > "ValidFrom"'
+
+  no_overlap:
+    - name: EX_ChannelPortHistory_NoOverlap
+      partition_by: [Channel_ID]
+      period: [ValidFrom, ValidTo]
+      message: "A channel has one port record at a time; its port periods do not overlap."

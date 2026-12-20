@@ -1067,8 +1067,10 @@ def render_drop_view(view_name: str, view_dict: dict, platform: str) -> str:
     return f"DROP VIEW {full_view};"
 
 
-# SQL Server error number a broken ``must_stay_empty`` rule raises; PostgreSQL
-# raises SQLSTATE 23514 (check_violation) naming the view as the constraint.
+# SQL Server error number a broken ``must_stay_empty`` or ``no_overlap`` rule
+# raises. On PostgreSQL a broken ``must_stay_empty`` rule raises SQLSTATE 23514
+# (check_violation) naming the view as the constraint, and a ``no_overlap``
+# rule is an exclusion constraint (23P01).
 RULE_ERROR = 51001
 
 

@@ -31,7 +31,10 @@
 -- lab panels, binning axes, acquisition systems and sampling points are unique
 -- by name; a name used more than once is numbered "Name (2)", "Name (3)" in
 -- creation order. Annotations and history rows are unique by subject and start;
--- duplicates of those stop the migration on the index that refuses them.
+-- duplicates of those stop the migration on the index that refuses them. A
+-- history row recorded twice, identical in every column, is kept once; history
+-- periods of one subject that overlap stop the migration, and triggers keep
+-- them apart from then on.
 --
 -- An equipment needs an identifier, unique within its organization; a site
 -- needs a name, unique within its organization; an equipment model needs a
@@ -261,6 +264,47 @@ BEGIN
         N'Rows recorded more than once: ' + @duplicated
         + N'. Each group shares one identifier (equipment, per organization) or one manufacturer and model name;'
         + N' merge or rename them, then migrate again.', 2048);
+    THROW 51000, @message, 1;
+END
+GO
+
+-- A history row recorded twice, identical in every column, is one period: keep the first.
+DELETE d FROM [dbo].[ChannelPortHistory] AS d WHERE EXISTS (
+    SELECT 1 FROM [dbo].[ChannelPortHistory] AS k WHERE k.[ChannelPortHistory_ID] < d.[ChannelPortHistory_ID]
+    AND EXISTS (SELECT k.[Channel_ID], k.[SignalInterfacePort_ID], k.[ValidFrom], k.[ValidTo], k.[GatingNote], k.[OrgId] INTERSECT SELECT d.[Channel_ID], d.[SignalInterfacePort_ID], d.[ValidFrom], d.[ValidTo], d.[GatingNote], d.[OrgId]));
+DELETE d FROM [dbo].[DASLocationHistory] AS d WHERE EXISTS (
+    SELECT 1 FROM [dbo].[DASLocationHistory] AS k WHERE k.[DASLocationHistory_ID] < d.[DASLocationHistory_ID]
+    AND EXISTS (SELECT k.[DataAcquisitionSystem_ID], k.[Site_ID], k.[Campaign_ID], k.[ValidFrom], k.[ValidTo], k.[Notes], k.[OrgId] INTERSECT SELECT d.[DataAcquisitionSystem_ID], d.[Site_ID], d.[Campaign_ID], d.[ValidFrom], d.[ValidTo], d.[Notes], d.[OrgId]));
+DELETE d FROM [dbo].[EquipmentLocationHistory] AS d WHERE EXISTS (
+    SELECT 1 FROM [dbo].[EquipmentLocationHistory] AS k WHERE k.[EquipmentLocationHistory_ID] < d.[EquipmentLocationHistory_ID]
+    AND EXISTS (SELECT k.[Equipment_ID], k.[SamplingPoint_ID], k.[ValidFrom], k.[ValidTo], k.[Campaign_ID], k.[Notes], k.[OrgId] INTERSECT SELECT d.[Equipment_ID], d.[SamplingPoint_ID], d.[ValidFrom], d.[ValidTo], d.[Campaign_ID], d.[Notes], d.[OrgId]));
+DELETE d FROM [dbo].[EquipmentWiringHistory] AS d WHERE EXISTS (
+    SELECT 1 FROM [dbo].[EquipmentWiringHistory] AS k WHERE k.[EquipmentWiringHistory_ID] < d.[EquipmentWiringHistory_ID]
+    AND EXISTS (SELECT k.[Equipment_ID], k.[SignalInterface_ID], k.[SignalInterfacePort_ID], k.[ValidFrom], k.[ValidTo], k.[Note], k.[OrgId] INTERSECT SELECT d.[Equipment_ID], d.[SignalInterface_ID], d.[SignalInterfacePort_ID], d.[ValidFrom], d.[ValidTo], d.[Note], d.[OrgId]));
+GO
+
+DECLARE @overlapping NVARCHAR(MAX) = (
+    SELECT STRING_AGG(CONCAT([tbl], N' ', [first], N' and ', [second]), N', ') WITHIN GROUP (ORDER BY [tbl], [first], [second])
+    FROM (
+        SELECT N'ChannelPortHistory' AS [tbl], a.[ChannelPortHistory_ID] AS [first], b.[ChannelPortHistory_ID] AS [second]
+        FROM [dbo].[ChannelPortHistory] AS a JOIN [dbo].[ChannelPortHistory] AS b ON b.[Channel_ID] = a.[Channel_ID] AND b.[ChannelPortHistory_ID] > a.[ChannelPortHistory_ID]
+        WHERE (a.[ValidTo] IS NULL OR b.[ValidFrom] < a.[ValidTo]) AND (b.[ValidTo] IS NULL OR a.[ValidFrom] < b.[ValidTo])
+        UNION ALL SELECT N'DASLocationHistory', a.[DASLocationHistory_ID], b.[DASLocationHistory_ID]
+        FROM [dbo].[DASLocationHistory] AS a JOIN [dbo].[DASLocationHistory] AS b ON b.[DataAcquisitionSystem_ID] = a.[DataAcquisitionSystem_ID] AND b.[DASLocationHistory_ID] > a.[DASLocationHistory_ID]
+        WHERE (a.[ValidTo] IS NULL OR b.[ValidFrom] < a.[ValidTo]) AND (b.[ValidTo] IS NULL OR a.[ValidFrom] < b.[ValidTo])
+        UNION ALL SELECT N'EquipmentLocationHistory', a.[EquipmentLocationHistory_ID], b.[EquipmentLocationHistory_ID]
+        FROM [dbo].[EquipmentLocationHistory] AS a JOIN [dbo].[EquipmentLocationHistory] AS b ON b.[Equipment_ID] = a.[Equipment_ID] AND b.[EquipmentLocationHistory_ID] > a.[EquipmentLocationHistory_ID]
+        WHERE (a.[ValidTo] IS NULL OR b.[ValidFrom] < a.[ValidTo]) AND (b.[ValidTo] IS NULL OR a.[ValidFrom] < b.[ValidTo])
+        UNION ALL SELECT N'EquipmentWiringHistory', a.[EquipmentWiringHistory_ID], b.[EquipmentWiringHistory_ID]
+        FROM [dbo].[EquipmentWiringHistory] AS a JOIN [dbo].[EquipmentWiringHistory] AS b ON b.[Equipment_ID] = a.[Equipment_ID] AND b.[EquipmentWiringHistory_ID] > a.[EquipmentWiringHistory_ID]
+        WHERE (a.[ValidTo] IS NULL OR b.[ValidFrom] < a.[ValidTo]) AND (b.[ValidTo] IS NULL OR a.[ValidFrom] < b.[ValidTo])
+    ) AS pairs
+);
+IF @overlapping IS NOT NULL
+BEGIN
+    DECLARE @message NVARCHAR(2048) = LEFT(
+        N'History rows whose periods overlap: ' + @overlapping
+        + N'. A subject has one record at a time; close or correct the overlapping periods, then migrate again.', 2048);
     THROW 51000, @message, 1;
 END
 GO
@@ -951,6 +995,54 @@ GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_ChannelPortHistory_Start' AND [object_id] = OBJECT_ID(N'dbo.ChannelPortHistory'))
     CREATE UNIQUE INDEX [UQ_ChannelPortHistory_Start] ON [dbo].[ChannelPortHistory] ([Channel_ID], [ValidFrom]);
+GO
+
+CREATE OR ALTER TRIGGER [dbo].[EX_ChannelPortHistory_NoOverlap] ON [dbo].[ChannelPortHistory]
+AFTER INSERT, UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM inserted AS i JOIN [dbo].[ChannelPortHistory] AS t WITH (UPDLOCK, HOLDLOCK)
+        ON t.[Channel_ID] = i.[Channel_ID] AND NOT (t.[ChannelPortHistory_ID] = i.[ChannelPortHistory_ID])
+        WHERE (i.[ValidTo] IS NULL OR t.[ValidFrom] < i.[ValidTo]) AND (t.[ValidTo] IS NULL OR i.[ValidFrom] < t.[ValidTo]))
+        THROW 51001, N'The rule "EX_ChannelPortHistory_NoOverlap" was broken: A channel has one port record at a time; its port periods do not overlap.', 1;
+END;
+GO
+
+CREATE OR ALTER TRIGGER [dbo].[EX_DASLocationHistory_NoOverlap] ON [dbo].[DASLocationHistory]
+AFTER INSERT, UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM inserted AS i JOIN [dbo].[DASLocationHistory] AS t WITH (UPDLOCK, HOLDLOCK)
+        ON t.[DataAcquisitionSystem_ID] = i.[DataAcquisitionSystem_ID] AND NOT (t.[DASLocationHistory_ID] = i.[DASLocationHistory_ID])
+        WHERE (i.[ValidTo] IS NULL OR t.[ValidFrom] < i.[ValidTo]) AND (t.[ValidTo] IS NULL OR i.[ValidFrom] < t.[ValidTo]))
+        THROW 51001, N'The rule "EX_DASLocationHistory_NoOverlap" was broken: A data acquisition system is at one site at a time; its location periods do not overlap.', 1;
+END;
+GO
+
+CREATE OR ALTER TRIGGER [dbo].[EX_EquipmentLocationHistory_NoOverlap] ON [dbo].[EquipmentLocationHistory]
+AFTER INSERT, UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM inserted AS i JOIN [dbo].[EquipmentLocationHistory] AS t WITH (UPDLOCK, HOLDLOCK)
+        ON t.[Equipment_ID] = i.[Equipment_ID] AND NOT (t.[EquipmentLocationHistory_ID] = i.[EquipmentLocationHistory_ID])
+        WHERE (i.[ValidTo] IS NULL OR t.[ValidFrom] < i.[ValidTo]) AND (t.[ValidTo] IS NULL OR i.[ValidFrom] < t.[ValidTo]))
+        THROW 51001, N'The rule "EX_EquipmentLocationHistory_NoOverlap" was broken: A piece of equipment is at one sampling point at a time; its location periods do not overlap.', 1;
+END;
+GO
+
+CREATE OR ALTER TRIGGER [dbo].[EX_EquipmentWiringHistory_NoOverlap] ON [dbo].[EquipmentWiringHistory]
+AFTER INSERT, UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM inserted AS i JOIN [dbo].[EquipmentWiringHistory] AS t WITH (UPDLOCK, HOLDLOCK)
+        ON t.[Equipment_ID] = i.[Equipment_ID] AND NOT (t.[EquipmentWiringHistory_ID] = i.[EquipmentWiringHistory_ID])
+        WHERE (i.[ValidTo] IS NULL OR t.[ValidFrom] < i.[ValidTo]) AND (t.[ValidTo] IS NULL OR i.[ValidFrom] < t.[ValidTo]))
+        THROW 51001, N'The rule "EX_EquipmentWiringHistory_NoOverlap" was broken: A piece of equipment is wired to one interface at a time; its wiring periods do not overlap.', 1;
+END;
 GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Watershed_Name' AND [object_id] = OBJECT_ID(N'dbo.Watershed'))
