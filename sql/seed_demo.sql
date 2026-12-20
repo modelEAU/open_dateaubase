@@ -554,9 +554,15 @@ IF (SELECT COUNT(*) FROM [dbo].[SignalInterface]
                      N'TEST_pilEAUTE_PLC', N'TEST_ felinoscope-SI-01')) <> 6
     RAISERROR('seed_demo: importer signal interfaces not created', 16, 1);
 
-INSERT INTO [dbo].[EquipmentModel] ([EquipmentModel], [Manufacturer], [Method])
-VALUES (N'SOLITAX sc', N'Hach', N'Scattered light 90° + back-scatter');
-SET @EM_Turb = SCOPE_IDENTITY();
+-- The model catalog is shared by every organization: reuse the model if it is there.
+SET @EM_Turb = (SELECT [EquipmentModel_ID] FROM [dbo].[EquipmentModel]
+                WHERE [Manufacturer] = N'Hach' AND [EquipmentModel] = N'SOLITAX sc');
+IF @EM_Turb IS NULL
+BEGIN
+    INSERT INTO [dbo].[EquipmentModel] ([EquipmentModel], [Manufacturer], [Method])
+    VALUES (N'SOLITAX sc', N'Hach', N'Scattered light 90° + back-scatter');
+    SET @EM_Turb = SCOPE_IDENTITY();
+END
 
 INSERT INTO [dbo].[Equipment] ([EquipmentModel_ID], [Identifier], [SerialNumber], [Owner])
 VALUES (@EM_Turb, N'TEST_Turb-001', N'T001-2026', N'modelEAU Lab');

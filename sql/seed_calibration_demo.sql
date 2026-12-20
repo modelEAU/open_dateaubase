@@ -82,8 +82,8 @@ INSERT INTO [dbo].[Value] ([Observation_ID], [Value], [QualityCode]) VALUES (@Ob
 SET @HighObs = @Obs;
 
 -- Handheld reference meter.
-INSERT INTO [dbo].[EquipmentModel] ([EquipmentModel], [Manufacturer], [Method]) VALUES (N'HQ40d', N'Hach', N'Portable ISE meter');
-SET @EM = SCOPE_IDENTITY();
+SET @EM = (SELECT [EquipmentModel_ID] FROM [dbo].[EquipmentModel] WHERE [Manufacturer] = N'Hach' AND [EquipmentModel] = N'HQ40d');
+IF @EM IS NULL BEGIN INSERT INTO [dbo].[EquipmentModel] ([EquipmentModel], [Manufacturer], [Method]) VALUES (N'HQ40d', N'Hach', N'Portable ISE meter'); SET @EM = SCOPE_IDENTITY(); END
 INSERT INTO [dbo].[Equipment] ([EquipmentModel_ID], [Identifier], [SerialNumber], [Owner]) VALUES (@EM, N'TEST_NH4-Meter-01', N'HQ40D-2025-01', N'modelEAU Lab');
 SET @MeterEQ = SCOPE_IDENTITY();
 
@@ -143,8 +143,8 @@ INSERT INTO @Ref VALUES (N'meter', '2026-07-14T11:00:00', @Obs, @Exp);
 DECLARE @EQ_A INT, @CH_A INT;
 INSERT INTO [dbo].[SignalInterface] ([DataAcquisitionSystem_ID], [Name], [Manufacturer]) VALUES (@DAS, N'TEST_NH4-A-SI', N'Hach');
 SET @SI = SCOPE_IDENTITY();
-INSERT INTO [dbo].[EquipmentModel] ([EquipmentModel], [Manufacturer], [Method]) VALUES (N'NH4D sc', N'Hach', N'Ammonium ISE with potassium compensation');
-SET @EM = SCOPE_IDENTITY();
+SET @EM = (SELECT [EquipmentModel_ID] FROM [dbo].[EquipmentModel] WHERE [Manufacturer] = N'Hach' AND [EquipmentModel] = N'NH4D sc');
+IF @EM IS NULL BEGIN INSERT INTO [dbo].[EquipmentModel] ([EquipmentModel], [Manufacturer], [Method]) VALUES (N'NH4D sc', N'Hach', N'Ammonium ISE with potassium compensation'); SET @EM = SCOPE_IDENTITY(); END
 INSERT INTO [dbo].[Equipment] ([EquipmentModel_ID], [Identifier], [SerialNumber], [Owner]) VALUES (@EM, N'TEST_NH4-A', N'NH4A-2025-01', N'modelEAU Lab');
 SET @EQ_A = SCOPE_IDENTITY();
 INSERT INTO [dbo].[CampaignEquipment] ([Campaign_ID], [Equipment_ID]) VALUES (@Camp, @EQ_A);
@@ -337,8 +337,8 @@ DROP TABLE #sig_A;
 DECLARE @EQ_B INT, @CH_B INT;
 INSERT INTO [dbo].[SignalInterface] ([DataAcquisitionSystem_ID], [Name], [Manufacturer]) VALUES (@DAS, N'TEST_NH4-B-SI', N'Xylem WTW');
 SET @SI = SCOPE_IDENTITY();
-INSERT INTO [dbo].[EquipmentModel] ([EquipmentModel], [Manufacturer], [Method]) VALUES (N'VARiON Plus 700 IQ', N'Xylem WTW', N'Ammonium ISE');
-SET @EM = SCOPE_IDENTITY();
+SET @EM = (SELECT [EquipmentModel_ID] FROM [dbo].[EquipmentModel] WHERE [Manufacturer] = N'Xylem WTW' AND [EquipmentModel] = N'VARiON Plus 700 IQ');
+IF @EM IS NULL BEGIN INSERT INTO [dbo].[EquipmentModel] ([EquipmentModel], [Manufacturer], [Method]) VALUES (N'VARiON Plus 700 IQ', N'Xylem WTW', N'Ammonium ISE'); SET @EM = SCOPE_IDENTITY(); END
 INSERT INTO [dbo].[Equipment] ([EquipmentModel_ID], [Identifier], [SerialNumber], [Owner]) VALUES (@EM, N'TEST_NH4-B', N'NH4B-2025-01', N'modelEAU Lab');
 SET @EQ_B = SCOPE_IDENTITY();
 INSERT INTO [dbo].[CampaignEquipment] ([Campaign_ID], [Equipment_ID]) VALUES (@Camp, @EQ_B);

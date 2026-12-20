@@ -371,8 +371,8 @@ INSERT INTO [dbo].[Value] ([Observation_ID], [Value], [QualityCode]) VALUES (@Ob
 SET @{name.capitalize()}Obs = @Obs;
 """)
     out.append("""-- Handheld reference meter.
-INSERT INTO [dbo].[EquipmentModel] ([EquipmentModel], [Manufacturer], [Method]) VALUES (N'HQ40d', N'Hach', N'Portable ISE meter');
-SET @EM = SCOPE_IDENTITY();
+SET @EM = (SELECT [EquipmentModel_ID] FROM [dbo].[EquipmentModel] WHERE [Manufacturer] = N'Hach' AND [EquipmentModel] = N'HQ40d');
+IF @EM IS NULL BEGIN INSERT INTO [dbo].[EquipmentModel] ([EquipmentModel], [Manufacturer], [Method]) VALUES (N'HQ40d', N'Hach', N'Portable ISE meter'); SET @EM = SCOPE_IDENTITY(); END
 INSERT INTO [dbo].[Equipment] ([EquipmentModel_ID], [Identifier], [SerialNumber], [Owner]) VALUES (@EM, N'TEST_NH4-Meter-01', N'HQ40D-2025-01', N'modelEAU Lab');
 SET @MeterEQ = SCOPE_IDENTITY();
 """)
@@ -410,8 +410,8 @@ def _emit_sensor(out: list[str], run: SensorRun) -> None:
 DECLARE @EQ_{spec.key} INT, @CH_{spec.key} INT;
 INSERT INTO [dbo].[SignalInterface] ([DataAcquisitionSystem_ID], [Name], [Manufacturer]) VALUES (@DAS, N'{tag}-SI', N'{spec.manufacturer}');
 SET @SI = SCOPE_IDENTITY();
-INSERT INTO [dbo].[EquipmentModel] ([EquipmentModel], [Manufacturer], [Method]) VALUES (N'{spec.model}', N'{spec.manufacturer}', N'{spec.method}');
-SET @EM = SCOPE_IDENTITY();
+SET @EM = (SELECT [EquipmentModel_ID] FROM [dbo].[EquipmentModel] WHERE [Manufacturer] = N'{spec.manufacturer}' AND [EquipmentModel] = N'{spec.model}');
+IF @EM IS NULL BEGIN INSERT INTO [dbo].[EquipmentModel] ([EquipmentModel], [Manufacturer], [Method]) VALUES (N'{spec.model}', N'{spec.manufacturer}', N'{spec.method}'); SET @EM = SCOPE_IDENTITY(); END
 INSERT INTO [dbo].[Equipment] ([EquipmentModel_ID], [Identifier], [SerialNumber], [Owner]) VALUES (@EM, N'{tag}', N'{spec.serial}', N'modelEAU Lab');
 SET @EQ_{spec.key} = SCOPE_IDENTITY();
 INSERT INTO [dbo].[CampaignEquipment] ([Campaign_ID], [Equipment_ID]) VALUES (@Camp, @EQ_{spec.key});

@@ -203,10 +203,15 @@ DROP TABLE #fe;
 -- ------------------------------------------------------------
 DECLARE @EM_Sonde INT, @EQ_Sonde INT, @SI3_ID INT, @CH_SondeDO INT, @CH_SondePH INT, @CH_SondeT INT;
 
-INSERT INTO [dbo].[EquipmentModel] ([EquipmentModel], [Manufacturer], [Method])
-VALUES (N'EXO2', N'YSI', N'Multiparameter sonde: optical dissolved oxygen, pH glass electrode, thermistor');
-SET @EM_Sonde = SCOPE_IDENTITY();
-INSERT INTO [dbo].[EquipmentModelHasParameter] ([EquipmentModel_ID], [Parameter_ID]) VALUES (@EM_Sonde, 8), (@EM_Sonde, 3), (@EM_Sonde, 4);
+-- The model catalog is shared by every organization: reuse the model if it is there.
+SET @EM_Sonde = (SELECT [EquipmentModel_ID] FROM [dbo].[EquipmentModel] WHERE [Manufacturer] = N'YSI' AND [EquipmentModel] = N'EXO2');
+IF @EM_Sonde IS NULL
+BEGIN
+    INSERT INTO [dbo].[EquipmentModel] ([EquipmentModel], [Manufacturer], [Method])
+    VALUES (N'EXO2', N'YSI', N'Multiparameter sonde: optical dissolved oxygen, pH glass electrode, thermistor');
+    SET @EM_Sonde = SCOPE_IDENTITY();
+    INSERT INTO [dbo].[EquipmentModelHasParameter] ([EquipmentModel_ID], [Parameter_ID]) VALUES (@EM_Sonde, 8), (@EM_Sonde, 3), (@EM_Sonde, 4);
+END
 
 INSERT INTO [dbo].[Equipment] ([EquipmentModel_ID], [Identifier], [SerialNumber], [Owner], [PurchaseDate])
 VALUES (@EM_Sonde, N'TEST_Sonde-01', N'EXO-2026-17', N'modelEAU Lab', '2026-07-20');
