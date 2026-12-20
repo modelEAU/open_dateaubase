@@ -205,3 +205,35 @@ class TestSharedWhenUnowned:
         rls = {"shared_when_unowned": True, "shared_read": {"columns": ["Method_ID"], "exists": "SELECT 1"}}
         errors = validate_schema(self._owned(True, rls))
         assert any("cannot combine" in e for e in errors)
+
+
+class TestViewRule:
+    @staticmethod
+    def _errors(rule: dict) -> list[str]:
+        from tools.schema_migrate.validate import validate_views
+
+        view = {
+            "name": "vw_Bad",
+            "view_definition": "SELECT 1 AS K",
+            "columns": [{"name": "K", "sql_data_type": "INT"}],
+            "must_stay_empty": rule,
+        }
+        return validate_views({"vw_Bad": {"view": view}})
+
+    def test_a_complete_rule_is_valid(self):
+        rule = {"message": "m", "checked_on": [{"table": "T", "events": ["insert", "delete"], "match": ["K"]}]}
+        assert self._errors(rule) == []
+
+    @pytest.mark.parametrize(
+        "rule, fragment",
+        [
+            ({"checked_on": [{"table": "T", "events": ["insert"], "match": ["K"]}]}, "message is required"),
+            ({"message": "m", "checked_on": []}, "at least one table"),
+            ({"message": "m", "checked_on": [{"table": "T", "events": ["truncate"], "match": ["K"]}]}, "'events' must list"),
+            ({"message": "m", "checked_on": [{"table": "T", "events": ["update", "insert"], "match": ["K"]}]}, "in the order"),
+            ({"message": "m", "checked_on": [{"table": "T", "events": ["insert"], "match": []}]}, "'match' must name"),
+            ({"message": "m", "checked_on": [{"table": "T", "events": ["insert"], "match": ["X"]}]}, "'X' is not a column"),
+        ],
+    )
+    def test_an_incomplete_rule_is_rejected(self, rule, fragment):
+        assert any(fragment in e for e in self._errors(rule))

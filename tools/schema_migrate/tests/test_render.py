@@ -4,10 +4,13 @@ import pytest
 
 from tools.schema_migrate.diff import SchemaDiff, diff_schemas, diff_views
 from tools.schema_migrate.render import (
+    RULE_ERROR,
     _render_create_index,
     render_column_def,
     render_column_type,
+    render_create_script_with_views,
     render_migration,
+    render_view_triggers,
 )
 
 
@@ -480,6 +483,76 @@ class TestViewMigration:
         )
         assert "DROP VIEW [dbo].[vw_New];" in rbk
         assert "SELECT 1 AS X" in rbk  # restored old vw_Old definition
+
+
+def _ruled_view(name: str, checked_on: list[dict]) -> dict:
+    view = _view(name, "SELECT 1 AS K")
+    view["view"]["must_stay_empty"] = {"message": "No 'bad' rows.", "checked_on": checked_on}
+    return view
+
+
+class TestViewRules:
+    rule = _ruled_view(
+        "vw_Bad",
+        [
+            {"table": "T", "events": ["insert", "update"], "match": ["K"]},
+            {"table": "U", "events": ["delete"], "match": ["K"]},
+        ],
+    )
+
+    def test_sql_server_rejects_writes_that_put_rows_in_the_view(self):
+        t, u = render_view_triggers("vw_Bad", self.rule, "mssql")
+        assert "CREATE OR ALTER TRIGGER [dbo].[TR_T_Bad] ON [dbo].[T]\nAFTER INSERT, UPDATE" in t
+        assert "FROM inserted AS c WHERE c.[K] = v.[K]" in t
+        assert f"THROW {RULE_ERROR}, N'The rule \"vw_Bad\" was broken: No ''bad'' rows.'" in t
+        assert "AFTER DELETE" in u
+        assert "inserted" not in u and "FROM deleted AS c" in u
+
+    def test_postgres_checks_each_event_at_statement_level_with_transition_tables(self):
+        stmts = render_view_triggers("vw_Bad", self.rule, "postgres")
+        assert stmts[0].startswith('CREATE OR REPLACE FUNCTION "dbo"."fn_TR_T_Bad"() RETURNS trigger')
+        assert "ERRCODE = 'check_violation', CONSTRAINT = 'vw_Bad'" in stmts[0]
+        assert stmts[1:3] == [
+            'CREATE TRIGGER "TR_T_Bad_insert" AFTER INSERT ON "dbo"."T"\n'
+            "    REFERENCING NEW TABLE AS inserted\n"
+            '    FOR EACH STATEMENT EXECUTE FUNCTION "dbo"."fn_TR_T_Bad"();',
+            'CREATE TRIGGER "TR_T_Bad_update" AFTER UPDATE ON "dbo"."T"\n'
+            "    REFERENCING OLD TABLE AS deleted NEW TABLE AS inserted\n"
+            '    FOR EACH STATEMENT EXECUTE FUNCTION "dbo"."fn_TR_T_Bad"();',
+        ]
+        assert "REFERENCING OLD TABLE AS deleted\n" in stmts[4]
+
+    def test_a_view_without_a_rule_has_no_triggers(self):
+        assert render_view_triggers("vw_Old", _view("vw_Old", "SELECT 1"), "mssql") == []
+
+    def test_create_script_adds_the_triggers_after_the_views(self):
+        sql = render_create_script_with_views({}, {"vw_Bad": self.rule}, "1.0.0", "mssql")
+        assert sql.index("CREATE OR ALTER VIEW [dbo].[vw_Bad]") < sql.index("TRIGGER [dbo].[TR_T_Bad]")
+
+    def test_the_view_before_the_triggers_keeps_only_its_own_text(self):
+        sql = render_create_script_with_views({}, {"vw_Bad": self.rule}, "1.0.0", "mssql")
+        last_view_batch = sql.split("CREATE OR ALTER VIEW [dbo].[vw_Bad]")[1].split("\nGO\n")[0]
+        assert "--" not in last_view_batch
+
+    def test_a_changed_rule_alters_the_view_and_replaces_its_triggers(self):
+        old = {"vw_Bad": _ruled_view("vw_Bad", [{"table": "T", "events": ["insert"], "match": ["K"]}])}
+        new = {"vw_Bad": self.rule}
+        diff = SchemaDiff()
+        diff.new_views, diff.dropped_views, diff.altered_views = diff_views(old, new)
+        assert diff.altered_views == ["vw_Bad"]
+        fwd, rbk = render_migration(diff, {}, "1.0.0", "1.1.0", "mssql", old_views=old, new_views=new)
+        assert fwd.index("DROP TRIGGER IF EXISTS [dbo].[TR_T_Bad];") < fwd.index("AFTER INSERT, UPDATE")
+        assert "TR_U_Bad" in fwd
+        assert "DROP TRIGGER IF EXISTS [dbo].[TR_U_Bad];" in rbk
+        assert rbk.index("DROP TRIGGER IF EXISTS [dbo].[TR_T_Bad];") < rbk.index("ON [dbo].[T]\nAFTER INSERT\n")
+
+    def test_a_dropped_view_takes_its_triggers_with_it(self):
+        diff = SchemaDiff()
+        diff.new_views, diff.dropped_views, diff.altered_views = diff_views({"vw_Bad": self.rule}, {})
+        fwd, rbk = render_migration(diff, {}, "1.0.0", "1.1.0", "postgres", old_views={"vw_Bad": self.rule}, new_views={})
+        assert 'DROP TRIGGER IF EXISTS "TR_U_Bad_delete" ON "dbo"."U";' in fwd
+        assert 'DROP FUNCTION IF EXISTS "dbo"."fn_TR_T_Bad"();' in fwd
+        assert 'CREATE TRIGGER "TR_U_Bad_delete"' in rbk
 
 
 # ---------------------------------------------------------------------------

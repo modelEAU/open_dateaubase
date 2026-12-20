@@ -62,6 +62,8 @@ def validate_views(views: dict[str, dict]) -> list[str]:
     Checks performed:
     1. Each view has a non-empty ``view_definition``.
     2. Each column entry has a ``name`` and ``sql_data_type``.
+    3. A ``must_stay_empty`` rule has a message and checks tables on known
+       events, matching on columns of the view.
 
     Args:
         views: Views dict returned by :func:`~tools.schema_migrate.loader.load_views`.
@@ -89,6 +91,42 @@ def validate_views(views: dict[str, dict]) -> list[str]:
                     f"{view_name}.{col_name}: sql_data_type is required for view columns."
                 )
 
+        rule = v.get("must_stay_empty")
+        if rule is not None:
+            errors += _validate_rule(view_name, rule, {c.get("name") for c in v.get("columns", []) or []})
+
+    return errors
+
+
+_RULE_EVENTS = ("insert", "update", "delete")
+
+
+def _validate_rule(view_name: str, rule: dict, view_columns: set[str]) -> list[str]:
+    """Errors in a view's ``must_stay_empty`` rule."""
+    errors: list[str] = []
+    where = f"{view_name}.must_stay_empty"
+    if not str(rule.get("message") or "").strip():
+        errors.append(f"{where}: message is required.")
+    guards = rule.get("checked_on") or []
+    if not guards:
+        errors.append(f"{where}: checked_on must name at least one table.")
+    for guard in guards:
+        table = guard.get("table") or "<unnamed>"
+        events = guard.get("events") or []
+        if not guard.get("table"):
+            errors.append(f"{where}: a checked_on entry is missing 'table'.")
+        if not events or any(e not in _RULE_EVENTS for e in events):
+            errors.append(f"{where}.{table}: 'events' must list events among {', '.join(_RULE_EVENTS)}.")
+        elif list(events) != [e for e in _RULE_EVENTS if e in events]:
+            errors.append(f"{where}.{table}: 'events' must list its events in the order {', '.join(_RULE_EVENTS)}.")
+        match = guard.get("match") or []
+        if not match:
+            errors.append(f"{where}.{table}: 'match' must name at least one column.")
+        errors += [
+            f"{where}.{table}: match column '{col}' is not a column of the view."
+            for col in match
+            if col not in view_columns
+        ]
     return errors
 
 

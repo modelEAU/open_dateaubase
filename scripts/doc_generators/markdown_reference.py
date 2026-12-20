@@ -167,6 +167,11 @@ def generate_views_markdown(
         md.append(f"## {view_name}\n")
         if description:
             md.append(f"{description}\n")
+        rule = view.get("must_stay_empty")
+        if rule:
+            tables = ", ".join(f"`{g['table']}`" for g in rule.get("checked_on") or [])
+            message = " ".join(str(rule.get("message") or "").split())
+            md.append(f"\n**Kept empty:** a write to {tables} that would add a row is rejected. {message}\n")
 
         md.append("\n**View Definition:**\n")
         md.append(f"```sql\n{view_def}\n```\n")

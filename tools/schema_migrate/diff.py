@@ -342,7 +342,8 @@ def diff_seed_data(
 def diff_views(old: dict[str, dict], new: dict[str, dict]) -> tuple[list[str], list[str], list[str]]:
     """Compare two view dicts and return (new_views, dropped_views, altered_views).
 
-    A view is considered altered if its ``view_definition`` or column list changes.
+    A view is considered altered if its ``view_definition``, column list or
+    ``must_stay_empty`` rule changes.
 
     Args:
         old: Views dict returned by ``load_views`` for the previous version.
@@ -366,6 +367,8 @@ def diff_views(old: dict[str, dict], new: dict[str, dict]) -> tuple[list[str], l
         elif old_v.get("sql") != new_v.get("sql"):
             altered.append(name)
         elif old_v.get("columns") != new_v.get("columns"):
+            altered.append(name)
+        elif old_v.get("must_stay_empty") != new_v.get("must_stay_empty"):
             altered.append(name)
 
     return new_views, dropped_views, altered

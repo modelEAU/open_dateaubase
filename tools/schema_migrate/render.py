@@ -649,6 +649,10 @@ def render_migration(
     # ── VIEWS: drop obsolete, then create/alter to their final definition ────
     # CREATE (OR ALTER) VIEW must be the sole statement in its sqlcmd batch on
     # MSSQL, so each one gets wrapped in its own GO...GO block.
+    if old_views:
+        for view_name in sorted(set(diff.dropped_views) | set(diff.altered_views)):
+            if view_name in old_views:
+                fwd += _batches(render_drop_view_triggers(view_name, old_views[view_name], platform), platform)
     if old_views and diff.dropped_views:
         for view_name in reversed(_order_views_by_dependency(old_views, platform)):
             if view_name in diff.dropped_views:
@@ -665,6 +669,8 @@ def render_migration(
                 fwd.append(render_create_view(view_name, new_views[view_name], platform))
                 if platform == "mssql":
                     fwd.append("GO")
+        for view_name in sorted(set(diff.new_views) | set(diff.altered_views)):
+            fwd += _batches(render_view_triggers(view_name, new_views[view_name], platform), platform)
 
     # ── SchemaVersion bookkeeping ─────────────────────────────────────────────
     version_desc = _render_seed_value(description or f"Migration v{from_version} -> v{to_version}")
@@ -838,6 +844,9 @@ def render_migration(
             rbk.append(block)
 
     # 13. Views: undo — drop what forward created, restore old definitions
+    if new_views:
+        for view_name in sorted(set(diff.new_views) | set(diff.altered_views)):
+            rbk += _batches(render_drop_view_triggers(view_name, new_views[view_name], platform), platform)
     if new_views and diff.new_views:
         for view_name in reversed(_order_views_by_dependency(new_views, platform)):
             if view_name in diff.new_views:
@@ -854,6 +863,8 @@ def render_migration(
                 rbk.append(render_create_view(view_name, old_views[view_name], platform))
                 if platform == "mssql":
                     rbk.append("GO")
+        for view_name in sorted(set(diff.altered_views) | set(diff.dropped_views)):
+            rbk += _batches(render_view_triggers(view_name, old_views[view_name], platform), platform)
 
     return "\n\n".join(fwd) + "\n", "\n\n".join(rbk) + "\n"
 
@@ -958,6 +969,136 @@ def render_drop_view(view_name: str, view_dict: dict, platform: str) -> str:
     return f"DROP VIEW {full_view};"
 
 
+# SQL Server error number a broken ``must_stay_empty`` rule raises; PostgreSQL
+# raises SQLSTATE 23514 (check_violation) naming the view as the constraint.
+RULE_ERROR = 51001
+
+
+
+def _guards(view_dict: dict) -> list[dict]:
+    return (view_dict["view"].get("must_stay_empty") or {}).get("checked_on") or []
+
+
+def _guard_trigger_name(view_name: str, table: str) -> str:
+    return f"TR_{table}_{view_name.removeprefix('vw_')}"
+
+
+def _sql_literal(text: str) -> str:
+    return " ".join(text.split()).replace("'", "''")
+
+
+def render_view_triggers(view_name: str, view_dict: dict, platform: str) -> list[str]:
+    """Render the triggers that keep a ``must_stay_empty`` view empty, one statement each.
+
+    The view lists the rows that break a rule spanning several rows or tables.
+    Each table in ``checked_on`` gets a statement-level trigger on its listed
+    events that rejects the statement when the view holds a row sharing the
+    ``match`` columns with a row the statement wrote or removed.
+
+    Args:
+        view_name: Name of the view.
+        view_dict: Full file-level dict.
+        platform: ``'mssql'`` or ``'postgres'``.
+
+    Returns:
+        The trigger DDL, one batch per entry (empty when the view has no rule).
+    """
+    rule = view_dict["view"].get("must_stay_empty")
+    if not rule:
+        return []
+    sch = view_dict["view"].get("schema", "dbo")
+    view = f"{_q(sch, platform)}.{_q(view_name, platform)}"
+    message = _sql_literal(rule["message"])
+    out: list[str] = []
+    for guard in _guards(view_dict):
+        table, events, match = guard["table"], guard["events"], guard["match"]
+        name = _guard_trigger_name(view_name, table)
+        target = f"{_q(sch, platform)}.{_q(table, platform)}"
+        same = " AND ".join(f"c.{_q(col, platform)} = v.{_q(col, platform)}" for col in match)
+
+        def touched(rows: str, same: str = same) -> str:
+            return f"SELECT 1 FROM {view} AS v WHERE EXISTS (SELECT 1 FROM {rows} AS c WHERE {same})"
+
+        if platform == "mssql":
+            checks = [touched("inserted")] if events != ["delete"] else []
+            if events != ["insert"]:
+                checks.append(touched("deleted"))
+            condition = "\n        OR ".join(f"EXISTS ({c})" for c in checks)
+            out.append(
+                f"CREATE OR ALTER TRIGGER {_q(sch, platform)}.{_q(name, platform)} ON {target}\n"
+                f"AFTER {', '.join(e.upper() for e in events)}\n"
+                "AS\n"
+                "BEGIN\n"
+                "    SET NOCOUNT ON;\n"
+                f"    IF {condition}\n"
+                f"        THROW {RULE_ERROR}, N'The rule \"{view_name}\" was broken: {message}', 1;\n"
+                "END;"
+            )
+            continue
+        fn = f"{_q(sch, platform)}.{_q('fn_' + name, platform)}"
+        raise_rule = (
+            f"RAISE EXCEPTION USING ERRCODE = 'check_violation', CONSTRAINT = '{view_name}', "
+            f"MESSAGE = 'The rule \"{view_name}\" was broken: {message}';"
+        )
+        # PL/pgSQL plans an expression whole, so a check reading a transition
+        # table the event lacks sits in its own IF, reached only by events
+        # that have it.
+        out.append(
+            f"CREATE OR REPLACE FUNCTION {fn}() RETURNS trigger LANGUAGE plpgsql AS $$\n"
+            "BEGIN\n"
+            "    IF TG_OP <> 'DELETE' THEN\n"
+            f"        IF EXISTS ({touched('inserted')}) THEN\n"
+            f"            {raise_rule}\n"
+            "        END IF;\n"
+            "    END IF;\n"
+            "    IF TG_OP <> 'INSERT' THEN\n"
+            f"        IF EXISTS ({touched('deleted')}) THEN\n"
+            f"            {raise_rule}\n"
+            "        END IF;\n"
+            "    END IF;\n"
+            "    RETURN NULL;\n"
+            "END;\n"
+            "$$;"
+        )
+        transition = {
+            "insert": "NEW TABLE AS inserted",
+            "update": "OLD TABLE AS deleted NEW TABLE AS inserted",
+            "delete": "OLD TABLE AS deleted",
+        }
+        for event in events:
+            out.append(
+                f"CREATE TRIGGER {_q(f'{name}_{event}', platform)} AFTER {event.upper()} ON {target}\n"
+                f"    REFERENCING {transition[event]}\n"
+                f"    FOR EACH STATEMENT EXECUTE FUNCTION {fn}();"
+            )
+    return out
+
+
+def render_drop_view_triggers(view_name: str, view_dict: dict, platform: str) -> list[str]:
+    """Render the drops of :func:`render_view_triggers`' triggers, one statement each."""
+    sch = view_dict["view"].get("schema", "dbo")
+    out: list[str] = []
+    for guard in _guards(view_dict):
+        name = _guard_trigger_name(view_name, guard["table"])
+        if platform == "mssql":
+            out.append(f"DROP TRIGGER IF EXISTS {_q(sch, platform)}.{_q(name, platform)};")
+            continue
+        target = f"{_q(sch, platform)}.{_q(guard['table'], platform)}"
+        out += [f"DROP TRIGGER IF EXISTS {_q(f'{name}_{e}', platform)} ON {target};" for e in guard["events"]]
+        out.append(f"DROP FUNCTION IF EXISTS {_q(sch, platform)}.{_q('fn_' + name, platform)}();")
+    return out
+
+
+def _batches(statements: list[str], platform: str) -> list[str]:
+    """``statements`` as MSSQL batches (each alone between GOs) or as they are."""
+    if platform != "mssql":
+        return statements
+    out: list[str] = []
+    for stmt in statements:
+        out += ["GO", stmt]
+    return out + ["GO"] if out else out
+
+
 def _order_views_by_dependency(views: dict[str, dict], platform: str = "mssql") -> list[str]:
     """View names in creation order: a view that selects from another comes after it.
 
@@ -1021,6 +1162,15 @@ def render_create_script_with_views(
                 view_lines.append("GO")
             view_lines.append(render_create_view(view_name, views[view_name], platform))
             view_lines.append("")
+        triggers = [
+            stmt
+            for view_name in sorted(views)
+            for stmt in render_view_triggers(view_name, views[view_name], platform)
+        ]
+        if triggers:
+            if platform == "mssql":
+                view_lines.append("GO")
+            view_lines += ["-- Rules kept by must_stay_empty views", *_batches(triggers, platform), ""]
         sql += "\n" + "\n".join(view_lines)
 
     return sql + "\n"
