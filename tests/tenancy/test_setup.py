@@ -41,3 +41,27 @@ def test_demo_data_loads_into_the_new_organization(odbc_str):
     finally:
         conn.rollback()
         conn.close()
+
+
+def test_every_demo_seed_loads_into_a_second_organization(odbc_str):
+    conn = database.get_connection()
+    try:
+        cursor = conn.cursor()
+        org_id = cursor.execute(
+            "INSERT INTO dbo.Organization (Name) OUTPUT INSERTED.Organization_ID VALUES (?)",
+            f"setup-{uuid.uuid4().hex[:8]}",
+        ).fetchone()[0]
+        database.stamp_org(conn, org_id)
+        models = cursor.execute("SELECT COUNT(*) FROM dbo.EquipmentModel").fetchone()[0]
+
+        setup.load_demo(conn)
+        for seed in ("seed_presentation.sql", "seed_calibration_demo.sql"):
+            cursor.execute((setup.DEMO_SEED.parent / seed).read_text(encoding="utf-8"))
+            while cursor.nextset():
+                pass
+
+        assert cursor.execute("SELECT COUNT(*) FROM dbo.Equipment WHERE OrgId = ?", org_id).fetchone()[0] > 0
+        assert cursor.execute("SELECT COUNT(*) FROM dbo.EquipmentModel").fetchone()[0] == models
+    finally:
+        conn.rollback()
+        conn.close()
