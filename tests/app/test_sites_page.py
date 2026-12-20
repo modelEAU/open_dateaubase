@@ -47,3 +47,24 @@ def test_every_text_field_is_capped_at_its_column_width():
     ]
     assert not uncapped, f"text fields with no max_length: {uncapped}"
     assert max_length("Site", "name") == 100, "the cap must come from the dictionary"
+
+
+def test_blank_name_never_reaches_the_api():
+    from contextlib import ExitStack
+    from unittest.mock import MagicMock, patch
+
+    from streamlit.testing.v1 import AppTest
+
+    create = MagicMock()
+    with ExitStack() as stack:
+        stack.enter_context(patch("app.api_client.list_site_kinds", return_value=[]))
+        stack.enter_context(patch("app.api_client.list_sites", return_value=[]))
+        stack.enter_context(patch("app.api_client.create_site", create))
+        at = AppTest.from_file(str(PAGE))
+        at.session_state["sites_mode"] = "create"
+        at.run()
+        at.text_input[0].set_value("   ").run()
+        at.button[1].click().run()  # "Create site"
+    assert [b.label for b in at.button][1] == "Create site"
+    create.assert_not_called()
+    assert any("Name is required" in e.value for e in at.error)
