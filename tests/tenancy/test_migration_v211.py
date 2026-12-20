@@ -90,7 +90,7 @@ def test_names_that_break_a_new_key_are_numbered(scratch_db):  # noqa: F811
         INSERT INTO dbo.Organization (Name) VALUES (N'Other');
         INSERT INTO dbo.Campaign (CampaignKind_ID, Name) VALUES (1, N'Survey'), (1, N'Survey'), (1, N'Survey');
         INSERT INTO dbo.LabExperiment (Name, ExperimentDateTime) VALUES (N'Run', '2026-01-01'), (N'Run', '2026-01-01'), (N'Run', '2026-01-02');
-        INSERT INTO dbo.Laboratory (Name) VALUES (N'Lab'), (N'Lab');
+        INSERT INTO dbo.Laboratory (Name) VALUES (N'Lab'), (N'Lab'), (N'Lab (2)');
         EXEC sp_set_session_context N'OrgId', 2;
         INSERT INTO dbo.Campaign (CampaignKind_ID, Name) VALUES (1, N'Survey');
         """,
@@ -106,7 +106,7 @@ def test_names_that_break_a_new_key_are_numbered(scratch_db):  # noqa: F811
     cur.execute("ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON)")
     assert [tuple(r) for r in campaigns] == [(1, "Survey"), (1, "Survey (2)"), (1, "Survey (3)"), (2, "Survey")]
     assert [r[0] for r in sessions] == ["Run", "Run (2)", "Run"]
-    assert [r[0] for r in labs] == ["Lab", "Lab (2)"]
+    assert [r[0] for r in labs] == ["Lab", "Lab (2) (2)", "Lab (2)"]
 
 
 OWNED_ROWS = (

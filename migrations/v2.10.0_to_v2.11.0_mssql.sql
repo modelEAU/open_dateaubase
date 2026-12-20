@@ -500,64 +500,56 @@ BEGIN
 END
 GO
 
-WITH numbered AS (
-    SELECT [Name], ROW_NUMBER() OVER (PARTITION BY [OrgId], [Name] ORDER BY [Watershed_ID]) AS n FROM [dbo].[Watershed]
-)
-UPDATE numbered SET [Name] = LEFT([Name], 100 - LEN(CONCAT(N' (', n, N')'))) + CONCAT(N' (', n, N')') WHERE n > 1;
+-- A name repeated within its scope gets " (n)" appended until no two rows
+-- share it; a row this migration renamed yields to a name someone wrote.
+IF OBJECT_ID(N'tempdb..#NumberRepeatedNames') IS NOT NULL DROP PROCEDURE #NumberRepeatedNames;
 GO
 
+CREATE PROCEDURE #NumberRepeatedNames
+    @table SYSNAME, @name SYSNAME, @scope NVARCHAR(200), @id SYSNAME, @length INT
+AS
+BEGIN
+    CREATE TABLE #renamed ([Id] INT NOT NULL);
+    DECLARE @sql NVARCHAR(MAX) = N'
 WITH numbered AS (
-    SELECT [ProcedureName], ROW_NUMBER() OVER (PARTITION BY [OrgId], [ProcedureName] ORDER BY [Procedure_ID]) AS n FROM [dbo].[Procedures]
+    SELECT t.' + QUOTENAME(@name) + N' AS [Name], t.' + QUOTENAME(@id) + N' AS [Id],
+        ROW_NUMBER() OVER (PARTITION BY ' + @scope + N', t.' + QUOTENAME(@name) + N'
+                           ORDER BY CASE WHEN r.[Id] IS NULL THEN 0 ELSE 1 END, t.' + QUOTENAME(@id) + N') AS n
+    FROM [dbo].' + QUOTENAME(@table) + N' AS t
+    LEFT JOIN (SELECT DISTINCT [Id] FROM #renamed) AS r ON r.[Id] = t.' + QUOTENAME(@id) + N'
 )
-UPDATE numbered SET [ProcedureName] = LEFT([ProcedureName], 100 - LEN(CONCAT(N' (', n, N')'))) + CONCAT(N' (', n, N')') WHERE n > 1;
+UPDATE numbered SET [Name] = LEFT([Name], @length - LEN(CONCAT(N'' ('', n, N'')''))) + CONCAT(N'' ('', n, N'')'')
+OUTPUT inserted.[Id] INTO #renamed ([Id])
+WHERE n > 1;
+SET @renamed = @@ROWCOUNT;';
+    DECLARE @renamed INT = 1, @pass INT = 0;
+    WHILE @renamed > 0
+    BEGIN
+        IF @pass = 10
+        BEGIN
+            DECLARE @message NVARCHAR(2048) = CONCAT(
+                N'Names in dbo.', @table, N' still repeat after numbering them; shorten them, then migrate again.');
+            THROW 51000, @message, 1;
+        END
+        EXEC sp_executesql @sql, N'@length INT, @renamed INT OUTPUT', @length, @renamed OUTPUT;
+        SET @pass += 1;
+    END
+END
 GO
 
-WITH numbered AS (
-    SELECT [Name], ROW_NUMBER() OVER (PARTITION BY [OrgId], [Name] ORDER BY [Site_ID]) AS n FROM [dbo].[Site]
-)
-UPDATE numbered SET [Name] = LEFT([Name], 100 - LEN(CONCAT(N' (', n, N')'))) + CONCAT(N' (', n, N')') WHERE n > 1;
+EXEC #NumberRepeatedNames N'Watershed', N'Name', N'[OrgId]', N'Watershed_ID', 100;
+EXEC #NumberRepeatedNames N'Procedures', N'ProcedureName', N'[OrgId]', N'Procedure_ID', 100;
+EXEC #NumberRepeatedNames N'Site', N'Name', N'[OrgId]', N'Site_ID', 100;
+EXEC #NumberRepeatedNames N'Laboratory', N'Name', N'[OrgId]', N'Laboratory_ID', 200;
+EXEC #NumberRepeatedNames N'ValueBinningAxis', N'Name', N'[OrgId]', N'ValueBinningAxis_ID', 200;
+EXEC #NumberRepeatedNames N'Campaign', N'Name', N'[OrgId]', N'Campaign_ID', 200;
+EXEC #NumberRepeatedNames N'LabPanel', N'Name', N'[OrgId]', N'LabPanel_ID', 200;
+EXEC #NumberRepeatedNames N'DataAcquisitionSystem', N'Name', N'[OrgId]', N'DataAcquisitionSystem_ID', 200;
+EXEC #NumberRepeatedNames N'SamplingPoint', N'SamplingPoint', N'[Site_ID]', N'SamplingPoint_ID', 100;
+EXEC #NumberRepeatedNames N'LabExperiment', N'Name', N'[OrgId], [ExperimentDateTime]', N'LabExperiment_ID', 200;
 GO
 
-WITH numbered AS (
-    SELECT [Name], ROW_NUMBER() OVER (PARTITION BY [OrgId], [Name] ORDER BY [Laboratory_ID]) AS n FROM [dbo].[Laboratory]
-)
-UPDATE numbered SET [Name] = LEFT([Name], 200 - LEN(CONCAT(N' (', n, N')'))) + CONCAT(N' (', n, N')') WHERE n > 1;
-GO
-
-WITH numbered AS (
-    SELECT [Name], ROW_NUMBER() OVER (PARTITION BY [OrgId], [Name] ORDER BY [ValueBinningAxis_ID]) AS n FROM [dbo].[ValueBinningAxis]
-)
-UPDATE numbered SET [Name] = LEFT([Name], 200 - LEN(CONCAT(N' (', n, N')'))) + CONCAT(N' (', n, N')') WHERE n > 1;
-GO
-
-WITH numbered AS (
-    SELECT [Name], ROW_NUMBER() OVER (PARTITION BY [OrgId], [Name] ORDER BY [Campaign_ID]) AS n FROM [dbo].[Campaign]
-)
-UPDATE numbered SET [Name] = LEFT([Name], 200 - LEN(CONCAT(N' (', n, N')'))) + CONCAT(N' (', n, N')') WHERE n > 1;
-GO
-
-WITH numbered AS (
-    SELECT [Name], ROW_NUMBER() OVER (PARTITION BY [OrgId], [Name] ORDER BY [LabPanel_ID]) AS n FROM [dbo].[LabPanel]
-)
-UPDATE numbered SET [Name] = LEFT([Name], 200 - LEN(CONCAT(N' (', n, N')'))) + CONCAT(N' (', n, N')') WHERE n > 1;
-GO
-
-WITH numbered AS (
-    SELECT [Name], ROW_NUMBER() OVER (PARTITION BY [OrgId], [Name] ORDER BY [DataAcquisitionSystem_ID]) AS n FROM [dbo].[DataAcquisitionSystem]
-)
-UPDATE numbered SET [Name] = LEFT([Name], 200 - LEN(CONCAT(N' (', n, N')'))) + CONCAT(N' (', n, N')') WHERE n > 1;
-GO
-
-WITH numbered AS (
-    SELECT [SamplingPoint], ROW_NUMBER() OVER (PARTITION BY [Site_ID], [SamplingPoint] ORDER BY [SamplingPoint_ID]) AS n FROM [dbo].[SamplingPoint]
-)
-UPDATE numbered SET [SamplingPoint] = LEFT([SamplingPoint], 100 - LEN(CONCAT(N' (', n, N')'))) + CONCAT(N' (', n, N')') WHERE n > 1;
-GO
-
-WITH numbered AS (
-    SELECT [Name], ROW_NUMBER() OVER (PARTITION BY [OrgId], [Name], [ExperimentDateTime] ORDER BY [LabExperiment_ID]) AS n FROM [dbo].[LabExperiment]
-)
-UPDATE numbered SET [Name] = LEFT([Name], 200 - LEN(CONCAT(N' (', n, N')'))) + CONCAT(N' (', n, N')') WHERE n > 1;
+DROP PROCEDURE #NumberRepeatedNames;
 GO
 
 -- A row and the rows it references belong to one organization. Each
