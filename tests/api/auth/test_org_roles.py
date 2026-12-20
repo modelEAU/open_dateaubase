@@ -262,11 +262,23 @@ def test_member_links_a_curated_or_own_procedure_for_the_organization(as_user, l
     assert resp.json()["curated"] is False
 
 
-@pytest.mark.parametrize("procedure_org, link_orgs, status", [(None, [], 404), ((None,), [None], 409), ((4,), [4], 409)])
-def test_model_link_needs_a_visible_procedure_and_no_existing_link(as_user, links, procedure_org, link_orgs, status):
-    links(procedure_org, link_orgs)
+def test_model_link_needs_a_visible_procedure(as_user, links):
+    links(None, [])
     resp = as_user(_principal("member")).post("/api/v1/equipment/models/1/procedures", json={"procedure_id": 4})
-    assert resp.status_code == status
+    assert resp.status_code == 404
+
+
+@pytest.mark.parametrize("rule", ["UQ_EquipmentModelHasProcedures_Link", "vw_RedundantProcedureLinks"])
+def test_a_link_the_database_already_holds_conflicts(as_user, links, rule):
+    from api.dialect import IntegrityViolation
+
+    links((None,), [])
+    conn = MagicMock()
+    conn.cursor.return_value.execute.side_effect = IntegrityViolation("duplicate", "unique", rule)
+    client = as_user(_principal("member"))
+    app.dependency_overrides[get_db] = lambda: conn
+    resp = client.post("/api/v1/equipment/models/1/procedures", json={"procedure_id": 4})
+    assert resp.status_code == 409
 
 
 @pytest.mark.parametrize("link_orgs, status, removed", [([4], 204, True), ([None], 403, False), ([], 404, False)])

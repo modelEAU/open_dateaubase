@@ -16,6 +16,19 @@ GO
 DELETE FROM [dbo].[SchemaVersion] WHERE [Version] = N'2.11.0';
 GO
 
+-- Rules spanning several rows are no longer kept.
+DROP TRIGGER [dbo].[TR_ValueVector_BinnedValuesOffAxis];
+DROP TRIGGER [dbo].[TR_ValueMatrix_BinnedValuesOffAxis];
+DROP TRIGGER [dbo].[TR_ValueBin_BinnedValuesOffAxis];
+DROP TRIGGER [dbo].[TR_Observation_BinnedValuesOffAxis];
+DROP TRIGGER [dbo].[TR_LabAnalysis_BinnedValuesOffAxis];
+DROP TRIGGER [dbo].[TR_ChannelAxis_BinnedValuesOffAxis];
+DROP TRIGGER [dbo].[TR_AnalysisSeriesAxis_BinnedValuesOffAxis];
+DROP TRIGGER [dbo].[TR_EquipmentModelHasProcedures_RedundantProcedureLinks];
+DROP VIEW [dbo].[vw_BinnedValuesOffAxis];
+DROP VIEW [dbo].[vw_RedundantProcedureLinks];
+GO
+
 -- References lose their organization.
 ALTER TABLE [dbo].[AnalysisSeries] DROP CONSTRAINT [FK_AnalysisSeries_Stream_ID];
 ALTER TABLE [dbo].[AnalysisSeries] DROP CONSTRAINT [FK_AnalysisSeries_SamplingPoint_ID];

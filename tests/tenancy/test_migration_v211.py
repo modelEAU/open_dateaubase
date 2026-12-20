@@ -253,16 +253,16 @@ def test_a_reference_to_another_organizations_row_stops_the_migration(scratch_db
 
 def test_rollback_merges_the_organizations_links_of_a_model(scratch_db):  # noqa: F811
     old = _build(scratch_db, V2100)
-    _run(old, SHARED_ROWS)
+    _run(old, SHARED_ROWS + "INSERT INTO dbo.Procedures (ProcedureName) VALUES (N'Inspect');")
     _run(old, FORWARD)
     _run(
         old,
         """
         EXEC sp_set_session_context N'OrgId', 1;
         INSERT INTO dbo.Procedures (ProcedureName) VALUES (N'Clean');
-        INSERT INTO dbo.EquipmentModelHasProcedures (EquipmentModel_ID, Procedure_ID) VALUES (1, 2);
+        INSERT INTO dbo.EquipmentModelHasProcedures (EquipmentModel_ID, Procedure_ID) VALUES (1, 2), (1, 3);
         EXEC sp_set_session_context N'OrgId', 2;
-        INSERT INTO dbo.EquipmentModelHasProcedures (EquipmentModel_ID, Procedure_ID) VALUES (1, 1);
+        INSERT INTO dbo.EquipmentModelHasProcedures (EquipmentModel_ID, Procedure_ID) VALUES (1, 2);
         """,
     )
 
@@ -271,6 +271,7 @@ def test_rollback_merges_the_organizations_links_of_a_model(scratch_db):  # noqa
     assert _all_rows(old, "SELECT EquipmentModel_ID, Procedure_ID FROM dbo.EquipmentModelHasProcedures ORDER BY 2") == [
         (1, 1),
         (1, 2),
+        (1, 3),
     ]
 
 
@@ -366,4 +367,31 @@ def test_site_names_are_numbered_and_the_keys_roll_back(scratch_db):  # noqa: F8
         _run(old, "EXEC sp_set_session_context N'OrgId', 2; INSERT INTO dbo.Site (Name) VALUES (N'Outlet');")
 
     _run(old, ROLLBACK)
+    assert _schema(old) == before
+
+
+def test_a_value_off_its_streams_axis_stops_the_migration(scratch_db):  # noqa: F811
+    old = _build(scratch_db, V2100)
+    _run(
+        old,
+        STEPS
+        + """
+        INSERT INTO dbo.ValueBinningAxis (Name, NumberOfBins, Unit_ID) VALUES (N'size', 1, 1), (N'other', 1, 1);
+        INSERT INTO dbo.ValueBin (ValueBinningAxis_ID, BinIndex, NominalValue) VALUES (1, 0, 0.0), (2, 0, 0.0);
+        INSERT INTO dbo.DataAcquisitionSystem (Name) VALUES (N'das');
+        INSERT INTO dbo.SignalInterface (DataAcquisitionSystem_ID, Name) VALUES (1, N'if');
+        INSERT INTO dbo.Stream (StreamKind_ID) VALUES (1);
+        INSERT INTO dbo.Channel (Stream_ID, SignalInterface_ID, TagName, ChannelKind_ID, ValueKind_ID)
+            VALUES (1, 1, N'spectrum', 1, 2);
+        INSERT INTO dbo.ChannelAxis (Channel_ID, AxisRole, ValueBinningAxis_ID) VALUES (1, 0, 1);
+        INSERT INTO dbo.Observation (Channel_ID, Timestamp, ValueKind_ID) VALUES (1, '2026-01-01', 2);
+        INSERT INTO dbo.ValueVector (Observation_ID, ValueBin_ID, Value) VALUES (1, 2, 1.0);
+        """,
+    )
+    before = _schema(old)
+
+    with pytest.raises(pyodbc.Error, match=r"off the axis their stream or analysis series declares: 1\."):
+        _run(old, FORWARD)
+
+    assert _version(old) == "2.10.0"
     assert _schema(old) == before

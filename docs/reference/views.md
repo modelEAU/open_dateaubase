@@ -3,6 +3,60 @@
 Virtual tables defined by SQL queries.
 
 
+<span id="vw_BinnedValuesOffAxis"></span>
+
+## vw_BinnedValuesOffAxis
+
+Binned values whose bin does not lie on the axis their stream declares. A vector value's bin, and a matrix value's row bin, lie on the stream's axis of role 0; a matrix value's column bin on its axis of role 1. The stream is the observation's channel (ChannelAxis) or its lab analysis's series (AnalysisSeriesAxis). An axis link belongs to its stream's organization, so a value whose bin lies on its stream's axis also stays within its observation's organization. The database keeps this view empty.
+
+
+**Kept empty:** a write to `ValueVector`, `ValueMatrix`, `ValueBin`, `Observation`, `LabAnalysis`, `ChannelAxis`, `AnalysisSeriesAxis` that would add a row is rejected. A binned value's bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).
+
+
+**View Definition:**
+
+```sql
+SELECT
+    b.[Observation_ID],
+    b.[AxisRole],
+    b.[ValueBin_ID],
+    vb.[ValueBinningAxis_ID] AS [BinAxis_ID],
+    COALESCE(ca.[ValueBinningAxis_ID], sa.[ValueBinningAxis_ID]) AS [DeclaredAxis_ID],
+    o.[Channel_ID],
+    o.[LabAnalysis_ID],
+    la.[AnalysisSeries_ID]
+FROM (
+    SELECT [Observation_ID], 0 AS [AxisRole], [ValueBin_ID] FROM [dbo].[ValueVector]
+    UNION ALL
+    SELECT [Observation_ID], 0, [RowValueBin_ID] FROM [dbo].[ValueMatrix]
+    UNION ALL
+    SELECT [Observation_ID], 1, [ColValueBin_ID] FROM [dbo].[ValueMatrix]
+) AS b
+JOIN [dbo].[Observation] o ON o.[Observation_ID] = b.[Observation_ID]
+LEFT JOIN [dbo].[ValueBin] vb ON vb.[ValueBin_ID] = b.[ValueBin_ID]
+LEFT JOIN [dbo].[ChannelAxis] ca ON ca.[Channel_ID] = o.[Channel_ID] AND ca.[AxisRole] = b.[AxisRole]
+LEFT JOIN [dbo].[LabAnalysis] la ON la.[LabAnalysis_ID] = o.[LabAnalysis_ID]
+LEFT JOIN [dbo].[AnalysisSeriesAxis] sa ON sa.[AnalysisSeries_ID] = la.[AnalysisSeries_ID] AND sa.[AxisRole] = b.[AxisRole]
+WHERE vb.[ValueBinningAxis_ID] IS NULL
+   OR COALESCE(ca.[ValueBinningAxis_ID], sa.[ValueBinningAxis_ID]) IS NULL
+   OR vb.[ValueBinningAxis_ID] <> COALESCE(ca.[ValueBinningAxis_ID], sa.[ValueBinningAxis_ID])
+
+```
+
+
+#### Columns
+
+| Column | SQL Type | Source Field | Description |
+|--------|----------|--------------|-------------|
+| Observation_ID | INT | `Observation_ID` | Observation the value belongs to |
+| AxisRole | INT | `AxisRole` | 0 for a vector value's bin or a matrix value's row bin; 1 for a matrix value's column bin |
+| ValueBin_ID | INT | `ValueBin_ID` | The bin the value names |
+| BinAxis_ID | INT | `BinAxis_ID` | Axis the bin lies on |
+| DeclaredAxis_ID | INT | `DeclaredAxis_ID` | Axis the stream declares for the role; NULL when it declares none |
+| Channel_ID | INT | `Channel_ID` | The observation's channel, for a sensor observation |
+| LabAnalysis_ID | INT | `LabAnalysis_ID` | The observation's lab analysis, for a lab observation |
+| AnalysisSeries_ID | INT | `AnalysisSeries_ID` | The lab analysis's series, for a lab observation |
+
 <span id="vw_ChannelEquipmentAtTime"></span>
 
 ## vw_ChannelEquipmentAtTime
@@ -405,6 +459,43 @@ WHERE ewh.[ValidTo] IS NULL
 | EquipmentID | INT | `EquipmentID` | Equipment wired by that row |
 | ParentID | INT | `ParentID` | SignalInterface_ID or SignalInterfacePort_ID that is inactive |
 | ParentLabel | NVARCHAR(200) | `ParentLabel` | Inactive parent's name (interface) or port identifier |
+
+<span id="vw_RedundantProcedureLinks"></span>
+
+## vw_RedundantProcedureLinks
+
+Organization links between an equipment model and a procedure that a curated link already makes. Every organization reads the curated link, so its own would record the same link twice. The database keeps this view empty.
+
+
+**Kept empty:** a write to `EquipmentModelHasProcedures` that would add a row is rejected. This procedure is already linked to this equipment model for every organization.
+
+
+**View Definition:**
+
+```sql
+SELECT
+    l.[EquipmentModelHasProcedures_ID],
+    l.[EquipmentModel_ID],
+    l.[Procedure_ID],
+    l.[OrgId]
+FROM [dbo].[EquipmentModelHasProcedures] l
+JOIN [dbo].[EquipmentModelHasProcedures] c
+  ON c.[EquipmentModel_ID] = l.[EquipmentModel_ID]
+ AND c.[Procedure_ID] = l.[Procedure_ID]
+ AND c.[OrgId] IS NULL
+WHERE l.[OrgId] IS NOT NULL
+
+```
+
+
+#### Columns
+
+| Column | SQL Type | Source Field | Description |
+|--------|----------|--------------|-------------|
+| EquipmentModelHasProcedures_ID | INT | `EquipmentModelHasProcedures_ID` | The organization's link |
+| EquipmentModel_ID | INT | `EquipmentModel_ID` | Linked equipment model |
+| Procedure_ID | INT | `Procedure_ID` | Linked procedure |
+| OrgId | INT | `OrgId` | Organization owning the redundant link |
 
 <span id="vw_UnclassifiedEquipment"></span>
 

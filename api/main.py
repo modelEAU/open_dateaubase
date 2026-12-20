@@ -250,6 +250,14 @@ _CONSTRAINT_MEANINGS = {
     "UQ_ChannelPortHistory_Start": (
         "A port period for this channel already starts at this time."
     ),
+    "vw_BinnedValuesOffAxis": (
+        "A binned value's bin must lie on the axis its stream declares: role 0 "
+        "for a vector or a matrix row, role 1 for a matrix column. A stream's "
+        "axis cannot change or go while values use its bins."
+    ),
+    "vw_RedundantProcedureLinks": (
+        "This procedure is already linked to this equipment model for every organization."
+    ),
 }
 
 @app.exception_handler(IntegrityViolation)

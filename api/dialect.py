@@ -426,12 +426,18 @@ _PG_INTEGRITY: dict[str, IntegrityKind] = {
 
 # SQL Server reports the native error number after the message, as "(2627) (SQLExecDirectW)".
 _MSSQL_NATIVE_ERROR = re.compile(r"\((\d+)\) \(SQL\w*\)")
-_MSSQL_CONSTRAINT = re.compile(r"(?:constraint|unique index) ['\"]([^'\"]+)['\"]")
+_MSSQL_CONSTRAINT = re.compile(r"(?:constraint|unique index|rule) ['\"]([^'\"]+)['\"]")
+
+# The error number a trigger raises when a write would put a row in a view the
+# schema keeps empty; it names the view as the broken rule.
+_MSSQL_RULE_ERROR = 51001
 
 
 def _mssql_kind(native: int, message: str) -> IntegrityKind | None:
     if native in (2601, 2627):
         return "unique"
+    if native == _MSSQL_RULE_ERROR:
+        return "check"
     if native == 515:
         return "not_null"
     if native == 547:

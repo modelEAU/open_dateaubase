@@ -112,6 +112,12 @@ def _failing(platform, orig):
             "not_null",
             None,
         ),
+        (
+            '[Microsoft][ODBC Driver 18 for SQL Server][SQL Server]The rule "vw_BinnedValuesOffAxis" was broken: A binned value\'s bin must '
+            "lie on the axis its stream declares for that role. (51001) (SQLExecDirectW)",
+            "check",
+            "vw_BinnedValuesOffAxis",
+        ),
     ],
 )
 def test_sql_server_integrity_errors_are_classified(message, kind, constraint):

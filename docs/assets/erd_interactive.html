@@ -6581,6 +6581,88 @@
   ],
   "views": [
     {
+      "id": "vw_BinnedValuesOffAxis",
+      "label": "vw_BinnedValuesOffAxis",
+      "description": "Binned values whose bin does not lie on the axis their stream declares. A vector value's bin, and a matrix value's row bin, lie on the stream's axis of role 0; a matrix value's column bin on its axis of role 1. The stream is the observation's channel (ChannelAxis) or its lab analysis's series (AnalysisSeriesAxis). An axis link belongs to its stream's organization, so a value whose bin lies on its stream's axis also stays within its observation's organization. The database keeps this view empty.\n",
+      "view_definition": "SELECT\n    b.[Observation_ID],\n    b.[AxisRole],\n    b.[ValueBin_ID],\n    vb.[ValueBinningAxis_ID] AS [BinAxis_ID],\n    COALESCE(ca.[ValueBinningAxis_ID], sa.[ValueBinningAxis_ID]) AS [DeclaredAxis_ID],\n    o.[Channel_ID],\n    o.[LabAnalysis_ID],\n    la.[AnalysisSeries_ID]\nFROM (\n    SELECT [Observation_ID], 0 AS [AxisRole], [ValueBin_ID] FROM [dbo].[ValueVector]\n    UNION ALL\n    SELECT [Observation_ID], 0, [RowValueBin_ID] FROM [dbo].[ValueMatrix]\n    UNION ALL\n    SELECT [Observation_ID], 1, [ColValueBin_ID] FROM [dbo].[ValueMatrix]\n) AS b\nJOIN [dbo].[Observation] o ON o.[Observation_ID] = b.[Observation_ID]\nLEFT JOIN [dbo].[ValueBin] vb ON vb.[ValueBin_ID] = b.[ValueBin_ID]\nLEFT JOIN [dbo].[ChannelAxis] ca ON ca.[Channel_ID] = o.[Channel_ID] AND ca.[AxisRole] = b.[AxisRole]\nLEFT JOIN [dbo].[LabAnalysis] la ON la.[LabAnalysis_ID] = o.[LabAnalysis_ID]\nLEFT JOIN [dbo].[AnalysisSeriesAxis] sa ON sa.[AnalysisSeries_ID] = la.[AnalysisSeries_ID] AND sa.[AxisRole] = b.[AxisRole]\nWHERE vb.[ValueBinningAxis_ID] IS NULL\n   OR COALESCE(ca.[ValueBinningAxis_ID], sa.[ValueBinningAxis_ID]) IS NULL\n   OR vb.[ValueBinningAxis_ID] <> COALESCE(ca.[ValueBinningAxis_ID], sa.[ValueBinningAxis_ID])\n",
+      "columns": [
+        {
+          "name": "Observation_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": false,
+          "fk_target": null,
+          "description": "Observation the value belongs to"
+        },
+        {
+          "name": "AxisRole",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": false,
+          "fk_target": null,
+          "description": "0 for a vector value's bin or a matrix value's row bin; 1 for a matrix value's column bin"
+        },
+        {
+          "name": "ValueBin_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": false,
+          "fk_target": null,
+          "description": "The bin the value names"
+        },
+        {
+          "name": "BinAxis_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": false,
+          "fk_target": null,
+          "description": "Axis the bin lies on"
+        },
+        {
+          "name": "DeclaredAxis_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": false,
+          "fk_target": null,
+          "description": "Axis the stream declares for the role; NULL when it declares none"
+        },
+        {
+          "name": "Channel_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": false,
+          "fk_target": null,
+          "description": "The observation's channel, for a sensor observation"
+        },
+        {
+          "name": "LabAnalysis_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": false,
+          "fk_target": null,
+          "description": "The observation's lab analysis, for a lab observation"
+        },
+        {
+          "name": "AnalysisSeries_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": false,
+          "fk_target": null,
+          "description": "The lab analysis's series, for a lab observation"
+        }
+      ],
+      "group_name": "Views",
+      "group_color": "#0284c7"
+    },
+    {
       "id": "vw_ChannelEquipmentAtTime",
       "label": "vw_ChannelEquipmentAtTime",
       "description": "Resolves, for every Observation, which physical Equipment was wired to the Channel at the time of the observation. Temporally brackets both ChannelPortHistory and EquipmentWiringHistory on [ValidFrom, ValidTo) at o.[Timestamp] (matching SignalInterface_ID and, when the Channel's port at o.[Timestamp] is known, SignalInterfacePort_ID). When no wiring row covers o.[Timestamp], EquipmentID and EquipmentName are NULL and Resolution = 'unlinked'. When the Channel has no port at o.[Timestamp] and multiple Equipment share the interface at that time, EquipmentID and EquipmentName are NULL and Resolution = 'ambiguous'.\n",
@@ -7113,6 +7195,52 @@
           "is_required": false,
           "fk_target": null,
           "description": "Inactive parent's name (interface) or port identifier"
+        }
+      ],
+      "group_name": "Views",
+      "group_color": "#0284c7"
+    },
+    {
+      "id": "vw_RedundantProcedureLinks",
+      "label": "vw_RedundantProcedureLinks",
+      "description": "Organization links between an equipment model and a procedure that a curated link already makes. Every organization reads the curated link, so its own would record the same link twice. The database keeps this view empty.\n",
+      "view_definition": "SELECT\n    l.[EquipmentModelHasProcedures_ID],\n    l.[EquipmentModel_ID],\n    l.[Procedure_ID],\n    l.[OrgId]\nFROM [dbo].[EquipmentModelHasProcedures] l\nJOIN [dbo].[EquipmentModelHasProcedures] c\n  ON c.[EquipmentModel_ID] = l.[EquipmentModel_ID]\n AND c.[Procedure_ID] = l.[Procedure_ID]\n AND c.[OrgId] IS NULL\nWHERE l.[OrgId] IS NOT NULL\n",
+      "columns": [
+        {
+          "name": "EquipmentModelHasProcedures_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": false,
+          "fk_target": null,
+          "description": "The organization's link"
+        },
+        {
+          "name": "EquipmentModel_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": false,
+          "fk_target": null,
+          "description": "Linked equipment model"
+        },
+        {
+          "name": "Procedure_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": false,
+          "fk_target": null,
+          "description": "Linked procedure"
+        },
+        {
+          "name": "OrgId",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": false,
+          "fk_target": null,
+          "description": "Organization owning the redundant link"
         }
       ],
       "group_name": "Views",

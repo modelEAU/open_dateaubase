@@ -242,7 +242,11 @@ def test_an_organization_edits_its_own_procedure(fresh_org):
         conn.close()
 
 
-LINK = "INSERT INTO dbo.EquipmentModelHasProcedures (EquipmentModel_ID, Procedure_ID) OUTPUT INSERTED.OrgId VALUES (?, ?)"
+LINK = (
+    "SET NOCOUNT ON; DECLARE @org TABLE (OrgId INT);"
+    " INSERT INTO dbo.EquipmentModelHasProcedures (EquipmentModel_ID, Procedure_ID) OUTPUT INSERTED.OrgId INTO @org"
+    " VALUES (?, ?); SELECT OrgId FROM @org"
+)
 
 
 def _a_model(conn) -> int:
@@ -296,8 +300,9 @@ def shared_link(odbc_str):
     raw.execute("ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = OFF)")
     shared = raw.execute(SHARED_PROCEDURE).fetchone()[0]
     link = raw.execute(
-        "INSERT INTO dbo.EquipmentModelHasProcedures (EquipmentModel_ID, Procedure_ID, OrgId)"
-        " OUTPUT INSERTED.EquipmentModelHasProcedures_ID VALUES (?, ?, NULL)",
+        "SET NOCOUNT ON; DECLARE @link TABLE (Id INT);"
+        " INSERT INTO dbo.EquipmentModelHasProcedures (EquipmentModel_ID, Procedure_ID, OrgId)"
+        " OUTPUT INSERTED.EquipmentModelHasProcedures_ID INTO @link VALUES (?, ?, NULL); SELECT Id FROM @link",
         model[0],
         shared,
     ).fetchone()[0]
@@ -309,6 +314,54 @@ def shared_link(odbc_str):
     raw.execute("ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON)")
     raw.commit()
     raw.close()
+
+
+def test_an_organization_cannot_repeat_a_curated_model_link(fresh_org, shared_link):
+    from api.v1.repositories import equipment_repository
+
+    conn = database.get_connection(fresh_org)
+    try:
+        row = conn.cursor().execute(
+            "SELECT EquipmentModel_ID, Procedure_ID FROM dbo.EquipmentModelHasProcedures"
+            " WHERE EquipmentModelHasProcedures_ID = ?",
+            shared_link,
+        ).fetchone()
+        assert row is not None
+        model, procedure = row
+        with pytest.raises(ValueError, match="Already linked"):
+            equipment_repository.add_model_procedure(conn, model, procedure)
+    finally:
+        conn.rollback()
+        conn.close()
+
+
+def test_a_link_an_organization_already_makes_cannot_be_curated(demo_org, odbc_str):
+    ours = database.get_connection(demo_org)
+    cur = ours.cursor()
+    model = _a_model(ours)
+    procedure = cur.execute(SHARED_PROCEDURE).fetchone()[0]
+    cur.execute(LINK, model, procedure)
+    ours.commit()
+    raw = pyodbc.connect(odbc_str, autocommit=False)
+    try:
+        raw.execute("ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = OFF)")
+        with pytest.raises(pyodbc.Error, match="vw_RedundantProcedureLinks"):
+            raw.execute(
+                "INSERT INTO dbo.EquipmentModelHasProcedures (EquipmentModel_ID, Procedure_ID, OrgId) VALUES (?, ?, NULL)",
+                model,
+                procedure,
+            )
+    finally:
+        raw.rollback()
+        raw.close()
+        cur.execute(
+            "DELETE FROM dbo.EquipmentModelHasProcedures WHERE EquipmentModel_ID = ? AND Procedure_ID = ? AND OrgId = ?",
+            model,
+            procedure,
+            demo_org,
+        )
+        ours.commit()
+        ours.close()
 
 
 @pytest.mark.parametrize(

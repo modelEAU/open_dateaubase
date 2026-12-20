@@ -1,0 +1,115 @@
+_format_version: "1.0"
+view:
+  name: vw_BinnedValuesOffAxis
+  schema: dbo
+  description: >
+    Binned values whose bin does not lie on the axis their stream declares.
+    A vector value's bin, and a matrix value's row bin, lie on the stream's
+    axis of role 0; a matrix value's column bin on its axis of role 1. The
+    stream is the observation's channel (ChannelAxis) or its lab analysis's
+    series (AnalysisSeriesAxis). An axis link belongs to its stream's
+    organization, so a value whose bin lies on its stream's axis also stays
+    within its observation's organization. The database keeps this view
+    empty.
+  columns:
+    - name: Observation_ID
+      sql_data_type: INT
+      description: "Observation the value belongs to"
+    - name: AxisRole
+      sql_data_type: INT
+      description: "0 for a vector value's bin or a matrix value's row bin; 1 for a matrix value's column bin"
+    - name: ValueBin_ID
+      sql_data_type: INT
+      description: "The bin the value names"
+    - name: BinAxis_ID
+      sql_data_type: INT
+      description: "Axis the bin lies on"
+    - name: DeclaredAxis_ID
+      sql_data_type: INT
+      description: "Axis the stream declares for the role; NULL when it declares none"
+    - name: Channel_ID
+      sql_data_type: INT
+      description: "The observation's channel, for a sensor observation"
+    - name: LabAnalysis_ID
+      sql_data_type: INT
+      description: "The observation's lab analysis, for a lab observation"
+    - name: AnalysisSeries_ID
+      sql_data_type: INT
+      description: "The lab analysis's series, for a lab observation"
+  must_stay_empty:
+    message: >
+      A binned value's bin must lie on the axis its stream declares for that
+      role (role 0 for a vector or a matrix row, role 1 for a matrix column).
+    checked_on:
+      - table: ValueVector
+        events: [insert, update]
+        match: [Observation_ID]
+      - table: ValueMatrix
+        events: [insert, update]
+        match: [Observation_ID]
+      - table: ValueBin
+        events: [update]
+        match: [ValueBin_ID]
+      - table: Observation
+        events: [update]
+        match: [Observation_ID]
+      - table: LabAnalysis
+        events: [update]
+        match: [LabAnalysis_ID]
+      - table: ChannelAxis
+        events: [update, delete]
+        match: [Channel_ID]
+      - table: AnalysisSeriesAxis
+        events: [update, delete]
+        match: [AnalysisSeries_ID]
+  view_definition:
+    mssql: |
+      SELECT
+          b.[Observation_ID],
+          b.[AxisRole],
+          b.[ValueBin_ID],
+          vb.[ValueBinningAxis_ID] AS [BinAxis_ID],
+          COALESCE(ca.[ValueBinningAxis_ID], sa.[ValueBinningAxis_ID]) AS [DeclaredAxis_ID],
+          o.[Channel_ID],
+          o.[LabAnalysis_ID],
+          la.[AnalysisSeries_ID]
+      FROM (
+          SELECT [Observation_ID], 0 AS [AxisRole], [ValueBin_ID] FROM [dbo].[ValueVector]
+          UNION ALL
+          SELECT [Observation_ID], 0, [RowValueBin_ID] FROM [dbo].[ValueMatrix]
+          UNION ALL
+          SELECT [Observation_ID], 1, [ColValueBin_ID] FROM [dbo].[ValueMatrix]
+      ) AS b
+      JOIN [dbo].[Observation] o ON o.[Observation_ID] = b.[Observation_ID]
+      LEFT JOIN [dbo].[ValueBin] vb ON vb.[ValueBin_ID] = b.[ValueBin_ID]
+      LEFT JOIN [dbo].[ChannelAxis] ca ON ca.[Channel_ID] = o.[Channel_ID] AND ca.[AxisRole] = b.[AxisRole]
+      LEFT JOIN [dbo].[LabAnalysis] la ON la.[LabAnalysis_ID] = o.[LabAnalysis_ID]
+      LEFT JOIN [dbo].[AnalysisSeriesAxis] sa ON sa.[AnalysisSeries_ID] = la.[AnalysisSeries_ID] AND sa.[AxisRole] = b.[AxisRole]
+      WHERE vb.[ValueBinningAxis_ID] IS NULL
+         OR COALESCE(ca.[ValueBinningAxis_ID], sa.[ValueBinningAxis_ID]) IS NULL
+         OR vb.[ValueBinningAxis_ID] <> COALESCE(ca.[ValueBinningAxis_ID], sa.[ValueBinningAxis_ID])
+    postgres: |
+      SELECT
+          b."Observation_ID",
+          b."AxisRole",
+          b."ValueBin_ID",
+          vb."ValueBinningAxis_ID" AS "BinAxis_ID",
+          COALESCE(ca."ValueBinningAxis_ID", sa."ValueBinningAxis_ID") AS "DeclaredAxis_ID",
+          o."Channel_ID",
+          o."LabAnalysis_ID",
+          la."AnalysisSeries_ID"
+      FROM (
+          SELECT "Observation_ID", 0 AS "AxisRole", "ValueBin_ID" FROM "dbo"."ValueVector"
+          UNION ALL
+          SELECT "Observation_ID", 0, "RowValueBin_ID" FROM "dbo"."ValueMatrix"
+          UNION ALL
+          SELECT "Observation_ID", 1, "ColValueBin_ID" FROM "dbo"."ValueMatrix"
+      ) AS b
+      JOIN "dbo"."Observation" o ON o."Observation_ID" = b."Observation_ID"
+      LEFT JOIN "dbo"."ValueBin" vb ON vb."ValueBin_ID" = b."ValueBin_ID"
+      LEFT JOIN "dbo"."ChannelAxis" ca ON ca."Channel_ID" = o."Channel_ID" AND ca."AxisRole" = b."AxisRole"
+      LEFT JOIN "dbo"."LabAnalysis" la ON la."LabAnalysis_ID" = o."LabAnalysis_ID"
+      LEFT JOIN "dbo"."AnalysisSeriesAxis" sa ON sa."AnalysisSeries_ID" = la."AnalysisSeries_ID" AND sa."AxisRole" = b."AxisRole"
+      WHERE vb."ValueBinningAxis_ID" IS NULL
+         OR COALESCE(ca."ValueBinningAxis_ID", sa."ValueBinningAxis_ID") IS NULL
+         OR vb."ValueBinningAxis_ID" <> COALESCE(ca."ValueBinningAxis_ID", sa."ValueBinningAxis_ID")

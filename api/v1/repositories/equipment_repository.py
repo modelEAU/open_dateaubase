@@ -678,8 +678,6 @@ def add_model_procedure(conn: Connection, model_id: int, procedure_id: int) -> d
     Raises:
         ValueError: If the session already reads a link between them, curated or its own.
     """
-    if model_procedure_link_orgs(conn, model_id, procedure_id):
-        raise ValueError("Already linked")
     cursor = conn.cursor()
     try:
         cursor.execute(
@@ -689,7 +687,7 @@ def add_model_procedure(conn: Connection, model_id: int, procedure_id: int) -> d
             procedure_id,
         )
     except IntegrityViolation as exc:
-        if exc.kind == "unique":
+        if exc.constraint in ("UQ_EquipmentModelHasProcedures_Link", "vw_RedundantProcedureLinks"):
             raise ValueError("Already linked") from exc
         raise
     return {"model_id": model_id, "procedure_id": procedure_id, "curated": False}

@@ -1,6 +1,6 @@
 -- Baseline CREATE script for schema v2.11.0
 -- Platform: mssql
--- Generated: 2026-12-20 02:00:48 UTC
+-- Generated: 2026-12-20 21:52:51 UTC
 
 CREATE TABLE [dbo].[AnnotationKind] (
     [AnnotationKind_ID] INT NOT NULL,
@@ -1480,6 +1480,33 @@ ALTER TABLE [dbo].[Watershed] ADD CONSTRAINT [FK_Watershed_ParentWatershed_ID] F
 
 -- Views
 GO
+CREATE OR ALTER VIEW [dbo].[vw_BinnedValuesOffAxis] AS
+SELECT
+    b.[Observation_ID],
+    b.[AxisRole],
+    b.[ValueBin_ID],
+    vb.[ValueBinningAxis_ID] AS [BinAxis_ID],
+    COALESCE(ca.[ValueBinningAxis_ID], sa.[ValueBinningAxis_ID]) AS [DeclaredAxis_ID],
+    o.[Channel_ID],
+    o.[LabAnalysis_ID],
+    la.[AnalysisSeries_ID]
+FROM (
+    SELECT [Observation_ID], 0 AS [AxisRole], [ValueBin_ID] FROM [dbo].[ValueVector]
+    UNION ALL
+    SELECT [Observation_ID], 0, [RowValueBin_ID] FROM [dbo].[ValueMatrix]
+    UNION ALL
+    SELECT [Observation_ID], 1, [ColValueBin_ID] FROM [dbo].[ValueMatrix]
+) AS b
+JOIN [dbo].[Observation] o ON o.[Observation_ID] = b.[Observation_ID]
+LEFT JOIN [dbo].[ValueBin] vb ON vb.[ValueBin_ID] = b.[ValueBin_ID]
+LEFT JOIN [dbo].[ChannelAxis] ca ON ca.[Channel_ID] = o.[Channel_ID] AND ca.[AxisRole] = b.[AxisRole]
+LEFT JOIN [dbo].[LabAnalysis] la ON la.[LabAnalysis_ID] = o.[LabAnalysis_ID]
+LEFT JOIN [dbo].[AnalysisSeriesAxis] sa ON sa.[AnalysisSeries_ID] = la.[AnalysisSeries_ID] AND sa.[AxisRole] = b.[AxisRole]
+WHERE vb.[ValueBinningAxis_ID] IS NULL
+   OR COALESCE(ca.[ValueBinningAxis_ID], sa.[ValueBinningAxis_ID]) IS NULL
+   OR vb.[ValueBinningAxis_ID] <> COALESCE(ca.[ValueBinningAxis_ID], sa.[ValueBinningAxis_ID]);
+
+GO
 CREATE OR ALTER VIEW [dbo].[vw_ChannelEquipmentAtTime] AS
 WITH channel_wiring AS (
     SELECT
@@ -1698,6 +1725,20 @@ WHERE ewh.[ValidTo] IS NULL
   AND sip.[IsActive] = 0;
 
 GO
+CREATE OR ALTER VIEW [dbo].[vw_RedundantProcedureLinks] AS
+SELECT
+    l.[EquipmentModelHasProcedures_ID],
+    l.[EquipmentModel_ID],
+    l.[Procedure_ID],
+    l.[OrgId]
+FROM [dbo].[EquipmentModelHasProcedures] l
+JOIN [dbo].[EquipmentModelHasProcedures] c
+  ON c.[EquipmentModel_ID] = l.[EquipmentModel_ID]
+ AND c.[Procedure_ID] = l.[Procedure_ID]
+ AND c.[OrgId] IS NULL
+WHERE l.[OrgId] IS NOT NULL;
+
+GO
 CREATE OR ALTER VIEW [dbo].[vw_UnclassifiedEquipment] AS
 SELECT
     e.[Equipment_ID]       AS EquipmentID,
@@ -1753,6 +1794,90 @@ LEFT JOIN [dbo].[EquipmentLocationHistory] elh ON elh.[Equipment_ID] = cea.Equip
                                               AND elh.[ValidFrom]   <= cea.Timestamp
                                               AND (elh.[ValidTo] IS NULL OR elh.[ValidTo] > cea.Timestamp)
 LEFT JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = elh.[SamplingPoint_ID];
+
+GO
+-- Rules kept by must_stay_empty views
+GO
+CREATE OR ALTER TRIGGER [dbo].[TR_ValueVector_BinnedValuesOffAxis] ON [dbo].[ValueVector]
+AFTER INSERT, UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WHERE EXISTS (SELECT 1 FROM inserted AS c WHERE c.[Observation_ID] = v.[Observation_ID]))
+        OR EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WHERE EXISTS (SELECT 1 FROM deleted AS c WHERE c.[Observation_ID] = v.[Observation_ID]))
+        THROW 51001, N'The rule "vw_BinnedValuesOffAxis" was broken: A binned value''s bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).', 1;
+END;
+GO
+CREATE OR ALTER TRIGGER [dbo].[TR_ValueMatrix_BinnedValuesOffAxis] ON [dbo].[ValueMatrix]
+AFTER INSERT, UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WHERE EXISTS (SELECT 1 FROM inserted AS c WHERE c.[Observation_ID] = v.[Observation_ID]))
+        OR EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WHERE EXISTS (SELECT 1 FROM deleted AS c WHERE c.[Observation_ID] = v.[Observation_ID]))
+        THROW 51001, N'The rule "vw_BinnedValuesOffAxis" was broken: A binned value''s bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).', 1;
+END;
+GO
+CREATE OR ALTER TRIGGER [dbo].[TR_ValueBin_BinnedValuesOffAxis] ON [dbo].[ValueBin]
+AFTER UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WHERE EXISTS (SELECT 1 FROM inserted AS c WHERE c.[ValueBin_ID] = v.[ValueBin_ID]))
+        OR EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WHERE EXISTS (SELECT 1 FROM deleted AS c WHERE c.[ValueBin_ID] = v.[ValueBin_ID]))
+        THROW 51001, N'The rule "vw_BinnedValuesOffAxis" was broken: A binned value''s bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).', 1;
+END;
+GO
+CREATE OR ALTER TRIGGER [dbo].[TR_Observation_BinnedValuesOffAxis] ON [dbo].[Observation]
+AFTER UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WHERE EXISTS (SELECT 1 FROM inserted AS c WHERE c.[Observation_ID] = v.[Observation_ID]))
+        OR EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WHERE EXISTS (SELECT 1 FROM deleted AS c WHERE c.[Observation_ID] = v.[Observation_ID]))
+        THROW 51001, N'The rule "vw_BinnedValuesOffAxis" was broken: A binned value''s bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).', 1;
+END;
+GO
+CREATE OR ALTER TRIGGER [dbo].[TR_LabAnalysis_BinnedValuesOffAxis] ON [dbo].[LabAnalysis]
+AFTER UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WHERE EXISTS (SELECT 1 FROM inserted AS c WHERE c.[LabAnalysis_ID] = v.[LabAnalysis_ID]))
+        OR EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WHERE EXISTS (SELECT 1 FROM deleted AS c WHERE c.[LabAnalysis_ID] = v.[LabAnalysis_ID]))
+        THROW 51001, N'The rule "vw_BinnedValuesOffAxis" was broken: A binned value''s bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).', 1;
+END;
+GO
+CREATE OR ALTER TRIGGER [dbo].[TR_ChannelAxis_BinnedValuesOffAxis] ON [dbo].[ChannelAxis]
+AFTER UPDATE, DELETE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WHERE EXISTS (SELECT 1 FROM inserted AS c WHERE c.[Channel_ID] = v.[Channel_ID]))
+        OR EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WHERE EXISTS (SELECT 1 FROM deleted AS c WHERE c.[Channel_ID] = v.[Channel_ID]))
+        THROW 51001, N'The rule "vw_BinnedValuesOffAxis" was broken: A binned value''s bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).', 1;
+END;
+GO
+CREATE OR ALTER TRIGGER [dbo].[TR_AnalysisSeriesAxis_BinnedValuesOffAxis] ON [dbo].[AnalysisSeriesAxis]
+AFTER UPDATE, DELETE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WHERE EXISTS (SELECT 1 FROM inserted AS c WHERE c.[AnalysisSeries_ID] = v.[AnalysisSeries_ID]))
+        OR EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WHERE EXISTS (SELECT 1 FROM deleted AS c WHERE c.[AnalysisSeries_ID] = v.[AnalysisSeries_ID]))
+        THROW 51001, N'The rule "vw_BinnedValuesOffAxis" was broken: A binned value''s bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).', 1;
+END;
+GO
+CREATE OR ALTER TRIGGER [dbo].[TR_EquipmentModelHasProcedures_RedundantProcedureLinks] ON [dbo].[EquipmentModelHasProcedures]
+AFTER INSERT, UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM [dbo].[vw_RedundantProcedureLinks] AS v WHERE EXISTS (SELECT 1 FROM inserted AS c WHERE c.[EquipmentModel_ID] = v.[EquipmentModel_ID] AND c.[Procedure_ID] = v.[Procedure_ID]))
+        OR EXISTS (SELECT 1 FROM [dbo].[vw_RedundantProcedureLinks] AS v WHERE EXISTS (SELECT 1 FROM deleted AS c WHERE c.[EquipmentModel_ID] = v.[EquipmentModel_ID] AND c.[Procedure_ID] = v.[Procedure_ID]))
+        THROW 51001, N'The rule "vw_RedundantProcedureLinks" was broken: This procedure is already linked to this equipment model for every organization.', 1;
+END;
+GO
 
 
 GO
