@@ -8,8 +8,11 @@ from tools.schema_migrate.render import (
     _render_create_index,
     render_column_def,
     render_column_type,
+    render_create_script,
     render_create_script_with_views,
+    render_drop_no_overlap,
     render_migration,
+    render_no_overlap,
     render_view_triggers,
 )
 
@@ -504,6 +507,7 @@ class TestViewRules:
         t, u = render_view_triggers("vw_Bad", self.rule, "mssql")
         assert "CREATE OR ALTER TRIGGER [dbo].[TR_T_Bad] ON [dbo].[T]\nAFTER INSERT, UPDATE" in t
         assert "FROM inserted AS c WHERE c.[K] = v.[K]" in t
+        assert "FROM [dbo].[vw_Bad] AS v WITH (UPDLOCK, HOLDLOCK) WHERE" in t
         assert f"THROW {RULE_ERROR}, N'The rule \"vw_Bad\" was broken: No ''bad'' rows.'" in t
         assert "AFTER DELETE" in u
         assert "inserted" not in u and "FROM deleted AS c" in u
@@ -553,6 +557,92 @@ class TestViewRules:
         assert 'DROP TRIGGER IF EXISTS "TR_U_Bad_delete" ON "dbo"."U";' in fwd
         assert 'DROP FUNCTION IF EXISTS "dbo"."fn_TR_T_Bad"();' in fwd
         assert 'CREATE TRIGGER "TR_U_Bad_delete"' in rbk
+
+
+_NO_OVERLAP = {
+    "name": "EX_H_NoOverlap",
+    "partition_by": ["S"],
+    "period": ["F", "U"],
+    "message": "A subject's periods don't overlap.",
+}
+
+
+def _history(*rules: dict, logical_type: str = "timestamp") -> dict:
+    doc = _table(
+        "H",
+        [
+            _col("H_ID", nullable=False),
+            _col("S", nullable=False),
+            _col("F", logical_type, nullable=False),
+            _col("U", logical_type),
+        ],
+    )
+    doc["table"]["no_overlap"] = list(rules)
+    return doc
+
+
+class TestNoOverlap:
+    def test_postgres_excludes_overlapping_periods_of_one_subject(self):
+        assert render_no_overlap("H", _NO_OVERLAP, _history(), "postgres") == (
+            'ALTER TABLE "dbo"."H" ADD CONSTRAINT "EX_H_NoOverlap" '
+            'EXCLUDE USING gist ("S" WITH =, tsrange("F", "U") WITH &&);'
+        )
+
+    def test_postgres_uses_a_zoned_range_for_zoned_periods(self):
+        sql = render_no_overlap("H", _NO_OVERLAP, _history(logical_type="timestamptz"), "postgres")
+        assert 'tstzrange("F", "U") WITH &&' in sql
+
+    def test_sql_server_rejects_a_write_whose_period_meets_another_of_its_subject(self):
+        sql = render_no_overlap("H", _NO_OVERLAP, _history(), "mssql")
+        assert sql.startswith("CREATE OR ALTER TRIGGER [dbo].[EX_H_NoOverlap] ON [dbo].[H]\nAFTER INSERT, UPDATE\n")
+        assert "FROM inserted AS i JOIN [dbo].[H] AS t WITH (UPDLOCK, HOLDLOCK)" in sql
+        assert "ON t.[S] = i.[S] AND NOT (t.[H_ID] = i.[H_ID])" in sql
+        assert "(i.[U] IS NULL OR t.[F] < i.[U]) AND (t.[U] IS NULL OR i.[F] < t.[U])" in sql
+        assert f"THROW {RULE_ERROR}, N'The rule \"EX_H_NoOverlap\" was broken: A subject''s periods don''t overlap.', 1;" in sql
+
+    def test_drops(self):
+        assert render_drop_no_overlap("H", _NO_OVERLAP, _history(), "mssql") == (
+            "DROP TRIGGER IF EXISTS [dbo].[EX_H_NoOverlap];"
+        )
+        assert render_drop_no_overlap("H", _NO_OVERLAP, _history(), "postgres") == (
+            'ALTER TABLE "dbo"."H" DROP CONSTRAINT IF EXISTS "EX_H_NoOverlap";'
+        )
+
+    def test_create_script_adds_the_rule_after_the_foreign_keys(self):
+        schema = {"H": _history(_NO_OVERLAP)}
+        pg = render_create_script(schema, "1.0.0", "postgres")
+        assert "CREATE EXTENSION IF NOT EXISTS btree_gist;" in pg
+        assert pg.index("CREATE EXTENSION IF NOT EXISTS btree_gist;") < pg.index('CREATE TABLE "dbo"."H"')
+        assert pg.index('CREATE TABLE "dbo"."H"') < pg.index('ADD CONSTRAINT "EX_H_NoOverlap" EXCLUDE')
+        ms = render_create_script(schema, "1.0.0", "mssql")
+        assert "GO\nCREATE OR ALTER TRIGGER [dbo].[EX_H_NoOverlap]" in ms
+        assert ms.rstrip().endswith("GO")
+
+    def test_a_schema_without_rules_needs_no_extension(self):
+        assert "btree_gist" not in render_create_script({"H": _history()}, "1.0.0", "postgres")
+
+    def test_migration_adds_a_new_rule_and_rollback_drops_it(self):
+        diff = diff_schemas({"H": _history()}, {"H": _history(_NO_OVERLAP)})
+        new = {"H": _history(_NO_OVERLAP)}
+        fwd, rbk = render_migration(diff, new, "1.0.0", "1.1.0", "postgres", old_schema={"H": _history()})
+        assert fwd.index("CREATE EXTENSION IF NOT EXISTS btree_gist;") < fwd.index('ADD CONSTRAINT "EX_H_NoOverlap"')
+        assert 'DROP CONSTRAINT IF EXISTS "EX_H_NoOverlap";' in rbk
+        fwd, rbk = render_migration(diff, new, "1.0.0", "1.1.0", "mssql", old_schema={"H": _history()})
+        assert "GO\n\nCREATE OR ALTER TRIGGER [dbo].[EX_H_NoOverlap]" in fwd
+        assert "DROP TRIGGER IF EXISTS [dbo].[EX_H_NoOverlap];" in rbk
+
+    def test_migration_drops_a_removed_rule_and_rollback_restores_it(self):
+        old, new = {"H": _history(_NO_OVERLAP)}, {"H": _history()}
+        fwd, rbk = render_migration(diff_schemas(old, new), new, "1.0.0", "1.1.0", "mssql", old_schema=old)
+        assert "DROP TRIGGER IF EXISTS [dbo].[EX_H_NoOverlap];" in fwd
+        assert "CREATE OR ALTER TRIGGER [dbo].[EX_H_NoOverlap]" in rbk
+
+    def test_a_new_table_gets_its_rules_and_a_dropped_one_gets_them_back(self):
+        schema = {"H": _history(_NO_OVERLAP)}
+        fwd, rbk = render_migration(diff_schemas({}, schema), schema, "1.0.0", "1.1.0", "postgres")
+        assert fwd.index('CREATE TABLE "dbo"."H"') < fwd.index('ADD CONSTRAINT "EX_H_NoOverlap"')
+        _, rbk = render_migration(diff_schemas(schema, {}), {}, "1.0.0", "1.1.0", "postgres", old_schema=schema)
+        assert rbk.index('CREATE TABLE "dbo"."H"') < rbk.index('ADD CONSTRAINT "EX_H_NoOverlap"')
 
 
 # ---------------------------------------------------------------------------

@@ -40,6 +40,14 @@ def generate_tables_markdown(
         md.append(f"### {table_name}\n")
         if description:
             md.append(f"{description}\n")
+        for rule in table.get("no_overlap") or []:
+            partition = ", ".join(f"`{c}`" for c in rule["partition_by"])
+            start, end = rule["period"]
+            message = " ".join(str(rule.get("message") or "").split())
+            md.append(
+                f"\n**No overlap** (`{rule['name']}`): rows sharing {partition} never have overlapping "
+                f"periods from `{start}` up to `{end}`. {message}\n"
+            )
 
         if columns:
             md.append("\n#### Fields\n")

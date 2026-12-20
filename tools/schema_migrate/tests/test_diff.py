@@ -279,6 +279,35 @@ class TestCheckConstraints:
         assert diff.dropped_check_constraints == {}
 
 
+class TestNoOverlap:
+    rule = {"name": "EX_T", "partition_by": ["A"], "period": ["F", "U"], "message": "m"}
+
+    @staticmethod
+    def _schema(*rules: dict) -> dict:
+        doc = _table("T", [_col("ID"), _col("A"), _col("F", "timestamp"), _col("U", "timestamp")])
+        doc["table"]["no_overlap"] = list(rules)
+        return {"T": doc}
+
+    def test_a_new_rule_is_detected(self):
+        diff = diff_schemas(self._schema(), self._schema(self.rule))
+        assert diff.new_no_overlap == {"T": [self.rule]}
+        assert diff.dropped_no_overlap == {}
+        assert not diff.is_empty()
+
+    def test_a_dropped_rule_is_detected(self):
+        diff = diff_schemas(self._schema(self.rule), self._schema())
+        assert diff.dropped_no_overlap == {"T": [self.rule]}
+
+    def test_a_changed_rule_is_drop_and_add(self):
+        changed = {**self.rule, "message": "other"}
+        diff = diff_schemas(self._schema(self.rule), self._schema(changed))
+        assert diff.dropped_no_overlap == {"T": [self.rule]}
+        assert diff.new_no_overlap == {"T": [changed]}
+
+    def test_an_unchanged_rule_is_not_in_the_diff(self):
+        assert diff_schemas(self._schema(self.rule), self._schema(self.rule)).is_empty()
+
+
 class TestDiffSeedData:
     def test_new_table_seed_rows_are_all_new(self):
         old: dict[str, dict] = {}

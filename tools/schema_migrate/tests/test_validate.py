@@ -237,3 +237,53 @@ class TestViewRule:
     )
     def test_an_incomplete_rule_is_rejected(self, rule, fragment):
         assert any(fragment in e for e in self._errors(rule))
+
+
+class TestNoOverlap:
+    @staticmethod
+    def _errors(rule: dict, primary_key: list[str] | None = None) -> list[str]:
+        doc = _table(
+            "History",
+            [
+                _col("History_ID", nullable=False),
+                _col("Subject_ID", nullable=False),
+                _col("Label", "string", max_length=10),
+                _col("ValidFrom", "timestamp", nullable=False),
+                _col("ValidTo", "timestamp"),
+                _col("Note", "string", max_length=10, nullable=False),
+            ],
+            primary_key=primary_key,
+        )
+        doc["table"]["no_overlap"] = [rule]
+        return validate_schema({"History": doc})
+
+    rule = {
+        "name": "EX_History_NoOverlap",
+        "partition_by": ["Subject_ID"],
+        "period": ["ValidFrom", "ValidTo"],
+        "message": "A subject has one period at a time.",
+    }
+
+    def test_a_complete_rule_is_valid(self):
+        assert self._errors(self.rule) == []
+
+    @pytest.mark.parametrize(
+        "change, fragment",
+        [
+            ({"name": ""}, "name is required"),
+            ({"message": " "}, "message is required"),
+            ({"partition_by": []}, "'partition_by' must name"),
+            ({"partition_by": ["Nope"]}, "'Nope' is not a column"),
+            ({"partition_by": ["Label"]}, "'Label' must be NOT NULL"),
+            ({"period": ["ValidFrom"]}, "'period' must name a start and an end column"),
+            ({"period": ["ValidTo", "ValidFrom"]}, "'ValidTo' must be NOT NULL"),
+            ({"period": ["Note", "ValidTo"]}, "'Note' must be a timestamp"),
+            ({"period": ["ValidFrom", "Nope"]}, "'Nope' is not a column"),
+        ],
+    )
+    def test_an_incomplete_rule_is_rejected(self, change, fragment):
+        errors = self._errors({**self.rule, **change})
+        assert any(fragment in e for e in errors), errors
+
+    def test_the_table_needs_a_primary_key(self):
+        assert any("needs a primary key" in e for e in self._errors(self.rule, primary_key=[]))

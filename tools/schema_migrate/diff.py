@@ -20,6 +20,8 @@ class SchemaDiff:
     dropped_unique_constraints: dict[str, list[dict]] = field(default_factory=dict)
     new_check_constraints: dict[str, list[dict]] = field(default_factory=dict)
     dropped_check_constraints: dict[str, list[dict]] = field(default_factory=dict)
+    new_no_overlap: dict[str, list[dict]] = field(default_factory=dict)
+    dropped_no_overlap: dict[str, list[dict]] = field(default_factory=dict)
     new_views: list[str] = field(default_factory=list)
     dropped_views: list[str] = field(default_factory=list)
     altered_views: list[str] = field(default_factory=list)
@@ -42,6 +44,8 @@ class SchemaDiff:
             self.dropped_unique_constraints,
             self.new_check_constraints,
             self.dropped_check_constraints,
+            self.new_no_overlap,
+            self.dropped_no_overlap,
             self.new_views,
             self.dropped_views,
             self.altered_views,
@@ -287,6 +291,16 @@ def diff_schemas(old: dict[str, dict], new: dict[str, dict]) -> SchemaDiff:
         ]
         if dropped_ck:
             diff.dropped_check_constraints[table_name] = dropped_ck
+
+        # No-overlap rules (any change is a drop-old + add-new)
+        old_rules = {r["name"]: r for r in old[table_name].get("table", {}).get("no_overlap", []) or []}
+        new_rules = {r["name"]: r for r in new[table_name].get("table", {}).get("no_overlap", []) or []}
+        added_rules = [r for name, r in new_rules.items() if old_rules.get(name) != r]
+        if added_rules:
+            diff.new_no_overlap[table_name] = added_rules
+        dropped_rules = [r for name, r in old_rules.items() if new_rules.get(name) != r]
+        if dropped_rules:
+            diff.dropped_no_overlap[table_name] = dropped_rules
 
     return diff
 

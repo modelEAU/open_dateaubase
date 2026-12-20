@@ -1158,8 +1158,8 @@ AFTER INSERT, UPDATE
 AS
 BEGIN
     SET NOCOUNT ON;
-    IF EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WHERE EXISTS (SELECT 1 FROM inserted AS c WHERE c.[Observation_ID] = v.[Observation_ID]))
-        OR EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WHERE EXISTS (SELECT 1 FROM deleted AS c WHERE c.[Observation_ID] = v.[Observation_ID]))
+    IF EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (UPDLOCK, HOLDLOCK) WHERE EXISTS (SELECT 1 FROM inserted AS c WHERE c.[Observation_ID] = v.[Observation_ID]))
+        OR EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (UPDLOCK, HOLDLOCK) WHERE EXISTS (SELECT 1 FROM deleted AS c WHERE c.[Observation_ID] = v.[Observation_ID]))
         THROW 51001, N'The rule "vw_BinnedValuesOffAxis" was broken: A binned value''s bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).', 1;
 END;
 GO
@@ -1168,8 +1168,8 @@ AFTER INSERT, UPDATE
 AS
 BEGIN
     SET NOCOUNT ON;
-    IF EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WHERE EXISTS (SELECT 1 FROM inserted AS c WHERE c.[Observation_ID] = v.[Observation_ID]))
-        OR EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WHERE EXISTS (SELECT 1 FROM deleted AS c WHERE c.[Observation_ID] = v.[Observation_ID]))
+    IF EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (UPDLOCK, HOLDLOCK) WHERE EXISTS (SELECT 1 FROM inserted AS c WHERE c.[Observation_ID] = v.[Observation_ID]))
+        OR EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (UPDLOCK, HOLDLOCK) WHERE EXISTS (SELECT 1 FROM deleted AS c WHERE c.[Observation_ID] = v.[Observation_ID]))
         THROW 51001, N'The rule "vw_BinnedValuesOffAxis" was broken: A binned value''s bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).', 1;
 END;
 GO
@@ -1178,8 +1178,8 @@ AFTER UPDATE
 AS
 BEGIN
     SET NOCOUNT ON;
-    IF EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WHERE EXISTS (SELECT 1 FROM inserted AS c WHERE c.[ValueBin_ID] = v.[ValueBin_ID]))
-        OR EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WHERE EXISTS (SELECT 1 FROM deleted AS c WHERE c.[ValueBin_ID] = v.[ValueBin_ID]))
+    IF EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (UPDLOCK, HOLDLOCK) WHERE EXISTS (SELECT 1 FROM inserted AS c WHERE c.[ValueBin_ID] = v.[ValueBin_ID]))
+        OR EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (UPDLOCK, HOLDLOCK) WHERE EXISTS (SELECT 1 FROM deleted AS c WHERE c.[ValueBin_ID] = v.[ValueBin_ID]))
         THROW 51001, N'The rule "vw_BinnedValuesOffAxis" was broken: A binned value''s bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).', 1;
 END;
 GO
@@ -1188,8 +1188,8 @@ AFTER UPDATE
 AS
 BEGIN
     SET NOCOUNT ON;
-    IF EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WHERE EXISTS (SELECT 1 FROM inserted AS c WHERE c.[Observation_ID] = v.[Observation_ID]))
-        OR EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WHERE EXISTS (SELECT 1 FROM deleted AS c WHERE c.[Observation_ID] = v.[Observation_ID]))
+    IF EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (UPDLOCK, HOLDLOCK) WHERE EXISTS (SELECT 1 FROM inserted AS c WHERE c.[Observation_ID] = v.[Observation_ID]))
+        OR EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (UPDLOCK, HOLDLOCK) WHERE EXISTS (SELECT 1 FROM deleted AS c WHERE c.[Observation_ID] = v.[Observation_ID]))
         THROW 51001, N'The rule "vw_BinnedValuesOffAxis" was broken: A binned value''s bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).', 1;
 END;
 GO
@@ -1198,8 +1198,8 @@ AFTER UPDATE
 AS
 BEGIN
     SET NOCOUNT ON;
-    IF EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WHERE EXISTS (SELECT 1 FROM inserted AS c WHERE c.[LabAnalysis_ID] = v.[LabAnalysis_ID]))
-        OR EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WHERE EXISTS (SELECT 1 FROM deleted AS c WHERE c.[LabAnalysis_ID] = v.[LabAnalysis_ID]))
+    IF EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (UPDLOCK, HOLDLOCK) WHERE EXISTS (SELECT 1 FROM inserted AS c WHERE c.[LabAnalysis_ID] = v.[LabAnalysis_ID]))
+        OR EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (UPDLOCK, HOLDLOCK) WHERE EXISTS (SELECT 1 FROM deleted AS c WHERE c.[LabAnalysis_ID] = v.[LabAnalysis_ID]))
         THROW 51001, N'The rule "vw_BinnedValuesOffAxis" was broken: A binned value''s bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).', 1;
 END;
 GO
@@ -1208,8 +1208,8 @@ AFTER UPDATE, DELETE
 AS
 BEGIN
     SET NOCOUNT ON;
-    IF EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WHERE EXISTS (SELECT 1 FROM inserted AS c WHERE c.[Channel_ID] = v.[Channel_ID]))
-        OR EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WHERE EXISTS (SELECT 1 FROM deleted AS c WHERE c.[Channel_ID] = v.[Channel_ID]))
+    IF EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (UPDLOCK, HOLDLOCK) WHERE EXISTS (SELECT 1 FROM inserted AS c WHERE c.[Channel_ID] = v.[Channel_ID]))
+        OR EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (UPDLOCK, HOLDLOCK) WHERE EXISTS (SELECT 1 FROM deleted AS c WHERE c.[Channel_ID] = v.[Channel_ID]))
         THROW 51001, N'The rule "vw_BinnedValuesOffAxis" was broken: A binned value''s bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).', 1;
 END;
 GO
@@ -1218,8 +1218,8 @@ AFTER UPDATE, DELETE
 AS
 BEGIN
     SET NOCOUNT ON;
-    IF EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WHERE EXISTS (SELECT 1 FROM inserted AS c WHERE c.[AnalysisSeries_ID] = v.[AnalysisSeries_ID]))
-        OR EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WHERE EXISTS (SELECT 1 FROM deleted AS c WHERE c.[AnalysisSeries_ID] = v.[AnalysisSeries_ID]))
+    IF EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (UPDLOCK, HOLDLOCK) WHERE EXISTS (SELECT 1 FROM inserted AS c WHERE c.[AnalysisSeries_ID] = v.[AnalysisSeries_ID]))
+        OR EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (UPDLOCK, HOLDLOCK) WHERE EXISTS (SELECT 1 FROM deleted AS c WHERE c.[AnalysisSeries_ID] = v.[AnalysisSeries_ID]))
         THROW 51001, N'The rule "vw_BinnedValuesOffAxis" was broken: A binned value''s bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).', 1;
 END;
 GO
@@ -1228,8 +1228,8 @@ AFTER INSERT, UPDATE
 AS
 BEGIN
     SET NOCOUNT ON;
-    IF EXISTS (SELECT 1 FROM [dbo].[vw_RedundantProcedureLinks] AS v WHERE EXISTS (SELECT 1 FROM inserted AS c WHERE c.[EquipmentModel_ID] = v.[EquipmentModel_ID] AND c.[Procedure_ID] = v.[Procedure_ID]))
-        OR EXISTS (SELECT 1 FROM [dbo].[vw_RedundantProcedureLinks] AS v WHERE EXISTS (SELECT 1 FROM deleted AS c WHERE c.[EquipmentModel_ID] = v.[EquipmentModel_ID] AND c.[Procedure_ID] = v.[Procedure_ID]))
+    IF EXISTS (SELECT 1 FROM [dbo].[vw_RedundantProcedureLinks] AS v WITH (UPDLOCK, HOLDLOCK) WHERE EXISTS (SELECT 1 FROM inserted AS c WHERE c.[EquipmentModel_ID] = v.[EquipmentModel_ID] AND c.[Procedure_ID] = v.[Procedure_ID]))
+        OR EXISTS (SELECT 1 FROM [dbo].[vw_RedundantProcedureLinks] AS v WITH (UPDLOCK, HOLDLOCK) WHERE EXISTS (SELECT 1 FROM deleted AS c WHERE c.[EquipmentModel_ID] = v.[EquipmentModel_ID] AND c.[Procedure_ID] = v.[Procedure_ID]))
         THROW 51001, N'The rule "vw_RedundantProcedureLinks" was broken: This procedure is already linked to this equipment model for every organization.', 1;
 END;
 GO

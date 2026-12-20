@@ -130,6 +130,45 @@ def _validate_rule(view_name: str, rule: dict, view_columns: set[str]) -> list[s
     return errors
 
 
+def _validate_no_overlap(table_name: str, tbl: dict) -> list[str]:
+    """Errors in a table's ``no_overlap`` rules."""
+    errors: list[str] = []
+    columns = {c["name"]: c for c in tbl.get("columns", []) or [] if "name" in c}
+    for rule in tbl.get("no_overlap", []) or []:
+        where = f"{table_name}.no_overlap.{rule.get('name') or '<unnamed>'}"
+        if not str(rule.get("name") or "").strip():
+            errors.append(f"{where}: name is required.")
+        if not str(rule.get("message") or "").strip():
+            errors.append(f"{where}: message is required.")
+        if not tbl.get("primary_key"):
+            errors.append(f"{where}: the table needs a primary key to tell a row from the others.")
+        partition = rule.get("partition_by") or []
+        if not partition:
+            errors.append(f"{where}: 'partition_by' must name at least one column.")
+        period = rule.get("period") or []
+        if len(period) != 2:
+            errors.append(f"{where}: 'period' must name a start and an end column.")
+            period = []
+        for col_name in partition:
+            col = columns.get(col_name)
+            if col is None:
+                errors.append(f"{where}: '{col_name}' is not a column of the table.")
+            elif col.get("nullable", True):
+                errors.append(f"{where}: partition column '{col_name}' must be NOT NULL.")
+        for i, col_name in enumerate(period):
+            col = columns.get(col_name)
+            if col is None:
+                errors.append(f"{where}: '{col_name}' is not a column of the table.")
+                continue
+            if col.get("logical_type") not in ("timestamp", "timestamptz"):
+                errors.append(f"{where}: period column '{col_name}' must be a timestamp.")
+            if i == 0 and col.get("nullable", True):
+                errors.append(f"{where}: period start '{col_name}' must be NOT NULL.")
+        if len({columns.get(c, {}).get("logical_type") for c in period}) > 1:
+            errors.append(f"{where}: both period columns must have the same type.")
+    return errors
+
+
 def validate_schema(schema: dict[str, dict]) -> list[str]:
     """Validate a loaded schema dict and return a list of error strings.
 
@@ -274,6 +313,8 @@ def validate_schema(schema: dict[str, dict]) -> list[str]:
                         f"{table_name}: index '{idx_name}' references column "
                         f"'{idx_col}' which does not exist in the table's columns list."
                     )
+
+        errors += _validate_no_overlap(table_name, tbl)
 
         for ck in tbl.get("check_constraints", []) or []:
             ck_name = ck.get("name", "<unnamed>")

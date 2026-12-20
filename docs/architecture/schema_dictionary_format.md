@@ -125,6 +125,12 @@ table:
     - name: CK_<Table>_<Description>
       expression: "<SQL expression using column names>"
 
+  no_overlap:                  # optional; periods that must not overlap
+    - name: EX_<Table>_NoOverlap
+      partition_by: [<col>, ...]   # NOT NULL columns naming the subject
+      period: [<start col>, <end col>]
+      message: "<what the rule means, shown when a write breaks it>"
+
   seed_data:                   # optional; canonical rows for controlled-vocabulary lookup tables
     - { <Col1>: <val1>, <Col2>: <val2>, ... }
 ```
@@ -132,6 +138,10 @@ table:
 ### `seed_data`
 
 Controlled vocabularies (such as `CampaignKind`, `ChannelKind`, `PersonRole`, `SiteKind`, `Unit`) define their canonical rows directly under `seed_data:`. The generator emits `INSERT` statements into `v{version}_seed_{platform}.sql` (wrapping `IDENTITY_INSERT` automatically when the PK has `identity: true`) and renders `docs/reference/valuesets.md` from these blocks.
+
+### `no_overlap`
+
+Rows sharing the `partition_by` columns never have overlapping periods. A period runs from its start up to, but not including, its end; a NULL end leaves it open. Both period columns are timestamps of the same type, and the start is NOT NULL. PostgreSQL keeps the rule with an exclusion constraint (the create script enables `btree_gist`). SQL Server keeps it with a trigger of the same name that raises error 51001 with the rule's message.
 
 ### `row_level_security`
 
@@ -157,6 +167,7 @@ A row never references another organization's row, and the generator derives the
 | Indexes | `IX_{Table}_{Cols}` | `IX_Observation_Timestamp` |
 | Unique | `UQ_{Table}_{Cols}` | `UQ_Channel_SignalStream` |
 | Checks | `CK_{Table}_{Desc}` | `CK_Channel_HasOrigin` |
+| No overlap | `EX_{Table}_NoOverlap` | `EX_EquipmentWiringHistory_NoOverlap` |
 | Defaults | `DF_{Table}_{Col}` | `DF_Channel_ChannelKind_ID` |
 
 ---

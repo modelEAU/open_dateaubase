@@ -342,6 +342,57 @@ def _render_drop_check(table_name: str, ck: dict, table_dict: dict, platform: st
     )
 
 
+def render_no_overlap(table_name: str, rule: dict, table_dict: dict, platform: str) -> str:
+    """Render a ``no_overlap`` rule: no two rows sharing ``partition_by`` have overlapping periods.
+
+    A period runs from its start up to, not including, its end; a NULL end
+    leaves it open. PostgreSQL keeps the rule with an exclusion constraint;
+    SQL Server with a trigger that rejects the write, reading the table under
+    a range lock so two writers can't both miss the other's row.
+    """
+    tbl = table_dict["table"]
+    sch = _q(tbl.get("schema", "dbo"), platform)
+    target = f"{sch}.{_q(table_name, platform)}"
+    start, end = (_q(c, platform) for c in rule["period"])
+    if platform == "postgres":
+        start_type = next(c["logical_type"] for c in tbl["columns"] if c["name"] == rule["period"][0])
+        range_fn = "tstzrange" if start_type == "timestamptz" else "tsrange"
+        parts = [f"{_q(c, platform)} WITH =" for c in rule["partition_by"]]
+        parts.append(f"{range_fn}({start}, {end}) WITH &&")
+        return f"ALTER TABLE {target} ADD CONSTRAINT {_q(rule['name'], platform)} EXCLUDE USING gist ({', '.join(parts)});"
+    same = " AND ".join(f"t.{_q(c, platform)} = i.{_q(c, platform)}" for c in rule["partition_by"])
+    itself = " AND ".join(f"t.{_q(c, platform)} = i.{_q(c, platform)}" for c in tbl["primary_key"])
+    return (
+        f"CREATE OR ALTER TRIGGER {sch}.{_q(rule['name'], platform)} ON {target}\n"
+        "AFTER INSERT, UPDATE\n"
+        "AS\n"
+        "BEGIN\n"
+        "    SET NOCOUNT ON;\n"
+        f"    IF EXISTS (SELECT 1 FROM inserted AS i JOIN {target} AS t WITH (UPDLOCK, HOLDLOCK)\n"
+        f"        ON {same} AND NOT ({itself})\n"
+        f"        WHERE (i.{end} IS NULL OR t.{start} < i.{end}) AND (t.{end} IS NULL OR i.{start} < t.{end}))\n"
+        f"        THROW {RULE_ERROR}, N'The rule \"{rule['name']}\" was broken: {_sql_literal(rule['message'])}', 1;\n"
+        "END;"
+    )
+
+
+def render_drop_no_overlap(table_name: str, rule: dict, table_dict: dict, platform: str) -> str:
+    """Render the drop of :func:`render_no_overlap`'s constraint or trigger."""
+    sch = _q(table_dict["table"].get("schema", "dbo"), platform)
+    if platform == "mssql":
+        return f"DROP TRIGGER IF EXISTS {sch}.{_q(rule['name'], platform)};"
+    return f"ALTER TABLE {sch}.{_q(table_name, platform)} DROP CONSTRAINT IF EXISTS {_q(rule['name'], platform)};"
+
+
+def _no_overlap_rules(table_dict: dict) -> list[dict]:
+    return table_dict["table"].get("no_overlap") or []
+
+
+# The PostgreSQL extension that lets an exclusion constraint compare plain
+# columns for equality next to a range overlap.
+_BTREE_GIST = "CREATE EXTENSION IF NOT EXISTS btree_gist;"
+
+
 def _render_drop_default_constraint(table_name: str, col_name: str, schema: str = "dbo") -> str:
     """Render a dynamic-SQL block dropping a column's DEFAULT constraint, if any.
 
@@ -561,6 +612,11 @@ def render_migration(
         for ck in cks:
             fwd.append(_render_drop_check(table_name, ck, new_schema[table_name], platform))
 
+    # ── DROP NO-OVERLAP RULE (existing tables) ───────────────────────────────
+    for table_name, rules in diff.dropped_no_overlap.items():
+        for rule in rules:
+            fwd.append(render_drop_no_overlap(table_name, rule, new_schema[table_name], platform))
+
     # ── DROP INDEX ───────────────────────────────────────────────────────────
     for table_name, indexes in diff.dropped_indexes.items():
         for idx in indexes:
@@ -630,6 +686,19 @@ def render_migration(
     for table_name in sorted_new:
         for fk in _table_fks(new_schema[table_name]):
             fwd.append(_render_add_fk(table_name, fk, new_schema[table_name], platform))
+
+    # ── ADD NO-OVERLAP RULE (existing tables, then new tables) ───────────────
+    added_rules = [
+        render_no_overlap(table_name, rule, new_schema[table_name], platform)
+        for table_name, rules in [
+            *diff.new_no_overlap.items(),
+            *((t, _no_overlap_rules(new_schema[t])) for t in sorted_new),
+        ]
+        for rule in rules
+    ]
+    if added_rules and platform == "postgres":
+        fwd.append(_BTREE_GIST)
+    fwd += _batches(added_rules, platform)
 
     # ── SEED DATA: insert new vocab rows, delete rows removed from surviving
     #    tables (rows on fully-dropped tables already vanished with the table) ─
@@ -724,6 +793,9 @@ def render_migration(
     for table_name, cks in diff.new_check_constraints.items():
         for ck in cks:
             rbk.append(_render_drop_check(table_name, ck, new_schema[table_name], platform))
+    for table_name, rules in diff.new_no_overlap.items():
+        for rule in rules:
+            rbk.append(render_drop_no_overlap(table_name, rule, new_schema[table_name], platform))
 
     # 5. Drop new indexes (on new tables and on existing tables)
     for table_name in sorted_new:
@@ -774,6 +846,14 @@ def render_migration(
             rbk.append(_render_add_check(table_name, ck, new_schema[table_name], platform))
             if platform == "mssql":
                 rbk.append("GO")
+    rbk += _batches(
+        [
+            render_no_overlap(table_name, rule, new_schema[table_name], platform)
+            for table_name, rules in diff.dropped_no_overlap.items()
+            for rule in rules
+        ],
+        platform,
+    )
 
     # 8. Reverse column type/nullability changes
     for table_name, alterations in diff.altered_columns.items():
@@ -822,6 +902,14 @@ def render_migration(
         for table_name in restore_order:
             for fk in _table_fks(old_schema[table_name]):
                 rbk.append(_render_add_fk(table_name, fk, old_schema[table_name], platform))
+        rbk += _batches(
+            [
+                render_no_overlap(table_name, rule, old_schema[table_name], platform)
+                for table_name in restore_order
+                for rule in _no_overlap_rules(old_schema[table_name])
+            ],
+            platform,
+        )
     else:
         for table_name in diff.dropped_tables:
             rbk.append(f"-- TODO: restore dropped table {table_name} manually.")
@@ -901,6 +989,8 @@ def render_create_script(
         lines.append("")
         lines.append(_POSTGRES_UTF8_SHA256)
         lines.append("")
+        if any(_no_overlap_rules(doc) for doc in schema.values()):
+            lines += [_BTREE_GIST, ""]
 
     sorted_tables = _sort_tables_fk_safe(sorted(schema.keys()), schema)
 
@@ -919,6 +1009,14 @@ def render_create_script(
     for table_name in sorted_tables:
         for fk in _table_fks(schema[table_name]):
             lines.append(_render_add_fk(table_name, fk, schema[table_name], platform))
+
+    rules = [
+        render_no_overlap(table_name, rule, schema[table_name], platform)
+        for table_name in sorted_tables
+        for rule in _no_overlap_rules(schema[table_name])
+    ]
+    if rules:
+        lines += ["", "-- Periods that must not overlap", *_batches(rules, platform)]
 
     return "\n".join(lines) + "\n"
 
@@ -1009,6 +1107,8 @@ def render_view_triggers(view_name: str, view_dict: dict, platform: str) -> list
     sch = view_dict["view"].get("schema", "dbo")
     view = f"{_q(sch, platform)}.{_q(view_name, platform)}"
     message = _sql_literal(rule["message"])
+    # Read under a range lock, so two writers can't both miss the other's rows.
+    lock = " WITH (UPDLOCK, HOLDLOCK)" if platform == "mssql" else ""
     out: list[str] = []
     for guard in _guards(view_dict):
         table, events, match = guard["table"], guard["events"], guard["match"]
@@ -1017,7 +1117,7 @@ def render_view_triggers(view_name: str, view_dict: dict, platform: str) -> list
         same = " AND ".join(f"c.{_q(col, platform)} = v.{_q(col, platform)}" for col in match)
 
         def touched(rows: str, same: str = same) -> str:
-            return f"SELECT 1 FROM {view} AS v WHERE EXISTS (SELECT 1 FROM {rows} AS c WHERE {same})"
+            return f"SELECT 1 FROM {view} AS v{lock} WHERE EXISTS (SELECT 1 FROM {rows} AS c WHERE {same})"
 
         if platform == "mssql":
             checks = [touched("inserted")] if events != ["delete"] else []
