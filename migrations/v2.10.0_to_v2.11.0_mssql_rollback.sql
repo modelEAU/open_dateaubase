@@ -243,6 +243,14 @@ ALTER TABLE [dbo].[Site] ADD CONSTRAINT [FK_Site_Watershed_ID] FOREIGN KEY ([Wat
 ALTER TABLE [dbo].[Watershed] ADD CONSTRAINT [FK_Watershed_ParentWatershed_ID] FOREIGN KEY ([ParentWatershed_ID]) REFERENCES [dbo].[Watershed] ([Watershed_ID]);
 GO
 
+-- The application's login keeps its role; an unused role goes.
+REVOKE SELECT, INSERT, UPDATE, DELETE ON SCHEMA::[dbo] FROM [dateaubase_app];
+IF NOT EXISTS (
+    SELECT 1 FROM sys.database_role_members WHERE [role_principal_id] = DATABASE_PRINCIPAL_ID(N'dateaubase_app')
+)
+    DROP ROLE [dateaubase_app];
+GO
+
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_ProcessingStep_Run' AND [object_id] = OBJECT_ID(N'dbo.ProcessingStep'))
     DROP INDEX [UQ_ProcessingStep_Run] ON [dbo].[ProcessingStep];
 GO

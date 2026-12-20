@@ -46,6 +46,10 @@ SCHEMA_QUERIES = {
     "modules": "SELECT OBJECT_NAME(object_id), definition FROM sys.sql_modules",
     "predicates": """SELECT OBJECT_NAME(target_object_id), predicate_type_desc, operation_desc, predicate_definition
         FROM sys.security_predicates""",
+    "roles": """SELECT r.name, dp.class_desc, dp.permission_name, dp.state_desc, SCHEMA_NAME(dp.major_id)
+        FROM sys.database_principals r
+        LEFT JOIN sys.database_permissions dp ON dp.grantee_principal_id = r.principal_id
+        WHERE r.type = 'R' AND r.is_fixed_role = 0 AND r.name <> 'public'""",
 }
 
 

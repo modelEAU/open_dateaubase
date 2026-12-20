@@ -392,12 +392,12 @@ Write-Host ''
 Write-Host "DB_HOST=$($addr.Host)"
 Write-Host "DB_PORT=$($addr.Port)"
 Write-Host "DB_NAME=$DatabaseName"
-Write-Host "DB_USER=$DbUser"
-Write-Host "DB_PASSWORD=<your-password>"
+Write-Host 'DB_USER=<the API login, e.g. dateaubase_api>'
+Write-Host 'DB_PASSWORD=<its password>'
 Write-Host 'DB_DRIVER=ODBC Driver 18 for SQL Server'
 Write-Host 'API_SERVICE_TOKEN=<generate a long random token>'
 Write-Host 'APP_AUTH_SECRET=<generate 32+ random characters; the API will not start without it>'
 Write-Host ''
-Write-Host 'To run pending migrations in future:' -ForegroundColor Yellow
-Write-Host "  .\Run-Migrations.ps1 -ServerInstance '$ServerInstance' -DatabaseName '$DatabaseName' ..." -ForegroundColor Yellow
+Write-Host 'Migrate to the latest version and create the API login (DB_USER) in dateaubase_app:' -ForegroundColor Yellow
+Write-Host "  .\Run-Migrations.ps1 -ServerInstance '$ServerInstance' -DatabaseName '$DatabaseName' -ApiLogin <DB_USER> -ApiPassword <DB_PASSWORD> ..." -ForegroundColor Yellow
 Write-Host ''

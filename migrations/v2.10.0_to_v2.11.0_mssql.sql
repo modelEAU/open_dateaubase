@@ -61,6 +61,8 @@
 --
 -- A row read through a share (a shared dataset's rows, a shared procedure) can
 -- no longer be updated into the session's organization.
+--
+-- Creates the dateaubase_app role the application's login belongs to.
 
 SET QUOTED_IDENTIFIER ON;
 SET ANSI_NULLS ON;
@@ -1015,10 +1017,19 @@ EXEC(N'ALTER SECURITY POLICY rls.OrgPolicy
     ADD BLOCK PREDICATE rls.fn_Observation_write([Observation_ID]) ON dbo.[ValueVector] BEFORE UPDATE');
 GO
 
+-- The application connects as a database user in this role. The role reads
+-- and writes rows but owns nothing, so it can neither alter a table nor turn
+-- the security policy off.
+IF DATABASE_PRINCIPAL_ID(N'dateaubase_app') IS NULL
+    CREATE ROLE [dateaubase_app];
+GO
+GRANT SELECT, INSERT, UPDATE, DELETE ON SCHEMA::[dbo] TO [dateaubase_app];
+GO
+
 INSERT INTO [dbo].[SchemaVersion] ([Version], [Description])
 VALUES (
     N'2.11.0',
-    N'ProcessingStep FunctionInfo provenance columns and natural keys; UserAccount.TokenVersion; ValueImage digests and lab identity; UTF-8 MethodParametersHash; organization-owned laboratories, binning axes, watersheds, procedures and model-procedure links (procedures and links may be shared); references stay within one organization; ManualLocation moves to Equipment.'
+    N'ProcessingStep FunctionInfo provenance columns and natural keys; UserAccount.TokenVersion; ValueImage digests and lab identity; UTF-8 MethodParametersHash; organization-owned laboratories, binning axes, watersheds, procedures and model-procedure links (procedures and links may be shared); references stay within one organization; the dateaubase_app role; ManualLocation moves to Equipment.'
 );
 GO
 
