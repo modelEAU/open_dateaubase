@@ -600,7 +600,7 @@ Stores information about a specific physical piece of equipment (e.g., serial nu
 |-------|----------|-----------|----------|-------------|-------------|
 | Equipment_ID | INT **(PK)** | - | ✓ | <span id="Equipment_ID"></span>Surrogate primary key | - |
 | EquipmentModel_ID | INT | - |  | <span id="EquipmentModel_ID"></span>Link to the Equipment model table | FK → [EquipmentModel.EquipmentModel_ID](#EquipmentModel) |
-| Identifier | NVARCHAR(100) | - |  | <span id="Identifier"></span>Name used to uniquekly identify the equipment. | - |
+| Identifier | NVARCHAR(100) | - | ✓ | <span id="Identifier"></span>Name that identifies the equipment within its organization. | - |
 | SerialNumber | NVARCHAR(100) | - |  | <span id="SerialNumber"></span>Serial number of the equipment | - |
 | Owner | NVARCHAR(MAX) | - |  | <span id="Owner"></span>Name of the owner of the equipment | - |
 | StorageLocation | NVARCHAR(100) | - |  | <span id="StorageLocation"></span>Where the equipment is stored when not deployed | - |
@@ -657,10 +657,10 @@ Stores detailed, non-redundant specifications for a specific sensor or instrumen
 | Field | SQL Type | Value Set | Required | Description | Constraints |
 |-------|----------|-----------|----------|-------------|-------------|
 | EquipmentModel_ID | INT **(PK)** | - | ✓ | <span id="EquipmentModel_ID"></span>Link to the Equipment model table | - |
-| EquipmentModel | NVARCHAR(100) | - |  | <span id="EquipmentModel"></span>Name of the equipment model. For example: ammo::lyser | - |
+| EquipmentModel | NVARCHAR(100) | - | ✓ | <span id="EquipmentModel"></span>Name of the equipment model. For example: ammo::lyser | - |
 | Method | NVARCHAR(100) | - |  | <span id="Method"></span>Method behind the equipment | - |
 | Functions | NVARCHAR(MAX) | - |  | <span id="Functions"></span>Description of the functions of the equipment | - |
-| Manufacturer | NVARCHAR(100) | - |  | <span id="Manufacturer"></span>Name of the manufacturer | - |
+| Manufacturer | NVARCHAR(100) | - | ✓ | <span id="Manufacturer"></span>Name of the manufacturer | - |
 | EquipmentKind_ID | INT | [EquipmentKind](valuesets.md#equipmentkind) |  | <span id="EquipmentKind_ID"></span>Category of equipment this model belongs to. Drives which pickers offer it — only models classified as Sampler appear in the laboratory forms. | FK → [EquipmentKind.EquipmentKind_ID](#EquipmentKind) |
 
 <span id="EquipmentModelHasParameter"></span>
@@ -1410,7 +1410,7 @@ Stores general site information, including address, site type, and a link to the
 |-------|----------|-----------|----------|-------------|-------------|
 | Site_ID | INT **(PK)** | - | ✓ | <span id="Site_ID"></span>A unique ID is generated automatically by the database | - |
 | Watershed_ID | INT | - |  | <span id="Watershed_ID"></span>Linked to the Watershed table | FK → [Watershed.Watershed_ID](#Watershed) |
-| Name | NVARCHAR(100) | - |  | <span id="Name"></span>Name of the site | - |
+| Name | NVARCHAR(100) | - | ✓ | <span id="Name"></span>Name of the site | - |
 | SiteKind_ID | INT | [SiteKind](valuesets.md#sitekind) |  | <span id="SiteKind_ID"></span>Kind of the site via SiteKind lookup | FK → [SiteKind.SiteKind_ID](#SiteKind) |
 | Description | NVARCHAR(MAX) | - |  | <span id="Description"></span>Description of the site | - |
 | LatitudeWGS84 | FLOAT | - |  | <span id="LatitudeWGS84"></span>Latitude of the site in WGS84 decimal degrees | - |

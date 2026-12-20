@@ -396,6 +396,12 @@ GO
 
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Watershed_Name' AND [object_id] = OBJECT_ID(N'dbo.Watershed'))
     DROP INDEX [UQ_Watershed_Name] ON [dbo].[Watershed];
+IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Site_Name' AND [object_id] = OBJECT_ID(N'dbo.Site'))
+    DROP INDEX [UQ_Site_Name] ON [dbo].[Site];
+IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Equipment_Identifier' AND [object_id] = OBJECT_ID(N'dbo.Equipment'))
+    DROP INDEX [UQ_Equipment_Identifier] ON [dbo].[Equipment];
+IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_EquipmentModel_Name' AND [object_id] = OBJECT_ID(N'dbo.EquipmentModel'))
+    DROP INDEX [UQ_EquipmentModel_Name] ON [dbo].[EquipmentModel];
 GO
 
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Procedures_Name' AND [object_id] = OBJECT_ID(N'dbo.Procedures'))
@@ -486,6 +492,15 @@ GO
 
 ALTER TABLE [dbo].[Watershed] ALTER COLUMN [Name] NVARCHAR(100) NULL;
 ALTER TABLE [dbo].[Procedures] ALTER COLUMN [ProcedureName] NVARCHAR(100) NULL;
+ALTER TABLE [dbo].[Equipment] ALTER COLUMN [Identifier] NVARCHAR(100) NULL;
+ALTER TABLE [dbo].[Site] ALTER COLUMN [Name] NVARCHAR(100) NULL;
+ALTER TABLE [dbo].[EquipmentModel] ALTER COLUMN [Manufacturer] NVARCHAR(100) NULL;
+ALTER TABLE [dbo].[EquipmentModel] ALTER COLUMN [EquipmentModel] NVARCHAR(100) NULL;
+GO
+
+EXEC sp_refreshview N'dbo.vw_DeploymentCoherence';
+EXEC sp_refreshview N'dbo.vw_DeviceStatus';
+EXEC sp_refreshview N'dbo.vw_UnclassifiedEquipment';
 GO
 
 ALTER TABLE [dbo].[ProcessingStep] ALTER COLUMN [ExecutedDateTime] DATETIME2(7) NULL;

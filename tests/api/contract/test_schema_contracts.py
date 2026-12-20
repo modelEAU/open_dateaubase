@@ -538,7 +538,7 @@ REQUIRED_EQUIPMENT_FIELDS = {
 
 
 def _mock_equipment():
-    return {f: None for f in REQUIRED_EQUIPMENT_FIELDS} | {"equipment_id": 1}
+    return {f: None for f in REQUIRED_EQUIPMENT_FIELDS} | {"equipment_id": 1, "identifier": "EQ-1"}
 
 
 class TestEquipmentContract:

@@ -22,8 +22,8 @@ table:
     - name: Identifier
       logical_type: string
       max_length: 100
-      nullable: true
-      description: "Name used to uniquekly identify the equipment."
+      nullable: false
+      description: "Name that identifies the equipment within its organization."
     - name: SerialNumber
       logical_type: string
       max_length: 100
@@ -74,5 +74,10 @@ table:
   primary_key: [Equipment_ID]
 
   indexes:
+    - name: UQ_Equipment_Identifier
+      columns: [OrgId, Identifier]
+      unique: true
+      description: >
+        An equipment is identified by its identifier within its organization.
     - name: IX_Equipment_OrgId
       columns: [OrgId]

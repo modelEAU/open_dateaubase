@@ -1,6 +1,6 @@
 -- Baseline CREATE script for schema v2.11.0
 -- Platform: mssql
--- Generated: 2026-12-19 22:59:03 UTC
+-- Generated: 2026-12-20 02:00:48 UTC
 
 CREATE TABLE [dbo].[AnnotationKind] (
     [AnnotationKind_ID] INT NOT NULL,
@@ -509,7 +509,7 @@ CREATE TABLE [dbo].[DatasetShare] (
 CREATE TABLE [dbo].[Equipment] (
     [Equipment_ID] INT IDENTITY(1,1) NOT NULL,
     [EquipmentModel_ID] INT,
-    [Identifier] NVARCHAR(100),
+    [Identifier] NVARCHAR(100) NOT NULL,
     [SerialNumber] NVARCHAR(100),
     [Owner] NVARCHAR(MAX),
     [StorageLocation] NVARCHAR(100),
@@ -537,10 +537,10 @@ CREATE TABLE [dbo].[EquipmentLocationHistory] (
 
 CREATE TABLE [dbo].[EquipmentModel] (
     [EquipmentModel_ID] INT IDENTITY(1,1) NOT NULL,
-    [EquipmentModel] NVARCHAR(100),
+    [EquipmentModel] NVARCHAR(100) NOT NULL,
     [Method] NVARCHAR(100),
     [Functions] NVARCHAR(MAX),
-    [Manufacturer] NVARCHAR(100),
+    [Manufacturer] NVARCHAR(100) NOT NULL,
     [EquipmentKind_ID] INT,
     CONSTRAINT [PK_EquipmentModel] PRIMARY KEY ([EquipmentModel_ID])
 );
@@ -925,7 +925,7 @@ CREATE TABLE [dbo].[SignalInterfacePort] (
 CREATE TABLE [dbo].[Site] (
     [Site_ID] INT IDENTITY(1,1) NOT NULL,
     [Watershed_ID] INT,
-    [Name] NVARCHAR(100),
+    [Name] NVARCHAR(100) NOT NULL,
     [SiteKind_ID] INT,
     [Description] NVARCHAR(MAX),
     [LatitudeWGS84] FLOAT,
@@ -1142,6 +1142,7 @@ CREATE INDEX [IX_DatasetChannel_OrgId] ON [dbo].[DatasetChannel] ([OrgId]);
 CREATE INDEX [IX_DatasetShare_Organization_Dataset] ON [dbo].[DatasetShare] ([Organization_ID], [Dataset_ID]);
 CREATE INDEX [IX_DatasetShare_OrgId] ON [dbo].[DatasetShare] ([OrgId]);
 
+CREATE UNIQUE INDEX [UQ_Equipment_Identifier] ON [dbo].[Equipment] ([OrgId], [Identifier]);
 CREATE INDEX [IX_Equipment_OrgId] ON [dbo].[Equipment] ([OrgId]);
 
 CREATE UNIQUE INDEX [UQ_EquipmentLocationHistory_Start] ON [dbo].[EquipmentLocationHistory] ([Equipment_ID], [ValidFrom]);
@@ -1149,6 +1150,7 @@ CREATE UNIQUE INDEX [UQ_EquipmentLocationHistory_ActiveRow] ON [dbo].[EquipmentL
 CREATE INDEX [IX_EquipmentLocationHistory_SamplingPoint] ON [dbo].[EquipmentLocationHistory] ([SamplingPoint_ID], [ValidFrom]);
 CREATE INDEX [IX_EquipmentLocationHistory_OrgId] ON [dbo].[EquipmentLocationHistory] ([OrgId]);
 
+CREATE UNIQUE INDEX [UQ_EquipmentModel_Name] ON [dbo].[EquipmentModel] ([Manufacturer], [EquipmentModel]);
 
 
 
@@ -1219,6 +1221,7 @@ CREATE INDEX [IX_SignalInterface_OrgId] ON [dbo].[SignalInterface] ([OrgId]);
 CREATE UNIQUE INDEX [UQ_SignalInterfacePort_Interface_PortId] ON [dbo].[SignalInterfacePort] ([SignalInterface_ID], [PortIdentifier]);
 CREATE INDEX [IX_SignalInterfacePort_OrgId] ON [dbo].[SignalInterfacePort] ([OrgId]);
 
+CREATE UNIQUE INDEX [UQ_Site_Name] ON [dbo].[Site] ([OrgId], [Name]);
 CREATE INDEX [IX_Site_OrgId] ON [dbo].[Site] ([OrgId]);
 
 CREATE INDEX [IX_Stream_OrgId] ON [dbo].[Stream] ([OrgId]);

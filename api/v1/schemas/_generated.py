@@ -315,7 +315,7 @@ class EquipmentBase(BaseModel):
     """Stores information about a specific physical piece of equipment (e.g., serial number, owner, purchase date, storage location)."""
 
     equipment_model_id: int | None = Field(default=None, description='Link to the Equipment model table')
-    identifier: str | None = Field(default=None, max_length=100, description='Name used to uniquekly identify the equipment.')
+    identifier: str = Field(max_length=100, description='Name that identifies the equipment within its organization.')
     serial_number: str | None = Field(default=None, max_length=100, description='Serial number of the equipment')
     owner: str | None = Field(default=None, description='Name of the owner of the equipment')
     storage_location: str | None = Field(default=None, max_length=100, description='Where the equipment is stored when not deployed')
@@ -345,10 +345,10 @@ class EquipmentLocationHistoryBase(BaseModel):
 class EquipmentModelBase(BaseModel):
     """Stores detailed, non-redundant specifications for a specific sensor or instrument model (e.g., manufacturer, functions, method)"""
 
-    equipment_model: str | None = Field(default=None, max_length=100, description='Name of the equipment model. For example: ammo::lyser')
+    equipment_model: str = Field(max_length=100, description='Name of the equipment model. For example: ammo::lyser')
     method: str | None = Field(default=None, max_length=100, description='Method behind the equipment')
     functions: str | None = Field(default=None, description='Description of the functions of the equipment')
-    manufacturer: str | None = Field(default=None, max_length=100, description='Name of the manufacturer')
+    manufacturer: str = Field(max_length=100, description='Name of the manufacturer')
     equipment_kind_id: int | None = Field(default=None, description='Category of equipment this model belongs to. Drives which pickers offer it — only models classified as Sampler appear in the laboratory forms.')
 
 
@@ -762,7 +762,7 @@ class SiteBase(BaseModel):
     """Stores general site information, including address, site type, and a link to the associated watershed"""
 
     watershed_id: int | None = Field(default=None, description='Linked to the Watershed table')
-    name: str | None = Field(default=None, max_length=100, description='Name of the site')
+    name: str = Field(max_length=100, description='Name of the site')
     site_kind_id: int | None = Field(default=None, description='Kind of the site via SiteKind lookup')
     description: str | None = Field(default=None, description='Description of the site')
     latitude_wgs84: float | None = Field(default=None, description='Latitude of the site in WGS84 decimal degrees')

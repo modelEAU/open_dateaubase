@@ -33,6 +33,13 @@
 -- creation order. Annotations and history rows are unique by subject and start;
 -- duplicates of those stop the migration on the index that refuses them.
 --
+-- An equipment needs an identifier, unique within its organization; a site
+-- needs a name, unique within its organization; an equipment model needs a
+-- manufacturer and a model name, unique as a pair in the shared catalog. A row
+-- without one of them, two equipment with one identifier, or two models of one
+-- manufacturer with one name stop the migration. A site name used more than
+-- once is numbered like the names above.
+--
 -- Laboratories, binning axes (with their bins) and watersheds (with their land
 -- use and hydrological characteristics) belong to an organization, and are
 -- unique by name within it. Each organization whose rows use one gets its own:
@@ -213,6 +220,54 @@ END
 GO
 
 ALTER TABLE [dbo].[ProcessingStep] ALTER COLUMN [ExecutedDateTime] DATETIME2(7) NOT NULL;
+GO
+
+DECLARE @incomplete NVARCHAR(MAX) = (
+    SELECT STRING_AGG(CONCAT([what], N' ', [id]), N', ') WITHIN GROUP (ORDER BY [what], [id])
+    FROM (
+        SELECT N'Equipment without an Identifier' AS [what], [Equipment_ID] AS [id] FROM [dbo].[Equipment] WHERE [Identifier] IS NULL
+        UNION ALL SELECT N'Site without a Name', [Site_ID] FROM [dbo].[Site] WHERE [Name] IS NULL
+        UNION ALL SELECT N'EquipmentModel without a Manufacturer', [EquipmentModel_ID] FROM [dbo].[EquipmentModel] WHERE [Manufacturer] IS NULL
+        UNION ALL SELECT N'EquipmentModel without an EquipmentModel name', [EquipmentModel_ID] FROM [dbo].[EquipmentModel] WHERE [EquipmentModel] IS NULL
+    ) AS missing
+);
+IF @incomplete IS NOT NULL
+BEGIN
+    DECLARE @message NVARCHAR(2048) = LEFT(
+        N'Rows missing a required value: ' + @incomplete + N'. Fill each one in, then migrate again.', 2048);
+    THROW 51000, @message, 1;
+END
+GO
+
+DECLARE @duplicated NVARCHAR(MAX) = (
+    SELECT STRING_AGG([ids], N'; ') WITHIN GROUP (ORDER BY [ids])
+    FROM (
+        SELECT N'Equipment ' + STRING_AGG(CAST([Equipment_ID] AS NVARCHAR(MAX)), N', ') WITHIN GROUP (ORDER BY [Equipment_ID]) AS [ids]
+        FROM [dbo].[Equipment] GROUP BY [OrgId], [Identifier] HAVING COUNT(*) > 1
+        UNION ALL
+        SELECT N'EquipmentModel ' + STRING_AGG(CAST([EquipmentModel_ID] AS NVARCHAR(MAX)), N', ') WITHIN GROUP (ORDER BY [EquipmentModel_ID])
+        FROM [dbo].[EquipmentModel] GROUP BY [Manufacturer], [EquipmentModel] HAVING COUNT(*) > 1
+    ) AS dups
+);
+IF @duplicated IS NOT NULL
+BEGIN
+    DECLARE @message NVARCHAR(2048) = LEFT(
+        N'Rows recorded more than once: ' + @duplicated
+        + N'. Each group shares one identifier (equipment, per organization) or one manufacturer and model name;'
+        + N' merge or rename them, then migrate again.', 2048);
+    THROW 51000, @message, 1;
+END
+GO
+
+ALTER TABLE [dbo].[Equipment] ALTER COLUMN [Identifier] NVARCHAR(100) NOT NULL;
+ALTER TABLE [dbo].[Site] ALTER COLUMN [Name] NVARCHAR(100) NOT NULL;
+ALTER TABLE [dbo].[EquipmentModel] ALTER COLUMN [Manufacturer] NVARCHAR(100) NOT NULL;
+ALTER TABLE [dbo].[EquipmentModel] ALTER COLUMN [EquipmentModel] NVARCHAR(100) NOT NULL;
+GO
+
+EXEC sp_refreshview N'dbo.vw_DeploymentCoherence';
+EXEC sp_refreshview N'dbo.vw_DeviceStatus';
+EXEC sp_refreshview N'dbo.vw_UnclassifiedEquipment';
 GO
 
 IF COL_LENGTH(N'dbo.Laboratory', N'OrgId') IS NULL
@@ -455,6 +510,12 @@ WITH numbered AS (
     SELECT [ProcedureName], ROW_NUMBER() OVER (PARTITION BY [OrgId], [ProcedureName] ORDER BY [Procedure_ID]) AS n FROM [dbo].[Procedures]
 )
 UPDATE numbered SET [ProcedureName] = LEFT([ProcedureName], 100 - LEN(CONCAT(N' (', n, N')'))) + CONCAT(N' (', n, N')') WHERE n > 1;
+GO
+
+WITH numbered AS (
+    SELECT [Name], ROW_NUMBER() OVER (PARTITION BY [OrgId], [Name] ORDER BY [Site_ID]) AS n FROM [dbo].[Site]
+)
+UPDATE numbered SET [Name] = LEFT([Name], 100 - LEN(CONCAT(N' (', n, N')'))) + CONCAT(N' (', n, N')') WHERE n > 1;
 GO
 
 WITH numbered AS (
@@ -900,6 +961,18 @@ GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Procedures_Name' AND [object_id] = OBJECT_ID(N'dbo.Procedures'))
     CREATE UNIQUE INDEX [UQ_Procedures_Name] ON [dbo].[Procedures] ([OrgId], [ProcedureName]);
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Site_Name' AND [object_id] = OBJECT_ID(N'dbo.Site'))
+    CREATE UNIQUE INDEX [UQ_Site_Name] ON [dbo].[Site] ([OrgId], [Name]);
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Equipment_Identifier' AND [object_id] = OBJECT_ID(N'dbo.Equipment'))
+    CREATE UNIQUE INDEX [UQ_Equipment_Identifier] ON [dbo].[Equipment] ([OrgId], [Identifier]);
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_EquipmentModel_Name' AND [object_id] = OBJECT_ID(N'dbo.EquipmentModel'))
+    CREATE UNIQUE INDEX [UQ_EquipmentModel_Name] ON [dbo].[EquipmentModel] ([Manufacturer], [EquipmentModel]);
 GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'IX_Laboratory_OrgId' AND [object_id] = OBJECT_ID(N'dbo.Laboratory'))

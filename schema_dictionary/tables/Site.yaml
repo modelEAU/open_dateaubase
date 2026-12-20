@@ -20,7 +20,7 @@ table:
     - name: Name
       logical_type: string
       max_length: 100
-      nullable: true
+      nullable: false
       description: "Name of the site"
     - name: SiteKind_ID
       logical_type: integer
@@ -91,5 +91,10 @@ table:
   primary_key: [Site_ID]
 
   indexes:
+    - name: UQ_Site_Name
+      columns: [OrgId, Name]
+      unique: true
+      description: >
+        A site is identified by its name within its organization.
     - name: IX_Site_OrgId
       columns: [OrgId]

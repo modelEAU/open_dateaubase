@@ -1,6 +1,6 @@
 -- Baseline CREATE script for schema v2.11.0
 -- Platform: postgres
--- Generated: 2026-12-19 22:59:09 UTC
+-- Generated: 2026-12-20 02:00:55 UTC
 
 CREATE SCHEMA IF NOT EXISTS "dbo";
 
@@ -515,7 +515,7 @@ CREATE TABLE "dbo"."DatasetShare" (
 CREATE TABLE "dbo"."Equipment" (
     "Equipment_ID" SERIAL NOT NULL,
     "EquipmentModel_ID" INTEGER,
-    "Identifier" VARCHAR(100),
+    "Identifier" VARCHAR(100) NOT NULL,
     "SerialNumber" VARCHAR(100),
     "Owner" TEXT,
     "StorageLocation" VARCHAR(100),
@@ -543,10 +543,10 @@ CREATE TABLE "dbo"."EquipmentLocationHistory" (
 
 CREATE TABLE "dbo"."EquipmentModel" (
     "EquipmentModel_ID" SERIAL NOT NULL,
-    "EquipmentModel" VARCHAR(100),
+    "EquipmentModel" VARCHAR(100) NOT NULL,
     "Method" VARCHAR(100),
     "Functions" TEXT,
-    "Manufacturer" VARCHAR(100),
+    "Manufacturer" VARCHAR(100) NOT NULL,
     "EquipmentKind_ID" INTEGER,
     CONSTRAINT "PK_EquipmentModel" PRIMARY KEY ("EquipmentModel_ID")
 );
@@ -931,7 +931,7 @@ CREATE TABLE "dbo"."SignalInterfacePort" (
 CREATE TABLE "dbo"."Site" (
     "Site_ID" SERIAL NOT NULL,
     "Watershed_ID" INTEGER,
-    "Name" VARCHAR(100),
+    "Name" VARCHAR(100) NOT NULL,
     "SiteKind_ID" INTEGER,
     "Description" TEXT,
     "LatitudeWGS84" DOUBLE PRECISION,
@@ -1148,6 +1148,7 @@ CREATE INDEX "IX_DatasetChannel_OrgId" ON "dbo"."DatasetChannel" ("OrgId");
 CREATE INDEX "IX_DatasetShare_Organization_Dataset" ON "dbo"."DatasetShare" ("Organization_ID", "Dataset_ID");
 CREATE INDEX "IX_DatasetShare_OrgId" ON "dbo"."DatasetShare" ("OrgId");
 
+CREATE UNIQUE INDEX "UQ_Equipment_Identifier" ON "dbo"."Equipment" ("OrgId", "Identifier");
 CREATE INDEX "IX_Equipment_OrgId" ON "dbo"."Equipment" ("OrgId");
 
 CREATE UNIQUE INDEX "UQ_EquipmentLocationHistory_Start" ON "dbo"."EquipmentLocationHistory" ("Equipment_ID", "ValidFrom");
@@ -1155,6 +1156,7 @@ CREATE UNIQUE INDEX "UQ_EquipmentLocationHistory_ActiveRow" ON "dbo"."EquipmentL
 CREATE INDEX "IX_EquipmentLocationHistory_SamplingPoint" ON "dbo"."EquipmentLocationHistory" ("SamplingPoint_ID", "ValidFrom");
 CREATE INDEX "IX_EquipmentLocationHistory_OrgId" ON "dbo"."EquipmentLocationHistory" ("OrgId");
 
+CREATE UNIQUE INDEX "UQ_EquipmentModel_Name" ON "dbo"."EquipmentModel" ("Manufacturer", "EquipmentModel");
 
 
 
@@ -1225,6 +1227,7 @@ CREATE INDEX "IX_SignalInterface_OrgId" ON "dbo"."SignalInterface" ("OrgId");
 CREATE UNIQUE INDEX "UQ_SignalInterfacePort_Interface_PortId" ON "dbo"."SignalInterfacePort" ("SignalInterface_ID", "PortIdentifier");
 CREATE INDEX "IX_SignalInterfacePort_OrgId" ON "dbo"."SignalInterfacePort" ("OrgId");
 
+CREATE UNIQUE INDEX "UQ_Site_Name" ON "dbo"."Site" ("OrgId", "Name");
 CREATE INDEX "IX_Site_OrgId" ON "dbo"."Site" ("OrgId");
 
 CREATE INDEX "IX_Stream_OrgId" ON "dbo"."Stream" ("OrgId");

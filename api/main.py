@@ -230,6 +230,9 @@ _CONSTRAINT_MEANINGS = {
     "UQ_ValueBinningAxis_Name": "A binning axis with this name already exists.",
     "UQ_DataAcquisitionSystem_Name": "A data acquisition system with this name already exists.",
     "UQ_Watershed_Name": "A watershed with this name already exists.",
+    "UQ_Site_Name": "A site with this name already exists.",
+    "UQ_Equipment_Identifier": "An equipment with this identifier already exists.",
+    "UQ_EquipmentModel_Name": "This manufacturer already has a model with this name.",
     "UQ_Procedures_Name": "A procedure with this name already exists.",
     "UQ_SamplingPoint_Name": "This site already has a sampling point with this name.",
     "UQ_Annotation_Identity": (

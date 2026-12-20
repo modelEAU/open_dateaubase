@@ -117,7 +117,7 @@ OWNED_ROWS = (
     INSERT INTO dbo.Watershed (Name) VALUES (N'Basin');
     INSERT INTO dbo.Watershed (Name, ParentWatershed_ID) VALUES (N'Creek', 1);
     INSERT INTO dbo.Watershed (Name) VALUES (N'Idle');
-    INSERT INTO dbo.EquipmentModel (EquipmentModel, ManualLocation) VALUES (N'Probe', N'https://example.org/probe.pdf');
+    INSERT INTO dbo.EquipmentModel (EquipmentModel, Manufacturer, ManualLocation) VALUES (N'Probe', N'Acme', N'https://example.org/probe.pdf');
     EXEC sp_set_session_context N'OrgId', 2;
     INSERT INTO dbo.Stream (StreamKind_ID) VALUES (2);
     INSERT INTO dbo.AnalysisSeries (Stream_ID, Name, Parameter_ID, Unit_ID, Laboratory_ID) VALUES (SCOPE_IDENTITY(), N'COD', 1, 1, 2);
@@ -166,7 +166,7 @@ SHARED_ROWS = (
     INSERT INTO dbo.Watershed (Name, ParentWatershed_ID) VALUES (N'Spring', 3);
     INSERT INTO dbo.LandUse (Watershed_ID, Residential) VALUES (1, 0.5);
     INSERT INTO dbo.Procedures (ProcedureName) VALUES (N'Calibrate');
-    INSERT INTO dbo.EquipmentModel (EquipmentModel) VALUES (N'Probe');
+    INSERT INTO dbo.EquipmentModel (EquipmentModel, Manufacturer) VALUES (N'Probe', N'Acme');
     INSERT INTO dbo.EquipmentModelHasProcedures (EquipmentModel_ID, Procedure_ID) VALUES (1, 1);
     EXEC sp_set_session_context N'OrgId', 1;
     INSERT INTO dbo.Stream (StreamKind_ID) VALUES (2);
@@ -298,3 +298,72 @@ def test_rollback_stops_when_a_models_equipment_disagree_on_its_manual(scratch_d
         _run(old, ROLLBACK)
 
     assert _version(old) == "2.11.0"
+
+
+def test_a_row_without_its_natural_key_stops_the_migration(scratch_db):  # noqa: F811
+    old = _build(scratch_db, V2100)
+    _run(
+        old,
+        STEPS
+        + """
+        INSERT INTO dbo.EquipmentModel (EquipmentModel) VALUES (N'Probe');
+        INSERT INTO dbo.Equipment (EquipmentModel_ID) VALUES (1);
+        INSERT INTO dbo.Site (Description) VALUES (N'unnamed');
+        """,
+    )
+    before = _schema(old)
+
+    with pytest.raises(pyodbc.Error, match=r"missing a required value: .*Equipment without an Identifier 1.*Site without a Name 1"):
+        _run(old, FORWARD)
+
+    assert _version(old) == "2.10.0"
+    assert _schema(old) == before
+
+
+def test_a_device_or_model_recorded_twice_stops_the_migration(scratch_db):  # noqa: F811
+    old = _build(scratch_db, V2100)
+    _run(
+        old,
+        STEPS
+        + """
+        INSERT INTO dbo.Organization (Name) VALUES (N'Other');
+        INSERT INTO dbo.EquipmentModel (EquipmentModel, Manufacturer) VALUES (N'Probe', N'Acme'), (N'Probe', N'Acme');
+        INSERT INTO dbo.Equipment (Identifier, EquipmentModel_ID) VALUES (N'P1', 1), (N'P1', 1);
+        EXEC sp_set_session_context N'OrgId', 2;
+        INSERT INTO dbo.Equipment (Identifier) VALUES (N'P1');
+        """,
+    )
+    before = _schema(old)
+
+    with pytest.raises(pyodbc.Error, match=r"recorded more than once: Equipment 1, 2; EquipmentModel 1, 2\."):
+        _run(old, FORWARD)
+
+    assert _version(old) == "2.10.0"
+    assert _schema(old) == before
+
+
+def test_site_names_are_numbered_and_the_keys_roll_back(scratch_db):  # noqa: F811
+    old = _build(scratch_db, V2100)
+    _run(
+        old,
+        STEPS
+        + """
+        INSERT INTO dbo.Organization (Name) VALUES (N'Other');
+        INSERT INTO dbo.Site (Name) VALUES (N'Outlet'), (N'Outlet');
+        EXEC sp_set_session_context N'OrgId', 2;
+        INSERT INTO dbo.Site (Name) VALUES (N'Outlet');
+        """,
+    )
+    before = _schema(old)
+
+    _run(old, FORWARD)
+    assert _all_rows(old, "SELECT OrgId, Name FROM dbo.Site ORDER BY Site_ID") == [
+        (1, "Outlet"),
+        (1, "Outlet (2)"),
+        (2, "Outlet"),
+    ]
+    with pytest.raises(pyodbc.IntegrityError, match="UQ_Site_Name"):
+        _run(old, "EXEC sp_set_session_context N'OrgId', 2; INSERT INTO dbo.Site (Name) VALUES (N'Outlet');")
+
+    _run(old, ROLLBACK)
+    assert _schema(old) == before

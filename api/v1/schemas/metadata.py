@@ -87,7 +87,7 @@ class SiteOut(BaseModel):
 
 
 class SiteIn(BaseModel):
-    name: str
+    name: str = Field(min_length=1, max_length=100)
     site_kind_id: int | None = None
     watershed_id: int | None = None
     description: str | None = None
@@ -101,7 +101,7 @@ class SiteIn(BaseModel):
 class SitePatch(BaseModel):
     """Partial update schema for Site - all fields optional."""
 
-    name: str | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=100)
     site_kind_id: int | None = None
     description: str | None = None
     lat_wgs84: float | None = None
@@ -109,6 +109,13 @@ class SitePatch(BaseModel):
     city: str | None = None
     province: str | None = None
     country: str | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _name_cannot_be_cleared(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("a site keeps its name; send a new one or omit the field")
+        return value
 
 
 class SiteLookupOut(BaseModel):

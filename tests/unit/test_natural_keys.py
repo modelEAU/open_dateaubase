@@ -21,6 +21,9 @@ NATURAL_KEYS: list[tuple[str, str, list[str], bool]] = [
     ("LabPanel", "UQ_LabPanel_Name", ["OrgId", "Name"], False),
     ("ValueBinningAxis", "UQ_ValueBinningAxis_Name", ["OrgId", "Name"], False),
     ("Watershed", "UQ_Watershed_Name", ["OrgId", "Name"], False),
+    ("Site", "UQ_Site_Name", ["OrgId", "Name"], False),
+    ("Equipment", "UQ_Equipment_Identifier", ["OrgId", "Identifier"], False),
+    ("EquipmentModel", "UQ_EquipmentModel_Name", ["Manufacturer", "EquipmentModel"], False),
     ("Procedures", "UQ_Procedures_Name", ["OrgId", "ProcedureName"], True),
     ("DataAcquisitionSystem", "UQ_DataAcquisitionSystem_Name", ["OrgId", "Name"], False),
     ("SamplingPoint", "UQ_SamplingPoint_Name", ["Site_ID", "SamplingPoint"], False),
@@ -79,3 +82,43 @@ def test_a_duplicate_is_explained_to_the_user(table, name, columns, nulls_equal)
 def test_a_processing_step_is_one_run_at_a_known_time(schema):
     cols = {c["name"]: c for c in schema["ProcessingStep"]["table"]["columns"]}
     assert cols["ExecutedDateTime"]["nullable"] is False
+
+
+def test_new_equipment_needs_an_identifier():
+    from pydantic import ValidationError
+
+    from api.v1.schemas.equipment import EquipmentIn
+
+    with pytest.raises(ValidationError):
+        EquipmentIn.model_validate({"serial_number": "S-1"})
+    with pytest.raises(ValidationError):
+        EquipmentIn.model_validate({"identifier": ""})
+    assert EquipmentIn.model_validate({"identifier": "EQ-1"}).identifier == "EQ-1"
+
+
+def test_a_new_model_needs_a_manufacturer_and_a_name():
+    from pydantic import ValidationError
+
+    from api.v1.schemas.equipment import EquipmentModelIn
+
+    with pytest.raises(ValidationError):
+        EquipmentModelIn.model_validate({"equipment_model": "sc200"})
+    with pytest.raises(ValidationError):
+        EquipmentModelIn.model_validate({"manufacturer": "Hach"})
+    EquipmentModelIn.model_validate({"equipment_model": "sc200", "manufacturer": "Hach"})
+
+
+@pytest.mark.parametrize(
+    ("schema_path", "field"),
+    [("api.v1.schemas.equipment:EquipmentPatch", "identifier"), ("api.v1.schemas.metadata:SitePatch", "name")],
+)
+def test_a_patch_cannot_clear_a_natural_key(schema_path, field):
+    import importlib
+
+    from pydantic import ValidationError
+
+    module, name = schema_path.split(":")
+    schema = getattr(importlib.import_module(module), name)
+    with pytest.raises(ValidationError):
+        schema.model_validate({field: None})
+    assert field not in schema.model_validate({}).model_dump(exclude_unset=True)

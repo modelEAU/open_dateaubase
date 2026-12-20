@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from ._generated import EquipmentModelBase
 from .common import UtcDatetime, UtcDatetimeOut
@@ -10,7 +10,7 @@ from .common import UtcDatetime, UtcDatetimeOut
 
 class EquipmentOut(BaseModel):
     equipment_id: int
-    identifier: str | None
+    identifier: str
     serial_number: str | None
     model_id: int | None
     model_name: str | None
@@ -46,7 +46,7 @@ class InstallationOut(BaseModel):
 
 
 class EquipmentIn(BaseModel):
-    identifier: str | None = None
+    identifier: str = Field(min_length=1, max_length=100)
     serial_number: str | None = None
     model_id: int | None = None
     owner: str | None = None
@@ -57,12 +57,19 @@ class EquipmentIn(BaseModel):
 class EquipmentPatch(BaseModel):
     """Partial update schema for Equipment - all fields optional."""
 
-    identifier: str | None = None
+    identifier: str | None = Field(default=None, min_length=1, max_length=100)
     serial_number: str | None = None
     model_id: int | None = None
     owner: str | None = None
     purchase_date: str | None = None
     manual_location: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("identifier")
+    @classmethod
+    def _identifier_cannot_be_cleared(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("an equipment keeps its identifier; send a new one or omit the field")
+        return value
 
 
 class EquipmentModelLookupOut(BaseModel):
@@ -70,7 +77,7 @@ class EquipmentModelLookupOut(BaseModel):
 
     model_id: int
     model_name: str
-    manufacturer: str | None = None
+    manufacturer: str
 
 
 class EquipmentModelIn(EquipmentModelBase):
@@ -79,10 +86,10 @@ class EquipmentModelIn(EquipmentModelBase):
 
 class EquipmentModelOut(BaseModel):
     model_id: int
-    equipment_model: str | None = None
+    equipment_model: str
     method: str | None = None
     functions: str | None = None
-    manufacturer: str | None = None
+    manufacturer: str
     equipment_kind_id: int | None = None
 
 
