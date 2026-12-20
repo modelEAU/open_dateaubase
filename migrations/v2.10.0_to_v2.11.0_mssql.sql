@@ -30,11 +30,12 @@
 -- when a step has no ExecutedDateTime. Lab sessions, laboratories, campaigns,
 -- lab panels, binning axes, acquisition systems and sampling points are unique
 -- by name; a name used more than once is numbered "Name (2)", "Name (3)" in
--- creation order. Annotations and history rows are unique by subject and start;
--- duplicates of those stop the migration on the index that refuses them. A
--- history row recorded twice, identical in every column, is kept once; history
--- periods of one subject that overlap stop the migration, and triggers keep
--- them apart from then on.
+-- creation order. Annotations are unique by stream, kind and start; duplicates
+-- stop the migration on the index that refuses them. History rows are unique by
+-- subject and start, and the periods of one subject never overlap: a row
+-- recorded twice, identical in every column, is kept once; any other overlap,
+-- two rows sharing a start included, stops the migration. Triggers keep the
+-- periods apart from then on.
 --
 -- An equipment needs an identifier, unique within its organization; a site
 -- needs a name, unique within its organization; an equipment model needs a
