@@ -637,6 +637,12 @@ class TestNoOverlap:
         assert "DROP TRIGGER IF EXISTS [dbo].[EX_H_NoOverlap];" in fwd
         assert "CREATE OR ALTER TRIGGER [dbo].[EX_H_NoOverlap]" in rbk
 
+    def test_rollback_restores_a_removed_rule_on_its_columns_as_they_were(self):
+        old, new = {"H": _history(_NO_OVERLAP, logical_type="timestamptz")}, {"H": _history()}
+        _, rbk = render_migration(diff_schemas(old, new), new, "1.0.0", "1.1.0", "postgres", old_schema=old)
+        assert 'tstzrange("F", "U") WITH &&' in rbk
+        assert rbk.index('ALTER COLUMN "F" TYPE') < rbk.index('ADD CONSTRAINT "EX_H_NoOverlap"')
+
     def test_a_new_table_gets_its_rules_and_a_dropped_one_gets_them_back(self):
         schema = {"H": _history(_NO_OVERLAP)}
         fwd, rbk = render_migration(diff_schemas({}, schema), schema, "1.0.0", "1.1.0", "postgres")

@@ -846,15 +846,6 @@ def render_migration(
             rbk.append(_render_add_check(table_name, ck, new_schema[table_name], platform))
             if platform == "mssql":
                 rbk.append("GO")
-    rbk += _batches(
-        [
-            render_no_overlap(table_name, rule, new_schema[table_name], platform)
-            for table_name, rules in diff.dropped_no_overlap.items()
-            for rule in rules
-        ],
-        platform,
-    )
-
     # 8. Reverse column type/nullability changes
     for table_name, alterations in diff.altered_columns.items():
         tbl = new_schema[table_name]["table"]
@@ -872,6 +863,17 @@ def render_migration(
                     f'ALTER TABLE "{schema}"."{table_name}" '
                     f'ALTER COLUMN "{col_name}" TYPE {old_type};'
                 )
+
+    # 8a. Re-add no_overlap rules this migration dropped, on their columns as
+    #     they were.
+    rbk += _batches(
+        [
+            render_no_overlap(table_name, rule, (old_schema or new_schema)[table_name], platform)
+            for table_name, rules in diff.dropped_no_overlap.items()
+            for rule in rules
+        ],
+        platform,
+    )
 
     # 9. Drop columns this migration added
     for table_name, cols in diff.new_columns.items():
