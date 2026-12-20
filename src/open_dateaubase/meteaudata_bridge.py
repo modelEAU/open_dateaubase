@@ -9,9 +9,10 @@ Provides two public functions:
 * ``record_processing`` — persist a ProcessingStep + ProcessingLineage rows after
   metEAUdata has applied a transformation, closing the full provenance loop.
 
-Both functions accept a database connection and are transport-agnostic:
-the caller (e.g. OpenDateaubaseAdapter in meteaudata) manages connection
-lifecycle and transaction boundaries.
+Both functions take a connection from the API's connection layer
+(``api.dialect.Connection``), which runs the same SQL on SQL Server and
+PostgreSQL; a bare driver connection lacks the cursor's ``insert`` helper.
+The caller manages connection lifecycle and transaction boundaries.
 """
 
 from __future__ import annotations

@@ -1,6 +1,8 @@
 """Lineage query functions for the open_dateaubase processing provenance graph.
 
-All functions accept a connection to an open_dateaubase database.
+All functions take a connection from the API's connection layer
+(``api.dialect.Connection``), which runs the same SQL on SQL Server and
+PostgreSQL.
 
 Graph model (ADR 0004 / ADR 0005):
   * ``ProcessingLineage`` holds only INPUT edges: each row asserts that a
