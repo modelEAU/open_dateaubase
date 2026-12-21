@@ -672,7 +672,7 @@ def _render_sp_grid(sess: dict, sp_id: int, series_list: list[dict]) -> pd.DataF
             help=describe("Sample", "sample_material_kind_id"),
         ),
         "start": st.column_config.DatetimeColumn(
-            "Start *", required=True, help=describe("Sample", "sample_date_time_start")
+            "Start *", help=describe("Sample", "sample_date_time_start")
         ),
         "end": st.column_config.DatetimeColumn(
             "End", help=describe("Sample", "sample_date_time_end")

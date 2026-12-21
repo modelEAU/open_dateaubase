@@ -518,6 +518,17 @@ def test_add_replicate_copies_the_last_row_on_screen(mocked_lookups):
     assert grid["start"].iloc[2] == grid["start"].iloc[1]
 
 
+def test_no_grid_column_withholds_an_unfinished_row(mocked_lookups):
+    """The browser keeps a new row to itself while a required cell is empty: it
+    could not be replicated, and submit would drop it without a word. Submit
+    names the missing start time instead."""
+    with patch("streamlit.data_editor", return_value=_on_screen([])) as editor:
+        _at(_base_session(series=[dict(_GRID_SERIES_ITEM)])).run()
+
+    columns = editor.call_args.kwargs["column_config"]
+    assert [name for name, column in columns.items() if column.get("required")] == []
+
+
 def test_clear_form_resets_header_and_grid(mocked_lookups):
     """Regression for #80: header widgets key into session_state under their
     own `lab_exp_*` keys, so resetting `lab_session` alone leaves their
