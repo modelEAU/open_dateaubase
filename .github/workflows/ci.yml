@@ -112,7 +112,7 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --frozen --all-extras --extra db
+        run: uv sync --frozen --all-extras
 
       - name: Run DB and tenancy suites
         env:
