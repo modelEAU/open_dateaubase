@@ -18,7 +18,7 @@ import httpx
 from _common import Recorder, parse_args, session
 
 API_URL = os.getenv("DEMO_API_URL", "http://localhost:8020/api/v1")
-ENV_FILE = Path(__file__).resolve().parents[2] / ".env.docker"
+TOKEN_FILE = Path(__file__).resolve().parents[2] / "uploads" / ".dev_service_token"
 
 STORM = dict(
     window=("2026-08-15", "2026-08-25"),
@@ -44,12 +44,10 @@ FAILURE = dict(
 
 def _api() -> httpx.Client:
     token = os.getenv("DEMO_API_TOKEN")
+    if not token and TOKEN_FILE.is_file():
+        token = TOKEN_FILE.read_text().strip()
     if not token:
-        for line in ENV_FILE.read_text().splitlines():
-            if line.startswith("API_SERVICE_TOKEN="):
-                token = line.split("=", 1)[1].strip()
-    if not token:
-        raise SystemExit(f"Set DEMO_API_TOKEN or API_SERVICE_TOKEN in {ENV_FILE}")
+        raise SystemExit(f"Set DEMO_API_TOKEN, or run the demo loader to write {TOKEN_FILE}")
     return httpx.Client(base_url=API_URL, headers={"Authorization": f"Bearer {token}"})
 
 
