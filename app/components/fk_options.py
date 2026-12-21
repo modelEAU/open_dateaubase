@@ -9,9 +9,10 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from app import api_client as api
+from app.auth import is_platform_admin
 from app.components.form_specs import get_form_fields
 from app.components.measurement_builder import label_key
-from app.components.schema_registry import load_table
+from app.components.schema_registry import is_shared, load_table
 
 LookupFn = Callable[[str], list[dict]]
 
@@ -41,6 +42,19 @@ FORM_ENTITY: dict[str, tuple[str, str, str]] = {
 
 #: Entities that belong to a parent the form deliberately leaves to the page.
 NEEDS_PARENT: set[str] = {"SamplingPoint", "SignalInterface"}
+
+
+def may_create(fk_table: str) -> bool:
+    """Whether the API lets the signed-in account add a row to this table."""
+    return is_platform_admin() or not is_shared(fk_table)
+
+
+def ask_platform_admin(fk_table: str) -> str:
+    """What to tell an account that may not add the row it is missing."""
+    return (
+        f"{fk_table} is shared by every organization; "
+        "ask a platform admin to add a missing value."
+    )
 
 
 def can_create_from_name(fk_table: str) -> bool:
