@@ -216,6 +216,16 @@ class EquipmentResource(_Resource):
     def relocate(self, equipment_id: int, data: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", f"/equipment/{equipment_id}/relocate", json=data)
 
+    def end_wiring(self, equipment_id: int, valid_to: str) -> dict[str, Any]:
+        return self._request(
+            "POST", f"/equipment/{equipment_id}/end-wiring", json={"valid_to": valid_to}
+        )
+
+    def end_location(self, equipment_id: int, valid_to: str) -> dict[str, Any]:
+        return self._request(
+            "POST", f"/equipment/{equipment_id}/end-location", json={"valid_to": valid_to}
+        )
+
     def wiring_at(self, equipment_id: int, at: str) -> dict[str, Any]:
         return self._request("GET", f"/equipment/{equipment_id}/wiring-at", params={"at": at})
 

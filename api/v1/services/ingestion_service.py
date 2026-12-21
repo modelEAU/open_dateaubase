@@ -784,12 +784,16 @@ def ingest_processed(conn: Connection, data: ProcessedIngestRequest) -> dict:
         method_parameters=data.processing.method_parameters,
         executed_at=data.processing.executed_at,
         executed_by_person_id=data.processing.executed_by_person_id,
+        name=data.processing.name,
+        description=data.processing.description,
     )
 
     output_channel_id = ingestion_repository.find_or_create_derived_metadata(
         conn,
         source_channel_id=primary_source_id,
         produced_by_step_id=step_id,
+        channel_kind_id=data.output.channel_kind_id,
+        unit_id=data.output.unit_id,
     )
 
     rows = value_repository.insert_scalar_values(

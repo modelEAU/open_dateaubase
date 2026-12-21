@@ -19,6 +19,7 @@ from ..schemas.campaigns import (
     CampaignOverviewOut,
     CampaignPatch,
     CampaignKindOut,
+    CampaignMemberIn,
     DeploymentCreateIn,
     DeploymentCreateOut,
     DeploymentOut,
@@ -165,3 +166,35 @@ def remove_campaign_deployment(
     if not deleted:
         raise HTTPException(status_code=404, detail="Deployment not found.")
     return Response(status_code=204)
+
+
+def _set_member(table: str, campaign_id: int, member_id: int, body: CampaignMemberIn, conn) -> Response:
+    if campaign_repository.get_campaign_by_id(conn, campaign_id) is None:
+        raise HTTPException(status_code=404, detail=f"Campaign {campaign_id} not found.")
+    if not campaign_repository.set_campaign_member(conn, table, campaign_id, member_id, body.role):
+        raise HTTPException(status_code=404, detail=f"{table.removeprefix('Campaign')} {member_id} not found.")
+    return Response(status_code=204)
+
+
+@router.put(
+    "/{campaign_id}/sampling-points/{sampling_point_id}",
+    status_code=204,
+    dependencies=[Depends(_campaign_owner)],
+)
+def set_campaign_sampling_point(
+    campaign_id: int, sampling_point_id: int, body: CampaignMemberIn, conn=Depends(get_db, scope="function")
+):
+    """Make a sampling point part of the campaign, in the given role."""
+    return _set_member("CampaignSamplingLocation", campaign_id, sampling_point_id, body, conn)
+
+
+@router.put(
+    "/{campaign_id}/equipment/{equipment_id}",
+    status_code=204,
+    dependencies=[Depends(_campaign_owner)],
+)
+def set_campaign_equipment(
+    campaign_id: int, equipment_id: int, body: CampaignMemberIn, conn=Depends(get_db, scope="function")
+):
+    """Make a piece of equipment part of the campaign, in the given role."""
+    return _set_member("CampaignEquipment", campaign_id, equipment_id, body, conn)

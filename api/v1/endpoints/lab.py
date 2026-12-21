@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from api.database import get_db
 from ..dependencies import get_current_user
-from ..repositories import channel_repository, ingestion_repository
+from ..repositories import channel_repository, ingestion_repository, value_binning_repository
 from ..repositories.audit_repository import AuditRepository, audit_actor_kwargs
 from ..schemas.ingestion import (
     AnalysisSeriesCreateRequest,
@@ -97,9 +97,13 @@ def create_analysis_series(
             laboratory_id=body.laboratory_id,
             campaign_id=body.campaign_id,
         )
-        return {"analysis_series_id": series_id}
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
+    for axis_role, axis_id in body.axis_roles().items():
+        if value_binning_repository.get_binning_axis(conn, axis_id) is None:
+            raise HTTPException(status_code=422, detail=f"ValueBinningAxis {axis_id} not found.")
+        ingestion_repository.upsert_analysis_series_axis(conn, series_id, axis_role, axis_id)
+    return {"analysis_series_id": series_id}
 
 
 # ---------------------------------------------------------------------------

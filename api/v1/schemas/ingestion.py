@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, field_validator, model_validator
 
 from .common import UtcDatetime, UtcDatetimeOut
 
@@ -26,6 +26,8 @@ __all__ = [
 
 
 class ProcessingInfo(BaseModel):
+    name: str | None = None
+    description: str | None = None
     method_name: str
     method_version: str | None = None
     operation_kind_id: int
@@ -35,6 +37,10 @@ class ProcessingInfo(BaseModel):
 
 
 class ProcessedOutputSpec(BaseModel):
+    """The step's output channel: a value channel in the source's unit unless told otherwise."""
+
+    channel_kind_id: int = 1
+    unit_id: int | None = None
     values: list[ValueItem]
 
 
@@ -105,6 +111,34 @@ class AnalysisSeriesCreateRequest(BaseModel):
     value_kind_id: int = 1
     laboratory_id: int | None = None
     campaign_id: int | None = None
+    binning_axis_id: int | None = None
+    row_axis_id: int | None = None
+    col_axis_id: int | None = None
+
+    @model_validator(mode="after")
+    def axes_match_value_kind(self) -> AnalysisSeriesCreateRequest:
+        given = {
+            name
+            for name in ("binning_axis_id", "row_axis_id", "col_axis_id")
+            if getattr(self, name) is not None
+        }
+        required = {2: {"binning_axis_id"}, 3: {"row_axis_id", "col_axis_id"}}.get(
+            self.value_kind_id, set()
+        )
+        if given != required:
+            expected = ", ".join(sorted(required)) or "no binning axis"
+            raise ValueError(f"ValueKind {self.value_kind_id} takes {expected}.")
+        if self.value_kind_id == 3 and self.row_axis_id == self.col_axis_id:
+            raise ValueError("row_axis_id and col_axis_id must be different")
+        return self
+
+    def axis_roles(self) -> dict[int, int]:
+        """AxisRole → ValueBinningAxis_ID for the series' binning axes."""
+        if self.binning_axis_id is not None:
+            return {0: self.binning_axis_id}
+        if self.row_axis_id is not None and self.col_axis_id is not None:
+            return {0: self.row_axis_id, 1: self.col_axis_id}
+        return {}
 
 
 class LabExperimentLookupItem(BaseModel):

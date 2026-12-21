@@ -122,6 +122,7 @@ def record_processing(
     executed_by_person_id: int | None,
     conn,
     *,
+    name: str | None = None,
     description: str | None = None,
     method_author: str | None = None,
     method_reference: str | None = None,
@@ -148,6 +149,7 @@ def record_processing(
         executed_at: UTC datetime when the processing ran.
         executed_by_person_id: Person_ID of the operator, or None.
         conn: A connection to open_dateaubase.
+        name: Optional human-readable name of the step; the method name when omitted.
         description: Optional free-text description of the processing step.
         method_author: Optional author/organization of the processing function.
         method_reference: Optional URL or citation for the processing function.
@@ -202,7 +204,7 @@ def record_processing(
     cursor.insert(
         "ProcessingStep",
         {
-            "Name": method_name or "Processing step",
+            "Name": name or method_name,
             "Description": description,
             "MethodName": method_name,
             "MethodVersion": method_version,

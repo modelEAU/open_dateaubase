@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 from .common import UtcDatetime, UtcDatetimeOut
 
@@ -134,6 +134,13 @@ class CampaignSamplingPointOut(BaseModel):
     name: str
     site_id: int
     site_name: str | None
+    role: str | None
+
+
+class CampaignMemberIn(BaseModel):
+    """The role a sampling point or a piece of equipment plays in a campaign."""
+
+    role: str | None = Field(default=None, max_length=100)
 
 
 class CampaignEquipmentOut(BaseModel):

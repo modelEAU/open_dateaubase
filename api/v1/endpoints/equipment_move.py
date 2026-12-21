@@ -7,6 +7,8 @@ Endpoints:
   POST /equipment/{equipment_id}/rewire            — close current + open new wiring row
   POST /equipment/{equipment_id}/register-interface — open first wiring row
   POST /equipment/{equipment_id}/relocate          — close + open location row
+  POST /equipment/{equipment_id}/end-wiring        — close the open wiring row
+  POST /equipment/{equipment_id}/end-location      — close the open location row
   GET  /equipment/{equipment_id}/wiring-at         — point-in-time wiring query
   GET  /equipment/{equipment_id}/location-at       — point-in-time location query
 
@@ -26,6 +28,8 @@ from ..repositories import temporal_history_repository
 from ..schemas.common import UtcDatetime
 from ..schemas.equipment_move import (
     ActiveCampaignDeploymentResponse,
+    EquipmentPeriodEndRequest,
+    EquipmentPeriodEndResponse,
     EquipmentRegisterInterfaceRequest,
     EquipmentRegisterInterfaceResponse,
     EquipmentRelocateRequest,
@@ -196,6 +200,34 @@ def relocate_equipment_endpoint(
         new_location_history_id=new_id,
         closed_location_history_id=closed_id,
     )
+
+
+def _end_period(table: str, equipment_id: int, body: EquipmentPeriodEndRequest, conn) -> EquipmentPeriodEndResponse:
+    try:
+        closed_id = temporal_history_repository.end_active_period(conn, table, equipment_id, body.valid_to)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return EquipmentPeriodEndResponse(equipment_id=equipment_id, closed_history_id=closed_id)
+
+
+@router.post(
+    "/{equipment_id}/end-wiring",
+    response_model=EquipmentPeriodEndResponse,
+    dependencies=[Depends(_equipment_owner)],
+)
+def end_equipment_wiring(equipment_id: int, body: EquipmentPeriodEndRequest, conn=Depends(get_db, scope="function")):
+    """Disconnect the equipment from its signal interface, without wiring it elsewhere."""
+    return _end_period("EquipmentWiringHistory", equipment_id, body, conn)
+
+
+@router.post(
+    "/{equipment_id}/end-location",
+    response_model=EquipmentPeriodEndResponse,
+    dependencies=[Depends(_equipment_owner)],
+)
+def end_equipment_location(equipment_id: int, body: EquipmentPeriodEndRequest, conn=Depends(get_db, scope="function")):
+    """Take the equipment away from its sampling point, without placing it elsewhere."""
+    return _end_period("EquipmentLocationHistory", equipment_id, body, conn)
 
 
 # ---------------------------------------------------------------------------

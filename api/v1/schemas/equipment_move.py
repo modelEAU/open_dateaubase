@@ -66,6 +66,17 @@ class EquipmentRelocateResponse(BaseModel):
     closed_location_history_id: int | None
 
 
+class EquipmentPeriodEndRequest(BaseModel):
+    """End the equipment's current wiring or location without opening another."""
+
+    valid_to: UtcDatetime
+
+
+class EquipmentPeriodEndResponse(BaseModel):
+    equipment_id: int
+    closed_history_id: int
+
+
 # ---------------------------------------------------------------------------
 # Point-in-time queries
 # ---------------------------------------------------------------------------

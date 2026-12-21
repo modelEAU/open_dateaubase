@@ -343,6 +343,9 @@ class IngestResource(_Resource):
     def lab(self, data: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/ingest/lab", json=data)
 
+    def processed(self, data: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/ingest/processed", json=data)
+
     def lab_image(
         self,
         name: str,

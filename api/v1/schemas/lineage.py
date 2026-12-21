@@ -30,6 +30,8 @@ class LineageEdgeOut(BaseModel):
 class ProcessingStepCreate(BaseModel):
     source_channel_ids: list[int]
     output_channel_id: int
+    name: str | None = None
+    description: str | None = None
     method_name: str
     method_version: str | None = None
     operation_kind_id: int

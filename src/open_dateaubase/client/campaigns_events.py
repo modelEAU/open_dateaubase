@@ -81,6 +81,23 @@ class CampaignsResource(_Resource):
     def list_sampling_points(self, campaign_id: int) -> list[dict[str, Any]]:
         return self._request("GET", f"/campaigns/{campaign_id}/sampling-points")
 
+    def set_sampling_point(
+        self, campaign_id: int, sampling_point_id: int, role: str | None = None
+    ) -> None:
+        return self._request(
+            "PUT",
+            f"/campaigns/{campaign_id}/sampling-points/{sampling_point_id}",
+            json={"role": role},
+        )
+
+    def list_equipment(self, campaign_id: int) -> list[dict[str, Any]]:
+        return self._request("GET", f"/campaigns/{campaign_id}/equipment")
+
+    def set_equipment(self, campaign_id: int, equipment_id: int, role: str | None = None) -> None:
+        return self._request(
+            "PUT", f"/campaigns/{campaign_id}/equipment/{equipment_id}", json={"role": role}
+        )
+
 
 class EventsResource(_Resource):
     """Event, event-kind, readings, curves, and context endpoints."""

@@ -290,6 +290,19 @@ class LandUseOut(BaseModel):
     recreational: float | None
 
 
+class HydrologicalCharacteristicsIn(BaseModel):
+    urban_area: float | None = None
+    forest: float | None = None
+    wetlands: float | None = None
+    cropland: float | None = None
+    meadow: float | None = None
+    grassland: float | None = None
+
+
+class HydrologicalCharacteristicsOut(HydrologicalCharacteristicsIn):
+    watershed_id: int
+
+
 class WatershedOut(BaseModel):
     watershed_id: int
     name: str

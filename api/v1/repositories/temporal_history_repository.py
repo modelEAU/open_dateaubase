@@ -390,6 +390,30 @@ def relocate_equipment(
     return new_id, closed_id
 
 
+def end_active_period(conn: Connection, table: str, equipment_id: int, end_time: datetime) -> int:
+    """Close the equipment's open ``EquipmentWiringHistory`` or ``EquipmentLocationHistory`` row.
+
+    Returns the closed row's id. Raises ValueError when no row is open or when
+    ``end_time`` does not fall after the open row's start.
+    """
+    assert table in ("EquipmentWiringHistory", "EquipmentLocationHistory")
+    end_naive = to_utc_naive(end_time)
+    cursor = conn.cursor()
+    row = cursor.execute(
+        f"SELECT [{table}_ID], [ValidFrom] FROM [dbo].[{table}]"
+        " WHERE [Equipment_ID] = ? AND [ValidTo] IS NULL",
+        equipment_id,
+    ).fetchone()
+    if row is None:
+        raise ValueError(f"Equipment {equipment_id} has no open {table} period to end.")
+    if end_naive <= row[1]:
+        raise ValueError(
+            f"valid_to {end_time} does not fall after the open period's start {row[1]}."
+        )
+    cursor.execute(f"UPDATE [dbo].[{table}] SET [ValidTo] = ? WHERE [{table}_ID] = ?", end_naive, row[0])
+    return int(row[0])
+
+
 def open_location_for_campaign(
     conn: Connection,
     equipment_id: int,

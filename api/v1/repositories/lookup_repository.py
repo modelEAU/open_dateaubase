@@ -1059,6 +1059,45 @@ def upsert_land_use(
     return get_land_use(conn, watershed_id)  # type: ignore[return-value]
 
 
+_HYDRO_COLUMNS = {
+    "urban_area": "UrbanArea",
+    "forest": "Forest",
+    "wetlands": "Wetlands",
+    "cropland": "Cropland",
+    "meadow": "Meadow",
+    "grassland": "Grassland",
+}
+
+
+def get_hydrological_characteristics(conn: Connection, watershed_id: int) -> dict | None:
+    cursor = conn.cursor()
+    columns = ", ".join(f"[{c}]" for c in _HYDRO_COLUMNS.values())
+    row = cursor.execute(
+        f"SELECT {columns} FROM [dbo].[HydrologicalCharacteristics] WHERE [Watershed_ID]=?",
+        watershed_id,
+    ).fetchone()
+    if row is None:
+        return None
+    return {"watershed_id": watershed_id, **dict(zip(_HYDRO_COLUMNS, row))}
+
+
+def upsert_hydrological_characteristics(conn: Connection, watershed_id: int, values: dict) -> dict:
+    cursor = conn.cursor()
+    row = {_HYDRO_COLUMNS[k]: values.get(k) for k in _HYDRO_COLUMNS}
+    if cursor.execute(
+        "SELECT 1 FROM [dbo].[HydrologicalCharacteristics] WHERE [Watershed_ID]=?", watershed_id
+    ).fetchone():
+        assignments = ", ".join(f"[{c}]=?" for c in row)
+        cursor.execute(
+            f"UPDATE [dbo].[HydrologicalCharacteristics] SET {assignments} WHERE [Watershed_ID]=?",
+            *row.values(),
+            watershed_id,
+        )
+    else:
+        cursor.insert("HydrologicalCharacteristics", {"Watershed_ID": watershed_id, **row})
+    return get_hydrological_characteristics(conn, watershed_id)  # type: ignore[return-value]
+
+
 # ---------------------------------------------------------------------------
 # DataAcquisitionSystemKind (read-only seed vocabulary)
 # ---------------------------------------------------------------------------

@@ -154,6 +154,18 @@ class LookupsResource(_Resource):
     def upsert_land_use(self, watershed_id: int, data: dict[str, Any]) -> dict[str, Any]:
         return self._request("PUT", f"/vocab/watersheds/{watershed_id}/land-use", json=data)
 
+    def get_hydrological_characteristics(self, watershed_id: int) -> dict[str, Any] | None:
+        return self._request(
+            "GET", f"/vocab/watersheds/{watershed_id}/hydrological-characteristics", allow_404=True
+        )
+
+    def upsert_hydrological_characteristics(
+        self, watershed_id: int, data: dict[str, Any]
+    ) -> dict[str, Any]:
+        return self._request(
+            "PUT", f"/vocab/watersheds/{watershed_id}/hydrological-characteristics", json=data
+        )
+
 
 class ConvertResource(_Resource):
     """Unit conversion endpoints."""

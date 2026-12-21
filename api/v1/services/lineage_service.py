@@ -154,6 +154,8 @@ def persist_processing(
     method_parameters: dict,
     executed_at: datetime | None,
     executed_by_person_id: int | None,
+    name: str | None = None,
+    description: str | None = None,
 ) -> int:
     """Insert ProcessingStep + ProcessingLineage input edges.
 
@@ -176,6 +178,8 @@ def persist_processing(
             executed_at=effective_executed_at,
             executed_by_person_id=executed_by_person_id,
             conn=conn,
+            name=name,
+            description=description,
         )
 
     try:

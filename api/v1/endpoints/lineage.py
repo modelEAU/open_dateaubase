@@ -50,6 +50,8 @@ def record_processing_step(
         method_parameters=body.method_parameters,
         executed_at=body.executed_at,
         executed_by_person_id=body.executed_by_person_id,
+        name=body.name,
+        description=body.description,
     )
     previous_step_id = channel_repository.set_produced_by_step(
         conn,

@@ -194,12 +194,14 @@ def find_or_create_derived_metadata(
     *,
     source_channel_id: int,
     produced_by_step_id: int,
+    channel_kind_id: int = 1,
+    unit_id: int | None = None,
 ) -> int:
     """Find or create the output Channel of a processing step. Returns Stream_ID.
 
-    A step's output is identified by (step, Parameter, ChannelKind); Parameter,
-    ValueKind and Unit are taken from ``source_channel_id``, a Stream_ID naming an
-    input Channel. The channel carries no TagName and no SignalInterface:
+    A step's output is identified by (step, Parameter, ChannelKind); Parameter and
+    ValueKind are taken from ``source_channel_id``, a Stream_ID naming an input
+    Channel, and so is Unit unless ``unit_id`` is given. The channel carries no TagName and no SignalInterface:
     DataProvenanceKind_ID is set to 7 (Derived) and ProducedByStep_ID names the
     step.
 
@@ -223,10 +225,10 @@ def find_or_create_derived_metadata(
     row = cursor.fetchone()
     if row is None:
         raise EntityNotFoundError(f"Source channel {source_channel_id} not found.")
-    parameter_id, value_kind_id, unit_id = row
+    parameter_id, value_kind_id, source_unit_id = row
+    unit_id = source_unit_id if unit_id is None else unit_id
 
     _DERIVED_PROVENANCE_KIND_ID = 7  # "Derived" seed row
-    _VALUE_CHANNEL_KIND_ID = 1
 
     cursor.execute(
         """
@@ -238,7 +240,7 @@ def find_or_create_derived_metadata(
         produced_by_step_id,
         parameter_id,
         parameter_id,
-        _VALUE_CHANNEL_KIND_ID,
+        channel_kind_id,
     )
     existing = cursor.fetchone()
     if existing is not None:
@@ -250,13 +252,14 @@ def find_or_create_derived_metadata(
         """
         INSERT INTO [dbo].[Channel]
             ([Stream_ID], [Parameter_ID], [DataProvenanceKind_ID],
-             [ProducedByStep_ID], [ValueKind_ID], [Unit_ID])
-        VALUES (?, ?, ?, ?, ?, ?)
+             [ProducedByStep_ID], [ChannelKind_ID], [ValueKind_ID], [Unit_ID])
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         """,
         stream_id,
         parameter_id,
         _DERIVED_PROVENANCE_KIND_ID,
         produced_by_step_id,
+        channel_kind_id,
         value_kind_id or 1,
         unit_id,
     )

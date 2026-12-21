@@ -22,6 +22,8 @@ The organization's own records, on ``org_router``:
 
   GET  /vocab/watersheds/{id}/land-use           — get land use
   PUT  /vocab/watersheds/{id}/land-use           — upsert land use
+  GET  /vocab/watersheds/{id}/hydrological-characteristics — get hydrological characteristics
+  PUT  /vocab/watersheds/{id}/hydrological-characteristics — upsert hydrological characteristics
 """
 
 from __future__ import annotations
@@ -35,6 +37,8 @@ from ..schemas.metadata import (
     ControllerKindOut,
     DasKindOut,
     EquipmentKindOut,
+    HydrologicalCharacteristicsIn,
+    HydrologicalCharacteristicsOut,
     LandUseIn,
     LandUseOut,
     OperationKindOut,
@@ -228,3 +232,26 @@ def upsert_land_use(watershed_id: int, body: LandUseIn, conn=Depends(get_db, sco
         body.agricultural,
         body.recreational,
     )
+
+
+@org_router.get(
+    "/watersheds/{watershed_id}/hydrological-characteristics", response_model=HydrologicalCharacteristicsOut
+)
+def get_hydrological_characteristics(watershed_id: int, conn=Depends(get_db, scope="function")):
+    result = lookup_repository.get_hydrological_characteristics(conn, watershed_id)
+    if result is None:
+        raise HTTPException(
+            status_code=404, detail=f"No hydrological characteristics for watershed {watershed_id}."
+        )
+    return result
+
+
+@org_router.put(
+    "/watersheds/{watershed_id}/hydrological-characteristics",
+    response_model=HydrologicalCharacteristicsOut,
+    dependencies=[Depends(_watershed_owner)],
+)
+def upsert_hydrological_characteristics(
+    watershed_id: int, body: HydrologicalCharacteristicsIn, conn=Depends(get_db, scope="function")
+):
+    return lookup_repository.upsert_hydrological_characteristics(conn, watershed_id, body.model_dump())

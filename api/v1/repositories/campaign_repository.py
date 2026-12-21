@@ -336,7 +336,7 @@ def campaign_has_channel(conn: Connection, campaign_id: int, channel_id: int) ->
 def list_campaign_sampling_points(conn: Connection, campaign_id: int) -> list[dict]:
     cursor = conn.cursor()
     rows = cursor.execute(
-        "SELECT sp.[SamplingPoint_ID], sp.[SamplingPoint], sp.[Site_ID], s.[Name]"
+        "SELECT sp.[SamplingPoint_ID], sp.[SamplingPoint], sp.[Site_ID], s.[Name], csl.[Role]"
         " FROM [dbo].[CampaignSamplingLocation] csl"
         " JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = csl.[SamplingPoint_ID]"
         " LEFT JOIN [dbo].[Site] s ON s.[Site_ID] = sp.[Site_ID]"
@@ -344,7 +344,10 @@ def list_campaign_sampling_points(conn: Connection, campaign_id: int) -> list[di
         campaign_id,
     ).fetchall()
     cursor.close()
-    return [{"sampling_point_id": r[0], "name": r[1], "site_id": r[2], "site_name": r[3]} for r in rows]
+    return [
+        {"sampling_point_id": r[0], "name": r[1], "site_id": r[2], "site_name": r[3], "role": r[4]}
+        for r in rows
+    ]
 
 
 def list_campaign_equipment(conn: Connection, campaign_id: int) -> list[dict]:
@@ -358,6 +361,42 @@ def list_campaign_equipment(conn: Connection, campaign_id: int) -> list[dict]:
     ).fetchall()
     cursor.close()
     return [{"equipment_id": r[0], "identifier": r[1], "role": r[2]} for r in rows]
+
+
+_MEMBER_TABLES = {
+    "CampaignSamplingLocation": ("SamplingPoint", "SamplingPoint_ID"),
+    "CampaignEquipment": ("Equipment", "Equipment_ID"),
+}
+
+
+def set_campaign_member(
+    conn: Connection, table: str, campaign_id: int, member_id: int, role: str | None
+) -> bool:
+    """Make a sampling point or a piece of equipment part of a campaign, in the given role.
+
+    Returns False when the member is not visible to the organization.
+    """
+    member_table, key = _MEMBER_TABLES[table]
+    cursor = conn.cursor()
+    if cursor.execute(
+        f"SELECT 1 FROM [dbo].[{member_table}] WHERE [{key}] = ?", member_id
+    ).fetchone() is None:
+        return False
+    exists = cursor.execute(
+        f"SELECT 1 FROM [dbo].[{table}] WHERE [Campaign_ID] = ? AND [{key}] = ?",
+        campaign_id,
+        member_id,
+    ).fetchone()
+    if exists:
+        cursor.execute(
+            f"UPDATE [dbo].[{table}] SET [Role] = ? WHERE [Campaign_ID] = ? AND [{key}] = ?",
+            role,
+            campaign_id,
+            member_id,
+        )
+    else:
+        cursor.insert(table, {"Campaign_ID": campaign_id, key: member_id, "Role": role})
+    return True
 
 
 _SAMPLE_COLUMNS = {
