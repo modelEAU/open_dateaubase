@@ -253,7 +253,7 @@ END
 GO
 
 DECLARE @unitless NVARCHAR(MAX) = (
-    SELECT STRING_AGG(CAST([Channel_ID] AS NVARCHAR(MAX)), N', ') WITHIN GROUP (ORDER BY [Channel_ID])
+    SELECT STRING_AGG(CAST([Stream_ID] AS NVARCHAR(MAX)), N', ') WITHIN GROUP (ORDER BY [Stream_ID])
     FROM [dbo].[Channel] WHERE [UnitParameter_ID] IS NOT NULL AND [Unit_ID] IS NULL
 );
 IF @unitless IS NOT NULL
