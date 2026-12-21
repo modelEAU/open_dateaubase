@@ -25,13 +25,13 @@ def fake_st(monkeypatch):
 class TestEnsureAuthState:
     def test_dev_auto_login_with_service_token(self, fake_st, monkeypatch):
         monkeypatch.setenv("APP_DEV_AUTO_LOGIN", "1")
-        monkeypatch.setenv("API_SERVICE_TOKEN", "dev-service-token")
+        monkeypatch.setenv("API_SERVICE_TOKEN", "test-service-token")
         monkeypatch.setattr(auth, "get_me", MagicMock(return_value=ME))
 
         auth._ensure_auth_state()
 
         assert fake_st.session_state["authenticated"] is True
-        assert fake_st.session_state["access_token"] == "dev-service-token"
+        assert fake_st.session_state["access_token"] == "test-service-token"
         assert fake_st.session_state["user"] == ME
         assert fake_st.session_state["_dev_auto_login_attempted"] is True
         assert fake_st.session_state["_dev_auto_login_disabled"] is False
@@ -61,7 +61,7 @@ class TestEnsureAuthState:
 
     def test_dev_auto_login_does_not_re_login_after_logout(self, fake_st, monkeypatch):
         monkeypatch.setenv("APP_DEV_AUTO_LOGIN", "1")
-        monkeypatch.setenv("API_SERVICE_TOKEN", "dev-service-token")
+        monkeypatch.setenv("API_SERVICE_TOKEN", "test-service-token")
         monkeypatch.setattr(auth, "get_me", MagicMock(return_value=ME))
         api_logout = MagicMock()
         monkeypatch.setattr(auth, "api_logout", api_logout)

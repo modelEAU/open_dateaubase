@@ -54,7 +54,7 @@
 **SA credentials in docker-compose.yml:**
 - Risk: Dev SA password visible in version-controlled config file
 - Files: `docker-compose.yml`
-- Current mitigation: Clearly example/dev-only (`StrongPwd123!`)
+- Current mitigation: docker-compose reads the SA password from the untracked `.env.docker`
 - Recommendations: Use `.env` reference in docker-compose instead of inline value
 
 ## Performance Bottlenecks
