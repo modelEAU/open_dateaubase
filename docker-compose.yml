@@ -54,9 +54,13 @@ services:
       fi
       case "$$DB_PASSWORD" in *"'"'"'"*) echo "DB_PASSWORD must not contain a single quote." >&2; exit 1 ;; esac
 
-      echo "Waiting for SQL Server..."
-      for i in $$(seq 1 60); do
-        "$$SQLCMD" -S db,1433 -U SA -P "$$DB_ADMIN_PASSWORD" -Q "SELECT 1" > /dev/null 2>&1 && break
+      WAIT=$${DB_WAIT_SECONDS:-600}
+      echo "Waiting up to $$WAIT s for SQL Server..."
+      until "$$SQLCMD" -S db,1433 -U SA -P "$$DB_ADMIN_PASSWORD" -Q "SELECT 1" > /dev/null 2>&1; do
+        if [ "$$SECONDS" -ge "$$WAIT" ]; then
+          echo "SQL Server did not answer within $$WAIT s. Raise DB_WAIT_SECONDS in .env.docker on a slow machine." >&2
+          exit 1
+        fi
         sleep 2
       done
 
