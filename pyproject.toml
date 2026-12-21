@@ -53,6 +53,7 @@ app = [
     "pyproj>=3.6",
     "tzlocal>=5.0",
     "openpyxl>=3.1",  # pandas .xlsx engine for the mapper
+    "pillow>=10.0.0",  # demo data micrographs
 ]
 
 [tool.pytest.ini_options]

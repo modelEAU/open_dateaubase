@@ -987,6 +987,7 @@ api = [
 app = [
     { name = "folium" },
     { name = "openpyxl" },
+    { name = "pillow" },
     { name = "pyproj" },
     { name = "shapely" },
     { name = "streamlit" },
@@ -1027,6 +1028,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=1.26" },
     { name = "openpyxl", marker = "extra == 'app'", specifier = ">=3.1" },
     { name = "pillow", marker = "extra == 'api'", specifier = ">=10.0.0" },
+    { name = "pillow", marker = "extra == 'app'", specifier = ">=10.0.0" },
     { name = "psycopg", extras = ["binary"], marker = "extra == 'api'", specifier = ">=3.2" },
     { name = "psycopg", extras = ["binary"], marker = "extra == 'db'", specifier = ">=3.2" },
     { name = "pydantic", specifier = ">=2.0.0" },
