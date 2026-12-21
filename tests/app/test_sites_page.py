@@ -9,7 +9,7 @@ import ast
 from pathlib import Path
 
 PAGE = Path(__file__).parent.parent.parent / "app" / "pages" / "sites.py"
-TREE = ast.parse(PAGE.read_text())
+TREE = ast.parse(PAGE.read_text(encoding="utf-8"))
 
 
 def _calls_named(name: str, tree: ast.AST = TREE) -> list[ast.Call]:

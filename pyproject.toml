@@ -110,7 +110,9 @@ exclude = [
 ]
 
 [tool.ruff.lint]
-select = ["E", "F", "B"]
+preview = true
+explicit-preview-rules = true
+select = ["E", "F", "B", "PLW1514"]
 ignore = ["E501", "E402", "B008", "B904", "B905"]
 
 [tool.ruff.lint.per-file-ignores]

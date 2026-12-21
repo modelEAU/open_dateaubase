@@ -32,7 +32,7 @@ def service_token() -> str | None:
         return token
     path = os.getenv("API_SERVICE_TOKEN_FILE")
     if path and Path(path).is_file():
-        return Path(path).read_text().strip() or None
+        return Path(path).read_text(encoding="utf-8").strip() or None
     return None
 
 

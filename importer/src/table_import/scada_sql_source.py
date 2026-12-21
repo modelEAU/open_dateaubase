@@ -13,7 +13,7 @@ from table_import.tables import ValueTable
 
 def _build_scada_engine(structure: ScadaSqlStructure) -> sqlalchemy.Engine:
     """Build a SQL Server engine from a credentials file (mirrors dateaubase.connect_remote)."""
-    with open(structure.credentials_path) as f:
+    with open(structure.credentials_path, encoding="utf-8") as f:
         username = f.readline().strip()
         password = parse.quote_plus(f.readline().strip())
     url = (

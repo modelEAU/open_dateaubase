@@ -40,7 +40,7 @@ def _sign_in(api_url: str, code_file: Path, email: str, password: str) -> str:
     with DateaubaseClient(api_url) as anonymous:
         _wait_for(anonymous, 120)
         if anonymous.setup.needed():
-            code = code_file.read_text().strip()
+            code = code_file.read_text(encoding="utf-8").strip()
             reply = anonymous.setup.complete(code, email, "Demo", "Admin", password, ORGANIZATION)
             print(f"Set up organization {ORGANIZATION} with admin {email}.")
         else:
@@ -51,7 +51,7 @@ def _sign_in(api_url: str, code_file: Path, email: str, password: str) -> str:
 def _token_works(api_url: str, path: Path) -> bool:
     if not path.is_file():
         return False
-    with DateaubaseClient(api_url, token=path.read_text().strip()) as client:
+    with DateaubaseClient(api_url, token=path.read_text(encoding="utf-8").strip()) as client:
         try:
             client.auth.me()
         except APIError as exc:

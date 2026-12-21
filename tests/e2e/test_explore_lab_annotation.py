@@ -37,7 +37,7 @@ def _auth() -> dict[str, str]:
     token = os.getenv("API_SERVICE_TOKEN")
     path = Path(os.getenv("API_SERVICE_TOKEN_FILE") or _TOKEN_FILE)
     if not token and path.is_file():
-        token = path.read_text().strip()
+        token = path.read_text(encoding="utf-8").strip()
     if not token:
         pytest.skip(f"No service token: set API_SERVICE_TOKEN or run the demo loader to write {path}")
     return {"Authorization": f"Bearer {token}"}
