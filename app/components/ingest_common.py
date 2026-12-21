@@ -26,6 +26,7 @@ except ImportError:
 from app.api_client import APIError
 from app.components.kind_select import kind_options, select_or_none
 from app.components.schema_registry import describe
+from app.components.sheet_block import decode_text
 
 # Mode labels shared across ingest blocks
 MODE_TAGLESS = "Tagless (equipment + interface)"
@@ -864,7 +865,7 @@ def render_csv_input_block(
                 help=HELP_CSV_UPLOAD,
             )
             if uploaded is not None:
-                raw_csv = uploaded.read().decode("utf-8")
+                raw_csv = decode_text(uploaded.read())
     return raw_csv
 
 
