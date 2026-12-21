@@ -238,6 +238,14 @@ table:
       expression:
         mssql: "([ProducedByStep_ID] IS NULL AND [TagName] IS NOT NULL) OR ([ProducedByStep_ID] IS NOT NULL AND [TagName] IS NULL)"
         postgres: '("ProducedByStep_ID" IS NULL AND "TagName" IS NOT NULL) OR ("ProducedByStep_ID" IS NOT NULL AND "TagName" IS NULL)'
+    - name: CK_Channel_MeasurementHasUnit
+      expression:
+        mssql: "[UnitParameter_ID] IS NULL OR [Unit_ID] IS NOT NULL"
+        postgres: '"UnitParameter_ID" IS NULL OR "Unit_ID" IS NOT NULL'
+      description: >
+        A measurement channel (a parameter on a non-image Value channel) records
+        the unit its values are in; FK_Channel_ParameterHasUnit then checks that
+        the unit suits the parameter.
 
   indexes:
     - name: UQ_Channel_SignalStream

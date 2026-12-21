@@ -204,6 +204,76 @@ class TestChannelEndpointsUnitIntegrity:
         mock_insert.assert_not_called()
 
 
+    def test_post_measurement_channel_without_unit_is_422(self, client, mock_conn):
+        with patch("api.v1.endpoints.channels.channel_repository.insert_channel") as mock_insert:
+            resp = client.post(
+                "/api/v1/channels",
+                json={"signal_interface_id": 1, "tag_name": "T1", "parameter_id": 9},
+            )
+        assert resp.status_code == 422
+        assert "needs a unit" in resp.json()["detail"]
+        mock_insert.assert_not_called()
+
+    def test_provision_measurement_channel_without_unit_is_422(self, client, mock_conn):
+        with (
+            patch("api.v1.endpoints.channels.signal_interface_repository.find_parameter_by_name", return_value=9),
+            patch("api.v1.endpoints.channels.signal_interface_repository.find_channel_kind_by_name", return_value=1),
+            patch("api.v1.endpoints.channels.channel_repository.find_channel_by_signal_interface_tag", return_value=None),
+            patch("api.v1.endpoints.channels.channel_repository.insert_channel") as mock_insert,
+        ):
+            resp = client.post(
+                "/api/v1/channels/provision",
+                json={"signal_interface_id": 1, "tag_name": "Turb", "parameter_name": "Turbidity"},
+            )
+        assert resp.status_code == 422
+        mock_insert.assert_not_called()
+
+    def test_resolve_create_missing_without_unit_is_422(self, client, mock_conn):
+        with (
+            patch("api.v1.endpoints.channels.signal_interface_repository.find_signal_interface_by_name", return_value=1),
+            patch("api.v1.endpoints.channels.signal_interface_repository.find_parameter_by_name", return_value=9),
+            patch("api.v1.endpoints.channels.channel_repository.find_channel_by_signal_interface_tag", return_value=None),
+            patch("api.v1.endpoints.channels.channel_repository.find_or_create_channel") as mock_create,
+        ):
+            resp = client.post(
+                "/api/v1/channels/resolve",
+                json={
+                    "signal_interface_name": "SI",
+                    "tag_name": "Turb",
+                    "parameter_name": "Turbidity",
+                    "create_missing": True,
+                },
+            )
+        assert resp.status_code == 422
+        mock_create.assert_not_called()
+
+    def test_resolve_create_missing_stores_the_unit(self, client, mock_conn):
+        with (
+            patch("api.v1.endpoints.channels.signal_interface_repository.find_signal_interface_by_name", return_value=1),
+            patch("api.v1.endpoints.channels.signal_interface_repository.find_parameter_by_name", return_value=9),
+            patch("api.v1.endpoints.channels.signal_interface_repository.find_unit_by_name", return_value=5),
+            patch("api.v1.endpoints.channels.channel_repository.find_channel_by_signal_interface_tag", return_value=None),
+            patch("api.v1.endpoints.channels.channel_repository.is_valid_parameter_unit", return_value=True),
+            patch(
+                "api.v1.endpoints.channels.channel_repository.find_or_create_channel",
+                return_value={"channel_id": 42},
+            ) as mock_create,
+        ):
+            resp = client.post(
+                "/api/v1/channels/resolve",
+                json={
+                    "signal_interface_name": "SI",
+                    "tag_name": "Turb",
+                    "parameter_name": "Turbidity",
+                    "unit_name": "NTU",
+                    "create_missing": True,
+                },
+            )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["channel_id"] == 42
+        assert mock_create.call_args.kwargs["unit_id"] == 5
+
+
 class TestRepositoryConflictDetection:
     def test_sensor_metadata_raises_conflict_on_unit_mismatch(self):
         conn = MagicMock()
@@ -276,6 +346,7 @@ class TestRepositoryConflictDetection:
 def test_constraint_meanings_include_parameter_has_unit_fks():
     assert "FK_Channel_ParameterHasUnit" in _CONSTRAINT_MEANINGS
     assert "FK_AnalysisSeries_ParameterHasUnit" in _CONSTRAINT_MEANINGS
+    assert "CK_Channel_MeasurementHasUnit" in _CONSTRAINT_MEANINGS
 
 
 class TestAuditScript:

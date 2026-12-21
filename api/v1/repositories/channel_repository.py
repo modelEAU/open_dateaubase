@@ -492,6 +492,7 @@ def find_or_create_channel(
     signal_interface_id: int,
     tag_name: str,
     parameter_id: int | None = None,
+    unit_id: int | None = None,
 ) -> dict | None:
     """Find or create a minimal Channel by (SignalInterface_ID, TagName, Parameter_ID?).
 
@@ -510,6 +511,7 @@ def find_or_create_channel(
         "signal_interface_id": signal_interface_id,
         "tag_name": tag_name,
         "parameter_id": parameter_id,
+        "unit_id": unit_id,
         "channel_kind_id": 1,
         "value_kind_id": 1,
     }

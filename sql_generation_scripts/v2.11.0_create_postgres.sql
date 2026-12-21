@@ -1,6 +1,6 @@
 -- Baseline CREATE script for schema v2.11.0
 -- Platform: postgres
--- Generated: 2026-12-21 05:30:55 UTC
+-- Generated: 2026-12-21 14:41:27 UTC
 
 CREATE SCHEMA IF NOT EXISTS "dbo";
 
@@ -390,7 +390,8 @@ CREATE TABLE "dbo"."Channel" (
     CONSTRAINT "UQ_Channel_Org" UNIQUE ("OrgId", "Stream_ID"),
     CONSTRAINT "CK_Channel_ParentIsSubSignal" CHECK ("ParentChannel_ID" IS NULL OR ("ChannelKind_ID" <> 1 AND "ProducedByStep_ID" IS NULL AND "SignalInterface_ID" IS NOT NULL)),
     CONSTRAINT "CK_Channel_HasOrigin" CHECK ("SignalInterface_ID" IS NOT NULL OR "ProducedByStep_ID" IS NOT NULL),
-    CONSTRAINT "CK_Channel_TagIffNotDerived" CHECK (("ProducedByStep_ID" IS NULL AND "TagName" IS NOT NULL) OR ("ProducedByStep_ID" IS NOT NULL AND "TagName" IS NULL))
+    CONSTRAINT "CK_Channel_TagIffNotDerived" CHECK (("ProducedByStep_ID" IS NULL AND "TagName" IS NOT NULL) OR ("ProducedByStep_ID" IS NOT NULL AND "TagName" IS NULL)),
+    CONSTRAINT "CK_Channel_MeasurementHasUnit" CHECK ("UnitParameter_ID" IS NULL OR "Unit_ID" IS NOT NULL)
 );
 
 CREATE TABLE "dbo"."ChannelAxis" (

@@ -175,6 +175,9 @@ _CONSTRAINT_MEANINGS = {
         "The parent channel must be a Value channel on the same signal interface as the "
         "Status, Alarm or Uncertainty channel that names it."
     ),
+    "CK_Channel_MeasurementHasUnit": (
+        "A channel that measures a parameter needs a unit."
+    ),
     "FK_Channel_ParameterHasUnit": (
         "The selected unit is not permitted for this channel's parameter (ParameterHasUnit)."
     ),

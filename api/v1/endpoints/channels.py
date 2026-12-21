@@ -117,14 +117,22 @@ def _validate_parameter_unit(
     value_kind_id: int | None,
     channel_kind_id: int | None,
 ) -> None:
-    """Enforce ParameterHasUnit membership for non-image, non-status/alarm channels."""
+    """A measurement channel needs a unit that ParameterHasUnit permits for its parameter.
+
+    Image channels and Status/Alarm channels carry no measurement unit.
+    """
     if (
-        parameter_id is not None
-        and unit_id is not None
-        and (value_kind_id or 1) != 4
-        and (channel_kind_id or 1) not in (2, 3)
-        and not channel_repository.is_valid_parameter_unit(conn, parameter_id, unit_id)
+        parameter_id is None
+        or (value_kind_id or 1) == 4
+        or (channel_kind_id or 1) in (2, 3)
     ):
+        return
+    if unit_id is None:
+        raise HTTPException(
+            status_code=422,
+            detail=f"A channel measuring parameter {parameter_id} needs a unit.",
+        )
+    if not channel_repository.is_valid_parameter_unit(conn, parameter_id, unit_id):
         raise HTTPException(
             status_code=422,
             detail=(
@@ -240,11 +248,27 @@ def resolve_channel(body: ChannelResolveIn, conn=Depends(get_db, scope="function
                     f"{(', parameter ' + body.parameter_name) if body.parameter_name else ''}."
                 ),
             )
+        unit_id = None
+        if body.unit_name is not None:
+            unit_id = signal_interface_repository.find_unit_by_name(conn, body.unit_name)
+            if unit_id is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Unit {body.unit_name!r} not found.",
+                )
+        _validate_parameter_unit(
+            conn,
+            parameter_id=parameter_id,
+            unit_id=unit_id,
+            value_kind_id=1,
+            channel_kind_id=1,
+        )
         channel = channel_repository.find_or_create_channel(
             conn,
             signal_interface_id=signal_interface_id,
             tag_name=body.tag_name,
             parameter_id=parameter_id,
+            unit_id=unit_id,
         )
 
     if channel is None:

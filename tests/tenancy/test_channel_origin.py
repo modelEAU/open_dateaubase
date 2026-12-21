@@ -77,9 +77,9 @@ class Bench:
     def insert_channel(self, *, tag, interface=None, step=None, parameter=TURBIDITY, kind=1):
         stream = ingestion_repository._insert_stream(self.cur, ingestion_repository._STREAM_KIND_SENSOR)
         self.cur.execute(
-            "INSERT INTO dbo.Channel (Stream_ID, SignalInterface_ID, TagName, Parameter_ID, ChannelKind_ID, ProducedByStep_ID)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
-            stream, interface, tag, parameter, kind, step,
+            "INSERT INTO dbo.Channel (Stream_ID, SignalInterface_ID, TagName, Parameter_ID, ChannelKind_ID, ProducedByStep_ID, Unit_ID)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            stream, interface, tag, parameter, kind, step, NTU if parameter == TURBIDITY else MG_PER_L,
         )
         return stream
 

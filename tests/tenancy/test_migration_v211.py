@@ -321,6 +321,28 @@ def test_a_row_without_its_natural_key_stops_the_migration(scratch_db):  # noqa:
     assert _schema(old) == before
 
 
+def test_a_measurement_channel_without_a_unit_stops_the_migration(scratch_db):  # noqa: F811
+    old = _build(scratch_db, V2100)
+    _run(
+        old,
+        STEPS
+        + """
+        INSERT INTO dbo.DataAcquisitionSystem (Name) VALUES (N'das');
+        INSERT INTO dbo.SignalInterface (DataAcquisitionSystem_ID, Name) VALUES (1, N'if');
+        INSERT INTO dbo.Stream (StreamKind_ID) VALUES (1), (1);
+        INSERT INTO dbo.Channel (Stream_ID, SignalInterface_ID, TagName, Parameter_ID, ChannelKind_ID, ValueKind_ID)
+            VALUES (1, 1, N'turbidity', 9, 1, 1), (2, 1, N'turbidity alarm', 9, 3, 1);
+        """,
+    )
+    before = _schema(old)
+
+    with pytest.raises(pyodbc.Error, match=r"measuring a parameter without a unit: 1\."):
+        _run(old, FORWARD)
+
+    assert _version(old) == "2.10.0"
+    assert _schema(old) == before
+
+
 def test_a_device_or_model_recorded_twice_stops_the_migration(scratch_db):  # noqa: F811
     old = _build(scratch_db, V2100)
     _run(

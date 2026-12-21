@@ -79,6 +79,9 @@
 -- refuse writes that would add one. A value off its declared axis stops the
 -- migration.
 --
+-- A channel measuring a parameter (a non-image Value channel) records its unit.
+-- A channel without one stops the migration.
+--
 -- Creates the dateaubase_app role the application's login belongs to.
 
 SET QUOTED_IDENTIFIER ON;
@@ -247,6 +250,23 @@ BEGIN
         N'Rows missing a required value: ' + @incomplete + N'. Fill each one in, then migrate again.', 2048);
     THROW 51000, @message, 1;
 END
+GO
+
+DECLARE @unitless NVARCHAR(MAX) = (
+    SELECT STRING_AGG(CAST([Channel_ID] AS NVARCHAR(MAX)), N', ') WITHIN GROUP (ORDER BY [Channel_ID])
+    FROM [dbo].[Channel] WHERE [UnitParameter_ID] IS NOT NULL AND [Unit_ID] IS NULL
+);
+IF @unitless IS NOT NULL
+BEGIN
+    DECLARE @message NVARCHAR(2048) = LEFT(
+        N'Channels measuring a parameter without a unit: ' + @unitless
+        + N'. Record the unit of each one (scripts/maintenance/audit_channel_units.py --apply), then migrate again.', 2048);
+    THROW 51000, @message, 1;
+END
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE [name] = N'CK_Channel_MeasurementHasUnit')
+    ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [CK_Channel_MeasurementHasUnit] CHECK ([UnitParameter_ID] IS NULL OR [Unit_ID] IS NOT NULL);
 GO
 
 DECLARE @duplicated NVARCHAR(MAX) = (
