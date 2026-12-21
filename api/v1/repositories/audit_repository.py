@@ -6,13 +6,38 @@ import json
 from datetime import datetime
 from typing import Any, Optional
 
-import pyodbc
+from api.dialect import Connection
+from open_dateaubase.datetime_utils import to_utc_naive
 
 from ..display_name import display_name
 
 
+def audit_actor(user: dict[str, Any]) -> tuple[int | None, dict[str, Any]]:
+    """Extract ``(user_id, actor_details)`` from an authenticated principal dict.
+
+    Human accounts populate ``UserAccount_ID``. Service tokens carry
+    ``user_id == 0`` (no ``UserAccount`` row), so ``user_id`` is ``None``
+    and ``service_token_id`` is recorded in ``details``.
+    """
+    service_token_id = user.get("service_token_id")
+    if service_token_id is not None:
+        return None, {"service_token_id": service_token_id}
+    uid = user.get("user_id")
+    return (int(uid) if uid else None), {}
+
+
+def audit_actor_kwargs(
+    user: dict[str, Any],
+    details: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
+    """Build ``user_id`` and ``details`` keyword arguments for ``AuditRepository.log``."""
+    user_id, actor_details = audit_actor(user)
+    merged = {**(details or {}), **actor_details} or None
+    return {"user_id": user_id, "details": merged}
+
+
 class AuditRepository:
-    def __init__(self, conn: pyodbc.Connection):
+    def __init__(self, conn: Connection):
         self.conn = conn
 
     def log(
@@ -43,7 +68,6 @@ class AuditRepository:
             resource_id,
             details_json,
         )
-        self.conn.commit()
         cursor.close()
 
     def list_logs(
@@ -71,10 +95,10 @@ class AuditRepository:
             params.append(resource_type)
         if from_dt:
             filters.append("[Timestamp] >= ?")
-            params.append(from_dt)
+            params.append(to_utc_naive(from_dt))
         if to_dt:
             filters.append("[Timestamp] <= ?")
-            params.append(to_dt)
+            params.append(to_utc_naive(to_dt))
 
         where = f"WHERE {' AND '.join(filters)}" if filters else ""
         params += [offset, limit]
@@ -143,10 +167,10 @@ class AuditRepository:
             params.append(resource_type)
         if from_dt:
             filters.append("[Timestamp] >= ?")
-            params.append(from_dt)
+            params.append(to_utc_naive(from_dt))
         if to_dt:
             filters.append("[Timestamp] <= ?")
-            params.append(to_dt)
+            params.append(to_utc_naive(to_dt))
 
         where = f"WHERE {' AND '.join(filters)}" if filters else ""
         cursor = self.conn.cursor()

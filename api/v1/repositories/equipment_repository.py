@@ -4,16 +4,17 @@ from __future__ import annotations
 
 from datetime import datetime
 
-import pyodbc
+from api.dialect import Connection, IntegrityViolation, NOW_UTC
+from open_dateaubase.datetime_utils import attach_utc, to_utc_naive
 
 
-def list_equipment(conn: pyodbc.Connection) -> list[dict]:
+def list_equipment(conn: Connection) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         """
         SELECT e.[Equipment_ID], e.[Identifier], e.[SerialNumber],
                e.[EquipmentModel_ID], em.[EquipmentModel], em.[Manufacturer],
-               e.[Owner], e.[PurchaseDate]
+               e.[Owner], e.[PurchaseDate], e.[ManualLocation]
         FROM [dbo].[Equipment] e
         LEFT JOIN [dbo].[EquipmentModel] em ON em.[EquipmentModel_ID] = e.[EquipmentModel_ID]
         ORDER BY e.[Equipment_ID]
@@ -29,18 +30,19 @@ def list_equipment(conn: pyodbc.Connection) -> list[dict]:
             "manufacturer": row[5],
             "owner": row[6],
             "purchase_date": str(row[7]) if row[7] else None,
+            "manual_location": row[8],
         }
         for row in cursor.fetchall()
     ]
 
 
-def get_equipment_by_id(conn: pyodbc.Connection, equipment_id: int) -> dict | None:
+def get_equipment_by_id(conn: Connection, equipment_id: int) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
         """
         SELECT e.[Equipment_ID], e.[Identifier], e.[SerialNumber],
                e.[EquipmentModel_ID], em.[EquipmentModel], em.[Manufacturer],
-               e.[Owner], e.[PurchaseDate]
+               e.[Owner], e.[PurchaseDate], e.[ManualLocation]
         FROM [dbo].[Equipment] e
         LEFT JOIN [dbo].[EquipmentModel] em ON em.[EquipmentModel_ID] = e.[EquipmentModel_ID]
         WHERE e.[Equipment_ID] = ?
@@ -59,74 +61,71 @@ def get_equipment_by_id(conn: pyodbc.Connection, equipment_id: int) -> dict | No
         "manufacturer": row[5],
         "owner": row[6],
         "purchase_date": str(row[7]) if row[7] else None,
+        "manual_location": row[8],
     }
 
 
-def insert_equipment(conn: pyodbc.Connection, data: dict) -> dict | None:
+def insert_equipment(conn: Connection, data: dict) -> dict | None:
     cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[Equipment] ([Identifier], [SerialNumber], [EquipmentModel_ID], [Owner], [PurchaseDate])"
-        " VALUES (?, ?, ?, ?, ?)",
-        data.get("identifier"),
-        data.get("serial_number"),
-        data.get("model_id"),
-        data.get("owner"),
-        data.get("purchase_date"),
+    cursor.insert(
+        "Equipment",
+        {
+            "Identifier": data.get("identifier"),
+            "SerialNumber": data.get("serial_number"),
+            "EquipmentModel_ID": data.get("model_id"),
+            "Owner": data.get("owner"),
+            "PurchaseDate": data.get("purchase_date"),
+            "ManualLocation": data.get("manual_location"),
+        },
+        returning=["Equipment_ID"],
     )
-    cursor.execute("SELECT @@IDENTITY")
     _row = cursor.fetchone()
     assert _row is not None
     new_id = int(_row[0])
-    conn.commit()
     return get_equipment_by_id(conn, new_id)
 
 
 def update_equipment(
-    conn: pyodbc.Connection, equipment_id: int, data: dict
+    conn: Connection, equipment_id: int, data: dict
 ) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
         "UPDATE [dbo].[Equipment]"
-        " SET [Identifier]=?, [SerialNumber]=?, [EquipmentModel_ID]=?, [Owner]=?, [PurchaseDate]=?"
+        " SET [Identifier]=?, [SerialNumber]=?, [EquipmentModel_ID]=?, [Owner]=?, [PurchaseDate]=?, [ManualLocation]=?"
         " WHERE [Equipment_ID]=?",
         data.get("identifier"),
         data.get("serial_number"),
         data.get("model_id"),
         data.get("owner"),
         data.get("purchase_date"),
+        data.get("manual_location"),
         equipment_id,
     )
-    conn.commit()
     return get_equipment_by_id(conn, equipment_id)
 
 
-def delete_equipment(conn: pyodbc.Connection, equipment_id: int) -> bool:
+def delete_equipment(conn: Connection, equipment_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute("DELETE FROM [dbo].[Equipment] WHERE [Equipment_ID]=?", equipment_id)
-    conn.commit()
     return cursor.rowcount > 0
 
 
-def set_owner(conn: pyodbc.Connection, equipment_id: int, user_id: int) -> tuple[int | None] | None:
+def set_owner(conn: Connection, equipment_id: int, user_id: int) -> tuple[int | None] | None:
     """Make ``user_id`` the equipment's owning account.
 
     Returns a 1-tuple holding the previous owner, or None if there is no such
     equipment.
     """
     cursor = conn.cursor()
-    row = cursor.execute(
-        "UPDATE dbo.[Equipment] SET [OwnerAccount_ID] = ? "
-        "OUTPUT DELETED.[OwnerAccount_ID] WHERE [Equipment_ID] = ?",
-        user_id,
-        equipment_id,
-    ).fetchone()
-    conn.commit()
+    row = cursor.select_for_update("Equipment", ["OwnerAccount_ID"], {"Equipment_ID": equipment_id}).fetchone()
+    if row is not None:
+        cursor.update("Equipment", {"OwnerAccount_ID": user_id}, {"Equipment_ID": equipment_id})
     cursor.close()
     return (row[0],) if row else None
 
 
 def patch_equipment(
-    conn: pyodbc.Connection, equipment_id: int, data: dict
+    conn: Connection, equipment_id: int, data: dict
 ) -> dict | None:
     """Partial update of equipment - only updates fields that are present in data."""
     existing = get_equipment_by_id(conn, equipment_id)
@@ -151,6 +150,9 @@ def patch_equipment(
     if "purchase_date" in data:
         fields.append("[PurchaseDate]=?")
         values.append(data.get("purchase_date"))
+    if "manual_location" in data:
+        fields.append("[ManualLocation]=?")
+        values.append(data.get("manual_location"))
 
     if not fields:
         return existing
@@ -161,11 +163,10 @@ def patch_equipment(
         f"UPDATE [dbo].[Equipment] SET {', '.join(fields)} WHERE [Equipment_ID]=?",
         *values,
     )
-    conn.commit()
     return get_equipment_by_id(conn, equipment_id)
 
 
-def get_models_lookup(conn: pyodbc.Connection) -> list[dict]:
+def get_models_lookup(conn: Connection) -> list[dict]:
     """Return equipment models for dropdowns."""
     cursor = conn.cursor()
     cursor.execute(
@@ -177,11 +178,11 @@ def get_models_lookup(conn: pyodbc.Connection) -> list[dict]:
     ]
 
 
-def list_equipment_models(conn: pyodbc.Connection) -> list[dict]:
+def list_equipment_models(conn: Connection) -> list[dict]:
     """Return all equipment models (full rows)."""
     cursor = conn.cursor()
     cursor.execute(
-        "SELECT [EquipmentModel_ID], [EquipmentModel], [Method], [Functions], [Manufacturer], [ManualLocation], [EquipmentKind_ID]"
+        "SELECT [EquipmentModel_ID], [EquipmentModel], [Method], [Functions], [Manufacturer], [EquipmentKind_ID]"
         " FROM [dbo].[EquipmentModel] ORDER BY [EquipmentModel_ID]"
     )
     return [
@@ -191,17 +192,16 @@ def list_equipment_models(conn: pyodbc.Connection) -> list[dict]:
             "method": row[2],
             "functions": row[3],
             "manufacturer": row[4],
-            "manual_location": row[5],
-            "equipment_kind_id": row[6],
+            "equipment_kind_id": row[5],
         }
         for row in cursor.fetchall()
     ]
 
 
-def get_equipment_model_by_id(conn: pyodbc.Connection, model_id: int) -> dict | None:
+def get_equipment_model_by_id(conn: Connection, model_id: int) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
-        "SELECT [EquipmentModel_ID], [EquipmentModel], [Method], [Functions], [Manufacturer], [ManualLocation], [EquipmentKind_ID]"
+        "SELECT [EquipmentModel_ID], [EquipmentModel], [Method], [Functions], [Manufacturer], [EquipmentKind_ID]"
         " FROM [dbo].[EquipmentModel] WHERE [EquipmentModel_ID]=?",
         model_id,
     )
@@ -214,57 +214,52 @@ def get_equipment_model_by_id(conn: pyodbc.Connection, model_id: int) -> dict | 
         "method": row[2],
         "functions": row[3],
         "manufacturer": row[4],
-        "manual_location": row[5],
-        "equipment_kind_id": row[6],
+        "equipment_kind_id": row[5],
     }
 
 
-def insert_equipment_model(conn: pyodbc.Connection, data: dict) -> dict | None:
+def insert_equipment_model(conn: Connection, data: dict) -> dict | None:
     cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[EquipmentModel] ([EquipmentModel], [Method], [Functions], [Manufacturer], [ManualLocation], [EquipmentKind_ID])"
-        " VALUES (?, ?, ?, ?, ?, ?)",
-        data.get("equipment_model"),
-        data.get("method"),
-        data.get("functions"),
-        data.get("manufacturer"),
-        data.get("manual_location"),
-        data.get("equipment_kind_id"),
+    cursor.insert(
+        "EquipmentModel",
+        {
+            "EquipmentModel": data.get("equipment_model"),
+            "Method": data.get("method"),
+            "Functions": data.get("functions"),
+            "Manufacturer": data.get("manufacturer"),
+            "EquipmentKind_ID": data.get("equipment_kind_id"),
+        },
+        returning=["EquipmentModel_ID"],
     )
-    cursor.execute("SELECT @@IDENTITY")
     _row = cursor.fetchone()
     assert _row is not None
     new_id = int(_row[0])
-    conn.commit()
     return get_equipment_model_by_id(conn, new_id)
 
 
-def update_equipment_model(conn: pyodbc.Connection, model_id: int, data: dict) -> dict | None:
+def update_equipment_model(conn: Connection, model_id: int, data: dict) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
         "UPDATE [dbo].[EquipmentModel]"
-        " SET [EquipmentModel]=?, [Method]=?, [Functions]=?, [Manufacturer]=?, [ManualLocation]=?, [EquipmentKind_ID]=?"
+        " SET [EquipmentModel]=?, [Method]=?, [Functions]=?, [Manufacturer]=?, [EquipmentKind_ID]=?"
         " WHERE [EquipmentModel_ID]=?",
         data.get("equipment_model"),
         data.get("method"),
         data.get("functions"),
         data.get("manufacturer"),
-        data.get("manual_location"),
         data.get("equipment_kind_id"),
         model_id,
     )
-    conn.commit()
     return get_equipment_model_by_id(conn, model_id)
 
 
-def delete_equipment_model(conn: pyodbc.Connection, model_id: int) -> bool:
+def delete_equipment_model(conn: Connection, model_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute("DELETE FROM [dbo].[EquipmentModel] WHERE [EquipmentModel_ID]=?", model_id)
-    conn.commit()
     return cursor.rowcount > 0
 
 
-def get_equipment_lookup(conn: pyodbc.Connection) -> list[dict]:
+def get_equipment_lookup(conn: Connection) -> list[dict]:
     """Return all equipment for dropdowns (id + identifier + model + model kind)."""
     cursor = conn.cursor()
     cursor.execute(
@@ -287,7 +282,7 @@ def get_equipment_lookup(conn: pyodbc.Connection) -> list[dict]:
 
 
 def get_equipment_events(
-    conn: pyodbc.Connection,
+    conn: Connection,
     equipment_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,
@@ -296,10 +291,10 @@ def get_equipment_events(
     where = "WHERE ee.[Equipment_ID] = ?"
     if from_dt:
         where += " AND ee.[EventDateTimeStart] >= ?"
-        params.append(from_dt)
+        params.append(to_utc_naive(from_dt))
     if to_dt:
         where += " AND ee.[EventDateTimeStart] <= ?"
-        params.append(to_dt)
+        params.append(to_utc_naive(to_dt))
 
     cursor = conn.cursor()
     cursor.execute(
@@ -309,9 +304,9 @@ def get_equipment_events(
                ee.[IsInstantaneous],
                ee.[EventDateTimeStart], ee.[EventDateTimeEnd],
                ee.[PerformedByPerson_ID],
-               CONCAT(per.[FirstName], ' ', per.[LastName]) AS PerformedByName,
+               CONCAT(per.[FirstName], ' ', per.[LastName]) AS [PerformedByName],
                ee.[RecordedByPerson_ID],
-               CONCAT(rec.[FirstName], ' ', rec.[LastName]) AS RecordedByName,
+               CONCAT(rec.[FirstName], ' ', rec.[LastName]) AS [RecordedByName],
                ee.[Notes]
         FROM [dbo].[Event] ee
         LEFT JOIN [dbo].[EventKind] eet
@@ -342,7 +337,7 @@ def get_equipment_events(
 
 
 def get_equipment_installations(
-    conn: pyodbc.Connection,
+    conn: Connection,
     equipment_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,
@@ -353,18 +348,18 @@ def get_equipment_installations(
     where = "WHERE elh.[Equipment_ID] = ?"
     if from_dt:
         where += " AND (elh.[ValidTo] IS NULL OR elh.[ValidTo] >= ?)"
-        params.append(from_dt)
+        params.append(to_utc_naive(from_dt))
     if to_dt:
         where += " AND elh.[ValidFrom] <= ?"
-        params.append(to_dt)
+        params.append(to_utc_naive(to_dt))
 
     cursor = conn.cursor()
     cursor.execute(
         f"""
         SELECT elh.[EquipmentLocationHistory_ID], elh.[SamplingPoint_ID],
-               sp.[SamplingPoint] AS LocationName,
+               sp.[SamplingPoint] AS [LocationName],
                elh.[ValidFrom], elh.[ValidTo],
-               elh.[Campaign_ID], c.[Name] AS CampaignName,
+               elh.[Campaign_ID], c.[Name] AS [CampaignName],
                elh.[Notes]
         FROM [dbo].[EquipmentLocationHistory] elh
         LEFT JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = elh.[SamplingPoint_ID]
@@ -389,7 +384,7 @@ def get_equipment_installations(
     ]
 
 
-def get_equipment_event_kinds(conn: pyodbc.Connection) -> list[dict]:
+def get_equipment_event_kinds(conn: Connection) -> list[dict]:
     """Return all EquipmentEventKind rows for dropdowns."""
     cursor = conn.cursor()
     cursor.execute(
@@ -401,84 +396,67 @@ def get_equipment_event_kinds(conn: pyodbc.Connection) -> list[dict]:
     ]
 
 
-def insert_equipment_event_kind(conn: pyodbc.Connection, name: str) -> dict:
+def insert_equipment_event_kind(conn: Connection, name: str) -> dict:
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "INSERT INTO [dbo].[EventKind] ([Name])"
-            " OUTPUT inserted.[EventKind_ID], inserted.[Name]"
-            " VALUES (?)",
-            name,
-        )
-        row = cursor.fetchone()
-        assert row is not None
-        conn.commit()
-        return {"event_type_id": row[0], "event_type_name": row[1]}
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.insert(
+        "EventKind",
+        {
+            "Name": name,
+        },
+        returning=["EventKind_ID", "Name"],
+    )
+    row = cursor.fetchone()
+    assert row is not None
+    return {"event_type_id": row[0], "event_type_name": row[1]}
 
 
-def update_equipment_event_kind(conn: pyodbc.Connection, event_kind_id: int, name: str) -> dict | None:
+def update_equipment_event_kind(conn: Connection, event_kind_id: int, name: str) -> dict | None:
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "UPDATE [dbo].[EventKind]"
-            " SET [Name]=?"
-            " OUTPUT inserted.[EventKind_ID], inserted.[Name]"
-            " WHERE [EventKind_ID]=?",
-            name,
-            event_kind_id,
-        )
-        row = cursor.fetchone()
-        conn.commit()
-        if row is None:
-            return None
-        return {"event_type_id": row[0], "event_type_name": row[1]}
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.update(
+        "EventKind",
+        {
+            "Name": name,
+        },
+        where={
+            "EventKind_ID": event_kind_id,
+        },
+        returning=["EventKind_ID", "Name"],
+    )
+    row = cursor.fetchone()
+    if row is None:
+        return None
+    return {"event_type_id": row[0], "event_type_name": row[1]}
 
 
-def delete_equipment_event_kind(conn: pyodbc.Connection, event_kind_id: int) -> bool:
-    cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "DELETE FROM [dbo].[EventKind] WHERE [EventKind_ID]=?",
-            event_kind_id,
-        )
-        conn.commit()
-        return cursor.rowcount > 0
-    except Exception:
-        conn.rollback()
-        raise
-
-
-def insert_equipment_event(conn: pyodbc.Connection, data: dict) -> dict:
-    """Insert a new EquipmentEvent row and return the created record."""
+def delete_equipment_event_kind(conn: Connection, event_kind_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute(
-        """
-        INSERT INTO [dbo].[Event]
-            ([Equipment_ID], [EventKind_ID], [IsInstantaneous],
-             [EventDateTimeStart], [EventDateTimeEnd],
-             [PerformedByPerson_ID], [RecordedByPerson_ID], [Notes])
-        OUTPUT INSERTED.[Event_ID]
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        data["equipment_id"],
-        data["event_type_id"],
-        int(data.get("is_instantaneous", False)),
-        data["start_datetime"],
-        data.get("end_datetime"),
-        data.get("performed_by_person_id"),
-        data.get("recorded_by_person_id"),
-        data.get("notes"),
+        "DELETE FROM [dbo].[EventKind] WHERE [EventKind_ID]=?",
+        event_kind_id,
+    )
+    return cursor.rowcount > 0
+
+
+def insert_equipment_event(conn: Connection, data: dict) -> dict:
+    """Insert a new EquipmentEvent row and return the created record."""
+    cursor = conn.cursor()
+    cursor.insert(
+        "Event",
+        {
+            "Equipment_ID": data["equipment_id"],
+            "EventKind_ID": data["event_type_id"],
+            "IsInstantaneous": int(data.get("is_instantaneous", False)),
+            "EventDateTimeStart": to_utc_naive(data["start_datetime"]),
+            "EventDateTimeEnd": to_utc_naive(data.get("end_datetime")),
+            "PerformedByPerson_ID": data.get("performed_by_person_id"),
+            "RecordedByPerson_ID": data.get("recorded_by_person_id"),
+            "Notes": data.get("notes"),
+        },
+        returning=["Event_ID"],
     )
     _id_row = cursor.fetchone()
     assert _id_row is not None
     event_id = _id_row[0]
-    conn.commit()
 
     # Re-fetch with joins for the full response
     cursor.execute(
@@ -488,9 +466,9 @@ def insert_equipment_event(conn: pyodbc.Connection, data: dict) -> dict:
                ee.[IsInstantaneous],
                ee.[EventDateTimeStart], ee.[EventDateTimeEnd],
                ee.[PerformedByPerson_ID],
-               CONCAT(per.[FirstName], ' ', per.[LastName]) AS PerformedByName,
+               CONCAT(per.[FirstName], ' ', per.[LastName]) AS [PerformedByName],
                ee.[RecordedByPerson_ID],
-               CONCAT(rec.[FirstName], ' ', rec.[LastName]) AS RecordedByName,
+               CONCAT(rec.[FirstName], ' ', rec.[LastName]) AS [RecordedByName],
                ee.[Notes]
         FROM [dbo].[Event] ee
         LEFT JOIN [dbo].[EventKind] eet ON eet.[EventKind_ID] = ee.[EventKind_ID]
@@ -522,7 +500,7 @@ def insert_equipment_event(conn: pyodbc.Connection, data: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def _find_event_kind_id_by_name(conn: pyodbc.Connection, name: str) -> int | None:
+def _find_event_kind_id_by_name(conn: Connection, name: str) -> int | None:
     cursor = conn.cursor()
     cursor.execute(
         "SELECT [EventKind_ID] FROM [dbo].[EventKind]"
@@ -534,7 +512,7 @@ def _find_event_kind_id_by_name(conn: pyodbc.Connection, name: str) -> int | Non
 
 
 def commission_equipment(
-    conn: pyodbc.Connection,
+    conn: Connection,
     equipment_id: int,
     notes: str | None = None,
     performed_by_person_id: int | None = None,
@@ -550,36 +528,29 @@ def commission_equipment(
         )
 
     cursor = conn.cursor()
-    cursor.execute(
-        "UPDATE [dbo].[Equipment] SET [IsActive] = 1 WHERE [Equipment_ID] = ?",
-        equipment_id,
-    )
+    cursor.update("Equipment", {"IsActive": True}, {"Equipment_ID": equipment_id})
     if cursor.rowcount == 0:
-        conn.rollback()
         raise ValueError(f"Equipment {equipment_id} not found.")
 
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[Event]
-            ([Equipment_ID], [EventKind_ID], [EventDateTimeStart],
-             [PerformedByPerson_ID], [Notes])
-        OUTPUT INSERTED.[Event_ID]
-        VALUES (?, ?, SYSUTCDATETIME(), ?, ?)
-        """,
-        equipment_id,
-        event_type_id,
-        performed_by_person_id,
-        notes,
+    cursor.insert(
+        "Event",
+        {
+            "Equipment_ID": equipment_id,
+            "EventKind_ID": event_type_id,
+            "EventDateTimeStart": NOW_UTC,
+            "PerformedByPerson_ID": performed_by_person_id,
+            "Notes": notes,
+        },
+        returning=["Event_ID"],
     )
     _row = cursor.fetchone()
     assert _row is not None
     event_id: int = _row[0]
-    conn.commit()
     return {"equipment_id": equipment_id, "is_active": True, "equipment_event_id": event_id}
 
 
 def decommission_equipment(
-    conn: pyodbc.Connection,
+    conn: Connection,
     equipment_id: int,
     notes: str | None = None,
     performed_by_person_id: int | None = None,
@@ -595,31 +566,24 @@ def decommission_equipment(
         )
 
     cursor = conn.cursor()
-    cursor.execute(
-        "UPDATE [dbo].[Equipment] SET [IsActive] = 0 WHERE [Equipment_ID] = ?",
-        equipment_id,
-    )
+    cursor.update("Equipment", {"IsActive": False}, {"Equipment_ID": equipment_id})
     if cursor.rowcount == 0:
-        conn.rollback()
         raise ValueError(f"Equipment {equipment_id} not found.")
 
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[Event]
-            ([Equipment_ID], [EventKind_ID], [EventDateTimeStart],
-             [PerformedByPerson_ID], [Notes])
-        OUTPUT INSERTED.[Event_ID]
-        VALUES (?, ?, SYSUTCDATETIME(), ?, ?)
-        """,
-        equipment_id,
-        event_type_id,
-        performed_by_person_id,
-        notes,
+    cursor.insert(
+        "Event",
+        {
+            "Equipment_ID": equipment_id,
+            "EventKind_ID": event_type_id,
+            "EventDateTimeStart": NOW_UTC,
+            "PerformedByPerson_ID": performed_by_person_id,
+            "Notes": notes,
+        },
+        returning=["Event_ID"],
     )
     _row = cursor.fetchone()
     assert _row is not None
     event_id: int = _row[0]
-    conn.commit()
     return {"equipment_id": equipment_id, "is_active": False, "equipment_event_id": event_id}
 
 
@@ -628,11 +592,11 @@ def decommission_equipment(
 # ---------------------------------------------------------------------------
 
 
-def list_model_parameters(conn: pyodbc.Connection, model_id: int) -> list[dict]:
+def list_model_parameters(conn: Connection, model_id: int) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT p.[Parameter_ID], p.[Parameter] AS ParameterName, p.[Description]
+        SELECT p.[Parameter_ID], p.[Parameter] AS [ParameterName], p.[Description]
         FROM [dbo].[EquipmentModelHasParameter] emp
         JOIN [dbo].[Parameter] p ON p.[Parameter_ID] = emp.[Parameter_ID]
         WHERE emp.[EquipmentModel_ID] = ?
@@ -646,7 +610,7 @@ def list_model_parameters(conn: pyodbc.Connection, model_id: int) -> list[dict]:
     ]
 
 
-def add_model_parameter(conn: pyodbc.Connection, model_id: int, parameter_id: int) -> dict:
+def add_model_parameter(conn: Connection, model_id: int, parameter_id: int) -> dict:
     cursor = conn.cursor()
     try:
         cursor.execute(
@@ -655,16 +619,14 @@ def add_model_parameter(conn: pyodbc.Connection, model_id: int, parameter_id: in
             model_id,
             parameter_id,
         )
-        conn.commit()
-    except Exception as exc:
-        conn.rollback()
-        if "PRIMARY KEY" in str(exc) or "UNIQUE" in str(exc) or "Violation" in str(exc):
+    except IntegrityViolation as exc:
+        if exc.kind == "unique":
             raise ValueError("Already linked") from exc
         raise
     return {"model_id": model_id, "parameter_id": parameter_id}
 
 
-def remove_model_parameter(conn: pyodbc.Connection, model_id: int, parameter_id: int) -> bool:
+def remove_model_parameter(conn: Connection, model_id: int, parameter_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute(
         "DELETE FROM [dbo].[EquipmentModelHasParameter]"
@@ -672,7 +634,6 @@ def remove_model_parameter(conn: pyodbc.Connection, model_id: int, parameter_id:
         model_id,
         parameter_id,
     )
-    conn.commit()
     return cursor.rowcount > 0
 
 
@@ -681,11 +642,12 @@ def remove_model_parameter(conn: pyodbc.Connection, model_id: int, parameter_id:
 # ---------------------------------------------------------------------------
 
 
-def list_model_procedures(conn: pyodbc.Connection, model_id: int) -> list[dict]:
+def list_model_procedures(conn: Connection, model_id: int) -> list[dict]:
+    """The model's procedure links the session reads: curated ones and its organization's."""
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT p.[Procedure_ID], p.[ProcedureName]
+        SELECT p.[Procedure_ID], p.[ProcedureName], CASE WHEN emp.[OrgId] IS NULL THEN 1 ELSE 0 END
         FROM [dbo].[EquipmentModelHasProcedures] emp
         JOIN [dbo].[Procedures] p ON p.[Procedure_ID] = emp.[Procedure_ID]
         WHERE emp.[EquipmentModel_ID] = ?
@@ -694,12 +656,28 @@ def list_model_procedures(conn: pyodbc.Connection, model_id: int) -> list[dict]:
         model_id,
     )
     return [
-        {"model_id": model_id, "procedure_id": row[0], "procedure_name": row[1]}
+        {"model_id": model_id, "procedure_id": row[0], "procedure_name": row[1], "curated": bool(row[2])}
         for row in cursor.fetchall()
     ]
 
 
-def add_model_procedure(conn: pyodbc.Connection, model_id: int, procedure_id: int) -> dict:
+def model_procedure_link_orgs(conn: Connection, model_id: int, procedure_id: int) -> list[int | None]:
+    """The organizations (None for curated) of the visible links between a model and a procedure."""
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT [OrgId] FROM [dbo].[EquipmentModelHasProcedures] WHERE [EquipmentModel_ID] = ? AND [Procedure_ID] = ?",
+        model_id,
+        procedure_id,
+    )
+    return [row[0] for row in cursor.fetchall()]
+
+
+def add_model_procedure(conn: Connection, model_id: int, procedure_id: int) -> dict:
+    """Link a procedure to a model for the session's organization.
+
+    Raises:
+        ValueError: If the session already reads a link between them, curated or its own.
+    """
     cursor = conn.cursor()
     try:
         cursor.execute(
@@ -708,24 +686,22 @@ def add_model_procedure(conn: pyodbc.Connection, model_id: int, procedure_id: in
             model_id,
             procedure_id,
         )
-        conn.commit()
-    except Exception as exc:
-        conn.rollback()
-        if "PRIMARY KEY" in str(exc) or "UNIQUE" in str(exc) or "Violation" in str(exc):
+    except IntegrityViolation as exc:
+        if exc.constraint in ("UQ_EquipmentModelHasProcedures_Link", "vw_RedundantProcedureLinks"):
             raise ValueError("Already linked") from exc
         raise
-    return {"model_id": model_id, "procedure_id": procedure_id}
+    return {"model_id": model_id, "procedure_id": procedure_id, "curated": False}
 
 
-def remove_model_procedure(conn: pyodbc.Connection, model_id: int, procedure_id: int) -> bool:
+def remove_model_procedure(conn: Connection, model_id: int, procedure_id: int) -> bool:
+    """Remove the session organization's link; curated links stay."""
     cursor = conn.cursor()
     cursor.execute(
         "DELETE FROM [dbo].[EquipmentModelHasProcedures]"
-        " WHERE [EquipmentModel_ID] = ? AND [Procedure_ID] = ?",
+        " WHERE [EquipmentModel_ID] = ? AND [Procedure_ID] = ? AND [OrgId] IS NOT NULL",
         model_id,
         procedure_id,
     )
-    conn.commit()
     return cursor.rowcount > 0
 
 
@@ -734,7 +710,7 @@ def remove_model_procedure(conn: pyodbc.Connection, model_id: int, procedure_id:
 # ---------------------------------------------------------------------------
 
 
-def get_equipment_story(conn: pyodbc.Connection, equipment_id: int) -> dict | None:
+def get_equipment_story(conn: Connection, equipment_id: int) -> dict | None:
     """Assemble the lifetime story for one piece of equipment.
 
     Returns basics (+ current location, in-service flag), the campaigns it has
@@ -783,7 +759,8 @@ def get_equipment_story(conn: pyodbc.Connection, equipment_id: int) -> dict | No
     )
     campaigns = [
         {"id": x[0], "name": x[1], "kind": x[2], "role": x[3],
-         "start": x[4], "end": x[5]}
+         "start": attach_utc(x[4]) if x[4] is not None else None,
+         "end": attach_utc(x[5]) if x[5] is not None else None}
         for x in cur.fetchall()
     ]
 
@@ -801,7 +778,9 @@ def get_equipment_story(conn: pyodbc.Connection, equipment_id: int) -> dict | No
         equipment_id,
     )
     locations = [
-        {"location": x[0], "valid_from": x[1], "valid_to": x[2],
+        {"location": x[0],
+         "valid_from": attach_utc(x[1]) if x[1] is not None else None,
+         "valid_to": attach_utc(x[2]) if x[2] is not None else None,
          "campaign": x[3], "notes": x[4]}
         for x in cur.fetchall()
     ]
@@ -820,7 +799,9 @@ def get_equipment_story(conn: pyodbc.Connection, equipment_id: int) -> dict | No
         equipment_id,
     )
     events = [
-        {"id": x[0], "kind": x[1], "start": x[2], "end": x[3],
+        {"id": x[0], "kind": x[1],
+         "start": attach_utc(x[2]) if x[2] is not None else None,
+         "end": attach_utc(x[3]) if x[3] is not None else None,
          "instantaneous": bool(x[4]), "notes": x[5]}
         for x in cur.fetchall()
     ]
@@ -865,7 +846,9 @@ def get_equipment_story(conn: pyodbc.Connection, equipment_id: int) -> dict | No
     )
     annotations = [
         {"id": x[0], "kind": x[1], "color": x[2], "title": x[3], "comment": x[4],
-         "start_time": x[5], "end_time": x[6], "anchor": x[7]}
+         "start_time": attach_utc(x[5]) if x[5] is not None else None,
+         "end_time": attach_utc(x[6]) if x[6] is not None else None,
+         "anchor": x[7]}
         for x in cur.fetchall()
     ]
 

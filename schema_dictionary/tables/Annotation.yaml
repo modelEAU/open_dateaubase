@@ -78,7 +78,7 @@ table:
       logical_type: timestamp
       precision: 7
       nullable: false
-      default: CURRENT_TIMESTAMP
+      default: now_utc
       description: "When this annotation was created"
     - name: ModifiedDateTime
       logical_type: timestamp
@@ -102,13 +102,31 @@ table:
     - name: OrgId
       logical_type: integer
       nullable: false
-      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      default: session_org_id
       description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
       foreign_key:
         table: Organization
         column: Organization_ID
+    - name: OwnerAccount_ID
+      logical_type: integer
+      nullable: true
+      default: session_user_id
+      description: "User account that owns the row and may edit it besides org admins; defaults to the creating user, changed only by an org admin"
+      foreign_key:
+        table: UserAccount
+        column: UserAccount_ID
   primary_key: [Annotation_ID]
+  check_constraints:
+    - name: CK_Annotation_TimeRange
+      expression:
+        mssql: "[EndTime] IS NULL OR [EndTime] >= [StartTime]"
+        postgres: '"EndTime" IS NULL OR "EndTime" >= "StartTime"'
   indexes:
+    - name: UQ_Annotation_Identity
+      columns: [Stream_ID, AnnotationKind_ID, StartTime]
+      unique: true
+      description: >
+        One annotation is one row: the same kind on the same stream, starting at the same moment, cannot be recorded twice.
     - name: IX_Annotation_Stream_Time
       columns: [Stream_ID, StartTime, EndTime]
       unique: false

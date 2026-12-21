@@ -73,7 +73,7 @@ def odbc_str():
         scratch_conn_str = re.sub(
             r"DATABASE=[^;]*;", f"DATABASE={scratch_name};", master_str, flags=re.IGNORECASE
         )
-        version = yaml.safe_load((_REPO_ROOT / "schema_dictionary" / "version.yaml").read_text())["schema_version"]
+        version = yaml.safe_load((_REPO_ROOT / "schema_dictionary" / "version.yaml").read_text(encoding="utf-8"))["schema_version"]
         conn = pyodbc.connect(scratch_conn_str, autocommit=True)
         try:
             for part in ("create", "seed", "security"):
@@ -151,7 +151,7 @@ def browse_world(odbc_str, two_orgs):
             "Test",
         ).fetchone()[0]
         add_login(raw, user_id, org_id, role, key, "Test", email)
-        users[key] = {"Authorization": f"Bearer {TOKENS._generate_token(user_id, email, org_id)}", "id": user_id}
+        users[key] = {"Authorization": f"Bearer {TOKENS._generate_token({"user_id": user_id, "email": email, "token_version": 0}, org_id)}", "id": user_id}
 
     with TestClient(app) as client:
         tok_resp = client.post(

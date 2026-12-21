@@ -1,0 +1,69 @@
+"""Data access for Person mutations."""
+
+from __future__ import annotations
+
+from api.dialect import Connection
+
+_PERSON_COLS = (
+    "FirstName",
+    "LastName",
+    "Company",
+    "PersonRole_ID",
+    "AssignedFunctions",
+    "Email",
+    "Phone",
+    "Linkedin",
+    "Website",
+    "IsActive",
+)
+_PERSON_RETURNING = ["Person_ID", *_PERSON_COLS]
+
+
+def _row_to_person(row) -> dict:
+    return {
+        "person_id": row[0],
+        "first_name": row[1],
+        "last_name": row[2],
+        "company": row[3],
+        "person_role_id": row[4],
+        "assigned_functions": row[5],
+        "email": row[6],
+        "phone": row[7],
+        "linkedin": row[8],
+        "website": row[9],
+        "is_active": bool(row[10]),
+    }
+
+
+def create_person(conn: Connection, values: tuple) -> dict:
+    """Insert a Person row and return the created record."""
+    cursor = conn.cursor()
+    cursor.insert("Person", dict(zip(_PERSON_COLS, values, strict=True)), returning=_PERSON_RETURNING)
+    row = cursor.fetchone()
+    return _row_to_person(row)
+
+
+def update_person(conn: Connection, person_id: int, values: tuple) -> dict | None:
+    """Update a Person row and return it, or None if not found."""
+    cursor = conn.cursor()
+    cursor.update(
+        "Person",
+        dict(zip(_PERSON_COLS, values, strict=True)),
+        {"Person_ID": person_id},
+        returning=_PERSON_RETURNING,
+    )
+    row = cursor.fetchone()
+    if row is None:
+        return None
+    return _row_to_person(row)
+
+
+def delete_person(conn: Connection, person_id: int) -> bool:
+    """Delete a Person row by ID. Returns True if a row was deleted."""
+    cursor = conn.cursor()
+    cursor.execute(
+        "DELETE FROM [dbo].[Person] WHERE [Person_ID]=?",
+        person_id,
+    )
+    deleted = cursor.rowcount > 0
+    return deleted

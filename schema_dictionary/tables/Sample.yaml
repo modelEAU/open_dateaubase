@@ -116,7 +116,9 @@ table:
     - name: HasSamplingPoint
       logical_type: boolean
       nullable: false
-      computed: "CASE WHEN [SamplingPoint_ID] IS NULL THEN 0 ELSE 1 END"
+      computed:
+        mssql: "CASE WHEN [SamplingPoint_ID] IS NULL THEN 0 ELSE 1 END"
+        postgres: 'CASE WHEN "SamplingPoint_ID" IS NULL THEN FALSE ELSE TRUE END'
       persisted: true
       description: >
         Whether the sample has a sampling point, computed by the database. Used
@@ -124,7 +126,7 @@ table:
     - name: OrgId
       logical_type: integer
       nullable: false
-      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      default: session_org_id
       description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
       foreign_key:
         table: Organization
@@ -138,6 +140,7 @@ table:
     - name: UQ_Sample_Identity
       columns:
         [
+          OrgId,
           SamplingPoint_ID,
           SampleDateTimeStart,
           SampleKind_ID,
@@ -145,12 +148,19 @@ table:
           ParentSample_ID,
           Identifier,
         ]
+      nulls_not_distinct: true
 
   check_constraints:
     # A sample with neither a point nor a kind says nothing about where it
     # comes from. With a kind, SampleKindSamplingPoint decides.
     - name: CK_Sample_KindOrSamplingPoint
-      expression: "[SamplingPoint_ID] IS NOT NULL OR [SampleKind_ID] IS NOT NULL"
+      expression:
+        mssql: "[SamplingPoint_ID] IS NOT NULL OR [SampleKind_ID] IS NOT NULL"
+        postgres: '"SamplingPoint_ID" IS NOT NULL OR "SampleKind_ID" IS NOT NULL'
+    - name: CK_Sample_TimeRange
+      expression:
+        mssql: "[SampleDateTimeEnd] IS NULL OR [SampleDateTimeEnd] >= [SampleDateTimeStart]"
+        postgres: '"SampleDateTimeEnd" IS NULL OR "SampleDateTimeEnd" >= "SampleDateTimeStart"'
 
   foreign_keys:
     - name: FK_Sample_SampleKindSamplingPoint
@@ -160,9 +170,11 @@ table:
 
   indexes:
     - name: UQ_Sample_MasterStandardLot
-      columns: [Identifier, SampleKind_ID]
+      columns: [OrgId, Identifier, SampleKind_ID]
       unique: true
-      filter: "[SampleKind_ID] = 3 AND [Identifier] IS NOT NULL"
+      filter:
+        mssql: "[SampleKind_ID] = 3 AND [Identifier] IS NOT NULL"
+        postgres: '"SampleKind_ID" = 3 AND "Identifier" IS NOT NULL'
       description: "A master standard lot is one sample. Filtered index."
     - name: IX_Sample_OrgId
       columns: [OrgId]

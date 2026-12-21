@@ -7,8 +7,9 @@ the read-back overlay (independent of the Recording *write* dialog).
 
 Preconditions (see scripts/dev_stack.sh + verify-app-in-browser skill):
   - stack up at :8501 / :8000, APP_DEV_AUTO_LOGIN=1
-  - the seed annotation is created idempotently below (authenticated with the
-    dev service token).
+  - the seed annotation is created idempotently below, authenticated with the
+    service token the demo loader wrote (API_SERVICE_TOKEN, else the file
+    API_SERVICE_TOKEN_FILE names, else uploads/.dev_service_token).
 
 Run:  uv run pytest tests/e2e/ -m browser
 """
@@ -16,6 +17,7 @@ from __future__ import annotations
 
 import os
 import re
+from pathlib import Path
 
 import httpx
 import pytest
@@ -27,18 +29,28 @@ expect = playwright_sync.expect
 API = "http://localhost:8000/api/v1"
 SERIES_ID = 6
 RANGE_TITLE = "BROWSER-TEST range"
-# Same dev service token the app auto-logs-in with; the API accepts it as a bearer.
-_TOKEN = os.getenv("API_SERVICE_TOKEN", "dev-service-token")
-_AUTH = {"Authorization": f"Bearer {_TOKEN}"}
+_TOKEN_FILE = Path(__file__).resolve().parents[2] / "uploads" / ".dev_service_token"
+
+
+def _auth() -> dict[str, str]:
+    """The service token the app auto-logs-in with, as a bearer header."""
+    token = os.getenv("API_SERVICE_TOKEN")
+    path = Path(os.getenv("API_SERVICE_TOKEN_FILE") or _TOKEN_FILE)
+    if not token and path.is_file():
+        token = path.read_text(encoding="utf-8").strip()
+    if not token:
+        pytest.skip(f"No service token: set API_SERVICE_TOKEN or run the demo loader to write {path}")
+    return {"Authorization": f"Bearer {token}"}
 
 
 def _ensure_seed_annotation() -> None:
     """Idempotently ensure a range annotation exists on series 6 to assert on."""
+    auth = _auth()
     try:
         r = httpx.get(
             f"{API}/analysis-series/{SERIES_ID}/annotations",
             params={"from": "2024-01-01T00:00:00", "to": "2024-12-31T00:00:00"},
-            headers=_AUTH,
+            headers=auth,
             timeout=10,
         )
         r.raise_for_status()
@@ -53,7 +65,7 @@ def _ensure_seed_annotation() -> None:
                 "title": RANGE_TITLE,
                 "comment": "spans COD effluent samples",
             },
-            headers=_AUTH,
+            headers=auth,
             timeout=10,
         ).raise_for_status()
     except Exception as exc:  # pragma: no cover - diagnostic aid

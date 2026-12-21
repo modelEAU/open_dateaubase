@@ -15,9 +15,9 @@ from api.database import get_db
 from api.main import app
 from api.v1.errors import ConflictError
 
-_REPO = "api.v1.endpoints.ingest.signal_interface_repository"
-_CHAN_REPO = "api.v1.endpoints.ingest.channel_repository"
-_ING_REPO = "api.v1.endpoints.ingest.ingestion_repository"
+_REPO = "api.v1.services.ingestion_service.signal_interface_repository"
+_CHAN_REPO = "api.v1.services.ingestion_service.channel_repository"
+_ING_REPO = "api.v1.services.ingestion_service.ingestion_repository"
 _LAB_CHAN_REPO = "api.v1.endpoints.lab.channel_repository"
 
 
@@ -49,7 +49,7 @@ _SENSOR_PAYLOAD = {
     "parameter_name": "temperature",
     "unit_name": "degC",
     "data_provenance_kind_id": 1,
-    "values": [{"timestamp": "2024-01-01T00:00:00", "value": 22.5}],
+    "values": [{"timestamp": "2024-01-01T00:00:00Z", "value": 22.5}],
 }
 
 _TAGLESS_PAYLOAD = {
@@ -59,7 +59,7 @@ _TAGLESS_PAYLOAD = {
     "parameter_name": "temperature",
     "unit_name": "degC",
     "data_provenance_kind_id": 1,
-    "values": [{"timestamp": "2024-01-01T00:00:00", "value": 22.5}],
+    "values": [{"timestamp": "2024-01-01T00:00:00Z", "value": 22.5}],
 }
 
 
@@ -107,7 +107,7 @@ class TestParameterHasUnit422OnIngest:
             "unit_name": "mg/L",
             "data_provenance_kind_id": 1,
             "binning_axis_id": 1,
-            "observations": [{"timestamp": "2024-01-01T00:00:00", "bin_values": [0.1]}],
+            "observations": [{"timestamp": "2024-01-01T00:00:00Z", "bin_values": [0.1]}],
         }
         with (
             patch(f"{_REPO}.find_channel_kind_by_name", return_value=1),
@@ -167,7 +167,18 @@ class TestParameterHasUnit422OnIngest:
         assert resp.status_code == 422
         mock_create.assert_not_called()
 
-    def test_sensor_image_exempt_from_parameter_has_unit_check(self, client, mock_conn):
+    def test_sensor_image_exempt_from_parameter_has_unit_check(
+        self, client, mock_conn, monkeypatch, tmp_path
+    ):
+        from PIL import Image as PILImage
+
+        from api.config import settings
+
+        monkeypatch.setattr(settings, "upload_dir", str(tmp_path / "uploads" / "images"))
+        img_buf = io.BytesIO()
+        PILImage.new("RGB", (2, 2), color="green").save(img_buf, format="PNG")
+        img_buf.seek(0)
+
         with (
             patch(f"{_REPO}.find_channel_kind_by_name", return_value=1),
             patch(f"{_REPO}.find_parameter_by_name", return_value=16),
@@ -176,7 +187,7 @@ class TestParameterHasUnit422OnIngest:
             patch(f"{_REPO}.find_or_create_das", return_value=(1, False)),
             patch(f"{_REPO}.find_signal_interface_by_das_and_name", return_value=2),
             patch(f"{_ING_REPO}.find_or_create_sensor_metadata", return_value=42),
-            patch("api.v1.endpoints.ingest.value_repository.insert_image_value", return_value=99),
+            patch("api.v1.services.ingestion_service.value_repository.insert_image_value", return_value=99),
         ):
             resp = client.post(
                 "/api/v1/ingest/sensor-image",
@@ -186,9 +197,9 @@ class TestParameterHasUnit422OnIngest:
                     "tag": "CAM-01",
                     "parameter_name": "floc_morphology",
                     "unit_name": "-",
-                    "timestamp": "2026-01-01T00:00:00",
+                    "timestamp": "2026-01-01T00:00:00Z",
                 },
-                files={"image": ("img.bin", io.BytesIO(b"1234"), "application/octet-stream")},
+                files={"image": ("img.png", img_buf, "image/png")},
             )
         assert resp.status_code == 201
         mock_check.assert_not_called()
@@ -223,7 +234,7 @@ class TestConflict409OnIngest:
             "unit_name": "degC",
             "data_provenance_kind_id": 1,
             "binning_axis_id": 1,
-            "observations": [{"timestamp": "2024-01-01T00:00:00", "bin_values": [1.0]}],
+            "observations": [{"timestamp": "2024-01-01T00:00:00Z", "bin_values": [1.0]}],
         }
         with (
             patch(f"{_REPO}.find_channel_kind_by_name", return_value=1),
@@ -260,6 +271,7 @@ class TestConflict409OnIngest:
         }
         with (
             patch(f"{_CHAN_REPO}.is_valid_parameter_unit", return_value=True),
+            patch(f"{_ING_REPO}.get_sample_sampling_point_id", return_value=1),
             patch(f"{_ING_REPO}.insert_samples", return_value=[]),
             patch(f"{_ING_REPO}.insert_lab_experiment", return_value=1),
             patch(

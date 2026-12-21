@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import datetime
-import streamlit as st
 from typing import Callable
+
+import streamlit as st
+
+from app.components.crud_form import render_form_field, validate_required_fields
 
 
 def _serialize_form_data(data: dict) -> dict:
@@ -47,8 +50,6 @@ def create_form_dialog(
         {"name": "site_id", "type": "select", "required": True, "options": [{"id": 1, "label": "Site A"}]},
     ]
     """
-    from app.components.crud_form import render_form_field, validate_required_fields
-
     st.write(f"### {title}")
     feedback = st.empty()  # errors belong beside the fields, not below Send
 
@@ -99,8 +100,6 @@ def edit_form_dialog(
     title: str = "Edit",
 ) -> None:
     """Display an edit form dialog pre-populated with item_data."""
-    from app.components.crud_form import render_form_field, validate_required_fields
-
     st.write(f"### {title}")
     feedback = st.empty()  # errors belong beside the fields, not below Send
 

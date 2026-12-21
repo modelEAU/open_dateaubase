@@ -13,7 +13,7 @@ table:
     - name: EquipmentModel
       logical_type: string
       max_length: 100
-      nullable: true
+      nullable: false
       description: "Name of the equipment model. For example: ammo::lyser"
     - name: Method
       logical_type: string
@@ -27,13 +27,8 @@ table:
     - name: Manufacturer
       logical_type: string
       max_length: 100
-      nullable: true
+      nullable: false
       description: "Name of the manufacturer"
-    - name: ManualLocation
-      logical_type: string
-      max_length: 1000
-      nullable: true
-      description: "Location where the manual is stored (e.g. a SharePoint URL)"
     - name: EquipmentKind_ID
       logical_type: integer
       nullable: true
@@ -43,3 +38,10 @@ table:
         column: EquipmentKind_ID
 
   primary_key: [EquipmentModel_ID]
+
+  indexes:
+    - name: UQ_EquipmentModel_Name
+      columns: [Manufacturer, EquipmentModel]
+      unique: true
+      description: >
+        A model is identified by its manufacturer and model name; the catalog is shared by every organization.

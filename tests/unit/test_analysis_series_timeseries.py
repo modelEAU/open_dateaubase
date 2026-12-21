@@ -9,8 +9,8 @@ from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
 import pytest
-from fastapi import HTTPException
 
+from api.v1.errors import EntityNotFoundError
 from api.v1.services import timeseries_service
 
 T1 = datetime(2026, 5, 1, tzinfo=timezone.utc)
@@ -58,9 +58,8 @@ def test_404_when_series_missing(monkeypatch):
     ing.get_analysis_series_by_id.return_value = None
     monkeypatch.setattr(timeseries_service, "ingestion_repository", ing)
 
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(EntityNotFoundError):
         timeseries_service.get_analysis_series_timeseries(MagicMock(), 999, None, None)
-    assert exc.value.status_code == 404
 
 
 def test_empty_data_yields_null_range(monkeypatch):

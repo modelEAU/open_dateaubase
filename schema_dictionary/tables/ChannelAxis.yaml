@@ -25,7 +25,7 @@ table:
     - name: OrgId
       logical_type: integer
       nullable: false
-      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      default: session_org_id
       description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
       foreign_key:
         table: Organization
@@ -33,7 +33,9 @@ table:
   primary_key: [Channel_ID, AxisRole]
   check_constraints:
     - name: CK_MetaDataAxis_AxisRole
-      expression: "AxisRole IN (0, 1)"
+      expression:
+        mssql: "AxisRole IN (0, 1)"
+        postgres: '"AxisRole" IN (0, 1)'
 
   indexes:
     - name: IX_ChannelAxis_OrgId

@@ -25,6 +25,7 @@ import yaml
 from api.v1.repositories import ingestion_repository
 from tools.schema_migrate.loader import load_schema
 from tools.schema_migrate.render import render_create_script
+from tests.fake_db import CoreWrites
 
 _ROOT = Path(__file__).parent.parent.parent
 _TABLES_DIR = _ROOT / "schema_dictionary" / "tables"
@@ -60,6 +61,7 @@ class TestSampleReplicateDictionary:
 
     def test_sample_identity_constraint_columns(self, schema):
         assert _unique(schema["Sample"]["table"], "UQ_Sample_Identity") == [
+            "OrgId",
             "SamplingPoint_ID",
             "SampleDateTimeStart",
             "SampleKind_ID",
@@ -89,29 +91,29 @@ class TestAnalysisSeriesLaboratoryDictionary:
     def test_laboratory_joins_series_identity(self, schema):
         assert _unique(
             schema["AnalysisSeries"]["table"], "UQ_AnalysisSeries_Identity"
-        ) == ["Parameter_ID", "SamplingPoint_ID", "ValueKind_ID", "Laboratory_ID"]
+        ) == ["OrgId", "Parameter_ID", "SamplingPoint_ID", "ValueKind_ID", "Laboratory_ID"]
 
 
 class TestGeneratedDDL:
     def test_sample_replicate_column_and_constraint_are_emitted(self, ddl):
         assert "[Replicate] INT NOT NULL DEFAULT 1" in ddl
         assert (
-            "CONSTRAINT [UQ_Sample_Identity] UNIQUE ([SamplingPoint_ID], "
+            "CONSTRAINT [UQ_Sample_Identity] UNIQUE ([OrgId], [SamplingPoint_ID], "
             "[SampleDateTimeStart], [SampleKind_ID], [Replicate], "
             "[ParentSample_ID], [Identifier])" in ddl
         )
 
     def test_analysis_series_identity_includes_laboratory(self, ddl):
         assert (
-            "CONSTRAINT [UQ_AnalysisSeries_Identity] UNIQUE ([Parameter_ID], "
+            "CONSTRAINT [UQ_AnalysisSeries_Identity] UNIQUE ([OrgId], [Parameter_ID], "
             "[SamplingPoint_ID], [ValueKind_ID], [Laboratory_ID])" in ddl
         )
 
     def test_laboratory_fk_is_emitted(self, ddl):
         assert (
             "ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT "
-            "[FK_AnalysisSeries_Laboratory_ID] FOREIGN KEY ([Laboratory_ID]) "
-            "REFERENCES [dbo].[Laboratory] ([Laboratory_ID]);" in ddl
+            "[FK_AnalysisSeries_Laboratory_ID] FOREIGN KEY ([OrgId], [Laboratory_ID]) "
+            "REFERENCES [dbo].[Laboratory] ([OrgId], [Laboratory_ID]);" in ddl
         )
 
 
@@ -120,18 +122,18 @@ class TestVersionAndMigration:
 
     def test_version_is_bumped(self):
         version = yaml.safe_load(
-            (_ROOT / "schema_dictionary" / "version.yaml").read_text()
+            (_ROOT / "schema_dictionary" / "version.yaml").read_text(encoding="utf-8")
         )
-        assert version["schema_version"] >= "2.4.0"
+        assert tuple(int(p) for p in str(version["schema_version"]).split(".")) >= (2, 4, 0)
 
     def test_generated_scripts_exist_and_init_points_at_them(self):
         current = yaml.safe_load(
-            (_ROOT / "schema_dictionary" / "version.yaml").read_text()
+            (_ROOT / "schema_dictionary" / "version.yaml").read_text(encoding="utf-8")
         )["schema_version"]
         gen = _ROOT / "sql_generation_scripts"
         assert (gen / f"v{current}_create_mssql.sql").exists()
         assert (gen / f"v{current}_seed_mssql.sql").exists()
-        init = (_ROOT / "sql" / "init.sql").read_text()
+        init = (_ROOT / "sql" / "init.sql").read_text(encoding="utf-8")
         assert f"v{current}_create_mssql.sql" in init
         assert f"v{current}_seed_mssql.sql" in init
 
@@ -140,7 +142,7 @@ class TestVersionAndMigration:
         rb = _ROOT / "migrations" / "v2.3.0_to_v2.4.0_mssql_rollback.sql"
         assert mig.exists() and rb.exists()
 
-        mig_sql = mig.read_text()
+        mig_sql = mig.read_text(encoding="utf-8")
         # Guarded so a re-run on an already-migrated database is a no-op.
         assert "IF COL_LENGTH('dbo.Sample', 'Replicate') IS NULL" in mig_sql
         assert "IF COL_LENGTH('dbo.AnalysisSeries', 'Laboratory_ID') IS NULL" in mig_sql
@@ -150,7 +152,7 @@ class TestVersionAndMigration:
         assert "COUNT(DISTINCT [Laboratory_ID]) = 1" in mig_sql
         assert "COUNT(DISTINCT [Laboratory_ID]) > 1" in mig_sql
 
-        rb_sql = rb.read_text()
+        rb_sql = rb.read_text(encoding="utf-8")
         assert "DROP COLUMN [Replicate]" in rb_sql
         assert "DROP COLUMN [Laboratory_ID]" in rb_sql
         assert "DELETE FROM [dbo].[SchemaVersion] WHERE [Version] = N'2.4.0'" in rb_sql
@@ -161,7 +163,7 @@ class TestVersionAndMigration:
 # ---------------------------------------------------------------------------
 
 
-class _FakeCursor:
+class _FakeCursor(CoreWrites):
     """Just enough of pyodbc to exercise find-or-create against a dict "table"."""
 
     def __init__(self) -> None:
@@ -248,6 +250,7 @@ class TestFindOrCreateAnalysisSeriesKeysOnLaboratory:
 def test_lab_ingest_passes_the_measurement_laboratory_into_series_lookup(monkeypatch):
     from api.v1.endpoints import ingest as ingest_module
     from api.v1.schemas.ingestion import LabIngestRequest, LabMeasurementItem
+    from api.v1.services import ingestion_service
 
     repo = MagicMock()
     repo.insert_lab_experiment.return_value = 11
@@ -256,7 +259,8 @@ def test_lab_ingest_passes_the_measurement_laboratory_into_series_lookup(monkeyp
     repo.get_sample_collection_time.return_value = datetime(
         2026, 5, 18, 8, 15, tzinfo=timezone.utc
     )
-    monkeypatch.setattr(ingest_module, "ingestion_repository", repo)
+    repo.get_sample_sampling_point_id.return_value = 2
+    monkeypatch.setattr(ingestion_service, "ingestion_repository", repo)
 
     def measurement(laboratory_id: int) -> LabMeasurementItem:
         return LabMeasurementItem(
@@ -299,10 +303,11 @@ def test_lab_ingest_passes_the_measurement_laboratory_into_series_lookup(monkeyp
 def test_create_sample_round_trips_a_non_default_replicate(monkeypatch):
     from api.v1.endpoints import ingest as ingest_module
     from api.v1.schemas.ingestion import SampleCreateRequest
+    from api.v1.services import ingestion_service
 
     repo = MagicMock()
     repo.insert_sample.return_value = 99
-    monkeypatch.setattr(ingest_module, "ingestion_repository", repo)
+    monkeypatch.setattr(ingestion_service, "ingestion_repository", repo)
 
     response = ingest_module.create_sample(
         SampleCreateRequest(
@@ -320,10 +325,11 @@ def test_create_sample_round_trips_a_non_default_replicate(monkeypatch):
 def test_create_sample_defaults_the_replicate_to_one(monkeypatch):
     from api.v1.endpoints import ingest as ingest_module
     from api.v1.schemas.ingestion import SampleCreateRequest
+    from api.v1.services import ingestion_service
 
     repo = MagicMock()
     repo.insert_sample.return_value = 99
-    monkeypatch.setattr(ingest_module, "ingestion_repository", repo)
+    monkeypatch.setattr(ingestion_service, "ingestion_repository", repo)
 
     ingest_module.create_sample(
         SampleCreateRequest(

@@ -6,7 +6,7 @@ from datetime import datetime
 
 import pytest
 
-from app import calibration_analysis as ca
+from open_dateaubase.calibration import analysis as ca
 
 
 def _reading(found, left=None, reference=None):
@@ -102,6 +102,26 @@ def test_fouling_points_use_days_since_the_previous_cleaning():
     rate = ca.fit_drift_rate(points)
     assert rate is not None
     assert rate.slope == pytest.approx(3 / 10.5)
+
+
+def test_fit_drift_rate_handles_identical_periodic_intervals():
+    events = [
+        _event(1, "Cleaning", "2026-01-01T00:00:00", []),
+        _event(2, "Cleaning", "2026-01-08T00:00:00", [_reading(5.0, 3.6)]),  # 1.4 over 7d
+        _event(3, "Cleaning", "2026-01-15T00:00:00", [_reading(5.1, 3.0)]),  # 2.1 over 7d
+        _event(4, "Cleaning", "2026-01-22T00:00:00", [_reading(6.0, 3.2)]),  # 2.8 over 7d
+        _event(5, "Cleaning", "2026-01-29T00:00:00", [_reading(5.4, 3.3)]),  # 2.1 over 7d
+    ]
+    points = ca.fouling_points(events)
+    assert len(points) == 4
+    assert all(p.days_since_previous == pytest.approx(7.0) for p in points)
+    rate = ca.fit_drift_rate(points)
+    assert rate is not None
+    assert rate.intercept == 0.0
+    assert rate.slope == pytest.approx(0.3)  # mean(2.1) / 7.0
+    assert rate.n == 4
+    assert rate.se_slope is not None
+    assert rate.se_slope > 0.0
 
 
 def test_estimate_from_one_reading_is_an_offset():
@@ -209,3 +229,204 @@ def test_parameters_are_limited_to_the_range_after_composing_the_whole_history()
     (second,) = in_range
     assert second.offset == pytest.approx(1.5)  # 0.5 on top of the +1 in effect
     assert ca.parameter_history(events[1:])[0].offset == pytest.approx(0.5)
+
+
+def _curve(*coefficients, input_unit_id=5, input_min=None, input_max=None):
+    return {
+        "input_unit_id": input_unit_id,
+        "input_min": input_min,
+        "input_max": input_max,
+        "coefficients": [{"power": p, "value": v} for p, v in enumerate(coefficients)],
+    }
+
+
+def test_sequential_reported_offset_curves_without_as_left_do_not_double_count():
+    events = [
+        _event(1, "Calibration", "2026-01-01T00:00:00", [_reading(10.0, None, 10.0)], _curve(-1.0, 1.0)),
+        _event(2, "Calibration", "2026-02-01T00:00:00", [_reading(9.0, None, 10.0)], _curve(-1.2, 1.0)),
+        _event(3, "Calibration", "2026-03-01T00:00:00", [_reading(8.8, None, 10.0)], _curve(-0.9, 1.0)),
+    ]
+    steps = ca.cumulative_adjustment(events, ca.MODES["Sensor drift"], unit_id=5)
+    assert [a.event_id for a in steps] == [1, 2, 3]
+    assert [a.step for a in steps] == pytest.approx([-1.0, -0.2, 0.3])
+    assert [a.total for a in steps] == pytest.approx([-1.0, -1.2, -0.9])
+
+
+def test_sequential_reported_slope_and_offset_curves_without_as_left():
+    # p1(x) = -0.5 + 1.05 * x at raw [10, 20] -> [10.0, 20.5], mean shift = (0.0 + 0.5)/2 = 0.25
+    # p2(x) = -0.8 + 1.10 * x at same raw [10, 20] (found = [10.0, 20.5]) -> [10.2, 21.2],
+    # incremental mean shift = ((10.2 - 10.0) + (21.2 - 20.5)) / 2 = 0.45, cumulative = 0.70
+    events = [
+        _event(
+            1,
+            "Calibration",
+            "2026-01-01T00:00:00",
+            [_reading(10.0, None, 10.0), _reading(20.0, None, 20.0)],
+            _curve(-0.5, 1.05),
+        ),
+        _event(
+            2,
+            "Calibration",
+            "2026-02-01T00:00:00",
+            [_reading(10.0, None, 10.0), _reading(20.5, None, 20.0)],
+            _curve(-0.8, 1.10),
+        ),
+    ]
+    steps = ca.cumulative_adjustment(events, ca.MODES["Sensor drift"], unit_id=5)
+    assert [a.step for a in steps] == pytest.approx([0.25, 0.45])
+    assert [a.total for a in steps] == pytest.approx([0.25, 0.70])
+
+
+def test_mixed_reported_curve_with_as_left_then_reported_without_as_left():
+    events = [
+        _event(
+            1,
+            "Calibration",
+            "2026-01-01T00:00:00",
+            [_reading(10.5, 10.0, 10.0)],
+            _curve(-0.5, 1.0),
+        ),
+        _event(
+            2,
+            "Calibration",
+            "2026-02-01T00:00:00",
+            [_reading(10.0, None, 10.0)],
+            _curve(-0.8, 1.0),
+        ),
+    ]
+    steps = ca.cumulative_adjustment(events, ca.MODES["Sensor drift"], unit_id=5)
+    assert [a.step for a in steps] == pytest.approx([-0.5, -0.3])
+    assert [a.total for a in steps] == pytest.approx([-0.5, -0.8])
+
+
+def test_estimated_event_followed_by_reported_curve_without_as_left():
+    events = [
+        _event(1, "Calibration", "2026-01-01T00:00:00", [_reading(10.0, 11.0, 11.0)]),
+        _event(
+            2,
+            "Calibration",
+            "2026-02-01T00:00:00",
+            [_reading(11.0, None, 10.0)],
+            _curve(1.5, 1.0),
+        ),
+    ]
+    steps = ca.cumulative_adjustment(events, ca.MODES["Sensor drift"], unit_id=5)
+    assert [a.step for a in steps] == pytest.approx([1.0, 0.5])
+    assert [a.total for a in steps] == pytest.approx([1.0, 1.5])
+
+
+def test_transfer_curves_are_not_misinterpreted_as_correction_curves():
+    # Transfer curve (unit 9 -> channel unit 5) followed by correction curve (unit 5 -> unit 5)
+    transfer_only = _event(
+        1,
+        "Calibration",
+        "2026-01-01T00:00:00",
+        [_reading(10.0, None, 10.0)],
+        _curve(-20.0, 0.1, input_unit_id=9),
+    )
+    correction = _event(
+        2,
+        "Calibration",
+        "2026-02-01T00:00:00",
+        [_reading(10.0, None, 10.0)],
+        _curve(-0.5, 1.0, input_unit_id=5),
+    )
+    steps = ca.cumulative_adjustment([transfer_only, correction], ca.MODES["Sensor drift"], unit_id=5)
+    assert [(a.event_id, a.step, a.total) for a in steps] == [
+        (2, pytest.approx(-0.5), pytest.approx(-0.5))
+    ]
+
+    # Sequential transfer curves with same input_unit_id recover raw input from prior transfer curve
+    transfer_two = _event(
+        2,
+        "Calibration",
+        "2026-02-01T00:00:00",
+        [_reading(0.0, None, 0.0)],
+        _curve(-18.0, 0.095, input_unit_id=9),
+    )
+    # T1^-1(0.0) = 200.0 mV; T2(200.0) - 0.0 = 1.0 mg/L
+    transfer_steps = ca.cumulative_adjustment(
+        [transfer_only, transfer_two], ca.MODES["Sensor drift"], unit_id=5
+    )
+    assert [(a.event_id, a.step, a.total) for a in transfer_steps] == [
+        (2, pytest.approx(1.0), pytest.approx(1.0))
+    ]
+
+
+def test_non_invertible_previous_curve_skips_step_without_crashing():
+    events = [
+        _event(
+            1,
+            "Calibration",
+            "2026-01-01T00:00:00",
+            [_reading(4.0, None, 4.0)],
+            _curve(5.0, 0.0),  # constant: invertible identity before it, non-invertible after
+        ),
+        _event(
+            2,
+            "Calibration",
+            "2026-02-01T00:00:00",
+            [_reading(5.0, None, 5.0)],
+            _curve(-0.2, 1.0),  # skips because Event 1 is constant, then becomes active curve
+        ),
+        _event(
+            3,
+            "Calibration",
+            "2026-03-01T00:00:00",
+            [_reading(4.8, None, 5.0)],
+            _curve(-0.5, 1.0),  # inverts Event 2 -> raw=5.0 -> step=-0.3
+        ),
+    ]
+    steps = ca.cumulative_adjustment(events, ca.MODES["Sensor drift"], unit_id=5)
+    assert [(a.event_id, a.step, a.total) for a in steps] == [
+        (1, pytest.approx(1.0), pytest.approx(1.0)),
+        (3, pytest.approx(-0.3), pytest.approx(0.7)),
+    ]
+
+    # Non-monotonic quadratic with bounds also skips safely
+    non_monotonic = [
+        _event(
+            1,
+            "Calibration",
+            "2026-01-01T00:00:00",
+            [_reading(2.0, None, 2.0)],
+            _curve(0.0, 0.0, -1.0, input_min=-5.0, input_max=5.0),
+        ),
+        _event(
+            2,
+            "Calibration",
+            "2026-02-01T00:00:00",
+            [_reading(-4.0, None, 2.0)],
+            _curve(-0.5, 1.0),
+        ),
+    ]
+    nm_steps = ca.cumulative_adjustment(non_monotonic, ca.MODES["Sensor drift"], unit_id=5)
+    assert [(a.event_id, a.step, a.total) for a in nm_steps] == [
+        (1, pytest.approx(-6.0), pytest.approx(-6.0))
+    ]
+
+
+def test_parameter_history_tags_transfer_curves_and_degree():
+    transfer = {
+        "input_unit_id": 9,
+        "input_unit_name": "mV",
+        "coefficients": [{"power": 0, "value": -20.0}, {"power": 1, "value": 0.1}],
+    }
+    quad_corr = {
+        "input_unit_id": 5,
+        "input_unit_name": "mg/L",
+        "coefficients": [
+            {"power": 0, "value": 0.1},
+            {"power": 1, "value": 0.98},
+            {"power": 2, "value": 0.01},
+        ],
+    }
+    events = [
+        _event(1, "Calibration", "2026-01-01T00:00:00", [], transfer),
+        _event(2, "Calibration", "2026-02-01T00:00:00", [_reading(10.0, 10.5)]),
+        _event(3, "Calibration", "2026-03-01T00:00:00", [], quad_corr),
+    ]
+    p1, p2, p3 = ca.parameter_history(events, unit_id=5)
+    assert (p1.is_transfer, p1.degree, p1.input_unit_name) == (True, 1, "mV")
+    assert (p2.is_transfer, p2.estimated, p2.gain_assumed) == (True, True, True)
+    assert (p3.is_transfer, p3.degree, p3.input_unit_name) == (False, 2, "mg/L")

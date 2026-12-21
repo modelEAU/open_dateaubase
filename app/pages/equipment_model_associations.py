@@ -141,7 +141,8 @@ else:
             with col_left:
                 st.markdown("**Current procedures**")
                 if current_procs:
-                    procs_df = pd.DataFrame(current_procs)[["procedure_id", "procedure_name"]]
+                    procs_df = pd.DataFrame(current_procs).reindex(columns=["procedure_id", "procedure_name", "curated"])
+                    procs_df["curated"] = procs_df["curated"].fillna(False).astype(bool)
                     remove_sel = st.dataframe(
                         procs_df,
                         use_container_width=True,
@@ -149,7 +150,10 @@ else:
                         selection_mode="multi-row",
                         key=f"remove_procs_{model_id}",
                     )
-                    remove_rows = remove_sel.get("selection", {}).get("rows", []) if remove_sel else []
+                    selected_rows = remove_sel.get("selection", {}).get("rows", []) if remove_sel else []
+                    remove_rows = [ri for ri in selected_rows if not current_procs[ri].get("curated")]
+                    if len(remove_rows) < len(selected_rows):
+                        st.caption("Curated links are shared by every organization and cannot be removed.")
                     if st.button("Remove selected", key=f"btn_remove_procs_{model_id}", disabled=_read_only or not remove_rows):
                         for ri in remove_rows:
                             pid = current_procs[ri]["procedure_id"]

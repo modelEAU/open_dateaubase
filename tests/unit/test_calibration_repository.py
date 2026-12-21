@@ -116,7 +116,7 @@ def test_history_time_bounds_are_passed_to_the_query() -> None:
     )
     sql, params = cursor.statements[1]
     assert "[EventDateTimeStart] >= ?" in sql and "[EventDateTimeStart] <= ?" in sql
-    assert params == (5, 5, T1, T2)
+    assert params == (5, 5, T1.replace(tzinfo=None), T2.replace(tzinfo=None))
 
 
 def test_history_of_unknown_channel_is_none() -> None:

@@ -154,3 +154,92 @@ def test_lab_pedigree_names_only_the_five_it_can_reach():
 def test_unknown_stream_returns_none():
     conn, _ = _conn(fetchone_seq=[None, None])
     assert channel_repository.get_stream_pedigree(conn, 123) is None
+
+
+def test_derived_channel_inherits_ancestor_deployments_and_unique_interface():
+    """A derived channel has SignalInterface_ID IS NULL; get_stream_pedigree must
+    traverse ProcessingLineage backward to raw ancestor channel(s) and resolve
+    their deployment segments and unique SignalInterface/DAS."""
+    derived_identity = ("TSS", "mg/L", "Scalar", "TSS (outlier_removed)", None, None, None, None)
+    # Recursive CTE returns one raw ancestor channel (stream 17) on SI 4 / DAS 2.
+    ancestors = [(17, 4, "Modbus RTU", 2, "SCADA")]
+    seg1 = (101, "2026-01-01", "2026-04-01", 5, "EQ5", 21, 5)
+    conn, cursor = _conn(
+        fetchone_seq=[derived_identity, _SP_INLET, _CAMP_WINTER],
+        fetchall_seq=[ancestors, [seg1], [_CAMP_SITE]],
+    )
+
+    ped = channel_repository.get_stream_pedigree(
+        conn, 42, from_dt=datetime(2026, 2, 1), to_dt=datetime(2026, 3, 1)
+    )
+
+    assert ped is not None
+    assert ped["kind"] == "sensor"
+    assert ped["signal_interface"] == {"id": 4, "name": "Modbus RTU"}
+    assert ped["data_acquisition_system"] == {"id": 2, "name": "SCADA"}
+    assert len(ped["deployments"]) == 1
+    assert ped["deployments"][0]["equipment_identifier"] == "EQ5"
+    assert ped["deployments"][0]["sampling_location"]["name"] == "Inlet"
+    assert ped["deployments"][0]["campaign"]["name"] == "Winter 2026"
+
+    cte_call = next(
+        c for c in cursor.execute.call_args_list
+        if "ProcessingLineage" in c.args[0] and "Ancestors" in c.args[0]
+    )
+    assert cte_call.args[1] == 42
+
+    seg_call = next(
+        c for c in cursor.execute.call_args_list
+        if "EquipmentLocationHistory" in c.args[0] and "vw_ChannelResolved" in c.args[0]
+    )
+    assert 17 in seg_call.args
+
+
+def test_derived_channel_multiple_raw_ancestors_clears_ambiguous_interface():
+    """When two raw ancestors belong to different SignalInterfaces/DASs,
+    signal_interface and data_acquisition_system are None while deployments from
+    both ancestors are resolved."""
+    derived_identity = ("DO_sat", "%", "Scalar", "DO_sat (calc)", None, None, None, None)
+    ancestors = [
+        (17, 4, "Modbus RTU", 2, "SCADA-A"),
+        (18, 9, "SDI-12", 3, "SCADA-B"),
+    ]
+    seg1 = (101, "2026-01-01", None, 5, "EQ5", 21, 5)
+    seg2 = (102, "2026-01-01", None, 6, "EQ6", 22, 6)
+    conn, cursor = _conn(
+        fetchone_seq=[derived_identity, _SP_INLET, _CAMP_WINTER, _SP_EFF, _CAMP_SPRING],
+        fetchall_seq=[ancestors, [seg1, seg2], [_CAMP_SITE], [_CAMP_SITE]],
+    )
+
+    ped = channel_repository.get_stream_pedigree(conn, 99)
+
+    assert ped is not None
+    assert ped["signal_interface"] is None
+    assert ped["data_acquisition_system"] is None
+    assert len(ped["deployments"]) == 2
+    assert {d["equipment_identifier"] for d in ped["deployments"]} == {"EQ5", "EQ6"}
+
+    seg_call = next(
+        c for c in cursor.execute.call_args_list
+        if "EquipmentLocationHistory" in c.args[0] and "vw_ChannelResolved" in c.args[0]
+    )
+    assert "IN (?, ?)" in seg_call.args[0]
+    assert 17 in seg_call.args and 18 in seg_call.args
+
+
+def test_derived_channel_without_raw_ancestors_returns_empty_deployments():
+    derived_identity = ("TSS", "mg/L", "Scalar", "TSS (orphan)", None, None, None, None)
+    conn, cursor = _conn(
+        fetchone_seq=[derived_identity],
+        fetchall_seq=[[]],
+    )
+
+    ped = channel_repository.get_stream_pedigree(conn, 55)
+
+    assert ped is not None
+    assert ped["signal_interface"] is None
+    assert ped["data_acquisition_system"] is None
+    assert ped["deployments"] == []
+    assert not any(
+        "vw_ChannelResolved" in c.args[0] for c in cursor.execute.call_args_list
+    )

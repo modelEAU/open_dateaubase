@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from api.v1.errors import AuthenticationError, ForbiddenError
 from api.v1.services.auth_service import AuthService
 
 
@@ -24,6 +25,7 @@ def _make_user(**kwargs) -> dict:
         "password_hash": "",
         "is_active": True,
         "is_verified": True,
+        "token_version": 0,
         "created_at": "2024-01-01T00:00:00",
         "updated_at": "2024-01-01T00:00:00",
     }
@@ -76,32 +78,25 @@ class TestPasswordHashing:
 class TestTokens:
     def test_generate_and_decode_roundtrip(self):
         svc = _make_service()
-        token = svc._generate_token(42, "alice@example.com")
+        token = svc._generate_token({"user_id": 42, "email": "alice@example.com", "token_version": 0})
         payload = svc._decode_token(token)
         assert payload["sub"] == "42"
         assert payload["email"] == "alice@example.com"
         assert "exp" in payload
 
     def test_tampered_token_raises(self):
-        from fastapi import HTTPException
-
         svc = _make_service()
-        token = svc._generate_token(1, "alice@example.com")
+        token = svc._generate_token({"user_id": 1, "email": "alice@example.com", "token_version": 0})
         tampered = token[:-4] + "XXXX"
-        with pytest.raises(HTTPException) as exc_info:
+        with pytest.raises(AuthenticationError):
             svc._decode_token(tampered)
-        assert exc_info.value.status_code == 401
 
     def test_malformed_token_raises(self):
-        from fastapi import HTTPException
-
         svc = _make_service()
-        with pytest.raises(HTTPException) as exc_info:
+        with pytest.raises(AuthenticationError):
             svc._decode_token("notavalidtoken")
-        assert exc_info.value.status_code == 401
 
     def test_expired_token_raises(self):
-        from fastapi import HTTPException
         import json
         import base64
         import hmac
@@ -115,9 +110,8 @@ class TestTokens:
         sig_b64 = base64.urlsafe_b64encode(sig).decode().rstrip("=")
         token = f"{payload_b64}.{sig_b64}"
 
-        with pytest.raises(HTTPException) as exc_info:
+        with pytest.raises(AuthenticationError):
             svc.get_current_user_from_token(token)
-        assert exc_info.value.status_code == 401
 
 
 # ---------------------------------------------------------------------------
@@ -139,37 +133,28 @@ class TestLogin:
         assert "password_hash" not in result["user"]
 
     def test_login_wrong_password_raises(self):
-        from fastapi import HTTPException
-
         svc = _make_service()
         user = _make_user(password_hash=svc._hash_password("correct"))
         cast(MagicMock, svc.repo.get_user_by_email).return_value = user
 
-        with pytest.raises(HTTPException) as exc_info:
+        with pytest.raises(AuthenticationError):
             svc.login("alice@example.com", "wrong")
-        assert exc_info.value.status_code == 401
 
     def test_login_unknown_email_raises(self):
-        from fastapi import HTTPException
-
         svc = _make_service()
         cast(MagicMock, svc.repo.get_user_by_email).return_value = None
 
-        with pytest.raises(HTTPException) as exc_info:
+        with pytest.raises(AuthenticationError):
             svc.login("nobody@example.com", "pass")
-        assert exc_info.value.status_code == 401
 
     def test_login_inactive_user_raises(self):
-        from fastapi import HTTPException
-
         svc = _make_service()
         password = "mypass"
         user = _make_user(password_hash=svc._hash_password(password), is_active=False)
         cast(MagicMock, svc.repo.get_user_by_email).return_value = user
 
-        with pytest.raises(HTTPException) as exc_info:
+        with pytest.raises(ForbiddenError):
             svc.login("alice@example.com", password)
-        assert exc_info.value.status_code == 403
 
 
 # ---------------------------------------------------------------------------
@@ -181,7 +166,7 @@ class TestGetCurrentUser:
         svc = _make_service()
         user = _make_user()
         cast(MagicMock, svc.repo.get_user_by_id).return_value = user
-        token = svc._generate_token(user["user_id"], user["email"])
+        token = svc._generate_token(user)
 
         result = svc.get_current_user_from_token(token)
 
@@ -189,27 +174,21 @@ class TestGetCurrentUser:
         assert "password_hash" not in result
 
     def test_user_not_found_raises(self):
-        from fastapi import HTTPException
-
         svc = _make_service()
         cast(MagicMock, svc.repo.get_user_by_id).return_value = None
-        token = svc._generate_token(99, "ghost@example.com")
+        token = svc._generate_token({"user_id": 99, "email": "ghost@example.com", "token_version": 0})
 
-        with pytest.raises(HTTPException) as exc_info:
+        with pytest.raises(AuthenticationError):
             svc.get_current_user_from_token(token)
-        assert exc_info.value.status_code == 401
 
     def test_inactive_user_raises(self):
-        from fastapi import HTTPException
-
         svc = _make_service()
         user = _make_user(is_active=False)
         cast(MagicMock, svc.repo.get_user_by_id).return_value = user
-        token = svc._generate_token(user["user_id"], user["email"])
+        token = svc._generate_token(user)
 
-        with pytest.raises(HTTPException) as exc_info:
+        with pytest.raises(ForbiddenError):
             svc.get_current_user_from_token(token)
-        assert exc_info.value.status_code == 403
 
 
 # ---------------------------------------------------------------------------
@@ -231,10 +210,9 @@ class TestAuthSecret:
 
     def test_token_signed_with_old_default_is_rejected(self):
         import jwt
-        from fastapi import HTTPException
 
         repo = MagicMock()
         repo.get_user_by_id.return_value = _make_user()
         forged = jwt.encode({"sub": "1"}, "dev-only-auth-secret-change-me", algorithm="HS256")
-        with pytest.raises(HTTPException):
+        with pytest.raises(AuthenticationError):
             AuthService(repo).get_current_user_from_token(forged)

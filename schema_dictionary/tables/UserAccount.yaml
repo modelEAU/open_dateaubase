@@ -45,17 +45,22 @@ table:
       nullable: false
       default: false
       description: "Whether the user may create organizations and enter any organization as its admin"
+    - name: TokenVersion
+      logical_type: integer
+      nullable: false
+      default: 0
+      description: "Counter stamped into every bearer token issued to the account; incrementing it (logout, password change) invalidates all tokens issued before"
     - name: CreatedAt
       logical_type: timestamp
       precision: 7
       nullable: false
-      default: "SYSUTCDATETIME()"
+      default: now_utc
       description: "UTC timestamp when the account was created"
     - name: UpdatedAt
       logical_type: timestamp
       precision: 7
       nullable: false
-      default: "SYSUTCDATETIME()"
+      default: now_utc
       description: "UTC timestamp of the last profile update"
 
   primary_key: [UserAccount_ID]
@@ -63,6 +68,12 @@ table:
   unique_constraints:
     - name: UQ_UserAccount_Email
       columns: [Email]
+
+  check_constraints:
+    - name: CK_UserAccount_TokenVersion
+      expression:
+        mssql: "[TokenVersion] >= 0"
+        postgres: '"TokenVersion" >= 0'
 
   indexes:
     - name: IX_UserAccount_Email

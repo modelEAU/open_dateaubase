@@ -2,20 +2,22 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from pydantic import BaseModel, Field, field_validator
 
-from pydantic import BaseModel
+from ._generated import EquipmentModelBase
+from .common import UtcDatetime, UtcDatetimeOut
 
 
 class EquipmentOut(BaseModel):
     equipment_id: int
-    identifier: str | None
+    identifier: str
     serial_number: str | None
     model_id: int | None
     model_name: str | None
     manufacturer: str | None
     owner: str | None
     purchase_date: str | None
+    manual_location: str | None = None
 
 
 class EquipmentEventOut(BaseModel):
@@ -23,8 +25,8 @@ class EquipmentEventOut(BaseModel):
     event_type_id: int
     event_type_name: str | None
     is_instantaneous: bool
-    start_datetime: datetime
-    end_datetime: datetime | None
+    start_datetime: UtcDatetimeOut
+    end_datetime: UtcDatetimeOut | None
     performed_by_person_id: int | None
     performed_by_name: str | None
     recorded_by_person_id: int | None
@@ -36,29 +38,38 @@ class InstallationOut(BaseModel):
     installation_id: int
     sampling_location_id: int
     location_name: str | None
-    installed_date: datetime
-    removed_date: datetime | None
+    installed_date: UtcDatetimeOut
+    removed_date: UtcDatetimeOut | None
     campaign_id: int | None
     campaign_name: str | None
     notes: str | None
 
 
 class EquipmentIn(BaseModel):
-    identifier: str | None = None
+    identifier: str = Field(min_length=1, max_length=100)
     serial_number: str | None = None
     model_id: int | None = None
     owner: str | None = None
     purchase_date: str | None = None  # ISO date string, e.g. "2024-01-15"
+    manual_location: str | None = Field(default=None, max_length=1000)
 
 
 class EquipmentPatch(BaseModel):
     """Partial update schema for Equipment - all fields optional."""
 
-    identifier: str | None = None
+    identifier: str | None = Field(default=None, min_length=1, max_length=100)
     serial_number: str | None = None
     model_id: int | None = None
     owner: str | None = None
     purchase_date: str | None = None
+    manual_location: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("identifier")
+    @classmethod
+    def _identifier_cannot_be_cleared(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("an equipment keeps its identifier; send a new one or omit the field")
+        return value
 
 
 class EquipmentModelLookupOut(BaseModel):
@@ -66,25 +77,19 @@ class EquipmentModelLookupOut(BaseModel):
 
     model_id: int
     model_name: str
-    manufacturer: str | None = None
+    manufacturer: str
 
 
-class EquipmentModelIn(BaseModel):
-    equipment_model: str | None = None
-    method: str | None = None
-    functions: str | None = None
-    manufacturer: str | None = None
-    manual_location: str | None = None
-    equipment_kind_id: int | None = None
+class EquipmentModelIn(EquipmentModelBase):
+    pass
 
 
 class EquipmentModelOut(BaseModel):
     model_id: int
-    equipment_model: str | None = None
+    equipment_model: str
     method: str | None = None
     functions: str | None = None
-    manufacturer: str | None = None
-    manual_location: str | None = None
+    manufacturer: str
     equipment_kind_id: int | None = None
 
 
@@ -104,8 +109,8 @@ class EquipmentEventCreate(BaseModel):
     equipment_id: int
     event_type_id: int
     is_instantaneous: bool = False
-    start_datetime: datetime
-    end_datetime: datetime | None = None
+    start_datetime: UtcDatetime
+    end_datetime: UtcDatetime | None = None
     performed_by_person_id: int | None = None
     notes: str | None = None
 
@@ -143,6 +148,7 @@ class EquipmentModelProcedureOut(BaseModel):
     model_id: int
     procedure_id: int
     procedure_name: str | None = None
+    curated: bool = Field(False, description="Shared by every organization; none may remove it")
 
 
 class EquipmentStoryOut(BaseModel):

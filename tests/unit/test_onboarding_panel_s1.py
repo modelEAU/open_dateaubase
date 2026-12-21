@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from unittest.mock import patch
 from streamlit.testing.v1 import AppTest
 
@@ -8,10 +9,10 @@ APP = str(REPO_ROOT / "app" / "Home.py")
 _FAKE_USER = {"full_name": "Test User", "user_id": 1}
 
 
-def _run(
+@contextmanager
+def _api(
     mock_sps,
     *,
-    data_type: str | None = "Both",
     sites=None,
     persons=None,
     channels=None,
@@ -30,7 +31,13 @@ def _run(
          patch("app.api_client.list_signal_interfaces_lookup", return_value=signal_interfaces or []), \
          patch("app.api_client.list_laboratories_lookup", return_value=laboratories or []), \
          patch("app.api_client.get_health", return_value={"api_version": "test", "db": "ok"}), \
-         patch("app.auth.get_current_user", return_value=_FAKE_USER):
+         patch("app.auth.get_current_user", return_value=_FAKE_USER), \
+         patch("app.auth.list_my_orgs", return_value=[]):
+        yield
+
+
+def _run(mock_sps, *, data_type: str | None = "Both", **lookups):
+    with _api(mock_sps, **lookups):
         at = AppTest.from_file(APP)
         if data_type is not None:
             at.session_state["onboarding_data_type"] = data_type
@@ -99,7 +106,7 @@ def test_panel_dismissed_hides_panel():
     """Dismiss flag in session_state hides the panel for the rest of the session."""
     at = _run([])
     at.session_state["onboarding_dismissed"] = True
-    with patch("app.auth.get_current_user", return_value=_FAKE_USER):
+    with _api([]):
         at.run()
     text = _collect_text(at)
     assert "Get started" not in text

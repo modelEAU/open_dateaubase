@@ -11,6 +11,7 @@ from app.api_client import (
     create_person,
     list_campaign_kinds,
     list_equipment_lookup,
+    list_person_role_lookup,
     list_persons_lookup,
     list_site_sampling_locations,
     list_sites_lookup,
@@ -60,10 +61,15 @@ def _cancel() -> None:
 
 def _load_lookups() -> dict | None:
     try:
+        try:
+            person_roles = list_person_role_lookup()
+        except APIError:
+            person_roles = []
         return {
             "campaign_kinds": list_campaign_kinds(),
             "sites": list_sites_lookup(),
             "persons": list_persons_lookup(),
+            "person_roles": person_roles,
             "equipment": list_equipment_lookup(),
         }
     except APIError as e:
@@ -179,9 +185,14 @@ def _step_details(lookups: dict) -> None:
             "Email", key=f"{_WIZ}_s0_person_email", help=describe("Person", "email")
         )
         col_role, col_org = st.columns(2)
+        role_opts = kind_options(lookups.get("person_roles", []), "person_role_id")
+        role_labels = [NONE_LABEL, *(o["label"] for o in role_opts)]
         with col_role:
-            st.text_input(
-                "Role", key=f"{_WIZ}_s0_person_role", help=describe("Person", "role")
+            st.selectbox(
+                "Role",
+                role_labels,
+                key=f"{_WIZ}_s0_person_role",
+                help=describe("Person", "person_role_id"),
             )
         with col_org:
             st.text_input(
@@ -488,13 +499,20 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
         fn = st.session_state.get(f"{_WIZ}_s0_person_first_name") or None
         ln = st.session_state.get(f"{_WIZ}_s0_person_last_name") or None
         if fn or ln:
+            role_opts = kind_options(lookups.get("person_roles", []), "person_role_id")
+            role_label = st.session_state.get(f"{_WIZ}_s0_person_role")
+            person_role_id = (
+                resolve_id(role_label, role_opts)
+                if role_label and role_label != NONE_LABEL
+                else None
+            )
             try:
                 new_person = create_person(
                     {
                         "first_name": fn,
                         "last_name": ln,
                         "email": st.session_state.get(f"{_WIZ}_s0_person_email") or None,
-                        "role": st.session_state.get(f"{_WIZ}_s0_person_role") or None,
+                        "person_role_id": person_role_id,
                         "organization": st.session_state.get(f"{_WIZ}_s0_person_org") or None,
                         "phone": st.session_state.get(f"{_WIZ}_s0_person_phone") or None,
                     }

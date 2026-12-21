@@ -4,12 +4,17 @@ Connects to the open_dateaubase MSSQL instance (if available) and executes
 SQL queries, returning results as Markdown tables.
 
 Fails gracefully if the database is not running — the docs build still
-succeeds but result cells show a notice instead of live data.
+succeeds but result cells show a notice instead of live data. The connection
+settings come from the DB_* environment variables, or from .env.local.
 """
 
 from __future__ import annotations
 
+import os
 import struct as _struct
+from pathlib import Path
+
+from dotenv import load_dotenv
 
 
 def _datetimeoffset_converter(raw: bytes) -> str:
@@ -31,12 +36,14 @@ def _datetimeoffset_converter(raw: bytes) -> str:
     )
 
 
+load_dotenv(Path(__file__).resolve().parents[2] / ".env.local")
+
 _CONNECT_STRING = (
-    "DRIVER={ODBC Driver 18 for SQL Server};"
-    "SERVER=localhost,14330;"
-    "DATABASE=open_dateaubase;"
-    "UID=SA;"
-    "PWD=StrongPwd123!;"
+    f"DRIVER={{{os.getenv('DB_DRIVER', 'ODBC Driver 18 for SQL Server')}}};"
+    f"SERVER={os.getenv('DB_HOST', 'localhost')},{os.getenv('DB_PORT', '14330')};"
+    f"DATABASE={os.getenv('DB_NAME', 'open_dateaubase')};"
+    f"UID={os.getenv('DB_USER', '')};"
+    f"PWD={os.getenv('DB_PASSWORD', '')};"
     "TrustServerCertificate=yes;"
 )
 

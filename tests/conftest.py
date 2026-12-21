@@ -1,7 +1,6 @@
 """Shared pytest configuration and fixtures for open_dateaubase tests."""
 
 import pytest
-import json
 import sys
 from pathlib import Path
 
@@ -11,14 +10,6 @@ sys.path.insert(0, str(project_root))        # api/ package lives here
 sys.path.insert(0, str(project_root / "src"))
 sys.path.insert(0, str(project_root / "scripts"))
 sys.path.insert(0, str(project_root / "tests"))
-
-
-# Import fixtures
-from fixtures.sample_dictionary import (
-    sample_dictionary_data,
-    complex_dictionary_data,
-    edge_case_dictionary_data,
-)
 
 
 @pytest.fixture(autouse=True)
@@ -39,6 +30,24 @@ def _clear_streamlit_cache():
 
 
 @pytest.fixture(autouse=True)
+def _reset_auth_security_state():
+    """Reset in-memory rate limits between tests."""
+    try:
+        from api.v1.rate_limit import auth_rate_limiter
+
+        auth_rate_limiter.reset()
+    except Exception:
+        pass
+    yield
+    try:
+        from api.v1.rate_limit import auth_rate_limiter
+
+        auth_rate_limiter.reset()
+    except Exception:
+        pass
+
+
+@pytest.fixture(autouse=True)
 def _auth_override(request):
     """Bypass API auth for endpoint tests.
 
@@ -53,7 +62,7 @@ def _auth_override(request):
         return
     try:
         from api.main import app
-        from api.v1.endpoints.auth import get_current_user
+        from api.v1.dependencies import get_current_user
         from api.v1.services.auth_service import service_principal
     except Exception:
         yield
@@ -65,46 +74,38 @@ def _auth_override(request):
     app.dependency_overrides.pop(get_current_user, None)
 
 
-@pytest.fixture
-def sample_json_dict():
-    """Return sample dictionary data as Python dict."""
-    return sample_dictionary_data()
+_LIVE_SERVER_MARKERS = ("db", "tenancy", "browser", "postgres")
 
 
-@pytest.fixture
-def complex_json_dict():
-    """Return complex dictionary data as Python dict."""
-    return complex_dictionary_data()
+@pytest.fixture(autouse=True)
+def _no_real_http(request, monkeypatch):
+    """Fail any test that sends a real HTTP request instead of mocking it.
 
+    Tests without a live-server marker must mock every API call. An unmocked
+    call otherwise passes on a refused connection, quietly testing the page's
+    error path, and costs ~2 s per attempt on Windows. In-process clients
+    (``TestClient``, ``httpx.MockTransport``) don't use ``HTTPTransport``.
+    """
+    if any(request.node.get_closest_marker(m) for m in _LIVE_SERVER_MARKERS):
+        yield
+        return
+    try:
+        import httpx
+    except ImportError:
+        yield
+        return
 
-@pytest.fixture
-def edge_case_json_dict():
-    """Return edge case dictionary data as Python dict."""
-    return edge_case_dictionary_data()
+    attempted: list[str] = []
 
+    def _refuse(_transport: httpx.HTTPTransport, req: httpx.Request) -> httpx.Response:
+        attempted.append(f"{req.method} {req.url}")
+        raise httpx.ConnectError("real HTTP is blocked in tests", request=req)
 
-@pytest.fixture
-def sample_json_file(tmp_path):
-    """Create temporary JSON file with sample dictionary data."""
-    json_file = tmp_path / "sample_dictionary.json"
-    json_file.write_text(json.dumps(sample_dictionary_data(), indent=2))
-    return json_file
-
-
-@pytest.fixture
-def complex_json_file(tmp_path):
-    """Create temporary JSON file with complex dictionary data."""
-    json_file = tmp_path / "complex_dictionary.json"
-    json_file.write_text(json.dumps(complex_dictionary_data(), indent=2))
-    return json_file
-
-
-@pytest.fixture
-def edge_case_json_file(tmp_path):
-    """Create temporary JSON file with edge case dictionary data."""
-    json_file = tmp_path / "edge_case_dictionary.json"
-    json_file.write_text(json.dumps(edge_case_dictionary_data(), indent=2))
-    return json_file
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", _refuse)
+    yield
+    if attempted:
+        listed = "\n  ".join(dict.fromkeys(attempted))
+        pytest.fail(f"Unmocked HTTP request(s); mock these API calls:\n  {listed}")
 
 
 @pytest.fixture

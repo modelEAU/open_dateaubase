@@ -11,10 +11,11 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 from api.v1.repositories import lookup_repository
+from tests.fake_db import recording_cursor
 
 
 def test_no_campaign_id_queries_all_sampling_points():
-    cursor = MagicMock()
+    cursor = recording_cursor()
     cursor.fetchall.return_value = []
     conn = MagicMock()
     conn.cursor.return_value = cursor
@@ -26,7 +27,7 @@ def test_no_campaign_id_queries_all_sampling_points():
 
 
 def test_campaign_id_scopes_via_junction_table():
-    cursor = MagicMock()
+    cursor = recording_cursor()
     cursor.fetchall.return_value = []
     conn = MagicMock()
     conn.cursor.return_value = cursor
@@ -35,5 +36,5 @@ def test_campaign_id_scopes_via_junction_table():
 
     call = cursor.execute.call_args
     assert "CampaignSamplingLocation" in call.args[0]
-    assert "csl.Campaign_ID = ?" in call.args[0]
+    assert "csl.[Campaign_ID] = ?" in call.args[0]
     assert call.args[1] == 7

@@ -4,10 +4,26 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-import pyodbc
+from api.dialect import Connection
+from open_dateaubase.datetime_utils import attach_utc, to_utc_naive
 
 from ..display_name import display_name
 from . import temporal_history_repository
+
+
+def _campaign_dt(value: datetime | str | None) -> datetime | str | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return to_utc_naive(value)
+    # Calendar date strings ("YYYY-MM-DD") pass through; ISO datetimes normalize to naive UTC.
+    if "T" in value or " " in value:
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            return to_utc_naive(parsed)
+        except ValueError:
+            return value
+    return value
 
 _CAMPAIGN_SELECT = """
     SELECT
@@ -19,7 +35,7 @@ _CAMPAIGN_SELECT = """
         c.[CampaignStartDateTime],
         c.[CampaignEndDateTime],
         c.[ResponsiblePerson_ID],
-        CONCAT(p.[FirstName], ' ', p.[LastName]) AS ResponsiblePersonName
+        CONCAT(p.[FirstName], ' ', p.[LastName]) AS [ResponsiblePersonName]
     FROM [dbo].[Campaign] c
     LEFT JOIN [dbo].[CampaignKind] ct ON ct.[CampaignKind_ID] = c.[CampaignKind_ID]
     LEFT JOIN [dbo].[Person]       p  ON p.[Person_ID]        = c.[ResponsiblePerson_ID]
@@ -37,7 +53,7 @@ _CAMPAIGN_SITES_SQL = """
 """
 
 
-def _campaign_sites(conn: pyodbc.Connection, campaign_id: int) -> list[dict]:
+def _campaign_sites(conn: Connection, campaign_id: int) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(_CAMPAIGN_SITES_SQL, campaign_id)
     return [
@@ -62,7 +78,7 @@ def _row_to_dict(row, sites: list[dict]) -> dict:
 
 
 def list_campaigns(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     site_id: int | None = None,
     campaign_kind_id: int | None = None,
@@ -97,44 +113,42 @@ def list_campaigns(
     return [_row_to_dict(row, _campaign_sites(conn, row[0])) for row in rows]
 
 
-def get_campaign_by_id(conn: pyodbc.Connection, campaign_id: int) -> dict | None:
+def get_campaign_by_id(conn: Connection, campaign_id: int) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(_CAMPAIGN_SELECT + " WHERE c.[Campaign_ID] = ?", campaign_id)
     row = cursor.fetchone()
     return _row_to_dict(row, _campaign_sites(conn, row[0])) if row else None
 
 
-def insert_campaign(conn: pyodbc.Connection, data: dict) -> dict | None:
+def insert_campaign(conn: Connection, data: dict) -> dict | None:
     cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[Campaign]"
-        " ([Name], [CampaignKind_ID], [Description],"
-        " [CampaignStartDateTime], [CampaignEndDateTime], [ResponsiblePerson_ID])"
-        " VALUES (?, ?, ?, ?, ?, ?)",
-        data.get("name"),
-        data.get("campaign_kind_id"),
-        data.get("description"),
-        data.get("start_date"),
-        data.get("end_date"),
-        data.get("responsible_person_id"),
+    cursor.insert(
+        "Campaign",
+        {
+            "Name": data.get("name"),
+            "CampaignKind_ID": data.get("campaign_kind_id"),
+            "Description": data.get("description"),
+            "CampaignStartDateTime": _campaign_dt(data.get("start_date")),
+            "CampaignEndDateTime": _campaign_dt(data.get("end_date")),
+            "ResponsiblePerson_ID": data.get("responsible_person_id"),
+        },
+        returning=["Campaign_ID"],
     )
-    cursor.execute("SELECT @@IDENTITY")
     _row = cursor.fetchone()
     assert _row is not None
     new_id = int(_row[0])
     # The creating user (if any) starts as the campaign's admin.
     cursor.execute(
         "INSERT INTO [dbo].[CampaignMembership] ([Campaign_ID], [UserAccount_ID], [Role])"
-        " SELECT ?, CAST(SESSION_CONTEXT(N'UserId') AS int), 'admin'"
-        " WHERE SESSION_CONTEXT(N'UserId') IS NOT NULL",
+        f" SELECT ?, {conn.session_user_id}, 'admin'"
+        f" WHERE {conn.session_user_id} IS NOT NULL",
         new_id,
     )
-    conn.commit()
     return get_campaign_by_id(conn, new_id)
 
 
 def update_campaign(
-    conn: pyodbc.Connection, campaign_id: int, data: dict
+    conn: Connection, campaign_id: int, data: dict
 ) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
@@ -145,26 +159,24 @@ def update_campaign(
         data.get("name"),
         data.get("campaign_kind_id"),
         data.get("description"),
-        data.get("start_date"),
-        data.get("end_date"),
+        _campaign_dt(data.get("start_date")),
+        _campaign_dt(data.get("end_date")),
         data.get("responsible_person_id"),
         campaign_id,
     )
-    conn.commit()
     return get_campaign_by_id(conn, campaign_id)
 
 
-def delete_campaign(conn: pyodbc.Connection, campaign_id: int) -> bool:
+def delete_campaign(conn: Connection, campaign_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute("DELETE FROM [dbo].[CampaignMembership] WHERE [Campaign_ID]=?", campaign_id)
     cursor.execute("DELETE FROM [dbo].[CampaignChannel] WHERE [Campaign_ID]=?", campaign_id)
     cursor.execute("DELETE FROM [dbo].[Campaign] WHERE [Campaign_ID]=?", campaign_id)
-    conn.commit()
     return cursor.rowcount > 0
 
 
 def patch_campaign(
-    conn: pyodbc.Connection, campaign_id: int, data: dict
+    conn: Connection, campaign_id: int, data: dict
 ) -> dict | None:
     """Partial update of a campaign - only updates fields that are present in data."""
     existing = get_campaign_by_id(conn, campaign_id)
@@ -185,10 +197,10 @@ def patch_campaign(
         values.append(data.get("description"))
     if "start_date" in data:
         fields.append("[CampaignStartDateTime]=?")
-        values.append(data.get("start_date"))
+        values.append(_campaign_dt(data.get("start_date")))
     if "end_date" in data:
         fields.append("[CampaignEndDateTime]=?")
-        values.append(data.get("end_date"))
+        values.append(_campaign_dt(data.get("end_date")))
     if "responsible_person_id" in data:
         fields.append("[ResponsiblePerson_ID]=?")
         values.append(data.get("responsible_person_id"))
@@ -202,11 +214,10 @@ def patch_campaign(
         f"UPDATE [dbo].[Campaign] SET {', '.join(fields)} WHERE [Campaign_ID]=?",
         *values,
     )
-    conn.commit()
     return get_campaign_by_id(conn, campaign_id)
 
 
-def collaborator_role(conn: pyodbc.Connection, campaign_id: int, user_id: int) -> tuple[str | None] | None:
+def collaborator_role(conn: Connection, campaign_id: int, user_id: int) -> tuple[str | None] | None:
     """``(role,)`` of ``user_id`` in the campaign (role None when they hold none);
     None when the campaign does not exist."""
     cursor = conn.cursor()
@@ -222,7 +233,7 @@ def collaborator_role(conn: pyodbc.Connection, campaign_id: int, user_id: int) -
     return (row[0],) if row else None
 
 
-def list_collaborators(conn: pyodbc.Connection, campaign_id: int) -> list[dict]:
+def list_collaborators(conn: Connection, campaign_id: int) -> list[dict]:
     cursor = conn.cursor()
     rows = cursor.execute(
         "SELECT ua.[UserAccount_ID], ua.[Email], ua.[FirstName], ua.[LastName], cm.[Role]"
@@ -235,7 +246,7 @@ def list_collaborators(conn: pyodbc.Connection, campaign_id: int) -> list[dict]:
     return [{"user_id": r[0], "email": r[1], "full_name": display_name(r[2], r[3]), "role": r[4]} for r in rows]
 
 
-def set_collaborator(conn: pyodbc.Connection, campaign_id: int, user_id: int, role: str) -> None:
+def set_collaborator(conn: Connection, campaign_id: int, user_id: int, role: str) -> None:
     cursor = conn.cursor()
     cursor.execute(
         "UPDATE [dbo].[CampaignMembership] SET [Role] = ? WHERE [Campaign_ID] = ? AND [UserAccount_ID] = ?",
@@ -250,11 +261,10 @@ def set_collaborator(conn: pyodbc.Connection, campaign_id: int, user_id: int, ro
             user_id,
             role,
         )
-    conn.commit()
     cursor.close()
 
 
-def remove_collaborator(conn: pyodbc.Connection, campaign_id: int, user_id: int) -> bool:
+def remove_collaborator(conn: Connection, campaign_id: int, user_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute(
         "DELETE FROM [dbo].[CampaignMembership] WHERE [Campaign_ID] = ? AND [UserAccount_ID] = ?",
@@ -262,12 +272,11 @@ def remove_collaborator(conn: pyodbc.Connection, campaign_id: int, user_id: int)
         user_id,
     )
     removed = cursor.rowcount > 0
-    conn.commit()
     cursor.close()
     return removed
 
 
-def list_campaign_channels(conn: pyodbc.Connection, campaign_id: int) -> list[dict]:
+def list_campaign_channels(conn: Connection, campaign_id: int) -> list[dict]:
     cursor = conn.cursor()
     rows = cursor.execute(
         "SELECT ch.[Stream_ID], ch.[TagName], ch.[Parameter_ID], ch.[Unit_ID], ch.[ValueKind_ID],"
@@ -287,7 +296,7 @@ def list_campaign_channels(conn: pyodbc.Connection, campaign_id: int) -> list[di
     ]
 
 
-def add_campaign_channel(conn: pyodbc.Connection, campaign_id: int, channel_id: int) -> None:
+def add_campaign_channel(conn: Connection, campaign_id: int, channel_id: int) -> None:
     cursor = conn.cursor()
     cursor.execute(
         "INSERT INTO [dbo].[CampaignChannel] ([Campaign_ID], [Channel_ID])"
@@ -298,11 +307,10 @@ def add_campaign_channel(conn: pyodbc.Connection, campaign_id: int, channel_id: 
         campaign_id,
         channel_id,
     )
-    conn.commit()
     cursor.close()
 
 
-def remove_campaign_channel(conn: pyodbc.Connection, campaign_id: int, channel_id: int) -> bool:
+def remove_campaign_channel(conn: Connection, campaign_id: int, channel_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute(
         "DELETE FROM [dbo].[CampaignChannel] WHERE [Campaign_ID] = ? AND [Channel_ID] = ?",
@@ -310,12 +318,11 @@ def remove_campaign_channel(conn: pyodbc.Connection, campaign_id: int, channel_i
         channel_id,
     )
     removed = cursor.rowcount > 0
-    conn.commit()
     cursor.close()
     return removed
 
 
-def campaign_has_channel(conn: pyodbc.Connection, campaign_id: int, channel_id: int) -> bool:
+def campaign_has_channel(conn: Connection, campaign_id: int, channel_id: int) -> bool:
     cursor = conn.cursor()
     row = cursor.execute(
         "SELECT 1 FROM [dbo].[CampaignChannel] WHERE [Campaign_ID] = ? AND [Channel_ID] = ?",
@@ -326,10 +333,10 @@ def campaign_has_channel(conn: pyodbc.Connection, campaign_id: int, channel_id: 
     return row is not None
 
 
-def list_campaign_sampling_points(conn: pyodbc.Connection, campaign_id: int) -> list[dict]:
+def list_campaign_sampling_points(conn: Connection, campaign_id: int) -> list[dict]:
     cursor = conn.cursor()
     rows = cursor.execute(
-        "SELECT sp.[SamplingPoint_ID], sp.[SamplingPoint], sp.[Site_ID], s.[Name]"
+        "SELECT sp.[SamplingPoint_ID], sp.[SamplingPoint], sp.[Site_ID], s.[Name], csl.[Role]"
         " FROM [dbo].[CampaignSamplingLocation] csl"
         " JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = csl.[SamplingPoint_ID]"
         " LEFT JOIN [dbo].[Site] s ON s.[Site_ID] = sp.[Site_ID]"
@@ -337,10 +344,13 @@ def list_campaign_sampling_points(conn: pyodbc.Connection, campaign_id: int) -> 
         campaign_id,
     ).fetchall()
     cursor.close()
-    return [{"sampling_point_id": r[0], "name": r[1], "site_id": r[2], "site_name": r[3]} for r in rows]
+    return [
+        {"sampling_point_id": r[0], "name": r[1], "site_id": r[2], "site_name": r[3], "role": r[4]}
+        for r in rows
+    ]
 
 
-def list_campaign_equipment(conn: pyodbc.Connection, campaign_id: int) -> list[dict]:
+def list_campaign_equipment(conn: Connection, campaign_id: int) -> list[dict]:
     cursor = conn.cursor()
     rows = cursor.execute(
         "SELECT e.[Equipment_ID], e.[Identifier], ce.[Role]"
@@ -351,6 +361,42 @@ def list_campaign_equipment(conn: pyodbc.Connection, campaign_id: int) -> list[d
     ).fetchall()
     cursor.close()
     return [{"equipment_id": r[0], "identifier": r[1], "role": r[2]} for r in rows]
+
+
+_MEMBER_TABLES = {
+    "CampaignSamplingLocation": ("SamplingPoint", "SamplingPoint_ID"),
+    "CampaignEquipment": ("Equipment", "Equipment_ID"),
+}
+
+
+def set_campaign_member(
+    conn: Connection, table: str, campaign_id: int, member_id: int, role: str | None
+) -> bool:
+    """Make a sampling point or a piece of equipment part of a campaign, in the given role.
+
+    Returns False when the member is not visible to the organization.
+    """
+    member_table, key = _MEMBER_TABLES[table]
+    cursor = conn.cursor()
+    if cursor.execute(
+        f"SELECT 1 FROM [dbo].[{member_table}] WHERE [{key}] = ?", member_id
+    ).fetchone() is None:
+        return False
+    exists = cursor.execute(
+        f"SELECT 1 FROM [dbo].[{table}] WHERE [Campaign_ID] = ? AND [{key}] = ?",
+        campaign_id,
+        member_id,
+    ).fetchone()
+    if exists:
+        cursor.execute(
+            f"UPDATE [dbo].[{table}] SET [Role] = ? WHERE [Campaign_ID] = ? AND [{key}] = ?",
+            role,
+            campaign_id,
+            member_id,
+        )
+    else:
+        cursor.insert(table, {"Campaign_ID": campaign_id, key: member_id, "Role": role})
+    return True
 
 
 _SAMPLE_COLUMNS = {
@@ -366,11 +412,11 @@ _SAMPLE_COLUMNS = {
 }
 
 
-def list_campaign_samples(conn: pyodbc.Connection, campaign_id: int, sample_id: int | None = None) -> list[dict]:
+def list_campaign_samples(conn: Connection, campaign_id: int, sample_id: int | None = None) -> list[dict]:
     cursor = conn.cursor()
     rows = cursor.execute(
         f"SELECT [Sample_ID], {', '.join(f'[{c}]' for c in _SAMPLE_COLUMNS.values())}"
-        " FROM [dbo].[Sample] WHERE [Campaign_ID] = ? AND (? IS NULL OR [Sample_ID] = ?)"
+        " FROM [dbo].[Sample] WHERE [Campaign_ID] = ? AND (CAST(? AS int) IS NULL OR [Sample_ID] = ?)"
         " ORDER BY [SampleDateTimeStart], [Sample_ID]",
         campaign_id,
         sample_id,
@@ -380,20 +426,23 @@ def list_campaign_samples(conn: pyodbc.Connection, campaign_id: int, sample_id: 
     return [{"sample_id": r[0], **dict(zip(_SAMPLE_COLUMNS, r[1:]))} for r in rows]
 
 
-def patch_sample(conn: pyodbc.Connection, sample_id: int, data: dict) -> None:
+def patch_sample(conn: Connection, sample_id: int, data: dict) -> None:
     if not data:
         return
+    vals = [
+        to_utc_naive(data[k]) if k in ("sample_datetime_start", "sample_datetime_end") else data[k]
+        for k in data
+    ]
     cursor = conn.cursor()
     cursor.execute(
         f"UPDATE [dbo].[Sample] SET {', '.join(f'[{_SAMPLE_COLUMNS[k]}] = ?' for k in data)} WHERE [Sample_ID] = ?",
-        *data.values(),
+        *vals,
         sample_id,
     )
-    conn.commit()
     cursor.close()
 
 
-def get_campaign_kinds(conn: pyodbc.Connection) -> list[dict]:
+def get_campaign_kinds(conn: Connection) -> list[dict]:
     """Return all campaign kinds for dropdowns."""
     cursor = conn.cursor()
     cursor.execute(
@@ -402,7 +451,7 @@ def get_campaign_kinds(conn: pyodbc.Connection) -> list[dict]:
     return [{"campaign_kind_id": row[0], "name": row[1], "description": row[2]} for row in cursor.fetchall()]
 
 
-def get_campaign_context(conn: pyodbc.Connection, campaign_id: int) -> dict:
+def get_campaign_context(conn: Connection, campaign_id: int) -> dict:
     """Aggregate full context for a campaign."""
     cursor = conn.cursor()
 
@@ -437,7 +486,10 @@ def get_campaign_context(conn: pyodbc.Connection, campaign_id: int) -> dict:
         """
         SELECT DISTINCT p.[Parameter_ID], p.[Parameter]
         FROM [dbo].[Channel] ch
-        JOIN [dbo].[CampaignEquipment] ce ON ce.[Equipment_ID] = ch.[Equipment_ID]
+        JOIN [dbo].[EquipmentWiringHistory] ewh
+            ON ewh.[SignalInterface_ID] = ch.[SignalInterface_ID]
+           AND ewh.[ValidTo] IS NULL
+        JOIN [dbo].[CampaignEquipment] ce ON ce.[Equipment_ID] = ewh.[Equipment_ID]
         JOIN [dbo].[Parameter] p ON p.[Parameter_ID] = ch.[Parameter_ID]
         WHERE ce.[Campaign_ID] = ?
         ORDER BY p.[Parameter_ID]
@@ -446,13 +498,17 @@ def get_campaign_context(conn: pyodbc.Connection, campaign_id: int) -> dict:
     )
     parameters = [{"id": r[0], "name": r[1]} for r in cursor.fetchall()]
 
-    # Channel count and time range (via CampaignEquipment)
+    # Channel count and time range (via CampaignEquipment + EquipmentWiringHistory)
     cursor.execute(
         """
-        SELECT COUNT(DISTINCT ch.[Channel_ID]), MIN(v.[Timestamp]), MAX(v.[Timestamp])
+        SELECT COUNT(DISTINCT ch.[Stream_ID]), MIN(o.[Timestamp]), MAX(o.[Timestamp])
         FROM [dbo].[Channel] ch
-        JOIN [dbo].[CampaignEquipment] ce ON ce.[Equipment_ID] = ch.[Equipment_ID]
-        LEFT JOIN [dbo].[Value] v ON v.[Channel_ID] = ch.[Channel_ID]
+        JOIN [dbo].[EquipmentWiringHistory] ewh
+            ON ewh.[SignalInterface_ID] = ch.[SignalInterface_ID]
+           AND ewh.[ValidTo] IS NULL
+        JOIN [dbo].[CampaignEquipment] ce ON ce.[Equipment_ID] = ewh.[Equipment_ID]
+        LEFT JOIN [dbo].[Observation] o ON o.[Channel_ID] = ch.[Stream_ID]
+        LEFT JOIN [dbo].[Value] v ON v.[Observation_ID] = o.[Observation_ID]
         WHERE ce.[Campaign_ID] = ?
         """,
         campaign_id,
@@ -466,13 +522,13 @@ def get_campaign_context(conn: pyodbc.Connection, campaign_id: int) -> dict:
         "sampling_locations": locations,
         "equipment": equipment,
         "parameters": parameters,
-        "channel_count": channel_count,
+        "metadata_count": channel_count,
         "time_range_start": time_start,
         "time_range_end": time_end,
     }
 
 
-def list_campaign_deployments(conn: pyodbc.Connection, campaign_id: int) -> list[dict]:
+def list_campaign_deployments(conn: Connection, campaign_id: int) -> list[dict]:
     """Return all deployments (equipment + sampling point pairs) for a campaign."""
     cursor = conn.cursor()
     cursor.execute(
@@ -510,7 +566,7 @@ def list_campaign_deployments(conn: pyodbc.Connection, campaign_id: int) -> list
 
 
 def create_campaign_deployment(
-    conn: pyodbc.Connection,
+    conn: Connection,
     campaign_id: int,
     equipment_id: int,
     sampling_point_id: int,
@@ -558,24 +614,13 @@ def create_campaign_deployment(
         equipment_id,
     )
 
-    cursor.execute(
-        """
-        IF NOT EXISTS (
-            SELECT 1 FROM [dbo].[CampaignSamplingLocation]
-            WHERE [Campaign_ID] = ? AND [SamplingPoint_ID] = ?
-        )
-        INSERT INTO [dbo].[CampaignSamplingLocation]
-            ([Campaign_ID], [SamplingPoint_ID])
-        VALUES (?, ?)
-        """,
-        campaign_id,
-        sampling_point_id,
-        campaign_id,
-        sampling_point_id,
+    cursor.insert(
+        "CampaignSamplingLocation",
+        {"Campaign_ID": campaign_id, "SamplingPoint_ID": sampling_point_id},
+        unless_exists=["Campaign_ID", "SamplingPoint_ID"],
     )
 
-    # Physically place the equipment at the sampling point (BUG-5).
-    # open_location_for_campaign does not commit — we own the transaction.
+    # Physically place the equipment at the sampling point.
     temporal_history_repository.open_location_for_campaign(
         conn,
         equipment_id=equipment_id,
@@ -585,12 +630,11 @@ def create_campaign_deployment(
         notes=notes,
     )
 
-    conn.commit()
     return equipment_id
 
 
 def delete_campaign_deployment(
-    conn: pyodbc.Connection,
+    conn: Connection,
     campaign_id: int,
     equipment_id: int,
     sampling_point_id: int | None,
@@ -652,11 +696,10 @@ def delete_campaign_deployment(
             campaign_id,
         )
 
-    conn.commit()
 
 
 def delete_campaign_deployment_by_installation(
-    conn: pyodbc.Connection,
+    conn: Connection,
     campaign_id: int,
     installation_id: int,
 ) -> bool:
@@ -698,7 +741,7 @@ def delete_campaign_deployment_by_installation(
 # ---------------------------------------------------------------------------
 
 
-def get_campaign_overview(conn: pyodbc.Connection, campaign_id: int) -> dict:
+def get_campaign_overview(conn: Connection, campaign_id: int) -> dict:
     """Assemble the read-only story data for a campaign in one round-trip.
 
     Returns watershed, data acquisition systems, deployed equipment (with a
@@ -709,15 +752,17 @@ def get_campaign_overview(conn: pyodbc.Connection, campaign_id: int) -> dict:
     cur = conn.cursor()
 
     # --- Watershed (via the campaign's derived site membership) -----------
-    # ponytail: TOP 1 — a multi-site campaign shows one watershed in the header.
+    # ponytail: first only — a multi-site campaign shows one watershed in the header.
     cur.execute(
         """
-        SELECT TOP 1 w.[Watershed_ID], w.[Name]
+        SELECT w.[Watershed_ID], w.[Name]
         FROM [dbo].[CampaignSamplingLocation] csl
         JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = csl.[SamplingPoint_ID]
         JOIN [dbo].[Site] s ON s.[Site_ID] = sp.[Site_ID]
         LEFT JOIN [dbo].[Watershed] w ON w.[Watershed_ID] = s.[Watershed_ID]
         WHERE csl.[Campaign_ID] = ? AND w.[Watershed_ID] IS NOT NULL
+        ORDER BY w.[Watershed_ID]
+        OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY
         """,
         campaign_id,
     )
@@ -757,7 +802,8 @@ def get_campaign_overview(conn: pyodbc.Connection, campaign_id: int) -> dict:
         campaign_id,
     )
     das = [
-        {"id": r[0], "name": r[1], "kind": r[2], "valid_from": r[3]}
+        {"id": r[0], "name": r[1], "kind": r[2],
+         "valid_from": attach_utc(r[3]) if r[3] is not None else None}
         for r in cur.fetchall()
     ]
 
@@ -769,14 +815,15 @@ def get_campaign_overview(conn: pyodbc.Connection, campaign_id: int) -> dict:
         SELECT
             e.[Equipment_ID], e.[Identifier], em.[EquipmentModel] AS model,
             ce.[Role], sp.[SamplingPoint] AS location, e.[IsActive],
-            (SELECT TOP 1 eek.[Name]
+            (SELECT eek.[Name]
              FROM [dbo].[Event] ev
              JOIN [dbo].[EventKind] eek
                  ON eek.[EventKind_ID] = ev.[EventKind_ID]
              WHERE ev.[Equipment_ID] = e.[Equipment_ID]
                AND ev.[EventDateTimeEnd] IS NULL
-               AND ev.[IsInstantaneous] = 0
-             ORDER BY ev.[EventDateTimeStart] DESC) AS ongoing_event
+               AND ev.[IsInstantaneous] = ?
+             ORDER BY ev.[EventDateTimeStart] DESC
+             OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY) AS ongoing_event
         FROM [dbo].[CampaignEquipment] ce
         JOIN [dbo].[Equipment] e ON e.[Equipment_ID] = ce.[Equipment_ID]
         LEFT JOIN [dbo].[EquipmentModel] em ON em.[EquipmentModel_ID] = e.[EquipmentModel_ID]
@@ -787,6 +834,7 @@ def get_campaign_overview(conn: pyodbc.Connection, campaign_id: int) -> dict:
         WHERE ce.[Campaign_ID] = ?
         ORDER BY e.[Identifier]
         """,
+        False,
         campaign_id,
     )
     equipment = [
@@ -871,7 +919,10 @@ def get_campaign_overview(conn: pyodbc.Connection, campaign_id: int) -> dict:
     annotations = [
         {
             "id": r[0], "kind": r[1], "color": r[2], "title": r[3],
-            "comment": r[4], "start_time": r[5], "end_time": r[6], "anchor": r[7],
+            "comment": r[4],
+            "start_time": attach_utc(r[5]) if r[5] is not None else None,
+            "end_time": attach_utc(r[6]) if r[6] is not None else None,
+            "anchor": r[7],
         }
         for r in cur.fetchall()
     ]
@@ -898,7 +949,8 @@ def get_campaign_overview(conn: pyodbc.Connection, campaign_id: int) -> dict:
     )
     freshness = [
         {"stream_id": r[0], "kind": "sensor", "label": r[1],
-         "first_point": r[2], "last_point": r[3]}
+         "first_point": attach_utc(r[2]) if r[2] is not None else None,
+         "last_point": attach_utc(r[3]) if r[3] is not None else None}
         for r in cur.fetchall()
     ]
     cur.execute(
@@ -915,7 +967,8 @@ def get_campaign_overview(conn: pyodbc.Connection, campaign_id: int) -> dict:
     )
     freshness += [
         {"stream_id": r[0], "kind": "lab", "label": r[1],
-         "first_point": r[2], "last_point": r[3]}
+         "first_point": attach_utc(r[2]) if r[2] is not None else None,
+         "last_point": attach_utc(r[3]) if r[3] is not None else None}
         for r in cur.fetchall()
     ]
 
@@ -929,3 +982,10 @@ def get_campaign_overview(conn: pyodbc.Connection, campaign_id: int) -> dict:
         "annotations": annotations,
         "freshness": freshness,
     }
+
+
+def get_campaigns_lookup(conn: Connection) -> list[dict]:
+    """Return lightweight campaigns list for dropdowns."""
+    cursor = conn.cursor()
+    cursor.execute("SELECT [Campaign_ID], [Name] FROM [dbo].[Campaign] ORDER BY [Name]")
+    return [{"campaign_id": row[0], "name": row[1]} for row in cursor.fetchall()]

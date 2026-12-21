@@ -13,6 +13,8 @@ from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
 
+from tests.app.explore_context import patch_empty_context
+
 HARNESS = str(Path(__file__).parent / "explore_harness.py")
 MOD = "app.pages.explore"
 DATA = "app.components.explore_data"
@@ -40,6 +42,7 @@ _STATS = {"min_timestamp": "2026-05-01T00:00:00", "max_timestamp": "2026-05-08T0
 
 
 def _patches(stack: ExitStack) -> None:
+    patch_empty_context(stack)
     stack.enter_context(patch(f"{MOD}.list_analysis_series_lookup", return_value=[]))
     stack.enter_context(
         patch(f"{MOD}.list_deployment_traces_lookup", return_value=[_DT5, _DT6])

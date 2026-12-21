@@ -14,6 +14,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 from api.v1.repositories import channel_repository
+from tests.fake_db import recording_cursor
 
 
 def test_channel_select_uses_stream_id_not_channel_id():
@@ -25,7 +26,7 @@ def test_channel_select_uses_stream_id_not_channel_id():
 
 
 def test_get_channel_by_id_queries_stream_id():
-    cursor = MagicMock()
+    cursor = recording_cursor()
     cursor.fetchone.return_value = None
     conn = MagicMock()
     conn.cursor.return_value = cursor
@@ -38,7 +39,7 @@ def test_get_channel_by_id_queries_stream_id():
 
 
 def test_delete_channel_targets_stream_id():
-    cursor = MagicMock()
+    cursor = recording_cursor()
     cursor.rowcount = 1
     conn = MagicMock()
     conn.cursor.return_value = cursor
@@ -51,7 +52,7 @@ def test_delete_channel_targets_stream_id():
 
 
 def test_insert_channel_mints_stream_then_inserts_with_stream_id():
-    cursor = MagicMock()
+    cursor = recording_cursor()
     # 1) Stream mint OUTPUT returns the new Stream_ID; 2) get_channel_by_id SELECT
     cursor.fetchone.side_effect = [(42,), None]
     conn = MagicMock()
@@ -73,7 +74,7 @@ def test_insert_channel_mints_stream_then_inserts_with_stream_id():
         if "INSERT INTO [dbo].[Channel]" in c.args[0]
     )
     assert channel_call.args[1] == 42
-    conn.commit.assert_called_once()
+    conn.commit.assert_not_called()
 
 
 def test_provision_contract_uses_channel_kind_not_role():
@@ -90,7 +91,7 @@ def test_provision_contract_uses_channel_kind_not_role():
 
 
 def test_get_channel_ids_for_equipment_selects_stream_id():
-    cursor = MagicMock()
+    cursor = recording_cursor()
     cursor.fetchall.return_value = [(16,), (17,)]
     conn = MagicMock()
     conn.cursor.return_value = cursor

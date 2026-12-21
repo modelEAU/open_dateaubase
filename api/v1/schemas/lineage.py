@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from pydantic import BaseModel
+
+from .common import UtcDatetime, UtcDatetimeOut
 
 
 class ProcessingStepDetailOut(BaseModel):
@@ -15,7 +15,7 @@ class ProcessingStepDetailOut(BaseModel):
     method_version: str | None
     operation_kind_id: int | None
     method_parameters: str | None
-    executed_at: datetime | None
+    executed_at: UtcDatetimeOut | None
     executed_by_person_id: int | None
 
 
@@ -28,13 +28,15 @@ class LineageEdgeOut(BaseModel):
 
 
 class ProcessingStepCreate(BaseModel):
-    source_channel_ids: list[int]
+    source_stream_ids: list[int]
     output_channel_id: int
+    name: str | None = None
+    description: str | None = None
     method_name: str
     method_version: str | None = None
     operation_kind_id: int
     method_parameters: dict = {}
-    executed_at: datetime | None = None
+    executed_at: UtcDatetime | None = None
     executed_by_person_id: int | None = None
 
 
@@ -89,7 +91,7 @@ class ProvenanceStepOut(BaseModel):
     method_name: str | None = None
     method_version: str | None = None
     method_parameters: str | None = None
-    executed_at: datetime | None = None
+    executed_at: UtcDatetimeOut | None = None
     executed_by_name: str | None = None
     input_stream_ids: list[int] = []
     output_stream_ids: list[int] = []
@@ -142,8 +144,8 @@ class CampaignPedigreeOut(BaseModel):
     campaign_id: int
     name: str | None = None
     kind: str | None = None
-    start: datetime | None = None
-    end: datetime | None = None
+    start: UtcDatetimeOut | None = None
+    end: UtcDatetimeOut | None = None
 
 
 class ResponsiblePersonOut(BaseModel):
@@ -166,8 +168,8 @@ class DeploymentSegmentOut(BaseModel):
     streams have one per EquipmentLocationHistory they spanned; a lab series has
     a single open segment (valid_from/valid_to null)."""
 
-    valid_from: datetime | None = None
-    valid_to: datetime | None = None
+    valid_from: UtcDatetimeOut | None = None
+    valid_to: UtcDatetimeOut | None = None
     equipment_id: int | None = None
     equipment_identifier: str | None = None
     sampling_location: SamplingLocationOut | None = None

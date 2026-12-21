@@ -13,6 +13,8 @@ from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
 
+from tests.app.explore_context import patch_empty_context
+
 HARNESS = str(Path(__file__).parent / "explore_harness.py")
 MOD = "app.pages.explore"
 # Data loaders moved to explore_data; patch the timeseries/stats/annotation API
@@ -62,6 +64,7 @@ _CHANNEL_TS = {
 
 
 def _patches(stack: ExitStack) -> None:
+    patch_empty_context(stack)
     stack.enter_context(patch(f"{MOD}.list_analysis_series_lookup", return_value=_SERIES))
     stack.enter_context(
         patch(f"{MOD}.list_deployment_traces_lookup", return_value=[_DEPLOYMENT_TRACE])
@@ -410,6 +413,8 @@ def test_provenance_panel_renders_in_global_layout():
     """When a provenance trail is active, the page should render the chart in
     the main body and the provenance panel in the right-hand sidebar column
     without throwing."""
+    from app.api_client import APIError
+
     with ExitStack() as stack:
         _patches(stack)
         stack.enter_context(
@@ -417,6 +422,9 @@ def test_provenance_panel_renders_in_global_layout():
                 "app.components.explore_provenance.get_stream_provenance",
                 return_value=_PROV_GRAPH,
             )
+        )
+        stack.enter_context(
+            patch(f"{MOD}.get_stream_story", side_effect=APIError(404, "no story"))
         )
         at = AppTest.from_file(HARNESS)
         at.session_state["explore_active_channels"] = [5]

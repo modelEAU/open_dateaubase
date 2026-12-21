@@ -36,12 +36,21 @@ table:
       nullable: true
       description: "Nominal (center or exact) value of this bin in the axis unit; NULL for 'interval' mode bins"
   primary_key: [ValueBin_ID]
+
+  row_level_security:
+    parent: ValueBinningAxis
+
   unique_constraints:
     - name: UQ_ValueBin_AxisIndex
       columns: [ValueBinningAxis_ID, BinIndex]
   check_constraints:
     - name: CK_ValueBin_BinValues
-      expression: >
-        ((LowerBound IS NULL AND UpperBound IS NULL) OR (LowerBound IS NOT NULL AND UpperBound IS NOT NULL))
-        AND (LowerBound IS NULL OR UpperBound > LowerBound)
-        AND (NominalValue IS NOT NULL OR LowerBound IS NOT NULL)
+      expression:
+        mssql: >
+          ((LowerBound IS NULL AND UpperBound IS NULL) OR (LowerBound IS NOT NULL AND UpperBound IS NOT NULL))
+          AND (LowerBound IS NULL OR UpperBound > LowerBound)
+          AND (NominalValue IS NOT NULL OR LowerBound IS NOT NULL)
+        postgres: >
+          (("LowerBound" IS NULL AND "UpperBound" IS NULL) OR ("LowerBound" IS NOT NULL AND "UpperBound" IS NOT NULL))
+          AND ("LowerBound" IS NULL OR "UpperBound" > "LowerBound")
+          AND ("NominalValue" IS NOT NULL OR "LowerBound" IS NOT NULL)

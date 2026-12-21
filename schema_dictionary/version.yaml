@@ -1,7 +1,9 @@
-schema_version: "2.9.0"
+schema_version: "2.11.0"
 description: >
-  Channel and AnalysisSeries unit integrity: composite foreign keys
-  (UnitParameter_ID, Unit_ID) -> ParameterHasUnit enforce permitted
-  parameter-unit pairs for non-image measurement streams while exempting
-  Image streams (ValueKind_ID = 4) and Status/Alarm channels (ChannelKind_ID IN (2, 3)).
-date: "2026-12-16"
+  Add metEAUdata-aligned FunctionInfo provenance columns (MethodAuthor,
+  MethodReference, RequiresCalibration, OutputSuffix) to ProcessingStep;
+  add UserAccount.TokenVersion for bearer-token revocation; record
+  ValueImage.ImageSha256 and lab image identity so a lab image is stored once
+  per sample and analysis series; hash ProcessingStep.MethodParameters as
+  UTF-8 so the hash is the same on SQL Server and PostgreSQL.
+date: "2026-12-18"

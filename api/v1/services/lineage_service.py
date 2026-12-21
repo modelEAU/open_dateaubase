@@ -1,15 +1,11 @@
-"""Service wrapping open_dateaubase.lineage and meteaudata_bridge.
-
-Provides HTTP-friendly error handling around the low-level lineage functions.
-"""
+"""Service wrapping open_dateaubase.lineage and meteaudata_bridge."""
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
 
-import pyodbc
-from fastapi import HTTPException
-
+from api.database import savepoint
+from api.dialect import Connection, IntegrityViolation
 from open_dateaubase.lineage import (
     get_full_lineage_tree,
     get_lineage_backward,
@@ -22,19 +18,19 @@ from open_dateaubase.meteaudata_bridge import record_processing
 from ..repositories import channel_repository, ingestion_repository
 
 
-def forward_lineage(conn: pyodbc.Connection, channel_id: int) -> list[dict]:
+def forward_lineage(conn: Connection, channel_id: int) -> list[dict]:
     return get_lineage_forward(channel_id, conn)
 
 
-def backward_lineage(conn: pyodbc.Connection, channel_id: int) -> list[dict]:
+def backward_lineage(conn: Connection, channel_id: int) -> list[dict]:
     return get_lineage_backward(channel_id, conn)
 
 
-def full_lineage_tree(conn: pyodbc.Connection, channel_id: int) -> dict:
+def full_lineage_tree(conn: Connection, channel_id: int) -> dict:
     return get_full_lineage_tree(channel_id, conn)
 
 
-def _resolve_node(conn: pyodbc.Connection, stream_id: int, root_id: int) -> dict | None:
+def _resolve_node(conn: Connection, stream_id: int, root_id: int) -> dict | None:
     """Resolve a Stream_ID into a display- and plot-ready node dict.
 
     Routes Channel vs AnalysisSeries by trying the channel resolver first: a lab
@@ -99,7 +95,7 @@ def _resolve_node(conn: pyodbc.Connection, stream_id: int, root_id: int) -> dict
     return None
 
 
-def resolved_provenance(conn: pyodbc.Connection, stream_id: int) -> dict:
+def resolved_provenance(conn: Connection, stream_id: int) -> dict:
     """Return a fully-resolved provenance graph rooted at ``stream_id``.
 
     Composes the raw lineage DAG (``get_full_lineage_tree``) with per-node label
@@ -149,27 +145,32 @@ def resolved_provenance(conn: pyodbc.Connection, stream_id: int) -> dict:
 
 
 def persist_processing(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
-    source_metadata_ids: list[int],
+    source_stream_ids: list[int],
     method_name: str,
     method_version: str | None,
     operation_kind_id: int,
     method_parameters: dict,
     executed_at: datetime | None,
     executed_by_person_id: int | None,
+    name: str | None = None,
+    description: str | None = None,
 ) -> int:
     """Insert ProcessingStep + ProcessingLineage input edges.
 
     Returns the ProcessingStep_ID.
     The caller is responsible for creating the output Channel with
     ProducedByStep_ID pointing to the returned step_id.
-    Raises HTTPException(500) on unexpected DB error.
+
+    A run recorded concurrently by another request is looked up again: it is
+    returned when it is the same run, refused as a conflict otherwise.
     """
     effective_executed_at = executed_at or datetime.now(tz=timezone.utc)
-    try:
+
+    def record() -> int:
         return record_processing(
-            source_metadata_ids=source_metadata_ids,
+            source_stream_ids=source_stream_ids,
             method_name=method_name,
             method_version=method_version,
             operation_kind_id=operation_kind_id,
@@ -177,9 +178,14 @@ def persist_processing(
             executed_at=effective_executed_at,
             executed_by_person_id=executed_by_person_id,
             conn=conn,
+            name=name,
+            description=description,
         )
-    except Exception as exc:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to record processing lineage: {exc}",
-        ) from exc
+
+    try:
+        with savepoint(conn):
+            return record()
+    except IntegrityViolation as exc:
+        if exc.constraint != "UQ_ProcessingStep_Run":
+            raise
+    return record()

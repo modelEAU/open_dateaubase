@@ -18,7 +18,7 @@ table:
       logical_type: timestamp
       precision: 7
       nullable: false
-      default: "CURRENT_TIMESTAMP"
+      default: now_utc
       description: "UTC datetime when this migration was applied (stored in UTC by convention)"
     - name: Description
       logical_type: string

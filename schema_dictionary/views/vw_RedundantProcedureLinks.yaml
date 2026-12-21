@@ -1,0 +1,64 @@
+_format_version: "1.0"
+view:
+  name: vw_RedundantProcedureLinks
+  schema: dbo
+  description: >
+    Organization links between an equipment model and a procedure that a
+    curated link already makes. Every organization reads the curated link, so
+    its own would record the same link twice. The database keeps this view
+    empty.
+  columns:
+    - name: EquipmentModelHasProcedures_ID
+      sql_data_type: INT
+      description: "The organization's link"
+    - name: EquipmentModel_ID
+      sql_data_type: INT
+      description: "Linked equipment model"
+    - name: Procedure_ID
+      sql_data_type: INT
+      description: "Linked procedure"
+    - name: OrgId
+      sql_data_type: INT
+      description: "Organization owning the redundant link"
+  must_stay_empty:
+    message: >
+      This procedure is already linked to this equipment model for every
+      organization.
+    checked_on:
+      - table: EquipmentModelHasProcedures
+        events: [insert, update]
+        match: [EquipmentModel_ID, Procedure_ID]
+        # A curated link and an organization's are different rows, so no row
+        # lock sets them against each other: on PostgreSQL every write of a
+        # link first takes a transaction lock on its model and procedure.
+        lock:
+          postgres: |
+            PERFORM pg_advisory_xact_lock(k) FROM (
+                SELECT DISTINCT hashtextextended('vw_RedundantProcedureLinks:' || "EquipmentModel_ID" || ':' || "Procedure_ID", 0) AS k
+                FROM inserted ORDER BY k
+            ) AS keys;
+  view_definition:
+    mssql: |
+      SELECT
+          l.[EquipmentModelHasProcedures_ID],
+          l.[EquipmentModel_ID],
+          l.[Procedure_ID],
+          l.[OrgId]
+      FROM [dbo].[EquipmentModelHasProcedures] l
+      JOIN [dbo].[EquipmentModelHasProcedures] c
+        ON c.[EquipmentModel_ID] = l.[EquipmentModel_ID]
+       AND c.[Procedure_ID] = l.[Procedure_ID]
+       AND c.[OrgId] IS NULL
+      WHERE l.[OrgId] IS NOT NULL
+    postgres: |
+      SELECT
+          l."EquipmentModelHasProcedures_ID",
+          l."EquipmentModel_ID",
+          l."Procedure_ID",
+          l."OrgId"
+      FROM "dbo"."EquipmentModelHasProcedures" l
+      JOIN "dbo"."EquipmentModelHasProcedures" c
+        ON c."EquipmentModel_ID" = l."EquipmentModel_ID"
+       AND c."Procedure_ID" = l."Procedure_ID"
+       AND c."OrgId" IS NULL
+      WHERE l."OrgId" IS NOT NULL

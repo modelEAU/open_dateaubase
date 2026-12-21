@@ -16,7 +16,7 @@ table:
     (the active row is the current port). Queries that need the current port
     resolve it through the vw_ChannelResolved view, so there is a single
     source of truth and no denormalised column to drift.
-    Lab sample results are stored in LabAnalysis + LabValue (not in Channel).
+    Lab sample results are stored in LabAnalysis + AnalysisSeries (not in Channel).
 
     Raw/ingested channels have SignalInterface_ID and TagName NOT NULL and
     ProducedByStep_ID NULL. Derived/processed channels have ProducedByStep_ID
@@ -30,12 +30,19 @@ table:
   row_level_security:
     shared_read:
       columns: [Stream_ID]
-      exists: >
-        SELECT 1 FROM dbo.[DatasetChannel] AS dc
-        JOIN dbo.[DatasetShare] AS s ON s.[Dataset_ID] = dc.[Dataset_ID]
-        WHERE dc.[Channel_ID] = @Stream_ID
-          AND dc.[OrgId] = @OrgId AND s.[OrgId] = @OrgId
-          AND s.[Organization_ID] = CAST(SESSION_CONTEXT(N'OrgId') AS int)
+      exists:
+        mssql: >
+          SELECT 1 FROM dbo.[DatasetChannel] AS dc
+          JOIN dbo.[DatasetShare] AS s ON s.[Dataset_ID] = dc.[Dataset_ID]
+          WHERE dc.[Channel_ID] = @Stream_ID
+            AND dc.[OrgId] = @OrgId AND s.[OrgId] = @OrgId
+            AND s.[Organization_ID] = CAST(SESSION_CONTEXT(N'OrgId') AS int)
+        postgres: >
+          SELECT 1 FROM "dbo"."DatasetChannel" AS dc
+          JOIN "dbo"."DatasetShare" AS s ON s."Dataset_ID" = dc."Dataset_ID"
+          WHERE dc."Channel_ID" = "Channel"."Stream_ID"
+            AND dc."OrgId" = "Channel"."OrgId" AND s."OrgId" = "Channel"."OrgId"
+            AND s."Organization_ID" = NULLIF(current_setting('app.org_id', true), '')::integer
   columns:
     - name: Stream_ID
       logical_type: integer
@@ -151,7 +158,7 @@ table:
     - name: OrgId
       logical_type: integer
       nullable: false
-      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      default: session_org_id
       description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
       foreign_key:
         table: Organization
@@ -159,7 +166,7 @@ table:
     - name: OwnerAccount_ID
       logical_type: integer
       nullable: true
-      default: "CAST(SESSION_CONTEXT(N'UserId') AS int)"
+      default: session_user_id
       description: "User account that owns the row and may edit it besides org admins; defaults to the creating user, changed only by an org admin"
       foreign_key:
         table: UserAccount
@@ -168,7 +175,9 @@ table:
     - name: ParentChannelKind_ID
       logical_type: integer
       nullable: true
-      computed: "CASE WHEN [ParentChannel_ID] IS NULL THEN NULL ELSE 1 END"
+      computed:
+        mssql: "CASE WHEN [ParentChannel_ID] IS NULL THEN NULL ELSE 1 END"
+        postgres: 'CASE WHEN "ParentChannel_ID" IS NULL THEN NULL ELSE 1 END'
       persisted: true
       description: >
         Derived, never written: the ChannelKind the parent must have, which is
@@ -178,13 +187,25 @@ table:
     - name: UnitParameter_ID
       logical_type: integer
       nullable: true
-      computed: "CASE WHEN [ValueKind_ID] = 4 OR [ChannelKind_ID] IN (2, 3) THEN NULL ELSE [Parameter_ID] END"
+      computed:
+        mssql: "CASE WHEN [ValueKind_ID] = 4 OR [ChannelKind_ID] IN (2, 3) THEN NULL ELSE [Parameter_ID] END"
+        postgres: 'CASE WHEN "ValueKind_ID" = 4 OR "ChannelKind_ID" IN (2, 3) THEN NULL ELSE "Parameter_ID" END'
       persisted: true
       description: >
         Derived, never written: Parameter_ID for non-image measurement channels
         (ValueKind_ID <> 4 and ChannelKind_ID NOT IN (2, 3)), and NULL for
         Image/Status/Alarm channels, allowing a nullable composite FK to
         ParameterHasUnit.
+
+    - name: StreamKind_ID
+      logical_type: integer
+      nullable: false
+      computed: "1"
+      persisted: true
+      description: >
+        Derived, never written: constant StreamKind discriminator (1=Sensor)
+        paired with Stream_ID in FK_Channel_StreamKind to enforce Stream
+        subtype disjointness at the database level.
 
   foreign_keys:
     - name: FK_Channel_ParentChannel
@@ -195,6 +216,10 @@ table:
       columns: [UnitParameter_ID, Unit_ID]
       ref_table: ParameterHasUnit
       ref_columns: [Parameter_ID, Unit_ID]
+    - name: FK_Channel_StreamKind
+      columns: [Stream_ID, StreamKind_ID]
+      ref_table: Stream
+      ref_columns: [Stream_ID, StreamKind_ID]
 
   unique_constraints:
     - name: UQ_Channel_ParentTarget
@@ -202,17 +227,33 @@ table:
 
   check_constraints:
     - name: CK_Channel_ParentIsSubSignal
-      expression: "[ParentChannel_ID] IS NULL OR ([ChannelKind_ID] <> 1 AND [ProducedByStep_ID] IS NULL AND [SignalInterface_ID] IS NOT NULL)"
+      expression:
+        mssql: "[ParentChannel_ID] IS NULL OR ([ChannelKind_ID] <> 1 AND [ProducedByStep_ID] IS NULL AND [SignalInterface_ID] IS NOT NULL)"
+        postgres: '"ParentChannel_ID" IS NULL OR ("ChannelKind_ID" <> 1 AND "ProducedByStep_ID" IS NULL AND "SignalInterface_ID" IS NOT NULL)'
     - name: CK_Channel_HasOrigin
-      expression: "[SignalInterface_ID] IS NOT NULL OR [ProducedByStep_ID] IS NOT NULL"
+      expression:
+        mssql: "[SignalInterface_ID] IS NOT NULL OR [ProducedByStep_ID] IS NOT NULL"
+        postgres: '"SignalInterface_ID" IS NOT NULL OR "ProducedByStep_ID" IS NOT NULL'
     - name: CK_Channel_TagIffNotDerived
-      expression: "([ProducedByStep_ID] IS NULL AND [TagName] IS NOT NULL) OR ([ProducedByStep_ID] IS NOT NULL AND [TagName] IS NULL)"
+      expression:
+        mssql: "([ProducedByStep_ID] IS NULL AND [TagName] IS NOT NULL) OR ([ProducedByStep_ID] IS NOT NULL AND [TagName] IS NULL)"
+        postgres: '("ProducedByStep_ID" IS NULL AND "TagName" IS NOT NULL) OR ("ProducedByStep_ID" IS NOT NULL AND "TagName" IS NULL)'
+    - name: CK_Channel_MeasurementHasUnit
+      expression:
+        mssql: "[UnitParameter_ID] IS NULL OR [Unit_ID] IS NOT NULL"
+        postgres: '"UnitParameter_ID" IS NULL OR "Unit_ID" IS NOT NULL'
+      description: >
+        A measurement channel (a parameter on a non-image Value channel) records
+        the unit its values are in; FK_Channel_ParameterHasUnit then checks that
+        the unit suits the parameter.
 
   indexes:
     - name: UQ_Channel_SignalStream
-      columns: [SignalInterface_ID, TagName, Parameter_ID, DataProvenanceKind_ID]
+      columns: [OrgId, SignalInterface_ID, TagName, Parameter_ID, DataProvenanceKind_ID]
       unique: true
-      filter: "[ProducedByStep_ID] IS NULL"
+      filter:
+        mssql: "[ProducedByStep_ID] IS NULL"
+        postgres: '"ProducedByStep_ID" IS NULL'
       description: >
         Guarantees at most one raw Channel row per signal stream identity: one
         per (SignalInterface, TagName, Parameter, DataProvenance). Derived channels
@@ -221,7 +262,9 @@ table:
     - name: UQ_Channel_StepOutput
       columns: [ProducedByStep_ID, Parameter_ID, ChannelKind_ID]
       unique: true
-      filter: "[ProducedByStep_ID] IS NOT NULL"
+      filter:
+        mssql: "[ProducedByStep_ID] IS NOT NULL"
+        postgres: '"ProducedByStep_ID" IS NOT NULL'
       description: >
         A ProcessingStep produces at most one Channel per Parameter and ChannelKind.
         Lineage records a step's inputs as a set, so outputs of one step cannot be

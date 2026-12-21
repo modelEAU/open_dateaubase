@@ -20,6 +20,8 @@ class SchemaDiff:
     dropped_unique_constraints: dict[str, list[dict]] = field(default_factory=dict)
     new_check_constraints: dict[str, list[dict]] = field(default_factory=dict)
     dropped_check_constraints: dict[str, list[dict]] = field(default_factory=dict)
+    new_no_overlap: dict[str, list[dict]] = field(default_factory=dict)
+    dropped_no_overlap: dict[str, list[dict]] = field(default_factory=dict)
     new_views: list[str] = field(default_factory=list)
     dropped_views: list[str] = field(default_factory=list)
     altered_views: list[str] = field(default_factory=list)
@@ -42,6 +44,8 @@ class SchemaDiff:
             self.dropped_unique_constraints,
             self.new_check_constraints,
             self.dropped_check_constraints,
+            self.new_no_overlap,
+            self.dropped_no_overlap,
             self.new_views,
             self.dropped_views,
             self.altered_views,
@@ -147,6 +151,15 @@ def _seed_map(table_dict: dict) -> dict:
     return {row[pk]: row for row in rows if pk in row}
 
 
+def _freeze(val: object) -> object:
+    """Convert dicts/lists to hashable tuples for diff signatures."""
+    if isinstance(val, dict):
+        return tuple((k, _freeze(v)) for k, v in sorted(val.items()))
+    if isinstance(val, list):
+        return tuple(_freeze(v) for v in val)
+    return val
+
+
 def _column_type_sig(col: dict) -> tuple:
     """Return a hashable signature of type-relevant column attributes."""
     return (
@@ -156,8 +169,8 @@ def _column_type_sig(col: dict) -> tuple:
         col.get("scale"),
         col.get("nullable"),
         col.get("identity"),
-        col.get("default"),
-        col.get("computed"),
+        _freeze(col.get("default")),
+        _freeze(col.get("computed")),
         col.get("persisted"),
     )
 
@@ -279,6 +292,16 @@ def diff_schemas(old: dict[str, dict], new: dict[str, dict]) -> SchemaDiff:
         if dropped_ck:
             diff.dropped_check_constraints[table_name] = dropped_ck
 
+        # No-overlap rules (any change is a drop-old + add-new)
+        old_rules = {r["name"]: r for r in old[table_name].get("table", {}).get("no_overlap", []) or []}
+        new_rules = {r["name"]: r for r in new[table_name].get("table", {}).get("no_overlap", []) or []}
+        added_rules = [r for name, r in new_rules.items() if old_rules.get(name) != r]
+        if added_rules:
+            diff.new_no_overlap[table_name] = added_rules
+        dropped_rules = [r for name, r in old_rules.items() if new_rules.get(name) != r]
+        if dropped_rules:
+            diff.dropped_no_overlap[table_name] = dropped_rules
+
     return diff
 
 
@@ -333,7 +356,8 @@ def diff_seed_data(
 def diff_views(old: dict[str, dict], new: dict[str, dict]) -> tuple[list[str], list[str], list[str]]:
     """Compare two view dicts and return (new_views, dropped_views, altered_views).
 
-    A view is considered altered if its ``view_definition`` or column list changes.
+    A view is considered altered if its ``view_definition``, column list or
+    ``must_stay_empty`` rule changes.
 
     Args:
         old: Views dict returned by ``load_views`` for the previous version.
@@ -354,7 +378,11 @@ def diff_views(old: dict[str, dict], new: dict[str, dict]) -> tuple[list[str], l
         new_v = new[name].get("view", {})
         if old_v.get("view_definition") != new_v.get("view_definition"):
             altered.append(name)
+        elif old_v.get("sql") != new_v.get("sql"):
+            altered.append(name)
         elif old_v.get("columns") != new_v.get("columns"):
+            altered.append(name)
+        elif old_v.get("must_stay_empty") != new_v.get("must_stay_empty"):
             altered.append(name)
 
     return new_views, dropped_views, altered

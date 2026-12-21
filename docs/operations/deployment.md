@@ -75,12 +75,14 @@ Run once per environment to create the database and apply the full schema.
 
 At the end it prints a `.env` snippet — paste those values into the matching
 `C:\open_dateaubase\.env.<environment>` file before starting the services.
+Then migrate the database to the latest version and create the API's login
+(see [Run Migrations](#5-run-migrations)): the API connects as `DB_USER`, never
+as the administrator.
 
 **Flags:**
 
 | Flag | Purpose |
 |------|---------|
-| `-WithSeedData` | Load dev/demo data (TEST_ watershed, demo site, sample panels). **Blocked for `staging` and `production`** — the script throws if combined with either. Local Docker dev only. |
 | `-WithBackupJobs` | Install SQL Agent backup schedule. Requires Standard/Enterprise. |
 | `-Force` | Drop and recreate an existing database. **Destroys all data.** |
 | `-WindowsAuth` | Use Windows Authentication instead of a SQL login. |
@@ -228,8 +230,27 @@ the data. The target database is derived from `-Environment` (or pass `-Database
 ```
 
 The script reads the `SchemaVersion` table, skips already-applied migrations, and
-asks for confirmation before making changes. The migration catalogue is empty
-until the first post-v2.0.0 release ships a migration script.
+asks for confirmation before making changes.
+
+The API connects with its own login, `DB_USER` in the environment's `.env`, a
+member of the `dateaubase_app` role: it reads and writes rows under row-level
+security and can neither alter a table nor switch the security policy off.
+Pass `-ApiLogin` and `-ApiPassword` (the `.env`'s `DB_USER` and `DB_PASSWORD`)
+and, once the database is at version 2.11.0 or later, the script creates the
+login and its database user if missing and adds the user to the role, with the
+script `db-init` runs in Docker (`sql\api_login_mssql.sql`). An existing login
+keeps its password. `Rebuild-Staging.ps1` does this from `.env.staging`, where
+`DB_ADMIN_USER` (default `SA`) and `DB_ADMIN_PASSWORD` are the administrator.
+
+```powershell
+.\scripts\deploy\Run-Migrations.ps1 `
+    -ServerInstance "DBSERVER2025" `
+    -Environment    production `
+    -DbPassword     "YourStrongPassword!" `
+    -InstallDir     "C:\open_dateaubase" `
+    -ApiLogin       "dateaubase_api" `
+    -ApiPassword    "TheApiPassword!"
+```
 
 **Before migrating production**, take a manual backup in SSMS (right-click database → Tasks → Back Up) so you have a clean restore point independent of the scheduled jobs.
 

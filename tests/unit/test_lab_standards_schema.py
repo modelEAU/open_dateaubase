@@ -18,6 +18,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from api.v1.endpoints import ingest as ingest_module
+from api.v1.services import ingestion_service
 from api.v1.repositories import ingestion_repository
 from api.v1.schemas.ingestion import (
     AnalysisSeriesCreateRequest,
@@ -27,7 +28,8 @@ from api.v1.schemas.ingestion import (
     SampleCreateRequest,
 )
 from tools.schema_migrate.loader import load_schema
-from tools.schema_migrate.render import render_create_script, render_seed_script
+from tools.schema_migrate.render import render_create_script, render_seed_script, resolve_dialect
+from tests.fake_db import fake_connection
 
 _TABLES_DIR = Path(__file__).parent.parent.parent / "schema_dictionary" / "tables"
 _WHEN = datetime(2026, 1, 5, tzinfo=timezone.utc)
@@ -89,7 +91,7 @@ class TestSamplingPointRule:
     @pytest.fixture
     def expression(self, schema) -> str:
         cks = {
-            c["name"]: c["expression"]
+            c["name"]: resolve_dialect(c["expression"], "mssql")
             for c in schema["Sample"]["table"].get("check_constraints", [])
         }
         assert "CK_Sample_KindOrSamplingPoint" in cks
@@ -188,7 +190,7 @@ class TestMasterStandardRoundTrip:
         repo.find_or_create_analysis_series.return_value = 42
         repo.insert_lab_analysis.return_value = 55
         repo.get_sample_collection_time.return_value = _WHEN
-        monkeypatch.setattr(ingest_module, "ingestion_repository", repo)
+        monkeypatch.setattr(ingestion_service, "ingestion_repository", repo)
 
         data = LabIngestRequest(
             name="Standards received",
@@ -226,7 +228,7 @@ class TestMasterStandardRoundTrip:
     def test_create_sample_endpoint_passes_identifier(self, monkeypatch):
         repo = MagicMock()
         repo.insert_sample.return_value = 3
-        monkeypatch.setattr(ingest_module, "ingestion_repository", repo)
+        monkeypatch.setattr(ingestion_service, "ingestion_repository", repo)
         ingest_module.create_sample(
             SampleCreateRequest(
                 sample_datetime_start=_WHEN, sample_kind_id=3, identifier="LOT-1"
@@ -239,7 +241,7 @@ class TestMasterStandardRoundTrip:
 
 
 def _capture_sql(call) -> str:
-    conn = MagicMock()
+    conn = fake_connection()
     cursor = conn.cursor.return_value
     cursor.fetchall.return_value = []
     cursor.fetchone.return_value = (1,) * 12

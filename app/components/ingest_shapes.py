@@ -19,108 +19,38 @@ arguments the sensor `ingest_sensor_image` API client exposes.
 
 from __future__ import annotations
 
-import csv
 from collections.abc import Callable
 from datetime import datetime, timezone
-from io import StringIO
 from typing import Any, Literal
 
 import pandas as pd
 import streamlit as st
 
 from app.api_client import APIError, list_model_parameters
-from app.components.kind_select import kind_options, select_or_none
+from app.components.ingest_common import (
+    HELP_PROCESSING,
+    MODE_TAGGED,
+    build_matrix_observations_payload,
+    build_scalar_values_payload,
+    build_sensor_ingest_payload,
+    build_vector_observations_payload,
+    ensure_state,
+    missing_hint as _missing_hint,
+    parse_matrix_csv,
+    parse_scalar_csv,
+    parse_vector_csv,
+    render_axis_select,
+    render_channel_identity_header,
+    render_csv_input_block,
+    render_processing_degree_select,
+    sensor_provenance_name,
+)
+from app.components.kind_select import select_or_none
 from app.components.param_unit import units_for_parameter
 from app.components.schema_registry import describe
 from app.components.timezone_select import timezone_selector
 
 Context = Literal["sensor", "lab"]
-
-# Mode labels reused across the four ingest blocks.
-_MODE_TAGLESS = "Tagless (equipment + interface)"
-_MODE_TAGGED = "Tagged (SCADA tag)"
-
-# Tooltips reused across the four ingest blocks.
-_HELP_INGEST_MODE = (
-    "Tagless channels are named by their Equipment and the signal interface it's "
-    "wired to; tagged channels are named by a SCADA tag."
-)
-_HELP_INPUT_METHOD = (
-    "Paste rows into a text box, or upload a .csv file — both are parsed the "
-    "same way and previewed below."
-)
-_HELP_CSV_UPLOAD = (
-    "The .csv is parsed in the browser session only; nothing is stored until "
-    "you click Submit to Database."
-)
-_HELP_DAS = describe("DataAcquisitionSystem", "name")
-_HELP_TAG = describe("Channel", "tag_name")
-_HELP_CHANNEL_ROLE = describe("Channel", "channel_kind_id")
-_HELP_PROCESSING = describe("ChannelTrait", "operation_kind_id")
-_HELP_AXIS = describe("ChannelAxis", "value_binning_axis_id")
-_HELP_SIGNAL_INTERFACE = describe("SignalInterface", "name")
-
-
-# ---------------------------------------------------------------------------
-# Internal helpers
-# ---------------------------------------------------------------------------
-
-
-def _ensure_state(key_prefix: str, *suffixes: str) -> None:
-    for s in suffixes:
-        key = f"{key_prefix}_{s}"
-        if key not in st.session_state:
-            st.session_state[key] = [] if s.endswith(("_rows", "_errors", "parsed")) else ""
-
-
-def _signal_interface_field(
-    key_prefix: str, suffix: str, das_lookup: list[dict], si_lookup: list[dict], das_name: str
-) -> str | None:
-    """The signal interface a tagless channel is wired to, scoped to the chosen DAS.
-
-    It's the config-declared connection point the API resolves the channel by, not
-    something derived from the equipment — so it's picked (or typed) explicitly.
-    """
-    if das_lookup:
-        names = [s["name"] for s in si_lookup if s.get("das_name") == das_name]
-        return select_or_none(
-            "Signal interface",
-            names,
-            key=f"{key_prefix}_signal_interface_{suffix}",
-            help=_HELP_SIGNAL_INTERFACE,
-        )
-    return st.text_input(
-        "Signal interface",
-        value="",
-        placeholder="e.g. pileaute_plc",
-        key=f"{key_prefix}_signal_interface_{suffix}",
-        help=_HELP_SIGNAL_INTERFACE,
-    )
-
-
-def _missing_hint(required: dict[str, Any]) -> str:
-    """'Missing: X, Y.' naming only the empty fields, or '' if none are."""
-    missing = [label for label, value in required.items() if not value]
-    return f"Missing: {', '.join(missing)}." if missing else ""
-
-
-def _describe_option(options: list[dict], label: str | None) -> None:
-    """Caption the picked option's definition (options come from ``kind_options``)."""
-    desc = next(
-        (o.get("description") for o in options if o["label"] == label and o.get("description")),
-        "",
-    )
-    if desc:
-        st.caption(desc)
-
-
-def _sensor_provenance_name(lookups: dict) -> str:
-    provenance_lookup = lookups.get("provenance", [])
-    sensor_provenance = next(
-        (p for p in provenance_lookup if p.get("data_provenance_kind_id") == 1),
-        {"name": "Sensor"},
-    )
-    return sensor_provenance["name"]
 
 
 def _params_for_model(model_id: int | None, all_params: list[dict]) -> tuple[list[dict], str | None]:
@@ -189,6 +119,86 @@ def _parameter_unit_selects(
     return parameter_name, unit_name
 
 
+def _required_fields_for_identity(
+    identity: dict[str, Any],
+    parameter_name: str | None,
+    unit_name: str | None,
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    if identity["mode_key"] == "tagless":
+        req: dict[str, Any] = {
+            "DAS": identity["das_name"],
+            "Equipment": identity["equipment_name"],
+            "Signal interface": identity["signal_interface_name"],
+            "Parameter": parameter_name,
+            "Unit": unit_name,
+        }
+    else:
+        req = {
+            "DAS name": identity["das_name"],
+            "Tag": identity["tag"],
+            "Signal interface": identity["signal_interface_name"],
+            "Parameter": parameter_name,
+            "Unit": unit_name,
+        }
+    if extra:
+        req.update(extra)
+    return req
+
+
+def _submit_tabular_block(
+    *,
+    key_prefix: str,
+    lookups: dict,
+    identity: dict[str, Any],
+    parameter_name: str | None,
+    unit_name: str | None,
+    valid_items: list[dict],
+    required: dict[str, Any],
+    parsed_key: str,
+    errors_key: str,
+    last_raw_key: str,
+    items_key: str,
+    build_items_fn: Callable[[list[dict]], list[dict]],
+    submit_fn: Callable[[str, dict], dict],
+    extra_fields: dict[str, Any] | None = None,
+    success_prefix: str = "✅ ",
+) -> None:
+    has_required = all(required.values())
+    submit_disabled = len(valid_items) == 0 or not has_required
+    if not has_required and len(valid_items) > 0:
+        st.info(_missing_hint(required))
+
+    if st.button(
+        "Submit to Database",
+        disabled=submit_disabled,
+        type="primary",
+        key=f"{key_prefix}_submit_btn",
+    ):
+        payload = build_sensor_ingest_payload(
+            mode_key=identity["mode_key"],
+            identity=identity,
+            parameter_name=parameter_name,
+            unit_name=unit_name,
+            data_provenance_kind_id=1,
+            strict=bool(lookups.get("das")),
+            items_key=items_key,
+            items=build_items_fn(valid_items),
+            extra_fields=extra_fields,
+        )
+        try:
+            with st.spinner("Submitting..."):
+                result = submit_fn(identity["mode_key"], payload)
+            st.success(
+                f"{success_prefix}Ingested {result['rows_written']} rows into channel **{result['channel_id']}**"
+            )
+            st.session_state[parsed_key] = []
+            st.session_state[errors_key] = []
+            st.session_state[last_raw_key] = ""
+        except APIError as e:
+            st.error(f"Ingest failed: {e.message}")
+
+
 # ---------------------------------------------------------------------------
 # Scalar
 # ---------------------------------------------------------------------------
@@ -202,239 +212,59 @@ def scalar_ingest_block(
     context: Context = "sensor",
 ) -> None:
     """Render the scalar ingest UI and submit via ``submit_fn(mode, payload)``."""
-    _ensure_state(key_prefix, "parsed_rows", "parse_errors")
+    del context
+    ensure_state(key_prefix, "parsed_rows", "parse_errors")
 
-    equipment_lookup = lookups["equipment"]
     parameters_lookup = lookups["parameters"]
     units_lookup = lookups["units"]
     processing_degrees_lookup = lookups["operation_kinds"]
-    sensor_provenance_name = _sensor_provenance_name(lookups)
+    provenance_name = sensor_provenance_name(lookups)
 
     with st.container(border=True):
         st.subheader("Channel Identity")
-
-        scalar_ingest_mode = st.radio(
-            "Ingest mode",
-            [_MODE_TAGLESS, _MODE_TAGGED],
-            horizontal=True,
-            key=f"{key_prefix}_ingest_mode",
-            help=_HELP_INGEST_MODE,
+        identity = render_channel_identity_header(
+            key_prefix=key_prefix,
+            lookups=lookups,
+            tag_placeholder="e.g. PLC1.pH_sensor",
         )
-
-        _das_lookup = lookups.get("das", [])
-        _si_lookup = lookups.get("signal_interfaces", [])
-
-        if scalar_ingest_mode == _MODE_TAGLESS:
-            col_das, col_equip, col_si = st.columns(3)
-            with col_das:
-                if _das_lookup:
-                    _das_names_tl = [d["name"] for d in _das_lookup]
-                    _sel_das_tl = select_or_none(
-                        "DAS",
-                        _das_names_tl,
-                        key=f"{key_prefix}_das_name_tagless",
-                        help=_HELP_DAS,
-                    )
-                    scalar_das_name = _sel_das_tl or ""
-                else:
-                    scalar_das_name = st.text_input(
-                        "DAS name",
-                        value="DirectConnect",
-                        key=f"{key_prefix}_das_name_tagless",
-                        help=_HELP_DAS,
-                    )
-            with col_equip:
-                equipment_options = [
-                    {"id": e["equipment_id"], "label": e["identifier"], "model_id": e.get("model_id")}
-                    for e in equipment_lookup
-                ]
-                equipment_labels = [opt["label"] for opt in equipment_options]
-                selected_equipment_label = select_or_none(
-                    "Equipment",
-                    equipment_labels,
-                    key=f"{key_prefix}_equipment_tagless",
-                    help="Physical instrument this channel is directly connected to",
-                )
-            with col_si:
-                scalar_signal_interface_name = _signal_interface_field(
-                    key_prefix, "tagless", _das_lookup, _si_lookup, scalar_das_name
-                )
-            scalar_equipment_name = selected_equipment_label
-            _scalar_model_id = next(
-                (o["model_id"] for o in equipment_options if o["label"] == selected_equipment_label),
-                None,
-            )
-            scalar_tag = None
-            scalar_channel_role = None
-        else:
-            col_das, col_tag, col_spt = st.columns(3)
-            with col_das:
-                if _das_lookup:
-                    _das_names_tg = [d["name"] for d in _das_lookup]
-                    _sel_das_tg = select_or_none(
-                        "DAS",
-                        _das_names_tg,
-                        key=f"{key_prefix}_das_name_tagged",
-                        help=_HELP_DAS,
-                    )
-                    scalar_das_name = _sel_das_tg or ""
-                else:
-                    scalar_das_name = st.text_input(
-                        "DAS name",
-                        value="",
-                        placeholder="e.g. SCADA_OPC",
-                        key=f"{key_prefix}_das_name_tagged",
-                        help=_HELP_DAS,
-                    )
-            with col_tag:
-                scalar_tag = st.text_input(
-                    "Tag",
-                    value="",
-                    placeholder="e.g. PLC1.pH_sensor",
-                    key=f"{key_prefix}_tag",
-                    help=_HELP_TAG,
-                )
-            with col_spt:
-                scalar_channel_role = st.selectbox(
-                    "Channel role",
-                    options=["value", "status", "alarm", "uncertainty"],
-                    index=0,
-                    key=f"{key_prefix}_channel_role",
-                    help=_HELP_CHANNEL_ROLE,
-                )
-            scalar_equipment_name = None
-            scalar_signal_interface_name = _signal_interface_field(
-                key_prefix, "tagged", _das_lookup, _si_lookup, scalar_das_name
-            )
-            _scalar_model_id = None
-
-        scalar_parameter_name, scalar_unit_name = _parameter_unit_selects(
-            key_prefix, parameters_lookup, units_lookup, _scalar_model_id
+        parameter_name, unit_name = _parameter_unit_selects(
+            key_prefix, parameters_lookup, units_lookup, identity["model_id"]
         )
-
         col4, col5 = st.columns(2)
         with col4:
-            st.markdown(f"**Data Provenance:** {sensor_provenance_name}")
-            scalar_data_provenance_id = 1
+            st.markdown(f"**Data Provenance:** {provenance_name}")
         with col5:
-            processing_options = kind_options(processing_degrees_lookup, "operation_kind_id")
-            processing_labels = [opt["label"] for opt in processing_options]
-            selected_processing_label = st.selectbox(
-                "Processing Degree",
-                options=processing_labels,
-                index=0,
-                help=_HELP_PROCESSING or "Auto-created if new channel",
-                key=f"{key_prefix}_processing",
+            render_processing_degree_select(
+                key_prefix,
+                processing_degrees_lookup,
+                help_text=HELP_PROCESSING or "Auto-created if new channel",
             )
-            _describe_option(processing_options, selected_processing_label)
 
-    # Data Input
-    with st.container(border=True):
-        st.subheader("Data")
-
-        scalar_input_mode = st.radio(
-            "Input method",
-            ["Paste CSV", "Upload CSV file"],
-            horizontal=True,
-            key=f"{key_prefix}_input_mode",
-            help=_HELP_INPUT_METHOD,
-        )
-
-        scalar_raw_csv = ""
-        if scalar_input_mode == "Paste CSV":
-            scalar_raw_csv = st.text_area(
-                "Paste CSV data",
-                placeholder="""timestamp,value,quality_code
+    raw_csv = render_csv_input_block(
+        key_prefix=key_prefix,
+        placeholder="""timestamp,value,quality_code
 2024-01-15T08:00:00,7.42,
 2024-01-15T08:15:00,7.45,
 2024-01-15T08:30:00,7.51,""",
-                height=200,
-                key=f"{key_prefix}_text_area",
-                help="One row per observation: timestamp, value, optional quality_code. Rows that fail to parse are listed and skipped.",
-            )
-            st.caption("ISO timestamps (YYYY-MM-DDTHH:MM:SS). quality_code column optional.")
-        else:
-            uploaded = st.file_uploader(
-                "Choose CSV file",
-                type=["csv"],
-                key=f"{key_prefix}_file_uploader",
-                help=_HELP_CSV_UPLOAD,
-            )
-            if uploaded is not None:
-                scalar_raw_csv = uploaded.read().decode("utf-8")
-
-    def parse_scalar_csv(csv_text: str) -> tuple[list[dict], list[dict]]:
-        valid_rows: list[dict] = []
-        errors: list[dict] = []
-        if not csv_text.strip():
-            return valid_rows, errors
-        csv_text = csv_text.lstrip("\ufeff")
-        try:
-            reader = csv.reader(StringIO(csv_text))
-            rows = list(reader)
-            if not rows:
-                return valid_rows, errors
-            start_idx = 0
-            first_cell = rows[0][0].strip().lower() if rows[0] else ""
-            if first_cell in {"timestamp", "datetime", "time", "date"}:
-                start_idx = 1
-            for idx, row in enumerate(rows[start_idx:], start=start_idx + 1):
-                if not row or all(cell.strip() == "" for cell in row):
-                    continue
-                try:
-                    if len(row) < 2:
-                        errors.append({"row": idx, "error": "Insufficient columns (need at least timestamp, value)"})
-                        continue
-                    timestamp_str = row[0].strip()
-                    value_str = row[1].strip()
-                    quality_code_str = row[2].strip() if len(row) > 2 else ""
-                    try:
-                        timestamp = datetime.fromisoformat(timestamp_str)
-                    except ValueError:
-                        errors.append({"row": idx, "error": f"Invalid timestamp format: {timestamp_str}"})
-                        continue
-                    if value_str == "":
-                        value: float | None = None
-                    else:
-                        try:
-                            value = float(value_str)
-                        except ValueError:
-                            errors.append({"row": idx, "error": f"Invalid numeric value: {value_str}"})
-                            continue
-                    if quality_code_str == "":
-                        quality_code: int | None = None
-                    else:
-                        try:
-                            quality_code = int(quality_code_str)
-                        except ValueError:
-                            errors.append({"row": idx, "error": f"Invalid quality code: {quality_code_str}"})
-                            continue
-                    valid_rows.append({"timestamp": timestamp, "value": value, "quality_code": quality_code})
-                except Exception as e:
-                    errors.append({"row": idx, "error": str(e)})
-        except Exception as e:
-            errors.append({"row": 0, "error": f"CSV parsing error: {str(e)}"})
-        return valid_rows, errors
+        text_help="One row per observation: timestamp, value, optional quality_code. Rows that fail to parse are listed and skipped.",
+        caption="ISO timestamps (YYYY-MM-DDTHH:MM:SS). quality_code column optional.",
+    )
 
     last_raw_key = f"{key_prefix}_last_raw_csv"
     parsed_key = f"{key_prefix}_parsed_rows"
     errors_key = f"{key_prefix}_parse_errors"
 
-    if scalar_raw_csv.strip():
+    if raw_csv.strip():
         if (
             st.button("Preview", type="secondary", key=f"{key_prefix}_preview_btn")
-            or scalar_raw_csv != st.session_state.get(last_raw_key, "")
+            or raw_csv != st.session_state.get(last_raw_key, "")
         ):
-            valid_rows, parse_errors = parse_scalar_csv(scalar_raw_csv)
+            valid_rows, parse_errors = parse_scalar_csv(raw_csv)
             st.session_state[parsed_key] = valid_rows
             st.session_state[errors_key] = parse_errors
-            st.session_state[last_raw_key] = scalar_raw_csv
+            st.session_state[last_raw_key] = raw_csv
 
-    # Timezone selector for CSV data (entries may be in local time)
-    source_tz = timezone_selector(
-        key=f"{key_prefix}_csv_timezone",
-        label="CSV timezone",
-    )
+    source_tz = timezone_selector(key=f"{key_prefix}_csv_timezone", label="CSV timezone")
 
     if st.session_state.get(parsed_key) or st.session_state.get(errors_key):
         if st.session_state.get(errors_key):
@@ -449,80 +279,24 @@ def scalar_ingest_block(
 
     st.markdown("---")
 
-    scalar_valid_rows = st.session_state.get(parsed_key, [])
-    if scalar_ingest_mode == _MODE_TAGLESS:
-        scalar_required = {
-            "DAS": scalar_das_name,
-            "Equipment": scalar_equipment_name,
-            "Signal interface": scalar_signal_interface_name,
-            "Parameter": scalar_parameter_name,
-            "Unit": scalar_unit_name,
-        }
-    else:
-        scalar_required = {
-            "DAS name": scalar_das_name,
-            "Tag": scalar_tag,
-            "Signal interface": scalar_signal_interface_name,
-            "Parameter": scalar_parameter_name,
-            "Unit": scalar_unit_name,
-        }
-    has_required = all(scalar_required.values())
-    missing_hint = _missing_hint(scalar_required)
-    submit_disabled = len(scalar_valid_rows) == 0 or not has_required
-
-    if not has_required and len(scalar_valid_rows) > 0:
-        st.info(missing_hint)
-
-    if st.button(
-        "Submit to Database",
-        disabled=submit_disabled,
-        type="primary",
-        key=f"{key_prefix}_submit_btn",
-    ):
-        values_payload = [
-            {
-                "timestamp": r["timestamp"].replace(tzinfo=source_tz).astimezone(timezone.utc).isoformat(),
-                "value": r["value"],
-                "quality_code": r["quality_code"],
-            }
-            for r in scalar_valid_rows
-        ]
-        try:
-            with st.spinner("Submitting..."):
-                _strict = bool(lookups.get("das"))
-                if scalar_ingest_mode == _MODE_TAGLESS:
-                    payload = {
-                        "das_name": scalar_das_name,
-                        "equipment_name": scalar_equipment_name,
-                        "signal_interface_name": scalar_signal_interface_name,
-                        "parameter_name": scalar_parameter_name,
-                        "unit_name": scalar_unit_name,
-                        "data_provenance_kind_id": scalar_data_provenance_id,
-                        "strict": _strict,
-                        "values": values_payload,
-                    }
-                    result = submit_fn("tagless", payload)
-                else:
-                    payload = {
-                        "das_name": scalar_das_name,
-                        "tag": scalar_tag,
-                        "signal_interface_name": scalar_signal_interface_name,
-                        "channel_kind": scalar_channel_role,
-                        "parameter_name": scalar_parameter_name,
-                        "unit_name": scalar_unit_name,
-                        "data_provenance_kind_id": scalar_data_provenance_id,
-                        "strict": _strict,
-                        "values": values_payload,
-                    }
-                    result = submit_fn("tagged", payload)
-            st.success(
-                f"Ingested {result['rows_written']} rows into channel **{result['channel_id']}**"
-            )
-            st.session_state[parsed_key] = []
-            st.session_state[errors_key] = []
-            st.session_state[last_raw_key] = ""
-        except APIError as e:
-            st.error(f"Ingest failed: {e.message}")
+    valid_rows = st.session_state.get(parsed_key, [])
+    required = _required_fields_for_identity(identity, parameter_name, unit_name)
+    _submit_tabular_block(
+        key_prefix=key_prefix,
+        lookups=lookups,
+        identity=identity,
+        parameter_name=parameter_name,
+        unit_name=unit_name,
+        valid_items=valid_rows,
+        required=required,
+        parsed_key=parsed_key,
+        errors_key=errors_key,
+        last_raw_key=last_raw_key,
+        items_key="values",
+        build_items_fn=lambda rows: build_scalar_values_payload(rows, source_tz),
+        submit_fn=submit_fn,
+        success_prefix="",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -538,154 +312,35 @@ def vector_ingest_block(
     context: Context = "sensor",
 ) -> None:
     """Render the vector / spectral ingest UI and submit via ``submit_fn(mode, payload)``."""
-    _ensure_state(key_prefix, "parsed", "parse_errors")
+    del context
+    ensure_state(key_prefix, "parsed", "parse_errors")
 
-    equipment_lookup = lookups["equipment"]
     parameters_lookup = lookups["parameters"]
     units_lookup = lookups["units"]
     axes_lookup = lookups["binning_axes"]
     processing_degrees_lookup = lookups["operation_kinds"]
-    sensor_provenance_name = _sensor_provenance_name(lookups)
+    provenance_name = sensor_provenance_name(lookups)
 
     with st.container(border=True):
         st.subheader("Channel Identity")
-
-        vector_ingest_mode = st.radio(
-            "Ingest mode",
-            [_MODE_TAGLESS, _MODE_TAGGED],
-            horizontal=True,
-            key=f"{key_prefix}_ingest_mode",
-            help=_HELP_INGEST_MODE,
+        identity = render_channel_identity_header(
+            key_prefix=key_prefix,
+            lookups=lookups,
+            tag_placeholder="e.g. PLC1.PSD_sensor",
         )
-
-        _das_lookup = lookups.get("das", [])
-        _si_lookup = lookups.get("signal_interfaces", [])
-
-        if vector_ingest_mode == _MODE_TAGLESS:
-            col_das, col_equip, col_si = st.columns(3)
-            with col_das:
-                if _das_lookup:
-                    _das_names_tl = [d["name"] for d in _das_lookup]
-                    _sel_das_tl = select_or_none(
-                        "DAS",
-                        _das_names_tl,
-                        key=f"{key_prefix}_das_name_tagless",
-                        help=_HELP_DAS,
-                    )
-                    vector_das_name = _sel_das_tl or ""
-                else:
-                    vector_das_name = st.text_input(
-                        "DAS name",
-                        value="DirectConnect",
-                        key=f"{key_prefix}_das_name_tagless",
-                        help=_HELP_DAS,
-                    )
-            with col_equip:
-                equipment_options = [
-                    {"id": e["equipment_id"], "label": e["identifier"], "model_id": e.get("model_id")}
-                    for e in equipment_lookup
-                ]
-                equipment_labels = [opt["label"] for opt in equipment_options]
-                selected_equipment_label = select_or_none(
-                    "Equipment",
-                    equipment_labels,
-                    key=f"{key_prefix}_equipment_tagless",
-                    help="Physical instrument this channel is directly connected to",
-                )
-            with col_si:
-                vector_signal_interface_name = _signal_interface_field(
-                    key_prefix, "tagless", _das_lookup, _si_lookup, vector_das_name
-                )
-            vector_equipment_name = selected_equipment_label
-            _vector_model_id = next(
-                (o["model_id"] for o in equipment_options if o["label"] == selected_equipment_label),
-                None,
-            )
-            vector_tag = None
-            vector_channel_role = None
-        else:
-            col_das, col_tag, col_spt = st.columns(3)
-            with col_das:
-                if _das_lookup:
-                    _das_names_tg = [d["name"] for d in _das_lookup]
-                    _sel_das_tg = select_or_none(
-                        "DAS",
-                        _das_names_tg,
-                        key=f"{key_prefix}_das_name_tagged",
-                        help=_HELP_DAS,
-                    )
-                    vector_das_name = _sel_das_tg or ""
-                else:
-                    vector_das_name = st.text_input(
-                        "DAS name",
-                        value="",
-                        placeholder="e.g. SCADA_OPC",
-                        key=f"{key_prefix}_das_name_tagged",
-                        help=_HELP_DAS,
-                    )
-            with col_tag:
-                vector_tag = st.text_input(
-                    "Tag",
-                    value="",
-                    placeholder="e.g. PLC1.PSD_sensor",
-                    key=f"{key_prefix}_tag",
-                    help=_HELP_TAG,
-                )
-            with col_spt:
-                vector_channel_role = st.selectbox(
-                    "Channel role",
-                    options=["value", "status", "alarm", "uncertainty"],
-                    index=0,
-                    key=f"{key_prefix}_channel_role",
-                    help=_HELP_CHANNEL_ROLE,
-                )
-            vector_equipment_name = None
-            vector_signal_interface_name = _signal_interface_field(
-                key_prefix, "tagged", _das_lookup, _si_lookup, vector_das_name
-            )
-            _vector_model_id = None
-
-        vector_parameter_name, vector_unit_name = _parameter_unit_selects(
-            key_prefix, parameters_lookup, units_lookup, _vector_model_id
+        parameter_name, unit_name = _parameter_unit_selects(
+            key_prefix, parameters_lookup, units_lookup, identity["model_id"]
         )
-
         col4, col5, col6 = st.columns(3)
         with col4:
-            st.markdown(f"**Data Provenance:** {sensor_provenance_name}")
-            vector_data_provenance_id = 1
+            st.markdown(f"**Data Provenance:** {provenance_name}")
         with col5:
-            processing_options = kind_options(processing_degrees_lookup, "operation_kind_id")
-            processing_labels = [opt["label"] for opt in processing_options]
-            selected_processing_label = st.selectbox(
-                "Processing Degree",
-                options=processing_labels,
-                index=0,
-                key=f"{key_prefix}_processing",
-                help=_HELP_PROCESSING,
-            )
-            _describe_option(processing_options, selected_processing_label)
+            render_processing_degree_select(key_prefix, processing_degrees_lookup)
         with col6:
-            axis_options = [
-                {
-                    "id": a["value_binning_axis_id"],
-                    "label": f"{a['name']} ({a['number_of_bins']} bins)",
-                }
-                for a in axes_lookup
-            ]
-            axis_labels = [opt["label"] for opt in axis_options]
-            selected_axis_label = select_or_none(
+            vector_axis_id, vector_n_bins = render_axis_select(
                 "Spectral / Distribution Axis",
-                axis_labels,
-                key=f"{key_prefix}_axis",
-                help=_HELP_AXIS,
-            )
-            vector_axis_id = next(
-                (opt["id"] for opt in axis_options if opt["label"] == selected_axis_label),
-                None,
-            )
-            vector_n_bins = next(
-                (a["number_of_bins"] for a in axes_lookup if a["value_binning_axis_id"] == vector_axis_id),
-                0,
+                f"{key_prefix}_axis",
+                axes_lookup,
             )
 
     if vector_axis_id and vector_n_bins > 0:
@@ -694,99 +349,27 @@ def vector_ingest_block(
             f"({vector_n_bins} value columns). First row may be a header."
         )
 
-    with st.container(border=True):
-        st.subheader("Data")
-        vector_input_mode = st.radio(
-            "Input method",
-            ["Paste CSV", "Upload CSV file"],
-            horizontal=True,
-            key=f"{key_prefix}_input_mode",
-            help=_HELP_INPUT_METHOD,
-        )
-        vector_raw_csv = ""
-        if vector_input_mode == "Paste CSV":
-            vector_raw_csv = st.text_area(
-                "Paste CSV data",
-                placeholder="""timestamp,bin_0,bin_1,...
+    raw_csv = render_csv_input_block(
+        key_prefix=key_prefix,
+        placeholder="""timestamp,bin_0,bin_1,...
 2024-01-15T08:00:00,0.1,0.2,0.3,...
 2024-01-15T08:15:00,0.15,0.25,0.35,...""",
-                height=200,
-                key=f"{key_prefix}_text_area",
-                help="One row per observation: timestamp then one value per bin of the selected axis. Missing bins are padded with blanks, extra ones are truncated.",
-            )
-        else:
-            uploaded = st.file_uploader(
-                "Choose CSV file",
-                type=["csv"],
-                key=f"{key_prefix}_file_uploader",
-                help=_HELP_CSV_UPLOAD,
-            )
-            if uploaded is not None:
-                vector_raw_csv = uploaded.read().decode("utf-8")
-
-    def parse_vector_csv(csv_text: str, expected_bins: int) -> tuple[list[dict], list[str]]:
-        observations: list[dict] = []
-        errors: list[str] = []
-        if not csv_text.strip():
-            return observations, errors
-        csv_text = csv_text.lstrip("﻿")
-        try:
-            reader = csv.reader(StringIO(csv_text))
-            rows = list(reader)
-            if not rows:
-                return observations, errors
-            start_idx = 0
-            first_cell = rows[0][0].strip() if rows[0] else ""
-            try:
-                datetime.fromisoformat(first_cell)
-            except ValueError:
-                start_idx = 1
-            for idx, row in enumerate(rows[start_idx:], start=start_idx + 1):
-                if not row or all(cell.strip() == "" for cell in row):
-                    continue
-                try:
-                    timestamp_str = row[0].strip()
-                    try:
-                        timestamp = datetime.fromisoformat(timestamp_str)
-                    except ValueError:
-                        errors.append(f"Row {idx}: Invalid timestamp format: {timestamp_str}")
-                        continue
-                    values: list[float | None] = []
-                    for val_str in row[1:]:
-                        val_str = val_str.strip()
-                        if val_str == "":
-                            values.append(None)
-                        else:
-                            try:
-                                values.append(float(val_str))
-                            except ValueError:
-                                errors.append(f"Row {idx}: Invalid numeric value: {val_str}")
-                                values.append(None)
-                    while len(values) < expected_bins:
-                        values.append(None)
-                    if len(values) > expected_bins:
-                        values = values[:expected_bins]
-                        errors.append(f"Row {idx}: Extra values truncated to {expected_bins} bins")
-                    observations.append({"timestamp": timestamp, "bin_values": values, "quality_code": None})
-                except Exception as e:
-                    errors.append(f"Row {idx}: {str(e)}")
-        except Exception as e:
-            errors.append(f"CSV parsing error: {str(e)}")
-        return observations, errors
+        text_help="One row per observation: timestamp then one value per bin of the selected axis. Missing bins are padded with blanks, extra ones are truncated.",
+    )
 
     last_raw_key = f"{key_prefix}_last_raw_csv"
     parsed_key = f"{key_prefix}_parsed"
     errors_key = f"{key_prefix}_parse_errors"
 
-    if vector_raw_csv.strip() and vector_axis_id:
+    if raw_csv.strip() and vector_axis_id:
         if (
             st.button("Preview", type="secondary", key=f"{key_prefix}_preview_btn")
-            or vector_raw_csv != st.session_state.get(last_raw_key, "")
+            or raw_csv != st.session_state.get(last_raw_key, "")
         ):
-            observations, parse_errors = parse_vector_csv(vector_raw_csv, vector_n_bins)
+            observations, parse_errors = parse_vector_csv(raw_csv, vector_n_bins)
             st.session_state[parsed_key] = observations
             st.session_state[errors_key] = parse_errors
-            st.session_state[last_raw_key] = vector_raw_csv
+            st.session_state[last_raw_key] = raw_csv
 
     if st.session_state.get(parsed_key) or st.session_state.get(errors_key):
         if st.session_state.get(errors_key):
@@ -810,91 +393,28 @@ def vector_ingest_block(
             )
 
     st.markdown("---")
+    source_tz = timezone_selector(key=f"{key_prefix}_csv_timezone", label="CSV timezone")
 
-    # Timezone selector for CSV data
-    source_tz = timezone_selector(
-        key=f"{key_prefix}_csv_timezone",
-        label="CSV timezone",
+    valid_obs = st.session_state.get(parsed_key, [])
+    required = _required_fields_for_identity(
+        identity, parameter_name, unit_name, {"Axis": vector_axis_id}
     )
-
-    vector_valid_obs = st.session_state.get(parsed_key, [])
-    if vector_ingest_mode == _MODE_TAGLESS:
-        vector_required = {
-            "DAS": vector_das_name,
-            "Equipment": vector_equipment_name,
-            "Signal interface": vector_signal_interface_name,
-            "Parameter": vector_parameter_name,
-            "Unit": vector_unit_name,
-            "Axis": vector_axis_id,
-        }
-    else:
-        vector_required = {
-            "DAS name": vector_das_name,
-            "Tag": vector_tag,
-            "Signal interface": vector_signal_interface_name,
-            "Parameter": vector_parameter_name,
-            "Unit": vector_unit_name,
-            "Axis": vector_axis_id,
-        }
-    has_required = all(vector_required.values())
-    submit_disabled = len(vector_valid_obs) == 0 or not has_required
-
-    if not has_required and len(vector_valid_obs) > 0:
-        st.info(_missing_hint(vector_required))
-
-    if st.button(
-        "Submit to Database",
-        disabled=submit_disabled,
-        type="primary",
-        key=f"{key_prefix}_submit_btn",
-    ):
-        observations_payload = [
-            {
-                "timestamp": obs["timestamp"].replace(tzinfo=source_tz).astimezone(timezone.utc).isoformat(),
-                "bin_values": obs["bin_values"],
-                "quality_code": obs["quality_code"],
-            }
-            for obs in vector_valid_obs
-        ]
-        _strict = bool(lookups.get("das"))
-        if vector_ingest_mode == _MODE_TAGLESS:
-            payload = {
-                "das_name": vector_das_name,
-                "equipment_name": vector_equipment_name,
-                "signal_interface_name": vector_signal_interface_name,
-                "parameter_name": vector_parameter_name,
-                "unit_name": vector_unit_name,
-                "binning_axis_id": vector_axis_id,
-                "data_provenance_kind_id": vector_data_provenance_id,
-                "strict": _strict,
-                "observations": observations_payload,
-            }
-            mode = "tagless"
-        else:
-            payload = {
-                "das_name": vector_das_name,
-                "tag": vector_tag,
-                "signal_interface_name": vector_signal_interface_name,
-                "channel_kind": vector_channel_role,
-                "parameter_name": vector_parameter_name,
-                "unit_name": vector_unit_name,
-                "binning_axis_id": vector_axis_id,
-                "data_provenance_kind_id": vector_data_provenance_id,
-                "strict": _strict,
-                "observations": observations_payload,
-            }
-            mode = "tagged"
-        try:
-            with st.spinner("Submitting..."):
-                result = submit_fn(mode, payload)
-            st.success(
-                f"✅ Ingested {result['rows_written']} rows into channel **{result['channel_id']}**"
-            )
-            st.session_state[parsed_key] = []
-            st.session_state[errors_key] = []
-            st.session_state[last_raw_key] = ""
-        except APIError as e:
-            st.error(f"Ingest failed: {e.message}")
+    _submit_tabular_block(
+        key_prefix=key_prefix,
+        lookups=lookups,
+        identity=identity,
+        parameter_name=parameter_name,
+        unit_name=unit_name,
+        valid_items=valid_obs,
+        required=required,
+        parsed_key=parsed_key,
+        errors_key=errors_key,
+        last_raw_key=last_raw_key,
+        items_key="observations",
+        build_items_fn=lambda obs: build_vector_observations_payload(obs, source_tz),
+        submit_fn=submit_fn,
+        extra_fields={"binning_axis_id": vector_axis_id},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -910,172 +430,41 @@ def matrix_ingest_block(
     context: Context = "sensor",
 ) -> None:
     """Render the matrix / 2D-distribution ingest UI and submit via ``submit_fn(mode, payload)``."""
-    _ensure_state(key_prefix, "parsed", "parse_errors")
+    del context
+    ensure_state(key_prefix, "parsed", "parse_errors")
 
-    equipment_lookup = lookups["equipment"]
     parameters_lookup = lookups["parameters"]
     units_lookup = lookups["units"]
     axes_lookup = lookups["binning_axes"]
     processing_degrees_lookup = lookups["operation_kinds"]
-    sensor_provenance_name = _sensor_provenance_name(lookups)
+    provenance_name = sensor_provenance_name(lookups)
 
     with st.container(border=True):
         st.subheader("Channel Identity")
-        matrix_ingest_mode = st.radio(
-            "Ingest mode",
-            [_MODE_TAGLESS, _MODE_TAGGED],
-            horizontal=True,
-            key=f"{key_prefix}_ingest_mode",
-            help=_HELP_INGEST_MODE,
+        identity = render_channel_identity_header(
+            key_prefix=key_prefix,
+            lookups=lookups,
+            tag_placeholder="e.g. PLC1.PSD_sensor",
         )
-
-        _das_lookup = lookups.get("das", [])
-        _si_lookup = lookups.get("signal_interfaces", [])
-
-        if matrix_ingest_mode == _MODE_TAGLESS:
-            col_das, col_equip, col_si = st.columns(3)
-            with col_das:
-                if _das_lookup:
-                    _das_names_tl = [d["name"] for d in _das_lookup]
-                    _sel_das_tl = select_or_none(
-                        "DAS",
-                        _das_names_tl,
-                        key=f"{key_prefix}_das_name_tagless",
-                        help=_HELP_DAS,
-                    )
-                    matrix_das_name = _sel_das_tl or ""
-                else:
-                    matrix_das_name = st.text_input(
-                        "DAS name",
-                        value="DirectConnect",
-                        key=f"{key_prefix}_das_name_tagless",
-                        help=_HELP_DAS,
-                    )
-            with col_equip:
-                equipment_options = [
-                    {"id": e["equipment_id"], "label": e["identifier"], "model_id": e.get("model_id")}
-                    for e in equipment_lookup
-                ]
-                equipment_labels = [opt["label"] for opt in equipment_options]
-                selected_equipment_label = select_or_none(
-                    "Equipment",
-                    equipment_labels,
-                    key=f"{key_prefix}_equipment_tagless",
-                    help="Physical instrument this channel is directly connected to",
-                )
-            with col_si:
-                matrix_signal_interface_name = _signal_interface_field(
-                    key_prefix, "tagless", _das_lookup, _si_lookup, matrix_das_name
-                )
-            matrix_equipment_name = selected_equipment_label
-            _matrix_model_id = next(
-                (o["model_id"] for o in equipment_options if o["label"] == selected_equipment_label),
-                None,
-            )
-            matrix_tag = None
-            matrix_channel_role = None
-        else:
-            col_das, col_tag, col_spt = st.columns(3)
-            with col_das:
-                if _das_lookup:
-                    _das_names_tg = [d["name"] for d in _das_lookup]
-                    _sel_das_tg = select_or_none(
-                        "DAS",
-                        _das_names_tg,
-                        key=f"{key_prefix}_das_name_tagged",
-                        help=_HELP_DAS,
-                    )
-                    matrix_das_name = _sel_das_tg or ""
-                else:
-                    matrix_das_name = st.text_input(
-                        "DAS name",
-                        value="",
-                        placeholder="e.g. SCADA_OPC",
-                        key=f"{key_prefix}_das_name_tagged",
-                        help=_HELP_DAS,
-                    )
-            with col_tag:
-                matrix_tag = st.text_input(
-                    "Tag",
-                    value="",
-                    placeholder="e.g. PLC1.PSD_sensor",
-                    key=f"{key_prefix}_tag",
-                    help=_HELP_TAG,
-                )
-            with col_spt:
-                matrix_channel_role = st.selectbox(
-                    "Channel role",
-                    options=["value", "status", "alarm", "uncertainty"],
-                    index=0,
-                    key=f"{key_prefix}_channel_role",
-                    help=_HELP_CHANNEL_ROLE,
-                )
-            matrix_equipment_name = None
-            matrix_signal_interface_name = _signal_interface_field(
-                key_prefix, "tagged", _das_lookup, _si_lookup, matrix_das_name
-            )
-            _matrix_model_id = None
-
-        matrix_parameter_name, matrix_unit_name = _parameter_unit_selects(
-            key_prefix, parameters_lookup, units_lookup, _matrix_model_id
+        parameter_name, unit_name = _parameter_unit_selects(
+            key_prefix, parameters_lookup, units_lookup, identity["model_id"]
         )
-
         col4, col5, col6 = st.columns(3)
         with col4:
-            st.markdown(f"**Data Provenance:** {sensor_provenance_name}")
-            matrix_data_provenance_id = 1
+            st.markdown(f"**Data Provenance:** {provenance_name}")
         with col5:
-            processing_options = kind_options(processing_degrees_lookup, "operation_kind_id")
-            processing_labels = [opt["label"] for opt in processing_options]
-            selected_processing_label = st.selectbox(
-                "Processing Degree",
-                options=processing_labels,
-                index=0,
-                key=f"{key_prefix}_processing",
-                help=_HELP_PROCESSING,
-            )
-            _describe_option(processing_options, selected_processing_label)
+            render_processing_degree_select(key_prefix, processing_degrees_lookup)
         with col6:
             st.markdown("&nbsp;")
 
     axis_col1, axis_col2 = st.columns(2)
-    axis_options = [
-        {
-            "id": a["value_binning_axis_id"],
-            "label": f"{a['name']} ({a['number_of_bins']} bins)",
-        }
-        for a in axes_lookup
-    ]
-    axis_labels = [opt["label"] for opt in axis_options]
     with axis_col1:
-        selected_row_axis_label = select_or_none(
-            "Row Axis",
-            axis_labels,
-            key=f"{key_prefix}_row_axis",
-            help=_HELP_AXIS,
-        )
-        matrix_row_axis_id = next(
-            (opt["id"] for opt in axis_options if opt["label"] == selected_row_axis_label),
-            None,
-        )
-        matrix_n_row_bins = next(
-            (a["number_of_bins"] for a in axes_lookup if a["value_binning_axis_id"] == matrix_row_axis_id),
-            0,
+        matrix_row_axis_id, matrix_n_row_bins = render_axis_select(
+            "Row Axis", f"{key_prefix}_row_axis", axes_lookup
         )
     with axis_col2:
-        selected_col_axis_label = select_or_none(
-            "Column Axis",
-            axis_labels,
-            key=f"{key_prefix}_col_axis",
-            help=_HELP_AXIS,
-        )
-        matrix_col_axis_id = next(
-            (opt["id"] for opt in axis_options if opt["label"] == selected_col_axis_label),
-            None,
-        )
-        matrix_n_col_bins = next(
-            (a["number_of_bins"] for a in axes_lookup if a["value_binning_axis_id"] == matrix_col_axis_id),
-            0,
+        matrix_col_axis_id, matrix_n_col_bins = render_axis_select(
+            "Column Axis", f"{key_prefix}_col_axis", axes_lookup
         )
 
     if matrix_row_axis_id and matrix_col_axis_id:
@@ -1085,107 +474,29 @@ def matrix_ingest_block(
             f"(row-major: r0c0, r0c1, ..., r{matrix_n_row_bins - 1}c{matrix_n_col_bins - 1})"
         )
 
-    with st.container(border=True):
-        st.subheader("Data")
-        matrix_input_mode = st.radio(
-            "Input method",
-            ["Paste CSV", "Upload CSV file"],
-            horizontal=True,
-            key=f"{key_prefix}_input_mode",
-            help=_HELP_INPUT_METHOD,
-        )
-        matrix_raw_csv = ""
-        if matrix_input_mode == "Paste CSV":
-            matrix_raw_csv = st.text_area(
-                "Paste CSV data",
-                placeholder=f"""timestamp,r0c0,r0c1,...,r0c{matrix_n_col_bins - 1},r1c0,...
+    raw_csv = render_csv_input_block(
+        key_prefix=key_prefix,
+        placeholder=f"""timestamp,r0c0,r0c1,...,r0c{matrix_n_col_bins - 1},r1c0,...
 2024-01-15T08:00:00,0.1,0.2,...
 2024-01-15T08:15:00,0.15,0.25,...""",
-                height=200,
-                key=f"{key_prefix}_text_area",
-                help="One row per observation: timestamp then the matrix flattened row-major (r0c0, r0c1, ...). Short rows are padded, long ones truncated.",
-            )
-        else:
-            uploaded = st.file_uploader(
-                "Choose CSV file",
-                type=["csv"],
-                key=f"{key_prefix}_file_uploader",
-                help=_HELP_CSV_UPLOAD,
-            )
-            if uploaded is not None:
-                matrix_raw_csv = uploaded.read().decode("utf-8")
-
-    def parse_matrix_csv(csv_text: str, n_rows: int, n_cols: int) -> tuple[list[dict], list[str]]:
-        observations: list[dict] = []
-        errors: list[str] = []
-        expected_values = n_rows * n_cols
-        if not csv_text.strip():
-            return observations, errors
-        csv_text = csv_text.lstrip("﻿")
-        try:
-            reader = csv.reader(StringIO(csv_text))
-            rows = list(reader)
-            if not rows:
-                return observations, errors
-            start_idx = 0
-            first_cell = rows[0][0].strip() if rows[0] else ""
-            try:
-                datetime.fromisoformat(first_cell)
-            except ValueError:
-                start_idx = 1
-            for idx, row in enumerate(rows[start_idx:], start=start_idx + 1):
-                if not row or all(cell.strip() == "" for cell in row):
-                    continue
-                try:
-                    timestamp_str = row[0].strip()
-                    try:
-                        timestamp = datetime.fromisoformat(timestamp_str)
-                    except ValueError:
-                        errors.append(f"Row {idx}: Invalid timestamp format: {timestamp_str}")
-                        continue
-                    values: list[float | None] = []
-                    for val_str in row[1:]:
-                        val_str = val_str.strip()
-                        if val_str == "":
-                            values.append(None)
-                        else:
-                            try:
-                                values.append(float(val_str))
-                            except ValueError:
-                                errors.append(f"Row {idx}: Invalid numeric value: {val_str}")
-                                values.append(None)
-                    if len(values) < expected_values:
-                        while len(values) < expected_values:
-                            values.append(None)
-                        errors.append(f"Row {idx}: Padded with None to reach {expected_values} values")
-                    elif len(values) > expected_values:
-                        values = values[:expected_values]
-                        errors.append(f"Row {idx}: Truncated to {expected_values} values")
-                    matrix = []
-                    for i in range(n_rows):
-                        row_start = i * n_cols
-                        row_end = row_start + n_cols
-                        matrix.append(values[row_start:row_end])
-                    observations.append({"timestamp": timestamp, "matrix": matrix, "quality_code": None})
-                except Exception as e:
-                    errors.append(f"Row {idx}: {str(e)}")
-        except Exception as e:
-            errors.append(f"CSV parsing error: {str(e)}")
-        return observations, errors
+        text_help="One row per observation: timestamp then the matrix flattened row-major (r0c0, r0c1, ...). Short rows are padded, long ones truncated.",
+    )
 
     last_raw_key = f"{key_prefix}_last_raw_csv"
     parsed_key = f"{key_prefix}_parsed"
     errors_key = f"{key_prefix}_parse_errors"
 
-    if matrix_raw_csv.strip() and matrix_row_axis_id and matrix_col_axis_id:
+    if raw_csv.strip() and matrix_row_axis_id and matrix_col_axis_id:
         if (
             st.button("Preview", type="secondary", key=f"{key_prefix}_preview_btn")
-            or matrix_raw_csv != st.session_state.get(last_raw_key, "")
+            or raw_csv != st.session_state.get(last_raw_key, "")
         ):
-            observations, parse_errors = parse_matrix_csv(matrix_raw_csv, matrix_n_row_bins, matrix_n_col_bins)
+            observations, parse_errors = parse_matrix_csv(
+                raw_csv, matrix_n_row_bins, matrix_n_col_bins
+            )
             st.session_state[parsed_key] = observations
             st.session_state[errors_key] = parse_errors
-            st.session_state[last_raw_key] = matrix_raw_csv
+            st.session_state[last_raw_key] = raw_csv
 
     if st.session_state.get(parsed_key) or st.session_state.get(errors_key):
         if st.session_state.get(errors_key):
@@ -1199,8 +510,7 @@ def matrix_ingest_block(
                 row: dict[str, Any] = {"timestamp": obs["timestamp"]}
                 for r in range(matrix_n_row_bins):
                     for c in range(matrix_n_col_bins):
-                        key = f"r{r}c{c}"
-                        row[key] = (
+                        row[f"r{r}c{c}"] = (
                             obs["matrix"][r][c]
                             if r < len(obs["matrix"]) and c < len(obs["matrix"][r])
                             else None
@@ -1214,94 +524,31 @@ def matrix_ingest_block(
             )
 
     st.markdown("---")
+    source_tz = timezone_selector(key=f"{key_prefix}_csv_timezone", label="CSV timezone")
 
-    source_tz = timezone_selector(
-        key=f"{key_prefix}_csv_timezone",
-        label="CSV timezone",
+    valid_obs = st.session_state.get(parsed_key, [])
+    required = _required_fields_for_identity(
+        identity,
+        parameter_name,
+        unit_name,
+        {"Row Axis": matrix_row_axis_id, "Column Axis": matrix_col_axis_id},
     )
-
-    matrix_valid_obs = st.session_state.get(parsed_key, [])
-    if matrix_ingest_mode == _MODE_TAGLESS:
-        matrix_required = {
-            "DAS": matrix_das_name,
-            "Equipment": matrix_equipment_name,
-            "Signal interface": matrix_signal_interface_name,
-            "Parameter": matrix_parameter_name,
-            "Unit": matrix_unit_name,
-            "Row Axis": matrix_row_axis_id,
-            "Column Axis": matrix_col_axis_id,
-        }
-    else:
-        matrix_required = {
-            "DAS name": matrix_das_name,
-            "Tag": matrix_tag,
-            "Signal interface": matrix_signal_interface_name,
-            "Parameter": matrix_parameter_name,
-            "Unit": matrix_unit_name,
-            "Row Axis": matrix_row_axis_id,
-            "Column Axis": matrix_col_axis_id,
-        }
-    has_required = all(matrix_required.values())
-    submit_disabled = len(matrix_valid_obs) == 0 or not has_required
-
-    if not has_required and len(matrix_valid_obs) > 0:
-        st.info(_missing_hint(matrix_required))
-
-    if st.button(
-        "Submit to Database",
-        disabled=submit_disabled,
-        type="primary",
-        key=f"{key_prefix}_submit_btn",
-    ):
-        observations_payload = [
-            {
-                "timestamp": obs["timestamp"].replace(tzinfo=source_tz).astimezone(timezone.utc).isoformat(),
-                "matrix": obs["matrix"],
-                "quality_code": obs["quality_code"],
-            }
-            for obs in matrix_valid_obs
-        ]
-        _strict = bool(lookups.get("das"))
-        if matrix_ingest_mode == _MODE_TAGLESS:
-            payload = {
-                "das_name": matrix_das_name,
-                "equipment_name": matrix_equipment_name,
-                "signal_interface_name": matrix_signal_interface_name,
-                "parameter_name": matrix_parameter_name,
-                "unit_name": matrix_unit_name,
-                "row_axis_id": matrix_row_axis_id,
-                "col_axis_id": matrix_col_axis_id,
-                "data_provenance_kind_id": matrix_data_provenance_id,
-                "strict": _strict,
-                "observations": observations_payload,
-            }
-            mode = "tagless"
-        else:
-            payload = {
-                "das_name": matrix_das_name,
-                "tag": matrix_tag,
-                "signal_interface_name": matrix_signal_interface_name,
-                "channel_kind": matrix_channel_role,
-                "parameter_name": matrix_parameter_name,
-                "unit_name": matrix_unit_name,
-                "row_axis_id": matrix_row_axis_id,
-                "col_axis_id": matrix_col_axis_id,
-                "data_provenance_kind_id": matrix_data_provenance_id,
-                "strict": _strict,
-                "observations": observations_payload,
-            }
-            mode = "tagged"
-        try:
-            with st.spinner("Submitting..."):
-                result = submit_fn(mode, payload)
-            st.success(
-                f"✅ Ingested {result['rows_written']} rows into channel **{result['channel_id']}**"
-            )
-            st.session_state[parsed_key] = []
-            st.session_state[errors_key] = []
-            st.session_state[last_raw_key] = ""
-        except APIError as e:
-            st.error(f"Ingest failed: {e.message}")
+    _submit_tabular_block(
+        key_prefix=key_prefix,
+        lookups=lookups,
+        identity=identity,
+        parameter_name=parameter_name,
+        unit_name=unit_name,
+        valid_items=valid_obs,
+        required=required,
+        parsed_key=parsed_key,
+        errors_key=errors_key,
+        last_raw_key=last_raw_key,
+        items_key="observations",
+        build_items_fn=lambda obs: build_matrix_observations_payload(obs, source_tz),
+        submit_fn=submit_fn,
+        extra_fields={"row_axis_id": matrix_row_axis_id, "col_axis_id": matrix_col_axis_id},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1317,86 +564,22 @@ def image_ingest_block(
     context: Context = "sensor",
     allow_folder: bool = False,
 ) -> None:
-    """Render the image ingest UI and submit via ``submit_fn(**kwargs)``.
+    """Render the image ingest UI and submit via ``submit_fn(**kwargs)``."""
+    del context, allow_folder  # reserved for Wave F3
 
-    ``allow_folder`` is reserved for Wave F3 (lab folder upload with replicate
-    rows); currently a no-op for sensor.
-    """
-    del allow_folder  # reserved for Wave F3
-
-    equipment_lookup = lookups["equipment"]
     parameters_lookup = lookups["parameters"]
     units_lookup = lookups["units"]
-    _das_lookup = lookups.get("das", [])
-    _si_lookup = lookups.get("signal_interfaces", [])
 
     with st.container(border=True):
         st.subheader("Channel Identity")
-
-        img_mode = st.radio(
-            "Ingest mode",
-            [_MODE_TAGGED, _MODE_TAGLESS],
-            horizontal=True,
-            key=f"{key_prefix}_ingest_mode",
-            help=_HELP_INGEST_MODE,
+        identity = render_channel_identity_header(
+            key_prefix=key_prefix,
+            lookups=lookups,
+            tag_placeholder="e.g. PLC1.cam",
+            image_layout=True,
         )
-
-        col_das, col_id, col_si = st.columns(3)
-        with col_das:
-            if _das_lookup:
-                _das_names = [d["name"] for d in _das_lookup]
-                _sel_das = select_or_none(
-                    "DAS",
-                    _das_names,
-                    key=f"{key_prefix}_das",
-                    help=_HELP_DAS,
-                )
-                img_das_name = _sel_das or ""
-            else:
-                img_das_name = st.text_input(
-                    "DAS name",
-                    value="",
-                    placeholder="e.g. SCADA_OPC",
-                    key=f"{key_prefix}_das",
-                    help=_HELP_DAS,
-                )
-
-        with col_id:
-            if img_mode == _MODE_TAGGED:
-                img_tag = st.text_input(
-                    "Tag",
-                    value="",
-                    placeholder="e.g. PLC1.cam",
-                    key=f"{key_prefix}_tag",
-                    help=_HELP_TAG,
-                )
-                img_equipment_name = None
-                _img_model_id = None
-            else:
-                equipment_options = [
-                    {"id": e["equipment_id"], "label": e["identifier"], "model_id": e.get("model_id")}
-                    for e in equipment_lookup
-                ]
-                equipment_labels = [opt["label"] for opt in equipment_options]
-                img_equipment_name = select_or_none(
-                    "Equipment",
-                    equipment_labels,
-                    key=f"{key_prefix}_equipment",
-                    help="Physical instrument this channel is directly connected to",
-                )
-                _img_model_id = next(
-                    (o["model_id"] for o in equipment_options if o["label"] == img_equipment_name),
-                    None,
-                )
-                img_tag = None
-
-        with col_si:
-            img_signal_interface_name = _signal_interface_field(
-                key_prefix, "img", _das_lookup, _si_lookup, img_das_name
-            )
-
         img_parameter_name, img_unit_name = _parameter_unit_selects(
-            key_prefix, parameters_lookup, units_lookup, _img_model_id
+            key_prefix, parameters_lookup, units_lookup, identity["model_id"]
         )
 
     with st.container(border=True):
@@ -1421,9 +604,11 @@ def image_ingest_block(
                 label="Timezone",
                 help="Timezone of the measurement time above. It will be converted to UTC on submit.",
             )
-            img_timestamp = datetime.combine(img_date, img_time).replace(tzinfo=img_source_tz).astimezone(timezone.utc)
+            img_timestamp = (
+                datetime.combine(img_date, img_time).replace(tzinfo=img_source_tz).astimezone(timezone.utc)
+            )
         with col_tz2:
-            st.caption(" ")  # spacer
+            st.caption(" ")
 
     with st.container(border=True):
         st.subheader("Image File")
@@ -1453,8 +638,14 @@ def image_ingest_block(
                 help=describe("ValueImage", "quality_code"),
             )
 
-            if img_mode == _MODE_TAGGED:
-                img_has_required = all([img_das_name, img_tag, img_signal_interface_name, img_parameter_name, img_unit_name])
+            img_das_name = identity["das_name"]
+            img_tag = identity["tag"]
+            img_equipment_name = identity["equipment_name"]
+            img_signal_interface_name = identity["signal_interface_name"]
+            if identity["mode"] == MODE_TAGGED:
+                img_has_required = all(
+                    [img_das_name, img_tag, img_signal_interface_name, img_parameter_name, img_unit_name]
+                )
             else:
                 img_has_required = all(
                     [img_das_name, img_equipment_name, img_signal_interface_name, img_parameter_name, img_unit_name]

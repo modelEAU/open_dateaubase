@@ -71,7 +71,7 @@ def _windowed(series):
     return read
 
 
-def _run(session=None, history=HISTORY, saved=None, interact=None, status="created", series=SERIES):
+def _run(session=None, history=HISTORY, saved=None, interact=None, status="created", series=SERIES, left_out=0, ts_calls=None):
     charts = []
 
     def record(**kwargs):
@@ -81,6 +81,13 @@ def _run(session=None, history=HISTORY, saved=None, interact=None, status="creat
         if equipment_id is not None:
             return {"items": CHANNELS[equipment_id]}
         return {"items": [c for cs in CHANNELS.values() for c in cs if c["parameter_id"] == parameter_id]}
+
+    ts_reader = _windowed(series)
+
+    def track_ts(channel_id, start=None, end=None):
+        if ts_calls is not None:
+            ts_calls.append((channel_id, start, end))
+        return ts_reader(channel_id, start=start, end=end)
 
     with ExitStack() as stack:
         stack.enter_context(patch("app.api_client.list_equipment_lookup", return_value=EQUIPMENT))
@@ -94,15 +101,15 @@ def _run(session=None, history=HISTORY, saved=None, interact=None, status="creat
             )
         )
         stack.enter_context(
-            patch("app.api_client.get_channel_timeseries", side_effect=_windowed(series))
+            patch("app.api_client.get_channel_timeseries", side_effect=track_ts)
         )
         stack.enter_context(
             patch(
                 "app.api_client.put_channel_reconstructed",
-                side_effect=lambda channel_id, payload: (
+                side_effect=lambda channel_id, payload=None: (
                     saved.append((channel_id, payload)) if saved is not None else None
                 )
-                or {"channel_id": 99, "processing_step_id": 7, "rows_written": 2, "status": status},
+                or {"channel_id": 99, "processing_step_id": 7, "rows_written": 2, "left_out": left_out, "status": status},
             )
         )
         stack.enter_context(patch("streamlit_echarts.st_echarts", side_effect=record))
@@ -123,7 +130,7 @@ def test_all_plots_render_in_both_modes():
         "calfoul_error", "calfoul_scatter", "calfoul_tukey", "calfoul_fouling",
         "calfoul_parameters", "calfoul_reconstruction",
     ]
-    at.radio[0].set_value("Fouling drift").run()
+    at, _ = _run(interact=lambda at: at.radio[0].set_value("Fouling drift").run())
     assert not at.exception
 
 
@@ -133,6 +140,7 @@ def test_summary_line_reports_pairs_error_and_total_adjustment():
     assert "2 pairs" in text
     assert "mean error 0.4" in text  # mean of 0.5 and 0.3
     assert "total adjustment -0.5 mg/L over 1 events (estimated from readings)" in text
+    assert any("check-point deltas" in c.value for c in at.caption)
 
 
 def test_another_page_can_preselect_the_equipment_and_channel():
@@ -180,17 +188,30 @@ def _press_save(at):
     at.button(key="calibration_fouling_save_derived").click().run()
 
 
-def test_saving_the_derived_series_sends_the_reconstruction_with_its_parameters():
+def test_saving_the_derived_series_defaults_to_viewed_bounds_without_client_values():
     saved: list = []
-    at, _ = _run(saved=saved, interact=_press_save)
+    ts_calls: list = []
+    picked = (date(2026, 1, 15), date(2026, 2, 15))
+
+    def press_save_and_record(at):
+        ts_calls.clear()
+        _press_save(at)
+
+    at, _ = _run(
+        {"calibration_fouling_range": picked},
+        saved=saved,
+        ts_calls=ts_calls,
+        interact=press_save_and_record,
+    )
     assert not at.exception
     ((channel_id, payload),) = saved
     assert channel_id == 25
-    assert payload["method_parameters"] == {
-        "adjustments": [{"event_id": 4, "basis": "reported"}],
-        "left_out": 0,
-    }
-    assert [v["value"] for v in payload["values"]] == [9.0, 10.0]
+    assert "values" not in payload
+    assert "method_parameters" not in payload
+    assert payload["start"].startswith("2026-01-15T00:00:00")
+    assert payload["end"].startswith("2026-02-15T23:59:59")
+    # Save must not fetch full-history timeseries from the client (only the viewed window on rerun)
+    assert all(start is not None and end is not None for _, start, end in ts_calls)
     assert any("derived channel 99" in s.value for s in at.success)
 
 
@@ -199,29 +220,19 @@ def test_saving_an_unchanged_series_says_it_is_already_up_to_date():
     assert any("already up to date" in s.value for s in at.success)
 
 
-def test_what_is_saved_does_not_depend_on_the_selected_date_range():
-    full_history = HISTORY["events"]
+def test_full_history_checkbox_omits_bounds_so_server_reconstructs_all():
+    saved: list = []
 
-    def history(start, end):
-        if start is None:
-            return HISTORY
-        return {**HISTORY, "events": [e for e in full_history if e["start_datetime"] >= "2026-02-15"]}
+    def check_and_save(at):
+        at.checkbox(key="calibration_fouling_full_history").check().run()
+        _press_save(at)
 
-    narrow = [date(2026, 2, 1), date(2026, 2, 10)]
-    wide = [date(2026, 1, 1), date(2026, 3, 10)]
-    payloads = []
-    for picked in (narrow, wide):
-        saved: list = []
-        _run(
-            {"calibration_fouling_range": tuple(picked)},
-            history=history,
-            saved=saved,
-            interact=_press_save,
-        )
-        payloads.append(saved)
-    assert payloads[0] == payloads[1]
-    ((_, payload),) = payloads[0]
-    assert [v["value"] for v in payload["values"]] == [9.0, 10.0]
+    at, _ = _run(saved=saved, interact=check_and_save)
+    assert not at.exception
+    ((channel_id, payload),) = saved
+    assert channel_id == 25
+    assert "start" not in payload
+    assert "end" not in payload
 
 
 def test_a_curve_that_cannot_be_inverted_is_reported_and_the_page_falls_back_to_as_found():
@@ -254,16 +265,8 @@ def test_the_plot_undoes_calibrations_made_before_the_selected_range():
     assert [v for _, v in reconstruction["options"]["series"][1]["data"]] == [10.0]
 
 
-def test_values_outside_a_curve_range_are_counted_in_the_step_and_in_the_message():
-    bounded = {
-        "input_min": 0.0, "input_max": 5.0,
-        "coefficients": [{"power": 1, "value": 1.0}, {"power": 2, "value": 0.01}],
-    }
-    events = [*HISTORY["events"][:3], {**HISTORY["events"][3], "curve": bounded}]
-    saved: list = []
-    at, _ = _run(history={**HISTORY, "events": events}, saved=saved, interact=_press_save)
-    ((_, payload),) = saved
-    assert payload["method_parameters"]["left_out"] == 1  # 9.5 is beyond what the curve returns over its input range
+def test_values_outside_a_curve_range_are_reported_from_server_response():
+    at, _ = _run(saved=[], interact=_press_save, left_out=1)
     assert any("1 values outside a curve's range" in s.value for s in at.success)
 
 
@@ -340,15 +343,8 @@ def test_overlay_offers_only_non_derived_sensors_in_the_same_unit():
 
 
 def test_both_save_outcomes_report_the_values_left_out():
-    bounded = {
-        "input_min": 0.0, "input_max": 5.0,
-        "coefficients": [{"power": 1, "value": 1.0}, {"power": 2, "value": 0.01}],
-    }
-    events = [*HISTORY["events"][:3], {**HISTORY["events"][3], "curve": bounded}]
     for status in ("created", "unchanged"):
-        at, _ = _run(
-            history={**HISTORY, "events": events}, saved=[], interact=_press_save, status=status
-        )
+        at, _ = _run(saved=[], interact=_press_save, status=status, left_out=1)
         assert any("1 values outside a curve's range" in s.value for s in at.success), status
 
 
@@ -388,3 +384,49 @@ def test_the_first_section_is_named_after_what_the_mode_plots():
     names = [s.value for s in at.subheader]
     assert "Fouling bias over time" in names
     assert "Error over time" not in names
+
+
+def test_windowed_fouling_plot_retains_first_cleaning_from_prior_cleaning():
+    # Cleaning 1 is on 2026-01-01 (before window), Cleaning 2 on 2026-01-11 (inside window).
+    _, charts = _run(
+        {"calibration_fouling_range": (date(2026, 1, 5), date(2026, 2, 5))}
+    )
+    fouling_chart = _chart(charts, "calfoul_fouling")
+    assert fouling_chart["series"][0]["data"] == [[10.0, 2.5], [20.0, 5.0]]
+
+
+def test_page_passes_unit_id_to_parameter_history_and_notes_repeated_loa():
+    transfer_history = {
+        **HISTORY,
+        "unit_id": 5,
+        "events": [
+            _event(
+                1,
+                "Calibration",
+                "2026-01-01T09:00:00",
+                [],
+                {
+                    "input_unit_id": 9,
+                    "input_unit_name": "mV",
+                    "coefficients": [{"power": 0, "value": -20.0}, {"power": 1, "value": 0.1}],
+                },
+            ),
+            _event(
+                2,
+                "Calibration",
+                "2026-02-01T09:00:00",
+                [],
+                {
+                    "input_unit_id": 5,
+                    "input_unit_name": "mg/L",
+                    "coefficients": [{"power": 0, "value": -0.5}, {"power": 1, "value": 1.02}],
+                },
+            ),
+        ],
+    }
+    at, charts = _run(history=transfer_history)
+    assert not at.exception
+    offsets, gains = _parameter_points(charts)
+    assert offsets == [-20.0, -0.5]
+    assert gains == [1.02]  # 0.1 mV transfer sensitivity omitted
+    assert any("Bland & Altman 2007" in c.value for c in at.caption)

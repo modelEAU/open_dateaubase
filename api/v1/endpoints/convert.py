@@ -31,7 +31,7 @@ def _si_unit_label(unit_vector: str | None) -> str:
 
 
 @router.post("/convert", response_model=ConvertResponse)
-def convert_to_si(body: ConvertRequest, conn=Depends(get_db)):
+def convert_to_si(body: ConvertRequest, conn=Depends(get_db, scope="function")):
     unit = lookup_repository.get_unit_by_id(conn, body.unit_id)
     if unit is None:
         raise HTTPException(status_code=404, detail=f"Unit {body.unit_id} not found.")
@@ -50,5 +50,5 @@ def convert_to_si(body: ConvertRequest, conn=Depends(get_db)):
 
 
 @router.get("/units/valid-for/{parameter_id}", response_model=list[UnitOut])
-def units_valid_for_parameter(parameter_id: int, conn=Depends(get_db)):
+def units_valid_for_parameter(parameter_id: int, conn=Depends(get_db, scope="function")):
     return lookup_repository.get_units_valid_for_parameter(conn, parameter_id)

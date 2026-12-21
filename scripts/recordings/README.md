@@ -38,6 +38,6 @@ highlighted, never clicked.
 
 `sb6_record_once.py` records two events through the app and keeps them. Before
 recording, it deletes any event an earlier run recorded (same notes, same start)
-through the API. It reads the API token from `DEMO_API_TOKEN` or from
-`API_SERVICE_TOKEN` in `.env.docker`; `DEMO_API_URL` sets the API address
+through the API. It reads the API token from `DEMO_API_TOKEN`, else from
+`uploads/.dev_service_token` (written by the demo loader); `DEMO_API_URL` sets the API address
 (default `http://localhost:8020/api/v1`).

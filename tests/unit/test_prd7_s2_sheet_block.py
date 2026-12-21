@@ -20,6 +20,8 @@ from streamlit.testing.v1 import AppTest
 
 from app.components.sheet_block import extract_block, read_grids
 
+pytestmark = pytest.mark.usefixtures("empty_sheet_lookups")
+
 REPO = Path(__file__).resolve().parents[2]
 FIXTURE = REPO / "data" / "sample_data" / "CentrEau-COVID_Resultats_Quebec_2022.xlsx"
 SHEET = "QC Data Daily Samples (McGill)"
@@ -171,7 +173,7 @@ def test_csv_falls_back_to_cp1252_when_not_utf8():
 
 
 def test_new_page_sits_beside_the_existing_mapper():
-    home = (REPO / "app" / "Home.py").read_text()
+    home = (REPO / "app" / "Home.py").read_text(encoding="utf-8")
     assert 'sheet_import.py"), title="Import Data (Sheet)"' in home
     assert 'mapper.py"), title="Import Data (Mapper)"' in home
 

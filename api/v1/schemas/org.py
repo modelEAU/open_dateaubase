@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
+
+from .common import UtcDatetimeOut
 
 OrgRole = Literal["admin", "member", "guest"]
 
@@ -37,8 +38,8 @@ class ServiceTokenIn(BaseModel):
 class ServiceTokenOut(BaseModel):
     service_token_id: int
     label: str
-    created_at: datetime
-    revoked_at: Optional[datetime] = None
+    created_at: UtcDatetimeOut
+    revoked_at: Optional[UtcDatetimeOut] = None
 
 
 class ServiceTokenCreated(ServiceTokenOut):

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -10,58 +9,41 @@ from fastapi.responses import Response, FileResponse
 
 from api.config import settings
 from api.database import get_db
+from ..dependencies import get_current_user, owner_or_admin
+from ..schemas.common import UtcDatetime
 from ..schemas.timeseries import TimeseriesOut, QualityCodePatch, BulkQualityCodeResult
-from ..services import timeseries_service
-from ..services.sensor_status_service import SensorStatusService
-from ..repositories.sensor_status_repository import SensorStatusRepository
+from ..services import image_storage, timeseries_service
 from ..repositories import value_repository, channel_repository
+from ..repositories.audit_repository import AuditRepository, audit_actor_kwargs
 
 router = APIRouter()
+_channel_owner = owner_or_admin("Channel", "Stream_ID", "channel_id")
 
 
 @router.get("/{channel_id}", response_model=TimeseriesOut)
 def get_timeseries(
     channel_id: int,
-    from_dt: datetime | None = Query(
+    from_dt: UtcDatetime | None = Query(
         None, alias="from", description="Start of time range (ISO 8601)"
     ),
-    to_dt: datetime | None = Query(
+    to_dt: UtcDatetime | None = Query(
         None, alias="to", description="End of time range (ISO 8601)"
     ),
-    include_status: bool = Query(False, description="Include status band in response"),
     operational_only: bool = Query(
         False, description="Filter to values where sensor was operational"
     ),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Return the time series for a Channel entry, dispatching to the correct value table."""
-    result = timeseries_service.get_timeseries(
+    return timeseries_service.get_timeseries(
         conn, channel_id, from_dt, to_dt, operational_only=operational_only
     )
-
-    if include_status and result:
-        status_repo = SensorStatusRepository(conn)
-        status_service = SensorStatusService(status_repo)
-
-        query_from = from_dt or result.get("from_timestamp")
-        query_to = to_dt or result.get("to_timestamp")
-
-        if query_from and query_to:
-            status_band = status_service.get_timeseries_status_band(
-                channel_id, query_from, query_to
-            )
-
-            if status_band:
-                result["status_band"] = status_band.get("status_intervals", [])
-                result["has_status_data"] = status_band.get("has_status_data", False)
-
-    return result
 
 
 @router.get("/{channel_id}/stats")
 def get_channel_stats(
     channel_id: int,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Return min/max timestamp and observation count without loading data rows."""
     channel = channel_repository.get_channel_by_id(conn, channel_id)
@@ -74,9 +56,9 @@ def get_channel_stats(
 @router.get("/{channel_id}/full-context")
 def get_full_context(
     channel_id: int,
-    from_dt: datetime | None = Query(None, alias="from"),
-    to_dt: datetime | None = Query(None, alias="to"),
-    conn=Depends(get_db),
+    from_dt: UtcDatetime | None = Query(None, alias="from"),
+    to_dt: UtcDatetime | None = Query(None, alias="to"),
+    conn=Depends(get_db, scope="function"),
 ):
     """Return the full context: all processing degrees, equipment events, lineage."""
     return timeseries_service.get_full_context(conn, channel_id, from_dt, to_dt)
@@ -86,9 +68,9 @@ def get_full_context(
 def get_timeseries_by_context(
     equipment_id: int | None = Query(None, description="Equipment ID"),
     parameter_id: int | None = Query(None, description="Parameter ID"),
-    from_dt: datetime | None = Query(None, alias="from"),
-    to_dt: datetime | None = Query(None, alias="to"),
-    conn=Depends(get_db),
+    from_dt: UtcDatetime | None = Query(None, alias="from"),
+    to_dt: UtcDatetime | None = Query(None, alias="to"),
+    conn=Depends(get_db, scope="function"),
 ):
     """Find all time series matching equipment + parameter."""
     return timeseries_service.get_timeseries_by_context(
@@ -100,11 +82,12 @@ def get_timeseries_by_context(
     )
 
 
-@router.patch("/{channel_id}/quality-code", response_model=BulkQualityCodeResult)
+@router.patch("/{channel_id}/quality-code", response_model=BulkQualityCodeResult, dependencies=[Depends(_channel_owner)])
 def bulk_set_quality_code(
     channel_id: int,
     body: QualityCodePatch,
-    conn=Depends(get_db),
+    user: dict = Depends(get_current_user),
+    conn=Depends(get_db, scope="function"),
 ):
     """Bulk-assign a quality code to all value rows for a channel within a time range."""
     channel = channel_repository.get_channel_by_id(conn, channel_id)
@@ -119,6 +102,21 @@ def bulk_set_quality_code(
         to_dt=body.end_time,
         quality_code=body.quality_code_id,
     )
+    AuditRepository(conn).log(
+        action="UPDATE",
+        resource_type="Channel",
+        resource_id=str(channel_id),
+        **audit_actor_kwargs(
+            user,
+            {
+                "channel_id": channel_id,
+                "quality_code_id": body.quality_code_id,
+                "updated_count": updated,
+                "start_time": body.start_time.isoformat(),
+                "end_time": body.end_time.isoformat(),
+            },
+        ),
+    )
     return {"updated_count": updated}
 
 
@@ -128,19 +126,23 @@ def bulk_set_quality_code(
 @router.get("/images/{observation_id}/thumbnail")
 def get_image_thumbnail(
     observation_id: int,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Return the JPEG thumbnail bytes for a stored image (from DB Thumbnail column)."""
     thumbnail = value_repository.get_image_thumbnail(conn, observation_id)
     if thumbnail is None:
         raise HTTPException(status_code=404, detail="Image not found")
-    return Response(content=thumbnail, media_type="image/jpeg")
+    return Response(
+        content=thumbnail,
+        media_type="image/jpeg",
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
 
 
 @router.get("/images/{observation_id}/file")
 def get_image_file(
     observation_id: int,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Return the full-resolution image file for a stored image (from filesystem)."""
     meta = value_repository.get_image_metadata(conn, observation_id)
@@ -148,18 +150,15 @@ def get_image_file(
         raise HTTPException(status_code=404, detail="Image not found")
 
     # storage_path is relative to upload_base_dir (e.g., "images/{channel_id}/{filename}")
-    abs_path = Path(settings.upload_base_dir) / meta["storage_path"]
-    if not abs_path.exists():
+    abs_path = image_storage.resolve_safe_upload_path(
+        Path(settings.upload_base_dir), meta["storage_path"]
+    )
+    if not abs_path.is_file():
         raise HTTPException(status_code=404, detail="Image file not found on disk")
 
-    fmt = (meta["image_format"] or "jpeg").lower()
-    media_type_map = {
-        "jpg": "image/jpeg",
-        "jpeg": "image/jpeg",
-        "png": "image/png",
-        "tiff": "image/tiff",
-        "bmp": "image/bmp",
-        "gif": "image/gif",
-    }
-    media_type = media_type_map.get(fmt, "application/octet-stream")
-    return FileResponse(str(abs_path), media_type=media_type)
+    media_type = image_storage.media_type_for_format(meta.get("image_format"))
+    return FileResponse(
+        str(abs_path),
+        media_type=media_type,
+        headers={"X-Content-Type-Options": "nosniff"},
+    )

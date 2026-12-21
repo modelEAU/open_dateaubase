@@ -14,13 +14,12 @@ Covers:
 
 from __future__ import annotations
 
-from datetime import datetime
-
-import pyodbc
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from api.dialect import IntegrityViolation
 from api.database import get_db
 from ..repositories import control_loop_repository
+from ..schemas.common import UtcDatetime
 from ..schemas.control_loop import (
     ApplicationAtTimeResponse,
     ApplicationOpenRequest,
@@ -71,7 +70,7 @@ def _row_to_app_out(row: dict) -> ControlLoopApplicationOut:
     "",
     response_model=list[ControlLoopOut],
 )
-def list_control_loops(conn=Depends(get_db)):
+def list_control_loops(conn=Depends(get_db, scope="function")):
     """Return all ControlLoops ordered by ID."""
     rows = control_loop_repository.list_control_loops(conn)
     return [_row_to_loop_out(r) for r in rows]
@@ -84,7 +83,7 @@ def list_control_loops(conn=Depends(get_db)):
 )
 def create_control_loop(
     body: ControlLoopCreateRequest,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Create a new ControlLoop.
 
@@ -121,7 +120,7 @@ def create_control_loop(
     "/{loop_id}",
     response_model=ControlLoopOut,
 )
-def get_control_loop(loop_id: int, conn=Depends(get_db)):
+def get_control_loop(loop_id: int, conn=Depends(get_db, scope="function")):
     """Return a ControlLoop by ID."""
     row = control_loop_repository.get_control_loop(conn, loop_id)
     if row is None:
@@ -138,7 +137,7 @@ def get_control_loop(loop_id: int, conn=Depends(get_db)):
     "/{loop_id}/ports",
     response_model=ControlLoopPortsResponse,
 )
-def list_loop_ports(loop_id: int, conn=Depends(get_db)):
+def list_loop_ports(loop_id: int, conn=Depends(get_db, scope="function")):
     """Return all Channels associated with a ControlLoop."""
     if control_loop_repository.get_control_loop(conn, loop_id) is None:
         raise HTTPException(status_code=404, detail=f"ControlLoop {loop_id} not found.")
@@ -166,7 +165,7 @@ def list_loop_ports(loop_id: int, conn=Depends(get_db)):
 def add_port(
     loop_id: int,
     body: ControlLoopPortAddRequest,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Associate a Stream (sensor Channel or lab AnalysisSeries) with a ControlLoop.
 
@@ -197,7 +196,9 @@ def add_port(
             stream_id=body.stream_id,
             role_id=role_id,
         )
-    except pyodbc.IntegrityError as exc:
+    except IntegrityViolation as exc:
+        if exc.kind != "unique":
+            raise
         raise HTTPException(
             status_code=409,
             detail=(
@@ -231,7 +232,7 @@ def add_port(
 def open_application(
     loop_id: int,
     body: ApplicationOpenRequest,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Open the first (or next) Application for a ControlLoop.
 
@@ -266,7 +267,7 @@ def open_application(
 def retune(
     loop_id: int,
     body: RetuneRequest,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Record a tuning event: close the active Application and open a new one.
 
@@ -296,7 +297,7 @@ def retune(
     "/{loop_id}/active-application",
     response_model=ControlLoopApplicationOut | None,
 )
-def get_active_application(loop_id: int, conn=Depends(get_db)):
+def get_active_application(loop_id: int, conn=Depends(get_db, scope="function")):
     """Return the currently active Application for a loop, or null if none."""
     if control_loop_repository.get_control_loop(conn, loop_id) is None:
         raise HTTPException(status_code=404, detail=f"ControlLoop {loop_id} not found.")
@@ -312,8 +313,8 @@ def get_active_application(loop_id: int, conn=Depends(get_db)):
 )
 def get_application_at(
     loop_id: int,
-    at: datetime = Query(..., description="UTC datetime for the point-in-time query"),
-    conn=Depends(get_db),
+    at: UtcDatetime = Query(..., description="UTC datetime for the point-in-time query"),
+    conn=Depends(get_db, scope="function"),
 ):
     """Return the Application that was active at the given timestamp.
 
@@ -338,7 +339,7 @@ def get_application_at(
     "/{loop_id}/fallback-chain",
     response_model=FallbackChainResponse,
 )
-def get_fallback_chain(loop_id: int, conn=Depends(get_db)):
+def get_fallback_chain(loop_id: int, conn=Depends(get_db, scope="function")):
     """Return the full fallback chain starting from *loop_id*.
 
     The first element is the loop itself; each subsequent element follows

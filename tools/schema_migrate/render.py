@@ -1,5 +1,6 @@
 """SQL migration script renderer for MSSQL and PostgreSQL."""
 
+import copy
 import re
 from datetime import datetime, timezone
 
@@ -41,6 +42,58 @@ LOGICAL_TYPE_MAP: dict[str, dict[str, str]] = {
 }
 
 
+_DEFAULT_TOKENS: dict[str, dict[str, str]] = {
+    "mssql": {
+        "now_utc": "SYSUTCDATETIME()",
+        "session_org_id": "CAST(SESSION_CONTEXT(N'OrgId') AS int)",
+        "session_user_id": "CAST(SESSION_CONTEXT(N'UserId') AS int)",
+    },
+    "postgres": {
+        "now_utc": "(NOW() AT TIME ZONE 'UTC')",
+        "session_org_id": "NULLIF(current_setting('app.org_id', true), '')::integer",
+        "session_user_id": "NULLIF(current_setting('app.user_id', true), '')::integer",
+    },
+}
+
+
+# convert_to() is only STABLE because its input depends on the server encoding;
+# with the target encoding pinned to UTF8 the result is fixed, so generated
+# columns may use it.
+_POSTGRES_UTF8_SHA256 = (
+    'CREATE OR REPLACE FUNCTION "dbo"."utf8_sha256"(value text) RETURNS bytea\n'
+    "    LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE\n"
+    "    AS $$ SELECT sha256(convert_to(value, 'UTF8')) $$;"
+)
+
+
+def resolve_dialect(value: object, platform: str) -> str:
+    """Resolve a scalar SQL expression or per-dialect mapping to a string."""
+    if value is None:
+        return ""
+    if isinstance(value, dict):
+        if platform not in value:
+            raise ValueError(f"Missing dialect '{platform}' in expression map: {list(value)}")
+        return str(value[platform] or "")
+    return str(value)
+
+
+def resolve_default(default: object, logical_type: str, platform: str) -> str:
+    """Resolve a column default (semantic token, boolean, or scalar) for ``platform``."""
+    if isinstance(default, str) and default in _DEFAULT_TOKENS[platform]:
+        if default == "now_utc" and logical_type == "timestamptz":
+            return "SYSDATETIMEOFFSET()" if platform == "mssql" else "CURRENT_TIMESTAMP"
+        return _DEFAULT_TOKENS[platform][default]
+    if str(default).upper() == "CURRENT_TIMESTAMP":
+        if logical_type == "timestamptz" and platform == "mssql":
+            return "SYSDATETIMEOFFSET()"
+        return "CURRENT_TIMESTAMP"
+    if isinstance(default, bool):
+        if platform == "postgres":
+            return "TRUE" if default else "FALSE"
+        return "1" if default else "0"
+    return str(default)
+
+
 def _q(identifier: str, platform: str) -> str:
     """Quote an SQL identifier for the target platform.
 
@@ -75,7 +128,7 @@ def render_column_type(col: dict, platform: str) -> str:
         if str(max_length).lower() == "max":
             if platform == "mssql":
                 return "NVARCHAR(MAX)"
-            return "VARCHAR(MAX)"
+            return "TEXT"
         return f"{base}({max_length})"
 
     if logical == "decimal":
@@ -88,6 +141,8 @@ def render_column_type(col: dict, platform: str) -> str:
     if logical in ("timestamp", "timestamptz"):
         precision = col.get("precision")
         if precision is not None:
+            if platform == "postgres":
+                precision = min(int(precision), 6)
             return f"{base}({precision})"
         return base
 
@@ -113,14 +168,14 @@ def render_column_def(col: dict, platform: str) -> str:
         SQL fragment suitable for use inside CREATE TABLE or ALTER TABLE ADD.
     """
     nullable = col.get("nullable", True)
-    expression = col.get("computed")
+    expression = resolve_dialect(col.get("computed"), platform)
     if expression:
-        if platform != "mssql":
-            raise ValueError(f"computed column {col['name']} is only supported on mssql")
-        persisted = " PERSISTED" if col.get("persisted") else ""
         not_null = "" if nullable else " NOT NULL"
         declared = render_column_type(col, platform)
-        return f"{_q(col['name'], platform)} AS (CAST({expression} AS {declared})){persisted}{not_null}"
+        if platform == "mssql":
+            persisted = " PERSISTED" if col.get("persisted") else ""
+            return f"{_q(col['name'], platform)} AS (CAST({expression} AS {declared})){persisted}{not_null}"
+        return f"{_q(col['name'], platform)} {declared} GENERATED ALWAYS AS ({expression}) STORED{not_null}"
 
     parts: list[str] = [_q(col["name"], platform), render_column_type(col, platform)]
 
@@ -144,16 +199,8 @@ def render_column_def(col: dict, platform: str) -> str:
 
     default = col.get("default")
     if default is not None:
-        if str(default).upper() == "CURRENT_TIMESTAMP":
-            logical = col.get("logical_type", "")
-            if logical == "timestamptz" and platform == "mssql":
-                parts.append("DEFAULT SYSDATETIMEOFFSET()")
-            else:
-                parts.append("DEFAULT CURRENT_TIMESTAMP")
-        elif isinstance(default, bool):
-            parts.append(f"DEFAULT {1 if default else 0}")
-        else:
-            parts.append(f"DEFAULT {default}")
+        resolved_default = resolve_default(default, col.get("logical_type", ""), platform)
+        parts.append(f"DEFAULT {resolved_default}")
 
     return " ".join(parts)
 
@@ -190,15 +237,16 @@ def _render_create_table(table_name: str, table_dict: dict, platform: str) -> st
     for uq in unique_constraints:
         uq_name = uq.get("name", "")
         uq_cols = ", ".join(_q(c, platform) for c in uq["columns"])
-        col_defs.append(f"    CONSTRAINT {_q(uq_name, platform)} UNIQUE ({uq_cols})")
+        nnd = " NULLS NOT DISTINCT" if (platform == "postgres" and uq.get("nulls_not_distinct")) else ""
+        col_defs.append(f"    CONSTRAINT {_q(uq_name, platform)} UNIQUE{nnd} ({uq_cols})")
 
     for ck in check_constraints:
         ck_name = ck.get("name", "")
-        expr = ck.get("expression", "")
+        expr = resolve_dialect(ck.get("expression"), platform)
         col_defs.append(f"    CONSTRAINT {_q(ck_name, platform)} CHECK ({expr})")
 
     body = ",\n".join(col_defs)
-    full_table = _q(f"{schema}.{table_name}", platform) if platform == "postgres" else f"{_q(schema, platform)}.{_q(table_name, platform)}"
+    full_table = f"{_q(schema, platform)}.{_q(table_name, platform)}"
     return f"CREATE TABLE {full_table} (\n{body}\n);"
 
 
@@ -258,9 +306,10 @@ def _render_add_unique(table_name: str, uq: dict, table_dict: dict, platform: st
     tbl = table_dict["table"]
     schema = tbl.get("schema", "dbo")
     cols = ", ".join(_q(c, platform) for c in uq["columns"])
+    nnd = " NULLS NOT DISTINCT" if (platform == "postgres" and uq.get("nulls_not_distinct")) else ""
     return (
         f"ALTER TABLE {_q(schema, platform)}.{_q(table_name, platform)} "
-        f"ADD CONSTRAINT {_q(uq['name'], platform)} UNIQUE ({cols});"
+        f"ADD CONSTRAINT {_q(uq['name'], platform)} UNIQUE{nnd} ({cols});"
     )
 
 
@@ -277,9 +326,10 @@ def _render_drop_unique(table_name: str, uq: dict, table_dict: dict, platform: s
 def _render_add_check(table_name: str, ck: dict, table_dict: dict, platform: str) -> str:
     tbl = table_dict["table"]
     schema = tbl.get("schema", "dbo")
+    expr = resolve_dialect(ck.get("expression"), platform)
     return (
         f"ALTER TABLE {_q(schema, platform)}.{_q(table_name, platform)} "
-        f"ADD CONSTRAINT {_q(ck['name'], platform)} CHECK ({ck.get('expression', '')});"
+        f"ADD CONSTRAINT {_q(ck['name'], platform)} CHECK ({expr});"
     )
 
 
@@ -290,6 +340,57 @@ def _render_drop_check(table_name: str, ck: dict, table_dict: dict, platform: st
         f"ALTER TABLE {_q(schema, platform)}.{_q(table_name, platform)} "
         f"DROP CONSTRAINT {_q(ck['name'], platform)};"
     )
+
+
+def render_no_overlap(table_name: str, rule: dict, table_dict: dict, platform: str) -> str:
+    """Render a ``no_overlap`` rule: no two rows sharing ``partition_by`` have overlapping periods.
+
+    A period runs from its start up to, not including, its end; a NULL end
+    leaves it open. PostgreSQL keeps the rule with an exclusion constraint;
+    SQL Server with a trigger that rejects the write, reading the table under
+    a range lock so two writers can't both miss the other's row.
+    """
+    tbl = table_dict["table"]
+    sch = _q(tbl.get("schema", "dbo"), platform)
+    target = f"{sch}.{_q(table_name, platform)}"
+    start, end = (_q(c, platform) for c in rule["period"])
+    if platform == "postgres":
+        start_type = next(c["logical_type"] for c in tbl["columns"] if c["name"] == rule["period"][0])
+        range_fn = "tstzrange" if start_type == "timestamptz" else "tsrange"
+        parts = [f"{_q(c, platform)} WITH =" for c in rule["partition_by"]]
+        parts.append(f"{range_fn}({start}, {end}) WITH &&")
+        return f"ALTER TABLE {target} ADD CONSTRAINT {_q(rule['name'], platform)} EXCLUDE USING gist ({', '.join(parts)});"
+    same = " AND ".join(f"t.{_q(c, platform)} = i.{_q(c, platform)}" for c in rule["partition_by"])
+    itself = " AND ".join(f"t.{_q(c, platform)} = i.{_q(c, platform)}" for c in tbl["primary_key"])
+    return (
+        f"CREATE OR ALTER TRIGGER {sch}.{_q(rule['name'], platform)} ON {target}\n"
+        "AFTER INSERT, UPDATE\n"
+        "AS\n"
+        "BEGIN\n"
+        "    SET NOCOUNT ON;\n"
+        f"    IF EXISTS (SELECT 1 FROM inserted AS i JOIN {target} AS t WITH (UPDLOCK, HOLDLOCK)\n"
+        f"        ON {same} AND NOT ({itself})\n"
+        f"        WHERE (i.{end} IS NULL OR t.{start} < i.{end}) AND (t.{end} IS NULL OR i.{start} < t.{end}))\n"
+        f"        THROW {RULE_ERROR}, N'The rule \"{rule['name']}\" was broken: {_sql_literal(rule['message'])}', 1;\n"
+        "END;"
+    )
+
+
+def render_drop_no_overlap(table_name: str, rule: dict, table_dict: dict, platform: str) -> str:
+    """Render the drop of :func:`render_no_overlap`'s constraint or trigger."""
+    sch = _q(table_dict["table"].get("schema", "dbo"), platform)
+    if platform == "mssql":
+        return f"DROP TRIGGER IF EXISTS {sch}.{_q(rule['name'], platform)};"
+    return f"ALTER TABLE {sch}.{_q(table_name, platform)} DROP CONSTRAINT IF EXISTS {_q(rule['name'], platform)};"
+
+
+def _no_overlap_rules(table_dict: dict) -> list[dict]:
+    return table_dict["table"].get("no_overlap") or []
+
+
+# The PostgreSQL extension that lets an exclusion constraint compare plain
+# columns for equality next to a range overlap.
+_BTREE_GIST = "CREATE EXTENSION IF NOT EXISTS btree_gist;"
 
 
 def _render_drop_default_constraint(table_name: str, col_name: str, schema: str = "dbo") -> str:
@@ -330,7 +431,7 @@ def _render_delete_seed_rows(
     if not pk or not rows:
         return ""
     schema = tbl.get("schema", "dbo")
-    ids = ", ".join(_render_seed_value(row[pk]) for row in rows if pk in row)
+    ids = ", ".join(_render_seed_value(row[pk], platform) for row in rows if pk in row)
     return (
         f"DELETE FROM {_q(schema, platform)}.{_q(table_name, platform)} "
         f"WHERE {_q(pk, platform)} IN ({ids});"
@@ -343,9 +444,13 @@ def _render_create_index(table_name: str, idx: dict, table_dict: dict, platform:
     idx_name = idx["name"]
     cols = ", ".join(_q(c, platform) for c in idx["columns"])
     unique = "UNIQUE " if idx.get("unique") else ""
-    # Optional filtered/partial index: a raw SQL predicate. Identical syntax
-    # for MSSQL filtered indexes and PostgreSQL partial indexes.
-    where = f" WHERE {idx['filter']}" if idx.get("filter") else ""
+    filter_expr = resolve_dialect(idx.get("filter"), platform)
+    where = f" WHERE {filter_expr}" if filter_expr else ""
+    nnd = (
+        " NULLS NOT DISTINCT"
+        if (platform == "postgres" and idx.get("unique") and idx.get("nulls_not_distinct"))
+        else ""
+    )
 
     if platform == "mssql":
         return (
@@ -354,7 +459,7 @@ def _render_create_index(table_name: str, idx: dict, table_dict: dict, platform:
         )
     return (
         f'CREATE {unique}INDEX "{idx_name}" '
-        f'ON "{schema}"."{table_name}" ({cols}){where};'
+        f'ON "{schema}"."{table_name}" ({cols}){nnd}{where};'
     )
 
 
@@ -507,6 +612,11 @@ def render_migration(
         for ck in cks:
             fwd.append(_render_drop_check(table_name, ck, new_schema[table_name], platform))
 
+    # ── DROP NO-OVERLAP RULE (existing tables) ───────────────────────────────
+    for table_name, rules in diff.dropped_no_overlap.items():
+        for rule in rules:
+            fwd.append(render_drop_no_overlap(table_name, rule, new_schema[table_name], platform))
+
     # ── DROP INDEX ───────────────────────────────────────────────────────────
     for table_name, indexes in diff.dropped_indexes.items():
         for idx in indexes:
@@ -577,6 +687,19 @@ def render_migration(
         for fk in _table_fks(new_schema[table_name]):
             fwd.append(_render_add_fk(table_name, fk, new_schema[table_name], platform))
 
+    # ── ADD NO-OVERLAP RULE (existing tables, then new tables) ───────────────
+    added_rules = [
+        render_no_overlap(table_name, rule, new_schema[table_name], platform)
+        for table_name, rules in [
+            *diff.new_no_overlap.items(),
+            *((t, _no_overlap_rules(new_schema[t])) for t in sorted_new),
+        ]
+        for rule in rules
+    ]
+    if added_rules and platform == "postgres":
+        fwd.append(_BTREE_GIST)
+    fwd += _batches(added_rules, platform)
+
     # ── SEED DATA: insert new vocab rows, delete rows removed from surviving
     #    tables (rows on fully-dropped tables already vanished with the table) ─
     for table_name in _sort_tables_fk_safe(list(diff.new_seed_rows), new_schema):
@@ -595,8 +718,12 @@ def render_migration(
     # ── VIEWS: drop obsolete, then create/alter to their final definition ────
     # CREATE (OR ALTER) VIEW must be the sole statement in its sqlcmd batch on
     # MSSQL, so each one gets wrapped in its own GO...GO block.
+    if old_views:
+        for view_name in sorted(set(diff.dropped_views) | set(diff.altered_views)):
+            if view_name in old_views:
+                fwd += _batches(render_drop_view_triggers(view_name, old_views[view_name], platform), platform)
     if old_views and diff.dropped_views:
-        for view_name in reversed(_order_views_by_dependency(old_views)):
+        for view_name in reversed(_order_views_by_dependency(old_views, platform)):
             if view_name in diff.dropped_views:
                 if platform == "mssql":
                     fwd.append("GO")
@@ -604,13 +731,15 @@ def render_migration(
                 if platform == "mssql":
                     fwd.append("GO")
     if new_views:
-        for view_name in _order_views_by_dependency(new_views):
+        for view_name in _order_views_by_dependency(new_views, platform):
             if view_name in diff.new_views or view_name in diff.altered_views:
                 if platform == "mssql":
                     fwd.append("GO")
                 fwd.append(render_create_view(view_name, new_views[view_name], platform))
                 if platform == "mssql":
                     fwd.append("GO")
+        for view_name in sorted(set(diff.new_views) | set(diff.altered_views)):
+            fwd += _batches(render_view_triggers(view_name, new_views[view_name], platform), platform)
 
     # ── SchemaVersion bookkeeping ─────────────────────────────────────────────
     version_desc = _render_seed_value(description or f"Migration v{from_version} -> v{to_version}")
@@ -664,6 +793,9 @@ def render_migration(
     for table_name, cks in diff.new_check_constraints.items():
         for ck in cks:
             rbk.append(_render_drop_check(table_name, ck, new_schema[table_name], platform))
+    for table_name, rules in diff.new_no_overlap.items():
+        for rule in rules:
+            rbk.append(render_drop_no_overlap(table_name, rule, new_schema[table_name], platform))
 
     # 5. Drop new indexes (on new tables and on existing tables)
     for table_name in sorted_new:
@@ -714,7 +846,6 @@ def render_migration(
             rbk.append(_render_add_check(table_name, ck, new_schema[table_name], platform))
             if platform == "mssql":
                 rbk.append("GO")
-
     # 8. Reverse column type/nullability changes
     for table_name, alterations in diff.altered_columns.items():
         tbl = new_schema[table_name]["table"]
@@ -732,6 +863,17 @@ def render_migration(
                     f'ALTER TABLE "{schema}"."{table_name}" '
                     f'ALTER COLUMN "{col_name}" TYPE {old_type};'
                 )
+
+    # 8a. Re-add no_overlap rules this migration dropped, on their columns as
+    #     they were.
+    rbk += _batches(
+        [
+            render_no_overlap(table_name, rule, (old_schema or new_schema)[table_name], platform)
+            for table_name, rules in diff.dropped_no_overlap.items()
+            for rule in rules
+        ],
+        platform,
+    )
 
     # 9. Drop columns this migration added
     for table_name, cols in diff.new_columns.items():
@@ -762,6 +904,14 @@ def render_migration(
         for table_name in restore_order:
             for fk in _table_fks(old_schema[table_name]):
                 rbk.append(_render_add_fk(table_name, fk, old_schema[table_name], platform))
+        rbk += _batches(
+            [
+                render_no_overlap(table_name, rule, old_schema[table_name], platform)
+                for table_name in restore_order
+                for rule in _no_overlap_rules(old_schema[table_name])
+            ],
+            platform,
+        )
     else:
         for table_name in diff.dropped_tables:
             rbk.append(f"-- TODO: restore dropped table {table_name} manually.")
@@ -784,8 +934,11 @@ def render_migration(
             rbk.append(block)
 
     # 13. Views: undo — drop what forward created, restore old definitions
+    if new_views:
+        for view_name in sorted(set(diff.new_views) | set(diff.altered_views)):
+            rbk += _batches(render_drop_view_triggers(view_name, new_views[view_name], platform), platform)
     if new_views and diff.new_views:
-        for view_name in reversed(_order_views_by_dependency(new_views)):
+        for view_name in reversed(_order_views_by_dependency(new_views, platform)):
             if view_name in diff.new_views:
                 if platform == "mssql":
                     rbk.append("GO")
@@ -793,13 +946,15 @@ def render_migration(
                 if platform == "mssql":
                     rbk.append("GO")
     if old_views:
-        for view_name in _order_views_by_dependency(old_views):
+        for view_name in _order_views_by_dependency(old_views, platform):
             if view_name in diff.altered_views or view_name in diff.dropped_views:
                 if platform == "mssql":
                     rbk.append("GO")
                 rbk.append(render_create_view(view_name, old_views[view_name], platform))
                 if platform == "mssql":
                     rbk.append("GO")
+        for view_name in sorted(set(diff.altered_views) | set(diff.dropped_views)):
+            rbk += _batches(render_view_triggers(view_name, old_views[view_name], platform), platform)
 
     return "\n\n".join(fwd) + "\n", "\n\n".join(rbk) + "\n"
 
@@ -820,6 +975,7 @@ def render_create_script(
         SQL string containing all CREATE TABLE and CREATE INDEX statements,
         plus ALTER TABLE ADD CONSTRAINT for all foreign keys.
     """
+    schema = tenant_keys(schema)
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     lines: list[str] = [
         f"-- Baseline CREATE script for schema v{version}",
@@ -827,6 +983,16 @@ def render_create_script(
         f"-- Generated: {now}",
         "",
     ]
+
+    if platform == "postgres":
+        schemas = sorted({(doc["table"].get("schema") or "dbo") for doc in schema.values()} or {"dbo"})
+        for sch in schemas:
+            lines.append(f"CREATE SCHEMA IF NOT EXISTS {_q(sch, platform)};")
+        lines.append("")
+        lines.append(_POSTGRES_UTF8_SHA256)
+        lines.append("")
+        if any(_no_overlap_rules(doc) for doc in schema.values()):
+            lines += [_BTREE_GIST, ""]
 
     sorted_tables = _sort_tables_fk_safe(sorted(schema.keys()), schema)
 
@@ -846,6 +1012,14 @@ def render_create_script(
         for fk in _table_fks(schema[table_name]):
             lines.append(_render_add_fk(table_name, fk, schema[table_name], platform))
 
+    rules = [
+        render_no_overlap(table_name, rule, schema[table_name], platform)
+        for table_name in sorted_tables
+        for rule in _no_overlap_rules(schema[table_name])
+    ]
+    if rules:
+        lines += ["", "-- Periods that must not overlap", *_batches(rules, platform)]
+
     return "\n".join(lines) + "\n"
 
 
@@ -862,7 +1036,7 @@ def render_create_view(view_name: str, view_dict: dict, platform: str) -> str:
     """
     v = view_dict["view"]
     schema = v.get("schema", "dbo")
-    definition = (v.get("view_definition") or "").strip()
+    definition = resolve_dialect(v.get("view_definition") or v.get("sql"), platform).strip()
 
     full_view = (
         f"[{schema}].[{view_name}]" if platform == "mssql"
@@ -895,7 +1069,155 @@ def render_drop_view(view_name: str, view_dict: dict, platform: str) -> str:
     return f"DROP VIEW {full_view};"
 
 
-def _order_views_by_dependency(views: dict[str, dict]) -> list[str]:
+# SQL Server error number a broken ``must_stay_empty`` or ``no_overlap`` rule
+# raises. On PostgreSQL a broken ``must_stay_empty`` rule raises SQLSTATE 23514
+# (check_violation) naming the view as the constraint, and a ``no_overlap``
+# rule is an exclusion constraint (23P01).
+RULE_ERROR = 51001
+
+
+
+def _guards(view_dict: dict) -> list[dict]:
+    return (view_dict["view"].get("must_stay_empty") or {}).get("checked_on") or []
+
+
+def _guard_trigger_name(view_name: str, table: str) -> str:
+    return f"TR_{table}_{view_name.removeprefix('vw_')}"
+
+
+def _sql_literal(text: str) -> str:
+    return " ".join(text.split()).replace("'", "''")
+
+
+def render_view_triggers(view_name: str, view_dict: dict, platform: str) -> list[str]:
+    """Render the triggers that keep a ``must_stay_empty`` view empty, one statement each.
+
+    The view lists the rows that break a rule spanning several rows or tables.
+    Each table in ``checked_on`` gets a statement-level trigger on its listed
+    events that rejects the statement when the view holds a row sharing the
+    ``match`` columns with a row the statement wrote or removed.
+
+    Two writers must not both miss the other's rows. Each trigger runs after
+    its statement, so a writer already holds its own rows when it checks. SQL
+    Server reads the view under shared row locks held to the end of the
+    transaction: a writer that changes a row the check read waits for it, and
+    a check that reaches a row another writer holds waits for that writer.
+    Range locks would add nothing but would stop writers appending to the
+    same index from going on side by side. PostgreSQL reads a snapshot, so a guard's ``lock`` first takes the locks a conflicting
+    writer also needs, and the check then reads the rows that writer committed.
+
+    Args:
+        view_name: Name of the view.
+        view_dict: Full file-level dict.
+        platform: ``'mssql'`` or ``'postgres'``.
+
+    Returns:
+        The trigger DDL, one batch per entry (empty when the view has no rule).
+    """
+    rule = view_dict["view"].get("must_stay_empty")
+    if not rule:
+        return []
+    sch = view_dict["view"].get("schema", "dbo")
+    view = f"{_q(sch, platform)}.{_q(view_name, platform)}"
+    message = _sql_literal(rule["message"])
+    lock = " WITH (REPEATABLEREAD)" if platform == "mssql" else ""
+    out: list[str] = []
+    for guard in _guards(view_dict):
+        table, events, match = guard["table"], guard["events"], guard["match"]
+        name = _guard_trigger_name(view_name, table)
+        target = f"{_q(sch, platform)}.{_q(table, platform)}"
+        same = " AND ".join(f"c.{_q(col, platform)} = v.{_q(col, platform)}" for col in match)
+
+        # Driven from the rows written, so the check seeks the view by their keys.
+        def touched(rows: str, same: str = same) -> str:
+            return f"SELECT 1 FROM {rows} AS c WHERE EXISTS (SELECT 1 FROM {view} AS v{lock} WHERE {same})"
+
+        if platform == "mssql":
+            checks = [touched("inserted")] if events != ["delete"] else []
+            if events != ["insert"]:
+                checks.append(touched("deleted"))
+            condition = "\n        OR ".join(f"EXISTS ({c})" for c in checks)
+            out.append(
+                f"CREATE OR ALTER TRIGGER {_q(sch, platform)}.{_q(name, platform)} ON {target}\n"
+                f"AFTER {', '.join(e.upper() for e in events)}\n"
+                "AS\n"
+                "BEGIN\n"
+                "    SET NOCOUNT ON;\n"
+                f"    IF {condition}\n"
+                f"        THROW {RULE_ERROR}, N'The rule \"{view_name}\" was broken: {message}', 1;\n"
+                "END;"
+            )
+            continue
+        fn = f"{_q(sch, platform)}.{_q('fn_' + name, platform)}"
+        raise_rule = (
+            f"RAISE EXCEPTION USING ERRCODE = 'check_violation', CONSTRAINT = '{view_name}', "
+            f"MESSAGE = 'The rule \"{view_name}\" was broken: {message}';"
+        )
+        # PL/pgSQL plans an expression whole, so a check reading a transition
+        # table the event lacks sits in its own IF, reached only by events
+        # that have it. The locks come first, in statements of their own, so
+        # the check's snapshot is taken once they are held.
+        take_locks = "".join(
+            f"        {line}\n" for line in resolve_dialect(guard.get("lock"), platform).strip().splitlines()
+        )
+        out.append(
+            f"CREATE OR REPLACE FUNCTION {fn}() RETURNS trigger LANGUAGE plpgsql AS $$\n"
+            "BEGIN\n"
+            "    IF TG_OP <> 'DELETE' THEN\n"
+            f"{take_locks}"
+            f"        IF EXISTS ({touched('inserted')}) THEN\n"
+            f"            {raise_rule}\n"
+            "        END IF;\n"
+            "    END IF;\n"
+            "    IF TG_OP <> 'INSERT' THEN\n"
+            f"        IF EXISTS ({touched('deleted')}) THEN\n"
+            f"            {raise_rule}\n"
+            "        END IF;\n"
+            "    END IF;\n"
+            "    RETURN NULL;\n"
+            "END;\n"
+            "$$;"
+        )
+        transition = {
+            "insert": "NEW TABLE AS inserted",
+            "update": "OLD TABLE AS deleted NEW TABLE AS inserted",
+            "delete": "OLD TABLE AS deleted",
+        }
+        for event in events:
+            out.append(
+                f"CREATE TRIGGER {_q(f'{name}_{event}', platform)} AFTER {event.upper()} ON {target}\n"
+                f"    REFERENCING {transition[event]}\n"
+                f"    FOR EACH STATEMENT EXECUTE FUNCTION {fn}();"
+            )
+    return out
+
+
+def render_drop_view_triggers(view_name: str, view_dict: dict, platform: str) -> list[str]:
+    """Render the drops of :func:`render_view_triggers`' triggers, one statement each."""
+    sch = view_dict["view"].get("schema", "dbo")
+    out: list[str] = []
+    for guard in _guards(view_dict):
+        name = _guard_trigger_name(view_name, guard["table"])
+        if platform == "mssql":
+            out.append(f"DROP TRIGGER IF EXISTS {_q(sch, platform)}.{_q(name, platform)};")
+            continue
+        target = f"{_q(sch, platform)}.{_q(guard['table'], platform)}"
+        out += [f"DROP TRIGGER IF EXISTS {_q(f'{name}_{e}', platform)} ON {target};" for e in guard["events"]]
+        out.append(f"DROP FUNCTION IF EXISTS {_q(sch, platform)}.{_q('fn_' + name, platform)}();")
+    return out
+
+
+def _batches(statements: list[str], platform: str) -> list[str]:
+    """``statements`` as MSSQL batches (each alone between GOs) or as they are."""
+    if platform != "mssql":
+        return statements
+    out: list[str] = []
+    for stmt in statements:
+        out += ["GO", stmt]
+    return out + ["GO"] if out else out
+
+
+def _order_views_by_dependency(views: dict[str, dict], platform: str = "mssql") -> list[str]:
     """View names in creation order: a view that selects from another comes after it.
 
     SQL Server resolves view references at CREATE (OR ALTER) time — there is no
@@ -908,7 +1230,8 @@ def _order_views_by_dependency(views: dict[str, dict]) -> list[str]:
     names = list(views)
 
     def _definition(name: str) -> str:
-        return (views[name].get("view", {}).get("view_definition") or "")
+        v = views[name].get("view", {})
+        return resolve_dialect(v.get("view_definition") or v.get("sql"), platform)
 
     deps = {
         name: {
@@ -952,38 +1275,50 @@ def render_create_script_with_views(
 
     if views:
         view_lines: list[str] = ["", "-- Views"]
-        for view_name in _order_views_by_dependency(views):
+        for view_name in _order_views_by_dependency(views, platform):
             if platform == "mssql":
                 view_lines.append("GO")
             view_lines.append(render_create_view(view_name, views[view_name], platform))
             view_lines.append("")
+        triggers = [
+            stmt
+            for view_name in sorted(views)
+            for stmt in render_view_triggers(view_name, views[view_name], platform)
+        ]
+        if triggers:
+            if platform == "mssql":
+                view_lines.append("GO")
+            view_lines += ["-- Rules kept by must_stay_empty views", *_batches(triggers, platform), ""]
         sql += "\n" + "\n".join(view_lines)
 
     return sql + "\n"
 
 
-def _render_seed_value(value: object) -> str:
+def _render_seed_value(value: object, platform: str = "mssql") -> str:
     """Convert a Python YAML value to an SQL literal.
 
     Args:
         value: Python value from a seed_data row dict.
+        platform: ``'mssql'`` or ``'postgres'``.
 
     Returns:
         SQL literal string:
         - ``None``  → ``NULL``
-        - ``bool``  → ``1`` or ``0``  (MSSQL BIT)
+        - ``bool``  → ``1`` / ``0`` on MSSQL, ``TRUE`` / ``FALSE`` on PostgreSQL
         - ``int`` / ``float`` → decimal string
-        - ``str``   → ``N'...'`` with single-quotes escaped as ``''``
+        - ``str``   → ``N'...'`` on MSSQL, ``'...'`` on PostgreSQL
     """
     if value is None:
         return "NULL"
     if isinstance(value, bool):
+        if platform == "postgres":
+            return "TRUE" if value else "FALSE"
         return "1" if value else "0"
     if isinstance(value, (int, float)):
         return str(value)
     # str
     escaped = str(value).replace("'", "''")
-    return f"N'{escaped}'"
+    return f"N'{escaped}'" if platform == "mssql" else f"'{escaped}'"
 
 
 def _render_insert_block(
@@ -1020,24 +1355,39 @@ def _render_insert_block(
 
     lines: list[str] = [f"-- {table_name}"]
 
-    if has_identity:
+    if has_identity and platform == "mssql":
         lines.append(f"SET IDENTITY_INSERT {full_table} ON;")
 
-    # Collect declared column names so build-time-only keys are silently dropped.
-    declared_cols: set[str] = {col["name"] for col in tbl.get("columns", []) or []}
+    # Collect declared column names and logical types so build-time-only keys are dropped.
+    col_types: dict[str, str] = {
+        col["name"]: col.get("logical_type", "") for col in tbl.get("columns", []) or []
+    }
 
     for row in seed_rows:
         # Filter to only declared column keys (drops e.g. manual_units)
-        filtered = {k: v for k, v in row.items() if k in declared_cols}
+        filtered = {k: v for k, v in row.items() if k in col_types}
         if platform == "mssql":
             cols = ", ".join(f"[{col}]" for col in filtered)
         else:
             cols = ", ".join(f'"{col}"' for col in filtered)
-        vals = ", ".join(_render_seed_value(v) for v in filtered.values())
+        rendered_vals: list[str] = []
+        for col_name, v in filtered.items():
+            if platform == "postgres" and col_types.get(col_name) == "boolean" and isinstance(v, int) and not isinstance(v, bool):
+                v = bool(v)
+            rendered_vals.append(_render_seed_value(v, platform))
+        vals = ", ".join(rendered_vals)
         lines.append(f"INSERT INTO {full_table} ({cols}) VALUES ({vals});")
 
     if has_identity:
-        lines.append(f"SET IDENTITY_INSERT {full_table} OFF;")
+        if platform == "mssql":
+            lines.append(f"SET IDENTITY_INSERT {full_table} OFF;")
+        else:
+            pk = (tbl.get("primary_key") or [None])[0]
+            if pk:
+                lines.append(
+                    f"SELECT setval(pg_get_serial_sequence('{full_table}', '{pk}'), "
+                    f'COALESCE((SELECT MAX("{pk}") FROM {full_table}), 1));'
+                )
 
     return "\n".join(lines)
 
@@ -1126,21 +1476,236 @@ def _shared_read(schema: dict[str, dict], table: str) -> dict | None:
     return (schema[table]["table"].get("row_level_security") or {}).get("shared_read")
 
 
-def render_security_policy_script(schema: dict[str, dict]) -> str:
-    """Render the MSSQL row-level security policy for organization-scoped tables.
+def _shared_when_unowned(schema: dict[str, dict], table: str) -> bool:
+    return bool((schema[table]["table"].get("row_level_security") or {}).get("shared_when_unowned"))
 
-    A session sees and writes only rows whose ``OrgId`` equals
+
+def _widens_read(schema: dict[str, dict], table: str) -> bool:
+    return bool(_shared_read(schema, table)) or _shared_when_unowned(schema, table)
+
+
+def _org_required(doc: dict) -> bool:
+    """Whether the table has an ``OrgId`` column that every row fills."""
+    return any(c["name"] == ORG_COLUMN and not c.get("nullable", True) for c in doc["table"].get("columns", []))
+
+
+def _org_unique_key(doc: dict) -> list[str] | None:
+    """The table's declared unique key over exactly ``(OrgId, <primary key>)``, in its column order."""
+    tbl = doc["table"]
+    wanted = {ORG_COLUMN, *tbl.get("primary_key", [])}
+    keys = [
+        *(tbl.get("unique_constraints") or []),
+        *(c for c in tbl.get("constraints") or [] if c.get("type") == "unique"),
+        *(i for i in tbl.get("indexes") or [] if i.get("unique") and not i.get("filter")),
+    ]
+    return next((list(k["columns"]) for k in keys if len(k["columns"]) == 2 and set(k["columns"]) == wanted), None)
+
+
+# The first schema version whose create script derives the same-organization keys.
+TENANT_KEYS_SINCE = (2, 11, 0)
+
+
+def derives_tenant_keys(version: str) -> bool:
+    """Whether the database of schema ``version`` was created with the same-organization keys."""
+    return tuple(int(part) for part in version.split(".")) >= TENANT_KEYS_SINCE
+
+
+def tenant_keys(schema: dict[str, dict]) -> dict[str, dict]:
+    """Return a copy of ``schema`` in which no row can reference another organization's row.
+
+    A foreign key from a table whose ``OrgId`` is required to another such table
+    becomes a composite key over ``(OrgId, <column>)`` and keeps its name. The
+    referenced table gets the unique key ``UQ_<table>_Org`` over
+    ``(OrgId, <primary key>)`` unless it already declares one over those
+    columns. A NULL reference is still not checked. References to a table whose
+    unowned rows every organization shares are checked by the security policy
+    instead (see :func:`render_security_policy_script`).
+
+    Both the CREATE script and the migration differ use the result, so the
+    dictionary states each reference once, as a plain column foreign key.
+
+    Raises:
+        ValueError: If a table whose ``OrgId`` may be NULL references a table
+            whose ``OrgId`` is required, which no key can confine.
+    """
+    out = copy.deepcopy(schema)
+    for name, doc in sorted(out.items()):
+        tbl = doc["table"]
+        has_org = any(c["name"] == ORG_COLUMN for c in tbl.get("columns", []))
+        for col in tbl.get("columns", []):
+            fk = col.get("foreign_key")
+            if not fk or col["name"] == ORG_COLUMN:
+                continue
+            target = out.get(fk["table"])
+            if target is None or not _org_required(target):
+                continue
+            if not _org_required(doc):
+                if has_org:
+                    raise ValueError(
+                        f"{name}.{col['name']}: a table whose {ORG_COLUMN} may be NULL cannot reference "
+                        f"{fk['table']}, whose rows all belong to an organization"
+                    )
+                continue
+            key = _org_unique_key(target)
+            if key is None:
+                key = [ORG_COLUMN, *target["table"]["primary_key"]]
+                target["table"].setdefault("unique_constraints", []).append(
+                    {"name": f"UQ_{fk['table']}_Org", "columns": key}
+                )
+            del col["foreign_key"]
+            tbl.setdefault("foreign_keys", []).append(
+                {
+                    "name": fk.get("constraint_name") or f"FK_{name}_{col['name']}",
+                    "columns": [ORG_COLUMN if k == ORG_COLUMN else col["name"] for k in key],
+                    "ref_table": fk["table"],
+                    "ref_columns": key,
+                }
+            )
+    return out
+
+
+def _shared_references(schema: dict[str, dict], table: str) -> list[tuple[str, str, str]]:
+    """``(column, table, primary key)`` for each reference to a table with shared unowned rows."""
+    refs: list[tuple[str, str, str]] = []
+    for col in schema[table]["table"].get("columns", []):
+        target = (col.get("foreign_key") or {}).get("table")
+        if target in schema and _shared_when_unowned(schema, target):
+            refs.append((col["name"], target, schema[target]["table"]["primary_key"][0]))
+    return refs
+
+
+APP_ROLE = "dateaubase_app"
+
+
+def _render_postgres_security_policy_script(schema: dict[str, dict]) -> str:
+    """Render PostgreSQL row-level security DDL for organization-scoped tables."""
+    owners, children = org_scoped_tables(schema)
+    session_org = "NULLIF(current_setting('app.org_id', true), '')::integer"
+    lines: list[str] = [
+        "-- Row-level security: generated from schema_dictionary/tables/*.yaml",
+        "",
+    ]
+
+    for table in owners:
+        tbl_schema = schema[table]["table"].get("schema", "dbo")
+        full_tbl = f'"{tbl_schema}"."{table}"'
+        lines.append(f"ALTER TABLE {full_tbl} ENABLE ROW LEVEL SECURITY;")
+        lines.append(f"ALTER TABLE {full_tbl} FORCE ROW LEVEL SECURITY;")
+        own = f'"{ORG_COLUMN}" = {session_org}'
+        write = " AND ".join(
+            [
+                own,
+                *(
+                    f'("{col}" IS NULL OR EXISTS (SELECT 1 FROM '
+                    f'"{schema[ref]["table"].get("schema", "dbo")}"."{ref}" AS r '
+                    f'WHERE r."{pk}" = "{table}"."{col}" '
+                    f'AND (r."{ORG_COLUMN}" IS NULL OR r."{ORG_COLUMN}" = "{table}"."{ORG_COLUMN}")))'
+                    for col, ref, pk in _shared_references(schema, table)
+                ),
+            ]
+        )
+        shared = _shared_read(schema, table)
+        if shared or _shared_when_unowned(schema, table):
+            if shared:
+                exists_sql = " ".join(resolve_dialect(shared["exists"], "postgres").split())
+                widened = f"EXISTS ({exists_sql})"
+            else:
+                widened = f'"{ORG_COLUMN}" IS NULL'
+            lines.append(f"CREATE POLICY org_read ON {full_tbl} FOR SELECT USING ({own} OR {widened});")
+            lines.append(f"CREATE POLICY org_insert ON {full_tbl} FOR INSERT WITH CHECK ({write});")
+            lines.append(f"CREATE POLICY org_update ON {full_tbl} FOR UPDATE USING ({own}) WITH CHECK ({write});")
+            lines.append(f"CREATE POLICY org_delete ON {full_tbl} FOR DELETE USING ({own});")
+        else:
+            lines.append(f"CREATE POLICY org_isolation ON {full_tbl} FOR ALL USING ({own}) WITH CHECK ({write});")
+        lines.append("")
+
+    for table, (parent, fk) in sorted(children.items()):
+        tbl_schema = schema[table]["table"].get("schema", "dbo")
+        parent_schema = schema[parent]["table"].get("schema", "dbo")
+        full_tbl = f'"{tbl_schema}"."{table}"'
+        full_parent = f'"{parent_schema}"."{parent}"'
+        pk = schema[parent]["table"]["primary_key"][0]
+        lines.append(f"ALTER TABLE {full_tbl} ENABLE ROW LEVEL SECURITY;")
+        lines.append(f"ALTER TABLE {full_tbl} FORCE ROW LEVEL SECURITY;")
+        own_check = (
+            f'EXISTS (SELECT 1 FROM {full_parent} AS p '
+            f'WHERE p."{pk}" = "{table}"."{fk}" AND p."{ORG_COLUMN}" = {session_org})'
+        )
+        if _widens_read(schema, parent):
+            read_check = (
+                f'EXISTS (SELECT 1 FROM {full_parent} AS p '
+                f'WHERE p."{pk}" = "{table}"."{fk}")'
+            )
+            lines.append(f"CREATE POLICY org_read ON {full_tbl} FOR SELECT USING ({read_check});")
+            lines.append(f"CREATE POLICY org_insert ON {full_tbl} FOR INSERT WITH CHECK ({own_check});")
+            lines.append(
+                f"CREATE POLICY org_update ON {full_tbl} FOR UPDATE "
+                f"USING ({own_check}) WITH CHECK ({own_check});"
+            )
+            lines.append(f"CREATE POLICY org_delete ON {full_tbl} FOR DELETE USING ({own_check});")
+        else:
+            lines.append(
+                f"CREATE POLICY org_isolation ON {full_tbl} FOR ALL "
+                f"USING ({own_check}) WITH CHECK ({own_check});"
+            )
+        lines.append("")
+
+    schemas = sorted({doc["table"].get("schema", "dbo") for doc in schema.values()})
+    lines += [
+        "-- The application connects as a login granted this role. The role neither",
+        "-- owns the tables nor bypasses row-level security.",
+        "DO $$",
+        "BEGIN",
+        f"    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{APP_ROLE}') THEN",
+        f"        CREATE ROLE {APP_ROLE} NOLOGIN NOSUPERUSER NOBYPASSRLS;",
+        "    END IF;",
+        "END",
+        "$$;",
+    ]
+    for sch in schemas:
+        lines += [
+            f'GRANT USAGE ON SCHEMA "{sch}" TO {APP_ROLE};',
+            f'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "{sch}" TO {APP_ROLE};',
+            f'GRANT USAGE ON ALL SEQUENCES IN SCHEMA "{sch}" TO {APP_ROLE};',
+        ]
+
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def render_security_policy_script(schema: dict[str, dict], platform: str = "mssql") -> str:
+    """Render the row-level security policy for organization-scoped tables.
+
+    Args:
+        schema: Full schema dict from ``load_schema``.
+        platform: ``'mssql'`` or ``'postgres'``.
+
+    On MSSQL, a session sees and writes only rows whose ``OrgId`` equals
     ``SESSION_CONTEXT(N'OrgId')``; an unstamped session sees nothing. Child
     tables re-apply their parent's predicate inside their own, because a
     predicate function's lookups are not themselves filtered by row-level
     security. Run after seeding: the policy filters every login, sysadmin
     included.
 
+    Both platforms also get the role the application's login is granted: it
+    reads and writes rows, and owns nothing.
+
     A table with ``row_level_security: {shared_read: {columns, exists}}`` is
     also readable by other sessions when ``exists`` (a subquery over the named
     columns, passed as ``@<column>``) finds a row. Writes, deletes included,
     stay with the owning organization.
+
+    A table with ``row_level_security: {shared_when_unowned: true}`` has a
+    nullable ``OrgId``: every session reads the rows without one, which only
+    the seed (run before the policy) writes. A row of another table that
+    references it may reference those rows or its own organization's, and no
+    others; foreign keys between other organization tables are confined by
+    :func:`tenant_keys`.
     """
+    if platform == "postgres":
+        return _render_postgres_security_policy_script(schema)
+    if platform != "mssql":
+        raise ValueError(f"Unsupported platform '{platform}' for security policy script.")
+
     owners, children = org_scoped_tables(schema)
     session_org = f"CAST(SESSION_CONTEXT(N'{ORG_COLUMN}') AS int)"
     lines: list[str] = [
@@ -1160,11 +1725,26 @@ def render_security_policy_script(schema: dict[str, dict]) -> str:
 
     read_predicate: dict[str, tuple[str, list[str]]] = {}
     for table in owners:
+        if _shared_when_unowned(schema, table):
+            lines += [
+                f"CREATE FUNCTION rls.fn_read_{table}(@{ORG_COLUMN} int)",
+                "RETURNS TABLE",
+                "WITH SCHEMABINDING",
+                "AS RETURN",
+                "    SELECT 1 AS allowed",
+                f"    WHERE @{ORG_COLUMN} = {session_org}",
+                f"       OR @{ORG_COLUMN} IS NULL;",
+                "GO",
+                "",
+            ]
+            read_predicate[table] = (f"rls.fn_read_{table}", [ORG_COLUMN])
+            continue
         shared = _shared_read(schema, table)
         if not shared:
             continue
         cols = _column_defs_by_name(schema[table])
         params = ", ".join(f"@{c} {render_column_type(cols[c], 'mssql')}" for c in shared["columns"])
+        exists_sql = " ".join(resolve_dialect(shared["exists"], "mssql").split())
         lines += [
             f"CREATE FUNCTION rls.fn_read_{table}(@{ORG_COLUMN} int, {params})",
             "RETURNS TABLE",
@@ -1172,7 +1752,7 @@ def render_security_policy_script(schema: dict[str, dict]) -> str:
             "AS RETURN",
             "    SELECT 1 AS allowed",
             f"    WHERE @{ORG_COLUMN} = {session_org}",
-            f"       OR EXISTS ({' '.join(shared['exists'].split())});",
+            f"       OR EXISTS ({exists_sql});",
             "GO",
             "",
         ]
@@ -1201,32 +1781,79 @@ def render_security_policy_script(schema: dict[str, dict]) -> str:
         else:
             lines += lookup(parent, f"fn_{parent}", "rls.fn_org", [ORG_COLUMN])
 
-    # (table, filter predicate, block predicate)
-    targets: list[tuple[str, str, str]] = []
+    # A row may reference a shared table's unowned rows or its own
+    # organization's, never another organization's.
+    write_predicate: dict[str, str] = {}
+    for table in owners:
+        refs = _shared_references(schema, table)
+        if not refs:
+            continue
+        cols = _column_defs_by_name(schema[table])
+        params = ", ".join(f"@{c} {render_column_type(cols[c], 'mssql')}" for c, _, _ in refs)
+        lines += [
+            f"CREATE FUNCTION rls.fn_write_{table}(@{ORG_COLUMN} int, {params})",
+            "RETURNS TABLE",
+            "WITH SCHEMABINDING",
+            "AS RETURN",
+            "    SELECT 1 AS allowed",
+            f"    WHERE @{ORG_COLUMN} = {session_org}",
+        ]
+        lines += [
+            f"      AND (@{col} IS NULL OR EXISTS (SELECT 1 FROM dbo.[{ref}] AS r WHERE r.[{pk}] = @{col}"
+            f" AND (r.[{ORG_COLUMN}] IS NULL OR r.[{ORG_COLUMN}] = @{ORG_COLUMN})))"
+            for col, ref, pk in refs
+        ]
+        lines[-1] += ";"
+        lines += ["GO", ""]
+        args = ", ".join(f"[{a}]" for a in [ORG_COLUMN, *(c for c, _, _ in refs)])
+        write_predicate[table] = f"rls.fn_write_{table}({args})"
+
+    # (table, filter predicate, block predicate, block predicate on the old row)
+    targets: list[tuple[str, str, str, str | None]] = []
     for t in owners:
         own = f"rls.fn_org([{ORG_COLUMN}])"
+        write = write_predicate.get(t, own)
         if t in read_predicate:
             fn, args = read_predicate[t]
-            targets.append((t, f"{fn}({', '.join(f'[{a}]' for a in args)})", own))
+            targets.append((t, f"{fn}({', '.join(f'[{a}]' for a in args)})", write, own))
         else:
-            targets.append((t, own, own))
+            targets.append((t, own, write, None))
     for t, (parent, fk) in sorted(children.items()):
         read = f"rls.fn_{parent}([{fk}])"
-        targets.append((t, read, f"rls.fn_{parent}_write([{fk}])" if parent in read_predicate else read))
+        if parent in read_predicate:
+            own = f"rls.fn_{parent}_write([{fk}])"
+            targets.append((t, read, own, own))
+        else:
+            targets.append((t, read, read, None))
 
     clauses: list[str] = []
-    for table, read, write in targets:
+    for table, read, write, old_row in targets:
         clauses += [
             f"    ADD FILTER PREDICATE {read} ON dbo.[{table}]",
             f"    ADD BLOCK PREDICATE {write} ON dbo.[{table}] AFTER INSERT",
             f"    ADD BLOCK PREDICATE {write} ON dbo.[{table}] AFTER UPDATE",
         ]
-        if read != write:
-            clauses.append(f"    ADD BLOCK PREDICATE {write} ON dbo.[{table}] BEFORE DELETE")
+        if old_row:
+            # A row read through a share must not be changed or removed: AFTER
+            # UPDATE alone would let an update move it into the session's org.
+            clauses += [
+                f"    ADD BLOCK PREDICATE {old_row} ON dbo.[{table}] BEFORE UPDATE",
+                f"    ADD BLOCK PREDICATE {old_row} ON dbo.[{table}] BEFORE DELETE",
+            ]
     lines += [
         "CREATE SECURITY POLICY rls.OrgPolicy",
         ",\n".join(clauses),
         "    WITH (STATE = ON);",
         "GO",
+        "",
+        "-- The application connects as a database user in this role. The role reads",
+        "-- and writes rows but owns nothing, so it can neither alter a table nor turn",
+        "-- the security policy off.",
+        f"IF DATABASE_PRINCIPAL_ID(N'{APP_ROLE}') IS NULL",
+        f"    CREATE ROLE [{APP_ROLE}];",
+        "GO",
     ]
+    for sch in sorted({doc["table"].get("schema", "dbo") for doc in schema.values()}):
+        lines.append(f"GRANT SELECT, INSERT, UPDATE, DELETE ON SCHEMA::[{sch}] TO [{APP_ROLE}];")
+    lines.append("GO")
     return "\n".join(lines) + "\n"

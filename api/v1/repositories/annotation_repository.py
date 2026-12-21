@@ -4,14 +4,15 @@ from __future__ import annotations
 
 from datetime import datetime
 
-import pyodbc
+from api.dialect import Connection
+from open_dateaubase.datetime_utils import to_utc_naive
 
 # ---------------------------------------------------------------------------
 # AnnotationKind queries
 # ---------------------------------------------------------------------------
 
 
-def get_annotation_kinds(conn: pyodbc.Connection) -> list[dict]:
+def get_annotation_kinds(conn: Connection) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -32,7 +33,7 @@ def get_annotation_kinds(conn: pyodbc.Connection) -> list[dict]:
 
 
 def get_annotation_kind_by_id(
-    conn: pyodbc.Connection, annotation_kind_id: int
+    conn: Connection, annotation_kind_id: int
 ) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
@@ -54,7 +55,7 @@ def get_annotation_kind_by_id(
     }
 
 
-def get_annotation_kind_by_name(conn: pyodbc.Connection, name: str) -> dict | None:
+def get_annotation_kind_by_name(conn: Connection, name: str) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -118,9 +119,9 @@ _ANNOTATION_SELECT = """
         a.[Title],
         a.[Comment],
         a.[AuthorPerson_ID],
-        CONCAT(p.[FirstName], ' ', p.[LastName]) AS AuthorName,
+        CONCAT(p.[FirstName], ' ', p.[LastName]) AS [AuthorName],
         a.[Campaign_ID],
-        c.[Name]                AS CampaignName,
+        c.[Name]                AS [CampaignName],
         a.[Event_ID],
         a.[CreatedDateTime],
         a.[ModifiedDateTime],
@@ -148,7 +149,7 @@ _ANNOTATION_SELECT = """
 
 
 def get_annotations_for_stream(
-    conn: pyodbc.Connection,
+    conn: Connection,
     stream_id: int,
     from_dt: datetime,
     to_dt: datetime,
@@ -159,7 +160,7 @@ def get_annotations_for_stream(
         "  AND a.[StartTime] <= ?"
         "  AND (a.[EndTime] IS NULL OR a.[EndTime] >= ?)"
     )
-    params: list = [stream_id, to_dt, from_dt]
+    params: list = [stream_id, to_utc_naive(to_dt), to_utc_naive(from_dt)]
 
     if annotation_kind_id is not None:
         where += "  AND a.[AnnotationKind_ID] = ?"
@@ -198,16 +199,16 @@ _FEED_SENSOR_HALF = """
         a.[Title],
         a.[Comment],
         a.[AuthorPerson_ID],
-        CONCAT(p.[FirstName], ' ', p.[LastName]) AS AuthorName,
+        CONCAT(p.[FirstName], ' ', p.[LastName]) AS [AuthorName],
         a.[Campaign_ID],
-        c.[Name]                  AS CampaignName,
+        c.[Name]                  AS [CampaignName],
         a.[Event_ID],
         a.[CreatedDateTime],
         a.[ModifiedDateTime],
         s.[StreamKind_ID],
         a.[Observation_ID],
-        CAST(NULL AS NVARCHAR(100)) AS LocationName,
-        par.[Parameter]           AS ParameterName
+        CAST(NULL AS VARCHAR(100)) AS [LocationName],
+        par.[Parameter]           AS [ParameterName]
     FROM [dbo].[Annotation] a
     JOIN [dbo].[AnnotationKind] at
         ON at.[AnnotationKind_ID] = a.[AnnotationKind_ID]
@@ -236,16 +237,16 @@ _FEED_LAB_HALF = """
         a.[Title],
         a.[Comment],
         a.[AuthorPerson_ID],
-        CONCAT(p.[FirstName], ' ', p.[LastName]) AS AuthorName,
+        CONCAT(p.[FirstName], ' ', p.[LastName]) AS [AuthorName],
         a.[Campaign_ID],
-        c.[Name]                  AS CampaignName,
+        c.[Name]                  AS [CampaignName],
         a.[Event_ID],
         a.[CreatedDateTime],
         a.[ModifiedDateTime],
         s.[StreamKind_ID],
         a.[Observation_ID],
-        sp.[SamplingPoint]        AS LocationName,
-        par.[Parameter]           AS ParameterName
+        sp.[SamplingPoint]        AS [LocationName],
+        par.[Parameter]           AS [ParameterName]
     FROM [dbo].[Annotation] a
     JOIN [dbo].[AnnotationKind] at
         ON at.[AnnotationKind_ID] = a.[AnnotationKind_ID]
@@ -273,7 +274,7 @@ def _feed_row(row) -> dict:
 
 
 def get_annotations_by_kind(
-    conn: pyodbc.Connection,
+    conn: Connection,
     annotation_kind_id: int,
     from_dt: datetime,
     to_dt: datetime,
@@ -295,7 +296,9 @@ def get_annotations_by_kind(
         + "\nORDER BY [StartTime]"
     )
     # Params repeat once per half (sensor first, then lab).
-    params = [annotation_kind_id, to_dt, from_dt, annotation_kind_id, to_dt, from_dt]
+    to_naive = to_utc_naive(to_dt)
+    from_naive = to_utc_naive(from_dt)
+    params = [annotation_kind_id, to_naive, from_naive, annotation_kind_id, to_naive, from_naive]
     cursor = conn.cursor()
     cursor.execute(sql, *params)
     return [_feed_row(row) for row in cursor.fetchall()]
@@ -307,11 +310,11 @@ def get_annotations_by_kind(
 
 
 def get_recent_annotations(
-    conn: pyodbc.Connection,
+    conn: Connection,
     limit: int = 20,
     annotation_kind_id: int | None = None,
 ) -> list[dict]:
-    # UNION ALL the sensor + lab halves, then apply TOP/ORDER BY to the combined
+    # UNION ALL the sensor + lab halves, then apply the limit and order to the combined
     # set so the limit and recency ordering span both streams (not per-half).
     kind_filter = ""
     half_params: list = []
@@ -323,13 +326,14 @@ def get_recent_annotations(
         _FEED_SENSOR_HALF + kind_filter + "\nUNION ALL\n" + _FEED_LAB_HALF + kind_filter
     )
     sql = (
-        "SELECT TOP (?) * FROM (\n"
+        "SELECT * FROM (\n"
         + union
         + "\n) AS feed\n"
-        + "ORDER BY feed.[CreatedDateTime] DESC"
+        + "ORDER BY feed.[CreatedDateTime] DESC\n"
+        + "OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY"
     )
-    # limit first, then the kind filter for each half (sensor, then lab).
-    params: list = [limit, *half_params, *half_params]
+    # the kind filter for each half (sensor, then lab), then the limit.
+    params: list = [*half_params, *half_params, limit]
     cursor = conn.cursor()
     cursor.execute(sql, *params)
     return [_feed_row(row) for row in cursor.fetchall()]
@@ -341,7 +345,7 @@ def get_recent_annotations(
 
 
 def list_annotations(
-    conn: pyodbc.Connection,
+    conn: Connection,
     stream_id: int | None = None,
 ) -> list[dict]:
     where = " WHERE a.[Stream_ID] = ?" if stream_id is not None else ""
@@ -359,7 +363,7 @@ def list_annotations(
 # ---------------------------------------------------------------------------
 
 
-def get_annotation_by_id(conn: pyodbc.Connection, annotation_id: int) -> dict | None:
+def get_annotation_by_id(conn: Connection, annotation_id: int) -> dict | None:
     cursor = conn.cursor()
     cursor.execute(
         _ANNOTATION_SELECT + " WHERE a.[Annotation_ID] = ?",
@@ -375,7 +379,7 @@ def get_annotation_by_id(conn: pyodbc.Connection, annotation_id: int) -> dict | 
 
 
 def get_observation_anchor(
-    conn: pyodbc.Connection, observation_id: int
+    conn: Connection, observation_id: int
 ) -> int | None:
     """Resolve an Observation to the Stream_ID it belongs to.
 
@@ -387,7 +391,7 @@ def get_observation_anchor(
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT COALESCE(o.[Channel_ID], la.[AnalysisSeries_ID]) AS Stream_ID
+        SELECT COALESCE(o.[Channel_ID], la.[AnalysisSeries_ID]) AS [Stream_ID]
         FROM [dbo].[Observation] o
         LEFT JOIN [dbo].[LabAnalysis] la
             ON la.[LabAnalysis_ID] = o.[LabAnalysis_ID]
@@ -407,7 +411,7 @@ def get_observation_anchor(
 
 
 def create_annotation(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     stream_id: int,
     annotation_kind_id: int,
@@ -428,30 +432,23 @@ def create_annotation(
     point pin (one exact Observation).
     """
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[Annotation] (
-            [Stream_ID], [AnnotationKind_ID],
-            [StartTime], [EndTime],
-            [AuthorPerson_ID], [Campaign_ID], [Event_ID],
-            [Title], [Comment], [Observation_ID]
-        )
-        OUTPUT INSERTED.[Annotation_ID], INSERTED.[CreatedDateTime]
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        stream_id,
-        annotation_kind_id,
-        start_time,
-        end_time,
-        author_person_id,
-        campaign_id,
-        event_id,
-        title,
-        comment,
-        observation_id,
+    cursor.insert(
+        "Annotation",
+        {
+            "Stream_ID": stream_id,
+            "AnnotationKind_ID": annotation_kind_id,
+            "StartTime": to_utc_naive(start_time),
+            "EndTime": to_utc_naive(end_time),
+            "AuthorPerson_ID": author_person_id,
+            "Campaign_ID": campaign_id,
+            "Event_ID": event_id,
+            "Title": title,
+            "Comment": comment,
+            "Observation_ID": observation_id,
+        },
+        returning=["Annotation_ID", "CreatedDateTime"],
     )
     row = cursor.fetchone()
-    conn.commit()
     return {"annotation_id": row[0], "created_datetime": row[1]}
 
 
@@ -461,7 +458,7 @@ def create_annotation(
 
 
 def update_annotation(
-    conn: pyodbc.Connection,
+    conn: Connection,
     annotation_id: int,
     *,
     annotation_kind_id: int | None,
@@ -470,7 +467,7 @@ def update_annotation(
     title: str | None,
     comment: str | None,
 ) -> dict | None:
-    set_parts = ["[ModifiedDateTime] = SYSUTCDATETIME()"]
+    set_parts = [f"[ModifiedDateTime] = {conn.now_utc}"]
     params: list = []
 
     if annotation_kind_id is not None:
@@ -478,10 +475,10 @@ def update_annotation(
         params.append(annotation_kind_id)
     if start_time is not None:
         set_parts.append("[StartTime] = ?")
-        params.append(start_time)
+        params.append(to_utc_naive(start_time))
     if end_time is not None:
         set_parts.append("[EndTime] = ?")
-        params.append(end_time)
+        params.append(to_utc_naive(end_time))
     if title is not None:
         set_parts.append("[Title] = ?")
         params.append(title)
@@ -495,7 +492,6 @@ def update_annotation(
         f"UPDATE [dbo].[Annotation] SET {', '.join(set_parts)} WHERE [Annotation_ID] = ?",
         *params,
     )
-    conn.commit()
     return get_annotation_by_id(conn, annotation_id)
 
 
@@ -504,14 +500,13 @@ def update_annotation(
 # ---------------------------------------------------------------------------
 
 
-def delete_annotation(conn: pyodbc.Connection, annotation_id: int) -> bool:
+def delete_annotation(conn: Connection, annotation_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute(
         "DELETE FROM [dbo].[Annotation] WHERE [Annotation_ID] = ?",
         annotation_id,
     )
     deleted = cursor.rowcount > 0
-    conn.commit()
     return deleted
 
 
@@ -521,38 +516,33 @@ def delete_annotation(conn: pyodbc.Connection, annotation_id: int) -> bool:
 
 
 def insert_annotation_kind(
-    conn: pyodbc.Connection,
+    conn: Connection,
     name: str,
     description: str | None,
     color: str | None = None,
 ) -> dict:
     """Insert a new AnnotationKind row and return it."""
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "INSERT INTO [dbo].[AnnotationKind] ([Name], [Description], [Color])"
-            " OUTPUT inserted.[AnnotationKind_ID], inserted.[Name],"
-            "        inserted.[Description], inserted.[Color]"
-            " VALUES (?, ?, ?)",
-            name,
-            description,
-            color,
-        )
-        row = cursor.fetchone()
-        conn.commit()
-        return {
-            "annotation_kind_id": row[0],
-            "annotation_type_name": row[1],
-            "description": row[2],
-            "color": row[3],
-        }
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.insert(
+        "AnnotationKind",
+        {
+            "Name": name,
+            "Description": description,
+            "Color": color,
+        },
+        returning=["AnnotationKind_ID", "Name", "Description", "Color"],
+    )
+    row = cursor.fetchone()
+    return {
+        "annotation_kind_id": row[0],
+        "annotation_type_name": row[1],
+        "description": row[2],
+        "color": row[3],
+    }
 
 
 def update_annotation_kind(
-    conn: pyodbc.Connection,
+    conn: Connection,
     annotation_kind_id: int,
     name: str,
     description: str | None,
@@ -560,43 +550,34 @@ def update_annotation_kind(
 ) -> dict | None:
     """Update an AnnotationKind row and return it, or None if not found."""
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "UPDATE [dbo].[AnnotationKind]"
-            " SET [Name]=?, [Description]=?, [Color]=?"
-            " OUTPUT inserted.[AnnotationKind_ID], inserted.[Name],"
-            "        inserted.[Description], inserted.[Color]"
-            " WHERE [AnnotationKind_ID]=?",
-            name,
-            description,
-            color,
-            annotation_kind_id,
-        )
-        row = cursor.fetchone()
-        conn.commit()
-        if row is None:
-            return None
-        return {
-            "annotation_kind_id": row[0],
-            "annotation_type_name": row[1],
-            "description": row[2],
-            "color": row[3],
-        }
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.update(
+        "AnnotationKind",
+        {
+            "Name": name,
+            "Description": description,
+            "Color": color,
+        },
+        where={
+            "AnnotationKind_ID": annotation_kind_id,
+        },
+        returning=["AnnotationKind_ID", "Name", "Description", "Color"],
+    )
+    row = cursor.fetchone()
+    if row is None:
+        return None
+    return {
+        "annotation_kind_id": row[0],
+        "annotation_type_name": row[1],
+        "description": row[2],
+        "color": row[3],
+    }
 
 
-def delete_annotation_kind(conn: pyodbc.Connection, annotation_kind_id: int) -> bool:
+def delete_annotation_kind(conn: Connection, annotation_kind_id: int) -> bool:
     """Delete an AnnotationKind row. Returns True if a row was deleted."""
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "DELETE FROM [dbo].[AnnotationKind] WHERE [AnnotationKind_ID]=?",
-            annotation_kind_id,
-        )
-        conn.commit()
-        return cursor.rowcount > 0
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "DELETE FROM [dbo].[AnnotationKind] WHERE [AnnotationKind_ID]=?",
+        annotation_kind_id,
+    )
+    return cursor.rowcount > 0

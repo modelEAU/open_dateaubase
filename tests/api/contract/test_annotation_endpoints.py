@@ -173,17 +173,17 @@ class TestGetAnnotationsForTimeseries:
             "api.v1.services.annotation_service.get_annotations_for_timeseries",
             return_value=_mock_annotation_list(),
         ):
-            r = c.get("/api/v1/timeseries/42/annotations?from=2025-02-01T00:00:00&to=2025-02-28T23:59:59")
+            r = c.get("/api/v1/timeseries/42/annotations?from=2025-02-01T00:00:00Z&to=2025-02-28T23:59:59Z")
         assert r.status_code == 200
 
     def test_missing_from_param_returns_422(self, patched_client):
         c, conn, cursor = patched_client
-        r = c.get("/api/v1/timeseries/42/annotations?to=2025-02-28T23:59:59")
+        r = c.get("/api/v1/timeseries/42/annotations?to=2025-02-28T23:59:59Z")
         assert r.status_code == 422
 
     def test_missing_to_param_returns_422(self, patched_client):
         c, conn, cursor = patched_client
-        r = c.get("/api/v1/timeseries/42/annotations?from=2025-02-01T00:00:00")
+        r = c.get("/api/v1/timeseries/42/annotations?from=2025-02-01T00:00:00Z")
         assert r.status_code == 422
 
     def test_response_has_required_envelope_fields(self, patched_client):
@@ -192,7 +192,7 @@ class TestGetAnnotationsForTimeseries:
             "api.v1.services.annotation_service.get_annotations_for_timeseries",
             return_value=_mock_annotation_list(),
         ):
-            r = c.get("/api/v1/timeseries/42/annotations?from=2025-02-01T00:00:00&to=2025-02-28T23:59:59")
+            r = c.get("/api/v1/timeseries/42/annotations?from=2025-02-01T00:00:00Z&to=2025-02-28T23:59:59Z")
         body = r.json()
         for field in REQUIRED_ANNOTATION_LIST_FIELDS:
             assert field in body, f"Missing field: {field}"
@@ -203,7 +203,7 @@ class TestGetAnnotationsForTimeseries:
             "api.v1.services.annotation_service.get_annotations_for_timeseries",
             return_value=_mock_annotation_list(),
         ):
-            r = c.get("/api/v1/timeseries/42/annotations?from=2025-02-01T00:00:00&to=2025-02-28T23:59:59")
+            r = c.get("/api/v1/timeseries/42/annotations?from=2025-02-01T00:00:00Z&to=2025-02-28T23:59:59Z")
         assert isinstance(r.json()["annotations"], list)
 
     def test_annotation_item_has_required_fields(self, patched_client):
@@ -212,7 +212,7 @@ class TestGetAnnotationsForTimeseries:
             "api.v1.services.annotation_service.get_annotations_for_timeseries",
             return_value=_mock_annotation_list(),
         ):
-            r = c.get("/api/v1/timeseries/42/annotations?from=2025-02-01T00:00:00&to=2025-02-28T23:59:59")
+            r = c.get("/api/v1/timeseries/42/annotations?from=2025-02-01T00:00:00Z&to=2025-02-28T23:59:59Z")
         item = r.json()["annotations"][0]
         for field in REQUIRED_ANNOTATION_FIELDS:
             assert field in item, f"Missing annotation field: {field}"
@@ -223,7 +223,7 @@ class TestGetAnnotationsForTimeseries:
             "api.v1.services.annotation_service.get_annotations_for_timeseries",
             return_value=_mock_annotation_list(),
         ):
-            r = c.get("/api/v1/timeseries/42/annotations?from=2025-02-01T00:00:00&to=2025-02-28T23:59:59")
+            r = c.get("/api/v1/timeseries/42/annotations?from=2025-02-01T00:00:00Z&to=2025-02-28T23:59:59Z")
         type_obj = r.json()["annotations"][0]["type"]
         assert isinstance(type_obj, dict)
         for field in REQUIRED_ANNOTATION_TYPE_IN_ANNOTATION:
@@ -237,7 +237,7 @@ class TestGetAnnotationsForTimeseries:
             "api.v1.services.annotation_service.get_annotations_for_timeseries",
             return_value=_mock_annotation_list(),
         ):
-            r = c.get("/api/v1/timeseries/42/annotations?from=2025-02-01T00:00:00&to=2025-02-28T23:59:59")
+            r = c.get("/api/v1/timeseries/42/annotations?from=2025-02-01T00:00:00Z&to=2025-02-28T23:59:59Z")
         ann = r.json()["annotations"][0]
         assert ann["anchor"] == {"kind": "channel", "id": 42}
         assert "channel_id" not in ann, "per-annotation channel_id must be replaced by anchor"
@@ -248,18 +248,18 @@ class TestGetAnnotationsForTimeseries:
             "api.v1.services.annotation_service.get_annotations_for_timeseries",
             return_value=_mock_annotation_list(),
         ):
-            r = c.get("/api/v1/timeseries/42/annotations?from=2025-02-01T00:00:00&to=2025-02-28T23:59:59")
+            r = c.get("/api/v1/timeseries/42/annotations?from=2025-02-01T00:00:00Z&to=2025-02-28T23:59:59Z")
         assert isinstance(r.json()["count"], int)
 
     def test_channel_404_propagates(self, patched_client):
         c, conn, cursor = patched_client
-        from fastapi import HTTPException
+        from api.v1.errors import EntityNotFoundError
 
         with patch(
             "api.v1.services.annotation_service.get_annotations_for_timeseries",
-            side_effect=HTTPException(status_code=404, detail="Channel 999 not found."),
+            side_effect=EntityNotFoundError("Channel 999 not found."),
         ):
-            r = c.get("/api/v1/timeseries/999/annotations?from=2025-02-01T00:00:00&to=2025-02-28T23:59:59")
+            r = c.get("/api/v1/timeseries/999/annotations?from=2025-02-01T00:00:00Z&to=2025-02-28T23:59:59Z")
         assert r.status_code == 404
         assert "detail" in r.json()
 
@@ -275,8 +275,8 @@ class TestCreateAnnotation:
     def _valid_payload(self):
         return {
             "annotation_type": "Fault",
-            "start_time": "2025-02-15T10:00:00",
-            "end_time": "2025-02-15T14:00:00",
+            "start_time": "2025-02-15T10:00:00Z",
+            "end_time": "2025-02-15T14:00:00Z",
             "title": "Sensor fouled",
             "comment": "Biofilm buildup.",
         }
@@ -322,13 +322,13 @@ class TestCreateAnnotation:
     def test_end_before_start_returns_422(self, patched_client):
         c, conn, cursor = patched_client
         payload = self._valid_payload()
-        payload["end_time"] = "2025-02-14T00:00:00"  # before start_time
+        payload["end_time"] = "2025-02-14T00:00:00Z"  # before start_time
         r = c.post("/api/v1/timeseries/42/annotations", json=payload)
         assert r.status_code == 422
 
     def test_missing_annotation_type_returns_422(self, patched_client):
         c, conn, cursor = patched_client
-        payload = {"start_time": "2025-02-15T10:00:00"}
+        payload = {"start_time": "2025-02-15T10:00:00Z"}
         r = c.post("/api/v1/timeseries/42/annotations", json=payload)
         assert r.status_code == 422
 
@@ -349,7 +349,7 @@ class TestCreateAnnotation:
             "title": None,
             "created_at": "2025-06-14T11:22:33",
         }
-        payload = {"annotation_type": 1, "start_time": "2025-02-15T10:00:00"}
+        payload = {"annotation_type": 1, "start_time": "2025-02-15T10:00:00Z"}
         with patch(
             "api.v1.services.annotation_service.create_annotation",
             return_value=mock_response,
@@ -385,7 +385,7 @@ class TestGetAnnotationsForSeries:
             "api.v1.services.annotation_service.get_annotations_for_series",
             return_value=_mock_series_annotation_list(),
         ):
-            r = c.get("/api/v1/analysis-series/7/annotations?from=2026-01-01T00:00:00&to=2026-02-28T23:59:59")
+            r = c.get("/api/v1/analysis-series/7/annotations?from=2026-01-01T00:00:00Z&to=2026-02-28T23:59:59Z")
         assert r.status_code == 200
 
     def test_annotation_carries_series_anchor(self, patched_client):
@@ -394,25 +394,25 @@ class TestGetAnnotationsForSeries:
             "api.v1.services.annotation_service.get_annotations_for_series",
             return_value=_mock_series_annotation_list(),
         ):
-            r = c.get("/api/v1/analysis-series/7/annotations?from=2026-01-01T00:00:00&to=2026-02-28T23:59:59")
+            r = c.get("/api/v1/analysis-series/7/annotations?from=2026-01-01T00:00:00Z&to=2026-02-28T23:59:59Z")
         ann = r.json()["annotations"][0]
         assert ann["anchor"] == {"kind": "series", "id": 7}
         assert "channel_id" not in ann
 
     def test_missing_from_param_returns_422(self, patched_client):
         c, conn, cursor = patched_client
-        r = c.get("/api/v1/analysis-series/7/annotations?to=2026-02-28T23:59:59")
+        r = c.get("/api/v1/analysis-series/7/annotations?to=2026-02-28T23:59:59Z")
         assert r.status_code == 422
 
     def test_series_404_propagates(self, patched_client):
         c, conn, cursor = patched_client
-        from fastapi import HTTPException
+        from api.v1.errors import EntityNotFoundError
 
         with patch(
             "api.v1.services.annotation_service.get_annotations_for_series",
-            side_effect=HTTPException(status_code=404, detail="AnalysisSeries 999 not found."),
+            side_effect=EntityNotFoundError("AnalysisSeries 999 not found."),
         ):
-            r = c.get("/api/v1/analysis-series/999/annotations?from=2026-01-01T00:00:00&to=2026-02-28T23:59:59")
+            r = c.get("/api/v1/analysis-series/999/annotations?from=2026-01-01T00:00:00Z&to=2026-02-28T23:59:59Z")
         assert r.status_code == 404
 
 
@@ -420,8 +420,8 @@ class TestCreateAnnotationForSeries:
     def _valid_payload(self):
         return {
             "annotation_type": "Fault",
-            "start_time": "2026-01-15T10:00:00",
-            "end_time": "2026-01-15T14:00:00",
+            "start_time": "2026-01-15T10:00:00Z",
+            "end_time": "2026-01-15T14:00:00Z",
             "title": "Out-of-range lab result",
             "comment": "Re-run requested.",
         }
@@ -460,11 +460,11 @@ class TestCreateAnnotationForSeries:
 
     def test_series_404_propagates(self, patched_client):
         c, conn, cursor = patched_client
-        from fastapi import HTTPException
+        from api.v1.errors import EntityNotFoundError
 
         with patch(
             "api.v1.services.annotation_service.create_annotation_for_series",
-            side_effect=HTTPException(status_code=404, detail="AnalysisSeries 999 not found."),
+            side_effect=EntityNotFoundError("AnalysisSeries 999 not found."),
         ):
             r = c.post("/api/v1/analysis-series/999/annotations", json=self._valid_payload())
         assert r.status_code == 404
@@ -472,7 +472,7 @@ class TestCreateAnnotationForSeries:
     def test_end_before_start_returns_422(self, patched_client):
         c, conn, cursor = patched_client
         payload = self._valid_payload()
-        payload["end_time"] = "2026-01-14T00:00:00"
+        payload["end_time"] = "2026-01-14T00:00:00Z"
         r = c.post("/api/v1/analysis-series/7/annotations", json=payload)
         assert r.status_code == 422
 
@@ -491,7 +491,7 @@ class TestPinIntegrityGuardEndpoint:
     def _pin_payload(self, observation_id: int):
         return {
             "annotation_type": "Fault",
-            "start_time": "2026-01-15T10:00:00",
+            "start_time": "2026-01-15T10:00:00Z",
             "observation_id": observation_id,
         }
 
@@ -621,11 +621,11 @@ class TestUpdateAnnotation:
 
     def test_not_found_returns_404(self, patched_client):
         c, conn, cursor = patched_client
-        from fastapi import HTTPException
+        from api.v1.errors import EntityNotFoundError
 
         with patch(
             "api.v1.services.annotation_service.update_annotation",
-            side_effect=HTTPException(status_code=404, detail="Annotation 999 not found."),
+            side_effect=EntityNotFoundError("Annotation 999 not found."),
         ):
             r = c.put("/api/v1/annotations/999", json={"title": "X"})
         assert r.status_code == 404
@@ -679,11 +679,11 @@ class TestDeleteAnnotation:
 
     def test_not_found_returns_404(self, patched_client):
         c, conn, cursor = patched_client
-        from fastapi import HTTPException
+        from api.v1.errors import EntityNotFoundError
 
         with patch(
             "api.v1.services.annotation_service.delete_annotation",
-            side_effect=HTTPException(status_code=404, detail="Annotation 999 not found."),
+            side_effect=EntityNotFoundError("Annotation 999 not found."),
         ):
             r = c.delete("/api/v1/annotations/999")
         assert r.status_code == 404
@@ -753,17 +753,17 @@ class TestAnnotationsByType:
             "api.v1.services.annotation_service.get_annotations_by_kind",
             return_value=_mock_recent_response(),
         ):
-            r = c.get("/api/v1/annotations/by-type/Fault?from=2025-01-01T00:00:00&to=2025-12-31T23:59:59")
+            r = c.get("/api/v1/annotations/by-type/Fault?from=2025-01-01T00:00:00Z&to=2025-12-31T23:59:59Z")
         assert r.status_code == 200
 
     def test_missing_from_returns_422(self, patched_client):
         c, conn, cursor = patched_client
-        r = c.get("/api/v1/annotations/by-type/Fault?to=2025-12-31T23:59:59")
+        r = c.get("/api/v1/annotations/by-type/Fault?to=2025-12-31T23:59:59Z")
         assert r.status_code == 422
 
     def test_missing_to_returns_422(self, patched_client):
         c, conn, cursor = patched_client
-        r = c.get("/api/v1/annotations/by-type/Fault?from=2025-01-01T00:00:00")
+        r = c.get("/api/v1/annotations/by-type/Fault?from=2025-01-01T00:00:00Z")
         assert r.status_code == 422
 
     def test_response_has_annotations_and_count(self, patched_client):
@@ -772,20 +772,20 @@ class TestAnnotationsByType:
             "api.v1.services.annotation_service.get_annotations_by_kind",
             return_value=_mock_recent_response(),
         ):
-            r = c.get("/api/v1/annotations/by-type/Fault?from=2025-01-01T00:00:00&to=2025-12-31T23:59:59")
+            r = c.get("/api/v1/annotations/by-type/Fault?from=2025-01-01T00:00:00Z&to=2025-12-31T23:59:59Z")
         body = r.json()
         assert "annotations" in body
         assert "count" in body
 
     def test_not_found_type_returns_404(self, patched_client):
         c, conn, cursor = patched_client
-        from fastapi import HTTPException
+        from api.v1.errors import EntityNotFoundError
 
         with patch(
             "api.v1.services.annotation_service.get_annotations_by_kind",
-            side_effect=HTTPException(status_code=404, detail="AnnotationType 'DoesNotExist' not found."),
+            side_effect=EntityNotFoundError("AnnotationType 'DoesNotExist' not found."),
         ):
-            r = c.get("/api/v1/annotations/by-type/DoesNotExist?from=2025-01-01T00:00:00&to=2025-12-31T23:59:59")
+            r = c.get("/api/v1/annotations/by-type/DoesNotExist?from=2025-01-01T00:00:00Z&to=2025-12-31T23:59:59Z")
         assert r.status_code == 404
 
 

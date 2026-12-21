@@ -538,7 +538,7 @@ REQUIRED_EQUIPMENT_FIELDS = {
 
 
 def _mock_equipment():
-    return {f: None for f in REQUIRED_EQUIPMENT_FIELDS} | {"equipment_id": 1}
+    return {f: None for f in REQUIRED_EQUIPMENT_FIELDS} | {"equipment_id": 1, "identifier": "EQ-1"}
 
 
 class TestEquipmentContract:
@@ -686,7 +686,7 @@ class TestIngestionRequestValidation:
             "tag": "TIT-1",
             "parameter_name": "temperature",
             "unit_name": "degC",
-            "values": [{"timestamp": "2025-01-01T00:00:00", "value": 24.5}],
+            "values": [{"timestamp": "2025-01-01T00:00:00Z", "value": 24.5}],
         }
         r = c.post("/api/v1/ingest/sensor", json=payload)
         assert r.status_code == 422
@@ -695,7 +695,7 @@ class TestIngestionRequestValidation:
         c, conn, cursor = patched_client
         payload = {
             "name": "empty-session",
-            "experiment_datetime": "2026-05-20T10:00:00",
+            "experiment_datetime": "2026-05-20T10:00:00Z",
             "measurements": [],
         }
         r = c.post("/api/v1/ingest/lab", json=payload)
@@ -704,14 +704,14 @@ class TestIngestionRequestValidation:
     def test_processed_ingest_rejects_empty_sources(self, patched_client):
         c, conn, cursor = patched_client
         payload = {
-            "source_channel_ids": [],
+            "source_stream_ids": [],
             "processing": {
                 "method_name": "outlier_removal",
                 "processing_kind_id": 3,
             },
             "output": {
                 "processing_kind_id": 2,
-                "values": [{"timestamp": "2025-01-01T00:00:00", "value": 24.5}],
+                "values": [{"timestamp": "2025-01-01T00:00:00Z", "value": 24.5}],
             },
         }
         r = c.post("/api/v1/ingest/processed", json=payload)
@@ -856,7 +856,7 @@ class TestObservationAwareIngest:
         from unittest.mock import patch
 
         client, _conn, _cursor = patched_client
-        _REPO = "api.v1.endpoints.ingest.signal_interface_repository"
+        _REPO = "api.v1.services.ingestion_service.signal_interface_repository"
         with (
             patch(f"{_REPO}.find_channel_kind_by_name", return_value=1),
             patch(f"{_REPO}.find_parameter_by_name", return_value=1),
@@ -864,11 +864,11 @@ class TestObservationAwareIngest:
             patch(f"{_REPO}.find_or_create_das", return_value=(5, False)),
             patch(f"{_REPO}.find_signal_interface_by_das_and_name", return_value=10),
             patch(
-                "api.v1.endpoints.ingest.ingestion_repository.find_or_create_sensor_metadata",
+                "api.v1.services.ingestion_service.ingestion_repository.find_or_create_sensor_metadata",
                 return_value=42,
             ),
             patch(
-                "api.v1.endpoints.ingest.value_repository.insert_scalar_values",
+                "api.v1.services.ingestion_service.value_repository.insert_scalar_values",
                 return_value=2,
             ),
         ):
@@ -884,8 +884,8 @@ class TestObservationAwareIngest:
                     "data_provenance_kind_id": 1,
                     "processing_kind_id": 1,
                     "values": [
-                        {"timestamp": "2024-01-01T10:00:00", "value": 7.2},
-                        {"timestamp": "2024-01-01T10:05:00", "value": 7.3},
+                        {"timestamp": "2024-01-01T10:00:00Z", "value": 7.2},
+                        {"timestamp": "2024-01-01T10:05:00Z", "value": 7.3},
                     ],
                 },
             )
@@ -901,7 +901,7 @@ class TestObservationAwareIngest:
 
         client, _conn, _cursor = patched_client
         with patch(
-            "api.v1.endpoints.ingest.ingestion_repository.get_last_timestamp_for_channel",
+            "api.v1.services.ingestion_service.ingestion_repository.get_last_timestamp_for_channel",
             return_value=datetime(2024, 1, 1, 10, 5, 0),
         ):
             resp = client.get("/api/v1/ingest/last-timestamp", params={"channel_id": 1})

@@ -17,9 +17,9 @@ services:
     environment:
       ACCEPT_EULA: "Y"
       MSSQL_PID: "Developer"
-    # SA password comes from DB_PASSWORD in env_file. Compose-level ${} interpolation
+    # SA password comes from DB_ADMIN_PASSWORD in env_file. Compose-level ${} interpolation
     # reads only the optional .env (stack name + host ports, see .env.stack.example).
-    entrypoint: ["/bin/bash", "-c", "MSSQL_SA_PASSWORD=\"$$DB_PASSWORD\" exec /opt/mssql/bin/launch_sqlservr.sh /opt/mssql/bin/sqlservr"]
+    entrypoint: ["/bin/bash", "-c", "MSSQL_SA_PASSWORD=\"$$DB_ADMIN_PASSWORD\" exec /opt/mssql/bin/launch_sqlservr.sh /opt/mssql/bin/sqlservr"]
     ports:
       - "127.0.0.1:${HOST_DB_PORT:-14330}:1433"
     volumes:
@@ -34,8 +34,6 @@ services:
     restart: "no"
     env_file:
       - .env.docker
-    environment:
-      SEED_DEMO: ${SEED_DEMO:-1}   # SEED_DEMO=0: a new install with no organization, opening on setup
     depends_on:
       - db
     volumes:
@@ -49,14 +47,25 @@ services:
       SQLCMD=/opt/mssql-tools18/bin/sqlcmd
       [ -x "$$SQLCMD" ] || SQLCMD=/opt/mssql-tools/bin/sqlcmd
 
-      echo "Waiting for SQL Server..."
-      for i in $$(seq 1 60); do
-        "$$SQLCMD" -S db,1433 -U SA -P "$$DB_PASSWORD" -Q "SELECT 1" > /dev/null 2>&1 && break
+      # The API logs in as DB_USER, a login of its own; SA keeps DB_ADMIN_PASSWORD.
+      if [ -z "$${DB_ADMIN_PASSWORD:-}" ] || [ "$$DB_USER" = "SA" ] || [ "$$DB_PASSWORD" = "$$DB_ADMIN_PASSWORD" ]; then
+        echo "Set DB_ADMIN_PASSWORD for SA, and DB_USER/DB_PASSWORD for a separate API login, in .env.docker (see .env.docker.example)." >&2
+        exit 1
+      fi
+      case "$$DB_PASSWORD" in *"'"'"'"*) echo "DB_PASSWORD must not contain a single quote." >&2; exit 1 ;; esac
+
+      WAIT=$${DB_WAIT_SECONDS:-600}
+      echo "Waiting up to $$WAIT s for SQL Server..."
+      until "$$SQLCMD" -S db,1433 -U SA -P "$$DB_ADMIN_PASSWORD" -Q "SELECT 1" > /dev/null 2>&1; do
+        if [ "$$SECONDS" -ge "$$WAIT" ]; then
+          echo "SQL Server did not answer within $$WAIT s. Raise DB_WAIT_SECONDS in .env.docker on a slow machine." >&2
+          exit 1
+        fi
         sleep 2
       done
 
       # Check if DB is already initialised; skip if so
-      INITIALIZED=$$("$$SQLCMD" -S db,1433 -U SA -P "$$DB_PASSWORD" -h-1 \
+      INITIALIZED=$$("$$SQLCMD" -S db,1433 -U SA -P "$$DB_ADMIN_PASSWORD" -h-1 \
         -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM sys.databases WHERE name = '"'"'open_dateaubase'"'"'" \
         2>/dev/null | tr -d " \r\n")
       if [ "$$INITIALIZED" = "1" ]; then
@@ -65,14 +74,10 @@ services:
       fi
 
       echo "Running init.sql..."
-      "$$SQLCMD" -S db,1433 -U SA -P "$$DB_PASSWORD" -b -V 11 -r 1 -I -i /sql/init.sql
+      "$$SQLCMD" -S db,1433 -U SA -P "$$DB_ADMIN_PASSWORD" -b -V 11 -r 1 -I -i /sql/init.sql
+      API_LOGIN="$$DB_USER" API_PASSWORD="$$DB_PASSWORD" \
+        "$$SQLCMD" -S db,1433 -U SA -P "$$DB_ADMIN_PASSWORD" -b -I -i /sql/api_login_mssql.sql
 
-      # Dev auto-login: register API_SERVICE_TOKEN as a service token of the demo organization.
-      if [ -n "$${API_SERVICE_TOKEN:-}" ]; then
-        TOKEN_HASH=$$(printf "%s" "$$API_SERVICE_TOKEN" | sha256sum | cut -d" " -f1)
-        "$$SQLCMD" -S db,1433 -U SA -P "$$DB_PASSWORD" -d open_dateaubase -b -I -Q \
-          "INSERT INTO dbo.ServiceToken (Organization_ID, Label, TokenHash) SELECT Organization_ID, N'"'"'dev auto-login'"'"', '"'"'$$TOKEN_HASH'"'"' FROM dbo.Organization WHERE Name = N'"'"'modelEAU'"'"';"
-      fi
       echo "Done."
       '
 
@@ -99,6 +104,33 @@ services:
       start_period: 15s
     restart: unless-stopped
 
+  # Sets the new install up as organization modelEAU, enters the demo data through
+  # the API and writes a service token of it to uploads/.dev_service_token, which
+  # the importer and the app's dev auto-login read. SEED_DEMO=0 skips it: the
+  # install then opens on setup.
+  demo-loader:
+    build:
+      context: .
+      dockerfile: Dockerfile.app
+    container_name: ${COMPOSE_PROJECT_NAME:-open_dateaubase}_demo_loader
+    logging: *default-logging
+    restart: "no"
+    env_file:
+      - .env.docker          # DEMO_ADMIN_EMAIL, DEMO_ADMIN_PASSWORD
+    environment:
+      SEED_DEMO: ${SEED_DEMO:-1}
+    depends_on:
+      api:
+        condition: service_healthy
+    volumes:
+      - ./uploads:/uploads
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        [ "$$SEED_DEMO" = "0" ] && exit 0;
+        exec python -m open_dateaubase.demo --api-url http://api:8000/api/v1
+        --setup-code-file /uploads/.setup_code --token-file /uploads/.dev_service_token
+
   importer:
     build:
       context: .
@@ -108,12 +140,16 @@ services:
     restart: "no"
     env_file:
       - .env.docker
+    environment:
+      API_SERVICE_TOKEN: ""
+      API_SERVICE_TOKEN_FILE: /uploads/.dev_service_token
     depends_on:
-      api:
-        condition: service_healthy
+      demo-loader:
+        condition: service_completed_successfully
     volumes:
       - ./importer/test_data:/app/test_data
       - ./importer/configs:/configs
+      - ./uploads:/uploads:ro
     command: ["import", "--config-dir", "/configs", "--api-url", "http://api:8000"]
 
   app:
@@ -125,14 +161,19 @@ services:
     ports:
       - "${HOST_APP_PORT:-8501}:8501"
     env_file:
-      - .env.docker          # API_SERVICE_TOKEN: the demo organization's service token, for dev auto-login
+      - .env.docker
     environment:
       - API_BASE_URL=http://api:8000/api/v1
+      - API_SERVICE_TOKEN=
+      - API_SERVICE_TOKEN_FILE=/uploads/.dev_service_token   # for dev auto-login
       - APP_DEV_AUTO_LOGIN=1
       - APP_PUBLIC_URL=http://localhost:${HOST_APP_PORT:-8501}
       - APP_DEV_NAME="dev account"  # optional
+    volumes:
+      - ./uploads:/uploads:ro
     depends_on:
-      - api
+      demo-loader:
+        condition: service_completed_successfully
     restart: unless-stopped
 
   docs:

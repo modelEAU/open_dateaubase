@@ -22,6 +22,8 @@ from app.components.field_catalogue import catalogue
 from app.components.measurement_builder import build
 from app.components.sheet_block import extract_block
 
+pytestmark = pytest.mark.usefixtures("empty_sheet_lookups")
+
 UTC = zoneinfo.ZoneInfo("UTC")
 
 REPO = Path(__file__).resolve().parents[2]

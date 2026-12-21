@@ -154,7 +154,7 @@ def _page_uses_form_specs(src: str) -> bool:
 )
 def test_form_page_is_registered_or_pending(page: str) -> None:
     """Any page that renders a form must route through form_specs or be PENDING."""
-    src = (_PAGES_DIR / page).read_text()
+    src = (_PAGES_DIR / page).read_text(encoding="utf-8")
     if not _page_builds_form(src):
         return
     if _page_uses_form_specs(src):

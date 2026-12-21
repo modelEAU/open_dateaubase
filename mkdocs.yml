@@ -51,7 +51,6 @@ nav:
     - Tables: reference/tables.md
     - Views: reference/views.md
     - Value Sets: reference/valuesets.md
-    - SignalPortType: reference/signal_port_types.md
     - ERD Diagram: reference/erd.md
     - Inserting Data: reference/inserting_data.md
     - Sample Data & Queries: reference/sample_data.md
@@ -80,6 +79,7 @@ nav:
       - "ADR 0004: Stream Supertype": adr/0004-stream-supertype-replaces-trace-xor.md
       - "ADR 0005: Processing Kind Split": adr/0005-processing-kind-split.md
       - "ADR 0008: Org Tenancy via RLS": adr/0008-org-tenancy-row-level-security.md
+      - "ADR 0009: SQL Server and PostgreSQL Runtime": adr/0009-sql-server-and-postgresql-runtime.md
     - Operations:
       - Deployment: operations/deployment.md
       - Docker Deployment: operations/docker-deployment.md

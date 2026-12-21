@@ -3,7 +3,7 @@
   "venvPath": ".",
   "venv": ".venv",
   "pythonVersion": "3.13",
-  "extraPaths": [".", "src", "scripts", "scripts/legacy", "importer/src"],
+  "extraPaths": [".", "src", "scripts", "importer/src"],
   "typeCheckingMode": "basic",
   "exclude": [
     "**/__pycache__",
@@ -19,6 +19,9 @@
   // OUTPUT/SELECT that returns a row, so row[0] is idiomatic. Was 73 false positives,
   // all in api/v1/repositories/.
   "reportOptionalSubscript": "none",
+  // cursor.description is None only after a statement that returns no rows; it is
+  // read only after a SELECT.
+  "reportOptionalIterable": "none",
   // pyodbc and similar C-extension deps ship no type stubs.
   "reportMissingModuleSource": "none"
 }

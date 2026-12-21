@@ -14,14 +14,23 @@ table:
   row_level_security:
     shared_read:
       columns: [Channel_ID, Timestamp]
-      exists: >
-        SELECT 1 FROM dbo.[DatasetChannel] AS dc
-        JOIN dbo.[DatasetShare] AS s ON s.[Dataset_ID] = dc.[Dataset_ID]
-        JOIN dbo.[Dataset] AS d ON d.[Dataset_ID] = dc.[Dataset_ID]
-        WHERE dc.[Channel_ID] = @Channel_ID
-          AND dc.[OrgId] = @OrgId AND s.[OrgId] = @OrgId AND d.[OrgId] = @OrgId
-          AND s.[Organization_ID] = CAST(SESSION_CONTEXT(N'OrgId') AS int)
-          AND @Timestamp >= d.[StartDateTime] AND @Timestamp <= d.[EndDateTime]
+      exists:
+        mssql: >
+          SELECT 1 FROM dbo.[DatasetChannel] AS dc
+          JOIN dbo.[DatasetShare] AS s ON s.[Dataset_ID] = dc.[Dataset_ID]
+          JOIN dbo.[Dataset] AS d ON d.[Dataset_ID] = dc.[Dataset_ID]
+          WHERE dc.[Channel_ID] = @Channel_ID
+            AND dc.[OrgId] = @OrgId AND s.[OrgId] = @OrgId AND d.[OrgId] = @OrgId
+            AND s.[Organization_ID] = CAST(SESSION_CONTEXT(N'OrgId') AS int)
+            AND @Timestamp >= d.[StartDateTime] AND @Timestamp <= d.[EndDateTime]
+        postgres: >
+          SELECT 1 FROM "dbo"."DatasetChannel" AS dc
+          JOIN "dbo"."DatasetShare" AS s ON s."Dataset_ID" = dc."Dataset_ID"
+          JOIN "dbo"."Dataset" AS d ON d."Dataset_ID" = dc."Dataset_ID"
+          WHERE dc."Channel_ID" = "Observation"."Channel_ID"
+            AND dc."OrgId" = "Observation"."OrgId" AND s."OrgId" = "Observation"."OrgId" AND d."OrgId" = "Observation"."OrgId"
+            AND s."Organization_ID" = NULLIF(current_setting('app.org_id', true), '')::integer
+            AND "Observation"."Timestamp" >= d."StartDateTime" AND "Observation"."Timestamp" <= d."EndDateTime"
   columns:
     - name: Observation_ID
       logical_type: integer
@@ -67,28 +76,50 @@ table:
       foreign_key:
         table: ValueKind
         column: ValueKind_ID
+    - name: LabAnalysisKey
+      logical_type: integer
+      nullable: false
+      computed:
+        mssql: "ISNULL([LabAnalysis_ID], 0)"
+        postgres: 'COALESCE("LabAnalysis_ID", 0)'
+      persisted: true
+      description: >
+        Derived, never written: LabAnalysis_ID, or 0 for a sensor observation.
+        Referenced with Observation_ID by payload tables that copy the lab
+        analysis, so the copy is checked for sensor rows too.
     - name: OrgId
       logical_type: integer
       nullable: false
-      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      default: session_org_id
       description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
       foreign_key:
         table: Organization
         column: Organization_ID
   primary_key: [Observation_ID]
+  unique_constraints:
+    - name: UQ_Observation_Obs_Kind
+      columns: [Observation_ID, ValueKind_ID]
+    - name: UQ_Observation_LabAnalysisKey
+      columns: [Observation_ID, LabAnalysisKey]
   check_constraints:
     - name: CK_Observation_Source
-      expression: "(Channel_ID IS NOT NULL AND LabAnalysis_ID IS NULL) OR (Channel_ID IS NULL AND LabAnalysis_ID IS NOT NULL)"
+      expression:
+        mssql: "(Channel_ID IS NOT NULL AND LabAnalysis_ID IS NULL) OR (Channel_ID IS NULL AND LabAnalysis_ID IS NOT NULL)"
+        postgres: '("Channel_ID" IS NOT NULL AND "LabAnalysis_ID" IS NULL) OR ("Channel_ID" IS NULL AND "LabAnalysis_ID" IS NOT NULL)'
   indexes:
     - name: UQ_Obs_Channel
       columns: [Channel_ID, Timestamp, ValueKind_ID]
       unique: true
-      filter: "Channel_ID IS NOT NULL"
+      filter:
+        mssql: "Channel_ID IS NOT NULL"
+        postgres: '"Channel_ID" IS NOT NULL'
       description: "Sensor uniqueness: one observation per channel/timestamp/value-kind. Filtered so lab rows (Channel_ID NULL) are exempt."
     - name: UQ_Obs_Lab
       columns: [LabAnalysis_ID]
       unique: true
-      filter: "LabAnalysis_ID IS NOT NULL"
+      filter:
+        mssql: "LabAnalysis_ID IS NOT NULL"
+        postgres: '"LabAnalysis_ID" IS NOT NULL'
       description: "Lab uniqueness: one observation per lab analysis. Filtered so sensor rows (LabAnalysis_ID NULL) are exempt."
     - name: IX_Observation_OrgId
       columns: [OrgId]

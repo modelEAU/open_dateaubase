@@ -27,6 +27,7 @@ def _user(**kwargs) -> dict:
         "password_hash": "",
         "is_active": True,
         "is_verified": True,
+        "token_version": 0,
         "is_platform_admin": False,
         "created_at": "2024-01-01T00:00:00",
         "updated_at": "2024-01-01T00:00:00",
@@ -47,7 +48,7 @@ def test_token_user_carries_role_in_active_org():
     repo.get_user_by_id.return_value = _user()
     repo.org_membership.return_value = {"role": "member", "person_id": 12}
 
-    user = svc.get_current_user_from_token(svc._generate_token(1, "alice@example.com", 4))
+    user = svc.get_current_user_from_token(svc._generate_token({"user_id": 1, "email": "alice@example.com", "token_version": 0}, 4))
 
     assert (user["org_id"], user["role"]) == (4, "member")
     repo.org_membership.assert_called_once_with(1, 4)
@@ -60,7 +61,7 @@ def test_removed_member_keeps_token_but_loses_role():
     repo.get_user_by_id.return_value = _user()
     repo.org_membership.return_value = None
 
-    user = svc.get_current_user_from_token(svc._generate_token(1, "alice@example.com", 4))
+    user = svc.get_current_user_from_token(svc._generate_token({"user_id": 1, "email": "alice@example.com", "token_version": 0}, 4))
 
     assert user["role"] is None
 
@@ -71,7 +72,7 @@ def test_platform_admin_is_admin_of_any_org():
     repo.get_user_by_id.return_value = _user(is_platform_admin=True)
     repo.org_membership.return_value = None
 
-    user = svc.get_current_user_from_token(svc._generate_token(1, "alice@example.com", 4))
+    user = svc.get_current_user_from_token(svc._generate_token({"user_id": 1, "email": "alice@example.com", "token_version": 0}, 4))
 
     assert user["role"] == "admin"
 
@@ -188,6 +189,15 @@ def test_missing_row_is_left_to_the_endpoint():
         ("delete", "/api/v1/campaigns/10"),
         ("post", "/api/v1/campaigns/10/deployments"),
         ("delete", "/api/v1/campaigns/10/deployments/5"),
+        ("put", "/api/v1/ingest/lookup/laboratories/10"),
+        ("delete", "/api/v1/ingest/lookup/laboratories/10"),
+        ("put", "/api/v1/vocab/watersheds/10"),
+        ("delete", "/api/v1/vocab/watersheds/10"),
+        ("put", "/api/v1/vocab/watersheds/10/land-use"),
+        ("put", "/api/v1/vocab/procedures/10"),
+        ("delete", "/api/v1/vocab/procedures/10"),
+        ("patch", "/api/v1/value-binning-axes/10"),
+        ("delete", "/api/v1/value-binning-axes/10"),
     ],
 )
 def test_edit_routes_refuse_a_non_owner(method, path):
@@ -198,6 +208,90 @@ def test_edit_routes_refuse_a_non_owner(method, path):
         resp = getattr(TestClient(app), method)(path, **({} if method == "delete" else {"json": {}}))
     finally:
         app.dependency_overrides.pop(get_db, None)
+    assert resp.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "path, body",
+    [
+        ("/api/v1/ingest/lookup/laboratories", {"name": "Lab"}),
+        ("/api/v1/vocab/watersheds", {"name": "Basin"}),
+        ("/api/v1/vocab/procedures", {"procedure_name": "SOP"}),
+        ("/api/v1/value-binning-axes", {}),
+    ],
+)
+def test_members_create_their_organizations_records(as_user, path, body):
+    as_user(_principal("member"))
+    assert TestClient(app, raise_server_exceptions=False).post(path, json=body).status_code != 403
+
+
+check_procedure = owner_or_admin("Procedures", "Procedure_ID", "procedure_id", curated=True)
+
+
+def test_no_one_edits_a_procedure_every_organization_shares():
+    shared = SimpleNamespace(path_params={"procedure_id": 4})
+    with pytest.raises(HTTPException) as exc:
+        check_procedure(shared, _principal("admin"), _conn_owning(None))
+    assert exc.value.status_code == 403
+
+
+def test_admin_edits_the_organizations_own_procedure():
+    check_procedure(SimpleNamespace(path_params={"procedure_id": 4}), _principal("admin"), _conn_owning(7))
+
+
+@pytest.fixture
+def links(monkeypatch):
+    """Stub the model-procedure link lookups: ``links(procedure_org, link_orgs)``."""
+    from api.v1.repositories import equipment_repository, ownership_repository
+
+    def _set(procedure_org, link_orgs: list):
+        monkeypatch.setattr(ownership_repository, "get_row_org", lambda *a: procedure_org)
+        monkeypatch.setattr(equipment_repository, "model_procedure_link_orgs", lambda *a: link_orgs)
+        removed = MagicMock(return_value=True)
+        monkeypatch.setattr(equipment_repository, "remove_model_procedure", removed)
+        return removed
+
+    return _set
+
+
+@pytest.mark.parametrize("procedure_org", [(None,), (4,)])
+def test_member_links_a_curated_or_own_procedure_for_the_organization(as_user, links, procedure_org):
+    links(procedure_org, [])
+    resp = as_user(_principal("member")).post("/api/v1/equipment/models/1/procedures", json={"procedure_id": 4})
+    assert resp.status_code == 201
+    assert resp.json()["curated"] is False
+
+
+def test_model_link_needs_a_visible_procedure(as_user, links):
+    links(None, [])
+    resp = as_user(_principal("member")).post("/api/v1/equipment/models/1/procedures", json={"procedure_id": 4})
+    assert resp.status_code == 404
+
+
+@pytest.mark.parametrize("rule", ["UQ_EquipmentModelHasProcedures_Link", "vw_RedundantProcedureLinks"])
+def test_a_link_the_database_already_holds_conflicts(as_user, links, rule):
+    from api.dialect import IntegrityViolation
+
+    links((None,), [])
+    conn = MagicMock()
+    conn.cursor.return_value.execute.side_effect = IntegrityViolation("duplicate", "unique", rule)
+    client = as_user(_principal("member"))
+    app.dependency_overrides[get_db] = lambda: conn
+    resp = client.post("/api/v1/equipment/models/1/procedures", json={"procedure_id": 4})
+    assert resp.status_code == 409
+
+
+@pytest.mark.parametrize("link_orgs, status, removed", [([4], 204, True), ([None], 403, False), ([], 404, False)])
+def test_only_the_organizations_own_model_link_is_removed(as_user, links, link_orgs, status, removed):
+    remove = links((None,), link_orgs)
+    resp = as_user(_principal("member")).delete("/api/v1/equipment/models/1/procedures/4")
+    assert resp.status_code == status
+    assert remove.called is removed
+
+
+def test_guest_cannot_link_procedures(as_user, links):
+    links((None,), [])
+    resp = as_user(_principal("guest")).post("/api/v1/equipment/models/1/procedures", json={"procedure_id": 4})
     assert resp.status_code == 403
 
 
@@ -212,6 +306,7 @@ def test_equipment_owner_change_is_admin_only(as_user):
 def test_platform_admin_may_enter_a_non_member_org():
     repo = MagicMock()
     repo.is_member.return_value = False
+    repo.get_user_by_id.return_value = _user(is_platform_admin=True)
 
     result = AuthService(repo).switch_org(_user(is_platform_admin=True), 9)
 
@@ -221,6 +316,7 @@ def test_platform_admin_may_enter_a_non_member_org():
 def test_member_switch_is_not_a_platform_admin_entry():
     repo = MagicMock()
     repo.is_member.return_value = True
+    repo.get_user_by_id.return_value = _user(is_platform_admin=True)
 
     result = AuthService(repo).switch_org(_user(is_platform_admin=True), 9)
 

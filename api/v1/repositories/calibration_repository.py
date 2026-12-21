@@ -5,12 +5,10 @@ from __future__ import annotations
 import math
 from datetime import datetime
 
-import pyodbc
 
-from api.database import transaction
-
+from api.dialect import Connection
+from ..calibration_constants import READING_KINDS
 from ..errors import ConflictError
-from ..services.calibration_rules import READING_KINDS
 from ..vocabulary import (
     PROCEDURE_MANUFACTURER_CERTIFICATE,
     SAMPLE_COLLECTION_KIND_IN_SITU,
@@ -18,8 +16,9 @@ from ..vocabulary import (
     SAMPLE_KIND_MASTER_STANDARD,
     VALUE_KIND_SCALAR,
 )
+from open_dateaubase.datetime_utils import to_utc_naive
+
 from . import ingestion_repository
-from .value_repository import _utc_naive
 
 # ---------------------------------------------------------------------------
 # Channels of an equipment
@@ -27,10 +26,11 @@ from .value_repository import _utc_naive
 
 
 def get_equipment_channel_ids(
-    conn: pyodbc.Connection, equipment_id: int, at: datetime
+    conn: Connection, equipment_id: int, at: datetime
 ) -> set[int]:
     """Channels wired to the equipment at a moment (same match as the channel read model)."""
     cursor = conn.cursor()
+    at_naive = to_utc_naive(at)
     cursor.execute(
         """
         SELECT DISTINCT c.[Stream_ID]
@@ -47,8 +47,8 @@ def get_equipment_channel_ids(
           AND (ewh.[ValidTo] IS NULL OR ewh.[ValidTo] > ?)
         """,
         equipment_id,
-        at,
-        at,
+        at_naive,
+        at_naive,
     )
     return {row[0] for row in cursor.fetchall()}
 
@@ -79,13 +79,13 @@ def _row_to_reading(row) -> dict:
     }
 
 
-def get_readings(conn: pyodbc.Connection, event_id: int) -> list[dict]:
+def get_readings(conn: Connection, event_id: int) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(_READING_SELECT, event_id)
     return [_row_to_reading(row) for row in cursor.fetchall()]
 
 
-def replace_readings(conn: pyodbc.Connection, event: dict, readings: list[dict]) -> list[dict]:
+def replace_readings(conn: Connection, event: dict, readings: list[dict]) -> list[dict]:
     """Replace the event's readings, and the meter references it owns, in one transaction.
 
     A reading carries either the id of an existing lab observation or a
@@ -94,42 +94,41 @@ def replace_readings(conn: pyodbc.Connection, event: dict, readings: list[dict])
     with its readings). Saving the same readings again leaves the same rows.
     """
     event_id = event["event_id"]
-    with transaction(conn) as tx:
-        cursor = tx.cursor()
-        profiles = _channel_profiles(cursor, {r["channel_id"] for r in readings})
-        for position, reading in enumerate(readings, start=1):
-            _check_reference(cursor, position, reading, profiles[reading["channel_id"]])
-        _guard_owned_references(cursor, event_id)
-        cursor.execute("DELETE FROM [dbo].[CalibrationReading] WHERE [Event_ID] = ?", event_id)
-        _delete_owned_references(cursor, event_id)
-        meters = _MeterReferences(tx, event)
-        for reading in readings:
-            ref = reading.get("reference")
-            if ref is None:
-                observation_id = reading.get("reference_observation_id")
-            elif ref.get("lot"):
-                observation_id = _bottle_observation(tx, ref)
-            else:
-                observation_id = meters.record(ref)
-            cursor.execute(
-                """
-                INSERT INTO [dbo].[CalibrationReading] (
-                    [Event_ID], [Channel_ID], [ReferenceObservation_ID],
-                    [AsFoundValue], [AsLeftValue], [RawSignal], [RawSignalUnit_ID]
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                event_id,
-                reading["channel_id"],
-                observation_id,
-                reading["as_found_value"],
-                reading.get("as_left_value"),
-                reading.get("raw_signal"),
-                reading.get("raw_signal_unit_id"),
-            )
+    cursor = conn.cursor()
+    profiles = _channel_profiles(cursor, {r["channel_id"] for r in readings})
+    for position, reading in enumerate(readings, start=1):
+        _check_reference(cursor, position, reading, profiles[reading["channel_id"]])
+    _guard_owned_references(cursor, event_id)
+    cursor.execute("DELETE FROM [dbo].[CalibrationReading] WHERE [Event_ID] = ?", event_id)
+    _delete_owned_references(cursor, event_id)
+    meters = _MeterReferences(conn, event)
+    for reading in readings:
+        ref = reading.get("reference")
+        if ref is None:
+            observation_id = reading.get("reference_observation_id")
+        elif ref.get("lot"):
+            observation_id = _bottle_observation(conn, ref)
+        else:
+            observation_id = meters.record(ref)
+        cursor.execute(
+            """
+            INSERT INTO [dbo].[CalibrationReading] (
+                [Event_ID], [Channel_ID], [ReferenceObservation_ID],
+                [AsFoundValue], [AsLeftValue], [RawSignal], [RawSignalUnit_ID]
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            event_id,
+            reading["channel_id"],
+            observation_id,
+            reading["as_found_value"],
+            reading.get("as_left_value"),
+            reading.get("raw_signal"),
+            reading.get("raw_signal_unit_id"),
+        )
     return get_readings(conn, event_id)
 
 
-def has_record(conn: pyodbc.Connection, event_id: int) -> bool:
+def has_record(conn: Connection, event_id: int) -> bool:
     """True when the event holds a reading or a curve."""
     cursor = conn.cursor()
     cursor.execute(
@@ -209,8 +208,10 @@ def _guard_owned_references(cursor, event_id: int) -> None:
     """Refuse to drop references another event's reading still points at."""
     cursor.execute(
         f"""
-        SELECT TOP 1 r.[Event_ID] FROM [dbo].[CalibrationReading] r
+        SELECT r.[Event_ID] FROM [dbo].[CalibrationReading] r
         WHERE r.[Event_ID] <> ? AND r.[ReferenceObservation_ID] IN ({_OWNED_OBSERVATIONS})
+        ORDER BY r.[Event_ID]
+        OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY
         """,
         event_id,
         event_id,
@@ -292,31 +293,29 @@ def _record_observation(
     cursor, *, experiment_id, series_id, sample_id, ref: dict, when, procedure_id
 ) -> int:
     """LabAnalysis, Observation and Value of one reference; returns the observation id."""
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[LabAnalysis]
-            ([LabExperiment_ID], [AnalysisSeries_ID], [Sample_ID], [Replicate],
-             [Laboratory_ID], [Procedure_ID], [Equipment_ID])
-        OUTPUT INSERTED.[LabAnalysis_ID]
-        VALUES (?, ?, ?, 1, ?, ?, ?)
-        """,
-        experiment_id,
-        series_id,
-        sample_id,
-        ref.get("laboratory_id"),
-        procedure_id,
-        ref.get("equipment_id"),
+    cursor.insert(
+        "LabAnalysis",
+        {
+            "LabExperiment_ID": experiment_id,
+            "AnalysisSeries_ID": series_id,
+            "Sample_ID": sample_id,
+            "Replicate": 1,
+            "Laboratory_ID": ref.get("laboratory_id"),
+            "Procedure_ID": procedure_id,
+            "Equipment_ID": ref.get("equipment_id"),
+        },
+        returning=["LabAnalysis_ID"],
     )
     analysis_id = cursor.fetchone()[0]
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[Observation] ([Channel_ID], [LabAnalysis_ID], [Timestamp], [ValueKind_ID])
-        OUTPUT INSERTED.[Observation_ID]
-        VALUES (NULL, ?, ?, ?)
-        """,
-        analysis_id,
-        when,
-        VALUE_KIND_SCALAR,
+    cursor.insert(
+        "Observation",
+        {
+            "Channel_ID": None,
+            "LabAnalysis_ID": analysis_id,
+            "Timestamp": when,
+            "ValueKind_ID": VALUE_KIND_SCALAR,
+        },
+        returning=["Observation_ID"],
     )
     observation_id = cursor.fetchone()[0]
     cursor.execute(
@@ -364,7 +363,7 @@ def _bottle_observation(tx, ref: dict) -> int:
     """The certified observation of a standard bottle, recording the bottle the first time."""
     cursor = tx.cursor()
     lot = ref["lot"]
-    given_date = _utc_naive(ref["certificate_date"]) if ref.get("certificate_date") else None
+    given_date = to_utc_naive(ref["certificate_date"]) if ref.get("certificate_date") else None
     bottle = _find_bottle(cursor, lot)
     if bottle is not None and given_date is not None and given_date != bottle["certificate_date"]:
         raise ValueError(
@@ -386,27 +385,25 @@ def _bottle_observation(tx, ref: dict) -> int:
     certificate_date = bottle["certificate_date"] if bottle else given_date
     series_id = _reference_series(tx, ref, "reference standard")
     if bottle is None:
-        cursor.execute(
-            """
-            INSERT INTO [dbo].[Sample] ([SampleKind_ID], [SampleDateTimeStart], [Identifier])
-            OUTPUT INSERTED.[Sample_ID]
-            VALUES (?, ?, ?)
-            """,
-            SAMPLE_KIND_MASTER_STANDARD,
-            certificate_date,
-            lot,
+        cursor.insert(
+            "Sample",
+            {
+                "SampleKind_ID": SAMPLE_KIND_MASTER_STANDARD,
+                "SampleDateTimeStart": certificate_date,
+                "Identifier": lot,
+            },
+            returning=["Sample_ID"],
         )
         sample_id = cursor.fetchone()[0]
     else:
         sample_id = bottle["sample_id"]
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[LabExperiment] ([Name], [ExperimentDateTime])
-        OUTPUT INSERTED.[LabExperiment_ID]
-        VALUES (?, ?)
-        """,
-        f"Certificate of lot {lot}",
-        certificate_date,
+    cursor.insert(
+        "LabExperiment",
+        {
+            "Name": f"Certificate of lot {lot}",
+            "ExperimentDateTime": certificate_date,
+        },
+        returning=["LabExperiment_ID"],
     )
     return _record_observation(
         cursor,
@@ -438,15 +435,14 @@ class _MeterReferences:
 
     def _experiment(self) -> int:
         if self._experiment_id is None:
-            self._cursor.execute(
-                """
-                INSERT INTO [dbo].[LabExperiment] ([Name], [ExperimentDateTime], [Event_ID])
-                OUTPUT INSERTED.[LabExperiment_ID]
-                VALUES (?, ?, ?)
-                """,
-                f"Reference measurements of event {self._event['event_id']}",
-                self._event["start_datetime"],
-                self._event["event_id"],
+            self._cursor.insert(
+                "LabExperiment",
+                {
+                    "Name": f"Reference measurements of event {self._event['event_id']}",
+                    "ExperimentDateTime": to_utc_naive(self._event["start_datetime"]),
+                    "Event_ID": self._event["event_id"],
+                },
+                returning=["LabExperiment_ID"],
             )
             exp_id = int(self._cursor.fetchone()[0])
             self._experiment_id = exp_id
@@ -456,29 +452,27 @@ class _MeterReferences:
     def _sample(self, point_id: int, parameter_id: int) -> int:
         n = self._seen.get((point_id, parameter_id), 0) + 1
         self._seen[(point_id, parameter_id)] = n
+        when = to_utc_naive(self._event["start_datetime"])
         if point_id not in self._base:
             self._cursor.execute(
-                "SELECT ISNULL(MAX([Replicate]), 0) FROM [dbo].[Sample]"
+                "SELECT COALESCE(MAX([Replicate]), 0) FROM [dbo].[Sample]"
                 " WHERE [SamplingPoint_ID] = ? AND [SampleKind_ID] = ? AND [SampleDateTimeStart] = ?",
                 point_id,
                 SAMPLE_KIND_FIELD,
-                self._event["start_datetime"],
+                when,
             )
             self._base[point_id] = self._cursor.fetchone()[0]
         if (point_id, n) not in self._samples:
-            self._cursor.execute(
-                """
-                INSERT INTO [dbo].[Sample]
-                    ([SamplingPoint_ID], [SampleKind_ID], [SampleCollectionKind_ID],
-                     [SampleDateTimeStart], [Replicate])
-                OUTPUT INSERTED.[Sample_ID]
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                point_id,
-                SAMPLE_KIND_FIELD,
-                SAMPLE_COLLECTION_KIND_IN_SITU,
-                self._event["start_datetime"],
-                self._base[point_id] + n,
+            self._cursor.insert(
+                "Sample",
+                {
+                    "SamplingPoint_ID": point_id,
+                    "SampleKind_ID": SAMPLE_KIND_FIELD,
+                    "SampleCollectionKind_ID": SAMPLE_COLLECTION_KIND_IN_SITU,
+                    "SampleDateTimeStart": when,
+                    "Replicate": self._base[point_id] + n,
+                },
+                returning=["Sample_ID"],
             )
             self._samples[(point_id, n)] = self._cursor.fetchone()[0]
         return self._samples[(point_id, n)]
@@ -491,7 +485,7 @@ class _MeterReferences:
             series_id=series_id,
             sample_id=self._sample(ref["sampling_point_id"], ref["parameter_id"]),
             ref=ref,
-            when=self._event["start_datetime"],
+            when=to_utc_naive(self._event["start_datetime"]),
             procedure_id=None,
         )
 
@@ -508,7 +502,7 @@ _CURVE_SELECT = """
 """
 
 
-def _attach_coefficients(conn: pyodbc.Connection, curves: list[dict]) -> list[dict]:
+def _attach_coefficients(conn: Connection, curves: list[dict]) -> list[dict]:
     for curve in curves:
         cursor = conn.cursor()
         cursor.execute(
@@ -534,108 +528,98 @@ def _row_to_curve(row) -> dict:
     }
 
 
-def get_curves(conn: pyodbc.Connection, event_id: int) -> list[dict]:
+def get_curves(conn: Connection, event_id: int) -> list[dict]:
     cursor = conn.cursor()
     cursor.execute(_CURVE_SELECT + " WHERE cc.[Event_ID] = ? ORDER BY cc.[Channel_ID]", event_id)
     return _attach_coefficients(conn, [_row_to_curve(row) for row in cursor.fetchall()])
 
 
-def upsert_curve(conn: pyodbc.Connection, event_id: int, curve: dict) -> dict:
+def upsert_curve(conn: Connection, event_id: int, curve: dict) -> dict:
     """Create or update the event's curve for the channel, replacing its coefficients."""
     cursor = conn.cursor()
-    try:
+    cursor.execute(
+        "SELECT [CalibrationCurve_ID] FROM [dbo].[CalibrationCurve]"
+        " WHERE [Event_ID] = ? AND [Channel_ID] = ?",
+        event_id,
+        curve["channel_id"],
+    )
+    existing = cursor.fetchone()
+    if existing:
+        curve_id = existing[0]
         cursor.execute(
-            "SELECT [CalibrationCurve_ID] FROM [dbo].[CalibrationCurve]"
-            " WHERE [Event_ID] = ? AND [Channel_ID] = ?",
-            event_id,
-            curve["channel_id"],
+            "UPDATE [dbo].[CalibrationCurve]"
+            " SET [InputUnit_ID] = ?, [InputMin] = ?, [InputMax] = ?"
+            " WHERE [CalibrationCurve_ID] = ?",
+            curve["input_unit_id"],
+            curve.get("input_min"),
+            curve.get("input_max"),
+            curve_id,
         )
-        existing = cursor.fetchone()
-        if existing:
-            curve_id = existing[0]
-            cursor.execute(
-                "UPDATE [dbo].[CalibrationCurve]"
-                " SET [InputUnit_ID] = ?, [InputMin] = ?, [InputMax] = ?"
-                " WHERE [CalibrationCurve_ID] = ?",
-                curve["input_unit_id"],
-                curve.get("input_min"),
-                curve.get("input_max"),
-                curve_id,
-            )
-            cursor.execute(
-                "DELETE FROM [dbo].[CalibrationCurveCoefficient] WHERE [CalibrationCurve_ID] = ?",
-                curve_id,
-            )
-        else:
-            cursor.execute(
-                "INSERT INTO [dbo].[CalibrationCurve]"
-                " ([Event_ID], [Channel_ID], [InputUnit_ID], [InputMin], [InputMax])"
-                " OUTPUT INSERTED.[CalibrationCurve_ID] VALUES (?, ?, ?, ?, ?)",
-                event_id,
-                curve["channel_id"],
-                curve["input_unit_id"],
-                curve.get("input_min"),
-                curve.get("input_max"),
-            )
-            curve_id = cursor.fetchone()[0]
-        for c in curve["coefficients"]:
-            cursor.execute(
-                "INSERT INTO [dbo].[CalibrationCurveCoefficient]"
-                " ([CalibrationCurve_ID], [Power], [Value]) VALUES (?, ?, ?)",
-                curve_id,
-                c["power"],
-                c["value"],
-            )
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
+        cursor.execute(
+            "DELETE FROM [dbo].[CalibrationCurveCoefficient] WHERE [CalibrationCurve_ID] = ?",
+            curve_id,
+        )
+    else:
+        cursor.insert(
+            "CalibrationCurve",
+            {
+                "Event_ID": event_id,
+                "Channel_ID": curve["channel_id"],
+                "InputUnit_ID": curve["input_unit_id"],
+                "InputMin": curve.get("input_min"),
+                "InputMax": curve.get("input_max"),
+            },
+            returning=["CalibrationCurve_ID"],
+        )
+        curve_id = cursor.fetchone()[0]
+    for c in curve["coefficients"]:
+        cursor.execute(
+            "INSERT INTO [dbo].[CalibrationCurveCoefficient]"
+            " ([CalibrationCurve_ID], [Power], [Value]) VALUES (?, ?, ?)",
+            curve_id,
+            c["power"],
+            c["value"],
+        )
     cursor = conn.cursor()
     cursor.execute(_CURVE_SELECT + " WHERE cc.[CalibrationCurve_ID] = ?", curve_id)
     return _attach_coefficients(conn, [_row_to_curve(cursor.fetchone())])[0]
 
 
-def delete_curve(conn: pyodbc.Connection, event_id: int, channel_id: int) -> bool:
+def delete_curve(conn: Connection, event_id: int, channel_id: int) -> bool:
     """Delete the event's curve for the channel with its coefficients."""
     cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "DELETE FROM [dbo].[CalibrationCurveCoefficient] WHERE [CalibrationCurve_ID] IN"
-            " (SELECT [CalibrationCurve_ID] FROM [dbo].[CalibrationCurve]"
-            "  WHERE [Event_ID] = ? AND [Channel_ID] = ?)",
-            event_id,
-            channel_id,
-        )
-        cursor.execute(
-            "DELETE FROM [dbo].[CalibrationCurve] WHERE [Event_ID] = ? AND [Channel_ID] = ?",
-            event_id,
-            channel_id,
-        )
-        deleted = cursor.rowcount > 0
-        conn.commit()
-        return deleted
-    except Exception:
-        conn.rollback()
-        raise
+    cursor.execute(
+        "DELETE FROM [dbo].[CalibrationCurveCoefficient] WHERE [CalibrationCurve_ID] IN"
+        " (SELECT [CalibrationCurve_ID] FROM [dbo].[CalibrationCurve]"
+        "  WHERE [Event_ID] = ? AND [Channel_ID] = ?)",
+        event_id,
+        channel_id,
+    )
+    cursor.execute(
+        "DELETE FROM [dbo].[CalibrationCurve] WHERE [Event_ID] = ? AND [Channel_ID] = ?",
+        event_id,
+        channel_id,
+    )
+    deleted = cursor.rowcount > 0
+    return deleted
 
 
-def replace_curves(conn: pyodbc.Connection, event_id: int, curves: list[dict]) -> list[dict]:
+def replace_curves(conn: Connection, event_id: int, curves: list[dict]) -> list[dict]:
     """Replace all the event's curves in one transaction."""
-    with transaction(conn) as tx:
-        cursor = tx.cursor()
-        cursor.execute(
-            "DELETE FROM [dbo].[CalibrationCurveCoefficient] WHERE [CalibrationCurve_ID] IN"
-            " (SELECT [CalibrationCurve_ID] FROM [dbo].[CalibrationCurve] WHERE [Event_ID] = ?)",
-            event_id,
-        )
-        cursor.execute("DELETE FROM [dbo].[CalibrationCurve] WHERE [Event_ID] = ?", event_id)
-        for curve in curves:
-            upsert_curve(tx, event_id, curve)
+    cursor = conn.cursor()
+    cursor.execute(
+        "DELETE FROM [dbo].[CalibrationCurveCoefficient] WHERE [CalibrationCurve_ID] IN"
+        " (SELECT [CalibrationCurve_ID] FROM [dbo].[CalibrationCurve] WHERE [Event_ID] = ?)",
+        event_id,
+    )
+    cursor.execute("DELETE FROM [dbo].[CalibrationCurve] WHERE [Event_ID] = ?", event_id)
+    for curve in curves:
+        upsert_curve(conn, event_id, curve)
     return get_curves(conn, event_id)
 
 
 def delete_for_event(cursor, event_id: int) -> None:
-    """Remove every reading, curve and coefficient of an event (no commit)."""
+    """Remove every reading, curve and coefficient of an event."""
     cursor.execute(
         "DELETE FROM [dbo].[CalibrationCurveCoefficient] WHERE [CalibrationCurve_ID] IN"
         " (SELECT [CalibrationCurve_ID] FROM [dbo].[CalibrationCurve] WHERE [Event_ID] = ?)",
@@ -671,15 +655,15 @@ def _history_filter(
     params: list = [channel_id, channel_id]
     if start is not None:
         sql += " AND e.[EventDateTimeStart] >= ?"
-        params.append(start)
+        params.append(to_utc_naive(start))
     if end is not None:
         sql += " AND e.[EventDateTimeStart] <= ?"
-        params.append(end)
+        params.append(to_utc_naive(end))
     return sql, params
 
 
 def get_channel_calibration_history(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     start: datetime | None = None,
     end: datetime | None = None,

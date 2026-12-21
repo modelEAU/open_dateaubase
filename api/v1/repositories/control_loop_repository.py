@@ -5,7 +5,8 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 
-import pyodbc
+from api.dialect import Connection
+from open_dateaubase.datetime_utils import to_utc_naive
 
 logger = logging.getLogger(__name__)
 
@@ -15,7 +16,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
-def list_control_loops(conn: pyodbc.Connection) -> list[dict]:
+def list_control_loops(conn: Connection) -> list[dict]:
     """Return all ControlLoop rows ordered by ControlLoop_ID, joined with kind name."""
     cursor = conn.cursor()
     cursor.execute(
@@ -32,7 +33,7 @@ def list_control_loops(conn: pyodbc.Connection) -> list[dict]:
 
 
 def create_control_loop(
-    conn: pyodbc.Connection,
+    conn: Connection,
     name: str,
     controller_kind_id: int,
     fallback_control_loop_id: int | None = None,
@@ -41,26 +42,24 @@ def create_control_loop(
 ) -> int:
     """Insert a ControlLoop row and return its ControlLoop_ID."""
     cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[ControlLoop]"
-        "    ([Name], [ControllerKind_ID], [FallbackControlLoop_ID],"
-        "     [AlgorithmReference], [Description])"
-        " OUTPUT INSERTED.[ControlLoop_ID]"
-        " VALUES (?, ?, ?, ?, ?)",
-        name,
-        controller_kind_id,
-        fallback_control_loop_id,
-        algorithm_reference,
-        description,
+    cursor.insert(
+        "ControlLoop",
+        {
+            "Name": name,
+            "ControllerKind_ID": controller_kind_id,
+            "FallbackControlLoop_ID": fallback_control_loop_id,
+            "AlgorithmReference": algorithm_reference,
+            "Description": description,
+        },
+        returning=["ControlLoop_ID"],
     )
     _row = cursor.fetchone()
     assert _row is not None
     new_id: int = _row[0]
-    conn.commit()
     return new_id
 
 
-def get_control_loop(conn: pyodbc.Connection, loop_id: int) -> dict | None:
+def get_control_loop(conn: Connection, loop_id: int) -> dict | None:
     """Return a ControlLoop row as a dict, or None if not found."""
     cursor = conn.cursor()
     cursor.execute(
@@ -86,7 +85,7 @@ def get_control_loop(conn: pyodbc.Connection, loop_id: int) -> dict | None:
 
 
 def add_loop_port(
-    conn: pyodbc.Connection,
+    conn: Connection,
     loop_id: int,
     stream_id: int,
     role_id: int,
@@ -94,26 +93,25 @@ def add_loop_port(
     """Associate a Stream with a ControlLoop via a role.
 
     Returns ControlLoopPort_ID.
-    Raises pyodbc.IntegrityError if (ControlLoop_ID, Stream_ID) already exists.
+    Raises IntegrityViolation if (ControlLoop_ID, Stream_ID) already exists.
     """
     cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[ControlLoopPort]"
-        "    ([ControlLoop_ID], [Stream_ID], [ControlLoopPortKind_ID])"
-        " OUTPUT INSERTED.[ControlLoopPort_ID]"
-        " VALUES (?, ?, ?)",
-        loop_id,
-        stream_id,
-        role_id,
+    cursor.insert(
+        "ControlLoopPort",
+        {
+            "ControlLoop_ID": loop_id,
+            "Stream_ID": stream_id,
+            "ControlLoopPortKind_ID": role_id,
+        },
+        returning=["ControlLoopPort_ID"],
     )
     _row = cursor.fetchone()
     assert _row is not None
     new_id: int = _row[0]
-    conn.commit()
     return new_id
 
 
-def get_loop_ports(conn: pyodbc.Connection, loop_id: int) -> list[dict]:
+def get_loop_ports(conn: Connection, loop_id: int) -> list[dict]:
     """Return all ControlLoopPort rows for a loop, joined with role name."""
     cursor = conn.cursor()
     cursor.execute(
@@ -141,7 +139,7 @@ def get_loop_ports(conn: pyodbc.Connection, loop_id: int) -> list[dict]:
 
 
 def open_application(
-    conn: pyodbc.Connection,
+    conn: Connection,
     loop_id: int,
     start_time: datetime,
     parameters: str | None = None,
@@ -162,27 +160,26 @@ def open_application(
             "Call retune or close the active Application first."
         )
     cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[ControlLoopApplication]"
-        "    ([ControlLoop_ID], [StartTime], [EndTime],"
-        "     [Parameters], [AppliedByPerson_ID], [Notes])"
-        " OUTPUT INSERTED.[ControlLoopApplication_ID]"
-        " VALUES (?, ?, NULL, ?, ?, ?)",
-        loop_id,
-        start_time,
-        parameters,
-        applied_by_person_id,
-        notes,
+    cursor.insert(
+        "ControlLoopApplication",
+        {
+            "ControlLoop_ID": loop_id,
+            "StartTime": to_utc_naive(start_time),
+            "EndTime": None,
+            "Parameters": parameters,
+            "AppliedByPerson_ID": applied_by_person_id,
+            "Notes": notes,
+        },
+        returning=["ControlLoopApplication_ID"],
     )
     _row = cursor.fetchone()
     assert _row is not None
     new_id: int = _row[0]
-    conn.commit()
     return new_id
 
 
 def close_application(
-    conn: pyodbc.Connection,
+    conn: Connection,
     application_id: int,
     end_time: datetime,
 ) -> None:
@@ -192,14 +189,13 @@ def close_application(
         "UPDATE [dbo].[ControlLoopApplication]"
         " SET [EndTime] = ?"
         " WHERE [ControlLoopApplication_ID] = ?",
-        end_time,
+        to_utc_naive(end_time),
         application_id,
     )
-    conn.commit()
 
 
 def retune(
-    conn: pyodbc.Connection,
+    conn: Connection,
     loop_id: int,
     start_time: datetime,
     parameters: str | None = None,
@@ -214,31 +210,31 @@ def retune(
     active = get_active_application(conn, loop_id)
     closed_id: int | None = None
 
+    start_naive = to_utc_naive(start_time)
     if active is not None:
         closed_id = int(active["ControlLoopApplication_ID"])
-        close_application(conn, closed_id, end_time=start_time)
+        close_application(conn, closed_id, end_time=start_naive)
 
     cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[ControlLoopApplication]"
-        "    ([ControlLoop_ID], [StartTime], [EndTime],"
-        "     [Parameters], [AppliedByPerson_ID], [Notes])"
-        " OUTPUT INSERTED.[ControlLoopApplication_ID]"
-        " VALUES (?, ?, NULL, ?, ?, ?)",
-        loop_id,
-        start_time,
-        parameters,
-        applied_by_person_id,
-        notes,
+    cursor.insert(
+        "ControlLoopApplication",
+        {
+            "ControlLoop_ID": loop_id,
+            "StartTime": start_naive,
+            "EndTime": None,
+            "Parameters": parameters,
+            "AppliedByPerson_ID": applied_by_person_id,
+            "Notes": notes,
+        },
+        returning=["ControlLoopApplication_ID"],
     )
     _row = cursor.fetchone()
     assert _row is not None
     new_id: int = _row[0]
-    conn.commit()
     return new_id, closed_id
 
 
-def get_active_application(conn: pyodbc.Connection, loop_id: int) -> dict | None:
+def get_active_application(conn: Connection, loop_id: int) -> dict | None:
     """Return the active (EndTime IS NULL) Application for a loop, or None."""
     cursor = conn.cursor()
     cursor.execute(
@@ -256,13 +252,14 @@ def get_active_application(conn: pyodbc.Connection, loop_id: int) -> dict | None
 
 
 def get_application_at(
-    conn: pyodbc.Connection, loop_id: int, at_time: datetime
+    conn: Connection, loop_id: int, at_time: datetime
 ) -> dict | None:
     """Return the Application row whose window covers *at_time*.
 
     A row covers *at_time* when ``StartTime <= at_time AND (EndTime IS NULL OR EndTime > at_time)``.
     Returns None when no row covers the requested timestamp.
     """
+    at_naive = to_utc_naive(at_time)
     cursor = conn.cursor()
     cursor.execute(
         "SELECT [ControlLoopApplication_ID], [ControlLoop_ID], [StartTime],"
@@ -272,8 +269,8 @@ def get_application_at(
         "   AND [StartTime] <= ?"
         "   AND ([EndTime] IS NULL OR [EndTime] > ?)",
         loop_id,
-        at_time,
-        at_time,
+        at_naive,
+        at_naive,
     )
     row = cursor.fetchone()
     if row is None:
@@ -287,7 +284,7 @@ def get_application_at(
 # ---------------------------------------------------------------------------
 
 
-def get_fallback_chain(conn: pyodbc.Connection, loop_id: int) -> list[dict]:
+def get_fallback_chain(conn: Connection, loop_id: int) -> list[dict]:
     """Return the full fallback chain starting from *loop_id*.
 
     The first element is the loop itself; each subsequent element is the loop
@@ -312,7 +309,7 @@ def get_fallback_chain(conn: pyodbc.Connection, loop_id: int) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
-def find_role_by_name(conn: pyodbc.Connection, name: str) -> int | None:
+def find_role_by_name(conn: Connection, name: str) -> int | None:
     """Return ControlLoopPortKind_ID for *name* (case-insensitive). None if not found."""
     cursor = conn.cursor()
     cursor.execute(

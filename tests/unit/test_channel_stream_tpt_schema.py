@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 from tools.schema_migrate.loader import load_schema
-from tools.schema_migrate.render import render_create_script
+from tools.schema_migrate.render import render_create_script, resolve_dialect
 
 _TABLES_DIR = Path(__file__).parent.parent.parent / "schema_dictionary" / "tables"
 
@@ -89,12 +89,13 @@ class TestChannelSharedPKDictionary:
         uq = idx["UQ_Channel_SignalStream"]
         assert uq["unique"] is True
         assert uq["columns"] == [
+            "OrgId",
             "SignalInterface_ID",
             "TagName",
             "Parameter_ID",
             "DataProvenanceKind_ID",
         ]
-        assert uq["filter"] == "[ProducedByStep_ID] IS NULL"
+        assert resolve_dialect(uq["filter"], "mssql") == "[ProducedByStep_ID] IS NULL"
 
 
 class TestChannelSharedPKDDL:
@@ -112,13 +113,13 @@ class TestChannelSharedPKDDL:
         # column carrying BOTH a PK and an FK still emits the FK.
         assert (
             "ALTER TABLE [dbo].[Channel] ADD CONSTRAINT "
-            "[FK_Channel_Stream_ID] FOREIGN KEY ([Stream_ID]) "
-            "REFERENCES [dbo].[Stream] ([Stream_ID]);"
+            "[FK_Channel_Stream_ID] FOREIGN KEY ([OrgId], [Stream_ID]) "
+            "REFERENCES [dbo].[Stream] ([OrgId], [Stream_ID]);"
         ) in sql
 
         # The descriptor uniqueness constraint still survives the rewrite.
         assert (
             "CREATE UNIQUE INDEX [UQ_Channel_SignalStream] ON [dbo].[Channel] "
-            "([SignalInterface_ID], [TagName], [Parameter_ID], "
+            "([OrgId], [SignalInterface_ID], [TagName], [Parameter_ID], "
             "[DataProvenanceKind_ID]) WHERE [ProducedByStep_ID] IS NULL;"
         ) in sql

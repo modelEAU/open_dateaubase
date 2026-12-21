@@ -241,6 +241,26 @@ def _step_signal_interfaces(lookups: dict) -> None:  # lookups unused; consisten
     )
 
 
+def _equipment_errors(si_ids: list[int]) -> list[str]:
+    """New equipment needs an identifier; a new model needs manufacturer and name."""
+    errors: list[str] = []
+    for si_id in si_ids:
+        for eq_id in st.session_state.get(f"{_WIZ}_eq_{si_id}_ids", []):
+            prefix = f"{_WIZ}_eq_{si_id}_{eq_id}"
+            if st.session_state.get(f"{prefix}_mode", "Existing") != "New":
+                continue
+            where = f"Signal Interface {si_id + 1}, equipment {eq_id + 1}"
+            if not (st.session_state.get(f"{prefix}_identifier") or "").strip():
+                errors.append(f"{where}: identifier is required.")
+            if st.session_state.get(f"{prefix}_model", "(new model)") != "(new model)":
+                continue
+            mfr = (st.session_state.get(f"{prefix}_model_manufacturer") or "").strip()
+            mname = (st.session_state.get(f"{prefix}_model_name") or "").strip()
+            if (mfr or mname) and not (mfr and mname):
+                errors.append(f"{where}: a new model needs both manufacturer and model name.")
+    return errors
+
+
 def _step_equipment(lookups: dict) -> None:
     restore_snapshot(_WIZ, 2)
 
@@ -257,7 +277,10 @@ def _step_equipment(lookups: dict) -> None:
 
     si_ids: list[int] = st.session_state.get(f"{_WIZ}_si_ids", [])
 
-    st.info("Wire existing or new equipment to each signal interface (optional).")
+    st.info(
+        "Wire existing or new equipment to each signal interface (optional). "
+        "New equipment needs an identifier; a new model needs a manufacturer and a name."
+    )
 
     for si_id in si_ids:
         si_name = st.session_state.get(f"{_WIZ}_si_{si_id}_name") or f"SI {si_id + 1}"
@@ -343,7 +366,7 @@ def _step_equipment(lookups: dict) -> None:
         step=2,
         steps=STEPS,
         step_prefixes=_STEP_PREFIXES,
-        on_next=lambda: [],
+        on_next=lambda: _equipment_errors(si_ids),
         on_cancel=_cancel,
     )
 
@@ -597,12 +620,12 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
                 model_label = st.session_state.get(f"{_WIZ}_eq_{si_wiz_id}_{eq_wiz_id}_model") or "(new model)"
                 resolved_model_id: int | None = None
                 if model_label == "(new model)":
-                    mfr = st.session_state.get(f"{_WIZ}_eq_{si_wiz_id}_{eq_wiz_id}_model_manufacturer") or None
-                    mname = st.session_state.get(f"{_WIZ}_eq_{si_wiz_id}_{eq_wiz_id}_model_name") or None
-                    if mfr or mname:
+                    mfr = (st.session_state.get(f"{_WIZ}_eq_{si_wiz_id}_{eq_wiz_id}_model_manufacturer") or "").strip()
+                    mname = (st.session_state.get(f"{_WIZ}_eq_{si_wiz_id}_{eq_wiz_id}_model_name") or "").strip()
+                    if mfr and mname:
                         try:
                             new_model = create_equipment_model(
-                                {"model_name": mname, "manufacturer": mfr}
+                                {"equipment_model": mname, "manufacturer": mfr}
                             )
                             resolved_model_id = new_model["model_id"]
                         except APIError as e:
@@ -615,7 +638,7 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
                     eq = create_equipment(
                         {
                             "model_id": resolved_model_id,
-                            "identifier": st.session_state.get(f"{_WIZ}_eq_{si_wiz_id}_{eq_wiz_id}_identifier") or None,
+                            "identifier": (st.session_state.get(f"{_WIZ}_eq_{si_wiz_id}_{eq_wiz_id}_identifier") or "").strip(),
                             "serial_number": st.session_state.get(f"{_WIZ}_eq_{si_wiz_id}_{eq_wiz_id}_serial") or None,
                         }
                     )

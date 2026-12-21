@@ -20,6 +20,7 @@ AC = "app.api_client"
 _SITES = [{"site_id": 1, "name": "Site A"}, {"site_id": 2, "name": "Site B"}]
 _KINDS = [{"campaign_kind_id": 1, "name": "Experiment"}]
 _PERSONS = [{"person_id": 1, "id": 1, "label": "Alice Smith"}]
+_PERSON_ROLES = [{"person_role_id": 1, "name": "MSc", "description": "Master of Science student"}]
 _EQUIP = [{"equipment_id": 5, "identifier": "EQ5"}]
 _SLS = {
     1: [{"id": 10, "name": "Inlet"}, {"id": 11, "name": "Outlet"}],
@@ -31,6 +32,7 @@ def _patches(stack: ExitStack) -> None:
     stack.enter_context(patch(f"{AC}.list_sites_lookup", return_value=_SITES))
     stack.enter_context(patch(f"{AC}.list_campaign_kinds", return_value=_KINDS))
     stack.enter_context(patch(f"{AC}.list_persons_lookup", return_value=_PERSONS))
+    stack.enter_context(patch(f"{AC}.list_person_role_lookup", return_value=_PERSON_ROLES))
     stack.enter_context(patch(f"{AC}.list_equipment_lookup", return_value=_EQUIP))
     stack.enter_context(
         patch(f"{AC}.list_site_sampling_locations", side_effect=lambda sid: _SLS.get(sid, []))

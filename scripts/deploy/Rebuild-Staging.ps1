@@ -23,8 +23,10 @@
          monEAU EquipmentWiringHistory.ValidFrom (should be ~min observation, not
          the ingest moment).
 
-    Credentials (SA password, API_SERVICE_TOKEN) are read from .env.staging — no
-    secrets on the command line.
+    Credentials are read from .env.staging, so no secrets go on the command
+    line: DB_ADMIN_USER (default SA) and DB_ADMIN_PASSWORD rebuild the
+    database; DB_USER and DB_PASSWORD are the API's login, created in the
+    dateaubase_app role after the migrations; API_SERVICE_TOKEN.
 
 .PARAMETER Force
     Required acknowledgement that the staging database will be dropped.
@@ -67,7 +69,7 @@ if (-not $Force) {
 $envPath = Join-Path $installDir '.env.staging'
 $envVars = Import-EnvFile -Path $envPath
 
-foreach ($k in 'DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_PASSWORD') {
+foreach ($k in 'DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USER', 'DB_PASSWORD', 'DB_ADMIN_PASSWORD') {
     if (-not $envVars.Contains($k) -or [string]::IsNullOrWhiteSpace($envVars[$k])) {
         throw "$k missing from $envPath"
     }
@@ -80,8 +82,10 @@ foreach ($k in 'DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_PASSWORD') {
 $dbMachine      = $envVars['DB_HOST'].Split('\')[0]
 $serverInstance = "$dbMachine,$($envVars['DB_PORT'])"
 $dbName         = $envVars['DB_NAME']
-$dbPassword     = $envVars['DB_PASSWORD']
-$dbUser         = if ($envVars.Contains('DB_USER') -and $envVars['DB_USER']) { $envVars['DB_USER'] } else { 'SA' }
+$dbUser         = if ($envVars.Contains('DB_ADMIN_USER') -and $envVars['DB_ADMIN_USER']) { $envVars['DB_ADMIN_USER'] } else { 'SA' }
+$dbPassword     = $envVars['DB_ADMIN_PASSWORD']
+$apiLogin       = $envVars['DB_USER']
+$apiPassword    = $envVars['DB_PASSWORD']
 
 $nssm = Find-Nssm
 if (-not $nssm) { throw "nssm.exe not found." }
@@ -126,6 +130,8 @@ Write-Step "Applying schema migrations to the latest version (Run-Migrations.ps1
     -DatabaseName   $dbName `
     -DbUser         $dbUser `
     -DbPassword     $dbPassword `
+    -ApiLogin       $apiLogin `
+    -ApiPassword    $apiPassword `
     -InstallDir     $installDir
 # Run-Migrations.ps1 exits with a non-zero code (rather than throwing) on
 # failure, so it does not propagate through & automatically — check explicitly.
@@ -194,7 +200,7 @@ UNION ALL SELECT 'equipment_models',    CONVERT(varchar(50), COUNT(*)) FROM dbo.
 UNION ALL SELECT 'wiring_rows',         CONVERT(varchar(50), COUNT(*)) FROM dbo.EquipmentWiringHistory
 UNION ALL SELECT 'sampling_points',     CONVERT(varchar(50), COUNT(*)) FROM dbo.SamplingPoint
 UNION ALL SELECT 'process_units',       CONVERT(varchar(50), COUNT(*)) FROM dbo.ProcessUnit
-UNION ALL SELECT 'manualloc_maxlen',    CONVERT(varchar(50), MAX(LEN(ManualLocation))) FROM dbo.EquipmentModel
+UNION ALL SELECT 'manualloc_maxlen',    CONVERT(varchar(50), MAX(LEN(ManualLocation))) FROM dbo.Equipment
 UNION ALL SELECT 'wiring_validfrom_min',CONVERT(varchar(50), MIN(ValidFrom)) FROM dbo.EquipmentWiringHistory
 UNION ALL SELECT 'wiring_validfrom_max',CONVERT(varchar(50), MAX(ValidFrom)) FROM dbo.EquipmentWiringHistory;
 '@

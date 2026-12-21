@@ -8,6 +8,7 @@ collision handling.
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import zipfile
 
@@ -245,3 +246,137 @@ def test_duplicate_basenames_do_not_collide():
     files = _read_zip(ex.build_export_zip([dict(e), dict(e)]))
     assert "dup.csv" in files
     assert "dup_2.csv" in files
+
+
+def test_per_stream_yaml_embeds_full_provenance_and_manifest_has_checksums():
+    entry = {
+        "filename": "CH-22_TSS",
+        "stream_id": 22,
+        "stream_kind": "sensor",
+        "value_kind": 1,
+        "data": {
+            "parameter": "TSS",
+            "unit": "mg/L",
+            "data": [
+                {"timestamp": "2026-06-19T04:00:00", "value": 10.0, "quality_code": 1},
+            ],
+        },
+        "annotations": [],
+        "events": [],
+        "pedigree": {
+            "stream_id": 22,
+            "kind": "sensor",
+            "deployments": [
+                {
+                    "valid_from": "2026-01-01T00:00:00",
+                    "valid_to": None,
+                    "sampling_location": {"name": "Effluent"},
+                    "campaign": {"name": "Summer 2026"},
+                }
+            ],
+        },
+        "provenance": {
+            "root_id": 22,
+            "nodes": [
+                {
+                    "stream_id": 22,
+                    "kind": "channel",
+                    "label": "TSS (outlier_removed)",
+                    "parameter_name": "TSS",
+                    "unit_name": "mg/L",
+                    "provenance_kind_name": "Derived",
+                    "is_derived": True,
+                    "traits": [{"operation_kind_id": 2, "name": "OutlierRemoval"}],
+                },
+                {
+                    "stream_id": 7,
+                    "kind": "channel",
+                    "label": "CH-7_TSS",
+                    "parameter_name": "TSS",
+                    "unit_name": "mg/L",
+                    "provenance_kind_name": "Sensor",
+                    "is_derived": False,
+                    "traits": [],
+                },
+            ],
+            "ancestors": [
+                {
+                    "processing_step_id": 10,
+                    "name": "MAD outlier filter",
+                    "operation_kind_id": 2,
+                    "operation_kind_name": "OutlierRemoval",
+                    "method_name": "mad_outlier_removal",
+                    "method_version": "meteaudata 0.6.0",
+                    "method_parameters": '{"window": 5, "threshold": 3.0}',
+                    "executed_at": "2026-06-19T05:00:00Z",
+                    "executed_by_name": "Alice",
+                    "input_stream_ids": [7],
+                    "output_stream_ids": [22],
+                }
+            ],
+            "descendants": [],
+        },
+    }
+    ctx = {
+        "exported_at": "2026-06-20T12:00:00+00:00",
+        "query": {
+            "start_utc": "2026-06-19T00:00:00+00:00",
+            "end_utc": "2026-06-19T23:59:59+00:00",
+            "campaign_id": 4,
+            "campaign_name": "Summer 2026",
+        },
+        "software_version": "0.1.0",
+        "schema_version": "2.11.0",
+        "api_version": "1.0.0",
+    }
+
+    files = _read_zip(ex.build_export_zip([entry], {1: "Accepted"}, export_context=ctx))
+
+    assert "manifest.yaml" in files
+    stream_meta = yaml.safe_load(files["CH-22_TSS.yaml"])
+    assert stream_meta["deployments"][0]["sampling_location"]["name"] == "Effluent"
+    prov = stream_meta["provenance"]
+    assert prov["root_id"] == 22
+    assert prov["is_derived"] is True
+    assert prov["traits"] == [{"operation_kind_id": 2, "name": "OutlierRemoval"}]
+    assert prov["ancestor_stream_ids"] == [7]
+    assert len(prov["ancestor_streams"]) == 1
+    assert prov["ancestor_streams"][0]["stream_id"] == 7
+    assert len(prov["steps"]) == 1
+    step = prov["steps"][0]
+    assert step["method_name"] == "mad_outlier_removal"
+    assert step["method_version"] == "meteaudata 0.6.0"
+    assert step["method_parameters"] == {"window": 5, "threshold": 3.0}
+    assert step["executed_at"] == "2026-06-19T05:00:00Z"
+
+    manifest = yaml.safe_load(files["manifest.yaml"])
+    assert manifest["exported_at"] == "2026-06-20T12:00:00+00:00"
+    assert manifest["query"] == {
+        "start_utc": "2026-06-19T00:00:00+00:00",
+        "end_utc": "2026-06-19T23:59:59+00:00",
+        "campaign_id": 4,
+        "campaign_name": "Summer 2026",
+    }
+    assert manifest["software_version"] == "0.1.0"
+    assert manifest["schema_version"] == "2.11.0"
+    assert manifest["api_version"] == "1.0.0"
+    assert len(manifest["streams"]) == 1
+    s_info = manifest["streams"][0]
+    assert s_info["filename"] == "CH-22_TSS"
+    assert s_info["stream_id"] == 22
+    assert s_info["stream_kind"] == "sensor"
+    assert s_info["row_count"] == 1
+    assert s_info["csv_sha256"] == hashlib.sha256(files["CH-22_TSS.csv"]).hexdigest()
+    assert s_info["yaml_sha256"] == hashlib.sha256(files["CH-22_TSS.yaml"]).hexdigest()
+
+
+def test_manifest_does_not_claim_a_schema_version_the_database_did_not_report():
+    entry = {
+        "filename": "CH-5_TSS", "value_kind": 1,
+        "data": {"parameter": "TSS", "unit": "mg/L", "data": [
+            {"timestamp": "2026-06-19T04:00:00", "value": 10.0, "quality_code": 1},
+        ]},
+        "annotations": [], "events": [], "pedigree": {},
+    }
+    files = _read_zip(ex.build_export_zip([entry], {1: "Accepted"}, export_context={}))
+    assert yaml.safe_load(files["manifest.yaml"])["schema_version"] is None

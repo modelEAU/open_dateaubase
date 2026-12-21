@@ -8,9 +8,12 @@ configurable, so both get their own panel beside the column they belong to.
 from __future__ import annotations
 
 import pandas as pd
+import pytest
 from streamlit.testing.v1 import AppTest
 
 from app.components.column_mapping import ColumnMapping, ConstantMapping, MappingSpec
+
+pytestmark = pytest.mark.usefixtures("empty_sheet_lookups")
 
 SAMPLED = "sampled"
 ANALYSED = "analysed"

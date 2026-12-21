@@ -6,8 +6,9 @@ stream once, and the writers repeat without creating a second row.
 
 from __future__ import annotations
 
+import itertools
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -17,10 +18,13 @@ from tests.tenancy.test_migration_v28 import FORWARD, ROLLBACK, V270, V280, _bui
 
 pyodbc = pytest.importorskip("pyodbc")
 
+from api.dialect import IntegrityViolation  # noqa: E402
 from api.v1.repositories import channel_repository, ingestion_repository  # noqa: E402
-from open_dateaubase.meteaudata_bridge import record_processing  # noqa: E402
+from open_dateaubase.lineage import get_lineage_backward  # noqa: E402
+from open_dateaubase.meteaudata_bridge import ProcessingRunConflict, record_processing  # noqa: E402
 
 TURBIDITY, AMMONIUM, NTU, MG_PER_L, SENSOR = 9, 11, 2, 1, 1
+_RUNS = itertools.count()
 
 
 class Bench:
@@ -55,8 +59,9 @@ class Bench:
 
     def step(self, name: str | None = None) -> int:
         step = self.cur.execute(
-            "INSERT INTO dbo.ProcessingStep (Name) OUTPUT INSERTED.ProcessingStep_ID VALUES (?)",
+            "INSERT INTO dbo.ProcessingStep (Name, ExecutedDateTime) OUTPUT INSERTED.ProcessingStep_ID VALUES (?, ?)",
             name or f"step-{uuid.uuid4().hex[:8]}",
+            datetime(2026, 1, 1) + timedelta(seconds=next(_RUNS)),
         ).fetchone()[0]
         self.db.commit()
         return step
@@ -72,9 +77,9 @@ class Bench:
     def insert_channel(self, *, tag, interface=None, step=None, parameter=TURBIDITY, kind=1):
         stream = ingestion_repository._insert_stream(self.cur, ingestion_repository._STREAM_KIND_SENSOR)
         self.cur.execute(
-            "INSERT INTO dbo.Channel (Stream_ID, SignalInterface_ID, TagName, Parameter_ID, ChannelKind_ID, ProducedByStep_ID)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
-            stream, interface, tag, parameter, kind, step,
+            "INSERT INTO dbo.Channel (Stream_ID, SignalInterface_ID, TagName, Parameter_ID, ChannelKind_ID, ProducedByStep_ID, Unit_ID)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            stream, interface, tag, parameter, kind, step, NTU if parameter == TURBIDITY else MG_PER_L,
         )
         return stream
 
@@ -86,7 +91,7 @@ def bench(db):  # noqa: F811
 
 
 def _rejected(bench, constraint, **channel_args):
-    with pytest.raises(pyodbc.IntegrityError, match=constraint):
+    with pytest.raises(IntegrityViolation, match=constraint):
         bench.insert_channel(**channel_args)
     bench.db.rollback()
 
@@ -116,7 +121,7 @@ def test_a_step_consumes_a_stream_once(bench):
     step, source = bench.step(), bench.raw(f"in-{uuid.uuid4().hex[:6]}")
     insert = "INSERT INTO dbo.ProcessingLineage (ProcessingStep_ID, Stream_ID) VALUES (?, ?)"
     bench.cur.execute(insert, step, source)
-    with pytest.raises(pyodbc.IntegrityError, match="UQ_ProcessingLineage_StepStream"):
+    with pytest.raises(IntegrityViolation, match="UQ_ProcessingLineage_StepStream"):
         bench.cur.execute(insert, step, source)
 
 
@@ -167,29 +172,55 @@ def test_a_derived_channel_is_named_from_its_parameter_and_step(bench):
     assert raw["display_name"] == raw["tag_name"]
 
 
-def _record(bench, sources, params):
-    return record_processing(
-        source_metadata_ids=sources,
+def _record(bench, sources, params, executed_at=datetime(2026, 5, 1, tzinfo=timezone.utc)):
+    step_id = record_processing(
+        source_stream_ids=sources,
         method_name="smooth",
         method_version=None,
         operation_kind_id=2,
         method_parameters=params,
-        executed_at=datetime(2026, 5, 1, tzinfo=timezone.utc),
+        executed_at=executed_at,
         executed_by_person_id=None,
         conn=bench.db,
     )
+    bench.db.commit()
+    return step_id
 
 
-def test_the_same_method_on_other_inputs_is_another_step(bench):
+def test_a_run_is_one_step_whatever_its_inputs(bench):
     a, b = bench.raw(f"a-{uuid.uuid4().hex[:6]}"), bench.raw(f"b-{uuid.uuid4().hex[:6]}")
     params = {"run": uuid.uuid4().hex}
 
     first = _record(bench, [a], params)
 
     assert _record(bench, [a], params) == first  # repeated
-    assert _record(bench, [b], params) != first  # same method, other input
     assert _record(bench, [a, a], params) == first  # an input listed twice is still one input
+    with pytest.raises(ProcessingRunConflict):
+        _record(bench, [b], params)  # the same run cannot have consumed other inputs
+    bench.db.rollback()
+    later = datetime(2026, 5, 2, tzinfo=timezone.utc)
+    assert _record(bench, [b], params, executed_at=later) != first  # another run of the method
     assert bench.one("SELECT COUNT(*) FROM dbo.ProcessingLineage WHERE ProcessingStep_ID = ?", first) == 1
+
+
+def test_method_parameters_are_stored_on_the_step_as_json(bench):
+    run = uuid.uuid4().hex
+    step = _record(bench, [bench.raw(f"p-{run[:6]}")], {"window": 3, "run": run})
+
+    stored = bench.one("SELECT MethodParameters FROM dbo.ProcessingStep WHERE ProcessingStep_ID = ?", step)
+
+    assert stored == f'{{"run": "{run}", "window": 3}}'
+
+
+def test_backward_lineage_lists_every_input_of_the_producing_step(bench):
+    a, b = bench.raw(f"a-{uuid.uuid4().hex[:6]}"), bench.raw(f"b-{uuid.uuid4().hex[:6]}")
+    step = _record(bench, [b, a], {"run": uuid.uuid4().hex})
+    out = bench.derived(a, step)
+
+    (produced,) = get_lineage_backward(out, bench.db)
+
+    assert produced["processing_step"]["ProcessingStep_ID"] == step
+    assert produced["input_channel_ids"] == sorted([a, b])
 
 
 # --- upgrading and rolling back a database that has derived channels ---------

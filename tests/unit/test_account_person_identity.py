@@ -8,13 +8,14 @@ from streamlit.testing.v1 import AppTest
 from api.v1.errors import ConflictError
 from api.v1.repositories.auth_repository import AuthRepository
 from app.auth import current_person_id
+from tests.fake_db import recording_cursor
 
 USER = {"user_id": 5, "email": "ada@example.org", "first_name": "Ada", "last_name": "Lovelace"}
 
 
 def _repo(*, member_of_org: int | None = None, holders: list[tuple] | None = None):
     """A repository whose cursor answers: the login's membership, then the people holding its e-mail."""
-    cursor = MagicMock()
+    cursor = recording_cursor()
     answers = [
         MagicMock(fetchone=MagicMock(return_value=None if member_of_org is None else (member_of_org,))),
         MagicMock(fetchall=MagicMock(return_value=holders or [])),
@@ -35,8 +36,8 @@ def test_joining_makes_a_person_from_the_accounts_names():
 
     assert repo.join_org(USER, 4, "member") == 31
 
-    insert = next(c for c in cursor.execute.call_args_list if "INSERT INTO dbo.[Person]" in c.args[0])
-    assert insert.args[1:] == ("Ada", "Lovelace", "ada@example.org")
+    insert = next(c for c in cursor.execute.call_args_list if "INSERT INTO [dbo].[Person]" in c.args[0])
+    assert insert.args[1:] == ("Ada", "Lovelace", "ada@example.org", True)
     membership = cursor.execute.call_args_list[-1]
     assert "INSERT INTO dbo.[Membership]" in membership.args[0]
     assert membership.args[1:] == (5, 4, 31, "member")
@@ -47,7 +48,7 @@ def test_joining_links_the_one_unclaimed_person_carrying_the_e_mail():
 
     assert repo.join_org(USER, 4, "member") == 7
 
-    assert not any("INSERT INTO dbo.[Person]" in s for s in _statements(cursor))
+    assert not any("INSERT INTO [dbo].[Person]" in s for s in _statements(cursor))
     assert cursor.execute.call_args_list[-1].args[1:] == (5, 4, 7, "member")
 
 

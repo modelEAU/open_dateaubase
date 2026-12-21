@@ -320,7 +320,7 @@ def record_body(prefix: str) -> tuple[list[dict], list[dict]]:
                 if ref.get("laboratory_id") is not None:
                     reference["laboratory_id"] = ref["laboratory_id"]
                 if ref.get("certificate_date") is not None:
-                    reference["certificate_date"] = f"{ref['certificate_date'].isoformat()}T00:00:00"
+                    reference["certificate_date"] = f"{ref['certificate_date'].isoformat()}T00:00:00Z"
             else:
                 reference["sampling_point_id"] = ref["sampling_point_id"]
             body["reference"] = reference

@@ -7,6 +7,8 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
+from .common import UtcDatetime, UtcDatetimeOut
+
 
 class AnnotationKindResponse(BaseModel):
     id: int
@@ -32,16 +34,16 @@ class AnnotationResponse(BaseModel):
     anchor: AnnotationAnchor
     observation_id: Optional[int] = None  # set when the annotation pins one exact Observation
     type: AnnotationKindResponse
-    start_time: datetime
-    end_time: Optional[datetime] = None
+    start_time: UtcDatetimeOut
+    end_time: Optional[UtcDatetimeOut] = None
     title: Optional[str] = None
     comment: Optional[str] = None
     author: Optional[AnnotationAuthor] = None
     campaign_id: Optional[int] = None
     campaign_name: Optional[str] = None
     event_id: Optional[int] = None
-    created_at: datetime
-    modified_at: Optional[datetime] = None
+    created_at: UtcDatetimeOut
+    modified_at: Optional[UtcDatetimeOut] = None
     # Cross-stream feed enrichment (/recent, /by-type): derived location +
     # variable for the anchored stream (sensor: Parameter; lab: SamplingPoint +
     # Parameter). Omitted on per-stream list endpoints.
@@ -63,8 +65,8 @@ class AnnotationListResponse(BaseModel):
 
 class AnnotationCreate(BaseModel):
     annotation_type: str | int  # Name (str) or AnnotationKind_ID (int)
-    start_time: datetime
-    end_time: Optional[datetime] = None
+    start_time: UtcDatetime
+    end_time: Optional[UtcDatetime] = None
     title: Optional[str] = Field(default=None, max_length=200)
     comment: Optional[str] = None
     campaign_id: Optional[int] = None
@@ -83,8 +85,8 @@ class AnnotationCreate(BaseModel):
 
 class AnnotationUpdate(BaseModel):
     annotation_type: Optional[str | int] = None
-    start_time: Optional[datetime] = None
-    end_time: Optional[datetime] = None
+    start_time: Optional[UtcDatetime] = None
+    end_time: Optional[UtcDatetime] = None
     title: Optional[str] = Field(default=None, max_length=200)
     comment: Optional[str] = None
 

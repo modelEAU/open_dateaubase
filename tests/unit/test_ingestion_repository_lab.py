@@ -15,12 +15,13 @@ from unittest.mock import MagicMock
 import pytest
 from api.v1.errors import EntityNotFoundError
 from api.v1.repositories import ingestion_repository
+from tests.fake_db import recording_cursor
 
 
 def _conn_with_fetchone(returns: list):
     """Build a mock connection whose cursor.fetchone() returns items in order."""
     conn = MagicMock()
-    cursor = MagicMock()
+    cursor = recording_cursor()
     cursor.fetchone.side_effect = returns
     conn.cursor.return_value = cursor
     return conn, cursor
@@ -101,7 +102,7 @@ class TestFindOrCreateAnalysisSeries:
         # Stream_ID leads the AnalysisSeries insert as its PK.
         series_params = cursor.execute.call_args_list[series_idx].args[1:]
         assert series_params[0] == 99
-        conn.commit.assert_called_once()
+        conn.commit.assert_not_called()
 
 
 class TestInsertLabExperiment:
@@ -123,7 +124,7 @@ class TestInsertLabExperiment:
         assert "INSERT INTO [dbo].[LabExperiment]" in sql
         for col in ("[Name]", "[Campaign_ID]", "[ExperimentDateTime]", "[Description]", "[CreatedByPerson_ID]", "[LabPanel_ID]"):
             assert col in sql
-        conn.commit.assert_called_once()
+        conn.commit.assert_not_called()
 
     def test_inserts_with_lab_panel_id(self):
         conn, cursor = _conn_with_fetchone([(22,)])
@@ -139,12 +140,12 @@ class TestInsertLabExperiment:
         assert exp_id == 22
         sql = _executed_sql(cursor)
         assert "[LabPanel_ID]" in sql
-        conn.commit.assert_called_once()
+        conn.commit.assert_not_called()
 
 
 class TestInsertLabAnalysis:
     def test_new_required_fks_in_insert(self):
-        conn, cursor = _conn_with_fetchone([(55,)])
+        conn, cursor = _conn_with_fetchone([(1, 42, 1, 1), (55,)])
         ts = datetime(2026, 5, 20, 10, 0, tzinfo=timezone.utc)
 
         la_id = ingestion_repository.insert_lab_analysis(
@@ -168,10 +169,10 @@ class TestInsertLabAnalysis:
             assert col in sql
         # Campaign_ID was removed from LabAnalysis — must NOT appear
         assert "[Campaign_ID]" not in sql
-        conn.commit.assert_called_once()
+        conn.commit.assert_not_called()
 
     def test_omits_datetime_when_none_to_use_default(self):
-        conn, cursor = _conn_with_fetchone([(56,)])
+        conn, cursor = _conn_with_fetchone([(1, 42, 1, None), (56,)])
 
         ingestion_repository.insert_lab_analysis(
             conn,
@@ -212,7 +213,7 @@ class TestInsertLabObservation:
         assert "INSERT INTO [dbo].[Value]" in sql
         # Not vector/matrix
         assert "ValueVector" not in sql and "ValueMatrix" not in sql
-        conn.commit.assert_called_once()
+        conn.commit.assert_not_called()
 
     def test_unsupported_value_kind_raises(self):
         conn, cursor = _conn_with_fetchone([(301,)])
@@ -256,7 +257,7 @@ class TestInsertSample:
         assert "[SampleKind_ID]" in sql
         # 9 (sample_kind_id) is passed through as a bound parameter
         assert 9 in cursor.execute.call_args_list[0].args[1:]
-        conn.commit.assert_called_once()
+        conn.commit.assert_not_called()
 
     def test_includes_sample_material_kind_id_in_insert(self):
         conn, cursor = _conn_with_fetchone([(78,)])
@@ -378,7 +379,7 @@ class TestFindOrCreateSensorMetadata:
         trait_params = cursor.execute.call_args_list[trait_idx].args[1:]
         assert 500 in trait_params
         assert 1 in trait_params  # Unprocessed
-        conn.commit.assert_called_once()
+        conn.commit.assert_not_called()
 
     def test_returns_existing_stream_id_without_inserting(self):
         # find SELECT returns an existing (Stream_ID, Unit_ID, ValueKind_ID) row.
@@ -410,7 +411,7 @@ class TestFindOrCreateDerivedMetadata:
         #   (4) source ChannelTrait set -> rows {2, 3}
         #   (5) ProcessingStep OperationKind lookup -> (5,)  (Smoothing)
         conn = MagicMock()
-        cursor = MagicMock()
+        cursor = recording_cursor()
         cursor.fetchone.side_effect = [
             (7, 1, 5),  # source channel metadata
             None,  # derived channel does not yet exist
@@ -451,7 +452,7 @@ class TestFindOrCreateDerivedMetadata:
         assert written_ops == {2, 3, 5}
         # All traits attach to the new Stream_ID.
         assert all(900 in c.args[1:] for c in trait_calls)
-        conn.commit.assert_called_once()
+        conn.commit.assert_not_called()
 
     def test_multi_input_trait_union_includes_non_primary_inputs(self):
         """A derived channel inherits traits from EVERY input of its step, not
@@ -465,7 +466,7 @@ class TestFindOrCreateDerivedMetadata:
         — so this test is red on that implementation and green on the union one.
         """
         conn = MagicMock()
-        cursor = MagicMock()
+        cursor = recording_cursor()
         cursor.fetchone.side_effect = [
             (7, 1, 5),  # source channel metadata
             None,  # derived channel does not yet exist
@@ -501,7 +502,7 @@ class TestFindOrCreateDerivedMetadata:
         # Smoothing(5) from the non-primary input MUST be present.
         assert written_ops == {2, 5, 6}
         assert all(900 in c.args[1:] for c in trait_calls)
-        conn.commit.assert_called_once()
+        conn.commit.assert_not_called()
 
 
 class TestLabExperimentExists:

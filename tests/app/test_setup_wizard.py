@@ -23,14 +23,15 @@ def _signed_out() -> AppTest:
     return at
 
 
-def _fill(at: AppTest, code: str) -> None:
+def _fill(at: AppTest, code: str, *, demo: bool = False) -> None:
     at.text_input(key="setup_code").input(code)
     at.text_input(key="setup_first_name").input("Root")
     at.text_input(key="setup_last_name").input("Admin")
     at.text_input(key="setup_email").input("root@example.com")
     at.text_input(key="setup_password").input("password123")
     at.text_input(key="setup_org_name").input("Acme Water")
-    at.checkbox(key="setup_load_demo").check()
+    if demo:
+        at.checkbox(key="setup_load_demo").check()
 
 
 def test_uninitialized_install_shows_only_the_wizard():
@@ -81,10 +82,32 @@ def test_completed_setup_signs_the_admin_in():
         last_name="Admin",
         password="password123",
         org_name="Acme Water",
-        load_demo=True,
     )
     assert at.session_state["authenticated"]
     assert at.session_state["access_token"] == "tok"
+
+
+def test_setup_loads_the_demo_into_the_new_organization_only_when_asked():
+    auth = {"access_token": "tok", "token_type": "bearer", "user": ME, "org_id": 9}
+    for asked in (False, True):
+        with (
+            patch("app.auth.setup_needed", return_value=True),
+            patch("app.auth.complete_setup", return_value=auth),
+            patch("app.auth.load_demo_data", return_value=True) as load,
+            patch("app.auth.get_me", return_value=ME),
+            patch("app.auth.list_my_orgs", return_value=[]),
+            patch("app.api_client.get_health", return_value={"api_version": "x"}),
+        ):
+            at = _signed_out()
+            at.session_state["onboarding_dismissed"] = True
+            at.run()
+            _fill(at, "code", demo=asked)
+            at.button[0].click().run()
+        assert not at.exception
+        if asked:
+            load.assert_called_once_with("tok")
+        else:
+            load.assert_not_called()
 
 
 def test_setup_needed_is_false_once_the_api_has_no_setup():

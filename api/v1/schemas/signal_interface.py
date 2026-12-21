@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from pydantic import BaseModel
+
+from ._generated import SignalInterfaceBase, SignalInterfacePortBase
+from .common import UtcDatetime, UtcDatetimeOut
 
 
 # ---------------------------------------------------------------------------
@@ -26,16 +27,8 @@ class SignalInterfaceOut(BaseModel):
     das_name: str
 
 
-class SignalInterfaceIn(BaseModel):
+class SignalInterfaceIn(SignalInterfaceBase):
     """Payload for creating a new SignalInterface."""
-
-    data_acquisition_system_id: int
-    name: str
-    manufacturer: str | None = None
-    model: str | None = None
-    serial_number: str | None = None
-    description: str | None = None
-    is_active: bool = True
 
 
 class SignalInterfacePatchRequest(BaseModel):
@@ -65,13 +58,8 @@ class SignalInterfacePortOut(BaseModel):
     signal_interface_name: str | None
 
 
-class SignalInterfacePortIn(BaseModel):
+class SignalInterfacePortIn(SignalInterfacePortBase):
     """Payload for creating a new SignalInterfacePort."""
-
-    signal_interface_id: int
-    port_identifier: str
-    description: str | None = None
-    is_active: bool = True
 
 
 class SignalInterfacePortPatchRequest(BaseModel):
@@ -93,7 +81,7 @@ class EquipmentWiringRequest(BaseModel):
     equipment_id: int
     signal_interface_id: int
     signal_interface_port_id: int | None = None
-    valid_from: datetime
+    valid_from: UtcDatetime
     note: str | None = None
 
 
@@ -111,7 +99,7 @@ class EquipmentRelocateRequest(BaseModel):
 
     equipment_id: int
     sampling_point_id: int
-    valid_from: datetime
+    valid_from: UtcDatetime
     campaign_id: int | None = None
     notes: str | None = None
 
@@ -131,23 +119,23 @@ class EquipmentRelocateResponse(BaseModel):
 
 class EquipmentAtTimeResponse(BaseModel):
     signal_interface_id: int
-    at_time: datetime
+    at_time: UtcDatetimeOut
     history_id: int | None
     equipment_id: int | None
     equipment_identifier: str | None
     serial_number: str | None
-    valid_from: datetime | None
-    valid_to: datetime | None
+    valid_from: UtcDatetimeOut | None
+    valid_to: UtcDatetimeOut | None
 
 
 class LocationAtTimeResponse(BaseModel):
     equipment_id: int
-    at_time: datetime
+    at_time: UtcDatetimeOut
     history_id: int | None
     sampling_point_id: int | None
     sampling_point_name: str | None
-    valid_from: datetime | None
-    valid_to: datetime | None
+    valid_from: UtcDatetimeOut | None
+    valid_to: UtcDatetimeOut | None
 
 
 # ---------------------------------------------------------------------------

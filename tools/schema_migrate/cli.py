@@ -27,7 +27,7 @@ import yaml
 
 from .diff import diff_schemas, diff_seed_data, diff_views
 from .loader import load_schema, load_views, SchemaLoadError
-from .render import render_create_script, render_migration
+from .render import render_create_script, render_migration, derives_tenant_keys, tenant_keys
 from .validate import validate_schema
 
 
@@ -138,6 +138,9 @@ def cmd_migrate(
     old_views = load_views(from_dir.parent / "views")
     new_views = load_views(to_dir.parent / "views")
 
+    if derives_tenant_keys(from_version):
+        old_schema = tenant_keys(old_schema)
+    new_schema = tenant_keys(new_schema)
     diff = diff_schemas(old_schema, new_schema)
     diff.new_views, diff.dropped_views, diff.altered_views = diff_views(old_views, new_views)
     diff.new_seed_rows, diff.dropped_seed_rows = diff_seed_data(old_schema, new_schema)

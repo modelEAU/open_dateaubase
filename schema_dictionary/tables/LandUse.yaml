@@ -42,3 +42,6 @@ table:
       description: "Percentage [%] of recreational areas. For example parks or sport fields"
 
   primary_key: [Watershed_ID]
+
+  row_level_security:
+    parent: Watershed

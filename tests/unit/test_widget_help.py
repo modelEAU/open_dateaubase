@@ -70,7 +70,7 @@ def _widget_calls(tree: ast.AST):
 def test_every_widget_has_help():
     offenders = []
     for path in sorted(_APP.rglob("*.py")):
-        tree = ast.parse(path.read_text())
+        tree = ast.parse(path.read_text(encoding="utf-8"))
         for node, name in _widget_calls(tree):
             # render_form_field spells it help_text (it forwards to several
             # widgets); either kwarg satisfies "this widget can explain itself".
@@ -92,7 +92,7 @@ def test_every_describe_call_resolves():
     # really campaign_start_date_time. Every literal call must hit a real column.
     dead = []
     for path in sorted(_APP.rglob("*.py")):
-        for node in ast.walk(ast.parse(path.read_text())):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
                 continue
             if node.func.id != "describe" or len(node.args) != 2:

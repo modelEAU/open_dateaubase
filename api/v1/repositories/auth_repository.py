@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional
 
-import pyodbc
-
+from api.dialect import NOW_UTC, Connection, IntegrityViolation
 from api.database import stamp_org
 from ..display_name import display_name
 from ..errors import ConflictError
@@ -26,17 +25,18 @@ def _user_row(row) -> dict:
         "created_at": row[7],
         "updated_at": row[8],
         "is_platform_admin": bool(row[9]),
+        "token_version": row[10],
     }
 
 
 _USER_COLUMNS = (
     "[UserAccount_ID], [Email], [FirstName], [LastName], [PasswordHash], [IsActive], [IsVerified],"
-    " [CreatedAt], [UpdatedAt], [IsPlatformAdmin]"
+    " [CreatedAt], [UpdatedAt], [IsPlatformAdmin], [TokenVersion]"
 )
 
 
 class AuthRepository:
-    def __init__(self, conn: pyodbc.Connection):
+    def __init__(self, conn: Connection):
         self.conn = conn
 
     def get_user_by_email(self, email: str) -> Optional[dict]:
@@ -59,21 +59,19 @@ class AuthRepository:
 
     def create_user(self, email: str, first_name: str, last_name: str, password_hash: str) -> dict:
         cursor = self.conn.cursor()
-        cursor.execute(
-            """
-            INSERT INTO dbo.[UserAccount] ([Email], [FirstName], [LastName], [PasswordHash], [IsActive], [IsVerified])
-            OUTPUT INSERTED.[UserAccount_ID], INSERTED.[Email], INSERTED.[FirstName], INSERTED.[LastName],
-                   INSERTED.[PasswordHash], INSERTED.[IsActive], INSERTED.[IsVerified],
-                   INSERTED.[CreatedAt], INSERTED.[UpdatedAt], INSERTED.[IsPlatformAdmin]
-            VALUES (?, ?, ?, ?, 1, 1)
-            """,
-            email,
-            first_name,
-            last_name,
-            password_hash,
+        cursor.insert(
+            "UserAccount",
+            {
+                "Email": email,
+                "FirstName": first_name,
+                "LastName": last_name,
+                "PasswordHash": password_hash,
+                "IsActive": True,
+                "IsVerified": True,
+            },
+            returning=["UserAccount_ID", "Email", "FirstName", "LastName", "PasswordHash", "IsActive", "IsVerified", "CreatedAt", "UpdatedAt", "IsPlatformAdmin", "TokenVersion"],
         )
         row = cursor.fetchone()
-        self.conn.commit()
         cursor.close()
         return _user_row(row)
 
@@ -81,8 +79,9 @@ class AuthRepository:
         """The organization a fresh login lands in: the user's earliest membership."""
         cursor = self.conn.cursor()
         cursor.execute(
-            "SELECT TOP 1 [Organization_ID] FROM dbo.[Membership] "
-            "WHERE [UserAccount_ID] = ? ORDER BY [Membership_ID]",
+            "SELECT [Organization_ID] FROM dbo.[Membership] "
+            "WHERE [UserAccount_ID] = ? ORDER BY [Membership_ID] "
+            "OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY",
             user_id,
         )
         row = cursor.fetchone()
@@ -149,12 +148,15 @@ class AuthRepository:
             if holders:
                 person_id = holders[0][0]
             else:
-                person_id = cursor.execute(
-                    "INSERT INTO dbo.[Person] ([FirstName], [LastName], [Email], [IsActive])"
-                    " OUTPUT INSERTED.[Person_ID] VALUES (?, ?, ?, 1)",
-                    user["first_name"],
-                    user["last_name"],
-                    user["email"],
+                person_id = cursor.insert(
+                    "Person",
+                    {
+                        "FirstName": user["first_name"],
+                        "LastName": user["last_name"],
+                        "Email": user["email"],
+                        "IsActive": True,
+                    },
+                    returning=["Person_ID"],
                 ).fetchone()[0]
             cursor.execute(
                 "INSERT INTO dbo.[Membership] ([UserAccount_ID], [Organization_ID], [Person_ID], [Role])"
@@ -164,9 +166,10 @@ class AuthRepository:
                 person_id,
                 role,
             )
-        except pyodbc.IntegrityError as exc:
+        except IntegrityViolation as exc:
+            if exc.kind != "unique":
+                raise
             raise ConflictError("You are already joining this organization.") from exc
-        self.conn.commit()
         cursor.close()
         return person_id
 
@@ -195,17 +198,36 @@ class AuthRepository:
 
     def grant_platform_admin(self, user_id: int) -> None:
         cursor = self.conn.cursor()
-        cursor.execute("UPDATE dbo.[UserAccount] SET [IsPlatformAdmin] = 1 WHERE [UserAccount_ID] = ?", user_id)
-        self.conn.commit()
+        cursor.update("UserAccount", {"IsPlatformAdmin": True}, {"UserAccount_ID": user_id})
+        cursor.close()
+
+    def update_password_hash(self, user_id: int, password_hash: str) -> None:
+        cursor = self.conn.cursor()
+        cursor.update(
+            "UserAccount",
+            {"PasswordHash": password_hash, "UpdatedAt": NOW_UTC},
+            {"UserAccount_ID": user_id},
+        )
+        cursor.close()
+
+    def revoke_tokens(self, user_id: int) -> None:
+        """Invalidate every bearer token issued to the account so far."""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            "UPDATE dbo.[UserAccount] SET [TokenVersion] = [TokenVersion] + 1 WHERE [UserAccount_ID] = ?",
+            user_id,
+        )
         cursor.close()
 
     def create_org(self, name: str) -> int:
         cursor = self.conn.cursor()
-        row = cursor.execute(
-            "INSERT INTO dbo.[Organization] ([Name]) OUTPUT INSERTED.[Organization_ID] VALUES (?)",
-            name,
+        row = cursor.insert(
+            "Organization",
+            {
+                "Name": name,
+            },
+            returning=["Organization_ID"],
         ).fetchone()
-        self.conn.commit()
         cursor.close()
         return row[0]
 
@@ -221,22 +243,20 @@ class AuthRepository:
     ) -> tuple[int, datetime]:
         """Store an invite; returns its id and UTC expiry."""
         cursor = self.conn.cursor()
-        row = cursor.execute(
-            """
-            INSERT INTO dbo.[Invite]
-                ([Organization_ID], [Role], [TokenHash], [ExpiresAt], [CreatedByAccount_ID], [Campaign_ID], [CampaignRole])
-            OUTPUT INSERTED.[Invite_ID], INSERTED.[ExpiresAt]
-            VALUES (?, ?, ?, DATEADD(day, ?, SYSUTCDATETIME()), ?, ?, ?)
-            """,
-            org_id,
-            role,
-            token_hash,
-            ttl_days,
-            created_by,
-            campaign_id,
-            campaign_role,
+        now = cursor.execute(f"SELECT {self.conn.now_utc}").fetchone()[0]
+        row = cursor.insert(
+            "Invite",
+            {
+                "Organization_ID": org_id,
+                "Role": role,
+                "TokenHash": token_hash,
+                "ExpiresAt": now + timedelta(days=ttl_days),
+                "CreatedByAccount_ID": created_by,
+                "Campaign_ID": campaign_id,
+                "CampaignRole": campaign_role,
+            },
+            returning=["Invite_ID", "ExpiresAt"],
         ).fetchone()
-        self.conn.commit()
         cursor.close()
         return row[0], row[1]
 
@@ -246,16 +266,13 @@ class AuthRepository:
         A single UPDATE, so two concurrent accepts can't both succeed.
         """
         cursor = self.conn.cursor()
-        row = cursor.execute(
-            """
-            UPDATE dbo.[Invite] SET [AcceptedAt] = SYSUTCDATETIME()
-            OUTPUT INSERTED.[Invite_ID], INSERTED.[Organization_ID], INSERTED.[Role],
-                   INSERTED.[Campaign_ID], INSERTED.[CampaignRole]
-            WHERE [TokenHash] = ? AND [AcceptedAt] IS NULL AND [ExpiresAt] > SYSUTCDATETIME()
-            """,
-            token_hash,
+        row = cursor.update(
+            "Invite",
+            {"AcceptedAt": NOW_UTC},
+            {"TokenHash": token_hash, "AcceptedAt": None},
+            returning=["Invite_ID", "Organization_ID", "Role", "Campaign_ID", "CampaignRole"],
+            condition=f"[ExpiresAt] > {self.conn.now_utc}",
         ).fetchone()
-        self.conn.commit()
         cursor.close()
         if row is None:
             return None
@@ -280,7 +297,6 @@ class AuthRepository:
             user_id,
             invite_id,
         )
-        self.conn.commit()
         cursor.close()
 
     def add_campaign_role(self, campaign_id: int, user_id: int, role: str) -> None:

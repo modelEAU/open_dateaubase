@@ -14,6 +14,7 @@ from unittest.mock import MagicMock
 
 from api.v1.endpoints import ingest as ingest_module
 from api.v1.schemas.ingestion import LabIngestRequest, LabMeasurementItem
+from api.v1.services import ingestion_service
 
 _SAMPLE_TIME = datetime(2026, 5, 18, 8, 15, tzinfo=timezone.utc)
 _ANALYSIS_TIME = datetime(2026, 5, 21, 14, 0, tzinfo=timezone.utc)
@@ -38,8 +39,9 @@ def test_lab_observation_anchored_on_sample_collection_time(monkeypatch):
     repo.find_or_create_analysis_series.return_value = 42
     repo.insert_lab_analysis.return_value = 55
     repo.get_sample_collection_time.return_value = _SAMPLE_TIME
+    repo.get_sample_sampling_point_id.return_value = 1
     repo.insert_lab_observation.return_value = 300
-    monkeypatch.setattr(ingest_module, "ingestion_repository", repo)
+    monkeypatch.setattr(ingestion_service, "ingestion_repository", repo)
 
     data = LabIngestRequest(
         name="Weekly panel",
@@ -67,8 +69,9 @@ def test_sample_collection_time_looked_up_once_per_sample(monkeypatch):
     repo.find_or_create_analysis_series.return_value = 42
     repo.insert_lab_analysis.return_value = 55
     repo.get_sample_collection_time.return_value = _SAMPLE_TIME
+    repo.get_sample_sampling_point_id.return_value = 1
     repo.insert_lab_observation.return_value = 300
-    monkeypatch.setattr(ingest_module, "ingestion_repository", repo)
+    monkeypatch.setattr(ingestion_service, "ingestion_repository", repo)
 
     data = LabIngestRequest(
         name="Weekly panel",
@@ -89,7 +92,8 @@ def test_lab_image_written_where_the_read_path_looks_for_it(monkeypatch, tmp_pat
     upload_dir instead made every full-size lab image 404."""
     from io import BytesIO
 
-    from fastapi import UploadFile
+    from fastapi import Response, UploadFile
+    from PIL import Image as PILImage
 
     from api.config import settings
 
@@ -98,15 +102,21 @@ def test_lab_image_written_where_the_read_path_looks_for_it(monkeypatch, tmp_pat
     repo.find_or_create_analysis_series.return_value = 22
     repo.insert_lab_analysis.return_value = 30
     repo.get_sample_collection_time.return_value = _SAMPLE_TIME
+    repo.get_sample_sampling_point_id.return_value = 6
     values = MagicMock()
-    monkeypatch.setattr(ingest_module, "ingestion_repository", repo)
-    monkeypatch.setattr(ingest_module, "value_repository", values)
+    values.find_lab_images_by_digest.return_value = []
+    monkeypatch.setattr(ingestion_service, "ingestion_repository", repo)
+    monkeypatch.setattr(ingestion_service, "value_repository", values)
     monkeypatch.setattr(settings, "upload_dir", str(tmp_path / "uploads" / "images"))
 
-    upload = UploadFile(filename="floc.png", file=BytesIO(b"\x89PNG fake"))
+    buf = BytesIO()
+    PILImage.new("RGB", (2, 2), color="blue").save(buf, format="PNG")
+    buf.seek(0)
+    upload = UploadFile(filename="floc.png", file=buf)
     ingest_module.ingest_lab_image(
+        response=Response(),
         name="Floc microscopy",
-        experiment_datetime="2026-07-14T16:00:00",
+        experiment_datetime="2026-07-14T16:00:00Z",
         sample_id=32,
         parameter_id=16,
         sampling_point_id=6,

@@ -19,6 +19,8 @@ from app.components.field_catalogue import catalogue
 from app.components.measurement_builder import build, sample_key
 from app.components.sheet_block import extract_block
 
+pytestmark = pytest.mark.usefixtures("empty_sheet_lookups")
+
 MONTREAL = zoneinfo.ZoneInfo("America/Montreal")
 
 # 2026: the clocks jump forward 8 March 02:00 -> 03:00, so 02:30 never happens;

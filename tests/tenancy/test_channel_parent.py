@@ -11,7 +11,7 @@ import pyodbc
 import pytest
 
 from tests.tenancy.channel_sql import BASE, VALUE_AND_STATUS, channel, edge
-from tests.tenancy.test_migration import _counts, _run, _schema, scratch_db  # noqa: F401
+from tests.tenancy.test_migration import _counts, _run, _schema, as_repository_connection, scratch_db  # noqa: F401
 from tests.tenancy.test_migration_v28 import FORWARD, ROLLBACK, V270, V280, _build
 
 VIOLATIONS = {
@@ -200,7 +200,9 @@ def _locate(db, step):
         "SELECT c.Stream_ID FROM dbo.Channel c JOIN dbo.ProcessingStep s ON s.ProcessingStep_ID = c.ProducedByStep_ID WHERE s.Name = ?",
         step,
     ).fetchone()[0]
-    return temporal_history_repository.get_stream_location_at(db, stream_id, datetime(2026, 5, 20, tzinfo=timezone.utc))
+    return temporal_history_repository.get_stream_location_at(
+        as_repository_connection(db), stream_id, datetime(2026, 5, 20, tzinfo=timezone.utc)
+    )
 
 
 def test_location_of_derived_channels_follows_lineage_in_the_database(fresh):
@@ -218,7 +220,7 @@ def test_location_of_derived_channels_follows_lineage_in_the_database(fresh):
         + _lab_edge("S2", "L1")
         + _lab_edge("S2", "L2")
         # a second step takes the first derived channel and L1 again: depth 2 with a repeated source
-        + "INSERT INTO dbo.ProcessingStep (Name) VALUES (N'S3');"
+        + "INSERT INTO dbo.ProcessingStep (Name, ExecutedDateTime) VALUES (N'S3', '2026-01-03');"
         + channel("", step="S3")
         + edge("S3", "~S1")
         + _lab_edge("S3", "L1"),

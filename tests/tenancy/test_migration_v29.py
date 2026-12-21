@@ -7,7 +7,7 @@ import pytest
 from api.v1.errors import ConflictError
 from api.v1.repositories import channel_repository, ingestion_repository
 from scripts.maintenance.audit_channel_units import audit_channel_units
-from tests.tenancy.test_migration import GEN, MIG, _counts, _run, _schema, scratch_db  # noqa: F401
+from tests.tenancy.test_migration import GEN, MIG, as_repository_connection, _counts, _run, _schema, scratch_db  # noqa: F401
 
 pyodbc = pytest.importorskip("pyodbc")
 
@@ -201,12 +201,13 @@ def test_fk_enforcement_and_exemptions(scratch_db, scripts):  # noqa: F811
 def test_db_round_trip_immutability_and_ingest_conflict(scratch_db):  # noqa: F811
     db = _ready_v290(scratch_db, V290)
     db.autocommit = False
+    repo = as_repository_connection(db)
     si_id = db.execute("SELECT MIN(SignalInterface_ID) FROM dbo.SignalInterface").fetchone()[0]
     sp_id = db.execute("SELECT MIN(SamplingPoint_ID) FROM dbo.SamplingPoint").fetchone()[0]
 
     # Create channel via repository with NTU (2)
     ch = channel_repository.insert_channel(
-        db,
+        repo,
         {
             "signal_interface_id": si_id,
             "tag_name": "TURB-01",
@@ -221,7 +222,7 @@ def test_db_round_trip_immutability_and_ingest_conflict(scratch_db):  # noqa: F8
 
     # update_channel preserves Unit_ID even if unit_id=1 or omitted
     updated = channel_repository.update_channel(
-        db,
+        repo,
         ch["channel_id"],
         {
             "signal_interface_id": si_id,
@@ -236,7 +237,7 @@ def test_db_round_trip_immutability_and_ingest_conflict(scratch_db):  # noqa: F8
     # Sensor ingest unit mismatch raises ConflictError (409)
     with pytest.raises(ConflictError, match="Unit mismatch"):
         ingestion_repository.find_or_create_sensor_metadata(
-            db,
+            repo,
             signal_interface_id=si_id,
             tag_name="TURB-01-RENAMED",
             parameter_id=9,
@@ -248,7 +249,7 @@ def test_db_round_trip_immutability_and_ingest_conflict(scratch_db):  # noqa: F8
     # Sensor ingest value_kind mismatch raises ConflictError (409)
     with pytest.raises(ConflictError, match="ValueKind mismatch"):
         ingestion_repository.find_or_create_sensor_metadata(
-            db,
+            repo,
             signal_interface_id=si_id,
             tag_name="TURB-01-RENAMED",
             parameter_id=9,
@@ -259,7 +260,7 @@ def test_db_round_trip_immutability_and_ingest_conflict(scratch_db):  # noqa: F8
 
     # AnalysisSeries unit mismatch raises ConflictError (409)
     as_id = ingestion_repository.find_or_create_analysis_series(
-        db,
+        repo,
         parameter_id=1,
         sampling_point_id=sp_id,
         value_kind_id=1,
@@ -269,7 +270,7 @@ def test_db_round_trip_immutability_and_ingest_conflict(scratch_db):  # noqa: F8
     assert as_id > 0
     with pytest.raises(ConflictError, match="Unit mismatch"):
         ingestion_repository.find_or_create_analysis_series(
-            db,
+            repo,
             parameter_id=1,
             sampling_point_id=sp_id,
             value_kind_id=1,

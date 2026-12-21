@@ -11,9 +11,9 @@ Endpoints:
 
 from __future__ import annotations
 
-import pyodbc
 from fastapi import APIRouter, Depends, HTTPException
 
+from api.dialect import IntegrityViolation
 from api.database import get_db
 from ..repositories import temporal_history_repository
 from ..schemas.das_move import (
@@ -36,7 +36,7 @@ router = APIRouter()
 def deploy_das_endpoint(
     das_id: int,
     body: DASDeployRequest,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Record that a DAS has been deployed to a site.
 
@@ -52,7 +52,9 @@ def deploy_das_endpoint(
             campaign_id=body.campaign_id,
             notes=body.notes,
         )
-    except pyodbc.IntegrityError as exc:
+    except IntegrityViolation as exc:
+        if exc.kind != "unique":
+            raise
         raise HTTPException(
             status_code=409,
             detail=(
@@ -75,7 +77,7 @@ def deploy_das_endpoint(
 )
 def get_active_deployment_endpoint(
     das_id: int,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Return the currently active deployment for a DAS, or an empty response."""
     row = temporal_history_repository.get_active_das_deployment(conn, das_id)
@@ -111,7 +113,7 @@ def get_active_deployment_endpoint(
 def conflict_check_endpoint(
     das_id: int,
     site_id: int,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Check whether a DAS is currently active at a *different* site.
 
@@ -151,7 +153,7 @@ def conflict_check_endpoint(
 def move_conflicts_endpoint(
     das_id: int,
     site_id: int,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Equipment that a pending move of this DAS to ``site_id`` would strand.
 

@@ -258,6 +258,7 @@ def test_state_value_supports_test_doubles_and_dict():
             "get_stream_pedigree",
             return_value={"kind": "sensor", "stream_id": 7, "deployments": []},
         ) as ped_mock,
+        patch.object(explore_data, "get_context_events", return_value=[]),
     ):
         assert explore_data._load_context_events(7) == []
         assert explore_data._load_context_events(7) == []

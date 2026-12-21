@@ -5,12 +5,24 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import yaml
 from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).parent.parent / ".env.local")
 
 
+def _load_schema_version() -> str:
+    """Read the canonical schema_version from schema_dictionary/version.yaml."""
+    version_file = (
+        Path(__file__).resolve().parent.parent / "schema_dictionary" / "version.yaml"
+    )
+    data = yaml.safe_load(version_file.read_text(encoding="utf-8"))
+    return str(data["schema_version"])
+
+
 class Settings:
+    # "mssql" (SQL Server through pyodbc) or "postgres" (PostgreSQL through psycopg).
+    db_platform: str = os.getenv("DB_PLATFORM", "mssql")
     db_host: str = os.getenv("DB_HOST", "")
     db_port: int = int(os.getenv("DB_PORT", "1433"))
     db_name: str = os.getenv("DB_NAME", "")
@@ -21,6 +33,7 @@ class Settings:
     # Signs user JWTs. Anyone who knows it can forge a login, so there is no
     # default: the API refuses to start without one (see require_auth_secret).
     auth_secret: str = os.getenv("APP_AUTH_SECRET", "")
+    auth_token_ttl_hours: int = int(os.getenv("APP_AUTH_TOKEN_TTL_HOURS", "4"))
 
     api_title: str = "open_datEAUbase API"
     api_description: str = (
@@ -29,9 +42,12 @@ class Settings:
         "ingestion routes, and processing lineage."
     )
     api_version: str = "1.0.0"
-    schema_version: str = "4.1.0"
+    schema_version: str = _load_schema_version()
 
     upload_dir: str = "./uploads/images"
+    max_image_upload_bytes: int = int(
+        os.getenv("MAX_IMAGE_UPLOAD_BYTES", str(20 * 1024 * 1024))
+    )
 
     @property
     def upload_base_dir(self) -> str:

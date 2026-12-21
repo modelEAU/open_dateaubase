@@ -53,7 +53,9 @@ table:
 
   check_constraints:
     - name: CK_ProcessUnitKind_Category
-      expression: "[Category] IS NULL OR [Category] IN ('Structural', 'Treatment', 'Conveyance')"
+      expression:
+        mssql: "[Category] IS NULL OR [Category] IN ('Structural', 'Treatment', 'Conveyance')"
+        postgres: '"Category" IS NULL OR "Category" IN (''Structural'', ''Treatment'', ''Conveyance'')'
 
   # IDs 1-11 predate the Category split and keep their numbers: they have live
   # rows behind them. Nothing is renumbered, retired or remapped.

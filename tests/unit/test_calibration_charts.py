@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from app import calibration_analysis as ca
+import pytest
+
+from open_dateaubase.calibration import analysis as ca
 from app.components import calibration_charts as cc
 
 PAIRS = [
@@ -25,11 +27,31 @@ def test_scatter_has_a_one_to_one_line_spanning_the_data():
     assert [d[:2] for d in _line_values(option, "Pairs")] == [[2.0, 2.1], [10.0, 10.5], [16.0, 16.3]]
 
 
-def test_tukey_plots_error_against_pair_mean_with_limits_of_agreement():
+def test_tukey_plots_error_against_reference_with_finite_sample_t_loa():
     option = cc.tukey_option(PAIRS, "mg/L", tolerance=0.25)
-    assert [d[0] for d in _line_values(option, "Pairs")] == [2.05, 10.25, 16.15]
-    labels = [m["label"]["formatter"].split()[0] for m in option["series"][0]["markLine"]["data"]]
-    assert labels == ["+tol", "-tol", "bias", "+1.96", "-1.96"]
+    assert [d[0] for d in _line_values(option, "Pairs")] == [2.0, 10.0, 16.0]
+    assert option["xAxis"]["name"] == "reference (mg/L)"
+    mark_lines = option["series"][0]["markLine"]["data"]
+    labels = [m["label"]["formatter"].split()[0] for m in mark_lines]
+    assert labels == ["+tol", "-tol", "bias", "+4.30", "-4.30"]
+    summary = ca.summarize_errors(PAIRS)
+    assert summary.mean is not None and summary.sd is not None
+    assert mark_lines[3]["yAxis"] == pytest.approx(summary.mean + 4.302653 * summary.sd)
+    assert mark_lines[4]["yAxis"] == pytest.approx(summary.mean - 4.302653 * summary.sd)
+
+
+def test_tukey_omits_loa_below_three_pairs_and_converges_to_normal_for_large_n():
+    opt_two = cc.tukey_option(PAIRS[:2], "mg/L")
+    labels_two = [m["label"]["formatter"].split()[0] for m in opt_two["series"][0]["markLine"]["data"]]
+    assert labels_two == ["bias"]
+
+    many = [
+        ca.Pair(i, datetime(2026, 1, 1) + timedelta(hours=i), "Validation", 10.0 + (i % 3) * 0.1, 10.0)
+        for i in range(1200)
+    ]
+    opt_many = cc.tukey_option(many, "mg/L")
+    labels_many = [m["label"]["formatter"].split()[0] for m in opt_many["series"][0]["markLine"]["data"]]
+    assert labels_many == ["bias", "+1.96", "-1.96"]
 
 
 def test_tolerance_band_is_off_by_default():
@@ -61,6 +83,32 @@ def test_reported_parameters_are_solid_and_estimates_hollow():
     assert "itemStyle" not in offset[0]
     assert offset[1]["itemStyle"]["color"] == "#ffffff"
     assert "estimated from readings" in option["title"]["subtext"]
+
+
+def test_parameters_option_separates_transfer_curves_and_marks_assumed_gain_and_higher_degree():
+    histories = {
+        "A": [
+            ca.CurveParameters(
+                1, datetime(2026, 1, 1), -20.0, 0.1, False, is_transfer=True, input_unit_name="mV"
+            ),
+            ca.CurveParameters(2, datetime(2026, 2, 1), -0.2, 1.0, True, gain_assumed=True),
+            ca.CurveParameters(3, datetime(2026, 3, 1), 0.1, 0.99, False, degree=2),
+        ]
+    }
+    option = cc.parameters_option(histories, "mg/L")
+    offset_series, slope_series = option["series"]
+    assert len(offset_series["data"]) == 3
+    assert len(slope_series["data"]) == 2  # transfer sensitivity omitted from dimensionless gain
+    assert [d["value"][1] for d in slope_series["data"]] == [1.0, 0.99]
+    assert slope_series["data"][0]["symbol"] == "diamond"
+    assert slope_series["data"][0]["itemStyle"]["color"] == "#ffffff"
+    assert slope_series["data"][1]["symbol"] == "triangle"
+    assert slope_series["data"][1]["degree"] == 2
+    subtext = option["title"]["subtext"]
+    assert "omitted from dimensionless gain" in subtext
+    assert "mV" in subtext
+    assert "assumed gain" in subtext
+    assert "degree" in subtext
 
 
 def test_reconstruction_plot_shades_only_the_estimated_stretches():

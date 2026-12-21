@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from pydantic import BaseModel, Field, model_validator
+
+from .common import UtcDatetime, UtcDatetimeOut
 
 
 class _Range(BaseModel):
@@ -20,8 +20,8 @@ class DatasetIn(_Range):
     name: str = Field(max_length=200)
     description: str | None = Field(default=None, max_length=2000)
     purpose: str | None = Field(default=None, max_length=500)
-    start_datetime: datetime | None = None
-    end_datetime: datetime | None = None
+    start_datetime: UtcDatetime | None = None
+    end_datetime: UtcDatetime | None = None
     channel_ids: list[int] = []
 
 
@@ -31,8 +31,8 @@ class DatasetPatch(_Range):
     name: str | None = Field(default=None, max_length=200)
     description: str | None = Field(default=None, max_length=2000)
     purpose: str | None = Field(default=None, max_length=500)
-    start_datetime: datetime | None = None
-    end_datetime: datetime | None = None
+    start_datetime: UtcDatetime | None = None
+    end_datetime: UtcDatetime | None = None
     channel_ids: list[int] | None = None
 
 
@@ -41,8 +41,8 @@ class DatasetOut(BaseModel):
     name: str
     description: str | None
     purpose: str | None
-    start_datetime: datetime | None
-    end_datetime: datetime | None
+    start_datetime: UtcDatetimeOut | None
+    end_datetime: UtcDatetimeOut | None
     owner_user_id: int | None
     channel_ids: list[int]
     shared_by: str | None = Field(description="Owning organization's name when the dataset is shared with yours")

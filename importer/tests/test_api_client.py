@@ -240,9 +240,11 @@ def test_create_signal_interface_passes_optional_fields(client):
     )
     import json
     body = json.loads(route.calls[0].request.content)
-    assert body["make"] == "Siemens"
+    assert body["manufacturer"] == "Siemens"
     assert body["model"] == "S7-1200"
     assert body["description"] == "Main PLC"
+    assert "make" not in body
+    assert "type_name" not in body
 
 
 # ---------------------------------------------------------------------------
@@ -304,7 +306,9 @@ def test_create_channel_passes_optional_fields(client):
     body = json.loads(route.calls[0].request.content)
     assert body["parameter_name"] == "temperature"
     assert body["unit_name"] == "degC"
-    assert body["data_provenance_id"] == 2
+    assert body["data_provenance_kind_id"] == 2
+    assert "data_provenance_id" not in body
+    assert "processing_degree_id" not in body
 
 
 # ---------------------------------------------------------------------------
@@ -332,3 +336,104 @@ def test_open_channel_port_history_returns_id(client):
         valid_from="2024-01-01T00:00:00",
     )
     assert cph_id == 99
+
+
+# ---------------------------------------------------------------------------
+# Contract alignment: retired fields absent, live OpenAPI field names used
+# ---------------------------------------------------------------------------
+
+
+@respx.mock
+def test_ingest_and_resolve_payloads_match_live_api_contract(client, tmp_path):
+    import json
+
+    r_resolve = respx.post(f"{BASE}/api/v1/ingest/resolve-channel").mock(
+        return_value=Response(200, json={"channel_id": 1, "warnings": []})
+    )
+    r_resolve_tl = respx.post(f"{BASE}/api/v1/ingest/resolve-channel-tagless").mock(
+        return_value=Response(200, json={"channel_id": 2, "warnings": []})
+    )
+    r_sensor = respx.post(f"{BASE}/api/v1/ingest/sensor").mock(
+        return_value=Response(201, json={"channel_id": 1, "rows_written": 1, "warnings": []})
+    )
+    r_sensor_tl = respx.post(f"{BASE}/api/v1/ingest/sensor-tagless").mock(
+        return_value=Response(201, json={"channel_id": 2, "rows_written": 1, "warnings": []})
+    )
+    r_vec = respx.post(f"{BASE}/api/v1/ingest/sensor-vector").mock(
+        return_value=Response(201, json={"channel_id": 3, "rows_written": 1, "warnings": []})
+    )
+    r_vec_tl = respx.post(f"{BASE}/api/v1/ingest/sensor-vector-tagless").mock(
+        return_value=Response(201, json={"channel_id": 4, "rows_written": 1, "warnings": []})
+    )
+    r_port = respx.post(f"{BASE}/api/v1/signal-interface-ports/provision").mock(
+        return_value=Response(201, json={"signal_interface_port_id": 20})
+    )
+
+    client.resolve_channel(
+        das_name="D", tag="T", parameter_name="p", unit_name="u", signal_interface_name="si"
+    )
+    client.resolve_channel_tagless(
+        das_name="D", equipment_name="E", parameter_name="p", unit_name="u", signal_interface_name="si"
+    )
+    client.ingest_sensor_values(
+        das_name="D", tag="T", parameter_name="p", unit_name="u", signal_interface_name="si", values=VALUES
+    )
+    client.ingest_sensor_values_tagless(
+        das_name="D", equipment_name="E", parameter_name="p", unit_name="u", signal_interface_name="si", values=VALUES
+    )
+    client.ingest_vector_observations(
+        das_name="D",
+        tag="T",
+        parameter_name="p",
+        unit_name="u",
+        binning_axis_id=1,
+        signal_interface_name="si",
+        observations=[{"timestamp": "2024-01-01T00:00:00Z", "bin_values": [1.0]}],
+    )
+    client.ingest_vector_observations_tagless(
+        das_name="D",
+        equipment_name="E",
+        parameter_name="p",
+        unit_name="u",
+        binning_axis_id=1,
+        signal_interface_name="si",
+        observations=[{"timestamp": "2024-01-01T00:00:00Z", "bin_values": [1.0]}],
+    )
+    client.create_signal_interface_port(
+        signal_interface_id=10, port_identifier="AIN1", kind_name="analog_input"
+    )
+
+    for route in (r_resolve, r_resolve_tl, r_sensor, r_sensor_tl, r_vec, r_vec_tl):
+        body = json.loads(route.calls[0].request.content)
+        assert "processing_kind_id" not in body
+        assert "processing_degree_id" not in body
+        assert "data_provenance_id" not in body
+        assert "signal_port_type" not in body
+
+    sensor_body = json.loads(r_sensor.calls[0].request.content)
+    assert sensor_body["channel_kind"] == "value"
+    assert sensor_body["data_provenance_kind_id"] == 1
+
+    port_body = json.loads(r_port.calls[0].request.content)
+    assert "kind_name" not in port_body
+    assert port_body == {"signal_interface_id": 10, "port_identifier": "AIN1"}
+
+    img = tmp_path / "shot.png"
+    img.write_bytes(b"png")
+    r_img = respx.post(f"{BASE}/api/v1/ingest/sensor-image").mock(
+        return_value=Response(201, json={"channel_id": 5, "value_image_id": 9, "storage_path": "x"})
+    )
+    client.ingest_image(
+        das_name="D",
+        tag="T",
+        parameter_name="Cam",
+        unit_name="-",
+        timestamp="2024-01-01T00:00:00Z",
+        image_path=str(img),
+        signal_interface_name="si",
+    )
+    multipart_raw = r_img.calls[0].request.content.decode("latin1")
+    assert 'name="channel_kind"' in multipart_raw
+    assert 'name="data_provenance_kind_id"' in multipart_raw
+    assert 'name="processing_degree_id"' not in multipart_raw
+    assert 'name="signal_port_type"' not in multipart_raw

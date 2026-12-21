@@ -3,7 +3,7 @@
 A Status, Alarm or Uncertainty channel names the Value channel it is emitted
 alongside. Derivation is recorded by ProducedByStep_ID and ProcessingLineage,
 never by a parent. The database enforces both; these tests pin the dictionary
-and the DDL generated from it, and that no writer or seed breaks the rule.
+and the DDL generated from it, and that no writer breaks the rule.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ import pytest
 
 from api.v1.repositories import ingestion_repository
 from tools.schema_migrate.loader import load_schema
-from tools.schema_migrate.render import render_create_script
+from tools.schema_migrate.render import render_create_script, resolve_dialect
 
 _ROOT = Path(__file__).parent.parent.parent
 _TABLES_DIR = _ROOT / "schema_dictionary" / "tables"
@@ -51,7 +51,7 @@ def test_parent_must_be_a_value_channel_of_the_same_interface(channel, schema):
     value_id = next(
         r["ChannelKind_ID"] for r in schema["ChannelKind"]["table"]["seed_data"] if r["Name"] == "Value"
     )
-    expression = cols["ParentChannelKind_ID"]["computed"]
+    expression = resolve_dialect(cols["ParentChannelKind_ID"]["computed"], "mssql")
     assert cols["ParentChannelKind_ID"]["persisted"] is True
     assert re.search(rf"ELSE {value_id} END", expression)
 
@@ -61,7 +61,7 @@ def test_check_keeps_value_and_derived_channels_parentless(channel, schema):
     value_id = next(
         r["ChannelKind_ID"] for r in schema["ChannelKind"]["table"]["seed_data"] if r["Name"] == "Value"
     )
-    assert check["expression"] == (
+    assert resolve_dialect(check["expression"], "mssql") == (
         f"[ParentChannel_ID] IS NULL OR ([ChannelKind_ID] <> {value_id} "
         "AND [ProducedByStep_ID] IS NULL AND [SignalInterface_ID] IS NOT NULL)"
     )
@@ -75,11 +75,6 @@ def test_rules_are_in_the_generated_ddl(ddl):
         "REFERENCES [dbo].[Channel] ([Stream_ID], [SignalInterface_ID], [ChannelKind_ID])"
     ) in ddl
     assert "FK_Channel_ParentChannel_ID" not in ddl
-
-
-def test_demo_seed_gives_derived_channels_no_parent():
-    seed = (_ROOT / "sql" / "seed_demo.sql").read_text()
-    assert "ParentChannel_ID" not in seed
 
 
 def test_derived_channel_writer_records_lineage_not_a_parent():
@@ -136,7 +131,10 @@ def test_computed_columns_are_not_form_fields():
 def test_a_channel_is_on_an_interface_or_produced_by_a_step_and_only_raw_channels_have_tags(channel, ddl):
     tag = next(c for c in channel["columns"] if c["name"] == "TagName")
     assert tag["nullable"] is True
-    checks = {c["name"]: c["expression"] for c in channel["check_constraints"]}
+    checks = {
+        c["name"]: resolve_dialect(c["expression"], "mssql")
+        for c in channel["check_constraints"]
+    }
     assert checks["CK_Channel_HasOrigin"] == "[SignalInterface_ID] IS NOT NULL OR [ProducedByStep_ID] IS NOT NULL"
     assert checks["CK_Channel_TagIffNotDerived"] == (
         "([ProducedByStep_ID] IS NULL AND [TagName] IS NOT NULL) "
@@ -154,18 +152,12 @@ def test_derived_outputs_are_identified_by_step_parameter_and_kind(ddl):
     # raw channels keep their tag identity; a derived channel has no tag to compare
     assert (
         "CREATE UNIQUE INDEX [UQ_Channel_SignalStream] ON [dbo].[Channel] "
-        "([SignalInterface_ID], [TagName], [Parameter_ID], [DataProvenanceKind_ID]) WHERE [ProducedByStep_ID] IS NULL;"
+        "([OrgId], [SignalInterface_ID], [TagName], [Parameter_ID], [DataProvenanceKind_ID]) WHERE [ProducedByStep_ID] IS NULL;"
     ) in ddl
 
 
 def test_a_step_consumes_a_stream_once(ddl):
     assert "CONSTRAINT [UQ_ProcessingLineage_StepStream] UNIQUE ([ProcessingStep_ID], [Stream_ID])" in ddl
-
-
-def test_demo_seed_gives_derived_channels_no_tag():
-    seed = (_ROOT / "sql" / "seed_demo.sql").read_text()
-    inserts = re.findall(r"INSERT INTO \[dbo\]\.\[Channel\][^;]*?VALUES \(@CH_(?:Clean|Smooth|Recon), NULL, (\w+)", seed, re.S)
-    assert inserts == ["NULL", "NULL", "NULL"]
 
 
 def test_a_derived_channel_cannot_be_provisioned_without_its_step():

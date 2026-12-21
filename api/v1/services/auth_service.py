@@ -7,17 +7,27 @@ import hashlib
 import hmac
 import os
 import secrets
-from datetime import datetime, timedelta, timezone
+import time
+import uuid
 from typing import Any
 
 import jwt
-from fastapi import HTTPException, status
 
 from ...config import settings
 from ...database import get_connection
+from ..errors import (
+    AuthenticationError,
+    BadRequestError,
+    ConflictError,
+    ForbiddenError,
+    ValidationError,
+)
 from ..repositories.auth_repository import AuthRepository
 
 INVITE_TTL_DAYS = 7
+PBKDF2_ITERATIONS = 600_000
+JWT_ISSUER = "open_dateaubase"
+JWT_AUDIENCE = "open_dateaubase-api"
 
 
 def hash_token(token: str) -> str:
@@ -34,15 +44,24 @@ def _token_claims(authorization: str | None) -> dict:
     """Claims of a user's bearer token; empty when it is missing or invalid.
 
     Does not authenticate: an invalid token yields no claims (an unstamped
-    session sees no organization data) and ``get_current_user`` rejects it anyway.
+    session sees no organization data), and ``get_current_user`` rejects
+    invalid and revoked tokens alike.
     """
     token = _bearer(authorization)
     if token is None:
         return {}
     try:
-        return jwt.decode(token, settings.auth_secret, algorithms=["HS256"])
+        payload = jwt.decode(
+            token,
+            settings.auth_secret,
+            algorithms=["HS256"],
+            issuer=JWT_ISSUER,
+            audience=JWT_AUDIENCE,
+            options={"require": ["exp", "iat", "iss", "aud", "jti", "sub", "ver"]},
+        )
     except jwt.InvalidTokenError:
         return {}
+    return payload
 
 
 def find_service_token(token: str) -> dict | None:
@@ -54,10 +73,21 @@ def find_service_token(token: str) -> dict | None:
         conn.close()
 
 
+def _is_jwt(token: str) -> bool:
+    """True when ``token`` is shaped like a JWT (3 dot-separated segments with a JSON header)."""
+    if token.count(".") != 2:
+        return False
+    try:
+        jwt.get_unverified_header(token)
+        return True
+    except jwt.InvalidTokenError:
+        return False
+
+
 def service_token_for(authorization: str | None) -> dict | None:
-    """The service token a bearer header carries; None for user tokens and unknown or revoked ones."""
+    """The service token a bearer header carries; None for user tokens (valid, expired, or revoked)."""
     token = _bearer(authorization)
-    if token is None or _token_claims(authorization):
+    if token is None or _is_jwt(token):
         return None
     return find_service_token(token)
 
@@ -95,40 +125,51 @@ def active_user_id(authorization: str | None) -> int | None:
 
 
 class AuthService:
-    """Business logic for invites, login, and token validation."""
+    """Business logic for invites, login, password management, and token validation."""
 
     def __init__(self, repo: Any):
         self.repo: AuthRepository = repo
         self.secret = settings.auth_secret
-        self.token_ttl_hours = int(os.getenv("APP_AUTH_TOKEN_TTL_HOURS", "24"))
+        self.token_ttl_hours = int(os.getenv("APP_AUTH_TOKEN_TTL_HOURS", str(settings.auth_token_ttl_hours)))
 
     def login(self, email: str, password: str) -> dict:
         user = self.repo.get_user_by_email(email)
         if user is None or not self._verify_password(password, user["password_hash"]):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid email or password.",
-            )
+            raise AuthenticationError("Invalid email or password.")
 
         if not user["is_active"]:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="This account is inactive.",
-            )
+            raise ForbiddenError("This account is inactive.")
+
+        if self._needs_rehash(user["password_hash"]):
+            self.repo.update_password_hash(user["user_id"], self._hash_password(password))
 
         org_id = self.repo.first_org_id(user["user_id"])
-        person_id = None
         if org_id is not None:
             self.repo.enter_org(org_id)
-            person_id = self.repo.org_membership(user["user_id"], org_id)["person_id"]
-        token = self._generate_token(user["user_id"], user["email"], org_id)
 
         return {
-            "access_token": token,
+            "access_token": self._generate_token(user, org_id),
             "token_type": "bearer",
-            "user": {**self._public_user(user), "person_id": person_id},
+            "user": self._signed_in_user(user, org_id),
             "org_id": org_id,
         }
+
+    def logout(self, user_id: int) -> None:
+        """End every session of the account: all its bearer tokens stop working."""
+        self.repo.revoke_tokens(user_id)
+
+    def change_password(self, user_id: int, current_password: str, new_password: str) -> None:
+        """Verify ``current_password``, store the upgraded hash, and revoke all prior JWTs."""
+        user = self.repo.get_user_by_id(user_id)
+        if user is None:
+            raise AuthenticationError("User not found.")
+        if not user["is_active"]:
+            raise ForbiddenError("This account is inactive.")
+        if not self._verify_password(current_password, user["password_hash"]):
+            raise AuthenticationError("Current password is incorrect.")
+
+        self.repo.update_password_hash(user_id, self._hash_password(new_password))
+        self.repo.revoke_tokens(user_id)
 
     def switch_org(self, user: dict, org_id: int) -> dict:
         """Reissue the user's token with ``org_id`` as the active organization.
@@ -138,14 +179,14 @@ class AuthService:
         """
         member = self.repo.is_member(user["user_id"], org_id)
         if not member and not user.get("is_platform_admin"):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="You are not a member of this organization.",
-            )
+            raise ForbiddenError("You are not a member of this organization.")
+        account = self.repo.get_user_by_id(user["user_id"])
+        if account is None:
+            raise AuthenticationError("User not found.")
         return {
-            "access_token": self._generate_token(user["user_id"], user["email"], org_id),
+            "access_token": self._generate_token(account, org_id),
             "token_type": "bearer",
-            "user": user,
+            "user": self._signed_in_user(account, org_id),
             "org_id": org_id,
             "platform_admin_entry": not member,
         }
@@ -187,33 +228,30 @@ class AuthService:
         """
         invite = self.repo.consume_invite(hash_token(token))
         if invite is None:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="This invite is invalid, already used or expired.",
-            )
+            raise BadRequestError("This invite is invalid, already used or expired.")
         org_id = invite["org_id"]
 
         user = self.repo.get_user_by_email(email)
         member = False
         if user is None:
             if not (first_name and last_name):
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    detail="A first name and a last name are required to create an account.",
+                raise ValidationError(
+                    "A first name and a last name are required to create an account."
                 )
             user = self.repo.create_user(
                 email=email, first_name=first_name, last_name=last_name, password_hash=self._hash_password(password)
             )
         elif not self._verify_password(password, user["password_hash"]):
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
+            raise AuthenticationError("Invalid email or password.")
         elif not user["is_active"]:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This account is inactive.")
-        elif self.repo.is_member(user["user_id"], org_id):
-            if invite.get("campaign_id") is None:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT, detail="You are already a member of this organization."
-                )
-            member = True
+            raise ForbiddenError("This account is inactive.")
+        else:
+            if self.repo.is_member(user["user_id"], org_id):
+                if invite.get("campaign_id") is None:
+                    raise ConflictError("You are already a member of this organization.")
+                member = True
+            if self._needs_rehash(user["password_hash"]):
+                self.repo.update_password_hash(user["user_id"], self._hash_password(password))
 
         self.repo.enter_org(org_id)
         person_id = self.repo.org_membership(user["user_id"], org_id)["person_id"] if member else None
@@ -223,7 +261,7 @@ class AuthService:
         if invite.get("campaign_id") is not None:
             self.repo.add_campaign_role(invite["campaign_id"], user["user_id"], invite["campaign_role"])
         return {
-            "access_token": self._generate_token(user["user_id"], user["email"], org_id),
+            "access_token": self._generate_token(user, org_id),
             "token_type": "bearer",
             "user": {**self._public_user(user), "person_id": person_id},
             "org_id": org_id,
@@ -242,11 +280,11 @@ class AuthService:
         )
         self.repo.grant_platform_admin(user["user_id"])
         self.repo.enter_org(org_id)
-        person_id = self.repo.join_org(user, org_id, "admin")
+        self.repo.join_org(user, org_id, "admin")
         return {
-            "access_token": self._generate_token(user["user_id"], user["email"], org_id),
+            "access_token": self._generate_token(user, org_id),
             "token_type": "bearer",
-            "user": {**self._public_user({**user, "is_platform_admin": True}), "person_id": person_id},
+            "user": self._signed_in_user({**user, "is_platform_admin": True}, org_id),
             "org_id": org_id,
         }
 
@@ -255,27 +293,27 @@ class AuthService:
 
         user_id = payload.get("sub")
         if user_id is None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid authentication token.",
-            )
+            raise AuthenticationError("Invalid authentication token.")
 
         user = self.repo.get_user_by_id(int(user_id))
         if user is None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="User not found.",
-            )
+            raise AuthenticationError("User not found.")
+
+        if int(payload["ver"]) != user["token_version"]:
+            raise AuthenticationError("Authentication token has been revoked.")
 
         if not user["is_active"]:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="This account is inactive.",
-            )
+            raise ForbiddenError("This account is inactive.")
 
-        public = self._public_user(user)
         org = payload.get("org")
-        org_id = int(org) if org is not None else None
+        return self._signed_in_user(user, int(org) if org is not None else None)
+
+    def _signed_in_user(self, user: dict, org_id: int | None) -> dict:
+        """The public view of ``user`` with their role and person in the active ``org_id``.
+
+        A platform admin acts as an admin of any organization they enter.
+        """
+        public = self._public_user(user)
         role = person_id = None
         if org_id is not None:
             membership = self.repo.org_membership(public["user_id"], org_id)
@@ -299,8 +337,7 @@ class AuthService:
             "updated_at": user["updated_at"],
         }
 
-    def _hash_password(self, password: str) -> str:
-        iterations = 100_000
+    def _hash_password(self, password: str, *, iterations: int = PBKDF2_ITERATIONS) -> str:
         salt = secrets.token_hex(16)
         derived = hashlib.pbkdf2_hmac(
             "sha256",
@@ -311,6 +348,13 @@ class AuthService:
         digest = base64.urlsafe_b64encode(derived).decode("utf-8")
         return f"pbkdf2_sha256${iterations}${salt}${digest}"
 
+    def _needs_rehash(self, stored_hash: str) -> bool:
+        try:
+            algorithm, iterations_str, *_ = stored_hash.split("$", 3)
+            return algorithm != "pbkdf2_sha256" or int(iterations_str) < PBKDF2_ITERATIONS
+        except Exception:
+            return True
+
     def _verify_password(self, password: str, stored_hash: str) -> bool:
         try:
             algorithm, iterations_str, salt, expected_digest = stored_hash.split("$", 3)
@@ -318,6 +362,8 @@ class AuthService:
                 return False
 
             iterations = int(iterations_str)
+            if iterations <= 0:
+                return False
             derived = hashlib.pbkdf2_hmac(
                 "sha256",
                 password.encode("utf-8"),
@@ -329,25 +375,34 @@ class AuthService:
         except Exception:
             return False
 
-    def _generate_token(self, user_id: int, email: str, org_id: int | None = None) -> str:
+    def _generate_token(self, user: dict, org_id: int | None = None) -> str:
+        """A bearer token for ``user`` (an account row), valid until its TokenVersion changes."""
+        now_ts = time.time()
         payload = {
-            "sub": str(user_id),
-            "email": email,
+            "sub": str(user["user_id"]),
+            "email": user["email"],
             "org": org_id,
-            "exp": datetime.now(timezone.utc) + timedelta(hours=self.token_ttl_hours),
+            "jti": uuid.uuid4().hex,
+            "iat": now_ts,
+            "iss": JWT_ISSUER,
+            "aud": JWT_AUDIENCE,
+            "ver": user["token_version"],
+            "exp": now_ts + float(self.token_ttl_hours) * 3600.0,
         }
         return jwt.encode(payload, self.secret, algorithm="HS256")
 
     def _decode_token(self, token: str) -> dict:
         try:
-            return jwt.decode(token, self.secret, algorithms=["HS256"])
+            payload = jwt.decode(
+                token,
+                self.secret,
+                algorithms=["HS256"],
+                issuer=JWT_ISSUER,
+                audience=JWT_AUDIENCE,
+                options={"require": ["exp", "iat", "iss", "aud", "jti", "sub", "ver"]},
+            )
         except jwt.ExpiredSignatureError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Authentication token has expired.",
-            ) from exc
+            raise AuthenticationError("Authentication token has expired.") from exc
         except jwt.InvalidTokenError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid authentication token.",
-            ) from exc
+            raise AuthenticationError("Invalid authentication token.") from exc
+        return payload

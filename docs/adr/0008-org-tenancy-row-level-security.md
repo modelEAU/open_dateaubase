@@ -33,8 +33,6 @@ API.**
   therefore applies the `Observation` predicate itself instead of relying on
   `Observation`'s policy. The same predicate covers every child of `Observation`
   (`ValueVector`, `ValueMatrix`, `ValueImage`, …).
-- Temporal history tables get their own predicate, because SQL Server does not
-  carry a policy from the current table to its history table.
 - Global (no `OrgId`): vocabulary (Unit, Parameter, `*Kind`, QualityCode,
   EquipmentModel), Watershed, LandUse, HydrologicalCharacteristics, Laboratory.
   Everything else, Person included, is org-owned.
@@ -78,6 +76,9 @@ API.**
   (2022 as fallback), so that RLS behavior matches production.
 - Shipped as schema v2.7, with a migration and a rollback. Existing data and users
   belong to the `modelEAU` organization.
+- On PostgreSQL the same boundary is built from `CREATE POLICY` and
+  `current_setting('app.org_id')`, and the organization stamp is not read-only;
+  see [ADR-0009](0009-sql-server-and-postgresql-runtime.md).
 
 ## Alternatives rejected
 

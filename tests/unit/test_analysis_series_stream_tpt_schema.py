@@ -67,6 +67,7 @@ class TestAnalysisSeriesSharedPKDictionary:
         uqs = {u["name"]: u for u in analysis_series.get("unique_constraints", [])}
         assert "UQ_AnalysisSeries_Identity" in uqs
         assert uqs["UQ_AnalysisSeries_Identity"]["columns"] == [
+            "OrgId",
             "Parameter_ID",
             "SamplingPoint_ID",
             "ValueKind_ID",
@@ -94,15 +95,15 @@ class TestAnalysisSeriesSharedPKDDL:
         # column carrying BOTH a PK and an FK still emits the FK.
         assert (
             "ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT "
-            "[FK_AnalysisSeries_Stream_ID] FOREIGN KEY ([Stream_ID]) "
-            "REFERENCES [dbo].[Stream] ([Stream_ID]);"
+            "[FK_AnalysisSeries_Stream_ID] FOREIGN KEY ([OrgId], [Stream_ID]) "
+            "REFERENCES [dbo].[Stream] ([OrgId], [Stream_ID]);"
         ) in sql
 
         # The identity uniqueness constraint survives, minus ProcessingKind_ID
         # and plus Laboratory_ID (v2.4.0).
         assert (
             "CONSTRAINT [UQ_AnalysisSeries_Identity] UNIQUE "
-            "([Parameter_ID], [SamplingPoint_ID], [ValueKind_ID], [Laboratory_ID])"
+            "([OrgId], [Parameter_ID], [SamplingPoint_ID], [ValueKind_ID], [Laboratory_ID])"
         ) in sql
 
         # ProcessingKind_ID is gone from the AnalysisSeries DDL entirely.

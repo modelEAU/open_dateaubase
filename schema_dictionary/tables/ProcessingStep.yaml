@@ -59,18 +59,21 @@ table:
       logical_type: binary
       max_length: 32
       nullable: true
-      computed: "HASHBYTES('SHA2_256', [MethodParameters])"
+      computed:
+        mssql: "HASHBYTES('SHA2_256', CAST([MethodParameters] COLLATE Latin1_General_100_BIN2_UTF8 AS VARCHAR(MAX)))"
+        postgres: '"dbo"."utf8_sha256"("MethodParameters")'
       persisted: true
       description: >
-        SHA-256 of MethodParameters, computed by the database. Lets the recipe
-        of a step be compared and kept unique without comparing the text.
-        NULL when the step has no parameters.
+        SHA-256 of the UTF-8 bytes of MethodParameters, computed by the
+        database. Lets the recipe of a step be compared and kept unique without
+        comparing the text. Identical on every platform, so a step keeps its
+        hash when moved between instances. NULL when the step has no parameters.
 
     - name: ExecutedDateTime
       logical_type: timestamp
       precision: 7
-      nullable: true
-      description: "UTC timestamp when this processing step was executed"
+      nullable: false
+      description: "UTC timestamp when this processing step was executed. Part of the run's identity."
 
     - name: ExecutedByPerson_ID
       logical_type: integer
@@ -90,10 +93,34 @@ table:
       foreign_key:
         table: Dataset
         column: Dataset_ID
+
+    - name: MethodAuthor
+      logical_type: string
+      max_length: 200
+      nullable: true
+      description: "Author or organization that created the processing function (aligned with metEAUdata.FunctionInfo.author)."
+
+    - name: MethodReference
+      logical_type: string
+      max_length: 500
+      nullable: true
+      description: "Citation, DOI, or repository URL for the processing function (aligned with metEAUdata.FunctionInfo.reference)."
+
+    - name: RequiresCalibration
+      logical_type: boolean
+      nullable: true
+      description: "Whether this processing method depends on channel calibration history (aligned with metEAUdata.FunctionInfo)."
+
+    - name: OutputSuffix
+      logical_type: string
+      max_length: 50
+      nullable: true
+      description: "Short suffix tag appended to derived series names produced by this method (aligned with metEAUdata.FunctionInfo.suffix)."
+
     - name: OrgId
       logical_type: integer
       nullable: false
-      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      default: session_org_id
       description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
       foreign_key:
         table: Organization
@@ -103,13 +130,23 @@ table:
 
   check_constraints:
     - name: CK_ProcessingStep_ReconstructionRecipe
-      expression: "[OperationKind_ID] <> 8 OR ([MethodName] IS NOT NULL AND [MethodParameters] IS NOT NULL)"
+      expression:
+        mssql: "[OperationKind_ID] <> 8 OR ([MethodName] IS NOT NULL AND [MethodParameters] IS NOT NULL)"
+        postgres: '"OperationKind_ID" <> 8 OR ("MethodName" IS NOT NULL AND "MethodParameters" IS NOT NULL)'
 
   indexes:
-    - name: UQ_ProcessingStep_Reconstruction
-      columns: [MethodName, MethodParametersHash]
+    - name: UQ_ProcessingStep_Run
+      columns: [OrgId, MethodName, MethodParametersHash, ExecutedDateTime]
       unique: true
-      filter: "[OperationKind_ID] = 8"
+      nulls_not_distinct: true
+      description: >
+        One processing run is one row: the same method with the same parameters, run at the same moment, cannot be recorded twice. NULLs compare equal, so a run without a method name or parameters is identified by its time.
+    - name: UQ_ProcessingStep_Reconstruction
+      columns: [OrgId, MethodName, MethodParametersHash]
+      unique: true
+      filter:
+        mssql: "[OperationKind_ID] = 8"
+        postgres: '"OperationKind_ID" = 8'
       description: >
         An adjustment-reversal run is identified by its recipe: the source
         channel, the adjustments used and a digest of the resulting values are

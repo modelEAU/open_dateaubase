@@ -8,16 +8,15 @@ from __future__ import annotations
 
 from datetime import datetime
 
-import pyodbc
-from fastapi import HTTPException
-
+from api.dialect import Connection
+from ..errors import EntityNotFoundError
 from ..repositories import channel_repository, value_repository, ingestion_repository
 
 _VALUE_KIND_NAMES = {1: "Scalar", 2: "Vector", 3: "Matrix", 4: "Image"}
 
 
 def get_analysis_series_timeseries(
-    conn: pyodbc.Connection,
+    conn: Connection,
     analysis_series_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,
@@ -28,10 +27,7 @@ def get_analysis_series_timeseries(
     payload reads as the sensor path via the analysis-series source filter."""
     series = ingestion_repository.get_analysis_series_by_id(conn, analysis_series_id)
     if series is None:
-        raise HTTPException(
-            status_code=404,
-            detail=f"AnalysisSeries {analysis_series_id} not found.",
-        )
+        raise EntityNotFoundError(f"AnalysisSeries {analysis_series_id} not found.")
 
     data = value_repository.get_analysis_series_values_for_metadata(
         conn,
@@ -57,7 +53,7 @@ def get_analysis_series_timeseries(
 
 
 def get_timeseries(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,
@@ -66,7 +62,7 @@ def get_timeseries(
     """Load channel context and dispatch to the correct value table."""
     channel = channel_repository.get_channel_by_id(conn, channel_id)
     if channel is None:
-        raise HTTPException(status_code=404, detail=f"Channel {channel_id} not found.")
+        raise EntityNotFoundError(f"Channel {channel_id} not found.")
 
     data = value_repository.get_values_for_metadata(
         conn,
@@ -98,7 +94,7 @@ def get_timeseries(
 
 
 def get_timeseries_by_context(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     equipment_id: int | None,
     parameter_id: int | None,
@@ -117,7 +113,7 @@ def get_timeseries_by_context(
 
 
 def get_full_context(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,
@@ -128,35 +124,16 @@ def get_full_context(
 
     channel = channel_repository.get_channel_by_id(conn, channel_id)
     if channel is None:
-        raise HTTPException(status_code=404, detail=f"Channel {channel_id} not found.")
+        raise EntityNotFoundError(f"Channel {channel_id} not found.")
 
     # All processing variants for same equipment + parameter
-    cursor = conn.cursor()
-    cursor.execute(
-        """
-        SELECT c.[Stream_ID], c.[ProducedByStep_ID],
-               COUNT(v.[Timestamp]) AS ValueCount
-        FROM [dbo].[Channel] c
-        LEFT JOIN [dbo].[Value] v
-            ON v.[Channel_ID] = c.[Stream_ID]
-           AND (? IS NULL OR v.[Timestamp] >= ?)
-           AND (? IS NULL OR v.[Timestamp] <= ?)
-        WHERE c.[Equipment_ID] = ?
-          AND c.[Parameter_ID] = ?
-        GROUP BY c.[Stream_ID], c.[ProducedByStep_ID]
-        ORDER BY c.[ProducedByStep_ID], c.[Stream_ID]
-        """,
-        from_dt,
-        from_dt,
-        to_dt,
-        to_dt,
+    processing_degrees = channel_repository.get_processing_degrees(
+        conn,
         channel.get("equipment_id"),
         channel.get("parameter_id"),
+        from_dt,
+        to_dt,
     )
-    processing_degrees = [
-        {"channel_id": r[0], "produced_by_step_id": r[1], "value_count": r[2]}
-        for r in cursor.fetchall()
-    ]
 
     # Equipment events in time range
     equipment_id = channel.get("equipment_id")

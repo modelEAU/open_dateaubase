@@ -67,7 +67,6 @@ def ingest_via_api(
     parameter_name: str,
     unit_name: str,
     data_provenance_id: int,
-    processing_degree_id: int,
     payload: list[dict],
     label: str,
     signal_interface_name: str,
@@ -93,7 +92,6 @@ def ingest_via_api(
                 parameter_name=parameter_name,
                 unit_name=unit_name,
                 data_provenance_id=data_provenance_id,
-                processing_degree_id=processing_degree_id,
                 values=chunk,
                 signal_interface_name=signal_interface_name,
             )
@@ -104,7 +102,6 @@ def ingest_via_api(
                 parameter_name=parameter_name,
                 unit_name=unit_name,
                 data_provenance_id=data_provenance_id,
-                processing_degree_id=processing_degree_id,
                 values=chunk,
                 signal_interface_name=signal_interface_name,
             )
@@ -200,6 +197,17 @@ def _get_file_values(
     return combiner.values
 
 
+def _service_token() -> str | None:
+    """The service token from ``API_SERVICE_TOKEN``, else from the file ``API_SERVICE_TOKEN_FILE`` names."""
+    token = os.environ.get("API_SERVICE_TOKEN")
+    if token:
+        return token
+    path = os.environ.get("API_SERVICE_TOKEN_FILE")
+    if path and Path(path).is_file():
+        return Path(path).read_text(encoding="utf-8").strip() or None
+    return None
+
+
 def main(settings: config.Config, dry_run: bool = False) -> None:
     """Import sensor data from all configured sources via the REST API.
 
@@ -212,7 +220,7 @@ def main(settings: config.Config, dry_run: bool = False) -> None:
     """
     print(datetime.now())
     api_conf = settings.api_config
-    api_token = os.environ.get("API_SERVICE_TOKEN")
+    api_token = _service_token()
 
     # Optional wall-clock budget so a slow source (e.g. a large file share) can
     # never run past the scheduled-task time limit and leave a zombie task:
@@ -267,7 +275,6 @@ def main(settings: config.Config, dry_run: bool = False) -> None:
                         parameter_name=variable.parameter_name,
                         unit_name=variable.destination_unit_name,
                         data_provenance_id=variable.data_provenance_id,
-                        processing_degree_id=variable.processing_degree_id,
                         signal_interface_name=file_cfg.signal_interface_name,
                     )
                 else:
@@ -277,7 +284,6 @@ def main(settings: config.Config, dry_run: bool = False) -> None:
                         parameter_name=variable.parameter_name,
                         unit_name=variable.destination_unit_name,
                         data_provenance_id=variable.data_provenance_id,
-                        processing_degree_id=variable.processing_degree_id,
                         signal_interface_name=file_cfg.signal_interface_name,
                         wiring_valid_from=api_conf.min_timestamp,
                     )
@@ -320,7 +326,6 @@ def main(settings: config.Config, dry_run: bool = False) -> None:
                     parameter_name=variable.parameter_name,
                     unit_name=variable.destination_unit_name,
                     data_provenance_id=variable.data_provenance_id,
-                    processing_degree_id=variable.processing_degree_id,
                     payload=payload,
                     label=label,
                     dry_run=dry_run,
@@ -346,7 +351,6 @@ def main(settings: config.Config, dry_run: bool = False) -> None:
                         parameter_name=variable.parameter_name,
                         unit_name=variable.destination_unit_name,
                         data_provenance_id=variable.data_provenance_id,
-                        processing_degree_id=variable.processing_degree_id,
                         signal_interface_name=tsdb_cfg.signal_interface_name,
                     )
                 else:
@@ -356,7 +360,6 @@ def main(settings: config.Config, dry_run: bool = False) -> None:
                         parameter_name=variable.parameter_name,
                         unit_name=variable.destination_unit_name,
                         data_provenance_id=variable.data_provenance_id,
-                        processing_degree_id=variable.processing_degree_id,
                         signal_interface_name=tsdb_cfg.signal_interface_name,
                         wiring_valid_from=api_conf.min_timestamp,
                     )
@@ -399,7 +402,6 @@ def main(settings: config.Config, dry_run: bool = False) -> None:
                     parameter_name=variable.parameter_name,
                     unit_name=variable.destination_unit_name,
                     data_provenance_id=variable.data_provenance_id,
-                    processing_degree_id=variable.processing_degree_id,
                     payload=payload,
                     label=label,
                     dry_run=dry_run,
@@ -423,7 +425,6 @@ def main(settings: config.Config, dry_run: bool = False) -> None:
                     parameter_name=variable.parameter_name,
                     unit_name=variable.destination_unit_name,
                     data_provenance_id=variable.data_provenance_id,
-                    processing_degree_id=variable.processing_degree_id,
                     signal_interface_name=scada_cfg.signal_interface_name,
                 )
                 for w in warnings:
@@ -465,7 +466,6 @@ def main(settings: config.Config, dry_run: bool = False) -> None:
                     parameter_name=variable.parameter_name,
                     unit_name=variable.destination_unit_name,
                     data_provenance_id=variable.data_provenance_id,
-                    processing_degree_id=variable.processing_degree_id,
                     payload=payload,
                     label=label,
                     dry_run=dry_run,
@@ -526,7 +526,6 @@ def _ingest_vector_source(
                 parameter_name=variable.parameter_name,
                 unit_name=variable.destination_unit_name,
                 data_provenance_id=variable.data_provenance_id,
-                processing_degree_id=variable.processing_degree_id,
                 value_type_id=2,
                 signal_interface_name=vec_cfg.signal_interface_name,
             )
@@ -537,7 +536,6 @@ def _ingest_vector_source(
                 parameter_name=variable.parameter_name,
                 unit_name=variable.destination_unit_name,
                 data_provenance_id=variable.data_provenance_id,
-                processing_degree_id=variable.processing_degree_id,
                 value_type_id=2,
                 signal_interface_name=vec_cfg.signal_interface_name,
                 wiring_valid_from=wiring_valid_from,
@@ -614,7 +612,6 @@ def _ingest_vector_source(
                     unit_name=variable.destination_unit_name,
                     binning_axis_id=axis_id,
                     data_provenance_id=variable.data_provenance_id,
-                    processing_degree_id=variable.processing_degree_id,
                     observations=chunk,
                     signal_interface_name=vec_cfg.signal_interface_name,
                 )
@@ -626,7 +623,6 @@ def _ingest_vector_source(
                     unit_name=variable.destination_unit_name,
                     binning_axis_id=axis_id,
                     data_provenance_id=variable.data_provenance_id,
-                    processing_degree_id=variable.processing_degree_id,
                     observations=chunk,
                     signal_interface_name=vec_cfg.signal_interface_name,
                 )
@@ -660,7 +656,6 @@ def _ingest_image_source(
                 parameter_name=variable.parameter_name,
                 unit_name=variable.destination_unit_name,
                 data_provenance_id=variable.data_provenance_id,
-                processing_degree_id=variable.processing_degree_id,
                 value_type_id=4,
                 signal_interface_name=img_cfg.signal_interface_name,
             )
@@ -671,7 +666,6 @@ def _ingest_image_source(
                 parameter_name=variable.parameter_name,
                 unit_name=variable.destination_unit_name,
                 data_provenance_id=variable.data_provenance_id,
-                processing_degree_id=variable.processing_degree_id,
                 value_type_id=4,
                 signal_interface_name=img_cfg.signal_interface_name,
                 wiring_valid_from=wiring_valid_from,
@@ -725,7 +719,6 @@ def _ingest_image_source(
                 unit_name=variable.destination_unit_name,
                 timestamp=ts_utc.isoformat(),
                 data_provenance_id=variable.data_provenance_id,
-                processing_degree_id=variable.processing_degree_id,
                 image_path=fp,
                 signal_interface_name=img_cfg.signal_interface_name,
             )

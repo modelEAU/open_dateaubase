@@ -11,10 +11,15 @@ table:
   row_level_security:
     shared_read:
       columns: [Dataset_ID]
-      exists: >
-        SELECT 1 FROM dbo.[DatasetShare] AS s
-        WHERE s.[Dataset_ID] = @Dataset_ID AND s.[OrgId] = @OrgId
-          AND s.[Organization_ID] = CAST(SESSION_CONTEXT(N'OrgId') AS int)
+      exists:
+        mssql: >
+          SELECT 1 FROM dbo.[DatasetShare] AS s
+          WHERE s.[Dataset_ID] = @Dataset_ID AND s.[OrgId] = @OrgId
+            AND s.[Organization_ID] = CAST(SESSION_CONTEXT(N'OrgId') AS int)
+        postgres: >
+          SELECT 1 FROM "dbo"."DatasetShare" AS s
+          WHERE s."Dataset_ID" = "DatasetChannel"."Dataset_ID" AND s."OrgId" = "DatasetChannel"."OrgId"
+            AND s."Organization_ID" = NULLIF(current_setting('app.org_id', true), '')::integer
   columns:
     - name: Dataset_ID
       logical_type: integer
@@ -34,7 +39,7 @@ table:
     - name: OrgId
       logical_type: integer
       nullable: false
-      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      default: session_org_id
       description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
       foreign_key:
         table: Organization

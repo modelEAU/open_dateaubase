@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
-from app.calibration_analysis import (
+from open_dateaubase.calibration.analysis import (
     Adjustment,
     CurveParameters,
     FoulingPoint,
@@ -17,9 +17,57 @@ from app.calibration_analysis import (
 from app.components.explore_echarts import SENSOR_PALETTE
 
 ESTIMATE_NOTE = "hollow markers: estimated from readings"
-_LIMIT_SD = 1.96
 _Y_NAME_GAP = 52
 _Y_GRID_LEFT = 80
+
+# Two-sided 95% Student-t critical values t_{0.975, df} for finite-sample LoA.
+_T_CRIT_975: dict[int, float] = {
+    1: 12.706205,
+    2: 4.302653,
+    3: 3.182446,
+    4: 2.776445,
+    5: 2.570582,
+    6: 2.446912,
+    7: 2.364624,
+    8: 2.306004,
+    9: 2.262157,
+    10: 2.228139,
+    11: 2.200985,
+    12: 2.178813,
+    13: 2.160369,
+    14: 2.144787,
+    15: 2.131450,
+    16: 2.119905,
+    17: 2.109816,
+    18: 2.100922,
+    19: 2.093024,
+    20: 2.085963,
+    21: 2.079614,
+    22: 2.073873,
+    23: 2.068658,
+    24: 2.063899,
+    25: 2.059539,
+    26: 2.055529,
+    27: 2.051831,
+    28: 2.048407,
+    29: 2.045230,
+    30: 2.042272,
+}
+
+
+def _t_critical_975(df: int) -> float:
+    """Two-sided 95% Student-t quantile t_{0.975, df}, falling back to 1.96 for large df."""
+    if df in _T_CRIT_975:
+        return _T_CRIT_975[df]
+    if df >= 1000:
+        return 1.96
+    z = 1.959963984540054
+    z2 = z * z
+    return z + (
+        (z * (z2 + 1.0)) / (4.0 * df)
+        + (z * (5.0 * z2 * z2 + 16.0 * z2 + 3.0)) / (96.0 * df * df)
+        + (z * (3.0 * z2 * z2 * z2 + 19.0 * z2 * z2 + 17.0 * z2 - 15.0)) / (384.0 * df * df * df)
+    )
 
 
 def _y_axis(name: str, **extra: Any) -> dict[str, Any]:
@@ -166,29 +214,35 @@ def tukey_option(
     reference_label: str = "reference",
     error_label: str = "error",
 ) -> dict[str, Any]:
-    """Error against pair mean, with the mean error and +-1.96 sd limits of agreement."""
+    """Error against reference value (Krouwer 2008), with bias and finite-sample t LoA."""
     summary = summarize_errors(pairs)
     lines = list(_tolerance_lines(tolerance))
     if summary.mean is not None:
         lines.append((summary.mean, "bias", "#1f77b4"))
-        if summary.sd is not None:
+        if summary.sd is not None and summary.n >= 3:
+            t_crit = _t_critical_975(summary.n - 1)
             lines += [
-                (summary.mean + _LIMIT_SD * summary.sd, "+1.96 sd", "#7f7f7f"),
-                (summary.mean - _LIMIT_SD * summary.sd, "-1.96 sd", "#7f7f7f"),
+                (summary.mean + t_crit * summary.sd, f"+{t_crit:.2f} sd", "#7f7f7f"),
+                (summary.mean - t_crit * summary.sd, f"-{t_crit:.2f} sd", "#7f7f7f"),
             ]
     return {
         "title": {"subtext": "bias and limits: estimated from readings", "left": "center"},
         "tooltip": {"trigger": "item"},
         "grid": {"left": _Y_GRID_LEFT, "right": 24, "top": 50, "bottom": 50},
-        "xAxis": {"type": "value", "name": f"mean of sensor and {reference_label} ({unit})",
-                  "nameLocation": "middle", "nameGap": 28, "scale": True},
+        "xAxis": {
+            "type": "value",
+            "name": f"{reference_label} ({unit})",
+            "nameLocation": "middle",
+            "nameGap": 28,
+            "scale": True,
+        },
         "yAxis": _y_axis(f"{error_label} ({unit})"),
         "series": [
             {
                 "name": "Pairs",
                 "type": "scatter",
                 "symbolSize": 10,
-                "data": [[p.mean, p.error] for p in pairs],
+                "data": [[p.reference, p.error] for p in pairs],
                 "markLine": _mark_lines(lines),
             }
         ],
@@ -211,6 +265,8 @@ def fouling_option(
     if fit is not None and points:
         xs = [p.days_since_previous for p in points]
         x0, x1 = min(xs), max(xs)
+        if x0 == x1 and fit.intercept == 0.0:
+            x0 = 0.0
         series.append(
             {
                 "name": "Linear fit",
@@ -238,19 +294,53 @@ def fouling_option(
 def parameters_option(
     histories: Mapping[str, Sequence[CurveParameters]], unit: str
 ) -> dict[str, Any]:
-    """Offset and slope per calibration for each sensor; hollow markers are estimates."""
+    """Offset and correction gain per calibration for each sensor.
+
+    Transfer-curve sensitivities are omitted from the dimensionless correction gain axis,
+    hollow markers show estimates from readings, diamonds mark assumed unit gain (1 reading),
+    and triangles mark degree >= 2 curves.
+    """
     series: list[dict[str, Any]] = []
+    has_transfer = False
+    transfer_units: list[str] = []
+    has_assumed = False
+    has_higher_degree = False
+
     for index, (name, history) in enumerate(histories.items()):
         color = SENSOR_PALETTE[index % len(SENSOR_PALETTE)]
         for axis, field in ((0, "offset"), (1, "slope")):
             data = []
             for params in history:
+                if params.is_transfer:
+                    has_transfer = True
+                    if params.input_unit_name and params.input_unit_name not in transfer_units:
+                        transfer_units.append(params.input_unit_name)
+                    if field == "slope":
+                        continue
                 value = getattr(params, field)
                 if value is None:
                     continue
                 item: dict[str, Any] = {"value": [_iso(params.when), value]}
                 if params.estimated:
-                    item["itemStyle"] = {"color": "#ffffff", "borderColor": color, "borderWidth": 2}
+                    style: dict[str, Any] = {
+                        "color": "#ffffff",
+                        "borderColor": color,
+                        "borderWidth": 2,
+                    }
+                    if field == "slope" and params.gain_assumed:
+                        style["borderType"] = "dashed"
+                    item["itemStyle"] = style
+                if field == "slope" and params.gain_assumed:
+                    has_assumed = True
+                    item["symbol"] = "diamond"
+                    item["gainAssumed"] = True
+                elif params.degree >= 2:
+                    has_higher_degree = True
+                    item["symbol"] = "triangle"
+                    item["degree"] = params.degree
+                elif params.is_transfer:
+                    item["symbol"] = "rect"
+                    item["isTransfer"] = True
                 data.append(item)
             series.append(
                 {
@@ -265,8 +355,18 @@ def parameters_option(
                     "data": data,
                 }
             )
+
+    notes = [ESTIMATE_NOTE]
+    if has_assumed:
+        notes.append("diamonds: assumed gain (1 reading)")
+    if has_higher_degree:
+        notes.append("triangles: degree ≥ 2 (c0, c1 only)")
+    if has_transfer:
+        unit_hint = f" ({', '.join(transfer_units)})" if transfer_units else ""
+        notes.append(f"transfer-curve sensitivity{unit_hint} omitted from dimensionless gain")
+
     return {
-        "title": {"subtext": ESTIMATE_NOTE, "left": "center"},
+        "title": {"subtext": " · ".join(notes), "left": "center"},
         "tooltip": {"trigger": "axis"},
         "legend": {"data": list(histories), "top": 0, "left": 0},
         "grid": [
@@ -279,7 +379,7 @@ def parameters_option(
         ],
         "yAxis": [
             _y_axis(f"offset ({unit})", gridIndex=0),
-            _y_axis("slope", gridIndex=1),
+            _y_axis("correction gain", gridIndex=1),
         ],
         "dataZoom": [{"type": "inside", "xAxisIndex": [0, 1]}],
         "series": series,

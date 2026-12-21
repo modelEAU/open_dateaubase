@@ -46,6 +46,10 @@ def _run():
     with (
         patch("app.api_client.list_equipment_lookup", return_value=_EQUIPMENT),
         patch("app.api_client.get_equipment_story", return_value=_STORY),
+        patch(
+            "app.api_client.get_channel_calibration_history",
+            return_value={"unit_name": None, "events": []},
+        ),
     ):
         return AppTest.from_file(PAGE).run()
 

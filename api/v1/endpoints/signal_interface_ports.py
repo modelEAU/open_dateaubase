@@ -10,10 +10,11 @@ Covers:
 
 from __future__ import annotations
 
-import pyodbc
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from api.dialect import IntegrityViolation
 from api.database import get_db
+from ..dependencies import ensure_owner_or_admin, owner_or_admin, require_org_member
 from ..repositories import signal_interface_repository
 from ..schemas.common import PaginatedResponse
 from ..schemas.signal_interface import (
@@ -24,6 +25,12 @@ from ..schemas.signal_interface import (
 )
 
 router = APIRouter()
+_port_owner = owner_or_admin(
+    "SignalInterfacePort",
+    "SignalInterfacePort_ID",
+    "signal_interface_port_id",
+    parent=("SignalInterface", "SignalInterface_ID"),
+)
 
 
 # ---------------------------------------------------------------------------
@@ -55,7 +62,7 @@ def list_signal_interface_ports(
     is_active: bool | None = Query(default=None, description="Filter by IsActive flag"),
     page: int = Query(default=1, ge=1, description="1-based page number"),
     page_size: int = Query(default=100, ge=1, le=1000, description="Rows per page"),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Return a paginated list of SignalInterfacePorts with optional filters."""
     items, total = signal_interface_repository.list_signal_interface_ports(
@@ -75,7 +82,7 @@ def list_signal_interface_ports(
 
 
 @router.get("/{signal_interface_port_id}", response_model=SignalInterfacePortOut)
-def get_signal_interface_port(signal_interface_port_id: int, conn=Depends(get_db)):
+def get_signal_interface_port(signal_interface_port_id: int, conn=Depends(get_db, scope="function")):
     """Return a SignalInterfacePort by ID."""
     row = signal_interface_repository.get_signal_interface_port_by_id(
         conn, signal_interface_port_id
@@ -89,7 +96,7 @@ def get_signal_interface_port(signal_interface_port_id: int, conn=Depends(get_db
 
 
 @router.post("/provision", response_model=SignalInterfacePortOut, status_code=201)
-def provision_signal_interface_port(body: SignalInterfacePortProvisionIn, conn=Depends(get_db)):
+def provision_signal_interface_port(body: SignalInterfacePortProvisionIn, conn=Depends(get_db, scope="function")):
     """Find or create a SignalInterfacePort by signal_interface_id + port_identifier.
 
     Idempotent: returns the existing port if one matches (signal_interface_id, port_identifier).
@@ -102,11 +109,16 @@ def provision_signal_interface_port(body: SignalInterfacePortProvisionIn, conn=D
 
 
 @router.post("", response_model=SignalInterfacePortOut, status_code=201)
-def create_signal_interface_port(body: SignalInterfacePortIn, conn=Depends(get_db)):
+def create_signal_interface_port(
+    body: SignalInterfacePortIn,
+    user: dict = Depends(require_org_member),
+    conn=Depends(get_db, scope="function"),
+):
     """Create a new SignalInterfacePort.
 
     Returns 409 when a port with the same identifier already exists in the same interface.
     """
+    ensure_owner_or_admin(conn, user, "SignalInterface", "SignalInterface_ID", body.signal_interface_id)
     try:
         new_id = signal_interface_repository.create_signal_interface_port(
             conn,
@@ -114,7 +126,9 @@ def create_signal_interface_port(body: SignalInterfacePortIn, conn=Depends(get_d
             port_identifier=body.port_identifier,
             description=body.description,
         )
-    except pyodbc.IntegrityError as exc:
+    except IntegrityViolation as exc:
+        if exc.kind != "unique":
+            raise
         raise HTTPException(
             status_code=409,
             detail=(
@@ -127,11 +141,11 @@ def create_signal_interface_port(body: SignalInterfacePortIn, conn=Depends(get_d
     return _row_to_port_out(row)  # type: ignore[arg-type]
 
 
-@router.patch("/{signal_interface_port_id}", response_model=SignalInterfacePortOut)
+@router.patch("/{signal_interface_port_id}", response_model=SignalInterfacePortOut, dependencies=[Depends(_port_owner)])
 def patch_signal_interface_port(
     signal_interface_port_id: int,
     body: SignalInterfacePortPatchRequest,
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Partially update a SignalInterfacePort (description, is_active).
 
@@ -156,8 +170,8 @@ def patch_signal_interface_port(
     return _row_to_port_out(row)  # type: ignore[arg-type]
 
 
-@router.delete("/{signal_interface_port_id}", status_code=204)
-def delete_signal_interface_port(signal_interface_port_id: int, conn=Depends(get_db)):
+@router.delete("/{signal_interface_port_id}", status_code=204, dependencies=[Depends(_port_owner)])
+def delete_signal_interface_port(signal_interface_port_id: int, conn=Depends(get_db, scope="function")):
     """Delete a SignalInterfacePort by ID."""
     if not signal_interface_repository.delete_signal_interface_port(
         conn, signal_interface_port_id

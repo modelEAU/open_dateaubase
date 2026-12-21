@@ -34,7 +34,7 @@
 
 **Auth Provider:**
 - None currently — SQL Server SA credentials for dev/CI
-  - Dev SA password in `docker-compose.yml` (example/dev only: `StrongPwd123!`)
+  - Dev SA password in `docker-compose.yml` (set in the untracked `.env.docker`)
   - API has no user authentication layer
 
 **OAuth Integrations:**

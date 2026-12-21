@@ -9,14 +9,16 @@ wrappers that delegate to them (Phase 4a de-duplication).
 
 from __future__ import annotations
 
+import pytest
 from unittest.mock import MagicMock
 
 from api.v1.repositories import lookup_repository as lr
+from tests.fake_db import recording_cursor
 
 
 def _conn(fetchall=None, fetchone=None, rowcount=1):
     conn = MagicMock()
-    cursor = MagicMock()
+    cursor = recording_cursor()
     cursor.fetchall.return_value = fetchall or []
     cursor.fetchone.return_value = fetchone
     cursor.rowcount = rowcount
@@ -39,14 +41,14 @@ def test_list_kinds_maps_rows_to_id_key():
     assert "FROM [dbo].[BinKind]" in sql and "ORDER BY [BinKind_ID]" in sql
 
 
-def test_insert_kind_parameterizes_values_and_commits():
+def test_insert_kind_parameterizes_values():
     conn, cursor = _conn(fetchone=(7, "New", "d"))
     out = lr._insert_kind(conn, "CampaignKind", "CampaignKind_ID", "campaign_kind_id", "New", "d")
     assert out == {"campaign_kind_id": 7, "name": "New", "description": "d"}
     # name/description go through ? placeholders, not string-formatted into SQL
     assert cursor.execute.call_args.args[1:] == ("New", "d")
     assert "INSERT INTO [dbo].[CampaignKind]" in _sql(cursor)
-    conn.commit.assert_called_once()
+    conn.commit.assert_not_called()
 
 
 def test_update_kind_returns_none_when_row_missing():
@@ -65,14 +67,12 @@ def test_delete_kind_reports_rows_affected():
     assert lr._delete_kind(conn, "ControllerKind", "ControllerKind_ID", 3) is True
 
 
-def test_insert_rolls_back_on_error():
+def test_insert_error_reaches_the_caller_who_owns_the_transaction():
     conn, cursor = _conn()
     cursor.execute.side_effect = RuntimeError("boom")
-    try:
+    with pytest.raises(RuntimeError):
         lr._insert_kind(conn, "CampaignKind", "CampaignKind_ID", "campaign_kind_id", "x")
-    except RuntimeError:
-        pass
-    conn.rollback.assert_called_once()
+    conn.rollback.assert_not_called()
     conn.commit.assert_not_called()
 
 

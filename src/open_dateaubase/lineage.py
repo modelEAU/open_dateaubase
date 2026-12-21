@@ -1,6 +1,8 @@
 """Lineage query functions for the open_dateaubase processing provenance graph.
 
-All functions accept a pyodbc connection to an open_dateaubase MSSQL instance.
+All functions take a connection from the API's connection layer
+(``api.dialect.Connection``), which runs the same SQL on SQL Server and
+PostgreSQL.
 
 Graph model (ADR 0004 / ADR 0005):
   * ``ProcessingLineage`` holds only INPUT edges: each row asserts that a
@@ -16,6 +18,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from open_dateaubase.datetime_utils import to_utc_naive
+
 
 def get_lineage_forward(stream_id: int, conn) -> list[dict]:
     """Return all processing steps that consumed this Stream as an Input,
@@ -23,7 +27,7 @@ def get_lineage_forward(stream_id: int, conn) -> list[dict]:
 
     Args:
         stream_id: The source Stream (Channel or AnalysisSeries) to trace forward.
-        conn: A pyodbc connection to open_dateaubase.
+        conn: A connection to open_dateaubase.
 
     Returns:
         List of dicts, each with keys:
@@ -84,7 +88,7 @@ def get_lineage_backward(stream_id: int, conn) -> list[dict]:
 
     Args:
         stream_id: The target Channel (Stream_ID) to trace backward.
-        conn: A pyodbc connection to open_dateaubase.
+        conn: A connection to open_dateaubase.
 
     Returns:
         List of dicts, each with keys:
@@ -147,7 +151,7 @@ def get_full_lineage_tree(stream_id: int, conn) -> dict:
 
     Args:
         stream_id: The Channel row (Stream_ID) at the root of the tree.
-        conn: A pyodbc connection to open_dateaubase.
+        conn: A connection to open_dateaubase.
 
     Returns:
         A tree dict:
@@ -159,8 +163,8 @@ def get_full_lineage_tree(stream_id: int, conn) -> dict:
     """
     # Collect all ancestors (backward) using a recursive CTE.
     # A parent edge: out_c was produced by ps; in_dl is an input Stream of ps.
-    ancestor_sql = """
-        WITH Ancestors AS (
+    ancestor_sql = f"""
+        {conn.with_recursive} [Ancestors] AS (
             -- Anchor: direct parents of the seed node
             SELECT
                 in_dl.[Stream_ID]         AS [AncestorChannel_ID],
@@ -186,7 +190,7 @@ def get_full_lineage_tree(stream_id: int, conn) -> dict:
                 ps.[OperationKind_ID],
                 a.[AncestorChannel_ID],
                 a.[Depth] + 1
-            FROM Ancestors a
+            FROM [Ancestors] a
             JOIN [dbo].[Channel] AS out_c
                 ON out_c.[Stream_ID] = a.[AncestorChannel_ID]
             JOIN [dbo].[ProcessingStep] AS ps
@@ -196,14 +200,14 @@ def get_full_lineage_tree(stream_id: int, conn) -> dict:
         )
         SELECT DISTINCT [AncestorChannel_ID], [ProcessingStep_ID], [Name],
                         [OperationKind_ID], [ChildChannel_ID], [Depth]
-        FROM Ancestors
+        FROM [Ancestors]
         ORDER BY [Depth], [AncestorChannel_ID]
     """
 
     # Collect all descendants (forward).
     # A child edge: in_dl is an input Stream of ps; out_c was produced by ps.
-    descendant_sql = """
-        WITH Descendants AS (
+    descendant_sql = f"""
+        {conn.with_recursive} [Descendants] AS (
             SELECT
                 out_c.[Stream_ID]         AS [DescendantChannel_ID],
                 ps.[ProcessingStep_ID],
@@ -227,7 +231,7 @@ def get_full_lineage_tree(stream_id: int, conn) -> dict:
                 ps.[OperationKind_ID],
                 d.[DescendantChannel_ID],
                 d.[Depth] + 1
-            FROM Descendants d
+            FROM [Descendants] d
             JOIN [dbo].[ProcessingLineage] AS in_dl
                 ON in_dl.[Stream_ID] = d.[DescendantChannel_ID]
             JOIN [dbo].[ProcessingStep] AS ps
@@ -237,7 +241,7 @@ def get_full_lineage_tree(stream_id: int, conn) -> dict:
         )
         SELECT DISTINCT [DescendantChannel_ID], [ProcessingStep_ID], [Name],
                         [OperationKind_ID], [ParentChannel_ID], [Depth]
-        FROM Descendants
+        FROM [Descendants]
         ORDER BY [Depth], [DescendantChannel_ID]
     """
 
@@ -290,7 +294,7 @@ def get_traits_for_stream(stream_id: int, conn) -> list[dict]:
 
     Args:
         stream_id: The Stream (Channel or AnalysisSeries) to read traits for.
-        conn: A pyodbc connection to open_dateaubase.
+        conn: A connection to open_dateaubase.
 
     Returns:
         List of dicts ``{operation_kind_id, name}`` ordered by OperationKind_ID
@@ -317,7 +321,7 @@ def get_processing_step_detail(step_id: int, conn) -> dict | None:
 
     Args:
         step_id: ProcessingStep_ID.
-        conn: A pyodbc connection to open_dateaubase.
+        conn: A connection to open_dateaubase.
 
     Returns:
         A dict of the step's columns (plus ``operation_kind_name``,
@@ -411,7 +415,7 @@ def get_channel_traits(
         parameter_id: The measured parameter.
         from_dt: Start of the time window (inclusive).
         to_dt: End of the time window (inclusive).
-        conn: A pyodbc connection to open_dateaubase.
+        conn: A connection to open_dateaubase.
 
     Returns:
         List of dicts, each with keys:
@@ -437,7 +441,7 @@ def get_channel_traits(
         ORDER BY c.[Stream_ID]
     """
     cursor = conn.cursor()
-    cursor.execute(sql, from_dt, to_dt, equipment_id, parameter_id)
+    cursor.execute(sql, to_utc_naive(from_dt), to_utc_naive(to_dt), equipment_id, parameter_id)
     rows = cursor.fetchall()
 
     results: list[dict] = []

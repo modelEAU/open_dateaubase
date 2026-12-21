@@ -35,7 +35,7 @@ table:
       logical_type: timestamp
       precision: 7
       nullable: false
-      default: SYSUTCDATETIME()
+      default: now_utc
       description: "UTC datetime when the session took place"
 
     - name: Description
@@ -74,7 +74,7 @@ table:
     - name: OrgId
       logical_type: integer
       nullable: false
-      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      default: session_org_id
       description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
       foreign_key:
         table: Organization
@@ -83,10 +83,17 @@ table:
   primary_key: [LabExperiment_ID]
 
   indexes:
+    - name: UQ_LabExperiment_Session
+      columns: [OrgId, Name, ExperimentDateTime]
+      unique: true
+      description: >
+        One lab session is one row: the same name at the same moment cannot be recorded twice.
     - name: UQ_LabExperiment_Event
       columns: [Event_ID]
       unique: true
-      filter: "[Event_ID] IS NOT NULL"
+      filter:
+        mssql: "[Event_ID] IS NOT NULL"
+        postgres: '"Event_ID" IS NOT NULL'
       description: "At most one experiment per Event. Filtered index."
     - name: IX_LabExperiment_OrgId
       columns: [OrgId]

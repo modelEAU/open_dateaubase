@@ -9,26 +9,18 @@ ValueKind_ID mapping (from schema seed data):
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 
-import pyodbc
+from api.dialect import Connection
+from open_dateaubase.datetime_utils import attach_utc, to_utc_naive
 
 _VALUE_TYPE_SCALAR = 1
 _VALUE_TYPE_VECTOR = 2
 _VALUE_TYPE_MATRIX = 3
 _VALUE_TYPE_IMAGE = 4
 
-
-def _utc_naive(dt: datetime) -> datetime:
-    """Convert any datetime to a naive UTC datetime for MSSQL DATETIME2 columns.
-
-    MSSQL DATETIME2 has no timezone concept. Passing a tz-aware Python datetime
-    to pyodbc with MSSQL ODBC 18 can produce incorrect stored values. We always
-    convert to UTC then strip tzinfo so the stored value is unambiguously UTC.
-    """
-    if dt.tzinfo is not None:
-        return dt.astimezone(timezone.utc).replace(tzinfo=None)
-    return dt
+# Kept as module alias for existing internal callers.
+_utc_naive = to_utc_naive
 
 
 # ---------------------------------------------------------------------------
@@ -43,7 +35,7 @@ def _utc_naive(dt: datetime) -> datetime:
 # ---------------------------------------------------------------------------
 
 
-def get_channel_trait_names(conn: pyodbc.Connection, channel_id: int) -> list[str]:
+def get_channel_trait_names(conn: Connection, channel_id: int) -> list[str]:
     """Return a channel's accumulated ChannelTrait set as OperationKind names.
 
     ADR 0005 retired the single ProcessingKind string in favour of the
@@ -79,7 +71,7 @@ def _analysis_series_source(analysis_series_id: int) -> tuple[str, str, list]:
 
 
 def _scalar_values_by_source(
-    conn: pyodbc.Connection,
+    conn: Connection,
     source_join: str,
     source_where: str,
     params: list,
@@ -90,10 +82,10 @@ def _scalar_values_by_source(
     where = f"WHERE {source_where}"
     if from_dt:
         where += " AND o.[Timestamp] >= ?"
-        params.append(from_dt)
+        params.append(to_utc_naive(from_dt))
     if to_dt:
         where += " AND o.[Timestamp] <= ?"
-        params.append(to_dt)
+        params.append(to_utc_naive(to_dt))
 
     if operational_only:
         # Navigate to the status channel via ChannelKind (v4.0.0 pattern).
@@ -102,27 +94,28 @@ def _scalar_values_by_source(
         where += """
         AND (NOT EXISTS (
             SELECT 1
-            FROM   dbo.Channel       statusC
-            JOIN   dbo.ChannelKind   cr  ON cr.[ChannelKind_ID]  = statusC.[ChannelKind_ID]
-            JOIN   dbo.Observation   so  ON so.[Channel_ID]     = statusC.[Stream_ID]
-            JOIN   dbo.Value         sv  ON sv.[Observation_ID] = so.[Observation_ID]
-            WHERE  statusC.[ParentChannel_ID] = o.[Channel_ID]
+            FROM   dbo.[Channel]       [statusC]
+            JOIN   dbo.[ChannelKind]   cr  ON cr.[ChannelKind_ID]  = [statusC].[ChannelKind_ID]
+            JOIN   dbo.[Observation]   so  ON so.[Channel_ID]     = [statusC].[Stream_ID]
+            JOIN   dbo.[Value]         sv  ON sv.[Observation_ID] = so.[Observation_ID]
+            WHERE  [statusC].[ParentChannel_ID] = o.[Channel_ID]
               AND  cr.[Name] = N'Status'
               AND  so.[Timestamp] <= o.[Timestamp]
         )
         OR EXISTS (
             SELECT 1
-            FROM   dbo.Channel       statusC
-            JOIN   dbo.ChannelKind   cr  ON cr.[ChannelKind_ID]  = statusC.[ChannelKind_ID]
-            JOIN   dbo.Observation   so  ON so.[Channel_ID]     = statusC.[Stream_ID]
-            JOIN   dbo.Value         sv  ON sv.[Observation_ID] = so.[Observation_ID]
-            JOIN   dbo.QualityCode   qc  ON qc.[QualityCode_ID] = CAST(sv.[Value] AS INT)
-            WHERE  statusC.[ParentChannel_ID] = o.[Channel_ID]
+            FROM   dbo.[Channel]       [statusC]
+            JOIN   dbo.[ChannelKind]   cr  ON cr.[ChannelKind_ID]  = [statusC].[ChannelKind_ID]
+            JOIN   dbo.[Observation]   so  ON so.[Channel_ID]     = [statusC].[Stream_ID]
+            JOIN   dbo.[Value]         sv  ON sv.[Observation_ID] = so.[Observation_ID]
+            JOIN   dbo.[QualityCode]   qc  ON qc.[QualityCode_ID] = CAST(sv.[Value] AS INT)
+            WHERE  [statusC].[ParentChannel_ID] = o.[Channel_ID]
               AND  cr.[Name] = N'Status'
               AND  so.[Timestamp] <= o.[Timestamp]
-              AND  qc.[IsUsable] = 1
+              AND  qc.[IsUsable] = ?
         ))
         """
+        params.append(True)
 
     cursor = conn.cursor()
     cursor.execute(
@@ -137,13 +130,13 @@ def _scalar_values_by_source(
         *params,
     )
     return [
-        {"timestamp": row[0], "value": row[1], "quality_code": row[2], "observation_id": row[3]}
+        {"timestamp": attach_utc(row[0]), "value": row[1], "quality_code": row[2], "observation_id": row[3]}
         for row in cursor.fetchall()
     ]
 
 
 def get_scalar_values(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,
@@ -156,7 +149,7 @@ def get_scalar_values(
 
 
 def get_analysis_series_scalar_values(
-    conn: pyodbc.Connection,
+    conn: Connection,
     analysis_series_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,
@@ -166,7 +159,7 @@ def get_analysis_series_scalar_values(
 
 
 def _vector_values_by_source(
-    conn: pyodbc.Connection,
+    conn: Connection,
     source_join: str,
     source_where: str,
     params: list,
@@ -176,10 +169,10 @@ def _vector_values_by_source(
     where = f"WHERE {source_where}"
     if from_dt:
         where += " AND o.[Timestamp] >= ?"
-        params.append(from_dt)
+        params.append(to_utc_naive(from_dt))
     if to_dt:
         where += " AND o.[Timestamp] <= ?"
-        params.append(to_dt)
+        params.append(to_utc_naive(to_dt))
 
     cursor = conn.cursor()
     cursor.execute(
@@ -200,7 +193,7 @@ def _vector_values_by_source(
     )
     return [
         {
-            "timestamp": row[0],
+            "timestamp": attach_utc(row[0]),
             "bin_index": row[1],
             "lower_bound": row[2],
             "upper_bound": row[3],
@@ -215,7 +208,7 @@ def _vector_values_by_source(
 
 
 def get_vector_values(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,
@@ -225,7 +218,7 @@ def get_vector_values(
 
 
 def get_analysis_series_vector_values(
-    conn: pyodbc.Connection,
+    conn: Connection,
     analysis_series_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,
@@ -235,7 +228,7 @@ def get_analysis_series_vector_values(
 
 
 def _matrix_values_by_source(
-    conn: pyodbc.Connection,
+    conn: Connection,
     source_join: str,
     source_where: str,
     params: list,
@@ -245,22 +238,22 @@ def _matrix_values_by_source(
     where = f"WHERE {source_where}"
     if from_dt:
         where += " AND o.[Timestamp] >= ?"
-        params.append(from_dt)
+        params.append(to_utc_naive(from_dt))
     if to_dt:
         where += " AND o.[Timestamp] <= ?"
-        params.append(to_dt)
+        params.append(to_utc_naive(to_dt))
 
     cursor = conn.cursor()
     cursor.execute(
         f"""
         SELECT o.[Timestamp],
-               rb.[BinIndex] AS RowBinIndex, rb.[LowerBound] AS RowLowerBound,
-               rb.[UpperBound] AS RowUpperBound, rb.[NominalValue] AS RowNominalValue,
-               cb.[BinIndex] AS ColBinIndex, cb.[LowerBound] AS ColLowerBound,
-               cb.[UpperBound] AS ColUpperBound, cb.[NominalValue] AS ColNominalValue,
+               rb.[BinIndex] AS [RowBinIndex], rb.[LowerBound] AS [RowLowerBound],
+               rb.[UpperBound] AS [RowUpperBound], rb.[NominalValue] AS [RowNominalValue],
+               cb.[BinIndex] AS [ColBinIndex], cb.[LowerBound] AS [ColLowerBound],
+               cb.[UpperBound] AS [ColUpperBound], cb.[NominalValue] AS [ColNominalValue],
                vm.[Value], vm.[QualityCode],
-               rba.[Name] AS RowAxisName, ru.[Unit] AS RowAxisUnit,
-               cba.[Name] AS ColAxisName, cu.[Unit] AS ColAxisUnit
+               rba.[Name] AS [RowAxisName], ru.[Unit] AS [RowAxisUnit],
+               cba.[Name] AS [ColAxisName], cu.[Unit] AS [ColAxisUnit]
         FROM [dbo].[ValueMatrix] vm
         JOIN [dbo].[Observation] o  ON o.[Observation_ID]   = vm.[Observation_ID]
         JOIN [dbo].[ValueBin]    rb ON rb.[ValueBin_ID]     = vm.[RowValueBin_ID]
@@ -277,7 +270,7 @@ def _matrix_values_by_source(
     )
     return [
         {
-            "timestamp": row[0],
+            "timestamp": attach_utc(row[0]),
             "row_bin_index": row[1],
             "row_lower_bound": row[2],
             "row_upper_bound": row[3],
@@ -298,7 +291,7 @@ def _matrix_values_by_source(
 
 
 def get_matrix_values(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,
@@ -308,7 +301,7 @@ def get_matrix_values(
 
 
 def get_analysis_series_matrix_values(
-    conn: pyodbc.Connection,
+    conn: Connection,
     analysis_series_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,
@@ -318,7 +311,7 @@ def get_analysis_series_matrix_values(
 
 
 def _image_values_by_source(
-    conn: pyodbc.Connection,
+    conn: Connection,
     source_join: str,
     source_where: str,
     params: list,
@@ -328,10 +321,10 @@ def _image_values_by_source(
     where = f"WHERE {source_where}"
     if from_dt:
         where += " AND o.[Timestamp] >= ?"
-        params.append(from_dt)
+        params.append(to_utc_naive(from_dt))
     if to_dt:
         where += " AND o.[Timestamp] <= ?"
-        params.append(to_dt)
+        params.append(to_utc_naive(to_dt))
 
     cursor = conn.cursor()
     cursor.execute(
@@ -350,7 +343,7 @@ def _image_values_by_source(
     return [
         {
             "observation_id": row[0],
-            "timestamp": row[1],
+            "timestamp": attach_utc(row[1]),
             "image_width": row[2],
             "image_height": row[3],
             "number_of_channels": row[4],
@@ -365,7 +358,7 @@ def _image_values_by_source(
 
 
 def get_image_values(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,
@@ -375,7 +368,7 @@ def get_image_values(
 
 
 def get_analysis_series_image_values(
-    conn: pyodbc.Connection,
+    conn: Connection,
     analysis_series_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,
@@ -418,7 +411,7 @@ def get_image_metadata(conn, observation_id: int) -> dict | None:
 
 
 def get_values_for_metadata(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     value_kind_id: int | None,
     from_dt: datetime | None,
@@ -438,7 +431,7 @@ def get_values_for_metadata(
 
 
 def get_analysis_series_values_for_metadata(
-    conn: pyodbc.Connection,
+    conn: Connection,
     analysis_series_id: int,
     value_kind_id: int | None,
     from_dt: datetime | None,
@@ -460,7 +453,7 @@ def get_analysis_series_values_for_metadata(
 
 
 def insert_scalar_values(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     values: list[dict],
 ) -> int:
@@ -475,71 +468,54 @@ def insert_scalar_values(
         return 0
 
     cursor = conn.cursor()
-    cursor.fast_executemany = True
 
-    cursor.execute("IF OBJECT_ID('tempdb..#obs_stage') IS NOT NULL DROP TABLE #obs_stage")
-    cursor.execute("""
-        CREATE TABLE #obs_stage (
-            row_num  INT            NOT NULL,
-            ts       DATETIME2      NOT NULL,
-            val      FLOAT              NULL,
-            qc       INT                NULL
-        )
-    """)
+    stage = conn.create_staging_table("obs_stage", {"ts": "timestamp", "val": "float", "qc": "int"})
 
     cursor.executemany(
-        "INSERT INTO #obs_stage (row_num, ts, val, qc) VALUES (?, ?, ?, ?)",
-        [
-            (i, _utc_naive(v["timestamp"]), v["value"], v.get("quality_code"))
-            for i, v in enumerate(values)
-        ],
+        f"INSERT INTO {stage} ([ts], [val], [qc]) VALUES (?, ?, ?)",
+        [(_utc_naive(v["timestamp"]), v["value"], v.get("quality_code")) for v in values],
     )
 
     # Remove any rows that already exist in Observation so the INSERT below
     # never hits the unique constraint regardless of the call pattern.
     cursor.execute(
-        """
-        DELETE s FROM #obs_stage s
+        f"""
+        DELETE FROM {stage}
         WHERE EXISTS (
             SELECT 1 FROM [dbo].[Observation] o
-            WHERE o.[Channel_ID] = ? AND o.[Timestamp] = s.ts AND o.[ValueKind_ID] = 1
+            WHERE o.[Channel_ID] = ? AND o.[Timestamp] = {stage}.[ts] AND o.[ValueKind_ID] = 1
         )
         """,
         channel_id,
     )
 
-    cursor.execute("SELECT row_num FROM #obs_stage ORDER BY row_num")
-    remaining = [row[0] for row in cursor.fetchall()]
-
-    if not remaining:
-        conn.commit()
-        cursor.execute("DROP TABLE #obs_stage")
-        return 0
-
     cursor.execute(
-        """
+        f"""
         INSERT INTO [dbo].[Observation] ([Channel_ID], [Timestamp], [ValueKind_ID])
-        OUTPUT INSERTED.[Observation_ID]
-        SELECT ?, ts, 1 FROM #obs_stage ORDER BY row_num
+        SELECT ?, [ts], 1 FROM {stage}
         """,
         channel_id,
     )
-    obs_ids = [row[0] for row in cursor.fetchall()]
 
-    cursor.executemany(
-        "INSERT INTO [dbo].[Value] ([Observation_ID], [Value], [QualityCode]) VALUES (?, ?, ?)",
-        [
-            (obs_ids[j], values[remaining[j]]["value"], values[remaining[j]].get("quality_code"))
-            for j in range(len(obs_ids))
-        ],
+    # Each value reaches its observation through the (Channel, Timestamp, kind)
+    # key, never through the order in which the observation rows were inserted.
+    cursor.execute(
+        f"""
+        INSERT INTO [dbo].[Value] ([Observation_ID], [Value], [QualityCode])
+        SELECT o.[Observation_ID], s.[val], s.[qc]
+        FROM {stage} s
+        JOIN [dbo].[Observation] o
+          ON o.[Channel_ID] = ? AND o.[Timestamp] = s.[ts] AND o.[ValueKind_ID] = 1
+        """,
+        channel_id,
     )
-    conn.commit()
-    cursor.execute("DROP TABLE #obs_stage")
-    return len(obs_ids)
+    written = cursor.rowcount
+    cursor.execute(f"DROP TABLE {stage}")
+    return written
 
 
 def insert_vector_values(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     binning_axis_id: int,
     observations: list[dict],
@@ -552,8 +528,8 @@ def insert_vector_values(
     # Fetch all ValueBin_IDs for this axis in order
     cursor.execute(
         """
-        SELECT ValueBin_ID, BinIndex FROM [dbo].[ValueBin]
-        WHERE ValueBinningAxis_ID = ? ORDER BY BinIndex
+        SELECT [ValueBin_ID], [BinIndex] FROM [dbo].[ValueBin]
+        WHERE [ValueBinningAxis_ID] = ? ORDER BY [BinIndex]
         """,
         binning_axis_id,
     )
@@ -562,7 +538,7 @@ def insert_vector_values(
     if len(bin_map) == 0:
         raise ValueError(f"No bins found for axis {binning_axis_id}")
 
-    # Insert Observations one-by-one (OUTPUT INSERTED needed for IDs), then
+    # Insert Observations one-by-one (each returns its ID), then
     # bulk-insert all ValueVector rows in a single executemany call.
     all_vv_rows: list[tuple] = []
     for obs in observations:
@@ -570,20 +546,11 @@ def insert_vector_values(
         quality_code = obs.get("quality_code")
         bin_values = obs["bin_values"]
 
-        cursor.execute(
-            """
-            IF NOT EXISTS (
-                SELECT 1 FROM [dbo].[Observation]
-                WHERE [Channel_ID] = ? AND [Timestamp] = ? AND [ValueKind_ID] = 2
-            )
-            INSERT INTO [dbo].[Observation] ([Channel_ID], [Timestamp], [ValueKind_ID])
-            OUTPUT INSERTED.[Observation_ID]
-            VALUES (?, ?, 2)
-            """,
-            channel_id,
-            _utc_naive(timestamp),
-            channel_id,
-            _utc_naive(timestamp),
+        cursor.insert(
+            "Observation",
+            {"Channel_ID": channel_id, "Timestamp": _utc_naive(timestamp), "ValueKind_ID": 2},
+            returning=["Observation_ID"],
+            unless_exists=["Channel_ID", "Timestamp", "ValueKind_ID"],
         )
         row = cursor.fetchone()
         if row is None:
@@ -597,7 +564,6 @@ def insert_vector_values(
             all_vv_rows.append((obs_id, bin_id, value, quality_code))
 
     if all_vv_rows:
-        cursor.fast_executemany = True
         cursor.executemany(
             """
             INSERT INTO [dbo].[ValueVector]
@@ -607,12 +573,11 @@ def insert_vector_values(
             all_vv_rows,
         )
 
-    conn.commit()
     return len(all_vv_rows)
 
 
 def insert_matrix_values(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     row_axis_id: int,
     col_axis_id: int,
@@ -627,8 +592,8 @@ def insert_matrix_values(
     # Fetch row bins
     cursor.execute(
         """
-        SELECT ValueBin_ID, BinIndex FROM [dbo].[ValueBin]
-        WHERE ValueBinningAxis_ID = ? ORDER BY BinIndex
+        SELECT [ValueBin_ID], [BinIndex] FROM [dbo].[ValueBin]
+        WHERE [ValueBinningAxis_ID] = ? ORDER BY [BinIndex]
         """,
         row_axis_id,
     )
@@ -637,8 +602,8 @@ def insert_matrix_values(
     # Fetch col bins
     cursor.execute(
         """
-        SELECT ValueBin_ID, BinIndex FROM [dbo].[ValueBin]
-        WHERE ValueBinningAxis_ID = ? ORDER BY BinIndex
+        SELECT [ValueBin_ID], [BinIndex] FROM [dbo].[ValueBin]
+        WHERE [ValueBinningAxis_ID] = ? ORDER BY [BinIndex]
         """,
         col_axis_id,
     )
@@ -650,20 +615,11 @@ def insert_matrix_values(
         matrix = obs["matrix"]
 
         # Create Observation for this timestamp, skipping if already exists.
-        cursor.execute(
-            """
-            IF NOT EXISTS (
-                SELECT 1 FROM [dbo].[Observation]
-                WHERE [Channel_ID] = ? AND [Timestamp] = ? AND [ValueKind_ID] = 3
-            )
-            INSERT INTO [dbo].[Observation] ([Channel_ID], [Timestamp], [ValueKind_ID])
-            OUTPUT INSERTED.[Observation_ID]
-            VALUES (?, ?, 3)
-            """,
-            channel_id,
-            _utc_naive(obs["timestamp"]),
-            channel_id,
-            _utc_naive(obs["timestamp"]),
+        cursor.insert(
+            "Observation",
+            {"Channel_ID": channel_id, "Timestamp": _utc_naive(obs["timestamp"]), "ValueKind_ID": 3},
+            returning=["Observation_ID"],
+            unless_exists=["Channel_ID", "Timestamp", "ValueKind_ID"],
         )
         row = cursor.fetchone()
         if row is None:
@@ -690,12 +646,11 @@ def insert_matrix_values(
                 )
                 total_rows += 1
 
-    conn.commit()
     return total_rows
 
 
 def insert_image_value(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     channel_id: int,
     timestamp: datetime,
@@ -705,26 +660,18 @@ def insert_image_value(
     image_format: str,
     file_size_bytes: int,
     storage_path: str,
+    image_sha256: bytes,
     quality_code: int | None,
     thumbnail: bytes | None = None,
 ) -> int:
     """Insert a row into dbo.ValueImage. Returns the new Observation_ID."""
     cursor = conn.cursor()
     # Step 1: create Observation, get ID — skip if already exists
-    cursor.execute(
-        """
-        IF NOT EXISTS (
-            SELECT 1 FROM [dbo].[Observation]
-            WHERE [Channel_ID] = ? AND [Timestamp] = ? AND [ValueKind_ID] = 4
-        )
-        INSERT INTO [dbo].[Observation] ([Channel_ID], [Timestamp], [ValueKind_ID])
-        OUTPUT INSERTED.[Observation_ID]
-        VALUES (?, ?, 4)
-        """,
-        channel_id,
-        _utc_naive(timestamp),
-        channel_id,
-        _utc_naive(timestamp),
+    cursor.insert(
+        "Observation",
+        {"Channel_ID": channel_id, "Timestamp": _utc_naive(timestamp), "ValueKind_ID": 4},
+        returning=["Observation_ID"],
+        unless_exists=["Channel_ID", "Timestamp", "ValueKind_ID"],
     )
     row = cursor.fetchone()
     if row is None:
@@ -736,8 +683,8 @@ def insert_image_value(
         INSERT INTO [dbo].[ValueImage]
             ([Observation_ID], [ImageWidth], [ImageHeight], [NumberOfChannels],
              [ImageFormat], [FileSizeBytes], [StorageBackend], [StoragePath],
-             [Thumbnail], [QualityCode])
-        VALUES (?, ?, ?, ?, ?, ?, 'FileSystem', ?, ?, ?)
+             [ImageSha256], [Thumbnail], [QualityCode])
+        VALUES (?, ?, ?, ?, ?, ?, 'FileSystem', ?, ?, ?, ?)
         """,
         obs_id,
         image_width,
@@ -746,17 +693,19 @@ def insert_image_value(
         image_format,
         file_size_bytes,
         storage_path,
+        image_sha256,
         thumbnail,
         quality_code,
     )
-    conn.commit()
     return obs_id
 
 
 def insert_lab_image_value(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     lab_analysis_id: int,
+    analysis_series_id: int,
+    sample_id: int,
     timestamp: datetime,
     image_width: int,
     image_height: int,
@@ -764,6 +713,7 @@ def insert_lab_image_value(
     image_format: str,
     file_size_bytes: int,
     storage_path: str,
+    image_sha256: bytes,
     quality_code: int | None,
     thumbnail: bytes | None = None,
 ) -> int:
@@ -773,14 +723,15 @@ def insert_lab_image_value(
     Observation satisfies the XOR constraint for lab observations.
     """
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[Observation] ([Channel_ID], [LabAnalysis_ID], [Timestamp], [ValueKind_ID])
-        OUTPUT INSERTED.[Observation_ID]
-        VALUES (NULL, ?, ?, 4)
-        """,
-        lab_analysis_id,
-        _utc_naive(timestamp),
+    cursor.insert(
+        "Observation",
+        {
+            "Channel_ID": None,
+            "LabAnalysis_ID": lab_analysis_id,
+            "Timestamp": _utc_naive(timestamp),
+            "ValueKind_ID": 4,
+        },
+        returning=["Observation_ID"],
     )
     obs_id: int = cursor.fetchone()[0]
     cursor.execute(
@@ -788,8 +739,9 @@ def insert_lab_image_value(
         INSERT INTO [dbo].[ValueImage]
             ([Observation_ID], [ImageWidth], [ImageHeight], [NumberOfChannels],
              [ImageFormat], [FileSizeBytes], [StorageBackend], [StoragePath],
+             [ImageSha256], [LabAnalysis_ID], [AnalysisSeries_ID], [Sample_ID],
              [Thumbnail], [QualityCode])
-        VALUES (?, ?, ?, ?, ?, ?, 'FileSystem', ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, 'FileSystem', ?, ?, ?, ?, ?, ?, ?)
         """,
         obs_id,
         image_width,
@@ -798,51 +750,90 @@ def insert_lab_image_value(
         image_format,
         file_size_bytes,
         storage_path,
+        image_sha256,
+        lab_analysis_id,
+        analysis_series_id,
+        sample_id,
         thumbnail,
         quality_code,
     )
-    conn.commit()
+    if quality_code is not None:
+        cursor.execute(
+            """
+            UPDATE [dbo].[LabAnalysis]
+            SET [QualityCode_ID] = ?
+            WHERE [LabAnalysis_ID] = ?
+              AND ([QualityCode_ID] IS NULL OR [QualityCode_ID] <> ?)
+            """,
+            quality_code,
+            lab_analysis_id,
+            quality_code,
+        )
     return obs_id
 
 
-_BULK_QC_SQL: dict[int, str] = {
-    _VALUE_TYPE_SCALAR: """
-        UPDATE v
-        SET    v.[QualityCode] = ?
-        FROM   [dbo].[Value] v
-        JOIN   [dbo].[Observation] o ON o.[Observation_ID] = v.[Observation_ID]
-        WHERE  o.[Channel_ID] = ?
-          AND  o.[Timestamp] >= ?
-          AND  o.[Timestamp] <= ?
-    """,
-    _VALUE_TYPE_VECTOR: """
-        UPDATE vv
-        SET    vv.[QualityCode] = ?
-        FROM   [dbo].[ValueVector] vv
-        JOIN   [dbo].[Observation] o ON o.[Observation_ID] = vv.[Observation_ID]
-        WHERE  o.[Channel_ID] = ?
-          AND  o.[Timestamp] >= ?
-          AND  o.[Timestamp] <= ?
-    """,
-    _VALUE_TYPE_MATRIX: """
-        UPDATE vm
-        SET    vm.[QualityCode] = ?
-        FROM   [dbo].[ValueMatrix] vm
-        JOIN   [dbo].[Observation] o ON o.[Observation_ID] = vm.[Observation_ID]
-        WHERE  o.[Channel_ID] = ?
-          AND  o.[Timestamp] >= ?
-          AND  o.[Timestamp] <= ?
-    """,
-    _VALUE_TYPE_IMAGE: """
-        UPDATE vi
-        SET    vi.[QualityCode] = ?
-        FROM   [dbo].[ValueImage] vi
-        JOIN   [dbo].[Observation] o ON o.[Observation_ID] = vi.[Observation_ID]
-        WHERE  o.[Channel_ID] = ?
-          AND  o.[Timestamp] >= ?
-          AND  o.[Timestamp] <= ?
-    """,
-}
+
+def find_lab_images_by_digest(
+    conn: Connection,
+    *,
+    analysis_series_id: int,
+    sample_id: int,
+    digests: list[bytes],
+) -> list[dict]:
+    """Return the lab images of one sample in one series whose digest is in ``digests``."""
+    if not digests:
+        return []
+    placeholders = ", ".join("?" for _ in digests)
+    cursor = conn.cursor()
+    cursor.execute(
+        f"""
+        SELECT la.[LabExperiment_ID], le.[Name], le.[ExperimentDateTime],
+               la.[Replicate], vi.[StoragePath], vi.[ImageSha256]
+        FROM [dbo].[ValueImage] vi
+        JOIN [dbo].[LabAnalysis] la ON la.[LabAnalysis_ID] = vi.[LabAnalysis_ID]
+        JOIN [dbo].[LabExperiment] le ON le.[LabExperiment_ID] = la.[LabExperiment_ID]
+        WHERE vi.[AnalysisSeries_ID] = ? AND vi.[Sample_ID] = ?
+          AND vi.[ImageSha256] IN ({placeholders})
+        ORDER BY la.[Replicate]
+        """,
+        analysis_series_id,
+        sample_id,
+        *digests,
+    )
+    return [
+        {
+            "lab_experiment_id": row[0],
+            "name": row[1],
+            "experiment_datetime": row[2],
+            "replicate": row[3],
+            "storage_path": row[4],
+            "image_sha256": bytes(row[5]),
+        }
+        for row in cursor.fetchall()
+    ]
+
+
+def count_lab_images(
+    conn: Connection,
+    *,
+    lab_experiment_id: int,
+    analysis_series_id: int,
+    sample_id: int,
+) -> int:
+    """Count the images one lab experiment holds for one sample in one series."""
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT COUNT(*)
+        FROM [dbo].[ValueImage] vi
+        JOIN [dbo].[LabAnalysis] la ON la.[LabAnalysis_ID] = vi.[LabAnalysis_ID]
+        WHERE la.[LabExperiment_ID] = ? AND vi.[AnalysisSeries_ID] = ? AND vi.[Sample_ID] = ?
+        """,
+        lab_experiment_id,
+        analysis_series_id,
+        sample_id,
+    )
+    return int(cursor.fetchone()[0])
 
 
 _STATS_TABLE = {
@@ -852,9 +843,24 @@ _STATS_TABLE = {
     _VALUE_TYPE_IMAGE: "[dbo].[ValueImage]",
 }
 
+_BULK_QC_SQL: dict[int, str] = {
+    kind: f"""
+        UPDATE {table}
+        SET    [QualityCode] = ?
+        WHERE  [Observation_ID] IN (
+            SELECT o.[Observation_ID]
+            FROM   [dbo].[Observation] o
+            WHERE  o.[Channel_ID] = ?
+              AND  o.[Timestamp] >= ?
+              AND  o.[Timestamp] <= ?
+        )
+    """
+    for kind, table in _STATS_TABLE.items()
+}
+
 
 def _stats_by_source(
-    conn: pyodbc.Connection,
+    conn: Connection,
     value_kind_id: int,
     source_join: str,
     source_where: str,
@@ -876,11 +882,15 @@ def _stats_by_source(
         *params,
     )
     row = cursor.fetchone()
-    return (row[0], row[1], row[2] or 0) if row else (None, None, 0)
+    if not row:
+        return (None, None, 0)
+    min_ts = attach_utc(row[0]) if row[0] is not None else None
+    max_ts = attach_utc(row[1]) if row[1] is not None else None
+    return (min_ts, max_ts, row[2] or 0)
 
 
 def get_channel_stats(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     value_kind_id: int,
 ) -> dict:
@@ -898,7 +908,7 @@ def get_channel_stats(
 
 
 def get_analysis_series_stats(
-    conn: pyodbc.Connection,
+    conn: Connection,
     analysis_series_id: int,
     value_kind_id: int,
 ) -> dict:
@@ -916,7 +926,7 @@ def get_analysis_series_stats(
 
 
 def bulk_set_quality_code(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     value_kind_id: int,
     from_dt: datetime,
@@ -930,7 +940,6 @@ def bulk_set_quality_code(
     """
     vt = value_kind_id if value_kind_id in _BULK_QC_SQL else _VALUE_TYPE_SCALAR
     cursor = conn.cursor()
-    cursor.execute(_BULK_QC_SQL[vt], quality_code, channel_id, from_dt, to_dt)
+    cursor.execute(_BULK_QC_SQL[vt], quality_code, channel_id, to_utc_naive(from_dt), to_utc_naive(to_dt))
     updated = cursor.rowcount
-    conn.commit()
     return updated

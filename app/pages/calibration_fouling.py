@@ -7,7 +7,7 @@ are computed on load and labelled "estimated from readings".
 from __future__ import annotations
 
 import sys
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
 _project_root = str(Path(__file__).resolve().parent.parent.parent)
@@ -17,8 +17,7 @@ if _project_root not in sys.path:
 import streamlit as st
 from streamlit_echarts import st_echarts
 
-from app import calibration_analysis as analysis
-from app import calibration_reconstruction as reconstruction
+from open_dateaubase.calibration import analysis, reconstruction
 from app.api_client import (
     APIError,
     get_channel_calibration_history,
@@ -78,11 +77,13 @@ def _reconstruction_panel(
         "The signal with the adjustments of every calibration on record undone. "
         "Shaded stretches rest on an adjustment estimated from readings."
     )
+    start_iso = datetime.combine(start, time.min, tzinfo=timezone.utc).isoformat()
+    end_iso = datetime.combine(end, time.max, tzinfo=timezone.utc).isoformat()
     try:
         recorded = get_channel_timeseries(
             channel_id,
-            start=datetime.combine(start, time.min).isoformat(),
-            end=datetime.combine(end, time.max).isoformat(),
+            start=start_iso,
+            end=end_iso,
         ).get("data", [])
     except APIError as exc:
         st.error(f"Could not load the signal: {exc.message}")
@@ -107,43 +108,45 @@ def _reconstruction_panel(
         height="440px",
         key="calfoul_reconstruction",
     )
+    include_full_history = st.checkbox(
+        "Include full channel history (outside viewed range)",
+        value=False,
+        key="calibration_fouling_full_history",
+        help="When checked, reconstruct and save the channel's entire recorded history "
+        "rather than only the date range currently shown above.",
+    )
     if st.button(
         "Save as derived series",
         key="calibration_fouling_save_derived",
-        help="Saves the whole signal with every calibration undone, whatever range is shown. "
-        "The newest saved series is the current one; saving an identical calibration history "
-        "again changes nothing.",
+        help="Reconstructs and saves the viewed range (or full channel history if checked) "
+        "on the server with all calibration adjustments on record undone. The newest saved "
+        "series is the current one; saving an identical recipe again changes nothing.",
     ):
-        _save_reconstruction(channel_id, tag_name)
-
-
-def _save_reconstruction(channel_id: int, tag_name: str) -> None:
-    try:
-        history = get_channel_calibration_history(channel_id)
-        recorded = [
-            r for r in get_channel_timeseries(channel_id).get("data", [])
-            if r.get("value") is not None
-        ]
-        segments = reconstruction.build_segments(history["events"], history.get("unit_id"))
-        rebuilt = reconstruction.reconstruct_rows(recorded, segments)
-        if not rebuilt:
-            st.info("Nothing to save: no signal values fall inside the calibration curves.")
-            return
-        last = max(reconstruction.parse_timestamp(r["timestamp"]) for r in recorded)
-        left_out = len(recorded) - len(rebuilt)
-        saved = put_channel_reconstructed(
+        _save_reconstruction(
             channel_id,
-            {
-                "method_parameters": reconstruction.method_parameters(segments, last, left_out),
-                "values": rebuilt,
-            },
+            tag_name,
+            start_iso=None if include_full_history else start_iso,
+            end_iso=None if include_full_history else end_iso,
         )
-    except ValueError as exc:
-        st.error(f"Cannot reconstruct the signal: {exc}")
-        return
+
+
+def _save_reconstruction(
+    channel_id: int,
+    tag_name: str,
+    start_iso: str | None = None,
+    end_iso: str | None = None,
+) -> None:
+    payload: dict[str, str] = {}
+    if start_iso is not None:
+        payload["start"] = start_iso
+    if end_iso is not None:
+        payload["end"] = end_iso
+    try:
+        saved = put_channel_reconstructed(channel_id, payload)
     except APIError as exc:
         st.error(f"Could not save the derived series: {exc.message}")
         return
+    left_out = saved.get("left_out", 0)
     left_note = f" {left_out} values outside a curve's range were left out." if left_out else ""
     if saved["status"] == "unchanged":
         st.success(
@@ -244,7 +247,8 @@ def main() -> None:
         datetime.combine(end, time.max),
     )
     events = [
-        e for e in whole["events"] if window[0] <= datetime.fromisoformat(e["start_datetime"]) <= window[1]
+        e for e in whole["events"]
+        if window[0] <= reconstruction.parse_timestamp(e["start_datetime"]) <= window[1]
     ]
     if not events:
         st.info("No calibration, cleaning or validation events on this channel in this range.")
@@ -259,6 +263,13 @@ def main() -> None:
     st.markdown(
         f"**{mode_name}** — {_summary_line(pairs, adjustments, unit, mode.total_label, mode.error_label)}"
     )
+    if mode.reference == "reference":
+        st.caption(
+            "Cumulative adjustment sums incremental per-event shifts evaluated at each event's "
+            "check-point readings (relative to the previous active curve when no as-left reading "
+            "is recorded); when calibration standards vary across slope changes, the sum reflects "
+            "check-point deltas."
+        )
 
     tol = tolerance or None
     st.subheader(mode.heading)
@@ -281,7 +292,7 @@ def main() -> None:
             key="calfoul_scatter",
         )
     with col_b:
-        st.subheader("Mean-difference (Tukey)")
+        st.subheader("Difference vs reference (Bland-Altman)")
         st_echarts(
             options=charts.tukey_option(
                 pairs, unit, tol, mode.reference_label, mode.error_label
@@ -289,9 +300,13 @@ def main() -> None:
             height="360px",
             key="calfoul_tukey",
         )
+        st.caption(
+            "Limits of agreement are descriptive when repeated or drifting observations "
+            "come from the same sensor (Bland & Altman 2007)."
+        )
 
     st.subheader("Fouling bias vs days since previous cleaning")
-    fouling = analysis.fouling_points(events)
+    fouling = analysis.within(analysis.fouling_points(whole["events"]), *window)
     st_echarts(
         options=charts.fouling_option(fouling, analysis.fit_drift_rate(fouling), unit),
         height="360px",
@@ -319,16 +334,19 @@ def main() -> None:
     )
     histories = {
         by_id[channel_id]["tag_name"]: analysis.within(
-            analysis.parameter_history(whole["events"]), *window
+            analysis.parameter_history(whole["events"], unit_id), *window
         )
     }
     for other in others:
         try:
-            other_events = get_channel_calibration_history(other)["events"]
+            other_history = get_channel_calibration_history(other)
         except APIError:
             continue
         histories[siblings[other]] = analysis.within(
-            analysis.parameter_history(other_events), *window
+            analysis.parameter_history(
+                other_history["events"], other_history.get("unit_id", unit_id)
+            ),
+            *window,
         )
     st_echarts(
         options=charts.parameters_option(histories, unit),

@@ -29,7 +29,6 @@ from .endpoints.annotations import (
     annotations_router,
     annotation_kinds_router,
 )
-from .endpoints.sensor_status import router as sensor_status_router
 from .endpoints.parameters import router as parameters_router
 from .endpoints.signal_interfaces import router as signal_interfaces_router
 from .endpoints.signal_interface_ports import router as signal_interface_ports_router
@@ -47,7 +46,7 @@ from .endpoints.process_units import (
     treatment_stages_router,
     process_units_router,
 )
-from .endpoints.vocab import router as vocab_router
+from .endpoints.vocab import org_router as org_vocab_router, router as vocab_router
 from .endpoints.convert import router as convert_router
 from .endpoints.deployment_traces import router as deployment_traces_router
 from .endpoints.streams import router as streams_router
@@ -110,7 +109,6 @@ protected.include_router(lineage_router, prefix="/lineage", tags=["lineage"])
 protected.include_router(ingest_router, prefix="/ingest", tags=["ingestion"])
 protected.include_router(lab_router, prefix="/ingest/lab", tags=["ingestion-lab"])
 protected.include_router(annotations_router, prefix="/annotations", tags=["annotations"])
-protected.include_router(sensor_status_router, tags=["sensor-status"])
 protected.include_router(
     signal_interfaces_router, prefix="/signal-interfaces", tags=["signal-interfaces"]
 )
@@ -142,6 +140,7 @@ protected.include_router(
 protected.include_router(
     data_health_router, prefix="/data-health", tags=["data-health"]
 )
+protected.include_router(org_vocab_router, prefix="/vocab", tags=["vocabulary"])
 protected.include_router(events_router, prefix="/events", tags=["events"])
 protected.include_router(calibration_router, prefix="/events", tags=["events"])
 protected.include_router(calibration_history_router, prefix="/channels", tags=["channels"])

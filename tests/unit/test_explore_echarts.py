@@ -42,6 +42,7 @@ def _build(**overrides):
     }
     loaders.update(overrides)
     with (
+        patch("app.api_client.list_quality_codes", return_value=[]),
         patch(f"{_MOD}._load_timeseries", return_value=loaders["_load_timeseries"]),
         patch(f"{_MOD}._load_series_timeseries", return_value=loaders["_load_series_timeseries"]),
         patch(f"{_MOD}._load_annotations", return_value=loaders["_load_annotations"]),
@@ -80,6 +81,7 @@ def test_yaxis_labelled_with_parameter_and_unit_from_data():
                         "parameter_name": "TSS", "equipment_id": 5}}
     ch_ts = {"parameter": "TSS", "unit": "mg/L", "data": _CH_TS["data"]}
     with (
+        patch("app.api_client.list_quality_codes", return_value=[]),
         patch(f"{_MOD}._load_timeseries", return_value=ch_ts),
         patch(f"{_MOD}._load_series_timeseries", return_value={"data": []}),
         patch(f"{_MOD}._load_annotations", return_value=[]),
@@ -216,6 +218,7 @@ def _two_unit_option(units: dict[int, str]):
     meta = {i: {"value_kind_id": 1, "equipment_identifier": f"EQ{i}",
                 "parameter_name": "Turbidity", "equipment_id": i} for i in units}
     with (
+        patch("app.api_client.list_quality_codes", return_value=[]),
         patch(f"{_MOD}._load_timeseries", side_effect=_ts),
         patch(f"{_MOD}._load_series_timeseries", return_value={"data": []}),
         patch(f"{_MOD}._load_annotations", return_value=[]),

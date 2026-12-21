@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from api.database import get_db, transaction
+from api.database import get_db
 from ..dependencies import get_current_user, owner_or_admin
 from ..repositories import dataset_repository
 from ..repositories.audit_repository import AuditRepository
@@ -33,20 +33,20 @@ def _check_channels(conn, user: dict, channel_ids: list[int] | None) -> None:
 
 
 @router.get("", response_model=list[DatasetOut])
-def list_datasets(user: dict = Depends(get_current_user), conn=Depends(get_db)):
+def list_datasets(user: dict = Depends(get_current_user), conn=Depends(get_db, scope="function")):
     """Your organization's datasets and those shared with it (``shared_by`` set)."""
     return dataset_repository.list_datasets(conn, user["org_id"])
 
 
 @router.post("", response_model=DatasetOut, status_code=201)
-def create_dataset(body: DatasetIn, user: dict = Depends(get_current_user), conn=Depends(get_db)):
+def create_dataset(body: DatasetIn, user: dict = Depends(get_current_user), conn=Depends(get_db, scope="function")):
     _check_channels(conn, user, body.channel_ids)
     dataset_id = dataset_repository.create_dataset(conn, body.model_dump())
     return dataset_repository.get_dataset(conn, user["org_id"], dataset_id)
 
 
 @router.get("/{dataset_id}", response_model=DatasetOut)
-def get_dataset(dataset_id: int, user: dict = Depends(get_current_user), conn=Depends(get_db)):
+def get_dataset(dataset_id: int, user: dict = Depends(get_current_user), conn=Depends(get_db, scope="function")):
     dataset = dataset_repository.get_dataset(conn, user["org_id"], dataset_id)
     if dataset is None:
         raise HTTPException(status_code=404, detail=f"Dataset {dataset_id} not found.")
@@ -54,7 +54,7 @@ def get_dataset(dataset_id: int, user: dict = Depends(get_current_user), conn=De
 
 
 @router.patch("/{dataset_id}", response_model=DatasetOut, dependencies=[Depends(_dataset_owner)])
-def patch_dataset(dataset_id: int, body: DatasetPatch, user: dict = Depends(get_current_user), conn=Depends(get_db)):
+def patch_dataset(dataset_id: int, body: DatasetPatch, user: dict = Depends(get_current_user), conn=Depends(get_db, scope="function")):
     """Change a dataset (creator or org admin). Channels and dates can't change while it is shared."""
     dataset = _own_dataset(conn, user, dataset_id)
     changes = body.model_dump(exclude_unset=True)
@@ -68,7 +68,7 @@ def patch_dataset(dataset_id: int, body: DatasetPatch, user: dict = Depends(get_
 
 
 @router.put("/{dataset_id}/shares/{org_id}", response_model=DatasetOut, dependencies=[Depends(_dataset_owner)])
-def share_dataset(dataset_id: int, org_id: int, user: dict = Depends(get_current_user), conn=Depends(get_db)):
+def share_dataset(dataset_id: int, org_id: int, user: dict = Depends(get_current_user), conn=Depends(get_db, scope="function")):
     """Share a dataset read-only with another organization (creator or org admin).
 
     Its members can read and export the data inside the dataset's range; a
@@ -81,29 +81,27 @@ def share_dataset(dataset_id: int, org_id: int, user: dict = Depends(get_current
         raise HTTPException(status_code=409, detail="Set the dataset's start and end dates before sharing it.")
     if not dataset_repository.org_exists(conn, org_id):
         raise HTTPException(status_code=404, detail=f"Organization {org_id} not found.")
-    with transaction(conn) as tx:
-        dataset_repository.share(tx, dataset_id, org_id)
-        AuditRepository(tx).log(
-            action="DATASET_SHARE",
-            resource_type="Dataset",
-            user_id=user["user_id"],
-            resource_id=str(dataset_id),
-            details={"organization_id": org_id},
-        )
+    dataset_repository.share(conn, dataset_id, org_id)
+    AuditRepository(conn).log(
+        action="DATASET_SHARE",
+        resource_type="Dataset",
+        user_id=user["user_id"],
+        resource_id=str(dataset_id),
+        details={"organization_id": org_id},
+    )
     return dataset_repository.get_dataset(conn, user["org_id"], dataset_id)
 
 
 @router.delete("/{dataset_id}/shares/{org_id}", status_code=204, dependencies=[Depends(_dataset_owner)])
-def revoke_share(dataset_id: int, org_id: int, user: dict = Depends(get_current_user), conn=Depends(get_db)):
+def revoke_share(dataset_id: int, org_id: int, user: dict = Depends(get_current_user), conn=Depends(get_db, scope="function")):
     """Revoke a share; the other organization loses access on its next query."""
     _own_dataset(conn, user, dataset_id)
-    with transaction(conn) as tx:
-        if not dataset_repository.unshare(tx, dataset_id, org_id):
-            raise HTTPException(status_code=404, detail=f"Dataset {dataset_id} is not shared with organization {org_id}.")
-        AuditRepository(tx).log(
-            action="DATASET_UNSHARE",
-            resource_type="Dataset",
-            user_id=user["user_id"],
-            resource_id=str(dataset_id),
-            details={"organization_id": org_id},
-        )
+    if not dataset_repository.unshare(conn, dataset_id, org_id):
+        raise HTTPException(status_code=404, detail=f"Dataset {dataset_id} is not shared with organization {org_id}.")
+    AuditRepository(conn).log(
+        action="DATASET_UNSHARE",
+        resource_type="Dataset",
+        user_id=user["user_id"],
+        resource_id=str(dataset_id),
+        details={"organization_id": org_id},
+    )

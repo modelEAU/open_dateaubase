@@ -7,13 +7,14 @@ the v2.8.0 schema, so rows left by one test never touch another.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pytest
 
 
 pyodbc = pytest.importorskip("pyodbc")
 
+from api.dialect import IntegrityViolation  # noqa: E402
 from api.v1.endpoints import calibration as calibration_endpoints  # noqa: E402
 from api.v1.endpoints import events as event_endpoints  # noqa: E402
 from api.v1.errors import ConflictError  # noqa: E402
@@ -28,7 +29,9 @@ from api.v1.schemas.events import EventPatch  # noqa: E402
 
 AMMONIUM, MG_PER_L, G_PER_L = 11, 1, 2
 CALIBRATION, CLEANING, VALIDATION = 1, 2, 7
-START = datetime(2026, 5, 1, 9, 0)
+START = datetime(2026, 5, 1, 9, 0, tzinfo=timezone.utc)
+# A caller with no user account: audit rows record no actor.
+CALLER: dict = {}
 
 
 def _scalar(db, sql: str, *params):
@@ -76,6 +79,7 @@ def world(db):
             row = event_repository.insert_event(
                 db, {"event_kind_id": kind, "start_datetime": when, "channel_id": stream}
             )
+            db.commit()
             return row
 
     return World
@@ -85,7 +89,7 @@ def _meter(point: int, value: float = 98.0, **extra) -> dict:
     return {"parameter_id": AMMONIUM, "unit_id": MG_PER_L, "value": value, "sampling_point_id": point, **extra}
 
 
-def _bottle(lot: str, value: float = 100.0, date: datetime | None = datetime(2026, 1, 15), **extra) -> dict:
+def _bottle(lot: str, value: float = 100.0, date: datetime | None = datetime(2026, 1, 15, tzinfo=timezone.utc), **extra) -> dict:
     return {"parameter_id": AMMONIUM, "unit_id": MG_PER_L, "value": value, "lot": lot,
             "certificate_date": date, **extra}
 
@@ -176,6 +180,7 @@ def test_an_event_whose_references_another_event_uses_cannot_be_deleted(db, worl
     calibration_repository.replace_readings(
         db, other, [{**_reading(world.channel), "reference_observation_id": observation}]
     )
+    db.commit()
     with pytest.raises(ConflictError, match="remove that reading first"):
         event_repository.delete_event(db, owner["event_id"])
     db.rollback()
@@ -190,13 +195,14 @@ def test_replacing_readings_refuses_while_another_event_uses_their_references(db
     calibration_repository.replace_readings(
         db, other, [{**_reading(world.channel), "reference_observation_id": observation}]
     )
+    db.commit()
     before = _reference_rows(db), _count(db, "CalibrationReading")
     with pytest.raises(ConflictError, match="remove that reading first"):
         calibration_repository.replace_readings(db, owner, meter)
     db.rollback()
     body = EventRecordPatch(readings=[], curves=[])
     with pytest.raises(ConflictError):
-        calibration_endpoints.put_event_record(owner["event_id"], body, conn=db)
+        calibration_endpoints.put_event_record(owner["event_id"], body, user=CALLER, conn=db)
     db.rollback()
     assert (_reference_rows(db), _count(db, "CalibrationReading")) == before
 
@@ -236,6 +242,7 @@ def test_a_known_lot_keeps_its_certified_value_date_and_unit(db, world) -> None:
     lot = f"LOT-{uuid.uuid4().hex[:6]}"
     event = world.event()
     calibration_repository.replace_readings(db, event, [_reading(world.channel, _bottle(lot))])
+    db.commit()
     for ref, message in [
         (_bottle(lot, value=101.0), "different value or unit"),
         (_bottle(lot, date=datetime(2026, 2, 1)), "one certificate date"),
@@ -253,7 +260,7 @@ def test_the_database_allows_one_bottle_sample_per_lot(db) -> None:
         " VALUES (3, ?, SYSUTCDATETIME(), ?)"
     )
     cur.execute(insert, lot, 1)
-    with pytest.raises(pyodbc.IntegrityError, match="UQ_Sample_MasterStandardLot"):
+    with pytest.raises(IntegrityViolation, match="UQ_Sample_MasterStandardLot"):
         cur.execute(insert, lot, 2)
     db.rollback()
 
@@ -287,6 +294,7 @@ def test_a_sensor_observation_is_not_a_reference(db, world) -> None:
 def test_a_failed_save_leaves_no_reference_rows(db, world) -> None:
     lot = f"LOT-{uuid.uuid4().hex[:6]}"
     calibration_repository.replace_readings(db, world.event(), [_reading(world.channel, _bottle(lot))])
+    db.commit()
     event = world.event(when=datetime(2026, 5, 4, 9, 0))
     before = _reference_rows(db), _count(db, "CalibrationReading")
     readings = [
@@ -308,8 +316,8 @@ def test_an_event_with_readings_refuses_a_kind_change(db, world) -> None:
     event = world.event()
     calibration_repository.replace_readings(db, event, [_reading(world.channel, _bottle(f"L-{uuid.uuid4().hex[:6]}"))])
     with pytest.raises(ConflictError):
-        event_endpoints.update_event(event["event_id"], EventPatch(event_kind_id=CLEANING), conn=db)
-    event_endpoints.update_event(event["event_id"], EventPatch(notes="fine"), conn=db)
+        event_endpoints.update_event(event["event_id"], EventPatch(event_kind_id=CLEANING), user=CALLER, conn=db)
+    event_endpoints.update_event(event["event_id"], EventPatch(notes="fine"), user=CALLER, conn=db)
 
 
 def test_record_is_all_or_nothing(db, world) -> None:
@@ -342,7 +350,7 @@ def test_record_saves_event_readings_references_and_curve_together(db, world) ->
     out = calibration_endpoints.post_event_record(body, conn=db)
     assert len(out.readings) == 1 and len(out.curves) == 1
     replaced = calibration_endpoints.put_event_record(
-        out.event.event_id, EventRecordPatch(readings=[], curves=[]), conn=db
+        out.event.event_id, EventRecordPatch(readings=[], curves=[]), user=CALLER, conn=db
     )
     assert replaced.readings == [] and replaced.curves == []
 
@@ -356,14 +364,14 @@ def test_an_event_has_at_most_one_reference_experiment(db, world) -> None:
     event = world.event()
     cur = db.cursor()
     cur.execute("INSERT INTO dbo.LabExperiment (Name, Event_ID) VALUES (N'a', ?)", event["event_id"])
-    with pytest.raises(pyodbc.IntegrityError, match="UQ_LabExperiment_Event"):
+    with pytest.raises(IntegrityViolation, match="UQ_LabExperiment_Event"):
         cur.execute("INSERT INTO dbo.LabExperiment (Name, Event_ID) VALUES (N'b', ?)", event["event_id"])
     db.rollback()
 
 
 def test_the_same_event_cannot_be_recorded_twice(db, world) -> None:
     world.event()
-    with pytest.raises(pyodbc.IntegrityError, match="UQ_Event_Identity"):
+    with pytest.raises(IntegrityViolation, match="UQ_Event_Identity"):
         world.event()
     db.rollback()
     world.event(kind=CLEANING)
@@ -373,13 +381,13 @@ def test_the_same_event_cannot_be_recorded_twice(db, world) -> None:
 def test_moving_an_event_onto_another_ones_identity_is_refused_by_the_index(db, world) -> None:
     taken = world.event(kind=CLEANING)
     moved = world.event(kind=CLEANING, when=datetime(2026, 6, 1, 9, 0))
-    patch = EventPatch(start_datetime=taken["start_datetime"])
-    with pytest.raises(pyodbc.IntegrityError, match="UQ_Event_Identity"):
-        event_endpoints.update_event(moved["event_id"], patch, conn=db)
+    patch = EventPatch(start_datetime=taken["start_datetime"].replace(tzinfo=timezone.utc))
+    with pytest.raises(IntegrityViolation, match="UQ_Event_Identity"):
+        event_endpoints.update_event(moved["event_id"], patch, user=CALLER, conn=db)
     db.rollback()
-    with pytest.raises(pyodbc.IntegrityError, match="UQ_Event_Identity"):
+    with pytest.raises(IntegrityViolation, match="UQ_Event_Identity"):
         calibration_endpoints.put_event_record(
-            moved["event_id"], EventRecordPatch(event=patch, readings=[], curves=[]), conn=db
+            moved["event_id"], EventRecordPatch(event=patch, readings=[], curves=[]), user=CALLER, conn=db
         )
     db.rollback()
     assert _scalar(db, "SELECT EventDateTimeStart FROM dbo.Event WHERE Event_ID = ?", moved["event_id"]) == datetime(2026, 6, 1, 9, 0)
@@ -392,8 +400,9 @@ def test_a_duplicate_event_record_leaves_nothing_behind(db, world) -> None:
                       "reference": _meter(world.sampling_points[0])}],
     })
     calibration_endpoints.post_event_record(body, conn=db)
+    db.commit()
     before = _count(db, "Event"), _reference_rows(db)
-    with pytest.raises(pyodbc.IntegrityError, match="UQ_Event_Identity"):
+    with pytest.raises(IntegrityViolation, match="UQ_Event_Identity"):
         calibration_endpoints.post_event_record(body, conn=db)
     db.rollback()
     assert (_count(db, "Event"), _reference_rows(db)) == before
@@ -465,13 +474,13 @@ def test_a_reconstructed_channel_cannot_be_reconstructed(db, world) -> None:
 def test_the_database_refuses_two_steps_with_one_recipe(db, world) -> None:
     cur = db.cursor()
     insert = (
-        "INSERT INTO dbo.ProcessingStep (Name, MethodName, OperationKind_ID, MethodParameters)"
-        " VALUES (N'u', N'undo_adjustments', 8, ?)"
+        "INSERT INTO dbo.ProcessingStep (Name, MethodName, OperationKind_ID, MethodParameters, ExecutedDateTime)"
+        " VALUES (N'u', N'undo_adjustments', 8, ?, ?)"
     )
     text = f'{{"unique": "{uuid.uuid4().hex}"}}'
-    cur.execute(insert, text)
-    with pytest.raises(pyodbc.IntegrityError, match="UQ_ProcessingStep_Reconstruction"):
-        cur.execute(insert, text)
+    cur.execute(insert, text, datetime(2026, 1, 1))
+    with pytest.raises(IntegrityViolation, match="UQ_ProcessingStep_Reconstruction"):
+        cur.execute(insert, text, datetime(2026, 1, 2))
     db.rollback()
 
 
@@ -486,12 +495,12 @@ def test_the_recipe_hash_is_32_bytes_so_the_index_key_stays_small(db) -> None:
 
 @pytest.mark.parametrize(
     "columns, values",
-    [("(Name, OperationKind_ID, MethodParameters)", "(N'u', 8, N'{}')"),
-     ("(Name, MethodName, OperationKind_ID)", "(N'u', N'undo_adjustments', 8)")],
+    [("(Name, OperationKind_ID, MethodParameters, ExecutedDateTime)", "(N'u', 8, N'{}', '2026-01-01')"),
+     ("(Name, MethodName, OperationKind_ID, ExecutedDateTime)", "(N'u', N'undo_adjustments', 8, '2026-01-01')")],
     ids=["no_method_name", "no_parameters"],
 )
 def test_a_reconstruction_step_needs_its_recipe(db, columns, values) -> None:
-    with pytest.raises(pyodbc.IntegrityError, match="CK_ProcessingStep_ReconstructionRecipe"):
+    with pytest.raises(IntegrityViolation, match="CK_ProcessingStep_ReconstructionRecipe"):
         db.cursor().execute(f"INSERT INTO dbo.ProcessingStep {columns} VALUES {values}")
     db.rollback()
 
@@ -503,3 +512,55 @@ def test_a_run_records_the_person_who_ran_it_and_a_repeat_by_another_changes_not
     executor = "SELECT ExecutedByPerson_ID FROM dbo.ProcessingStep WHERE ProcessingStep_ID = ?"
     assert again["status"] == "unchanged"
     assert _scalar(db, executor, first["processing_step_id"]) == ada
+
+
+def test_server_side_reconstruct_channel_persists_function_info_and_respects_bounds(db, world) -> None:
+    from api.v1.repositories import value_repository
+    from api.v1.services import reconstruction_service
+
+    # Record calibration adjustment + scalar observations
+    calibration_repository.upsert_curve(
+        db,
+        world.event()["event_id"],
+        {
+            "channel_id": world.channel,
+            "input_unit_id": MG_PER_L,
+            "input_min": 0.0,
+            "input_max": 100.0,
+            "coefficients": [{"power": 0, "value": -0.5}, {"power": 1, "value": 1.0}],
+        },
+    )
+    value_repository.insert_scalar_values(
+        db,
+        world.channel,
+        [
+            {"timestamp": datetime(2026, 4, 30, 12, 0, tzinfo=timezone.utc), "value": 5.0},
+            {"timestamp": datetime(2026, 5, 2, 12, 0, tzinfo=timezone.utc), "value": 9.5},
+            {"timestamp": datetime(2026, 5, 10, 12, 0, tzinfo=timezone.utc), "value": 11.5},
+        ],
+    )
+
+    out = reconstruction_service.reconstruct_channel(
+        db,
+        world.channel,
+        start=datetime(2026, 5, 1, 0, 0, tzinfo=timezone.utc),
+        end=datetime(2026, 5, 5, 0, 0, tzinfo=timezone.utc),
+        executed_by_person_id=None,
+    )
+    assert out["status"] == "created"
+    assert out["rows_written"] == 1
+    assert out["left_out"] == 0
+
+    row = db.cursor().execute(
+        "SELECT MethodName, MethodVersion, MethodAuthor, MethodReference, RequiresCalibration, OutputSuffix"
+        " FROM dbo.ProcessingStep WHERE ProcessingStep_ID = ?",
+        out["processing_step_id"],
+    ).fetchone()
+    assert tuple(row) == (
+        "undo_adjustments",
+        "2.0.0",
+        "modelEAU",
+        "https://github.com/modelEAU/open_dateaubase",
+        True,
+        "RECON",
+    )

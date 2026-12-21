@@ -1,0 +1,81 @@
+# Runs the stack on PostgreSQL instead of SQL Server, as its own compose project:
+#   docker compose -f docker-compose.yml -f docker-compose.postgres.yml up --build -d
+# Containers are named <project>_<service> and ports come from HOST_PG_*, so it
+# runs beside the SQL Server stack. A COMPOSE_PROJECT_NAME set in .env overrides
+# the project name below: pass -p <name>_pg in that checkout.
+# DB_ADMIN_PASSWORD in .env.docker is the postgres owner's password; the API logs
+# in as DB_USER/DB_PASSWORD, a member of dateaubase_app held to row-level security.
+
+name: open_dateaubase_pg
+
+services:
+  db:
+    image: postgres:17
+    platform: !reset null
+    env_file:
+      - .env.docker
+    environment: !override
+      POSTGRES_DB: open_dateaubase
+    entrypoint: !override ["/bin/bash", "-c", "POSTGRES_PASSWORD=\"$$DB_ADMIN_PASSWORD\" exec docker-entrypoint.sh postgres"]
+    ports: !override
+      - "127.0.0.1:${HOST_PG_DB_PORT:-15432}:5432"
+    volumes: !override
+      - postgres17_data:/var/lib/postgresql/data
+
+  db-init:
+    image: postgres:17
+    platform: !reset null
+    volumes: !override
+      - ./sql:/sql
+      - ./sql_generation_scripts:/sql_generation_scripts
+    entrypoint: !override
+      - /bin/bash
+      - -c
+      - |
+        set -euo pipefail
+        if [ -z "$${DB_ADMIN_PASSWORD:-}" ] || [ "$$DB_USER" = "postgres" ] || [ "$$DB_PASSWORD" = "$$DB_ADMIN_PASSWORD" ]; then
+          echo "Set DB_ADMIN_PASSWORD for postgres, and DB_USER/DB_PASSWORD for a separate API login, in .env.docker (see .env.docker.example)." >&2
+          exit 1
+        fi
+        export PGHOST=db PGUSER=postgres PGDATABASE=open_dateaubase PGPASSWORD="$$DB_ADMIN_PASSWORD"
+
+        WAIT=$${DB_WAIT_SECONDS:-600}
+        echo "Waiting up to $$WAIT s for PostgreSQL..."
+        until pg_isready -q && psql -qtAc "SELECT 1" > /dev/null 2>&1; do
+          if [ "$$SECONDS" -ge "$$WAIT" ]; then
+            echo "PostgreSQL did not answer within $$WAIT s. Raise DB_WAIT_SECONDS in .env.docker on a slow machine." >&2
+            exit 1
+          fi
+          sleep 2
+        done
+
+        if [ "$$(psql -qtAc "SELECT to_regclass('dbo.\"SchemaVersion\"') IS NOT NULL")" = "t" ]; then
+          echo "Database already initialized, skipping."
+          exit 0
+        fi
+
+        echo "Running init_postgres.sql..."
+        psql -q -v ON_ERROR_STOP=1 -f /sql/init_postgres.sql
+        psql -q -v ON_ERROR_STOP=1 -v login="$$DB_USER" -v password="$$DB_PASSWORD" -f /sql/api_login_postgres.sql
+
+        echo "Done."
+
+  api:
+    environment:
+      DB_PLATFORM: postgres
+      DB_PORT: "5432"
+    ports: !override
+      - "127.0.0.1:${HOST_PG_API_PORT:-8020}:8000"
+
+  app:
+    ports: !override
+      - "${HOST_PG_APP_PORT:-8521}:8501"
+    environment:
+      - APP_PUBLIC_URL=http://localhost:${HOST_PG_APP_PORT:-8521}
+
+  docs:
+    ports: !override
+      - "${HOST_PG_DOCS_PORT:-8022}:8000"
+
+volumes:
+  postgres17_data:

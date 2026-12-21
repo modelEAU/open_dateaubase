@@ -92,6 +92,7 @@ def _render_create_form() -> None:
 
     st.divider()
     if st.button("Create site", type="primary"):
+        name = (name or "").strip()
         if not name:
             name_error.error("Name is required.")
         else:
@@ -223,6 +224,7 @@ def _render_edit_form(site: dict) -> None:
 
     st.divider()
     if st.button("Save changes", type="primary"):
+        name = (name or "").strip()
         if not name:
             name_error.error("Name is required.")
         else:

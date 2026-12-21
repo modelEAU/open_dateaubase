@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from pydantic import BaseModel
+
+from .common import UtcDatetime, UtcDatetimeOut
 
 
 # ---------------------------------------------------------------------------
@@ -16,7 +16,7 @@ class PortEquipmentSwapRequest(BaseModel):
     """Close current active PortEquipmentHistory and open a new one."""
 
     equipment_id: int
-    swap_time: datetime
+    swap_time: UtcDatetime
     notes: str | None = None
 
 
@@ -30,7 +30,7 @@ class PortEquipmentRegisterRequest(BaseModel):
     """Open a new PortEquipmentHistory row (no active row must exist)."""
 
     equipment_id: int
-    start_time: datetime | None = None
+    start_time: UtcDatetime | None = None
     notes: str | None = None
 
 
@@ -46,24 +46,24 @@ class PortEquipmentRegisterResponse(BaseModel):
 
 class EquipmentAtTimeResponse(BaseModel):
     signal_port_id: int
-    at_time: datetime
+    at_time: UtcDatetimeOut
     history_id: int | None
     equipment_id: int | None
     equipment_identifier: str | None
     serial_number: str | None
-    start_time: datetime | None
-    end_time: datetime | None
+    start_time: UtcDatetimeOut | None
+    end_time: UtcDatetimeOut | None
 
 
 class LocationAtTimeResponse(BaseModel):
     signal_port_id: int
-    at_time: datetime
+    at_time: UtcDatetimeOut
     history_id: int | None
     sampling_point_id: int | None
     sampling_point_name: str | None
     sampling_point_description: str | None
-    start_time: datetime | None
-    end_time: datetime | None
+    start_time: UtcDatetimeOut | None
+    end_time: UtcDatetimeOut | None
 
 
 # ---------------------------------------------------------------------------

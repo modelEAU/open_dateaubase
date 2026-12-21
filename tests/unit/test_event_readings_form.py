@@ -77,7 +77,7 @@ def test_calibration_against_a_new_bottle_records_event_reference_and_readings_a
         {
             "event": {
                 "event_kind_id": 1,
-                "start_datetime": "2026-03-01 09:00:00",
+                "start_datetime": "2026-03-01T09:00:00+00:00",
                 "equipment_id": 3,
             },
             "readings": [
@@ -92,7 +92,7 @@ def test_calibration_against_a_new_bottle_records_event_reference_and_readings_a
                         "unit_id": 3,
                         "value": 50.0,
                         "lot": "L-42",
-                        "certificate_date": "2026-01-15T00:00:00",
+                        "certificate_date": "2026-01-15T00:00:00Z",
                     },
                 }
             ],

@@ -157,7 +157,7 @@ signal = ...  # your Signal with processing_steps history
 # Write lineage back to DB in one call
 adapter.write_lineage(
     signal=signal,
-    source_channel_ids=[10],   # raw inputs
+    source_stream_ids=[10],    # raw inputs
     output_channel_id=11,      # cleaned output (must already exist in Channel)
 )
 ```

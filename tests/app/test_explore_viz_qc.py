@@ -10,6 +10,8 @@ from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
 
+from tests.app.explore_context import patch_empty_context
+
 from app.components import explore_data, explore_echarts
 
 HARNESS = str(Path(__file__).parent / "explore_harness.py")
@@ -73,6 +75,7 @@ def test_viz_builder_non_mocked_preserves_late_rejected_styling_and_iso_spike():
         patch(f"{DATA}._api_list_annotations_for_channel", return_value=[]),
         patch(f"{DATA}.get_equipment_events", return_value=[]),
         patch(f"{DATA}.get_stream_pedigree", return_value={"kind": "sensor", "stream_id": 5, "deployments": []}),
+        patch(f"{DATA}.get_context_events", return_value=[]),
         patch("app.api_client.list_quality_codes", return_value=qc_rows),
     ):
         option, smap, _ = explore_echarts.build_scalar_echarts_option(
@@ -112,6 +115,7 @@ def test_explore_page_viz_mode_with_1200_rows_runs_cleanly():
     payload = {"channel_id": 5, "parameter": "TSS", "unit": "mg/L", "row_count": len(rows), "data": rows}
 
     with ExitStack() as stack:
+        patch_empty_context(stack)
         stack.enter_context(patch(f"{MOD}.list_analysis_series_lookup", return_value=[]))
         stack.enter_context(patch(f"{MOD}.list_deployment_traces_lookup", return_value=[]))
         stack.enter_context(patch(f"{DATA}.get_channel_timeseries", return_value=payload))

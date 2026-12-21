@@ -9,15 +9,22 @@ Provides two public functions:
 * ``record_processing`` — persist a ProcessingStep + ProcessingLineage rows after
   metEAUdata has applied a transformation, closing the full provenance loop.
 
-Both functions accept a plain pyodbc connection and are transport-agnostic:
-the caller (e.g. OpenDateaubaseAdapter in meteaudata) manages connection
-lifecycle and transaction boundaries.
+Both functions take a connection from the API's connection layer
+(``api.dialect.Connection``), which runs the same SQL on SQL Server and
+PostgreSQL; a bare driver connection lacks the cursor's ``insert`` helper.
+The caller manages connection lifecycle and transaction boundaries.
 """
 
 from __future__ import annotations
 
 import json
 from datetime import datetime
+
+from open_dateaubase.datetime_utils import to_utc_naive
+
+
+class ProcessingRunConflict(ValueError):
+    """A run is recorded again with other inputs or as another operation."""
 
 
 def load_signal_context(channel_id: int, conn) -> dict:
@@ -32,7 +39,7 @@ def load_signal_context(channel_id: int, conn) -> dict:
 
     Args:
         channel_id: Stream_ID of the Channel row.
-        conn: A pyodbc connection to open_dateaubase.
+        conn: A connection to open_dateaubase.
 
     Returns:
         A dict with the following keys (all nullable values may be None):
@@ -106,7 +113,7 @@ def load_signal_context(channel_id: int, conn) -> dict:
 
 
 def record_processing(
-    source_metadata_ids: list[int],
+    source_stream_ids: list[int],
     method_name: str,
     method_version: str | None,
     operation_kind_id: int,
@@ -114,83 +121,110 @@ def record_processing(
     executed_at: datetime,
     executed_by_person_id: int | None,
     conn,
+    *,
+    name: str | None = None,
+    description: str | None = None,
+    method_author: str | None = None,
+    method_reference: str | None = None,
+    requires_calibration: bool | None = None,
+    output_suffix: str | None = None,
 ) -> int:
     """Insert a ProcessingStep row and its ProcessingLineage input edges.
 
-    Idempotent: if a ProcessingStep with the same fingerprint already exists
-    and has the same set of source streams, its ID is returned without inserting
-    duplicates. The same method run on a different set of inputs is a different
-    step.
+    A step is one run: a method with its parameters executed at one time. Recording
+    a run again with the same operation and the same set of source streams returns
+    the existing step without inserting duplicates. Recording it with other inputs
+    or as another operation raises ``ProcessingRunConflict``.
 
     Output channels are identified by Channel.ProducedByStep_ID — they are not
     registered as lineage edges here. The caller is responsible for creating the
     output Channel with ProducedByStep_ID pointing to the returned step_id.
 
     Args:
-        source_metadata_ids: Channel IDs that were consumed as inputs.
+        source_stream_ids: Streams consumed as inputs.
         method_name: Machine-readable method identifier (e.g. 'outlier_removal').
         method_version: Library/method version string, or None.
         operation_kind_id: FK to OperationKind (stored in ProcessingStep.OperationKind_ID).
         method_parameters: Dict of method parameters; serialised to JSON for storage.
         executed_at: UTC datetime when the processing ran.
         executed_by_person_id: Person_ID of the operator, or None.
-        conn: A pyodbc connection to open_dateaubase.
+        conn: A connection to open_dateaubase.
+        name: Optional human-readable name of the step; the method name when omitted.
+        description: Optional free-text description of the processing step.
+        method_author: Optional author/organization of the processing function.
+        method_reference: Optional URL or citation for the processing function.
+        requires_calibration: Optional flag indicating whether the method depends on calibration history.
+        output_suffix: Optional short suffix tag for derived series naming.
 
     Returns:
         The ProcessingStep_ID of the (new or existing) row.
+
+    Raises:
+        ProcessingRunConflict: the run is already recorded with other inputs or
+            as another operation.
     """
-    params_json = json.dumps(method_parameters, default=str) if method_parameters else None
+    params_json = (
+        json.dumps(method_parameters, sort_keys=True, default=str)
+        if method_parameters
+        else None
+    )
 
     # ----------------------------------------------------------------
-    # Idempotency check: look for an existing step with identical fingerprint.
+    # A run already recorded is returned when it is the same, refused otherwise.
     # ----------------------------------------------------------------
-    check_sql = """
-        SELECT [ProcessingStep_ID]
-        FROM [dbo].[ProcessingStep]
-        WHERE [MethodName]           = ?
-          AND ISNULL([OperationKind_ID], 0) = ISNULL(?, 0)
-          AND ISNULL([MethodParameters], '')  = ISNULL(?, '')
-          AND ISNULL(CONVERT(NVARCHAR(30), [ExecutedDateTime], 126), '')
-            = ISNULL(CONVERT(NVARCHAR(30), CAST(? AS DATETIME2(7)), 126), '')
-    """
+    executed_at_naive = to_utc_naive(executed_at)
+    run_key = {
+        "MethodName": method_name,
+        "MethodParameters": params_json,
+        "ExecutedDateTime": executed_at_naive,
+    }
+    check_sql = (
+        "SELECT [ProcessingStep_ID], [OperationKind_ID] FROM [dbo].[ProcessingStep] WHERE "
+        + " AND ".join(f"[{col}] IS NULL" if value is None else f"[{col}] = ?" for col, value in run_key.items())
+    )
     cursor = conn.cursor()
-    sources = set(source_metadata_ids)
-    cursor.execute(check_sql, method_name, operation_kind_id, params_json, executed_at)
-    for (candidate_id,) in cursor.fetchall():
+    cursor.execute(check_sql, *(value for value in run_key.values() if value is not None))
+    found = cursor.fetchall()
+    if found:
+        (step_id, recorded_kind), *_ = found
         cursor.execute(
             "SELECT [Stream_ID] FROM [dbo].[ProcessingLineage] WHERE [ProcessingStep_ID] = ?",
-            candidate_id,
+            step_id,
         )
-        if {r[0] for r in cursor.fetchall()} == sources:
-            return candidate_id
+        if recorded_kind == operation_kind_id and {r[0] for r in cursor.fetchall()} == set(source_stream_ids):
+            return step_id
+        raise ProcessingRunConflict(
+            f"This run of {method_name!r} at {executed_at_naive.isoformat()} is already recorded"
+            f" as processing step {step_id}, with other inputs or as another operation."
+        )
 
     # ----------------------------------------------------------------
     # Insert ProcessingStep
     # ----------------------------------------------------------------
-    insert_step_sql = """
-        INSERT INTO [dbo].[ProcessingStep]
-            ([Name], [MethodName], [MethodVersion], [OperationKind_ID],
-             [MethodParameters], [ExecutedDateTime], [ExecutedByPerson_ID])
-        OUTPUT INSERTED.[ProcessingStep_ID]
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-    """
-    name = method_name or "Processing step"
-    cursor.execute(
-        insert_step_sql,
-        name,
-        method_name,
-        method_version,
-        operation_kind_id,
-        params_json,
-        executed_at,
-        executed_by_person_id,
+    cursor.insert(
+        "ProcessingStep",
+        {
+            "Name": name or method_name,
+            "Description": description,
+            "MethodName": method_name,
+            "MethodVersion": method_version,
+            "OperationKind_ID": operation_kind_id,
+            "MethodParameters": params_json,
+            "ExecutedDateTime": executed_at_naive,
+            "ExecutedByPerson_ID": executed_by_person_id,
+            "MethodAuthor": method_author,
+            "MethodReference": method_reference,
+            "RequiresCalibration": requires_calibration,
+            "OutputSuffix": output_suffix,
+        },
+        returning=["ProcessingStep_ID"],
     )
     step_id: int = cursor.fetchone()[0]
 
     # ----------------------------------------------------------------
     # Insert ProcessingLineage rows — Inputs only
     # ----------------------------------------------------------------
-    for src_id in dict.fromkeys(source_metadata_ids):
+    for src_id in dict.fromkeys(source_stream_ids):
         cursor.execute(
             "INSERT INTO [dbo].[ProcessingLineage] ([ProcessingStep_ID], [Stream_ID]) "
             "VALUES (?, ?)",
@@ -198,5 +232,4 @@ def record_processing(
             src_id,
         )
 
-    conn.commit()
     return step_id

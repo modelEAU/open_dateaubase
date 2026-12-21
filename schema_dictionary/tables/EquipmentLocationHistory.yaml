@@ -59,18 +59,25 @@ table:
     - name: OrgId
       logical_type: integer
       nullable: false
-      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      default: session_org_id
       description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
       foreign_key:
         table: Organization
         column: Organization_ID
 
   indexes:
+    - name: UQ_EquipmentLocationHistory_Start
+      columns: [Equipment_ID, ValidFrom]
+      unique: true
+      description: >
+        An installation period is identified by its equipment and start.
     - name: UQ_EquipmentLocationHistory_ActiveRow
       columns: [Equipment_ID]
       unique: true
       description: "At most one active (ValidTo IS NULL) location row per equipment. Filtered index."
-      filter: "[ValidTo] IS NULL"
+      filter:
+        mssql: "[ValidTo] IS NULL"
+        postgres: '"ValidTo" IS NULL'
     - name: IX_EquipmentLocationHistory_SamplingPoint
       columns: [SamplingPoint_ID, ValidFrom]
       unique: false
@@ -79,3 +86,15 @@ table:
       columns: [OrgId]
 
   primary_key: [EquipmentLocationHistory_ID]
+
+  check_constraints:
+    - name: CK_EquipmentLocationHistory_ValidRange
+      expression:
+        mssql: "[ValidTo] IS NULL OR [ValidTo] > [ValidFrom]"
+        postgres: '"ValidTo" IS NULL OR "ValidTo" > "ValidFrom"'
+
+  no_overlap:
+    - name: EX_EquipmentLocationHistory_NoOverlap
+      partition_by: [Equipment_ID]
+      period: [ValidFrom, ValidTo]
+      message: "A piece of equipment is at one sampling point at a time; its location periods do not overlap."

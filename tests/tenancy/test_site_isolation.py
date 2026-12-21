@@ -6,6 +6,7 @@ import pyodbc
 import pytest
 
 from api import database
+from api.dialect import DatabaseError
 
 
 def _site_ids(conn) -> set[int]:
@@ -23,10 +24,10 @@ def test_org_cannot_read_update_delete_or_insert_other_org_sites(two_orgs):
         assert cur.execute("UPDATE dbo.Site SET Name = 'x' WHERE Site_ID = ?", site_b).rowcount == 0
         assert cur.execute("DELETE FROM dbo.Site WHERE Site_ID = ?", site_b).rowcount == 0
 
-        with pytest.raises(pyodbc.Error):
+        with pytest.raises(DatabaseError):
             cur.execute("INSERT INTO dbo.Site (Name, OrgId) VALUES ('intruder', ?)", org_b)
         conn.rollback()
-        with pytest.raises(pyodbc.Error):
+        with pytest.raises(DatabaseError):
             cur.execute("UPDATE dbo.Site SET OrgId = ? WHERE Site_ID = ?", org_b, site_a)
         conn.rollback()
 
@@ -63,11 +64,11 @@ def test_stamp_cannot_change_mid_request(two_orgs):
     (org_a, _), (org_b, _) = two_orgs["a"], two_orgs["b"]
     conn = database.get_connection(org_a)
     try:
-        with pytest.raises(pyodbc.Error):
+        with pytest.raises(DatabaseError):
             conn.cursor().execute("EXEC sp_set_session_context N'OrgId', ?", org_b)
-        with pytest.raises(pyodbc.Error):
+        with pytest.raises(DatabaseError):
             conn.cursor().execute("EXEC sp_set_session_context N'OrgId', NULL")
-        with pytest.raises(pyodbc.Error):
+        with pytest.raises(DatabaseError):
             conn.cursor().execute("EXEC sys.sp_reset_connection")
         assert conn.cursor().execute(
             "SELECT CAST(SESSION_CONTEXT(N'OrgId') AS int)"

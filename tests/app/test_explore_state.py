@@ -15,6 +15,8 @@ from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
 
+from tests.app.explore_context import patch_empty_context
+
 HARNESS = str(Path(__file__).parent / "explore_harness.py")
 MOD = "app.pages.explore"
 DATA = "app.components.explore_data"
@@ -58,6 +60,7 @@ def test_adding_a_stream_does_not_refetch_already_plotted_streams():
         return _ts_for(channel_id)
 
     with ExitStack() as stack:
+        patch_empty_context(stack)
         stack.enter_context(patch(f"{MOD}.list_analysis_series_lookup", return_value=[]))
         stack.enter_context(
             patch(f"{MOD}.list_deployment_traces_lookup", return_value=[_DT5, _DT6])

@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
 from api.v1.repositories import temporal_history_repository
+from tests.fake_db import CoreWrites
 
 AT = datetime(2026, 5, 20, 12, 0, tzinfo=timezone.utc)
 
@@ -21,7 +22,7 @@ POINT_A = (8, "Aerobic outlet", 2, "Pilot Plant")
 POINT_B = (9, "Influent", 2, "Pilot Plant")
 
 
-class World:
+class World(CoreWrites):
     """Streams keyed by id; answers the location queries from that table."""
 
     def __init__(self, *, lab=None, wired=None, sources=None):

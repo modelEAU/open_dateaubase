@@ -4,7 +4,18 @@ from __future__ import annotations
 
 import json
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
+
+from ._generated import (
+    CampaignKindBase,
+    LaboratoryBase,
+    ProcedureKindBase,
+    ProceduresBase,
+    SampleCollectionKindBase,
+    SampleKindBase,
+    SampleMaterialKindBase,
+    SiteKindBase,
+)
 
 _ALLOWED_GEOJSON_TYPES = {"Polygon", "MultiPolygon"}
 
@@ -76,7 +87,7 @@ class SiteOut(BaseModel):
 
 
 class SiteIn(BaseModel):
-    name: str
+    name: str = Field(min_length=1, max_length=100)
     site_kind_id: int | None = None
     watershed_id: int | None = None
     description: str | None = None
@@ -90,7 +101,7 @@ class SiteIn(BaseModel):
 class SitePatch(BaseModel):
     """Partial update schema for Site - all fields optional."""
 
-    name: str | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=100)
     site_kind_id: int | None = None
     description: str | None = None
     lat_wgs84: float | None = None
@@ -98,6 +109,13 @@ class SitePatch(BaseModel):
     city: str | None = None
     province: str | None = None
     country: str | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _name_cannot_be_cleared(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("a site keeps its name; send a new one or omit the field")
+        return value
 
 
 class SiteLookupOut(BaseModel):
@@ -115,15 +133,12 @@ class SiteKindOut(BaseModel):
     description: str | None
 
 
-class SiteKindIn(BaseModel):
-    name: str
-    description: str | None = None
+class SiteKindIn(SiteKindBase):
+    pass
 
 
-class LaboratoryIn(BaseModel):
-    name: str
-    site_id: int | None = None
-    description: str | None = None
+class LaboratoryIn(LaboratoryBase):
+    pass
 
 
 class QualityCodeOut(BaseModel):
@@ -145,9 +160,8 @@ class SampleKindOut(BaseModel):
     description: str | None
 
 
-class SampleKindIn(BaseModel):
-    name: str
-    description: str | None = None
+class SampleKindIn(SampleKindBase):
+    pass
 
 
 class SampleMaterialKindOut(BaseModel):
@@ -156,9 +170,8 @@ class SampleMaterialKindOut(BaseModel):
     description: str | None
 
 
-class SampleMaterialKindIn(BaseModel):
-    name: str
-    description: str | None = None
+class SampleMaterialKindIn(SampleMaterialKindBase):
+    pass
 
 
 class SampleCollectionKindOut(BaseModel):
@@ -167,9 +180,8 @@ class SampleCollectionKindOut(BaseModel):
     description: str | None
 
 
-class SampleCollectionKindIn(BaseModel):
-    name: str
-    description: str | None = None
+class SampleCollectionKindIn(SampleCollectionKindBase):
+    pass
 
 
 class BinKindOut(BaseModel):
@@ -190,6 +202,12 @@ class DasKindOut(BaseModel):
     description: str | None
 
 
+class PersonRoleOut(BaseModel):
+    person_role_id: int
+    name: str
+    description: str | None = None
+
+
 class EquipmentKindOut(BaseModel):
     equipment_kind_id: int
     name: str
@@ -208,9 +226,8 @@ class CampaignKindOut(BaseModel):
     description: str | None
 
 
-class CampaignKindIn(BaseModel):
-    name: str
-    description: str | None = None
+class CampaignKindIn(CampaignKindBase):
+    pass
 
 
 class EquipmentEventKindOut(BaseModel):
@@ -236,24 +253,20 @@ class ProcedureKindOut(BaseModel):
     description: str | None
 
 
-class ProcedureKindIn(BaseModel):
-    name: str
-    description: str | None = None
+class ProcedureKindIn(ProcedureKindBase):
+    pass
 
 
 class ProcedureOut(BaseModel):
     procedure_id: int
-    procedure_name: str | None
+    procedure_name: str
     procedure_kind_id: int | None
     description: str | None
     procedure_location: str | None
 
 
-class ProcedureIn(BaseModel):
-    procedure_name: str | None = None
-    procedure_kind_id: int | None = None
-    description: str | None = None
-    procedure_location: str | None = None
+class ProcedureIn(ProceduresBase):
+    pass
 
 
 class LandUseIn(BaseModel):
@@ -277,9 +290,22 @@ class LandUseOut(BaseModel):
     recreational: float | None
 
 
+class HydrologicalCharacteristicsIn(BaseModel):
+    urban_area: float | None = None
+    forest: float | None = None
+    wetlands: float | None = None
+    cropland: float | None = None
+    meadow: float | None = None
+    grassland: float | None = None
+
+
+class HydrologicalCharacteristicsOut(HydrologicalCharacteristicsIn):
+    watershed_id: int
+
+
 class WatershedOut(BaseModel):
     watershed_id: int
-    name: str | None
+    name: str
     description: str | None
     surface_area: float | None
     concentration_time: int | None
@@ -289,7 +315,7 @@ class WatershedOut(BaseModel):
 
 
 class WatershedIn(BaseModel):
-    name: str | None = None
+    name: str = Field(min_length=1, max_length=100)
     description: str | None = None
     surface_area: float | None = None
     concentration_time: int | None = None
@@ -301,24 +327,3 @@ class WatershedIn(BaseModel):
     @classmethod
     def validate_geojson(cls, v: str | None) -> str | None:
         return _validate_geojson_polygon(v)
-
-
-class MetadataOut(BaseModel):
-    """Full metadata record with all resolved foreign keys."""
-
-    metadata_id: int
-    parameter_id: int | None
-    parameter_name: str | None
-    unit_id: int | None
-    unit_name: str | None
-    equipment_id: int | None
-    equipment_identifier: str | None
-    data_provenance_kind_id: int | None
-    data_provenance: str | None
-    processing_degree: str | None
-    laboratory_id: int | None
-    laboratory_name: str | None
-    analyst_id: int | None
-    analyst_name: str | None
-    value_kind_id: int | None
-    value_kind_name: str | None

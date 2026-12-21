@@ -5,9 +5,9 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 
-import pyodbc
-
+from api.dialect import Connection, Cursor
 from api.v1.errors import ConflictError, EntityNotFoundError
+from open_dateaubase.datetime_utils import attach_utc, to_utc_naive
 
 logger = logging.getLogger(__name__)
 
@@ -18,26 +18,25 @@ _STREAM_KIND_LAB = 2  # "Lab" → AnalysisSeries
 _OPERATION_KIND_UNPROCESSED = 1  # "Unprocessed" — raw channel trait
 
 
-def _insert_stream(cursor: pyodbc.Cursor, stream_kind_id: int) -> int:
+def _insert_stream(cursor: Cursor, stream_kind_id: int) -> int:
     """Insert a Stream supertype row and return its new Stream_ID.
 
     Every Channel (and AnalysisSeries) is identified by a shared Stream_ID:
     a Stream row is inserted first to mint the ID, then the subtype row is
     inserted with that Stream_ID as its primary key (ADR 0004).
     """
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[Stream] ([StreamKind_ID])
-        OUTPUT INSERTED.[Stream_ID]
-        VALUES (?)
-        """,
-        stream_kind_id,
+    cursor.insert(
+        "Stream",
+        {
+            "StreamKind_ID": stream_kind_id,
+        },
+        returning=["Stream_ID"],
     )
     return int(cursor.fetchone()[0])
 
 
 def _write_channel_traits(
-    cursor: pyodbc.Cursor, stream_id: int, operation_kind_ids: set[int]
+    cursor: Cursor, stream_id: int, operation_kind_ids: set[int]
 ) -> None:
     """Insert one ChannelTrait(Stream_ID, OperationKind_ID) row per distinct id.
 
@@ -46,23 +45,14 @@ def _write_channel_traits(
     OperationKind_ID) via the NOT EXISTS guard.
     """
     for operation_kind_id in sorted(operation_kind_ids):
-        cursor.execute(
-            """
-            IF NOT EXISTS (
-                SELECT 1 FROM [dbo].[ChannelTrait]
-                WHERE [Stream_ID] = ? AND [OperationKind_ID] = ?
-            )
-            INSERT INTO [dbo].[ChannelTrait] ([Stream_ID], [OperationKind_ID])
-            VALUES (?, ?)
-            """,
-            stream_id,
-            operation_kind_id,
-            stream_id,
-            operation_kind_id,
+        cursor.insert(
+            "ChannelTrait",
+            {"Stream_ID": stream_id, "OperationKind_ID": operation_kind_id},
+            unless_exists=["Stream_ID", "OperationKind_ID"],
         )
 
 
-def _get_channel_trait_set(cursor: pyodbc.Cursor, stream_id: int) -> set[int]:
+def _get_channel_trait_set(cursor: Cursor, stream_id: int) -> set[int]:
     """Return the set of OperationKind_IDs in a Channel's ChannelTrait set."""
     cursor.execute(
         """
@@ -74,7 +64,7 @@ def _get_channel_trait_set(cursor: pyodbc.Cursor, stream_id: int) -> set[int]:
     return {int(r[0]) for r in cursor.fetchall()}
 
 
-def _get_step_input_trait_union(cursor: pyodbc.Cursor, step_id: int) -> set[int]:
+def _get_step_input_trait_union(cursor: Cursor, step_id: int) -> set[int]:
     """Union the ChannelTrait sets of every input stream of a ProcessingStep.
 
     The producing step's input edges live in ProcessingLineage (one row per
@@ -97,7 +87,7 @@ def _get_step_input_trait_union(cursor: pyodbc.Cursor, step_id: int) -> set[int]
 
 
 def find_or_create_sensor_metadata(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     signal_interface_id: int,
     tag_name: str,
@@ -174,7 +164,6 @@ def find_or_create_sensor_metadata(
         channel_kind_id,
     )
     _write_channel_traits(cursor, stream_id, {_OPERATION_KIND_UNPROCESSED})
-    conn.commit()
     return stream_id
 
 
@@ -201,16 +190,18 @@ def _ensure_lineage_edge(cursor, step_id: int, stream_id: int) -> None:
 
 
 def find_or_create_derived_metadata(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     source_channel_id: int,
     produced_by_step_id: int,
+    channel_kind_id: int = 1,
+    unit_id: int | None = None,
 ) -> int:
     """Find or create the output Channel of a processing step. Returns Stream_ID.
 
-    A step's output is identified by (step, Parameter, ChannelKind); Parameter,
-    ValueKind and Unit are taken from ``source_channel_id``, a Stream_ID naming an
-    input Channel. The channel carries no TagName and no SignalInterface:
+    A step's output is identified by (step, Parameter, ChannelKind); Parameter and
+    ValueKind are taken from ``source_channel_id``, a Stream_ID naming an input
+    Channel, and so is Unit unless ``unit_id`` is given. The channel carries no TagName and no SignalInterface:
     DataProvenanceKind_ID is set to 7 (Derived) and ProducedByStep_ID names the
     step.
 
@@ -234,27 +225,26 @@ def find_or_create_derived_metadata(
     row = cursor.fetchone()
     if row is None:
         raise EntityNotFoundError(f"Source channel {source_channel_id} not found.")
-    parameter_id, value_kind_id, unit_id = row
+    parameter_id, value_kind_id, source_unit_id = row
+    unit_id = source_unit_id if unit_id is None else unit_id
 
     _DERIVED_PROVENANCE_KIND_ID = 7  # "Derived" seed row
-    _VALUE_CHANNEL_KIND_ID = 1
 
     cursor.execute(
         """
         SELECT [Stream_ID] FROM [dbo].[Channel]
         WHERE [ProducedByStep_ID] = ?
-          AND ([Parameter_ID] = ? OR ([Parameter_ID] IS NULL AND ? IS NULL))
+          AND ([Parameter_ID] = ? OR ([Parameter_ID] IS NULL AND CAST(? AS int) IS NULL))
           AND [ChannelKind_ID] = ?
         """,
         produced_by_step_id,
         parameter_id,
         parameter_id,
-        _VALUE_CHANNEL_KIND_ID,
+        channel_kind_id,
     )
     existing = cursor.fetchone()
     if existing is not None:
         _ensure_lineage_edge(cursor, produced_by_step_id, source_channel_id)
-        conn.commit()
         return int(existing[0])
 
     stream_id = _insert_stream(cursor, _STREAM_KIND_SENSOR)
@@ -262,13 +252,14 @@ def find_or_create_derived_metadata(
         """
         INSERT INTO [dbo].[Channel]
             ([Stream_ID], [Parameter_ID], [DataProvenanceKind_ID],
-             [ProducedByStep_ID], [ValueKind_ID], [Unit_ID])
-        VALUES (?, ?, ?, ?, ?, ?)
+             [ProducedByStep_ID], [ChannelKind_ID], [ValueKind_ID], [Unit_ID])
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         """,
         stream_id,
         parameter_id,
         _DERIVED_PROVENANCE_KIND_ID,
         produced_by_step_id,
+        channel_kind_id,
         value_kind_id or 1,
         unit_id,
     )
@@ -294,12 +285,11 @@ def find_or_create_derived_metadata(
         trait_ids.add(int(step_row[0]))
     _write_channel_traits(cursor, stream_id, trait_ids)
 
-    conn.commit()
     return stream_id
 
 
 def find_or_create_analysis_series(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     parameter_id: int,
     sampling_point_id: int | None,
@@ -331,9 +321,9 @@ def find_or_create_analysis_series(
         SELECT [Stream_ID], [Unit_ID]
         FROM [dbo].[AnalysisSeries]
         WHERE [Parameter_ID] = ?
-          AND (([SamplingPoint_ID] IS NULL AND ? IS NULL) OR [SamplingPoint_ID] = ?)
+          AND (([SamplingPoint_ID] IS NULL AND CAST(? AS int) IS NULL) OR [SamplingPoint_ID] = ?)
           AND [ValueKind_ID] = ?
-          AND (([Laboratory_ID] IS NULL AND ? IS NULL) OR [Laboratory_ID] = ?)
+          AND (([Laboratory_ID] IS NULL AND CAST(? AS int) IS NULL) OR [Laboratory_ID] = ?)
         """,
         parameter_id,
         sampling_point_id,
@@ -370,11 +360,10 @@ def find_or_create_analysis_series(
         laboratory_id,
         campaign_id,
     )
-    conn.commit()
     return stream_id
 
 
-def lab_experiment_exists(conn: pyodbc.Connection, experiment_id: int) -> bool:
+def lab_experiment_exists(conn: Connection, experiment_id: int) -> bool:
     """Return True if a LabExperiment row with the given ID exists."""
     cursor = conn.cursor()
     cursor.execute(
@@ -385,7 +374,7 @@ def lab_experiment_exists(conn: pyodbc.Connection, experiment_id: int) -> bool:
 
 
 def insert_lab_experiment(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     name: str,
     experiment_datetime: datetime,
@@ -396,27 +385,24 @@ def insert_lab_experiment(
 ) -> int:
     """Insert a LabExperiment row. Returns LabExperiment_ID."""
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[LabExperiment]
-            ([Name], [Campaign_ID], [ExperimentDateTime], [Description], [CreatedByPerson_ID], [LabPanel_ID])
-        OUTPUT INSERTED.[LabExperiment_ID]
-        VALUES (?, ?, ?, ?, ?, ?)
-        """,
-        name,
-        campaign_id,
-        experiment_datetime,
-        description,
-        created_by_person_id,
-        lab_panel_id,
+    cursor.insert(
+        "LabExperiment",
+        {
+            "Name": name,
+            "Campaign_ID": campaign_id,
+            "ExperimentDateTime": to_utc_naive(experiment_datetime),
+            "Description": description,
+            "CreatedByPerson_ID": created_by_person_id,
+            "LabPanel_ID": lab_panel_id,
+        },
+        returning=["LabExperiment_ID"],
     )
     new_id: int = cursor.fetchone()[0]
-    conn.commit()
     return new_id
 
 
 def insert_lab_analysis(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     lab_experiment_id: int,
     analysis_series_id: int,
@@ -432,87 +418,102 @@ def insert_lab_analysis(
 ) -> int:
     """Insert a LabAnalysis row. Returns LabAnalysis_ID.
 
+    Validates sample-series binding before inserting:
+      - ``Sample.SamplingPoint_ID`` must equal ``AnalysisSeries.SamplingPoint_ID``
+        (both ``None`` for lab standards is valid).
+      - If ``laboratory_id`` is provided, it must equal
+        ``AnalysisSeries.Laboratory_ID``; when omitted (``None``), it is
+        derived from ``AnalysisSeries.Laboratory_ID``.
+
     Uses the column DEFAULT (SYSUTCDATETIME()) when ``analysis_datetime`` is None
     by omitting the column from the INSERT.
     """
     cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT s.[SamplingPoint_ID], a.[Stream_ID], a.[SamplingPoint_ID], a.[Laboratory_ID]
+        FROM [dbo].[Sample] s
+        LEFT JOIN [dbo].[AnalysisSeries] a ON a.[Stream_ID] = ?
+        WHERE s.[Sample_ID] = ?
+        """,
+        analysis_series_id,
+        sample_id,
+    )
+    binding = cursor.fetchone()
+    if binding is None:
+        raise EntityNotFoundError(f"Sample {sample_id} not found.")
+    if binding[1] is None:
+        raise EntityNotFoundError(f"AnalysisSeries {analysis_series_id} not found.")
+
+    sample_sp, series_sp, series_lab = binding[0], binding[2], binding[3]
+    if sample_sp != series_sp:
+        raise ValueError(
+            f"Sample {sample_id} (SamplingPoint_ID={sample_sp}) does not match "
+            f"AnalysisSeries {analysis_series_id} (SamplingPoint_ID={series_sp})."
+        )
+    if laboratory_id is not None and laboratory_id != series_lab:
+        raise ValueError(
+            f"LabAnalysis Laboratory_ID={laboratory_id} does not match "
+            f"AnalysisSeries {analysis_series_id} Laboratory_ID={series_lab}."
+        )
+    effective_laboratory_id = series_lab if laboratory_id is None else laboratory_id
+
     if analysis_datetime is None:
-        cursor.execute(
-            """
-            INSERT INTO [dbo].[LabAnalysis]
-                ([LabExperiment_ID], [AnalysisSeries_ID], [Sample_ID], [Replicate],
-                 [QualityCode_ID], [Laboratory_ID], [AnalystPerson_ID], [Procedure_ID],
-                 [Equipment_ID], [Notes])
-            OUTPUT INSERTED.[LabAnalysis_ID]
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            lab_experiment_id,
-            analysis_series_id,
-            sample_id,
-            replicate,
-            quality_code_id,
-            laboratory_id,
-            analyst_person_id,
-            procedure_id,
-            equipment_id,
-            notes,
+        cursor.insert(
+            "LabAnalysis",
+            {
+                "LabExperiment_ID": lab_experiment_id,
+                "AnalysisSeries_ID": analysis_series_id,
+                "Sample_ID": sample_id,
+                "Replicate": replicate,
+                "QualityCode_ID": quality_code_id,
+                "Laboratory_ID": effective_laboratory_id,
+                "AnalystPerson_ID": analyst_person_id,
+                "Procedure_ID": procedure_id,
+                "Equipment_ID": equipment_id,
+                "Notes": notes,
+            },
+            returning=["LabAnalysis_ID"],
         )
     else:
-        cursor.execute(
-            """
-            INSERT INTO [dbo].[LabAnalysis]
-                ([LabExperiment_ID], [AnalysisSeries_ID], [Sample_ID], [Replicate],
-                 [QualityCode_ID], [Laboratory_ID], [AnalystPerson_ID], [Procedure_ID],
-                 [Equipment_ID], [AnalysisDateTime], [Notes])
-            OUTPUT INSERTED.[LabAnalysis_ID]
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            lab_experiment_id,
-            analysis_series_id,
-            sample_id,
-            replicate,
-            quality_code_id,
-            laboratory_id,
-            analyst_person_id,
-            procedure_id,
-            equipment_id,
-            analysis_datetime,
-            notes,
+        cursor.insert(
+            "LabAnalysis",
+            {
+                "LabExperiment_ID": lab_experiment_id,
+                "AnalysisSeries_ID": analysis_series_id,
+                "Sample_ID": sample_id,
+                "Replicate": replicate,
+                "QualityCode_ID": quality_code_id,
+                "Laboratory_ID": effective_laboratory_id,
+                "AnalystPerson_ID": analyst_person_id,
+                "Procedure_ID": procedure_id,
+                "Equipment_ID": equipment_id,
+                "AnalysisDateTime": to_utc_naive(analysis_datetime),
+                "Notes": notes,
+            },
+            returning=["LabAnalysis_ID"],
         )
     new_id: int = cursor.fetchone()[0]
-    conn.commit()
     return new_id
 
 
 def upsert_analysis_series_axis(
-    conn: pyodbc.Connection,
+    conn: Connection,
     analysis_series_id: int,
     axis_role: int,
     binning_axis_id: int,
 ) -> None:
     """Create or update an AnalysisSeriesAxis row. AxisRole: 0=primary/row, 1=col."""
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        IF NOT EXISTS (
-            SELECT 1 FROM [dbo].[AnalysisSeriesAxis]
-            WHERE [AnalysisSeries_ID] = ? AND [AxisRole] = ?
-        )
-        INSERT INTO [dbo].[AnalysisSeriesAxis]
-            ([AnalysisSeries_ID], [AxisRole], [ValueBinningAxis_ID])
-        VALUES (?, ?, ?)
-        """,
-        analysis_series_id,
-        axis_role,
-        analysis_series_id,
-        axis_role,
-        binning_axis_id,
+    cursor.insert(
+        "AnalysisSeriesAxis",
+        {"AnalysisSeries_ID": analysis_series_id, "AxisRole": axis_role, "ValueBinningAxis_ID": binning_axis_id},
+        unless_exists=["AnalysisSeries_ID", "AxisRole"],
     )
-    conn.commit()
 
 
 def _get_analysis_series_axes(
-    cursor: pyodbc.Cursor, analysis_series_id: int
+    cursor: Cursor, analysis_series_id: int
 ) -> dict[int, int]:
     """Return mapping AxisRole → ValueBinningAxis_ID for the given series."""
     cursor.execute(
@@ -526,7 +527,7 @@ def _get_analysis_series_axes(
     return {int(r[0]): int(r[1]) for r in cursor.fetchall()}
 
 
-def _get_value_bins(cursor: pyodbc.Cursor, binning_axis_id: int) -> dict[int, int]:
+def _get_value_bins(cursor: Cursor, binning_axis_id: int) -> dict[int, int]:
     """Return mapping BinIndex → ValueBin_ID for a binning axis."""
     cursor.execute(
         """
@@ -539,7 +540,7 @@ def _get_value_bins(cursor: pyodbc.Cursor, binning_axis_id: int) -> dict[int, in
 
 
 def insert_lab_observation(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     lab_analysis_id: int,
     analysis_series_id: int,
@@ -563,16 +564,15 @@ def insert_lab_observation(
     Returns Observation_ID.
     """
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[Observation]
-            ([Channel_ID], [LabAnalysis_ID], [Timestamp], [ValueKind_ID])
-        OUTPUT INSERTED.[Observation_ID]
-        VALUES (NULL, ?, ?, ?)
-        """,
-        lab_analysis_id,
-        timestamp,
-        value_kind_id,
+    cursor.insert(
+        "Observation",
+        {
+            "Channel_ID": None,
+            "LabAnalysis_ID": lab_analysis_id,
+            "Timestamp": to_utc_naive(timestamp),
+            "ValueKind_ID": value_kind_id,
+        },
+        returning=["Observation_ID"],
     )
     obs_id: int = cursor.fetchone()[0]
 
@@ -646,39 +646,39 @@ def insert_lab_observation(
             f"unsupported value_kind_id={value_kind_id} for lab observation"
         )
 
-    conn.commit()
+    if quality_code is not None:
+        cursor.execute(
+            """
+            UPDATE [dbo].[LabAnalysis]
+            SET [QualityCode_ID] = ?
+            WHERE [LabAnalysis_ID] = ?
+              AND ([QualityCode_ID] IS NULL OR [QualityCode_ID] <> ?)
+            """,
+            quality_code,
+            lab_analysis_id,
+            quality_code,
+        )
+
     return obs_id
 
 
 def upsert_channel_axis(
-    conn: pyodbc.Connection,
+    conn: Connection,
     channel_id: int,
     axis_role: int,
     binning_axis_id: int,
 ) -> None:
     """Create or update a ChannelAxis row. AxisRole: 0=primary/row, 1=col."""
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        IF NOT EXISTS (
-            SELECT 1 FROM [dbo].[ChannelAxis]
-            WHERE [Channel_ID] = ? AND [AxisRole] = ?
-        )
-        INSERT INTO [dbo].[ChannelAxis]
-            ([Channel_ID], [AxisRole], [ValueBinningAxis_ID])
-        VALUES (?, ?, ?)
-        """,
-        channel_id,
-        axis_role,
-        channel_id,
-        axis_role,
-        binning_axis_id,
+    cursor.insert(
+        "ChannelAxis",
+        {"Channel_ID": channel_id, "AxisRole": axis_role, "ValueBinningAxis_ID": binning_axis_id},
+        unless_exists=["Channel_ID", "AxisRole"],
     )
-    conn.commit()
 
 
 def get_sample_collection_time(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     sample_id: int,
 ) -> datetime:
@@ -698,8 +698,28 @@ def get_sample_collection_time(
     return row[0]
 
 
+def get_sample_sampling_point_id(
+    conn: Connection,
+    *,
+    sample_id: int,
+) -> int | None:
+    """Return Sample.SamplingPoint_ID for a Sample_ID (may be None for lab standards).
+
+    Raises EntityNotFoundError if the sample does not exist.
+    """
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT [SamplingPoint_ID] FROM [dbo].[Sample] WHERE [Sample_ID] = ?",
+        sample_id,
+    )
+    row = cursor.fetchone()
+    if row is None:
+        raise EntityNotFoundError(f"Sample {sample_id} not found.")
+    return row[0]
+
+
 def get_last_timestamp_for_channel(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     channel_id: int,
 ) -> datetime | None:
@@ -707,19 +727,20 @@ def get_last_timestamp_for_channel(
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT TOP 1 [Timestamp]
+        SELECT [Timestamp]
         FROM [dbo].[Observation]
         WHERE [Channel_ID] = ?
         ORDER BY [Timestamp] DESC
+        OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY
         """,
         channel_id,
     )
     row = cursor.fetchone()
-    return row[0] if row else None
+    return attach_utc(row[0]) if row and row[0] is not None else None
 
 
 def insert_sample(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     sampling_point_id: int | None,
     sampled_by_person_id: int | None,
@@ -741,81 +762,71 @@ def insert_sample(
     sample is rejected while a genuine second grab is not.
     """
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[Sample]
-            ([SamplingPoint_ID], [SampledByPerson_ID], [Campaign_ID],
-             [SampleDateTimeStart], [SampleDateTimeEnd],
-             [SampleCollectionKind_ID], [SampleKind_ID], [SampleMaterialKind_ID],
-             [SampleEquipment_ID], [Replicate], [Identifier], [Description])
-        OUTPUT INSERTED.[Sample_ID]
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        sampling_point_id,
-        sampled_by_person_id,
-        campaign_id,
-        sample_datetime_start,
-        sample_datetime_end,
-        sample_collection_kind_id,
-        sample_kind_id,
-        sample_material_kind_id,
-        sample_equipment_id,
-        replicate,
-        identifier,
-        description,
+    cursor.insert(
+        "Sample",
+        {
+            "SamplingPoint_ID": sampling_point_id,
+            "SampledByPerson_ID": sampled_by_person_id,
+            "Campaign_ID": campaign_id,
+            "SampleDateTimeStart": to_utc_naive(sample_datetime_start),
+            "SampleDateTimeEnd": to_utc_naive(sample_datetime_end),
+            "SampleCollectionKind_ID": sample_collection_kind_id,
+            "SampleKind_ID": sample_kind_id,
+            "SampleMaterialKind_ID": sample_material_kind_id,
+            "SampleEquipment_ID": sample_equipment_id,
+            "Replicate": replicate,
+            "Identifier": identifier,
+            "Description": description,
+        },
+        returning=["Sample_ID"],
     )
     new_id: int = cursor.fetchone()[0]
-    conn.commit()
     return new_id
 
 
-def insert_samples(conn: pyodbc.Connection, samples: list[dict]) -> list[int]:
-    """Insert many Sample rows in one transaction. Returns their IDs, in order.
+def insert_samples(conn: Connection, samples: list[dict]) -> list[int]:
+    """Insert many Sample rows. Returns their IDs, in order.
 
     Samples repeating an identity within the batch are inserted once and share
     the returned ID — several source rows may describe one physical sample. An
-    identity already on record is *not* reused: UQ_Sample_Identity rejects it,
-    nothing is committed, and the whole batch fails, which is what stops a
+    identity already on record is *not* reused: UQ_Sample_Identity rejects it
+    and the whole batch fails, which is what stops a
     sheet being imported twice.
     """
     cursor = conn.cursor()
     ids: list[int] = []
     seen: dict[tuple, int] = {}
     for s in samples:
+        start_dt = to_utc_naive(s["sample_datetime_start"])
+        end_dt = to_utc_naive(s.get("sample_datetime_end"))
         key = (
             s["sampling_point_id"],
-            s["sample_datetime_start"],
+            start_dt,
             s.get("sample_kind_id"),
             s.get("replicate", 1),
             s.get("identifier"),
         )
         if key not in seen:
-            cursor.execute(
-                """
-                INSERT INTO [dbo].[Sample]
-                    ([SamplingPoint_ID], [SampledByPerson_ID], [Campaign_ID],
-                     [SampleDateTimeStart], [SampleDateTimeEnd],
-                     [SampleCollectionKind_ID], [SampleKind_ID], [SampleMaterialKind_ID],
-                     [SampleEquipment_ID], [Replicate], [Identifier], [Description])
-                OUTPUT INSERTED.[Sample_ID]
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                s["sampling_point_id"],
-                s.get("sampled_by_person_id"),
-                s.get("campaign_id"),
-                s["sample_datetime_start"],
-                s.get("sample_datetime_end"),
-                s.get("sample_collection_kind_id"),
-                s.get("sample_kind_id"),
-                s.get("sample_material_kind_id"),
-                s.get("sample_equipment_id"),
-                s.get("replicate", 1),
-                s.get("identifier"),
-                s.get("description"),
+            cursor.insert(
+                "Sample",
+                {
+                    "SamplingPoint_ID": s["sampling_point_id"],
+                    "SampledByPerson_ID": s.get("sampled_by_person_id"),
+                    "Campaign_ID": s.get("campaign_id"),
+                    "SampleDateTimeStart": start_dt,
+                    "SampleDateTimeEnd": end_dt,
+                    "SampleCollectionKind_ID": s.get("sample_collection_kind_id"),
+                    "SampleKind_ID": s.get("sample_kind_id"),
+                    "SampleMaterialKind_ID": s.get("sample_material_kind_id"),
+                    "SampleEquipment_ID": s.get("sample_equipment_id"),
+                    "Replicate": s.get("replicate", 1),
+                    "Identifier": s.get("identifier"),
+                    "Description": s.get("description"),
+                },
+                returning=["Sample_ID"],
             )
             seen[key] = int(cursor.fetchone()[0])
         ids.append(seen[key])
-    conn.commit()
     return ids
 
 
@@ -824,12 +835,12 @@ def insert_samples(conn: pyodbc.Connection, samples: list[dict]) -> list[int]:
 # ---------------------------------------------------------------------------
 
 
-def list_lab_experiments_lookup(conn: pyodbc.Connection) -> list[dict]:
+def list_lab_experiments_lookup(conn: Connection) -> list[dict]:
     """Return recent LabExperiments with series count for dropdowns."""
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT TOP 50
+        SELECT
             le.[LabExperiment_ID],
             le.[Name],
             le.[ExperimentDateTime],
@@ -838,6 +849,7 @@ def list_lab_experiments_lookup(conn: pyodbc.Connection) -> list[dict]:
              WHERE la.[LabExperiment_ID] = le.[LabExperiment_ID]) AS [SeriesCount]
         FROM [dbo].[LabExperiment] le
         ORDER BY le.[ExperimentDateTime] DESC
+        OFFSET 0 ROWS FETCH NEXT 50 ROWS ONLY
         """
     )
     return [
@@ -852,7 +864,7 @@ def list_lab_experiments_lookup(conn: pyodbc.Connection) -> list[dict]:
 
 
 def get_lab_experiment_series(
-    conn: pyodbc.Connection, lab_experiment_id: int
+    conn: Connection, lab_experiment_id: int
 ) -> list[dict]:
     """Return distinct AnalysisSeries used in a LabExperiment."""
     cursor = conn.cursor()
@@ -864,7 +876,7 @@ def get_lab_experiment_series(
             as_.[Parameter_ID],
             p.[Parameter] AS [ParameterName],
             as_.[SamplingPoint_ID],
-            COALESCE(sp.[SamplingPoint], 'Point ' + CAST(sp.[SamplingPoint_ID] AS NVARCHAR)) AS [SamplingPointLabel],
+            COALESCE(sp.[SamplingPoint], CONCAT('Point ', sp.[SamplingPoint_ID])) AS [SamplingPointLabel],
             as_.[Unit_ID],
             u.[Unit],
             as_.[ValueKind_ID]
@@ -893,7 +905,7 @@ def get_lab_experiment_series(
     ]
 
 
-def list_analysis_series_lookup(conn: pyodbc.Connection) -> list[dict]:
+def list_analysis_series_lookup(conn: Connection) -> list[dict]:
     """Return all AnalysisSeries for dropdown."""
     cursor = conn.cursor()
     cursor.execute(
@@ -904,7 +916,7 @@ def list_analysis_series_lookup(conn: pyodbc.Connection) -> list[dict]:
             as_.[Parameter_ID],
             p.[Parameter] AS [ParameterName],
             as_.[SamplingPoint_ID],
-            COALESCE(sp.[SamplingPoint], 'Point ' + CAST(sp.[SamplingPoint_ID] AS NVARCHAR)) AS [SamplingPointLabel],
+            COALESCE(sp.[SamplingPoint], CONCAT('Point ', sp.[SamplingPoint_ID])) AS [SamplingPointLabel],
             as_.[Unit_ID],
             u.[Unit],
             as_.[ValueKind_ID],
@@ -937,7 +949,7 @@ def list_analysis_series_lookup(conn: pyodbc.Connection) -> list[dict]:
 
 
 def get_analysis_series_by_id(
-    conn: pyodbc.Connection, analysis_series_id: int
+    conn: Connection, analysis_series_id: int
 ) -> dict | None:
     """Return one AnalysisSeries with resolved labels, or None if not found."""
     cursor = conn.cursor()
@@ -949,7 +961,7 @@ def get_analysis_series_by_id(
             as_.[Parameter_ID],
             p.[Parameter] AS [ParameterName],
             as_.[SamplingPoint_ID],
-            COALESCE(sp.[SamplingPoint], 'Point ' + CAST(sp.[SamplingPoint_ID] AS NVARCHAR)) AS [SamplingPointLabel],
+            COALESCE(sp.[SamplingPoint], CONCAT('Point ', sp.[SamplingPoint_ID])) AS [SamplingPointLabel],
             as_.[Unit_ID],
             u.[Unit],
             as_.[ValueKind_ID],
@@ -980,7 +992,7 @@ def get_analysis_series_by_id(
 
 
 def create_analysis_series(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     parameter_id: int,
     sampling_point_id: int | None,
@@ -1004,9 +1016,9 @@ def create_analysis_series(
         SELECT [Stream_ID]
         FROM [dbo].[AnalysisSeries]
         WHERE [Parameter_ID] = ?
-          AND (([SamplingPoint_ID] IS NULL AND ? IS NULL) OR [SamplingPoint_ID] = ?)
+          AND (([SamplingPoint_ID] IS NULL AND CAST(? AS int) IS NULL) OR [SamplingPoint_ID] = ?)
           AND [ValueKind_ID] = ?
-          AND (([Laboratory_ID] IS NULL AND ? IS NULL) OR [Laboratory_ID] = ?)
+          AND (([Laboratory_ID] IS NULL AND CAST(? AS int) IS NULL) OR [Laboratory_ID] = ?)
         """,
         parameter_id,
         sampling_point_id,
@@ -1039,12 +1051,11 @@ def create_analysis_series(
         laboratory_id,
         campaign_id,
     )
-    conn.commit()
     return stream_id
 
 
 def list_lab_panels(
-    conn: pyodbc.Connection, campaign_id: int | None = None
+    conn: Connection, campaign_id: int | None = None
 ) -> list[dict]:
     """Return templates with series count.
 
@@ -1069,7 +1080,7 @@ def list_lab_panels(
             (SELECT COUNT(*) FROM [dbo].[LabPanelSeries] ts
              WHERE ts.[LabPanel_ID] = t.[LabPanel_ID]) AS [SeriesCount]
         FROM [dbo].[LabPanel] t
-        WHERE (? IS NULL) OR EXISTS (
+        WHERE (CAST(? AS int) IS NULL) OR EXISTS (
             SELECT 1
             FROM [dbo].[LabPanelSeries] lps
             JOIN [dbo].[AnalysisSeries] a ON a.[Stream_ID] = lps.[AnalysisSeries_ID]
@@ -1099,7 +1110,7 @@ def list_lab_panels(
 
 
 def get_template_series(
-    conn: pyodbc.Connection, template_id: int
+    conn: Connection, template_id: int
 ) -> list[dict]:
     """Return series list for a template (joined with lookup names)."""
     cursor = conn.cursor()
@@ -1111,7 +1122,7 @@ def get_template_series(
             as_.[Parameter_ID],
             p.[Parameter] AS [ParameterName],
             as_.[SamplingPoint_ID],
-            COALESCE(sp.[SamplingPoint], 'Point ' + CAST(sp.[SamplingPoint_ID] AS NVARCHAR)) AS [SamplingPointLabel],
+            COALESCE(sp.[SamplingPoint], CONCAT('Point ', sp.[SamplingPoint_ID])) AS [SamplingPointLabel],
             as_.[Unit_ID],
             u.[Unit],
             as_.[ValueKind_ID]
@@ -1142,7 +1153,7 @@ def get_template_series(
 
 
 def create_lab_panel(
-    conn: pyodbc.Connection,
+    conn: Connection,
     *,
     name: str,
     description: str | None = None,
@@ -1155,22 +1166,18 @@ def create_lab_panel(
 ) -> int:
     """Insert a template and its series rows in a transaction. Returns Template_ID."""
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        INSERT INTO [dbo].[LabPanel]
-            ([Name], [Description], [CreatedByPerson_ID],
-             [DefaultSampleCollectionKind_ID], [DefaultSampleEquipment_ID],
-             [DefaultSampleKind_ID], [DefaultSampleMaterialKind_ID])
-        OUTPUT INSERTED.[LabPanel_ID]
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        """,
-        name,
-        description,
-        created_by_person_id,
-        default_sample_collection_kind_id,
-        default_sample_equipment_id,
-        default_sample_kind_id,
-        default_sample_material_kind_id,
+    cursor.insert(
+        "LabPanel",
+        {
+            "Name": name,
+            "Description": description,
+            "CreatedByPerson_ID": created_by_person_id,
+            "DefaultSampleCollectionKind_ID": default_sample_collection_kind_id,
+            "DefaultSampleEquipment_ID": default_sample_equipment_id,
+            "DefaultSampleKind_ID": default_sample_kind_id,
+            "DefaultSampleMaterialKind_ID": default_sample_material_kind_id,
+        },
+        returning=["LabPanel_ID"],
     )
     template_id: int = cursor.fetchone()[0]
     for sid in series_ids:
@@ -1183,35 +1190,23 @@ def create_lab_panel(
             template_id,
             sid,
         )
-    conn.commit()
     return template_id
 
 
 def add_series_to_template(
-    conn: pyodbc.Connection, template_id: int, analysis_series_id: int
+    conn: Connection, template_id: int, analysis_series_id: int
 ) -> None:
     """Add an AnalysisSeries to a template. No-op if already present."""
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        IF NOT EXISTS (
-            SELECT 1 FROM [dbo].[LabPanelSeries]
-            WHERE [LabPanel_ID] = ? AND [AnalysisSeries_ID] = ?
-        )
-        INSERT INTO [dbo].[LabPanelSeries]
-            ([LabPanel_ID], [AnalysisSeries_ID])
-        VALUES (?, ?)
-        """,
-        template_id,
-        analysis_series_id,
-        template_id,
-        analysis_series_id,
+    cursor.insert(
+        "LabPanelSeries",
+        {"LabPanel_ID": template_id, "AnalysisSeries_ID": analysis_series_id},
+        unless_exists=["LabPanel_ID", "AnalysisSeries_ID"],
     )
-    conn.commit()
 
 
 def remove_series_from_template(
-    conn: pyodbc.Connection, template_id: int, analysis_series_id: int
+    conn: Connection, template_id: int, analysis_series_id: int
 ) -> None:
     """Remove an AnalysisSeries from a template."""
     cursor = conn.cursor()
@@ -1223,11 +1218,10 @@ def remove_series_from_template(
         template_id,
         analysis_series_id,
     )
-    conn.commit()
 
 
 def patch_lab_panel(
-    conn: pyodbc.Connection,
+    conn: Connection,
     lab_panel_id: int,
     data: dict,
 ) -> dict | None:
@@ -1278,12 +1272,11 @@ def patch_lab_panel(
                 series_id,
             )
 
-    conn.commit()
     updated = list_lab_panels(conn)
     return next((p for p in updated if p["lab_panel_id"] == lab_panel_id), None)
 
 
-def delete_lab_panel(conn: pyodbc.Connection, lab_panel_id: int) -> None:
+def delete_lab_panel(conn: Connection, lab_panel_id: int) -> None:
     """Delete a LabPanel and all its LabPanelSeries rows in a transaction."""
     cursor = conn.cursor()
     cursor.execute(
@@ -1294,4 +1287,3 @@ def delete_lab_panel(conn: pyodbc.Connection, lab_panel_id: int) -> None:
         "DELETE FROM [dbo].[LabPanel] WHERE [LabPanel_ID] = ?",
         lab_panel_id,
     )
-    conn.commit()

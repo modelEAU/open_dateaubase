@@ -18,7 +18,7 @@ if _project_root not in sys.path:
 import pandas as pd
 import streamlit as st
 
-from app import calibration_analysis as analysis
+from open_dateaubase.calibration import analysis
 from app.api_client import (
     APIError,
     get_channel_calibration_history,

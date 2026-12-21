@@ -202,6 +202,11 @@ function Invoke-SqlScript {
         replacements applied after the DB name substitution. Useful for
         substituting paths embedded in maintenance scripts.
         Example: @{ 'C:\Backups' = $BackupDir }
+
+        -Variables accepts a hashtable of sqlcmd scripting variables. Each
+        $(NAME) in the script is replaced with its value verbatim, and sqlcmd
+        runs with variable substitution off (-x), so a value passes through
+        unchanged whatever characters it holds.
     #>
     param(
         [string]$SqlCmdExe,
@@ -216,7 +221,8 @@ function Invoke-SqlScript {
         # Override when connecting to a system database (e.g. msdb for Agent jobs)
         # while the script still references the real deployment database.
         [string]$SubstituteValue    = '',
-        [hashtable]$ExtraSubstitutions = @{}
+        [hashtable]$ExtraSubstitutions = @{},
+        [hashtable]$Variables          = @{}
     )
 
     if (-not (Test-Path $ScriptPath)) {
@@ -229,7 +235,8 @@ function Invoke-SqlScript {
     $tempFile = $null
     try {
         $subTarget = if ($SubstituteValue) { $SubstituteValue } else { $DatabaseName }
-        $needsSubstitution = ($SubstituteName -and $subTarget -ne $script:TEMPLATE_DB_NAME) -or $ExtraSubstitutions.Count -gt 0
+        $needsSubstitution = ($SubstituteName -and $subTarget -ne $script:TEMPLATE_DB_NAME) -or
+                             $ExtraSubstitutions.Count -gt 0 -or $Variables.Count -gt 0
 
         if ($needsSubstitution) {
             $sql = Get-Content $ScriptPath -Raw
@@ -243,6 +250,10 @@ function Invoke-SqlScript {
                 $sql = $sql -replace [regex]::Escape($find), $ExtraSubstitutions[$find]
             }
 
+            foreach ($name in $Variables.Keys) {
+                $sql = $sql.Replace("`$($name)", [string]$Variables[$name])
+            }
+
             $tempFile = [IO.Path]::Combine($env:TEMP, "sqlscript_$(New-Guid).sql")
             Set-Content -Path $tempFile -Value $sql -Encoding UTF8
             $scriptToRun = $tempFile
@@ -252,6 +263,7 @@ function Invoke-SqlScript {
 
         $baseArgs = Get-SqlCmdArgs -ServerInstance $ServerInstance -DatabaseName $DatabaseName `
                                    -DbUser $DbUser -DbPassword $DbPassword
+        if ($Variables.Count -gt 0) { $baseArgs += '-x' }
         $output = & $SqlCmdExe @baseArgs -i $scriptToRun 2>&1
         if ($LASTEXITCODE -ne 0) {
             $msg = $output | Out-String
@@ -321,6 +333,49 @@ END AS Version
     $value = ($rows[0]).Trim()
     if ($value -eq 'NULL') { return $null }
     return $value
+}
+
+# ---------------------------------------------------------------------------
+# The API's login
+# ---------------------------------------------------------------------------
+
+function Set-ApiLogin {
+    <#
+    .SYNOPSIS
+        Creates the API's login and database user, if missing, and adds the
+        user to the dateaubase_app role, with the same script db-init runs in
+        the Docker stack (sql\api_login_mssql.sql). The role exists from schema
+        2.11.0 on. An existing login keeps its password.
+    #>
+    param(
+        [string]$SqlCmdExe,
+        [string]$ServerInstance,
+        [string]$DatabaseName,
+        [string]$InstallDir,
+        [string]$ApiLogin,
+        [string]$ApiPassword,
+        [string]$DbUser     = '',
+        [string]$DbPassword = ''
+    )
+    if ($ApiLogin -notmatch '^[A-Za-z][A-Za-z0-9_]{0,127}$') {
+        throw "API login '$ApiLogin' must start with a letter and hold only letters, digits and underscores."
+    }
+    if ($ApiLogin -eq 'sa' -or $ApiLogin -eq $DbUser) {
+        throw "The API login must be its own login, not '$ApiLogin': the API is held to row-level security."
+    }
+    if ([string]::IsNullOrEmpty($ApiPassword)) {
+        throw "A password is required for the API login '$ApiLogin'."
+    }
+    Invoke-SqlScript `
+        -SqlCmdExe      $SqlCmdExe `
+        -ServerInstance $ServerInstance `
+        -DatabaseName   $DatabaseName `
+        -ScriptPath     (Join-Path $InstallDir 'sql\api_login_mssql.sql') `
+        -DbUser         $DbUser `
+        -DbPassword     $DbPassword `
+        -Description    "API login '$ApiLogin' in dateaubase_app" `
+        -SubstituteName `
+        -Variables      @{ API_LOGIN = $ApiLogin; API_PASSWORD = $ApiPassword.Replace("'", "''") }
 }
 
 # ---------------------------------------------------------------------------

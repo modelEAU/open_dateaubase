@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class ChannelOut(BaseModel):
@@ -78,14 +78,14 @@ class ParameterLookupOut(BaseModel):
 class ParameterIn(BaseModel):
     parameter: str
     description: str | None = None
-    envo_iri: str | None = None
+    ontology_iri: str | None = None
 
 
 class ParameterOut(BaseModel):
     parameter_id: int
     parameter_name: str | None
     description: str | None
-    envo_iri: str | None = None
+    ontology_iri: str | None = None
     value_kind_id: int | None = None
 
 
@@ -136,6 +136,10 @@ class ChannelResolveIn(BaseModel):
     signal_interface_name: str
     tag_name: str
     parameter_name: str | None = None
+    unit_name: str | None = Field(
+        default=None,
+        description="Unit of the channel's values; required to create a channel that measures a parameter.",
+    )
     create_missing: bool = False
 
 

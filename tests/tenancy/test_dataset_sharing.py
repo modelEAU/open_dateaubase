@@ -8,6 +8,7 @@ import pyodbc
 import pytest
 
 from api import database
+from api.dialect import DatabaseError
 
 
 @pytest.fixture
@@ -136,7 +137,7 @@ def test_receiving_org_cannot_change_shared_rows(demo_org, receivers, demo_datas
 
     conn = database.get_connection(receiving)
     try:
-        with pytest.raises(pyodbc.Error):
+        with pytest.raises(DatabaseError):
             conn.cursor().execute(statement, channel_id)
     finally:
         conn.rollback()
@@ -157,40 +158,33 @@ def test_revoke_takes_effect_on_the_next_query(demo_org, receivers, demo_dataset
     assert set(_seen(receiving, channel_id).values()) == {0}
 
 
-def test_a_dataset_cannot_share_another_orgs_channel(demo_org, receivers, demo_dataset):
-    """An org that names someone else's channel in its own dataset shares nothing of it."""
-    receiving, bystander = receivers
+def test_a_dataset_cannot_name_another_orgs_channel(demo_org, receivers, demo_dataset):
+    """An org cannot put someone else's channel in its own dataset, so it cannot share it."""
+    _, bystander = receivers
     _, channel_id, _ = demo_dataset
     conn = database.get_connection(bystander)
     cur = conn.cursor()
-    dataset_id = cur.execute(
-        "INSERT INTO dbo.Dataset (Name, StartDateTime, EndDateTime) OUTPUT INSERTED.Dataset_ID "
-        "VALUES ('borrowed', '1900-01-01', '2999-01-01')"
-    ).fetchone()[0]
-    cur.execute("INSERT INTO dbo.DatasetChannel (Dataset_ID, Channel_ID) VALUES (?, ?)", dataset_id, channel_id)
-    cur.execute("INSERT INTO dbo.DatasetShare (Dataset_ID, Organization_ID) VALUES (?, ?)", dataset_id, receiving)
-    conn.commit()
     try:
-        seen = _seen(receiving, channel_id)
-        assert (seen["Observation"], seen["Value"], seen["Channel"]) == (0, 0, 0)
+        dataset_id = cur.execute(
+            "INSERT INTO dbo.Dataset (Name, StartDateTime, EndDateTime) OUTPUT INSERTED.Dataset_ID "
+            "VALUES ('borrowed', '1900-01-01', '2999-01-01')"
+        ).fetchone()[0]
+        with pytest.raises(DatabaseError, match="FK_DatasetChannel_Channel_ID"):
+            cur.execute("INSERT INTO dbo.DatasetChannel (Dataset_ID, Channel_ID) VALUES (?, ?)", dataset_id, channel_id)
     finally:
-        for table in ("DatasetShare", "DatasetChannel", "Dataset"):
-            cur.execute(f"DELETE FROM dbo.{table} WHERE Dataset_ID = ?", dataset_id)
-        conn.commit()
+        conn.rollback()
         conn.close()
 
 
 def test_an_org_cannot_grant_itself_another_orgs_dataset(demo_org, receivers, demo_dataset):
     _, bystander = receivers
-    dataset_id, channel_id, _ = demo_dataset
+    dataset_id, _, _ = demo_dataset
     conn = database.get_connection(bystander)
-    cur = conn.cursor()
-    cur.execute("INSERT INTO dbo.DatasetShare (Dataset_ID, Organization_ID) VALUES (?, ?)", dataset_id, bystander)
-    conn.commit()
     try:
-        seen = _seen(bystander, channel_id)
-        assert (seen["Observation"], seen["Channel"], seen["Dataset"]) == (0, 0, 0)
+        with pytest.raises(DatabaseError, match="FK_DatasetShare_Dataset_ID"):
+            conn.cursor().execute(
+                "INSERT INTO dbo.DatasetShare (Dataset_ID, Organization_ID) VALUES (?, ?)", dataset_id, bystander
+            )
     finally:
-        cur.execute("DELETE FROM dbo.DatasetShare WHERE Dataset_ID = ?", dataset_id)
-        conn.commit()
+        conn.rollback()
         conn.close()

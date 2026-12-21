@@ -24,7 +24,7 @@ class TestLog:
         cursor.execute.assert_called_once()
         sql = cursor.execute.call_args[0][0]
         assert "INSERT INTO" in sql
-        conn.commit.assert_called_once()
+        conn.commit.assert_not_called()
 
     def test_serialises_details_as_json(self):
         repo, conn, cursor = _make_repo()

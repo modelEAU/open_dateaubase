@@ -1,6 +1,9 @@
 # Dockerfile for the table-import tool
 FROM python:3.13-slim
 
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1
+
 WORKDIR /app
 
 # Install system dependencies (unixodbc-dev required for pyodbc build)
@@ -9,12 +12,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     unixodbc-dev \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy importer package
-COPY importer/pyproject.toml ./
-COPY importer/src ./src
+RUN pip install --no-cache-dir uv
 
-# Install the package
-RUN pip install --no-cache-dir -e .
+# The importer depends on open-dateaubase, a member of this repository's uv
+# workspace that is not published: install both from the source and the lock.
+COPY pyproject.toml uv.lock ./
+COPY src/ ./src/
+COPY importer/pyproject.toml ./importer/pyproject.toml
+COPY importer/src ./importer/src
+
+RUN uv sync --frozen --no-dev --package table-import
+
+ENV PATH="/app/.venv/bin:$PATH"
 
 # Set the entrypoint to the table-import CLI
 ENTRYPOINT ["table-import"]

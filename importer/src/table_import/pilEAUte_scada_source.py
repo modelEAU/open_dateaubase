@@ -25,7 +25,7 @@ def _build_scada_engine(structure: PilEAUteSCADAStructure) -> sqlalchemy.Engine:
     """
     if structure.sqlite_path:
         return create_engine(f"sqlite:///{structure.sqlite_path}")
-    with open(structure.credentials_path) as f:
+    with open(structure.credentials_path, encoding="utf-8") as f:
         username = f.readline().strip()
         password = f.readline().strip()
     odbc = (

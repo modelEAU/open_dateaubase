@@ -22,7 +22,6 @@ Usage:
 
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import secrets
@@ -35,6 +34,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+import yaml
 
 project_root = Path(__file__).parent.parent.parent
 if str(project_root) not in sys.path:
@@ -66,11 +66,10 @@ RODTOX_DO_PATH = TEST_DATA_DIR / "rodtox" / "DO"
 TSDB_PATH = TEST_DATA_DIR / "basestation"
 SCADA_DB_PATH = TEST_DATA_DIR / "scada_sql" / "float_table.db"
 
+_SCHEMA_VERSION = yaml.safe_load((project_root / "schema_dictionary" / "version.yaml").read_text(encoding="utf-8"))["schema_version"]
 _SCRATCH_SQL_SCRIPTS = [
-    project_root / "sql_generation_scripts" / "v2.8.0_create_mssql.sql",
-    project_root / "sql_generation_scripts" / "v2.8.0_seed_mssql.sql",
-    project_root / "sql" / "seed_demo.sql",
-    project_root / "sql_generation_scripts" / "v2.8.0_security_mssql.sql",
+    project_root / "sql_generation_scripts" / f"v{_SCHEMA_VERSION}_{part}_mssql.sql"
+    for part in ("create", "seed", "security")
 ]
 
 # -----------------------------------------------------------------------------
@@ -124,11 +123,21 @@ def _insert_test_parameter(db_connection, parameter_name: str, unit_name: str) -
 
 
 @pytest.fixture(scope="module")
-def scratch_importer_db(mssql_available):
-    """Create an isolated v2.8.0 scratch database for importer E2E tests."""
+def scratch_importer_db(mssql_available, tmp_path_factory):
+    """An isolated scratch database set up as the demo organization, with a service token of it."""
     import pyodbc
     from api import database
     from api.config import settings
+    from fastapi.testclient import TestClient
+
+    from api.main import app
+    from open_dateaubase.client import DateaubaseClient as Client
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("demo_install", project_root / "tests" / "demo_install.py")
+    demo_install = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(demo_install)
+    load_demo_install = demo_install.load_demo_install
 
     scratch_name = assert_scratch_db_name(f"scratch_importer_{uuid.uuid4().hex[:8]}")
 
@@ -148,7 +157,7 @@ def scratch_importer_db(mssql_available):
 
     master = pyodbc.connect(master_conn_str, autocommit=True)
     created = False
-    original_db_name = settings.db_name
+    original_db_name, original_upload_dir = settings.db_name, settings.upload_dir
     original_auth_secret = settings.auth_secret
     try:
         master.execute(f"CREATE DATABASE [{scratch_name}]")
@@ -157,20 +166,6 @@ def scratch_importer_db(mssql_available):
         try:
             for script in _SCRATCH_SQL_SCRIPTS:
                 _run_sql_script(setup_conn, script)
-
-            org_row = setup_conn.execute(
-                "SELECT [Organization_ID] FROM [dbo].[Organization] WHERE [Name] = N'modelEAU'"
-            ).fetchone()
-            assert org_row is not None, "modelEAU organization missing from seed_demo.sql"
-            org_id = int(org_row[0])
-
-            raw_token = secrets.token_urlsafe(32)
-            token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
-            setup_conn.execute(
-                "INSERT INTO [dbo].[ServiceToken] ([Organization_ID], [Label], [TokenHash], [CreatedByAccount_ID]) "
-                "VALUES (?, N'e2e-importer', ?, NULL)",
-                (org_id, token_hash),
-            )
         finally:
             setup_conn.close()
 
@@ -180,6 +175,13 @@ def scratch_importer_db(mssql_available):
             database._engine.dispose()
             database._engine = None
         settings.db_name = assert_scratch_db_name(scratch_name)
+        settings.upload_dir = str(tmp_path_factory.mktemp("uploads") / "images")
+
+        admin_token = load_demo_install()
+        http = TestClient(app)
+        with Client("http://testserver/api/v1", token=admin_token, transport=http._transport) as admin:
+            org_id = admin.auth.me()["org_id"]
+            raw_token = admin.org.create_service_token("e2e-importer")["token"]
 
         yield {
             "db_name": scratch_name,
@@ -191,7 +193,7 @@ def scratch_importer_db(mssql_available):
         if database._engine is not None:
             database._engine.dispose()
             database._engine = None
-        settings.db_name = original_db_name
+        settings.db_name, settings.upload_dir = original_db_name, original_upload_dir
         settings.auth_secret = original_auth_secret
         try:
             if created:

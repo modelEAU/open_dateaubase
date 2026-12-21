@@ -65,13 +65,19 @@ table:
     - name: OrgId
       logical_type: integer
       nullable: false
-      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      default: session_org_id
       description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
       foreign_key:
         table: Organization
         column: Organization_ID
 
   primary_key: [ProcessingLineage_ID]
+
+  check_constraints:
+    - name: CK_ProcessingLineage_TimeRange
+      expression:
+        mssql: "[StartTime] IS NULL OR [EndTime] IS NULL OR [EndTime] >= [StartTime]"
+        postgres: '"StartTime" IS NULL OR "EndTime" IS NULL OR "EndTime" >= "StartTime"'
 
   unique_constraints:
     - name: UQ_ProcessingLineage_StepStream

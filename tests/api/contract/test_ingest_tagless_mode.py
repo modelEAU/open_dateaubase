@@ -15,7 +15,7 @@ Tests run without a live database using dependency_overrides and patch.
 from __future__ import annotations
 
 import contextlib
-from datetime import datetime
+from datetime import datetime, timezone
 from unittest.mock import patch
 
 import pytest
@@ -24,9 +24,9 @@ from fastapi.testclient import TestClient
 from api.database import get_db
 from api.main import app
 
-_REPO = "api.v1.endpoints.ingest.signal_interface_repository"
-_ING_REPO = "api.v1.endpoints.ingest.ingestion_repository"
-_VAL_REPO = "api.v1.endpoints.ingest.value_repository"
+_REPO = "api.v1.services.ingestion_service.signal_interface_repository"
+_ING_REPO = "api.v1.services.ingestion_service.ingestion_repository"
+_VAL_REPO = "api.v1.services.ingestion_service.value_repository"
 
 _VALID_PAYLOAD = {
     "das_name": "DirectStation",
@@ -36,7 +36,7 @@ _VALID_PAYLOAD = {
     "unit_name": "mg/L",
     "data_provenance_kind_id": 1,
     "processing_kind_id": 1,
-    "values": [{"timestamp": "2024-01-01T00:00:00", "value": 8.1}],
+    "values": [{"timestamp": "2024-01-01T00:00:00Z", "value": 8.1}],
 }
 
 
@@ -295,7 +295,7 @@ class TestHappyPath:
         assert resp.status_code == 201
         # wiring is backdated to the batch's earliest observation timestamp
         mock_history.assert_called_once_with(
-            mock_conn, 20, 30, None, valid_from=datetime(2024, 1, 1, 0, 0, 0)
+            mock_conn, 20, 30, None, valid_from=datetime(2024, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
         )
 
     def test_equipment_wiring_not_opened_on_existing_wiring(self, client, mock_conn):

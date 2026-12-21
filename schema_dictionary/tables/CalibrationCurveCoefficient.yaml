@@ -29,7 +29,7 @@ table:
     - name: OrgId
       logical_type: integer
       nullable: false
-      default: "CAST(SESSION_CONTEXT(N'OrgId') AS int)"
+      default: session_org_id
       description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
       foreign_key:
         table: Organization
@@ -39,7 +39,9 @@ table:
 
   check_constraints:
     - name: CK_CalibrationCurveCoefficient_Power
-      expression: "[Power] >= 0"
+      expression:
+        mssql: "[Power] >= 0"
+        postgres: '"Power" >= 0'
 
   indexes:
     - name: IX_CalibrationCurveCoefficient_OrgId

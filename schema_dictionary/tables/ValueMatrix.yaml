@@ -41,4 +41,21 @@ table:
       logical_type: integer
       nullable: true
       description: "Quality flag for this measurement"
+      foreign_key:
+        table: QualityCode
+        column: QualityCode_ID
+    - name: ValueKind_ID
+      logical_type: integer
+      nullable: false
+      computed: "3"
+      persisted: true
+      description: >
+        Derived, never written: constant ValueKind discriminator (3=Matrix)
+        paired with Observation_ID in FK_ValueMatrix_ObservationKind to enforce
+        ValueKind disjointness at the database level.
+  foreign_keys:
+    - name: FK_ValueMatrix_ObservationKind
+      columns: [Observation_ID, ValueKind_ID]
+      ref_table: Observation
+      ref_columns: [Observation_ID, ValueKind_ID]
   primary_key: [Observation_ID, RowValueBin_ID, ColValueBin_ID]

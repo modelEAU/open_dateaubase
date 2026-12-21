@@ -11,6 +11,10 @@ import uuid
 from pathlib import Path
 
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.pool import StaticPool
+
+from api.dialect import Connection
 
 pyodbc = pytest.importorskip("pyodbc")
 
@@ -42,7 +46,17 @@ SCHEMA_QUERIES = {
     "modules": "SELECT OBJECT_NAME(object_id), definition FROM sys.sql_modules",
     "predicates": """SELECT OBJECT_NAME(target_object_id), predicate_type_desc, operation_desc, predicate_definition
         FROM sys.security_predicates""",
+    "roles": """SELECT r.name, dp.class_desc, dp.permission_name, dp.state_desc, SCHEMA_NAME(dp.major_id)
+        FROM sys.database_principals r
+        LEFT JOIN sys.database_permissions dp ON dp.grantee_principal_id = r.principal_id
+        WHERE r.type = 'R' AND r.is_fixed_role = 0 AND r.name <> 'public'""",
 }
+
+
+def as_repository_connection(raw) -> Connection:
+    """``raw`` as the connection repositories take, on the same session and transaction."""
+    engine = create_engine("mssql+pyodbc://", creator=lambda: raw, poolclass=StaticPool)
+    return Connection(engine.connect(), "mssql")
 
 
 def _run(conn, path_or_sql) -> None:

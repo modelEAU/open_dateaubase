@@ -32,6 +32,16 @@
 .PARAMETER WindowsAuth
     Use Windows Integrated Authentication instead of SQL login.
 
+.PARAMETER ApiLogin
+    Login the API connects with (its DB_USER). Once the database is at the
+    target version, the login and its database user are created if missing and
+    added to the dateaubase_app role, which reads and writes rows under
+    row-level security and owns nothing. Needs schema 2.11.0 or later.
+
+.PARAMETER ApiPassword
+    Password for a new -ApiLogin (its DB_PASSWORD). An existing login keeps
+    its password.
+
 .PARAMETER InstallDir
     Root directory of the cloned repository (contains the migrations\ folder).
 
@@ -71,6 +81,16 @@
         -InstallDir     "C:\open_dateaubase" `
         -TargetVersion  "2.1.0"
 
+.EXAMPLE
+    # Migrate and give the API its own login in dateaubase_app
+    .\Run-Migrations.ps1 `
+        -ServerInstance "DBSERVER2025" `
+        -Environment    production `
+        -DbPassword     "Str0ngPr0ductionPwd!" `
+        -InstallDir     "C:\open_dateaubase" `
+        -ApiLogin       "dateaubase_api" `
+        -ApiPassword    "An0therStr0ngPwd!"
+
 .NOTES
     Adding a new migration:
     Append an entry to $MigrationCatalogue in the format:
@@ -97,6 +117,9 @@ param(
     [string]$DbUser      = 'SA',
     [string]$DbPassword  = '',
     [switch]$WindowsAuth,
+
+    [string]$ApiLogin    = '',
+    [string]$ApiPassword = '',
 
     [Parameter(Mandatory)]
     [ValidateScript({ Test-Path $_ -PathType Container })]
@@ -200,6 +223,20 @@ $MigrationCatalogue = @(
         Script         = 'migrations\v2.8.0_to_v2.9.0_mssql.sql'
         Description    = 'Migration v2.8.0 → v2.9.0'
         RollbackScript = 'migrations\v2.8.0_to_v2.9.0_mssql_rollback.sql'
+    },
+    @{
+        From           = '2.9.0'
+        To             = '2.10.0'
+        Script         = 'migrations\v2.9.0_to_v2.10.0_mssql.sql'
+        Description    = 'Migration v2.9.0 → v2.10.0'
+        RollbackScript = 'migrations\v2.9.0_to_v2.10.0_mssql_rollback.sql'
+    },
+    @{
+        From           = '2.10.0'
+        To             = '2.11.0'
+        Script         = 'migrations\v2.10.0_to_v2.11.0_mssql.sql'
+        Description    = 'Migration v2.10.0 → v2.11.0'
+        RollbackScript = 'migrations\v2.10.0_to_v2.11.0_mssql_rollback.sql'
     }
 )
 
@@ -219,6 +256,22 @@ $target = if ($TargetVersion) { $TargetVersion } else { $LatestVersion }
 $knownVersions = @('2.0.0') + ($MigrationCatalogue | ForEach-Object { $_.From; $_.To } | Select-Object -Unique)
 if ($target -notin $knownVersions) {
     throw "Unknown target version '$target'. Known versions: $($knownVersions -join ', ')"
+}
+if ($ApiLogin -and [version]$target -lt [version]'2.11.0') {
+    throw "-ApiLogin needs the dateaubase_app role, which schema 2.11.0 creates; the target is $target."
+}
+
+function Set-ApiLoginIfRequested {
+    if (-not $ApiLogin) { return }
+    Set-ApiLogin `
+        -SqlCmdExe      $sqlcmd `
+        -ServerInstance $ServerInstance `
+        -DatabaseName   $DatabaseName `
+        -InstallDir     $InstallDir `
+        -ApiLogin       $ApiLogin `
+        -ApiPassword    $ApiPassword `
+        -DbUser         $authUser `
+        -DbPassword     $authPwd
 }
 
 # ---------------------------------------------------------------------------
@@ -277,6 +330,7 @@ if ($currentVersion -eq $target) {
     Write-Host ''
     Write-Host "Database '$DatabaseName' is already at version $target. No migrations needed." -ForegroundColor Green
     Write-Host ''
+    if (-not $DryRun) { Set-ApiLoginIfRequested }
     exit 0
 }
 
@@ -382,6 +436,8 @@ $finalVersion = Get-SchemaVersion `
     -DbUser         $authUser `
     -DbPassword     $authPwd
 
+if ($finalVersion -eq $target) { Set-ApiLoginIfRequested }
+
 # ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
@@ -396,6 +452,9 @@ Write-Host "  Database      : $DatabaseName"    -ForegroundColor Cyan
 Write-Host "  From version  : $currentVersion"  -ForegroundColor Cyan
 Write-Host "  To version    : $finalVersion"    -ForegroundColor Cyan
 Write-Host "  Migrations    : $applied applied"  -ForegroundColor Cyan
+if ($ApiLogin) {
+    Write-Host "  API login     : $ApiLogin (dateaubase_app)" -ForegroundColor Cyan
+}
 Write-Host ''
 
 if ($finalVersion -ne $target) {

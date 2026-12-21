@@ -17,6 +17,8 @@ from pydantic import BaseModel
 
 from api.database import get_db
 from api.v1.dependencies import require_org_admin
+from ..repositories import admin_browse_repository
+from ..schemas.common import utc_isoformat
 
 router = APIRouter(dependencies=[Depends(require_org_admin)])
 
@@ -49,14 +51,19 @@ _RLS_DOMAIN_TABLES: frozenset[str] = frozenset(
         "DatasetShare",
         "Equipment",
         "EquipmentLocationHistory",
+        "EquipmentModelHasProcedures",
         "EquipmentWiringHistory",
         "Event",
+        "HydrologicalCharacteristics",
         "LabAnalysis",
         "LabExperiment",
         "LabPanel",
         "LabPanelSeries",
+        "Laboratory",
+        "LandUse",
         "Observation",
         "Person",
+        "Procedures",
         "ProcessUnit",
         "ProcessingLineage",
         "ProcessingStep",
@@ -67,9 +74,12 @@ _RLS_DOMAIN_TABLES: frozenset[str] = frozenset(
         "Site",
         "Stream",
         "Value",
+        "ValueBin",
+        "ValueBinningAxis",
         "ValueImage",
         "ValueMatrix",
         "ValueVector",
+        "Watershed",
     }
 )
 
@@ -86,16 +96,12 @@ _SHARED_VOCAB_TABLES: frozenset[str] = frozenset(
         "EquipmentKind",
         "EquipmentModel",
         "EquipmentModelHasParameter",
-        "EquipmentModelHasProcedures",
         "EventKind",
-        "HydrologicalCharacteristics",
-        "Laboratory",
-        "LandUse",
         "OperationKind",
         "Parameter",
         "ParameterHasUnit",
+        "PersonRole",
         "ProcedureKind",
-        "Procedures",
         "ProcessUnitKind",
         "QualityCode",
         "ReviewStatus",
@@ -107,10 +113,7 @@ _SHARED_VOCAB_TABLES: frozenset[str] = frozenset(
         "StreamKind",
         "TreatmentStage",
         "Unit",
-        "ValueBin",
-        "ValueBinningAxis",
         "ValueKind",
-        "Watershed",
     }
 )
 
@@ -134,18 +137,14 @@ class TableData(BaseModel):
 
 def _browsable_tables(conn) -> list[str]:
     """Base tables in dbo filtered to the explicit allow-list."""
-    cur = conn.cursor()
-    cur.execute(
-        "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES"
-        " WHERE TABLE_TYPE = 'BASE TABLE' AND TABLE_SCHEMA = 'dbo'"
-        " ORDER BY TABLE_NAME"
-    )
-    return [r[0] for r in cur.fetchall() if r[0] in ALLOWED_TABLES]
+    return admin_browse_repository.list_browsable_tables(conn, ALLOWED_TABLES)
 
 
 def _cell(value):
     """Coerce a DB value into something JSON-serializable for display."""
-    if isinstance(value, (datetime.datetime, datetime.date, datetime.time)):
+    if isinstance(value, datetime.datetime):
+        return utc_isoformat(value)
+    if isinstance(value, (datetime.date, datetime.time)):
         return value.isoformat()
     if isinstance(value, Decimal):
         return float(value)
@@ -155,7 +154,7 @@ def _cell(value):
 
 
 @router.get("", response_model=list[TableInfo])
-def list_browsable_tables(conn=Depends(get_db)):
+def list_browsable_tables(conn=Depends(get_db, scope="function")):
     return [TableInfo(name=n) for n in _browsable_tables(conn)]
 
 
@@ -163,15 +162,13 @@ def list_browsable_tables(conn=Depends(get_db)):
 def read_table(
     table: str,
     limit: int = Query(_DEFAULT_LIMIT, ge=1, le=_MAX_LIMIT),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     # Validate against the explicit allow-list and catalog before querying.
     if table not in ALLOWED_TABLES or table not in _browsable_tables(conn):
         raise HTTPException(status_code=404, detail=f"Table '{table}' is not browsable.")
-    cur = conn.cursor()
-    cur.execute(f"SELECT TOP (?) * FROM [dbo].[{table}]", limit)
-    columns = [d[0] for d in cur.description]
-    rows = [{c: _cell(v) for c, v in zip(columns, row)} for row in cur.fetchall()]
+    columns, raw_rows = admin_browse_repository.read_table(conn, table, limit)
+    rows = [{c: _cell(v) for c, v in zip(columns, row)} for row in raw_rows]
     return TableData(
         table=table,
         columns=columns,

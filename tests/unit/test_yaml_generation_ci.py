@@ -11,6 +11,8 @@ These tests run without a database and validate:
 import re
 from pathlib import Path
 
+import pytest
+
 
 REPO_ROOT = Path(__file__).parent.parent.parent
 TABLES_DIR = REPO_ROOT / "schema_dictionary" / "tables"
@@ -182,13 +184,14 @@ def test_channel_location_view_exposes_resolution_discriminators() -> None:
     """F6: vw_ChannelLocationAtTime must carry Resolution + LocationResolution so a
     NULL SamplingPoint from a broken chain is distinguishable from a genuine absence."""
     import yaml as _yaml
+    from tools.schema_migrate.render import resolve_dialect
 
     doc = _yaml.safe_load(
         (VIEWS_DIR / "vw_ChannelLocationAtTime.yaml").read_text(encoding="utf-8")
     )["view"]
     col_names = {c["name"] for c in doc["columns"]}
     assert {"Resolution", "LocationResolution"} <= col_names, col_names
-    definition = doc["view_definition"]
+    definition = resolve_dialect(doc["view_definition"], "mssql")
     # the location leg discriminates the three broken/absent/resolved cases
     for token in ("no-equipment", "no-location", "LocationResolution"):
         assert token in definition, f"missing {token!r} in view definition"
@@ -202,7 +205,7 @@ def test_views_emitted_after_views_they_reference() -> None:
     vw_ChannelResolved. Guard the dependency-ordered emit.
     """
     from tools.schema_migrate.loader import load_schema, load_views
-    from tools.schema_migrate.render import render_create_script_with_views
+    from tools.schema_migrate.render import render_create_script_with_views, resolve_dialect
 
     views = load_views(VIEWS_DIR)
     schema = load_schema(TABLES_DIR)
@@ -211,7 +214,7 @@ def test_views_emitted_after_views_they_reference() -> None:
     # Position of each "CREATE ... VIEW [dbo].[name]" in the script.
     pos = {name: sql.index(f"[dbo].[{name}]") for name in views}
     for name, vdoc in views.items():
-        definition = vdoc.get("view", {}).get("view_definition") or ""
+        definition = resolve_dialect(vdoc.get("view", {}).get("view_definition"), "mssql")
         for other in views:
             if other != name and re.search(rf"\b{re.escape(other)}\b", definition):
                 assert pos[other] < pos[name], (
@@ -276,3 +279,110 @@ def test_erd_html_contains_table_names(tmp_path: Path) -> None:
     assert found >= len(schema) // 2, (
         f"Only {found}/{len(schema)} table names found in ERD HTML"
     )
+
+
+# ---------------------------------------------------------------------------
+# Test 7: Committed docs and _generated.py are fresh (zero diff)
+# ---------------------------------------------------------------------------
+
+
+def test_generated_artifacts_match_committed_files(tmp_path: Path) -> None:
+    """Running generate_all_from_yaml must produce zero diff against committed docs and _generated.py."""
+    import difflib
+    import sys
+
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    from generate_from_yaml import generate_all_from_yaml
+
+    version = _schema_version()
+    docs_dir = tmp_path / "docs"
+    assets_dir = tmp_path / "assets"
+    sql_dir = tmp_path / "sql"
+    schemas_out = tmp_path / "_generated.py"
+
+    generate_all_from_yaml(
+        tables_dir=TABLES_DIR,
+        views_dir=VIEWS_DIR,
+        docs_dir=docs_dir,
+        assets_dir=assets_dir,
+        sql_dir=sql_dir,
+        platform="mssql",
+        version=version,
+        schemas_output=schemas_out,
+    )
+
+    pairs = [
+        (docs_dir / "tables.md", REPO_ROOT / "docs" / "reference" / "tables.md"),
+        (docs_dir / "views.md", REPO_ROOT / "docs" / "reference" / "views.md"),
+        (docs_dir / "valuesets.md", REPO_ROOT / "docs" / "reference" / "valuesets.md"),
+        (docs_dir / "erd.md", REPO_ROOT / "docs" / "reference" / "erd.md"),
+        (schemas_out, REPO_ROOT / "api" / "v1" / "schemas" / "_generated.py"),
+    ]
+    diffs: list[str] = []
+    for generated_path, committed_path in pairs:
+        gen_text = generated_path.read_text(encoding="utf-8")
+        com_text = committed_path.read_text(encoding="utf-8")
+        if gen_text != com_text:
+            diff = "".join(
+                difflib.unified_diff(
+                    com_text.splitlines(keepends=True),
+                    gen_text.splitlines(keepends=True),
+                    fromfile=str(committed_path.relative_to(REPO_ROOT)),
+                    tofile=f"generated/{generated_path.name}",
+                    n=2,
+                )
+            )
+            diffs.append(diff[:2000])
+
+    assert diffs == [], (
+        "Committed generated artifacts are stale — re-run scripts/generate_from_yaml.py:\n"
+        + "\n".join(diffs)
+    )
+
+
+# ---------------------------------------------------------------------------
+# Test 8: Committed SQL scripts are fresh, and each init script loads them
+# ---------------------------------------------------------------------------
+
+_INIT_SCRIPTS = {"mssql": REPO_ROOT / "sql" / "init.sql", "postgres": REPO_ROOT / "sql" / "init_postgres.sql"}
+
+
+def _without_timestamp(script: str) -> str:
+    return re.sub(r"^-- Generated: .*$", "", script, flags=re.MULTILINE)
+
+
+@pytest.mark.parametrize("platform", sorted(_INIT_SCRIPTS))
+def test_committed_sql_scripts_match_a_fresh_generation(tmp_path: Path, platform: str) -> None:
+    import sys
+
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    from generate_from_yaml import generate_all_from_yaml
+
+    version = _schema_version()
+    sql_dir = tmp_path / "sql"
+    generate_all_from_yaml(
+        tables_dir=TABLES_DIR,
+        views_dir=VIEWS_DIR,
+        docs_dir=tmp_path / "docs",
+        assets_dir=tmp_path / "assets",
+        sql_dir=sql_dir,
+        platform=platform,
+        version=version,
+    )
+
+    stale = []
+    for generated in sorted(sql_dir.glob(f"v{version}_*_{platform}.sql")):
+        committed = REPO_ROOT / "sql_generation_scripts" / generated.name
+        if not committed.exists() or _without_timestamp(committed.read_text(encoding="utf-8")) != _without_timestamp(
+            generated.read_text(encoding="utf-8")
+        ):
+            stale.append(generated.name)
+    assert stale == [], f"Re-run scripts/generate_from_yaml.py for {platform}: {stale} missing or stale"
+
+
+@pytest.mark.parametrize("platform", sorted(_INIT_SCRIPTS))
+def test_the_init_script_loads_this_versions_scripts(platform: str) -> None:
+    init = _INIT_SCRIPTS[platform].read_text(encoding="utf-8")
+    version = _schema_version()
+    loaded = re.findall(r"^(?::r|\\i) /sql_generation_scripts/(\S+)$", init, flags=re.MULTILINE)
+    assert loaded == [f"v{version}_{kind}_{platform}.sql" for kind in ("create", "seed", "security")]
