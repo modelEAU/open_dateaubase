@@ -58,7 +58,7 @@ def _make_user(password_hash: str, **overrides) -> dict:
 
 
 def _ensure_strong_secret(monkeypatch: pytest.MonkeyPatch) -> str:
-    secret = "test-secret-key-with-at-least-32-characters-for-sec08"
+    secret = "test-secret-key-with-at-least-32-characters-for-sec08"  # gitleaks:allow
     monkeypatch.setattr(settings, "auth_secret", secret)
     return secret
 

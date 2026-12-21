@@ -416,7 +416,7 @@ function New-SelfSignedNginxCert {
         # not resolve GetRSAPrivateKey() as an instance-method call on
         # X509Certificate2 the way pwsh 7 does.
         $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
-        $keyPem = "-----BEGIN PRIVATE KEY-----`n" +
+        $keyPem = "-----BEGIN PRIVATE KEY-----`n" +  # gitleaks:allow
             [Convert]::ToBase64String(
                 $rsa.ExportPkcs8PrivateKey(),
                 [Base64FormattingOptions]::InsertLineBreaks

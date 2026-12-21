@@ -9,7 +9,7 @@ import pytest
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-os.environ.setdefault("APP_AUTH_SECRET", "test-secret-key-with-at-least-32-characters-for-tests")
+os.environ.setdefault("APP_AUTH_SECRET", "test-secret-key-with-at-least-32-characters-for-tests")  # gitleaks:allow
 
 import api.database as database  # noqa: E402
 from api.database import get_db, transaction  # noqa: E402
