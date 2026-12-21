@@ -11,6 +11,8 @@ from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
 
+from tests.app.explore_context import patch_empty_context
+
 from tests.app.test_explore_lab import (
     _CHANNEL,
     DATA,
@@ -50,6 +52,7 @@ _EVENTS = [
 
 def _run(events: list[dict]):
     with ExitStack() as stack:
+        patch_empty_context(stack)
         _patches(stack)
         stack.enter_context(patch(f"{DATA}.get_stream_pedigree", return_value=_PEDIGREE))
         query = stack.enter_context(

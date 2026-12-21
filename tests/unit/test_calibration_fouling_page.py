@@ -130,7 +130,7 @@ def test_all_plots_render_in_both_modes():
         "calfoul_error", "calfoul_scatter", "calfoul_tukey", "calfoul_fouling",
         "calfoul_parameters", "calfoul_reconstruction",
     ]
-    at.radio[0].set_value("Fouling drift").run()
+    at, _ = _run(interact=lambda at: at.radio[0].set_value("Fouling drift").run())
     assert not at.exception
 
 

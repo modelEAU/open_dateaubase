@@ -17,6 +17,8 @@ from unittest.mock import patch
 import yaml
 from streamlit.testing.v1 import AppTest
 
+from tests.app.explore_context import patch_empty_context
+
 from app.api_client import APIError
 from app.pages import explore
 
@@ -86,6 +88,7 @@ _PROVENANCE = {
 
 
 def _patches(stack: ExitStack) -> None:
+    patch_empty_context(stack)
     stack.enter_context(patch(f"{MOD}.list_analysis_series_lookup", return_value=[]))
     stack.enter_context(patch(f"{MOD}.list_deployment_traces_lookup", return_value=[_DT5]))
     stack.enter_context(patch(f"{DATA}.get_channel_timeseries", return_value=_TS))

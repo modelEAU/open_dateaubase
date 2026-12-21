@@ -20,6 +20,8 @@ from streamlit.testing.v1 import AppTest
 
 from app.components.sheet_block import extract_block, read_grids
 
+pytestmark = pytest.mark.usefixtures("empty_sheet_lookups")
+
 REPO = Path(__file__).resolve().parents[2]
 FIXTURE = REPO / "data" / "sample_data" / "CentrEau-COVID_Resultats_Quebec_2022.xlsx"
 SHEET = "QC Data Daily Samples (McGill)"
