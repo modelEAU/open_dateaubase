@@ -18,28 +18,23 @@ Protocol for running the stack and confirming the app works for real. Pair with
 
 ## Bring up the stack
 
-`init.sql` (run by the `init` compose profile) loads schema + vocabulary +
-`seed_fixtures.sql` only. The demo data lives in `sql/seed_demo.sql` and must be applied
-**on top** — it provides the `TEST_`-prefixed Site / ProcessUnit / Campaign / LabPanel
-rows the browser tests rely on.
+`init.sql` (run by `db-init`) loads the schema and vocabulary only. The demo data
+— the `TEST_`-prefixed Site / ProcessUnit / Campaign / LabPanel rows the browser
+tests rely on — is entered through the API by `python -m open_dateaubase.demo`,
+which first sets the install up as organization `modelEAU`.
 
 Use the helper:
 
 ```bash
-scripts/dev_stack.sh up      # db + init.sql + seed_demo.sql + api(8000) + app(8501)
+scripts/dev_stack.sh up      # db + init.sql + api(8000) + demo data + app(8501)
 scripts/dev_stack.sh down    # tear everything down
 ```
 
-Or manually:
+Or the full compose stack, whose `demo-loader` service does the same and writes
+a service token to `uploads/.dev_service_token` for the app's dev auto-login:
 
 ```bash
-docker compose up -d db
-docker compose --profile init up db-init        # runs sql/init.sql, waits, exits
-# apply demo data (depends on vocabulary + fixtures already loaded by init.sql):
-docker compose exec -T db /opt/mssql-tools/bin/sqlcmd \
-  -S localhost,1433 -U SA -P 'StrongPwd123!' -b -I < sql/seed_demo.sql
-uv run uvicorn api.main:app --reload &                # API at :8000
-uv run streamlit run app/Home.py &                    # app at :8501
+docker compose down -v && docker compose up --build -d
 ```
 
 App: <http://localhost:8501>  ·  API docs: <http://localhost:8000/docs>

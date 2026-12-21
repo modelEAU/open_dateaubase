@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import streamlit as st
 
@@ -13,6 +14,7 @@ from app.api_client import (
     complete_setup,
     get_me,
     list_my_orgs,
+    load_demo_data,
     login,
     setup_needed,
 )
@@ -22,6 +24,17 @@ from app.api_client import switch_org as api_switch_org
 # Session keys that outlive an organization switch; everything else belongs to
 # the organization being left.
 _SESSION_KEYS = ("authenticated", "access_token", "user", "_dev_auto_login_attempted", "_dev_auto_login_disabled")
+
+def service_token() -> str | None:
+    """The service token from ``API_SERVICE_TOKEN``, else from the file ``API_SERVICE_TOKEN_FILE`` names."""
+    token = os.getenv("API_SERVICE_TOKEN")
+    if token:
+        return token
+    path = os.getenv("API_SERVICE_TOKEN_FILE")
+    if path and Path(path).is_file():
+        return Path(path).read_text().strip() or None
+    return None
+
 
 def _ensure_auth_state() -> None:
     st.session_state.setdefault("authenticated", False)
@@ -37,7 +50,7 @@ def _ensure_auth_state() -> None:
         and not st.session_state["_dev_auto_login_disabled"]
     ):
         st.session_state["_dev_auto_login_attempted"] = True
-        dev_token = os.getenv("API_SERVICE_TOKEN")
+        dev_token = service_token()
         try:
             if not dev_token:
                 raise APIError(401, "No service token configured.")
@@ -309,10 +322,12 @@ def _show_setup_wizard() -> None:
                     last_name=last_name.strip(),
                     password=password,
                     org_name=org_name,
-                    load_demo=load_demo,
                 )
                 st.session_state["_set_up"] = True
                 _complete_auth(auth_response)
+                if load_demo:
+                    with st.spinner("Loading the demo data…"):
+                        load_demo_data(auth_response["access_token"])
                 st.rerun()
             except APIError as e:
                 st.error(e.message)

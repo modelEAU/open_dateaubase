@@ -102,7 +102,6 @@ class SetupIn(BaseModel):
     last_name: str = Field(min_length=1, max_length=100)
     password: str = Field(min_length=8, max_length=255)
     org_name: str = Field(min_length=1, max_length=255)
-    load_demo: bool = False
 
 
 class SetupStatus(BaseModel):

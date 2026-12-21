@@ -6,8 +6,8 @@
 
 .DESCRIPTION
     Creates a new SQL Server 2025 database with the name you choose, applies the
-    v2.0.0 full baseline schema and vocabulary seed, and optionally loads demo
-    seed data and installs SQL Agent backup jobs.
+    v2.0.0 full baseline schema and vocabulary seed, and optionally installs
+    SQL Agent backup jobs.
 
     Re-running is safe: the script exits early if the database already exists
     unless -Force is specified.
@@ -25,7 +25,7 @@
 
 .PARAMETER Environment
     Target environment: 'staging' or 'production'. Drives the default database
-    name and gates dev/demo seed data (which is blocked for both tiers).
+    name.
 
 .PARAMETER DatabaseName
     Name for the new database. Defaults to the environment profile's name
@@ -50,13 +50,6 @@
     Base directory for SQL Agent backup jobs.
     Subdirectories <DatabaseName>\full\, diff\, log\ are created automatically.
     Default: C:\Backups
-
-.PARAMETER WithSeedData
-    Load dev/demo seed data after schema creation:
-    - sql/seed_fixtures.sql  (sample procedures, TEST_ watershed + lab)
-    - sql/seed_demo.sql      (TEST_ site, process units, campaigns, lab panels)
-    Intended for local Docker dev only. BLOCKED for both -Environment staging
-    and production (the script throws if this flag is combined with them).
 
 .PARAMETER WithBackupJobs
     Install SQL Agent backup jobs (weekly full, daily diff, 4-hour log, daily cleanup).
@@ -120,7 +113,6 @@ param(
     [string]$BackupDir   = 'C:\Backups',
     [string]$SqlCmdPath  = '',
 
-    [switch]$WithSeedData,
     [switch]$WithBackupJobs,
     [switch]$Force
 )
@@ -139,18 +131,6 @@ Import-Module (Join-Path $scriptDir 'EnvironmentProfiles.psm1') -Force
 $envProfile = Get-EnvironmentProfile -Environment $Environment
 if ([string]::IsNullOrWhiteSpace($DatabaseName)) {
     $DatabaseName = $envProfile.DatabaseName
-}
-
-# Guard: dev/demo seed data is never loaded into a staging or production tier.
-# The TEST_ watershed, demo site, sample procedures and lab panels are for the
-# local Docker dev environment only.
-if ($WithSeedData -and -not $envProfile.AllowSeedData) {
-    throw @"
-Refusing to load dev/demo seed data into the '$Environment' environment.
-Seed data (sql\seed_fixtures.sql, sql\seed_demo.sql — TEST_ watershed, demo
-site, sample panels) is for local Docker dev only.
-Re-run without -WithSeedData.
-"@
 }
 
 # ---------------------------------------------------------------------------
@@ -259,21 +239,6 @@ Invoke-SqlScript @invokeParams `
 Invoke-SqlScript @invokeParams `
     -ScriptPath  (Join-Path $InstallDir 'sql_generation_scripts\v2.0.0_seed_mssql.sql') `
     -Description 'Vocabulary seed v2.0.0'
-
-# ---------------------------------------------------------------------------
-# Optional: dev/demo seed data (local dev only; omit for staging + production)
-# ---------------------------------------------------------------------------
-
-if ($WithSeedData) {
-    Write-DbStep 'Loading dev seed data...'
-    Invoke-SqlScript @invokeParams `
-        -ScriptPath  (Join-Path $InstallDir 'sql\seed_fixtures.sql') `
-        -Description 'Fixture seed (procedures, TEST_ watershed + lab)'
-
-    Invoke-SqlScript @invokeParams `
-        -ScriptPath  (Join-Path $InstallDir 'sql\seed_demo.sql') `
-        -Description 'Demo seed (TEST_ site, process units, campaigns, lab panels)'
-}
 
 # ---------------------------------------------------------------------------
 # Set recovery model to FULL and seed the log chain

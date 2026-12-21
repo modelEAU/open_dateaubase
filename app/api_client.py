@@ -1577,9 +1577,7 @@ def setup_needed() -> bool:
     return _api.setup.needed()
 
 
-def complete_setup(
-    code: str, email: str, first_name: str, last_name: str, password: str, org_name: str, load_demo: bool
-) -> dict:
+def complete_setup(code: str, email: str, first_name: str, last_name: str, password: str, org_name: str) -> dict:
     """Create the install's first platform admin and organization."""
     return _api.setup.complete(
         code=code,
@@ -1588,8 +1586,15 @@ def complete_setup(
         last_name=last_name,
         password=password,
         org_name=org_name,
-        load_demo=load_demo,
     )
+
+
+def load_demo_data(access_token: str) -> bool:
+    """Enter the demo data into the organization the token is signed in to; False if already there."""
+    from open_dateaubase import demo
+
+    with DateaubaseClient(settings.API_BASE_URL, token=access_token, timeout=120.0) as client:
+        return demo.load(client)
 
 
 def login(email: str, password: str) -> dict:

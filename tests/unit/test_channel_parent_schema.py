@@ -3,7 +3,7 @@
 A Status, Alarm or Uncertainty channel names the Value channel it is emitted
 alongside. Derivation is recorded by ProducedByStep_ID and ProcessingLineage,
 never by a parent. The database enforces both; these tests pin the dictionary
-and the DDL generated from it, and that no writer or seed breaks the rule.
+and the DDL generated from it, and that no writer breaks the rule.
 """
 
 from __future__ import annotations
@@ -75,11 +75,6 @@ def test_rules_are_in_the_generated_ddl(ddl):
         "REFERENCES [dbo].[Channel] ([Stream_ID], [SignalInterface_ID], [ChannelKind_ID])"
     ) in ddl
     assert "FK_Channel_ParentChannel_ID" not in ddl
-
-
-def test_demo_seed_gives_derived_channels_no_parent():
-    seed = (_ROOT / "sql" / "seed_demo.sql").read_text()
-    assert "ParentChannel_ID" not in seed
 
 
 def test_derived_channel_writer_records_lineage_not_a_parent():
@@ -163,12 +158,6 @@ def test_derived_outputs_are_identified_by_step_parameter_and_kind(ddl):
 
 def test_a_step_consumes_a_stream_once(ddl):
     assert "CONSTRAINT [UQ_ProcessingLineage_StepStream] UNIQUE ([ProcessingStep_ID], [Stream_ID])" in ddl
-
-
-def test_demo_seed_gives_derived_channels_no_tag():
-    seed = (_ROOT / "sql" / "seed_demo.sql").read_text()
-    inserts = re.findall(r"INSERT INTO \[dbo\]\.\[Channel\][^;]*?VALUES \(@CH_(?:Clean|Smooth|Recon), NULL, (\w+)", seed, re.S)
-    assert inserts == ["NULL", "NULL", "NULL"]
 
 
 def test_a_derived_channel_cannot_be_provisioned_without_its_step():

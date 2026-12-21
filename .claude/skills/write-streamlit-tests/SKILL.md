@@ -86,7 +86,7 @@ def _run(seed: dict | None = None):
 
 - Mark with `@pytest.mark.browser`; use the `page` and `base_url` fixtures from
   `tests/e2e/conftest.py` (auto-skips when the stack is down).
-- Drive against seeded demo data (`sql/seed_demo.sql`, `TEST_`-prefixed rows). Select by
+- Drive against the demo data (`src/open_dateaubase/demo/`, `TEST_`-prefixed rows). Select by
   visible text / test ids; prefer `get_by_role`/`get_by_text`.
 - Keep these as thin smoke checks (page loads, key flow completes), not exhaustive logic
   coverage — that belongs in AppTest.

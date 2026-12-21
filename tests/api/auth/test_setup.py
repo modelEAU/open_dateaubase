@@ -61,9 +61,8 @@ def fresh(monkeypatch, tmp_path):
         patch.object(setup, "_uninitialized", uninitialized),
         patch.object(setup, "AuthService", return_value=service),
         patch.object(setup, "AuditRepository") as audit,
-        patch.object(setup, "load_demo") as load_demo,
     ):
-        yield {"uninitialized": uninitialized, "service": service, "audit": audit, "load_demo": load_demo}
+        yield {"uninitialized": uninitialized, "service": service, "audit": audit}
 
 
 def _read_code_file() -> tuple[Path, str]:
@@ -114,24 +113,11 @@ def test_correct_code_sets_up_once_and_audits(fresh, caplog):
     fresh["service"].set_up.assert_called_once_with(
         email="root@example.com", first_name="Root", last_name="Admin", password="password123", org_name="Acme Water"
     )
-    fresh["load_demo"].assert_not_called()
     assert fresh["audit"].return_value.log.call_args.kwargs["action"] == "SETUP_COMPLETE"
     # Spent: the wizard is gone, the bootstrap file is removed, and the code no longer works.
     assert not path.exists()
     assert client.get("/api/v1/setup").status_code == 404
     assert client.post("/api/v1/setup", json={**BODY, "code": code}).status_code == 404
-
-
-def test_demo_data_loads_when_asked(fresh, caplog):
-    caplog.set_level(logging.WARNING, logger=setup.logger.name)
-    client = TestClient(app)
-    client.get("/api/v1/setup")
-    _, code = _read_code_file()
-
-    resp = client.post("/api/v1/setup", json={**BODY, "code": code, "load_demo": True})
-
-    assert resp.status_code == 201
-    fresh["load_demo"].assert_called_once()
 
 
 def test_install_with_an_organization_has_no_setup(fresh, caplog):

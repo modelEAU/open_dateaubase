@@ -35,7 +35,6 @@ class SetupResource(_Resource):
         last_name: str,
         password: str,
         org_name: str,
-        load_demo: bool,
     ) -> dict[str, Any]:
         body = {
             "code": code,
@@ -44,7 +43,6 @@ class SetupResource(_Resource):
             "last_name": last_name,
             "password": password,
             "org_name": org_name,
-            "load_demo": load_demo,
         }
         return self._request("POST", "/setup", json=body)
 

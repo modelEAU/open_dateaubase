@@ -36,8 +36,6 @@ RUN uv sync --package open-dateaubase --extra api
 COPY api/ ./api/
 # The schema version the API reports and checks
 COPY schema_dictionary/version.yaml ./schema_dictionary/version.yaml
-# Demo data the first-run setup can load
-COPY sql/seed_demo.sql ./sql/seed_demo.sql
 
 ENV PATH="/app/.venv/bin:$PATH"
 

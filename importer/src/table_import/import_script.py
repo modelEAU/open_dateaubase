@@ -197,6 +197,17 @@ def _get_file_values(
     return combiner.values
 
 
+def _service_token() -> str | None:
+    """The service token from ``API_SERVICE_TOKEN``, else from the file ``API_SERVICE_TOKEN_FILE`` names."""
+    token = os.environ.get("API_SERVICE_TOKEN")
+    if token:
+        return token
+    path = os.environ.get("API_SERVICE_TOKEN_FILE")
+    if path and Path(path).is_file():
+        return Path(path).read_text().strip() or None
+    return None
+
+
 def main(settings: config.Config, dry_run: bool = False) -> None:
     """Import sensor data from all configured sources via the REST API.
 
@@ -209,7 +220,7 @@ def main(settings: config.Config, dry_run: bool = False) -> None:
     """
     print(datetime.now())
     api_conf = settings.api_config
-    api_token = os.environ.get("API_SERVICE_TOKEN")
+    api_token = _service_token()
 
     # Optional wall-clock budget so a slow source (e.g. a large file share) can
     # never run past the scheduled-task time limit and leave a zombie task:

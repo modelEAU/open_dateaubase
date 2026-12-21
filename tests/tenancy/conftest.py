@@ -23,6 +23,7 @@ from api.config import settings  # noqa: E402
 from api.dialect import Connection  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.pool import NullPool  # noqa: E402
+from tests.demo_install import load_demo_install  # noqa: E402
 from tests.tenancy.test_migration import _run  # noqa: E402
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -32,14 +33,6 @@ _SCHEMA_VERSION = str(
 _SCHEMA_SCRIPTS = [
     _ROOT / "sql_generation_scripts" / f"v{_SCHEMA_VERSION}_{part}_mssql.sql"
     for part in ("create", "seed", "security")
-]
-_INIT_SCRIPTS = [
-    _ROOT / "sql_generation_scripts" / f"v{_SCHEMA_VERSION}_create_mssql.sql",
-    _ROOT / "sql_generation_scripts" / f"v{_SCHEMA_VERSION}_seed_mssql.sql",
-    _ROOT / "sql" / "seed_demo.sql",
-    _ROOT / "sql" / "seed_presentation.sql",
-    _ROOT / "sql" / "seed_calibration_demo.sql",
-    _ROOT / "sql_generation_scripts" / f"v{_SCHEMA_VERSION}_security_mssql.sql",
 ]
 
 _SAFE_TEST_DB_RE = re.compile(r"^(test_|scratch_|records_|migration_)[A-Za-z0-9_]+$")
@@ -104,14 +97,14 @@ def pytest_collection_modifyitems(items):
 
 
 @pytest.fixture(scope="session")
-def scratch_tenancy_db() -> Iterator[str]:
-    """Session-scoped seeded scratch database (current schema version) for tenancy tests."""
+def scratch_tenancy_db(tmp_path_factory) -> Iterator[str]:
+    """Session-scoped scratch database (current schema version) holding the demo organization."""
     master_str = _ensure_mssql_reachable()
     scratch_name = assert_safe_test_db(f"scratch_tenancy_{uuid.uuid4().hex[:8]}")
 
     master = pyodbc.connect(master_str, autocommit=True)
     created = False
-    original_db_name = settings.db_name
+    original_db_name, original_upload_dir = settings.db_name, settings.upload_dir
     try:
         master.execute(f"CREATE DATABASE [{scratch_name}]")
         created = True
@@ -121,20 +114,22 @@ def scratch_tenancy_db() -> Iterator[str]:
         assert_safe_test_db(_extract_db_name(scratch_conn_str))
         conn = pyodbc.connect(scratch_conn_str, autocommit=True)
         try:
-            for script in _INIT_SCRIPTS:
+            for script in _SCHEMA_SCRIPTS:
                 _run(conn, script)
         finally:
             conn.close()
 
         _dispose_api_engine()
         settings.db_name = scratch_name
+        settings.upload_dir = str(tmp_path_factory.mktemp("uploads") / "images")
         assert_safe_test_db(settings.db_name)
         live_conn_str = database._build_odbc_str()
         assert_safe_test_db(_extract_db_name(live_conn_str))
+        load_demo_install()
         yield live_conn_str
     finally:
         _dispose_api_engine()
-        settings.db_name = original_db_name
+        settings.db_name, settings.upload_dir = original_db_name, original_upload_dir
         try:
             if created:
                 master.execute(f"ALTER DATABASE [{scratch_name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE")
@@ -182,14 +177,13 @@ def two_orgs(odbc_str):
 
 @pytest.fixture
 def demo_org(odbc_str) -> int:
-    """The organization the demo seed lands in."""
+    """The organization the demo data lands in."""
     assert_safe_test_db(_extract_db_name(odbc_str))
     assert_safe_test_db(settings.db_name)
     raw = pyodbc.connect(odbc_str, autocommit=True)
     row = raw.execute("SELECT Organization_ID FROM dbo.Organization WHERE Name = N'modelEAU'").fetchone()
     raw.close()
-    if row is None:
-        pytest.skip("demo seed not loaded")
+    assert row is not None, "the scratch database holds the demo organization"
     return row[0]
 
 

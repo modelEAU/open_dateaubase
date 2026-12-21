@@ -83,7 +83,6 @@ as the administrator.
 
 | Flag | Purpose |
 |------|---------|
-| `-WithSeedData` | Load dev/demo data (TEST_ watershed, demo site, sample panels). **Blocked for `staging` and `production`** — the script throws if combined with either. Local Docker dev only. |
 | `-WithBackupJobs` | Install SQL Agent backup schedule. Requires Standard/Enterprise. |
 | `-Force` | Drop and recreate an existing database. **Destroys all data.** |
 | `-WindowsAuth` | Use Windows Authentication instead of a SQL login. |

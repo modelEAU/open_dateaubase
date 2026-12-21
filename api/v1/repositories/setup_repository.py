@@ -14,11 +14,3 @@ def is_uninitialized(conn: Connection) -> bool:
     cursor.close()
     return row[0] == 1
 
-
-def load_demo_sql(conn: Connection, sql_text: str) -> None:
-    """Execute the demo seed SQL batch on ``conn``."""
-    cursor = conn.cursor()
-    cursor.execute(sql_text)
-    while cursor.nextset():
-        pass
-    cursor.close()

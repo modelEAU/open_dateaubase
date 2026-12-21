@@ -2,103 +2,22 @@
 
 from __future__ import annotations
 
-import re
 import uuid
 from datetime import datetime, timedelta
-from pathlib import Path
 
 import pyodbc
 import pytest
-import yaml
 from fastapi.testclient import TestClient
 
 from api import database
-from api.config import settings
 from api.main import app
 from api.v1.services.auth_service import AuthService
 from tests.tenancy.conftest import add_login, remove_memberships
-from tests.tenancy.test_migration import _run
 
 pytestmark = pytest.mark.no_auth_override
 
 TOKENS = AuthService(None)
 PASSWORD = "correct-horse-battery"
-_REPO_ROOT = Path(__file__).resolve().parents[2]
-_SAFE_DB_RE = re.compile(r"^(test_|scratch_|records_|migration_)[A-Za-z0-9_]+$")
-
-
-def _dispose_api_engine() -> None:
-    if database._engine is not None:
-        database._engine.dispose()
-        database._engine = None
-
-
-@pytest.fixture(scope="module")
-def odbc_str():
-    """Ensure tenancy tests in this module always run against an ephemeral scratch DB."""
-    if not settings.db_host:
-        pytest.skip("DB_HOST not configured")
-
-    if _SAFE_DB_RE.match(settings.db_name or ""):
-        conn_str = database._build_odbc_str()
-        try:
-            pyodbc.connect(conn_str, timeout=3).close()
-        except pyodbc.Error as exc:
-            sqlstate = str(exc.args[0]) if exc.args else ""
-            if sqlstate == "28000" or "18456" in str(exc) or "Login failed" in str(exc):
-                raise
-            pytest.skip(f"SQL Server unreachable: {exc}")
-        yield conn_str
-        return
-
-    master_str = re.sub(r"DATABASE=[^;]*;", "DATABASE=master;", database._build_odbc_str(), flags=re.IGNORECASE)
-    try:
-        master = pyodbc.connect(master_str, autocommit=True, timeout=3)
-    except pyodbc.Error as exc:
-        sqlstate = str(exc.args[0]) if exc.args else ""
-        if sqlstate == "28000" or "18456" in str(exc) or "Login failed" in str(exc):
-            raise
-        pytest.skip(f"SQL Server unreachable: {exc}")
-
-    scratch_name = f"scratch_campaign_guests_{uuid.uuid4().hex[:8]}"
-    assert _SAFE_DB_RE.match(scratch_name)
-    original_db_name = settings.db_name
-    created = False
-    try:
-        master.execute(f"CREATE DATABASE [{scratch_name}]")
-        created = True
-        scratch_conn_str = re.sub(
-            r"DATABASE=[^;]*;", f"DATABASE={scratch_name};", master_str, flags=re.IGNORECASE
-        )
-        version = yaml.safe_load((_REPO_ROOT / "schema_dictionary" / "version.yaml").read_text())["schema_version"]
-        scripts = [
-            _REPO_ROOT / "sql_generation_scripts" / f"v{version}_create_mssql.sql",
-            _REPO_ROOT / "sql_generation_scripts" / f"v{version}_seed_mssql.sql",
-            _REPO_ROOT / "sql" / "seed_demo.sql",
-            _REPO_ROOT / "sql" / "seed_presentation.sql",
-            _REPO_ROOT / "sql" / "seed_calibration_demo.sql",
-            _REPO_ROOT / "sql_generation_scripts" / f"v{version}_security_mssql.sql",
-        ]
-        conn = pyodbc.connect(scratch_conn_str, autocommit=True)
-        try:
-            for script in scripts:
-                _run(conn, script)
-        finally:
-            conn.close()
-
-        _dispose_api_engine()
-        settings.db_name = scratch_name
-        live_conn_str = database._build_odbc_str()
-        yield live_conn_str
-    finally:
-        _dispose_api_engine()
-        settings.db_name = original_db_name
-        try:
-            if created:
-                master.execute(f"ALTER DATABASE [{scratch_name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE")
-                master.execute(f"DROP DATABASE [{scratch_name}]")
-        finally:
-            master.close()
 
 
 @pytest.fixture

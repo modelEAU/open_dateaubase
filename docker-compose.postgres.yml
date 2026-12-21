@@ -25,8 +25,6 @@ services:
   db-init:
     image: postgres:17
     platform: !reset null
-    environment: !override
-      SEED_DEMO: ${SEED_DEMO:-1}   # SEED_DEMO=0: a new install with no organization, opening on setup
     volumes: !override
       - ./sql:/sql
       - ./sql_generation_scripts:/sql_generation_scripts
@@ -53,17 +51,9 @@ services:
         fi
 
         echo "Running init_postgres.sql..."
-        psql -q -v ON_ERROR_STOP=1 -v seed_demo="$$SEED_DEMO" -f /sql/init_postgres.sql
+        psql -q -v ON_ERROR_STOP=1 -f /sql/init_postgres.sql
         psql -q -v ON_ERROR_STOP=1 -v login="$$DB_USER" -v password="$$DB_PASSWORD" -f /sql/api_login_postgres.sql
 
-        # Dev auto-login: register API_SERVICE_TOKEN as a service token of the demo organization.
-        if [ -n "$${API_SERVICE_TOKEN:-}" ]; then
-          psql -q -v ON_ERROR_STOP=1 -v token="$$API_SERVICE_TOKEN" <<'SQL'
-        INSERT INTO dbo."ServiceToken" ("Organization_ID", "Label", "TokenHash")
-        SELECT "Organization_ID", 'dev auto-login', encode(sha256(convert_to(:'token', 'UTF8')), 'hex')
-        FROM dbo."Organization" WHERE "Name" = 'modelEAU';
-        SQL
-        fi
         echo "Done."
 
   api:

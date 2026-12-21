@@ -29,8 +29,6 @@ from ..services.auth_service import AuthService
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-DEMO_SEED = Path(__file__).resolve().parents[3] / "sql" / "seed_demo.sql"
-
 # ponytail: the code lives in this process; several API workers would each write their own.
 _code: str | None = None
 _done = False
@@ -93,11 +91,6 @@ def _require_code() -> str:
     return code
 
 
-def load_demo(conn) -> None:
-    """Load the demo data into the organization ``conn`` is stamped with."""
-    setup_repository.load_demo_sql(conn, DEMO_SEED.read_text(encoding="utf-8"))
-
-
 @router.get("", response_model=SetupStatus)
 def setup_status():
     """Whether this install still needs setting up; 404 once it is."""
@@ -129,14 +122,12 @@ def complete_setup(body: SetupIn):
                     password=body.password,
                     org_name=body.org_name,
                 )
-                if body.load_demo:
-                    load_demo(tx)
                 AuditRepository(tx).log(
                     action="SETUP_COMPLETE",
                     resource_type="Organization",
                     user_id=result["user"]["user_id"],
                     resource_id=str(result["org_id"]),
-                    details={"name": body.org_name, "demo": body.load_demo},
+                    details={"name": body.org_name},
                 )
         except IntegrityViolation as exc:
             if exc.kind != "unique":

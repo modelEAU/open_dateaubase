@@ -1,8 +1,9 @@
 """Real scratch-DB API endpoint tests (zero repository/service mocks).
 
-Spins up a disposable ``scratch_api_<hex>`` database loaded with the v2.8.0
-schema, vocabulary seeds, demo/presentation/calibration seeds, and RLS policy,
-then exercises FastAPI endpoints through ``TestClient(app, raise_server_exceptions=True)``.
+Spins up a disposable ``scratch_api_<hex>`` database holding the schema,
+vocabulary and row-level security, sets it up through the API with the demo
+data, then exercises FastAPI endpoints through
+``TestClient(app, raise_server_exceptions=True)``.
 """
 
 from __future__ import annotations
@@ -20,8 +21,7 @@ pyodbc = pytest.importorskip("pyodbc")
 from api import database  # noqa: E402
 from api.config import settings  # noqa: E402
 from api.main import app  # noqa: E402
-from api.v1.repositories.auth_repository import AuthRepository  # noqa: E402
-from api.v1.services.auth_service import AuthService  # noqa: E402
+from tests.demo_install import load_demo_install  # noqa: E402
 
 pytestmark = [pytest.mark.db, pytest.mark.no_auth_override]
 
@@ -34,9 +34,6 @@ _SCHEMA_VERSION = str(
 _SQL_SCRIPTS = [
     ROOT / "sql_generation_scripts" / f"v{_SCHEMA_VERSION}_create_mssql.sql",
     ROOT / "sql_generation_scripts" / f"v{_SCHEMA_VERSION}_seed_mssql.sql",
-    ROOT / "sql" / "seed_demo.sql",
-    ROOT / "sql" / "seed_presentation.sql",
-    ROOT / "sql" / "seed_calibration_demo.sql",
     ROOT / "sql_generation_scripts" / f"v{_SCHEMA_VERSION}_security_mssql.sql",
 ]
 
@@ -61,8 +58,8 @@ def _run_sql_script(conn, path: Path) -> None:
 
 
 @pytest.fixture(scope="module")
-def scratch_api_env():
-    """Create, seed, configure, and tear down a disposable scratch_api_<hex> DB."""
+def scratch_api_env(tmp_path_factory):
+    """Create, load, configure, and tear down a disposable scratch_api_<hex> DB."""
     if not settings.db_host:
         pytest.skip("DB_HOST not configured")
 
@@ -96,7 +93,7 @@ def scratch_api_env():
     )
 
     master = pyodbc.connect(master_odbc, autocommit=True)
-    original_db_name = settings.db_name
+    original = settings.db_name, settings.upload_dir
 
     try:
         master.execute(f"CREATE DATABASE [{scratch_name}]")
@@ -104,8 +101,19 @@ def scratch_api_env():
         try:
             for script in _SQL_SCRIPTS:
                 _run_sql_script(seed_conn, script)
+        finally:
+            seed_conn.close()
 
-            # Query seeded OrgId and representative IDs for endpoint tests.
+        if database._engine is not None:
+            database._engine.dispose()
+            database._engine = None
+        settings.db_name = scratch_name
+        settings.upload_dir = str(tmp_path_factory.mktemp("uploads") / "images")
+        token = load_demo_install()
+
+        seed_conn = pyodbc.connect(scratch_odbc, autocommit=True)
+        try:
+            # Query the demo OrgId and representative IDs for endpoint tests.
             org_id = seed_conn.execute(
                 "SELECT [Organization_ID] FROM [dbo].[Organization] WHERE [Name] = N'modelEAU'"
             ).fetchone()[0]
@@ -148,36 +156,12 @@ def scratch_api_env():
         finally:
             seed_conn.close()
 
-        # Point API engine at scratch DB and create a real platform-admin user + JWT.
-        if database._engine is not None:
-            database._engine.dispose()
-            database._engine = None
-        settings.db_name = scratch_name
-
-        auth_conn = database.get_connection()
-        try:
-            with database.transaction(auth_conn) as tx:
-                repo = AuthRepository(tx)
-                svc = AuthService(repo)
-                user = repo.create_user(
-                    email="scratch-admin@test.modeleau.ca",
-                    first_name="Scratch",
-                    last_name="Admin",
-                    password_hash=svc._hash_password("ScratchPass!123"),
-                )
-                repo.grant_platform_admin(user["user_id"])
-                repo.enter_org(ids["org_id"])
-                repo.join_org(user, ids["org_id"], "admin")
-                token = svc._generate_token(user, ids["org_id"])
-        finally:
-            auth_conn.close()
-
         yield {"db_name": scratch_name, "token": token, "ids": ids}
     finally:
         if database._engine is not None:
             database._engine.dispose()
             database._engine = None
-        settings.db_name = original_db_name
+        settings.db_name, settings.upload_dir = original
         try:
             master.execute(
                 f"IF DB_ID(N'{scratch_name}') IS NOT NULL "
