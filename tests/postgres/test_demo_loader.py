@@ -7,6 +7,7 @@ from collections.abc import Iterator
 
 import psycopg
 import pytest
+from psycopg import sql
 from fastapi.testclient import TestClient
 
 from api import database
@@ -58,7 +59,14 @@ def _counts(install: dict, org_id: int) -> dict[str, int]:
     """Rows per demo table that the organization sees through row-level security."""
     with psycopg.connect(**install) as conn:
         conn.execute("SELECT set_config('app.org_id', %s, false)", (str(org_id),))
-        return {t: conn.execute(f'SELECT COUNT(*) FROM "dbo"."{t}"').fetchone()[0] for t in COUNTED}
+        counts = {}
+        for table in COUNTED:
+            row = conn.execute(
+                sql.SQL("SELECT COUNT(*) FROM {}").format(sql.Identifier("dbo", table))
+            ).fetchone()
+            assert row is not None
+            counts[table] = row[0]
+        return counts
 
 
 @pytest.fixture(scope="module")
