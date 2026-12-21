@@ -526,6 +526,21 @@ class TestViewRules:
         ]
         assert "REFERENCING OLD TABLE AS deleted\n" in stmts[4]
 
+    def test_postgres_takes_a_guards_locks_before_reading_the_view(self):
+        rule = _ruled_view(
+            "vw_Bad",
+            [{"table": "T", "events": ["insert"], "match": ["K"], "lock": {"postgres": "PERFORM 1 FROM a FOR SHARE;\nPERFORM 2;"}}],
+        )
+        fn = render_view_triggers("vw_Bad", rule, "postgres")[0]
+        assert "    IF TG_OP <> 'DELETE' THEN\n        PERFORM 1 FROM a FOR SHARE;\n        PERFORM 2;\n        IF EXISTS" in fn
+
+    def test_a_postgres_lock_leaves_sql_server_alone(self):
+        locked = _ruled_view(
+            "vw_Bad", [{"table": "T", "events": ["insert"], "match": ["K"], "lock": {"postgres": "PERFORM 1;"}}]
+        )
+        plain = _ruled_view("vw_Bad", [{"table": "T", "events": ["insert"], "match": ["K"]}])
+        assert render_view_triggers("vw_Bad", locked, "mssql") == render_view_triggers("vw_Bad", plain, "mssql")
+
     def test_a_view_without_a_rule_has_no_triggers(self):
         assert render_view_triggers("vw_Old", _view("vw_Old", "SELECT 1"), "mssql") == []
 

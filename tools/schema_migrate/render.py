@@ -1097,6 +1097,11 @@ def render_view_triggers(view_name: str, view_dict: dict, platform: str) -> list
     events that rejects the statement when the view holds a row sharing the
     ``match`` columns with a row the statement wrote or removed.
 
+    Two writers must not both miss the other's rows. SQL Server reads the
+    view under range locks held to the end of the transaction. PostgreSQL
+    reads a snapshot, so a guard's ``lock`` first takes the locks a conflicting
+    writer also needs, and the check then reads the rows that writer committed.
+
     Args:
         view_name: Name of the view.
         view_dict: Full file-level dict.
@@ -1146,11 +1151,16 @@ def render_view_triggers(view_name: str, view_dict: dict, platform: str) -> list
         )
         # PL/pgSQL plans an expression whole, so a check reading a transition
         # table the event lacks sits in its own IF, reached only by events
-        # that have it.
+        # that have it. The locks come first, in statements of their own, so
+        # the check's snapshot is taken once they are held.
+        take_locks = "".join(
+            f"        {line}\n" for line in resolve_dialect(guard.get("lock"), platform).strip().splitlines()
+        )
         out.append(
             f"CREATE OR REPLACE FUNCTION {fn}() RETURNS trigger LANGUAGE plpgsql AS $$\n"
             "BEGIN\n"
             "    IF TG_OP <> 'DELETE' THEN\n"
+            f"{take_locks}"
             f"        IF EXISTS ({touched('inserted')}) THEN\n"
             f"            {raise_rule}\n"
             "        END IF;\n"

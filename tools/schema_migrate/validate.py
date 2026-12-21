@@ -63,7 +63,8 @@ def validate_views(views: dict[str, dict]) -> list[str]:
     1. Each view has a non-empty ``view_definition``.
     2. Each column entry has a ``name`` and ``sql_data_type``.
     3. A ``must_stay_empty`` rule has a message and checks tables on known
-       events, matching on columns of the view.
+       events, matching on columns of the view; a guard's ``lock`` holds
+       PostgreSQL statements for a guard that sees rows written.
 
     Args:
         views: Views dict returned by :func:`~tools.schema_migrate.loader.load_views`.
@@ -127,6 +128,12 @@ def _validate_rule(view_name: str, rule: dict, view_columns: set[str]) -> list[s
             for col in match
             if col not in view_columns
         ]
+        lock = guard.get("lock")
+        if lock is not None:
+            if not isinstance(lock, dict) or set(lock) != {"postgres"} or not str(lock["postgres"] or "").strip():
+                errors.append(f"{where}.{table}: 'lock' must map postgres to the statements locking what the check reads.")
+            if events == ["delete"]:
+                errors.append(f"{where}.{table}: 'lock' runs for rows a write brings in, so it needs an insert or update event.")
     return errors
 
 

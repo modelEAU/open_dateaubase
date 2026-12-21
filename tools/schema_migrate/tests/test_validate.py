@@ -233,10 +233,26 @@ class TestViewRule:
             ({"message": "m", "checked_on": [{"table": "T", "events": ["update", "insert"], "match": ["K"]}]}, "in the order"),
             ({"message": "m", "checked_on": [{"table": "T", "events": ["insert"], "match": []}]}, "'match' must name"),
             ({"message": "m", "checked_on": [{"table": "T", "events": ["insert"], "match": ["X"]}]}, "'X' is not a column"),
+            (
+                {"message": "m", "checked_on": [{"table": "T", "events": ["insert"], "match": ["K"], "lock": "PERFORM 1;"}]},
+                "'lock' must map postgres",
+            ),
+            (
+                {"message": "m", "checked_on": [{"table": "T", "events": ["insert"], "match": ["K"], "lock": {"mssql": "x"}}]},
+                "'lock' must map postgres",
+            ),
+            (
+                {"message": "m", "checked_on": [{"table": "T", "events": ["delete"], "match": ["K"], "lock": {"postgres": "PERFORM 1;"}}]},
+                "needs an insert or update event",
+            ),
         ],
     )
     def test_an_incomplete_rule_is_rejected(self, rule, fragment):
         assert any(fragment in e for e in self._errors(rule))
+
+    def test_a_guard_may_lock_on_postgres(self):
+        guard = {"table": "T", "events": ["insert"], "match": ["K"], "lock": {"postgres": "PERFORM 1;"}}
+        assert self._errors({"message": "m", "checked_on": [guard]}) == []
 
 
 class TestNoOverlap:
