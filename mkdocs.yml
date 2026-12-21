@@ -31,6 +31,9 @@ plugins:
 hooks:
   - docs/hooks/call_orchestrator.py
 
+exclude_docs: |
+  agents/
+
 nav:
   - Home: index.md
   - Tutorials:
