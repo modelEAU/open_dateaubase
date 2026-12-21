@@ -69,6 +69,7 @@ def test_completed_setup_signs_the_admin_in():
         patch("app.auth.get_me", return_value=ME),
         patch("app.auth.list_my_orgs", return_value=[]),
         patch("app.api_client.get_health", return_value={"api_version": "x"}),
+        patch("app.api_client.list_campaigns_lookup", return_value=[]),
     ):
         at = _signed_out()
         at.session_state["onboarding_dismissed"] = True  # Home's data panel would query the API
@@ -97,6 +98,7 @@ def test_setup_loads_the_demo_into_the_new_organization_only_when_asked():
             patch("app.auth.get_me", return_value=ME),
             patch("app.auth.list_my_orgs", return_value=[]),
             patch("app.api_client.get_health", return_value={"api_version": "x"}),
+            patch("app.api_client.list_campaigns_lookup", return_value=[]),
         ):
             at = _signed_out()
             at.session_state["onboarding_dismissed"] = True

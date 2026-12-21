@@ -246,8 +246,8 @@ def test_lab_series_annotation_renders_overlay():
 
 def test_lab_selection_offers_record_but_no_quality_code_button():
     """Quality flags are sensor-only: a lab selection gets the Record button but
-    no 'Set quality code…' button (the old is_lab special case, now gone with the
-    Quality Flag tab — ticket 007)."""
+    no 'Rewrite quality codes…' button (the old is_lab special case, now gone with
+    the Quality Flag tab — ticket 007)."""
     with ExitStack() as stack:
         _patches(stack)
         at = AppTest.from_file(HARNESS)
@@ -370,7 +370,7 @@ def test_last_7d_button_updates_date_inputs():
         at.session_state["explore_active_series"] = [1]
         at.session_state["explore_series_meta"] = {1: _SERIES[0]}
         at.run()
-        at.button(key="tstrip_7d").click().run()
+        at.segmented_control(key="explore_range_preset").set_value("Last 7 days").run()
 
     assert not at.exception
     from_date = at.date_input(key="explore_start").value

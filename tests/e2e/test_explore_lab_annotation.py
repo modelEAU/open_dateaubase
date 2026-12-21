@@ -92,7 +92,7 @@ def test_lab_series_annotation_renders_on_explore(page: Page, app_url: str) -> N
     page.goto(app_url, wait_until="networkidle")
     expect(page).to_have_title(re.compile("datEAUbase"), timeout=30_000)
     page.get_by_role("link", name="Visualize Data").first.click()
-    expect(page.get_by_text("Data Explorer").first).to_be_visible(timeout=30_000)
+    expect(page.get_by_text("Visualize Data").first).to_be_visible(timeout=30_000)
     page.wait_for_timeout(1500)
 
     # The annotation is Feb 2024; widen the window so the series' data loads.
@@ -123,7 +123,8 @@ def test_lab_series_annotation_renders_on_explore(page: Page, app_url: str) -> N
     page.wait_for_timeout(2500)
 
     # Snap the window to the series' data so its annotations load onto the chart.
-    page.get_by_role("button", name="All data").click()
+    # The range is a segmented control (a "radio" group), not a button row.
+    page.get_by_role("radio", name="All data").click()
     page.wait_for_timeout(3000)
 
     # The annotation surfaces in the overlay summary table below the chart. The

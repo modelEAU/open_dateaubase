@@ -208,14 +208,14 @@ def _render_prov_node_card(
         )
         c1, c2 = st.columns(2)
         if c1.button(
-            "✓ plotted" if in_plot else "➕ plot",
+            "Plotted" if in_plot else "Add to plot",
             key=f"prov_plot_{key_ctx}_{sid}",
             disabled=in_plot,
             use_container_width=True,
         ):
             add_node_to_plot(node)
         if c2.button(
-            "🔬 inspect",
+            "Inspect",
             key=f"prov_insp_{key_ctx}_{sid}",
             use_container_width=True,
         ):
@@ -235,7 +235,7 @@ def _render_breadcrumb(trail: list) -> None:
         ):
             st.session_state.explore_inspect_trail = trail[: i + 1]
             st.rerun()
-    if cols[-1].button("✕", key="prov_crumb_close", help="Close panel"):
+    if cols[-1].button("Close", key="prov_crumb_close", help="Close panel"):
         st.session_state.explore_inspect_trail = []
         st.rerun()
 
@@ -302,7 +302,7 @@ def _render_prov_lineage(
         nodes[d] for d in _descendant_stream_ids(graph, root_id) if d in nodes
     ]
     if desc_nodes:
-        with st.expander(f"⬇ Downstream — what this became ({len(desc_nodes)})"):
+        with st.expander(f"Downstream — what this became ({len(desc_nodes)})"):
             for node in desc_nodes:
                 _render_prov_node_card(
                     node,
@@ -354,7 +354,7 @@ def _render_provenance_panel(
     if not trail:
         return
 
-    st.subheader("🔬 Provenance")
+    st.subheader("Provenance")
     _render_breadcrumb(trail)
 
     _, sid = trail[-1]
@@ -391,7 +391,7 @@ def _render_provenance_panel(
     if anc_ids:
         c1, c2 = st.columns(2)
         if c1.button(
-            f"➕ Overlay all {len(anc_ids)} ancestors",
+            f"Overlay all {len(anc_ids)} ancestors",
             key="prov_add_all",
             use_container_width=True,
         ):
@@ -400,7 +400,7 @@ def _render_provenance_panel(
                     add_node_to_plot(nodes[i], rerun=False)
             st.rerun()
         if raw_ids and c2.button(
-            "➕ Raw source only", key="prov_add_raw", use_container_width=True
+            "Raw source only", key="prov_add_raw", use_container_width=True
         ):
             for i in raw_ids:
                 if i in nodes:

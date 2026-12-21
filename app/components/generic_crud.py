@@ -22,6 +22,7 @@ import streamlit as st
 
 from app.api_client import APIError
 from app.auth import is_platform_admin
+from app.components.problems import explain
 from app.components.fk_options import resolve_fk_options as _resolve_fk_options
 from app.components.form_dialog import create_form_dialog, edit_form_dialog
 from app.components.id_format import humanize_id_columns
@@ -111,7 +112,7 @@ def render_crud_page(
         selected = selected_row(items, pk_field, rows)
         st.session_state[session_key] = selected[pk_field] if selected else None
     else:
-        msg = f"No {title.lower()} found. Click '➕ New' to create one."
+        msg = f"No {title.lower()} found. Click ‘New’ to create one."
         if embedded:
             st.caption(msg)
         else:
@@ -119,27 +120,29 @@ def render_crud_page(
 
     item_label = selected.get(label_field, "") if selected else ""
 
+    # Which row the buttons apply to is stated, not left to a disabled/enabled cue.
+    if items:
+        shown = item_label or (selected[pk_field] if selected else "none")
+        st.markdown(
+            '<div class="deau-apparatus" style="margin-top:8px">selected · '
+            f"{str(shown).replace('<', '&lt;').replace('>', '&gt;')}</div>",
+            unsafe_allow_html=True,
+        )
+
     with col_new:
-        if create_fn and st.button(
-            "➕ New", type="primary", use_container_width=True
-        ):
+        if create_fn and st.button("New", type="primary", use_container_width=True):
             create_form_dialog(
                 fields=resolved_fields,
                 on_submit=lambda data: _handle_create(create_fn, data, title),
-                title=f"Create {title}",
+                title=f"New {title}",
             )
     with col_edit:
         btn = update_fn and st.button(
-            "✏️ Edit" if not embedded else "✏️",
-            disabled=selected is None,
-            use_container_width=True,
+            "Edit", disabled=selected is None, use_container_width=True
         )
     with col_del:
         btn_del = delete_fn and st.button(
-            "🗑️ Delete" if not embedded else "🗑️",
-            disabled=selected is None,
-            type="secondary",
-            use_container_width=True,
+            "Delete", disabled=selected is None, type="secondary", use_container_width=True
         )
 
     # Edit action (shared layout)
@@ -194,10 +197,10 @@ def selected_row(items: list[dict], pk_field: str, rows: list[int]) -> dict | No
 def _handle_create(fn: Callable, data: dict, title: str) -> bool:
     try:
         fn(data)
-        st.success(f"{title} created.")
+        st.toast(f"{title} created.")
         return True
     except APIError as e:
-        st.error(f"Create failed: {e.message}")
+        st.error(explain(e, action="created"))
         return False
 
 
@@ -220,14 +223,14 @@ def _handle_delete(fn: Callable, pk: int, title: str, done_key: str) -> None:
         st.session_state[done_key] = True
         st.toast(f"{title} deleted.")
     except APIError as e:
-        st.error(f"Delete failed: {e.message}")
+        st.error(explain(e, action="deleted"))
 
 
 def _handle_update(fn: Callable, pk: int, data: dict, title: str) -> bool:
     try:
         fn(pk, data)
-        st.success(f"{title} updated.")
+        st.toast(f"{title} updated.")
         return True
     except APIError as e:
-        st.error(f"Update failed: {e.message}")
+        st.error(explain(e, action="updated"))
         return False

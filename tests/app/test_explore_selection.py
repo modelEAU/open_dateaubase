@@ -113,7 +113,7 @@ def test_record_button_opens_dialog_for_selected_streams_only():
 
 
 def test_quality_flag_button_is_sensor_only():
-    """The 'Set quality code…' gesture (an edit, not a recording) appears for a
+    """The 'Rewrite quality codes…' gesture (an edit, not a recording) appears for a
     selected sensor point and is separate from Record."""
     with ExitStack() as stack:
         _patches(stack)

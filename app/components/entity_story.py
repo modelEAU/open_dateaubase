@@ -101,10 +101,7 @@ def timeline(events: list[dict]) -> None:
     for ev in events:
         kind = ev.get("kind", "") if ev.get("kind", "") in _EVENT_KINDS else ""
         tag = ev.get("tag")
-        tag_html = (
-            f'<span class="deau-badge" style="background:#EFF4FF;color:#1E40AF;'
-            f'margin-left:6px;padding:1px 7px">{_esc(tag)}</span>' if tag else ""
-        )
+        tag_html = f'<span style="margin-left:8px">{theme.mark("focus", str(tag))}</span>' if tag else ""
         rows.append(
             f'<div class="deau-ev {kind}"><div class="deau-node"></div>'
             f'<div class="when">{_esc(ev.get("when", ""))}</div>'
@@ -122,18 +119,16 @@ def annotation_feed(annotations: list[dict]) -> None:
         return
     rows = []
     for a in annotations:
-        color = a.get("color") or "#94A3B8"
         when = _esc(a.get("start_time", "") or "")
         if a.get("end_time"):
             when += f" → {_esc(a['end_time'])}"
         anchor = a.get("anchor")
         anchor_html = f" · {_esc(anchor)}" if anchor else ""
-        badge = (
-            f'<span class="deau-badge" style="background:{_esc(color)}22;'
-            f'color:{_esc(color)};padding:2px 8px">{_esc(a.get("kind", "Note"))}</span>'
-        )
+        # The world carries one accent: kind is shown as a printed mark + label,
+        # never as an arbitrary hue on an annotation's own colour field.
+        kind_mark = theme.mark("focus", str(a.get("kind") or "Note"))
         rows.append(
-            f'<div class="deau-annot"><div style="flex:none">{badge}</div>'
+            f'<div class="deau-annot"><div style="flex:none;min-width:96px">{kind_mark}</div>'
             f"<div><div class='at'>{when}{anchor_html}</div>"
             f"<div class='ah'>{_esc(a.get('title') or '')}</div>"
             f"<div class='ac'>{_esc(a.get('comment') or '')}</div></div></div>"
@@ -150,14 +145,21 @@ def freshness_table(rows: list[dict]) -> None:
     if not rows:
         st.caption("No streams.")
         return
-    body = "".join(
-        f"<tr><td>{_esc(r.get('label') or r.get('stream_id'))}</td>"
-        f"<td class='deau-stale' style='text-align:right'>{_esc(r.get('last_point') or '—')}</td>"
-        f"<td class='deau-stale' style='text-align:right'>{_esc(relative_age(r.get('last_point')))}</td></tr>"
-        for r in rows
-    )
+    def _row(r: dict) -> str:
+        age = relative_age(r.get("last_point"))
+        fresh = age.endswith("min ago") or age.endswith("min ago".replace("min", "mins")) or age in ("just now",)
+        # Freshness is a fact, not a verdict: plain marks, no traffic lights.
+        m = theme.mark("done" if fresh else "todo", age)
+        return (
+            f"<tr><td>{_esc(r.get('label') or r.get('stream_id'))}</td>"
+            f"<td class='deau-stale'>{_esc(r.get('last_point') or '—')}</td>"
+            f"<td>{m}</td></tr>"
+        )
+
+    body = "".join(_row(r) for r in rows)
     st.markdown(
         "<table class='deau-card' style='width:100%;border-collapse:collapse'>"
+        "<thead><tr><th>Stream</th><th>Last point</th><th>Age</th></tr></thead>"
         f"<tbody>{body}</tbody></table>",
         unsafe_allow_html=True,
     )

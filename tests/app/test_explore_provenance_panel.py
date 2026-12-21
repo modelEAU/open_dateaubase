@@ -64,7 +64,7 @@ def _run(tab: str, graph=GRAPH, root=17):
 
 
 def _downstream(at):
-    return next(e for e in at.expander if e.label.startswith("⬇ Downstream"))
+    return next(e for e in at.expander if e.label.startswith("Downstream"))
 
 
 def test_downstream_count_equals_the_series_listed():

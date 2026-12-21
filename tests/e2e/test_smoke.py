@@ -30,5 +30,6 @@ def test_app_renders(page: Page, app_url: str) -> None:
     expect(page).to_have_title(re.compile("datEAUbase"), timeout=30_000)
     # And at least one known view has rendered (logged-out OR logged-in).
     signed_out = page.get_by_text("Sign in")
-    dashboard = page.get_by_role("heading", name="open_datEAUbase")
+    # The brand mark (Reference Edition renders it as apparatus text, not a heading).
+    dashboard = page.get_by_text("open_datEAUbase")
     expect(signed_out.or_(dashboard).first).to_be_visible(timeout=30_000)

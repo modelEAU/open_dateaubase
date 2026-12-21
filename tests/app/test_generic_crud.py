@@ -9,7 +9,7 @@ Coverage map:
   load OK (dict)   — {"items": [...]} unwrapped and rendered
   load empty       — info message, no dataframe
   load APIError    — error surfaced, script stops
-  no create_fn     — '➕ New' button hidden
+  no create_fn     — 'New' button hidden
   embedded empty   — caption (not info) shown
 """
 from __future__ import annotations
@@ -176,4 +176,4 @@ def test_platform_admin_edits_shared_table():
 
 def test_edit_and_delete_hidden_without_their_functions():
     at = _run({"list": "ok", "update": False, "delete": False})
-    assert [b.label for b in at.button] == ["➕ New"]
+    assert [b.label for b in at.button] == ["New"]

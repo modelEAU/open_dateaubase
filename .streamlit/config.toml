@@ -1,10 +1,13 @@
-# datEAUbase app theme — "Data-Dense Dashboard" design system.
-# Native Streamlit theming so every page inherits the look at once.
-# Full tokens + usage rules: docs/design-system.md
+# datEAUbase app theme — the "Reference Edition" world.
+# Native Streamlit theming so every page inherits the ground, ink and accent at once.
+# Full tokens, rules and usage: DESIGN.md
 [theme]
 base = "light"
-primaryColor = "#1E40AF"          # blue — primary actions, links, active nav
-backgroundColor = "#F8FAFC"       # app canvas (very light slate)
-secondaryBackgroundColor = "#FFFFFF"  # cards, inputs, sidebar (white on canvas)
-textColor = "#0F172A"             # slate-900 body text (>=4.5:1 on both)
-font = "sans serif"
+primaryColor = "#B23A2E"              # rubric vermilion — primary actions, active nav, annotation
+backgroundColor = "#EFEDE8"           # bone canvas
+secondaryBackgroundColor = "#F6F4EF"  # panels, one step up from the canvas
+textColor = "#1A1A1C"                 # iron-black body ink (>=15:1 on bone)
+font = "serif"
+
+[client]
+toolbarMode = "minimal"
