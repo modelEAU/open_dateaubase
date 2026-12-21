@@ -28,6 +28,15 @@ view:
       - table: EquipmentModelHasProcedures
         events: [insert, update]
         match: [EquipmentModel_ID, Procedure_ID]
+        # A curated link and an organization's are different rows, so no row
+        # lock sets them against each other: on PostgreSQL every write of a
+        # link first takes a transaction lock on its model and procedure.
+        lock:
+          postgres: |
+            PERFORM pg_advisory_xact_lock(k) FROM (
+                SELECT DISTINCT hashtextextended('vw_RedundantProcedureLinks:' || "EquipmentModel_ID" || ':' || "Procedure_ID", 0) AS k
+                FROM inserted ORDER BY k
+            ) AS keys;
   view_definition:
     mssql: |
       SELECT

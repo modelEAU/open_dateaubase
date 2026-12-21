@@ -36,6 +36,11 @@ view:
     - name: AnalysisSeries_ID
       sql_data_type: INT
       description: "The lab analysis's series, for a lab observation"
+  # On PostgreSQL a value write locks in share mode the rows its check reads
+  # (its bins, observation, lab analysis and the stream's axis links), so a
+  # change to any of them waits for the write to commit and then sees its
+  # values; the changing write's own row locks make the value write wait in
+  # turn. Value writes share those locks and go on side by side.
   must_stay_empty:
     message: >
       A binned value's bin must lie on the axis its stream declares for that
@@ -44,9 +49,39 @@ view:
       - table: ValueVector
         events: [insert, update]
         match: [Observation_ID]
+        lock:
+          postgres: |
+            PERFORM 1 FROM "dbo"."ValueBin" WHERE "ValueBin_ID" IN (SELECT "ValueBin_ID" FROM inserted) FOR SHARE;
+            PERFORM 1 FROM "dbo"."Observation" WHERE "Observation_ID" IN (SELECT "Observation_ID" FROM inserted) FOR SHARE;
+            PERFORM 1 FROM "dbo"."ChannelAxis" WHERE "Channel_ID" IN (
+                SELECT o."Channel_ID" FROM "dbo"."Observation" AS o JOIN inserted AS i ON i."Observation_ID" = o."Observation_ID"
+            ) FOR SHARE;
+            PERFORM 1 FROM "dbo"."LabAnalysis" WHERE "LabAnalysis_ID" IN (
+                SELECT o."LabAnalysis_ID" FROM "dbo"."Observation" AS o JOIN inserted AS i ON i."Observation_ID" = o."Observation_ID"
+            ) FOR SHARE;
+            PERFORM 1 FROM "dbo"."AnalysisSeriesAxis" WHERE "AnalysisSeries_ID" IN (
+                SELECT la."AnalysisSeries_ID" FROM "dbo"."LabAnalysis" AS la
+                JOIN "dbo"."Observation" AS o ON o."LabAnalysis_ID" = la."LabAnalysis_ID"
+                JOIN inserted AS i ON i."Observation_ID" = o."Observation_ID"
+            ) FOR SHARE;
       - table: ValueMatrix
         events: [insert, update]
         match: [Observation_ID]
+        lock:
+          postgres: |
+            PERFORM 1 FROM "dbo"."ValueBin" WHERE "ValueBin_ID" IN (SELECT "RowValueBin_ID" FROM inserted UNION SELECT "ColValueBin_ID" FROM inserted) FOR SHARE;
+            PERFORM 1 FROM "dbo"."Observation" WHERE "Observation_ID" IN (SELECT "Observation_ID" FROM inserted) FOR SHARE;
+            PERFORM 1 FROM "dbo"."ChannelAxis" WHERE "Channel_ID" IN (
+                SELECT o."Channel_ID" FROM "dbo"."Observation" AS o JOIN inserted AS i ON i."Observation_ID" = o."Observation_ID"
+            ) FOR SHARE;
+            PERFORM 1 FROM "dbo"."LabAnalysis" WHERE "LabAnalysis_ID" IN (
+                SELECT o."LabAnalysis_ID" FROM "dbo"."Observation" AS o JOIN inserted AS i ON i."Observation_ID" = o."Observation_ID"
+            ) FOR SHARE;
+            PERFORM 1 FROM "dbo"."AnalysisSeriesAxis" WHERE "AnalysisSeries_ID" IN (
+                SELECT la."AnalysisSeries_ID" FROM "dbo"."LabAnalysis" AS la
+                JOIN "dbo"."Observation" AS o ON o."LabAnalysis_ID" = la."LabAnalysis_ID"
+                JOIN inserted AS i ON i."Observation_ID" = o."Observation_ID"
+            ) FOR SHARE;
       - table: ValueBin
         events: [update]
         match: [ValueBin_ID]

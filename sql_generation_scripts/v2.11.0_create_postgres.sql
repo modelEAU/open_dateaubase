@@ -1,6 +1,6 @@
 -- Baseline CREATE script for schema v2.11.0
 -- Platform: postgres
--- Generated: 2026-12-20 22:55:05 UTC
+-- Generated: 2026-12-21 02:19:57 UTC
 
 CREATE SCHEMA IF NOT EXISTS "dbo";
 
@@ -1802,6 +1802,19 @@ LEFT JOIN "dbo"."SamplingPoint" sp ON sp."SamplingPoint_ID" = elh."SamplingPoint
 CREATE OR REPLACE FUNCTION "dbo"."fn_TR_ValueVector_BinnedValuesOffAxis"() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP <> 'DELETE' THEN
+        PERFORM 1 FROM "dbo"."ValueBin" WHERE "ValueBin_ID" IN (SELECT "ValueBin_ID" FROM inserted) FOR SHARE;
+        PERFORM 1 FROM "dbo"."Observation" WHERE "Observation_ID" IN (SELECT "Observation_ID" FROM inserted) FOR SHARE;
+        PERFORM 1 FROM "dbo"."ChannelAxis" WHERE "Channel_ID" IN (
+            SELECT o."Channel_ID" FROM "dbo"."Observation" AS o JOIN inserted AS i ON i."Observation_ID" = o."Observation_ID"
+        ) FOR SHARE;
+        PERFORM 1 FROM "dbo"."LabAnalysis" WHERE "LabAnalysis_ID" IN (
+            SELECT o."LabAnalysis_ID" FROM "dbo"."Observation" AS o JOIN inserted AS i ON i."Observation_ID" = o."Observation_ID"
+        ) FOR SHARE;
+        PERFORM 1 FROM "dbo"."AnalysisSeriesAxis" WHERE "AnalysisSeries_ID" IN (
+            SELECT la."AnalysisSeries_ID" FROM "dbo"."LabAnalysis" AS la
+            JOIN "dbo"."Observation" AS o ON o."LabAnalysis_ID" = la."LabAnalysis_ID"
+            JOIN inserted AS i ON i."Observation_ID" = o."Observation_ID"
+        ) FOR SHARE;
         IF EXISTS (SELECT 1 FROM "dbo"."vw_BinnedValuesOffAxis" AS v WHERE EXISTS (SELECT 1 FROM inserted AS c WHERE c."Observation_ID" = v."Observation_ID")) THEN
             RAISE EXCEPTION USING ERRCODE = 'check_violation', CONSTRAINT = 'vw_BinnedValuesOffAxis', MESSAGE = 'The rule "vw_BinnedValuesOffAxis" was broken: A binned value''s bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).';
         END IF;
@@ -1823,6 +1836,19 @@ CREATE TRIGGER "TR_ValueVector_BinnedValuesOffAxis_update" AFTER UPDATE ON "dbo"
 CREATE OR REPLACE FUNCTION "dbo"."fn_TR_ValueMatrix_BinnedValuesOffAxis"() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP <> 'DELETE' THEN
+        PERFORM 1 FROM "dbo"."ValueBin" WHERE "ValueBin_ID" IN (SELECT "RowValueBin_ID" FROM inserted UNION SELECT "ColValueBin_ID" FROM inserted) FOR SHARE;
+        PERFORM 1 FROM "dbo"."Observation" WHERE "Observation_ID" IN (SELECT "Observation_ID" FROM inserted) FOR SHARE;
+        PERFORM 1 FROM "dbo"."ChannelAxis" WHERE "Channel_ID" IN (
+            SELECT o."Channel_ID" FROM "dbo"."Observation" AS o JOIN inserted AS i ON i."Observation_ID" = o."Observation_ID"
+        ) FOR SHARE;
+        PERFORM 1 FROM "dbo"."LabAnalysis" WHERE "LabAnalysis_ID" IN (
+            SELECT o."LabAnalysis_ID" FROM "dbo"."Observation" AS o JOIN inserted AS i ON i."Observation_ID" = o."Observation_ID"
+        ) FOR SHARE;
+        PERFORM 1 FROM "dbo"."AnalysisSeriesAxis" WHERE "AnalysisSeries_ID" IN (
+            SELECT la."AnalysisSeries_ID" FROM "dbo"."LabAnalysis" AS la
+            JOIN "dbo"."Observation" AS o ON o."LabAnalysis_ID" = la."LabAnalysis_ID"
+            JOIN inserted AS i ON i."Observation_ID" = o."Observation_ID"
+        ) FOR SHARE;
         IF EXISTS (SELECT 1 FROM "dbo"."vw_BinnedValuesOffAxis" AS v WHERE EXISTS (SELECT 1 FROM inserted AS c WHERE c."Observation_ID" = v."Observation_ID")) THEN
             RAISE EXCEPTION USING ERRCODE = 'check_violation', CONSTRAINT = 'vw_BinnedValuesOffAxis', MESSAGE = 'The rule "vw_BinnedValuesOffAxis" was broken: A binned value''s bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).';
         END IF;
@@ -1940,6 +1966,10 @@ CREATE TRIGGER "TR_AnalysisSeriesAxis_BinnedValuesOffAxis_delete" AFTER DELETE O
 CREATE OR REPLACE FUNCTION "dbo"."fn_TR_EquipmentModelHasProcedures_RedundantProcedureLinks"() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP <> 'DELETE' THEN
+        PERFORM pg_advisory_xact_lock(k) FROM (
+            SELECT DISTINCT hashtextextended('vw_RedundantProcedureLinks:' || "EquipmentModel_ID" || ':' || "Procedure_ID", 0) AS k
+            FROM inserted ORDER BY k
+        ) AS keys;
         IF EXISTS (SELECT 1 FROM "dbo"."vw_RedundantProcedureLinks" AS v WHERE EXISTS (SELECT 1 FROM inserted AS c WHERE c."EquipmentModel_ID" = v."EquipmentModel_ID" AND c."Procedure_ID" = v."Procedure_ID")) THEN
             RAISE EXCEPTION USING ERRCODE = 'check_violation', CONSTRAINT = 'vw_RedundantProcedureLinks', MESSAGE = 'The rule "vw_RedundantProcedureLinks" was broken: This procedure is already linked to this equipment model for every organization.';
         END IF;
