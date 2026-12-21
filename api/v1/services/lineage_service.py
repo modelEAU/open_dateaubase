@@ -147,7 +147,7 @@ def resolved_provenance(conn: Connection, stream_id: int) -> dict:
 def persist_processing(
     conn: Connection,
     *,
-    source_metadata_ids: list[int],
+    source_stream_ids: list[int],
     method_name: str,
     method_version: str | None,
     operation_kind_id: int,
@@ -170,7 +170,7 @@ def persist_processing(
 
     def record() -> int:
         return record_processing(
-            source_metadata_ids=source_metadata_ids,
+            source_stream_ids=source_stream_ids,
             method_name=method_name,
             method_version=method_version,
             operation_kind_id=operation_kind_id,

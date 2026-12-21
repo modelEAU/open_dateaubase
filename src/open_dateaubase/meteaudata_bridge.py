@@ -113,7 +113,7 @@ def load_signal_context(channel_id: int, conn) -> dict:
 
 
 def record_processing(
-    source_metadata_ids: list[int],
+    source_stream_ids: list[int],
     method_name: str,
     method_version: str | None,
     operation_kind_id: int,
@@ -141,7 +141,7 @@ def record_processing(
     output Channel with ProducedByStep_ID pointing to the returned step_id.
 
     Args:
-        source_metadata_ids: Channel IDs that were consumed as inputs.
+        source_stream_ids: Streams consumed as inputs.
         method_name: Machine-readable method identifier (e.g. 'outlier_removal').
         method_version: Library/method version string, or None.
         operation_kind_id: FK to OperationKind (stored in ProcessingStep.OperationKind_ID).
@@ -191,7 +191,7 @@ def record_processing(
             "SELECT [Stream_ID] FROM [dbo].[ProcessingLineage] WHERE [ProcessingStep_ID] = ?",
             step_id,
         )
-        if recorded_kind == operation_kind_id and {r[0] for r in cursor.fetchall()} == set(source_metadata_ids):
+        if recorded_kind == operation_kind_id and {r[0] for r in cursor.fetchall()} == set(source_stream_ids):
             return step_id
         raise ProcessingRunConflict(
             f"This run of {method_name!r} at {executed_at_naive.isoformat()} is already recorded"
@@ -224,7 +224,7 @@ def record_processing(
     # ----------------------------------------------------------------
     # Insert ProcessingLineage rows — Inputs only
     # ----------------------------------------------------------------
-    for src_id in dict.fromkeys(source_metadata_ids):
+    for src_id in dict.fromkeys(source_stream_ids):
         cursor.execute(
             "INSERT INTO [dbo].[ProcessingLineage] ([ProcessingStep_ID], [Stream_ID]) "
             "VALUES (?, ?)",

@@ -47,15 +47,15 @@ class ProcessedOutputSpec(BaseModel):
 class ProcessedIngestRequest(BaseModel):
     """Ingest processed data with full lineage tracking."""
 
-    source_channel_ids: list[int]
+    source_stream_ids: list[int]
     processing: ProcessingInfo
     output: ProcessedOutputSpec
 
-    @field_validator("source_channel_ids")
+    @field_validator("source_stream_ids")
     @classmethod
     def sources_not_empty(cls, v: list) -> list:
         if not v:
-            raise ValueError("source_channel_ids must not be empty")
+            raise ValueError("source_stream_ids must not be empty")
         return v
 
 

@@ -174,7 +174,7 @@ def test_a_derived_channel_is_named_from_its_parameter_and_step(bench):
 
 def _record(bench, sources, params, executed_at=datetime(2026, 5, 1, tzinfo=timezone.utc)):
     step_id = record_processing(
-        source_metadata_ids=sources,
+        source_stream_ids=sources,
         method_name="smooth",
         method_version=None,
         operation_kind_id=2,

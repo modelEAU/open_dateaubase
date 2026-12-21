@@ -43,7 +43,7 @@ def record_processing_step(
     is_admin = user["role"] == "admin"
     step_id = lineage_service.persist_processing(
         conn,
-        source_metadata_ids=body.source_channel_ids,
+        source_stream_ids=body.source_stream_ids,
         method_name=body.method_name,
         method_version=body.method_version,
         operation_kind_id=body.operation_kind_id,
@@ -67,7 +67,7 @@ def record_processing_step(
             user,
             {
                 "output_channel_id": body.output_channel_id,
-                "source_channel_ids": body.source_channel_ids,
+                "source_stream_ids": body.source_stream_ids,
                 "method_name": body.method_name,
                 "previous_produced_by_step_id": previous_step_id,
             },

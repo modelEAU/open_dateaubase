@@ -167,7 +167,7 @@ def _record(
             }
         step_id = record_processing(
             conn=conn,
-            source_metadata_ids=[source_channel_id],
+            source_stream_ids=[source_channel_id],
             method_name=method_name,
             method_version=method_version,
             operation_kind_id=OPERATION_KIND_ADJUSTMENT_REVERSAL,

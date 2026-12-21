@@ -677,7 +677,7 @@ def load_provenance(client: DateaubaseClient, vocab: v.Vocabulary, plant: Plant)
 
     cleaned = client.ingest.processed(
         {
-            "source_channel_ids": [plant.turbidity_channel_id],
+            "source_stream_ids": [plant.turbidity_channel_id],
             "processing": {
                 "name": "TEST_ Turbidity outlier removal",
                 "description": "MAD-based spike removal on raw turbidity",
@@ -697,7 +697,7 @@ def load_provenance(client: DateaubaseClient, vocab: v.Vocabulary, plant: Plant)
     ]
     smoothed = client.ingest.processed(
         {
-            "source_channel_ids": [cleaned],
+            "source_stream_ids": [cleaned],
             "processing": {
                 "name": "TEST_ Turbidity smoothing",
                 "description": "Centred moving-average smoothing",
@@ -762,7 +762,7 @@ def load_provenance(client: DateaubaseClient, vocab: v.Vocabulary, plant: Plant)
 
     client.ingest.processed(
         {
-            "source_channel_ids": [smoothed, grab_series],
+            "source_stream_ids": [smoothed, grab_series],
             "processing": {
                 "name": "TEST_ Turbidity lab-anchored gap-fill",
                 "description": "Gap-fill smoothed sensor data anchored on lab grabs",

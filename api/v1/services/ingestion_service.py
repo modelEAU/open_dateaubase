@@ -770,14 +770,14 @@ def _replay_lab_image_upload(
 
 def ingest_processed(conn: Connection, data: ProcessedIngestRequest) -> dict:
     """Ingest processed data with full lineage tracking in one transaction."""
-    if not data.source_channel_ids:
-        raise BadRequestError("source_channel_ids must not be empty.")
+    if not data.source_stream_ids:
+        raise BadRequestError("source_stream_ids must not be empty.")
 
-    primary_source_id = data.source_channel_ids[0]
+    primary_source_id = data.source_stream_ids[0]
 
     step_id = lineage_service.persist_processing(
         conn,
-        source_metadata_ids=data.source_channel_ids,
+        source_stream_ids=data.source_stream_ids,
         method_name=data.processing.method_name,
         method_version=data.processing.method_version,
         operation_kind_id=data.processing.operation_kind_id,

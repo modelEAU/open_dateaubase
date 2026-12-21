@@ -704,7 +704,7 @@ class TestIngestionRequestValidation:
     def test_processed_ingest_rejects_empty_sources(self, patched_client):
         c, conn, cursor = patched_client
         payload = {
-            "source_channel_ids": [],
+            "source_stream_ids": [],
             "processing": {
                 "method_name": "outlier_removal",
                 "processing_kind_id": 3,

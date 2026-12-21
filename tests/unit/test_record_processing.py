@@ -68,7 +68,7 @@ class FakeConn:
 
 def _record(cursor: FakeCursor, sources: list[int], params: dict | None = None) -> int:
     return record_processing(
-        source_metadata_ids=sources,
+        source_stream_ids=sources,
         method_name="smoothing",
         method_version=None,
         operation_kind_id=KIND,

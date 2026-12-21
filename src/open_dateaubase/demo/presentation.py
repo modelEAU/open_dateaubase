@@ -255,7 +255,7 @@ def load(client: DateaubaseClient, vocab: v.Vocabulary, plant: Plant) -> None:
 
     client.ingest.processed(
         {
-            "source_channel_ids": [plant.turbidity_channel_id],
+            "source_stream_ids": [plant.turbidity_channel_id],
             "processing": {
                 "name": "TEST_ Turbidity fault detection",
                 "description": "Rolling z-score flag on the raw turbidity signal since the sensor swap",

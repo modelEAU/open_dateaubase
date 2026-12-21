@@ -139,7 +139,7 @@ def test_record_processing_persists_function_info_metadata() -> None:
     conn.cursor.return_value = cursor
 
     step_id = record_processing(
-        source_metadata_ids=[5],
+        source_stream_ids=[5],
         method_name="undo_adjustments",
         method_version="2.0.0",
         operation_kind_id=8,

@@ -65,7 +65,7 @@ def test_a_run_that_loses_the_race_to_record_itself_returns_the_winner(api_db, o
 
         step_id = lineage_service.persist_processing(
             conn,
-            source_metadata_ids=[],
+            source_stream_ids=[],
             method_name="smooth",
             method_version=None,
             operation_kind_id=2,

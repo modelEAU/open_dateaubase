@@ -418,13 +418,13 @@ class TestAtomicAuditScientificWrites:
                 "77",
                 json_body={
                     "output_channel_id": 5,
-                    "source_channel_ids": [1, 2],
+                    "source_stream_ids": [1, 2],
                     "method_name": "despike",
                     "operation_kind_id": 1,
                 },
             )
         assert call_kw["details"]["output_channel_id"] == 5
-        assert call_kw["details"]["source_channel_ids"] == [1, 2]
+        assert call_kw["details"]["source_stream_ids"] == [1, 2]
 
     def test_service_token_actor_recorded_in_audit_details(self, api_env):
         client, conn, _ = api_env
@@ -638,7 +638,7 @@ class TestProducedByStepProtection:
                 "/api/v1/lineage/steps",
                 json={
                     "output_channel_id": 5,
-                    "source_channel_ids": [1],
+                    "source_stream_ids": [1],
                     "method_name": "smooth",
                     "operation_kind_id": 1,
                 },
@@ -661,7 +661,7 @@ class TestProducedByStepProtection:
                 "/api/v1/lineage/steps",
                 json={
                     "output_channel_id": 5,
-                    "source_channel_ids": [1],
+                    "source_stream_ids": [1],
                     "method_name": "smooth",
                     "operation_kind_id": 1,
                 },

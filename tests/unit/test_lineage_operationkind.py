@@ -41,7 +41,7 @@ def test_persist_processing_forwards_operation_kind_id():
     ) as rec:
         step_id = lineage_service.persist_processing(
             conn,
-            source_metadata_ids=[1, 2],
+            source_stream_ids=[1, 2],
             method_name="outlier_removal",
             method_version="meteaudata 0.5.1",
             operation_kind_id=2,
@@ -81,7 +81,7 @@ def test_record_processing_writes_operationkind_and_stream_id():
     conn.cursor.return_value = cursor
 
     step_id = record_processing(
-        source_metadata_ids=[10, 11],
+        source_stream_ids=[10, 11],
         method_name="smoothing",
         method_version=None,
         operation_kind_id=5,
@@ -120,7 +120,7 @@ def test_record_processing_serializes_parameters_deterministically():
         conn = MagicMock()
         conn.cursor.return_value = cursor
         record_processing(
-            source_metadata_ids=[1],
+            source_stream_ids=[1],
             method_name="smooth",
             method_version=None,
             operation_kind_id=2,
@@ -238,7 +238,7 @@ def test_full_lineage_tree_nodes_carry_operation_kind_id():
 def _persist(conn) -> int:
     return lineage_service.persist_processing(
         conn,
-        source_metadata_ids=[1],
+        source_stream_ids=[1],
         method_name="smooth",
         method_version=None,
         operation_kind_id=2,
