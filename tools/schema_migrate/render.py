@@ -1097,9 +1097,13 @@ def render_view_triggers(view_name: str, view_dict: dict, platform: str) -> list
     events that rejects the statement when the view holds a row sharing the
     ``match`` columns with a row the statement wrote or removed.
 
-    Two writers must not both miss the other's rows. SQL Server reads the
-    view under range locks held to the end of the transaction. PostgreSQL
-    reads a snapshot, so a guard's ``lock`` first takes the locks a conflicting
+    Two writers must not both miss the other's rows. Each trigger runs after
+    its statement, so a writer already holds its own rows when it checks. SQL
+    Server reads the view under shared row locks held to the end of the
+    transaction: a writer that changes a row the check read waits for it, and
+    a check that reaches a row another writer holds waits for that writer.
+    Range locks would add nothing but would stop writers appending to the
+    same index from going on side by side. PostgreSQL reads a snapshot, so a guard's ``lock`` first takes the locks a conflicting
     writer also needs, and the check then reads the rows that writer committed.
 
     Args:
@@ -1116,8 +1120,7 @@ def render_view_triggers(view_name: str, view_dict: dict, platform: str) -> list
     sch = view_dict["view"].get("schema", "dbo")
     view = f"{_q(sch, platform)}.{_q(view_name, platform)}"
     message = _sql_literal(rule["message"])
-    # Read under a range lock, so two writers can't both miss the other's rows.
-    lock = " WITH (UPDLOCK, HOLDLOCK)" if platform == "mssql" else ""
+    lock = " WITH (REPEATABLEREAD)" if platform == "mssql" else ""
     out: list[str] = []
     for guard in _guards(view_dict):
         table, events, match = guard["table"], guard["events"], guard["match"]
@@ -1125,8 +1128,9 @@ def render_view_triggers(view_name: str, view_dict: dict, platform: str) -> list
         target = f"{_q(sch, platform)}.{_q(table, platform)}"
         same = " AND ".join(f"c.{_q(col, platform)} = v.{_q(col, platform)}" for col in match)
 
+        # Driven from the rows written, so the check seeks the view by their keys.
         def touched(rows: str, same: str = same) -> str:
-            return f"SELECT 1 FROM {view} AS v{lock} WHERE EXISTS (SELECT 1 FROM {rows} AS c WHERE {same})"
+            return f"SELECT 1 FROM {rows} AS c WHERE EXISTS (SELECT 1 FROM {view} AS v{lock} WHERE {same})"
 
         if platform == "mssql":
             checks = [touched("inserted")] if events != ["delete"] else []

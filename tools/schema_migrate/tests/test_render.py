@@ -506,8 +506,10 @@ class TestViewRules:
     def test_sql_server_rejects_writes_that_put_rows_in_the_view(self):
         t, u = render_view_triggers("vw_Bad", self.rule, "mssql")
         assert "CREATE OR ALTER TRIGGER [dbo].[TR_T_Bad] ON [dbo].[T]\nAFTER INSERT, UPDATE" in t
-        assert "FROM inserted AS c WHERE c.[K] = v.[K]" in t
-        assert "FROM [dbo].[vw_Bad] AS v WITH (UPDLOCK, HOLDLOCK) WHERE" in t
+        assert (
+            "EXISTS (SELECT 1 FROM inserted AS c WHERE EXISTS"
+            " (SELECT 1 FROM [dbo].[vw_Bad] AS v WITH (REPEATABLEREAD) WHERE c.[K] = v.[K]))"
+        ) in t
         assert f"THROW {RULE_ERROR}, N'The rule \"vw_Bad\" was broken: No ''bad'' rows.'" in t
         assert "AFTER DELETE" in u
         assert "inserted" not in u and "FROM deleted AS c" in u
