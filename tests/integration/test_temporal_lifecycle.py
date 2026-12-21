@@ -26,8 +26,8 @@ from datetime import datetime, timezone
 
 import pytest
 
-import pyodbc
 
+from api.dialect import IntegrityViolation
 from api.v1.repositories import (
     equipment_repository as equip_repo,
     temporal_history_repository,
@@ -39,6 +39,8 @@ from api.v1.repositories.signal_interface_repository import (
     find_parameter_by_name,
     find_unit_by_name,
 )
+
+from .conftest import open_location, open_wiring
 
 pytestmark = pytest.mark.db
 
@@ -188,25 +190,6 @@ def _get_is_active(conn, equip_id: int) -> bool:
 
 
 
-def _open_wiring(
-    conn, equipment_id: int, si_id: int, port_id: int | None, valid_from: datetime
-):
-    cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[EquipmentWiringHistory]"
-        "    ([Equipment_ID], [SignalInterface_ID], [SignalInterfacePort_ID], [ValidFrom])"
-        " OUTPUT INSERTED.[EquipmentWiringHistory_ID]"
-        " VALUES (?, ?, ?, ?)",
-        equipment_id,
-        si_id,
-        port_id,
-        valid_from,
-    )
-    new_id = cursor.fetchone()[0]
-    conn.commit()
-    return new_id
-
-
 def _close_wiring(conn, equipment_id: int, valid_to: datetime):
     cursor = conn.cursor()
     cursor.execute(
@@ -216,22 +199,6 @@ def _close_wiring(conn, equipment_id: int, valid_to: datetime):
         equipment_id,
     )
     conn.commit()
-
-
-def _open_location(conn, equipment_id: int, sp_id: int, valid_from: datetime):
-    cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[EquipmentLocationHistory]"
-        "    ([Equipment_ID], [SamplingPoint_ID], [ValidFrom])"
-        " OUTPUT INSERTED.[EquipmentLocationHistory_ID]"
-        " VALUES (?, ?, ?)",
-        equipment_id,
-        sp_id,
-        valid_from,
-    )
-    new_id = cursor.fetchone()[0]
-    conn.commit()
-    return new_id
 
 
 # ---------------------------------------------------------------------------
@@ -248,7 +215,7 @@ def test_equipment_swap_channel_id_unchanged(db):
     t_after = datetime(2024, 9, 1, 9, 0, 0, tzinfo=timezone.utc)
 
     # Wire Probe-A to the interface
-    _open_wiring(conn, seed["equip_a_id"], si_id, None, t_before)
+    open_wiring(conn, seed["equip_a_id"], si_id, None, t_before)
 
     # Insert observations before and after swap
     obs_before = _insert_observation_and_value(conn, channel_id, t_before, 20.0)
@@ -256,7 +223,7 @@ def test_equipment_swap_channel_id_unchanged(db):
 
     # Swap to Probe-B (close A, open B on same interface)
     _close_wiring(conn, seed["equip_a_id"], t_swap)
-    _open_wiring(conn, seed["equip_b_id"], si_id, None, t_swap)
+    open_wiring(conn, seed["equip_b_id"], si_id, None, t_swap)
 
     # Channel_ID must not have changed
     cursor = conn.cursor()
@@ -413,7 +380,7 @@ def test_sensor_relocation_channel_id_unchanged(db):
     )
 
     # Open initial location at Inlet
-    _open_location(conn, seed["equip_a_id"], seed["sp_inlet_id"], t_install)
+    open_location(conn, seed["equip_a_id"], seed["sp_inlet_id"], t_install)
 
     # Insert observations before and after move
     obs_before = _insert_observation_and_value(conn, channel_id, t_install, 20.0)
@@ -452,12 +419,12 @@ def test_second_active_location_row_raises_constraint_error(db):
     si_id, _ = _create_interface_and_channel(conn, seed)
 
     t_start = datetime(2024, 1, 1, tzinfo=timezone.utc)
-    _open_location(conn, seed["equip_a_id"], seed["sp_inlet_id"], t_start)
+    open_location(conn, seed["equip_a_id"], seed["sp_inlet_id"], t_start)
 
     # The DB has a filtered unique index on (Equipment_ID) WHERE ValidTo IS NULL.
     # Attempting a direct INSERT of a second active row must raise IntegrityError.
-    with pytest.raises(pyodbc.IntegrityError):
-        _open_location(conn, seed["equip_a_id"], seed["sp_outlet_id"], t_start)
+    with pytest.raises(IntegrityViolation):
+        open_location(conn, seed["equip_a_id"], seed["sp_outlet_id"], t_start)
 
 
 # ---------------------------------------------------------------------------

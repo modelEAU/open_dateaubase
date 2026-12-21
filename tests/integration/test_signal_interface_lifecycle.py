@@ -27,57 +27,9 @@ from api.v1.repositories.signal_interface_repository import (
     find_unit_by_name,
 )
 
+from .conftest import open_location, open_wiring
+
 pytestmark = pytest.mark.db
-
-
-def _open_wiring(
-    conn,
-    equipment_id: int,
-    si_id: int,
-    port_id: int | None = None,
-    valid_from=None,
-):
-    """Open an EquipmentWiringHistory row. Returns EquipmentWiringHistory_ID."""
-    if valid_from is None:
-        valid_from = datetime.now(timezone.utc)
-    cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[EquipmentWiringHistory]"
-        "    ([Equipment_ID], [SignalInterface_ID], [SignalInterfacePort_ID], [ValidFrom])"
-        " OUTPUT INSERTED.[EquipmentWiringHistory_ID]"
-        " VALUES (?, ?, ?, ?)",
-        equipment_id,
-        si_id,
-        port_id,
-        valid_from,
-    )
-    new_id = cursor.fetchone()[0]
-    conn.commit()
-    return new_id
-
-
-def _open_location(
-    conn,
-    equipment_id: int,
-    sampling_point_id: int,
-    valid_from=None,
-):
-    """Open an EquipmentLocationHistory row. Returns EquipmentLocationHistory_ID."""
-    if valid_from is None:
-        valid_from = datetime.now(timezone.utc)
-    cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[EquipmentLocationHistory]"
-        "    ([Equipment_ID], [SamplingPoint_ID], [ValidFrom])"
-        " OUTPUT INSERTED.[EquipmentLocationHistory_ID]"
-        " VALUES (?, ?, ?)",
-        equipment_id,
-        sampling_point_id,
-        valid_from,
-    )
-    new_id = cursor.fetchone()[0]
-    conn.commit()
-    return new_id
 
 
 # ---------------------------------------------------------------------------
@@ -312,8 +264,8 @@ class TestPortAndEquipmentWired:
         # Wire equipment to the interface+port
         t_wire = datetime(2024, 1, 1, 8, 0, 0, tzinfo=timezone.utc)
         t_obs = datetime(2024, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
-        _open_wiring(conn, seed["equip_a_id"], si_id, port_id, t_wire)
-        _open_location(conn, seed["equip_a_id"], seed["sp_inlet_id"], t_wire)
+        open_wiring(conn, seed["equip_a_id"], si_id, port_id, t_wire)
+        open_location(conn, seed["equip_a_id"], seed["sp_inlet_id"], t_wire)
 
         obs_id = _insert_observation_and_value(conn, channel_id, t_obs, 20.0)
 
@@ -486,7 +438,7 @@ class TestBackfillBlankPort:
 
         # Wire equipment (without port, since channel port is NULL)
         t_wire = datetime(2024, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
-        _open_wiring(conn, seed["equip_a_id"], si_id, None, t_wire)
+        open_wiring(conn, seed["equip_a_id"], si_id, None, t_wire)
 
         # Prior observation should still resolve
         eq_before = _get_equipment_resolution(conn, obs_before)
@@ -508,7 +460,7 @@ class TestBackfillBlankPort:
 
         # Wire equipment with specific port
         t_wire = datetime(2024, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
-        _open_wiring(conn, seed["equip_a_id"], si_id, port_id, t_wire)
+        open_wiring(conn, seed["equip_a_id"], si_id, port_id, t_wire)
 
         # Backfill: set port on channel via ChannelPortHistory
         cursor = conn.cursor()
@@ -549,7 +501,7 @@ class TestEquipmentSwapHistoricalResolution:
         t_before = datetime(2024, 3, 1, 10, 0, 0, tzinfo=timezone.utc)
 
         # Wire Probe-A
-        _open_wiring(conn, seed["equip_a_id"], si_id, None, t_start)
+        open_wiring(conn, seed["equip_a_id"], si_id, None, t_start)
         obs_before = _insert_observation_and_value(conn, channel_id, t_before, 18.0)
 
         # Swap to Probe-B
@@ -561,7 +513,7 @@ class TestEquipmentSwapHistoricalResolution:
             seed["equip_a_id"],
         )
         conn.commit()
-        _open_wiring(conn, seed["equip_b_id"], si_id, None, t_swap)
+        open_wiring(conn, seed["equip_b_id"], si_id, None, t_swap)
 
         eq_before = _get_equipment_resolution(conn, obs_before)
         assert eq_before is not None
@@ -578,7 +530,7 @@ class TestEquipmentSwapHistoricalResolution:
         t_after = datetime(2024, 9, 1, 10, 0, 0, tzinfo=timezone.utc)
 
         # Wire Probe-A then swap to Probe-B
-        _open_wiring(conn, seed["equip_a_id"], si_id, None, t_start)
+        open_wiring(conn, seed["equip_a_id"], si_id, None, t_start)
 
         cursor = conn.cursor()
         cursor.execute(
@@ -588,7 +540,7 @@ class TestEquipmentSwapHistoricalResolution:
             seed["equip_a_id"],
         )
         conn.commit()
-        _open_wiring(conn, seed["equip_b_id"], si_id, None, t_swap)
+        open_wiring(conn, seed["equip_b_id"], si_id, None, t_swap)
 
         obs_after = _insert_observation_and_value(conn, channel_id, t_after, 22.0)
 
@@ -616,7 +568,7 @@ class TestEquipmentSwapHistoricalResolution:
         t_after = datetime(2024, 9, 1, 10, 0, 0, tzinfo=timezone.utc)
 
         # Wire Probe-A to interface+port
-        _open_wiring(conn, seed["equip_a_id"], si_id, port_id, t_start)
+        open_wiring(conn, seed["equip_a_id"], si_id, port_id, t_start)
         obs_before = _insert_observation_and_value(conn, channel_id, t_before, 19.0)
 
         # Swap to Probe-B on same interface+port
@@ -628,7 +580,7 @@ class TestEquipmentSwapHistoricalResolution:
             seed["equip_a_id"],
         )
         conn.commit()
-        _open_wiring(conn, seed["equip_b_id"], si_id, port_id, t_swap)
+        open_wiring(conn, seed["equip_b_id"], si_id, port_id, t_swap)
 
         obs_after = _insert_observation_and_value(conn, channel_id, t_after, 23.0)
 
@@ -690,8 +642,8 @@ class TestEquipmentSwapHistoricalResolution:
         t_after = datetime(2024, 9, 1, 10, 0, 0, tzinfo=timezone.utc)
 
         # Wire Probe-A to port_1 and Probe-B to port_2 for the entire timeline
-        _open_wiring(conn, seed["equip_a_id"], si_id, port_1, t_start)
-        _open_wiring(conn, seed["equip_b_id"], si_id, port_2, t_start)
+        open_wiring(conn, seed["equip_a_id"], si_id, port_1, t_start)
+        open_wiring(conn, seed["equip_b_id"], si_id, port_2, t_start)
 
         # Channel is gated through port_1 before t_switch, then moves to port_2 at t_switch
         cursor = conn.cursor()

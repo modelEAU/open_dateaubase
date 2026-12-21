@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from api.dialect import IntegrityViolation
 from api.v1.repositories import control_loop_repository
 
 pytestmark = pytest.mark.db
@@ -39,7 +40,10 @@ def db(db_at_v200):  # noqa: F811
     conn, db_name = db_at_v200
 
     from api.v1.repositories.ingestion_repository import find_or_create_sensor_metadata
-    from api.v1.repositories.signal_interface_repository import find_parameter_by_name
+    from api.v1.repositories.signal_interface_repository import (
+        find_parameter_by_name,
+        find_unit_by_name,
+    )
 
     cursor = conn.cursor()
     # Seed a DAS and SignalInterface for use in tests
@@ -63,6 +67,8 @@ def db(db_at_v200):  # noqa: F811
 
     param_id = find_parameter_by_name(conn, "temperature")
     assert param_id is not None
+    unit_id = find_unit_by_name(conn, "°C")
+    assert unit_id is not None
 
     # Create Channels for the test tags
     channel_map = {}
@@ -72,6 +78,7 @@ def db(db_at_v200):  # noqa: F811
             signal_interface_id=si_id,
             tag_name=tag,
             parameter_id=param_id,
+            unit_id=unit_id,
             data_provenance_id=1,
             value_kind_id=1,
         )
@@ -189,8 +196,6 @@ class TestControlLoopPort:
         assert len(ports) == 3
 
     def test_duplicate_port_raises(self, db):
-        import pyodbc
-
         conn, _, channel_map = db
         loop_id = control_loop_repository.create_control_loop(
             conn, name="Dup Port Test", controller_kind_id=_kind_id(conn, "MPC")
@@ -200,7 +205,7 @@ class TestControlLoopPort:
         control_loop_repository.add_loop_port(
             conn, loop_id, channel_map["DO_PV"], mv_id
         )
-        with pytest.raises(pyodbc.IntegrityError):
+        with pytest.raises(IntegrityViolation):
             control_loop_repository.add_loop_port(
                 conn, loop_id, channel_map["DO_PV"], mv_id
             )

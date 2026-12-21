@@ -11,7 +11,7 @@ from datetime import datetime
 
 import pytest
 
-pyodbc = pytest.importorskip("pyodbc")
+from api.dialect import IntegrityViolation
 pytestmark = pytest.mark.db
 
 
@@ -62,7 +62,7 @@ def test_db_rejects_unknown_quality_code_on_value(db_conn):
     cur = conn.cursor()
     _, _, _, obs_scalar_id, _ = _seed_stream_and_observation(cur)
 
-    with pytest.raises(pyodbc.IntegrityError, match="FK_Value_QualityCode"):
+    with pytest.raises(IntegrityViolation, match="FK_Value_QualityCode"):
         cur.execute(
             "INSERT INTO [dbo].[Value] ([Observation_ID], [Value], [QualityCode]) VALUES (?, 42.0, 999999)",
             obs_scalar_id,
@@ -79,7 +79,7 @@ def test_db_rejects_instantaneous_event_with_end_time_and_inverted_event(db_conn
     later = datetime(2026, 6, 1, 13, 0)
     earlier = datetime(2026, 6, 1, 11, 0)
 
-    with pytest.raises(pyodbc.IntegrityError, match="CK_Event_InstantaneousNoEnd"):
+    with pytest.raises(IntegrityViolation, match="CK_Event_InstantaneousNoEnd"):
         cur.execute(
             "INSERT INTO [dbo].[Event] ([EventKind_ID], [Site_ID], [IsInstantaneous], [EventDateTimeStart], [EventDateTimeEnd])"
             " VALUES (1, ?, 1, ?, ?)",
@@ -88,7 +88,7 @@ def test_db_rejects_instantaneous_event_with_end_time_and_inverted_event(db_conn
             later,
         )
 
-    with pytest.raises(pyodbc.IntegrityError, match="CK_Event_TimeRange"):
+    with pytest.raises(IntegrityViolation, match="CK_Event_TimeRange"):
         cur.execute(
             "INSERT INTO [dbo].[Event] ([EventKind_ID], [Site_ID], [IsInstantaneous], [EventDateTimeStart], [EventDateTimeEnd])"
             " VALUES (1, ?, 0, ?, ?)",
@@ -113,7 +113,7 @@ def test_db_rejects_inverted_history_interval(db_conn):
         "INSERT INTO [dbo].[Equipment] ([Identifier]) OUTPUT INSERTED.[Equipment_ID] VALUES (N'Hist-EQ')"
     ).fetchone()[0]
 
-    with pytest.raises(pyodbc.IntegrityError, match="CK_EquipmentLocationHistory_ValidRange"):
+    with pytest.raises(IntegrityViolation, match="CK_EquipmentLocationHistory_ValidRange"):
         cur.execute(
             "INSERT INTO [dbo].[EquipmentLocationHistory] ([Equipment_ID], [SamplingPoint_ID], [ValidFrom], [ValidTo])"
             " VALUES (?, ?, '2026-06-02T00:00:00', '2026-06-01T00:00:00')",
@@ -128,7 +128,7 @@ def test_db_rejects_mismatched_value_kind_and_stream_kind_subtypes(db_conn):
     _, sp_id, si_id, _, obs_vector_id = _seed_stream_and_observation(cur)
 
     # Value (ValueKind_ID=1) pointing to a Vector Observation (ValueKind_ID=2)
-    with pytest.raises(pyodbc.IntegrityError, match="FK_Value_ObservationKind"):
+    with pytest.raises(IntegrityViolation, match="FK_Value_ObservationKind"):
         cur.execute(
             "INSERT INTO [dbo].[Value] ([Observation_ID], [Value]) VALUES (?, 1.0)",
             obs_vector_id,
@@ -138,7 +138,7 @@ def test_db_rejects_mismatched_value_kind_and_stream_kind_subtypes(db_conn):
     lab_stream_id = cur.execute(
         "INSERT INTO [dbo].[Stream] ([StreamKind_ID]) OUTPUT INSERTED.[Stream_ID] VALUES (2)"
     ).fetchone()[0]
-    with pytest.raises(pyodbc.IntegrityError, match="FK_Channel_StreamKind"):
+    with pytest.raises(IntegrityViolation, match="FK_Channel_StreamKind"):
         cur.execute(
             "INSERT INTO [dbo].[Channel] ([Stream_ID], [SignalInterface_ID], [TagName], [Parameter_ID], [ValueKind_ID], [Unit_ID])"
             " VALUES (?, ?, N'WRONG-KIND', 1, 1, 1)",
@@ -150,7 +150,7 @@ def test_db_rejects_mismatched_value_kind_and_stream_kind_subtypes(db_conn):
     sensor_stream_id = cur.execute(
         "INSERT INTO [dbo].[Stream] ([StreamKind_ID]) OUTPUT INSERTED.[Stream_ID] VALUES (1)"
     ).fetchone()[0]
-    with pytest.raises(pyodbc.IntegrityError, match="FK_AnalysisSeries_StreamKind"):
+    with pytest.raises(IntegrityViolation, match="FK_AnalysisSeries_StreamKind"):
         cur.execute(
             "INSERT INTO [dbo].[AnalysisSeries] ([Stream_ID], [Name], [Parameter_ID], [SamplingPoint_ID], [ValueKind_ID], [Unit_ID])"
             " VALUES (?, N'Wrong-AS', 1, ?, 1, 1)",
