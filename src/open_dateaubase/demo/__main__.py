@@ -16,8 +16,6 @@ import sys
 import time
 from pathlib import Path
 
-import httpx
-
 from open_dateaubase.client import APIError, DateaubaseClient
 from open_dateaubase.demo import load
 
@@ -30,7 +28,7 @@ def _wait_for(client: DateaubaseClient, seconds: float) -> None:
         try:
             client.health.get()
             return
-        except (httpx.HTTPError, OSError):
+        except APIError:
             if time.monotonic() > deadline:
                 raise
             time.sleep(2)
