@@ -28,7 +28,7 @@ from tests.tenancy.test_migration import _run  # noqa: E402
 
 _ROOT = Path(__file__).resolve().parents[2]
 _SCHEMA_VERSION = str(
-    yaml.safe_load((_ROOT / "schema_dictionary" / "version.yaml").read_text())["schema_version"]
+    yaml.safe_load((_ROOT / "schema_dictionary" / "version.yaml").read_text(encoding="utf-8"))["schema_version"]
 )
 _SCHEMA_SCRIPTS = [
     _ROOT / "sql_generation_scripts" / f"v{_SCHEMA_VERSION}_{part}_mssql.sql"

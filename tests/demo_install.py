@@ -20,7 +20,7 @@ def load_demo_install() -> str:
         setup._code, setup._done = None, False
         http = TestClient(app)
         assert http.get("/api/v1/setup").status_code == 200, "a new install offers setup"
-        code = setup.setup_code_file().read_text().strip()
+        code = setup.setup_code_file().read_text(encoding="utf-8").strip()
         reply = http.post("/api/v1/setup", json={"code": code, "org_name": "modelEAU", **DEMO_ADMIN})
         assert reply.status_code == 201, reply.text
         token = reply.json()["access_token"]

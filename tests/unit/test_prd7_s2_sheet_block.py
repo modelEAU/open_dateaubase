@@ -171,7 +171,7 @@ def test_csv_falls_back_to_cp1252_when_not_utf8():
 
 
 def test_new_page_sits_beside_the_existing_mapper():
-    home = (REPO / "app" / "Home.py").read_text()
+    home = (REPO / "app" / "Home.py").read_text(encoding="utf-8")
     assert 'sheet_import.py"), title="Import Data (Sheet)"' in home
     assert 'mapper.py"), title="Import Data (Mapper)"' in home
 

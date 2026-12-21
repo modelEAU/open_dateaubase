@@ -22,7 +22,7 @@ _DROPPED_TABLES = ["EquipmentEvent", "EquipmentEventKind", "EquipmentInstallatio
 
 @pytest.mark.parametrize("repo_path", sorted(_REPO_DIR.glob("*.py")), ids=lambda p: p.name)
 def test_no_repository_queries_dropped_tables(repo_path):
-    src = repo_path.read_text()
+    src = repo_path.read_text(encoding="utf-8")
     for table in _DROPPED_TABLES:
         assert f"[dbo].[{table}]" not in src, (
             f"{repo_path.name} still queries dropped table [dbo].[{table}] — "

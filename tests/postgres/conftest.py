@@ -51,7 +51,7 @@ def _schema_scripts() -> list[str]:
     tables = _ROOT / "schema_dictionary" / "tables"
     schema = load_schema(tables)
     views = load_views(_ROOT / "schema_dictionary" / "views")
-    version = str(yaml.safe_load((_ROOT / "schema_dictionary" / "version.yaml").read_text())["schema_version"])
+    version = str(yaml.safe_load((_ROOT / "schema_dictionary" / "version.yaml").read_text(encoding="utf-8"))["schema_version"])
     seed = render_seed_script(schema, version, "postgres")
     seed += "\n" + build_parameter_has_unit_inserts(schema, "postgres")
     return [

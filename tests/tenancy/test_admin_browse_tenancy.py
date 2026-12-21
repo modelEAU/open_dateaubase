@@ -73,7 +73,7 @@ def odbc_str():
         scratch_conn_str = re.sub(
             r"DATABASE=[^;]*;", f"DATABASE={scratch_name};", master_str, flags=re.IGNORECASE
         )
-        version = yaml.safe_load((_REPO_ROOT / "schema_dictionary" / "version.yaml").read_text())["schema_version"]
+        version = yaml.safe_load((_REPO_ROOT / "schema_dictionary" / "version.yaml").read_text(encoding="utf-8"))["schema_version"]
         conn = pyodbc.connect(scratch_conn_str, autocommit=True)
         try:
             for part in ("create", "seed", "security"):

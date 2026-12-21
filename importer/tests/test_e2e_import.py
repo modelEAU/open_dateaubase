@@ -66,7 +66,7 @@ RODTOX_DO_PATH = TEST_DATA_DIR / "rodtox" / "DO"
 TSDB_PATH = TEST_DATA_DIR / "basestation"
 SCADA_DB_PATH = TEST_DATA_DIR / "scada_sql" / "float_table.db"
 
-_SCHEMA_VERSION = yaml.safe_load((project_root / "schema_dictionary" / "version.yaml").read_text())["schema_version"]
+_SCHEMA_VERSION = yaml.safe_load((project_root / "schema_dictionary" / "version.yaml").read_text(encoding="utf-8"))["schema_version"]
 _SCRATCH_SQL_SCRIPTS = [
     project_root / "sql_generation_scripts" / f"v{_SCHEMA_VERSION}_{part}_mssql.sql"
     for part in ("create", "seed", "security")
