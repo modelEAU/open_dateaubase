@@ -73,6 +73,7 @@ Human-authored annotations on time series data. Each annotation anchors to a sin
 | ModifiedDateTime | DATETIME2(7) | - |  | <span id="ModifiedDateTime"></span>When this annotation was last modified | - |
 | Observation_ID | INT | - |  | <span id="Observation_ID"></span>Optional link to a specific Observation for point-level annotations (e.g., 'wrong focal length on this image'). Valid for either anchor: for a sensor annotation it pins one Channel Observation; for a lab annotation it pins one Replicate (the Observation backing a single AnalysisSeries reading). When NULL, the annotation applies to the time range [StartTime, EndTime] on the anchored stream. When set, StartTime should match Observation.Timestamp. | FK → [Observation.Observation_ID](#Observation) |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
+| OwnerAccount_ID | INT | - |  | <span id="OwnerAccount_ID"></span>User account that owns the row and may edit it besides org admins; defaults to the creating user, changed only by an org admin | FK → [UserAccount.UserAccount_ID](#UserAccount)<br>Default: `CAST(SESSION_CONTEXT(N'UserId') AS int)` |
 
 <span id="AnnotationKind"></span>
 
@@ -508,6 +509,7 @@ The computer or device that collects measurements from your field equipment and 
 | Model | NVARCHAR(100) | - |  | <span id="Model"></span>Model name or version of the system | - |
 | Description | NVARCHAR(MAX) | - |  | <span id="Description"></span>Free-text notes about this DAS | - |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
+| OwnerAccount_ID | INT | - |  | <span id="OwnerAccount_ID"></span>User account that owns the row and may edit it besides org admins; defaults to the creating user, changed only by an org admin | FK → [UserAccount.UserAccount_ID](#UserAccount)<br>Default: `CAST(SESSION_CONTEXT(N'UserId') AS int)` |
 
 <span id="DataAcquisitionSystemKind"></span>
 
@@ -753,6 +755,7 @@ Records a discrete, time-stamped operational occurrence (calibration, cleaning, 
 | RecordedByPerson_ID | INT | - |  | <span id="RecordedByPerson_ID"></span>Person who entered this record into the system (may differ from PerformedByPerson_ID) | FK → [Person.Person_ID](#Person) |
 | Notes | NVARCHAR(MAX) | - |  | <span id="Notes"></span>Free-text notes about the event | - |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
+| OwnerAccount_ID | INT | - |  | <span id="OwnerAccount_ID"></span>User account that owns the row and may edit it besides org admins; defaults to the creating user, changed only by an org admin | FK → [UserAccount.UserAccount_ID](#UserAccount)<br>Default: `CAST(SESSION_CONTEXT(N'UserId') AS int)` |
 
 <span id="EventKind"></span>
 
@@ -881,6 +884,7 @@ Named, reusable bundle of AnalysisSeries to run together in a lab session. Copy-
 | DefaultSampleEquipment_ID | INT | - |  | <span id="DefaultSampleEquipment_ID"></span>Default equipment pre-filled when this panel is loaded (e.g. auto-sampler ID) | FK → [Equipment.Equipment_ID](#Equipment) |
 | CreatedAt | DATETIME2(7) | - | ✓ | <span id="CreatedAt"></span>When this panel was created (UTC) | Default: `SYSUTCDATETIME()` |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
+| OwnerAccount_ID | INT | - |  | <span id="OwnerAccount_ID"></span>User account that owns the row and may edit it besides org admins; defaults to the creating user, changed only by an org admin | FK → [UserAccount.UserAccount_ID](#UserAccount)<br>Default: `CAST(SESSION_CONTEXT(N'UserId') AS int)` |
 
 <span id="LabPanelSeries"></span>
 
@@ -1390,6 +1394,7 @@ A software or physical interface connected to the Data Acquisition System where 
 | Description | NVARCHAR(MAX) | - |  | <span id="Description"></span>Free-text notes about this interface | - |
 | IsActive | BIT | - | ✓ | <span id="IsActive"></span>Whether this interface is currently in service | Default: `True` |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
+| OwnerAccount_ID | INT | - |  | <span id="OwnerAccount_ID"></span>User account that owns the row and may edit it besides org admins; defaults to the creating user, changed only by an org admin | FK → [UserAccount.UserAccount_ID](#UserAccount)<br>Default: `CAST(SESSION_CONTEXT(N'UserId') AS int)` |
 
 <span id="SignalInterfacePort"></span>
 

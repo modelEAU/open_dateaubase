@@ -40,6 +40,16 @@ class PersonOut(BaseModel):
 
 router = APIRouter()
 
+
+def _self_or_admin(person_id: int, user: dict = Depends(get_current_user)) -> None:
+    """Refuse unless the caller is an org admin or is the person themselves."""
+    if user["role"] != "admin" and user.get("person_id") != person_id:
+        raise HTTPException(
+            status_code=403,
+            detail="Only the person themselves or an organization admin may change a person.",
+        )
+
+
 def _person_values(data: PersonIn) -> tuple:
     return (
         data.first_name,
@@ -74,7 +84,7 @@ def create_person(data: PersonIn, conn=Depends(get_db, scope="function")):
     return PersonOut(**row)
 
 
-@router.put("/{person_id}", response_model=PersonOut)
+@router.put("/{person_id}", response_model=PersonOut, dependencies=[Depends(_self_or_admin)])
 def update_person(
     person_id: int,
     data: PersonIn,
@@ -101,7 +111,7 @@ def update_person(
     return PersonOut(**row)
 
 
-@router.delete("/{person_id}", status_code=204)
+@router.delete("/{person_id}", status_code=204, dependencies=[Depends(_self_or_admin)])
 def delete_person(
     person_id: int,
     user: dict = Depends(get_current_user),

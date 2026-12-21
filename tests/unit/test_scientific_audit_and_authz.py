@@ -430,6 +430,7 @@ class TestAtomicAuditScientificWrites:
         client, conn, _ = api_env
         app.dependency_overrides[get_current_user] = lambda: _service_user("member", service_token_id=11)
         with (
+            patch("api.v1.dependencies.ensure_owner_or_admin"),
             patch("api.v1.endpoints.timeseries.channel_repository.get_channel_by_id", return_value=_CHANNEL_ROW),
             patch("api.v1.endpoints.timeseries.value_repository.bulk_set_quality_code", return_value=4),
             patch.object(AuditRepository, "log", autospec=True) as mock_log,
@@ -783,6 +784,88 @@ class TestObjectLevelAuthorization:
         with patch("api.v1.dependencies.ownership_repository.get_row_owner", return_value=(99,)):
             resp = getattr(client, method)(path, **kwargs)
         assert resp.status_code == 403
+
+    @pytest.mark.parametrize(
+        "method, path, body",
+        [
+            ("put", "/api/v1/events/3", {"notes": "x"}),
+            ("delete", "/api/v1/events/3", None),
+            ("put", "/api/v1/events/3/readings", []),
+            ("put", "/api/v1/events/3/record", {}),
+            ("put", "/api/v1/events/3/curve", {}),
+            ("delete", "/api/v1/events/3/curve", None),
+            ("put", "/api/v1/annotations/3", {"title": "x"}),
+            ("delete", "/api/v1/annotations/3", None),
+            ("patch", "/api/v1/ingest/lab/templates/3", {"name": "x"}),
+            ("post", "/api/v1/ingest/lab/templates/3/series", {"analysis_series_id": 1}),
+            ("delete", "/api/v1/ingest/lab/templates/3/series/1", None),
+            ("delete", "/api/v1/ingest/lab/templates/3", None),
+            ("put", "/api/v1/signal-interfaces/das/3", {"name": "x"}),
+            ("delete", "/api/v1/signal-interfaces/das/3", None),
+            ("patch", "/api/v1/signal-interfaces/3", {"description": "x"}),
+            ("delete", "/api/v1/signal-interfaces/3", None),
+            ("post", "/api/v1/signal-interfaces/3/ports", {"port_identifier": "AI1"}),
+            ("post", "/api/v1/signal-interface-ports", {"signal_interface_id": 3, "port_identifier": "AI1"}),
+            ("patch", "/api/v1/signal-interface-ports/3", {"description": "x"}),
+            ("delete", "/api/v1/signal-interface-ports/3", None),
+            (
+                "patch",
+                "/api/v1/timeseries/3/quality-code",
+                {"start_time": "2026-05-01T00:00:00Z", "end_time": "2026-05-02T00:00:00Z", "quality_code_id": 2},
+            ),
+            (
+                "post",
+                "/api/v1/lineage/steps",
+                {"source_stream_ids": [1], "output_channel_id": 3, "method_name": "m", "operation_kind_id": 1},
+            ),
+        ],
+    )
+    def test_non_owner_member_rejected_on_records_and_acquisition(self, api_env, method, path, body):
+        client, _, _ = api_env
+        app.dependency_overrides[get_current_user] = lambda: _human_user("member", user_id=42)
+        kwargs = {"json": body} if body is not None else {}
+
+        with patch("api.v1.dependencies.ownership_repository.get_row_owner", return_value=(99,)) as owner:
+            resp = getattr(client, method)(path, **kwargs)
+        assert resp.status_code == 403, resp.text
+        assert int(owner.call_args.args[3]) == 3
+
+    def test_port_owner_is_its_signal_interface(self, api_env):
+        client, _, _ = api_env
+        app.dependency_overrides[get_current_user] = lambda: _human_user("member", user_id=42)
+
+        with patch("api.v1.dependencies.ownership_repository.get_row_owner", return_value=(99,)) as owner:
+            client.delete("/api/v1/signal-interface-ports/3")
+        assert owner.call_args.kwargs["parent"] == ("SignalInterface", "SignalInterface_ID")
+
+    def test_owner_member_may_edit_own_annotation(self, api_env):
+        client, _, _ = api_env
+        app.dependency_overrides[get_current_user] = lambda: _human_user("member", user_id=42)
+
+        with (
+            patch("api.v1.dependencies.ownership_repository.get_row_owner", return_value=(42,)),
+            patch("api.v1.endpoints.annotations.annotation_service.delete_annotation") as deleted,
+        ):
+            resp = client.delete("/api/v1/annotations/3")
+        assert resp.status_code == 204
+        deleted.assert_called_once()
+
+    @pytest.mark.parametrize("method, body", [("put", {"first_name": "Ada"}), ("delete", None)])
+    def test_member_may_change_only_their_own_person(self, api_env, method, body):
+        client, _, _ = api_env
+        member = {**_human_user("member", user_id=42), "person_id": 7}
+        app.dependency_overrides[get_current_user] = lambda: member
+        kwargs = {"json": body} if body is not None else {}
+
+        resp = getattr(client, method)("/api/v1/persons/8", **kwargs)
+        assert resp.status_code == 403
+
+        with (
+            patch("api.v1.endpoints.persons.person_repository.update_person", return_value=None),
+            patch("api.v1.endpoints.persons.person_repository.delete_person", return_value=False),
+        ):
+            resp = getattr(client, method)("/api/v1/persons/7", **kwargs)
+        assert resp.status_code == 404
 
     def test_owner_member_allowed_on_site_child(self, api_env):
         client, _, _ = api_env

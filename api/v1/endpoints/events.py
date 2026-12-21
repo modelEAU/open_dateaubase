@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from api.database import get_db
-from ..dependencies import PLATFORM_ADMIN_ONLY, caller_person_id, get_current_user
+from ..dependencies import PLATFORM_ADMIN_ONLY, caller_person_id, get_current_user, owner_or_admin
 from ..repositories import calibration_repository, event_repository
 from ..repositories.audit_repository import AuditRepository, audit_actor_kwargs
 from ..services import calibration_rules as rules
@@ -68,6 +68,7 @@ def delete_event_kind(event_kind_id: int, conn=Depends(get_db, scope="function")
 # ---------------------------------------------------------------------------
 
 events_router = APIRouter()
+_event_owner = owner_or_admin("Event", "Event_ID", "event_id")
 
 
 @events_router.get("", response_model=list[EventOut])
@@ -128,7 +129,7 @@ def get_event(event_id: int, conn=Depends(get_db, scope="function")):
     return EventOut(**row)
 
 
-@events_router.put("/{event_id}", response_model=EventOut)
+@events_router.put("/{event_id}", response_model=EventOut, dependencies=[Depends(_event_owner)])
 def update_event(
     event_id: int,
     body: EventPatch,
@@ -175,7 +176,7 @@ def update_event(
     return EventOut(**updated)
 
 
-@events_router.delete("/{event_id}", status_code=204)
+@events_router.delete("/{event_id}", status_code=204, dependencies=[Depends(_event_owner)])
 def delete_event(
     event_id: int,
     user: dict = Depends(get_current_user),

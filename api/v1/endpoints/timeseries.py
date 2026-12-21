@@ -9,7 +9,7 @@ from fastapi.responses import Response, FileResponse
 
 from api.config import settings
 from api.database import get_db
-from ..dependencies import get_current_user
+from ..dependencies import get_current_user, owner_or_admin
 from ..schemas.common import UtcDatetime
 from ..schemas.timeseries import TimeseriesOut, QualityCodePatch, BulkQualityCodeResult
 from ..services import image_storage, timeseries_service
@@ -17,6 +17,7 @@ from ..repositories import value_repository, channel_repository
 from ..repositories.audit_repository import AuditRepository, audit_actor_kwargs
 
 router = APIRouter()
+_channel_owner = owner_or_admin("Channel", "Stream_ID", "channel_id")
 
 
 @router.get("/{channel_id}", response_model=TimeseriesOut)
@@ -81,7 +82,7 @@ def get_timeseries_by_context(
     )
 
 
-@router.patch("/{channel_id}/quality-code", response_model=BulkQualityCodeResult)
+@router.patch("/{channel_id}/quality-code", response_model=BulkQualityCodeResult, dependencies=[Depends(_channel_owner)])
 def bulk_set_quality_code(
     channel_id: int,
     body: QualityCodePatch,

@@ -1,6 +1,6 @@
 -- Baseline CREATE script for schema v2.11.0
 -- Platform: postgres
--- Generated: 2026-12-21 14:41:27 UTC
+-- Generated: 2026-12-21 15:14:23 UTC
 
 CREATE SCHEMA IF NOT EXISTS "dbo";
 
@@ -264,6 +264,7 @@ CREATE TABLE "dbo"."Annotation" (
     "ModifiedDateTime" TIMESTAMP(6),
     "Observation_ID" INTEGER,
     "OrgId" INTEGER NOT NULL DEFAULT NULLIF(current_setting('app.org_id', true), '')::integer,
+    "OwnerAccount_ID" INTEGER DEFAULT NULLIF(current_setting('app.user_id', true), '')::integer,
     CONSTRAINT "PK_Annotation" PRIMARY KEY ("Annotation_ID"),
     CONSTRAINT "CK_Annotation_TimeRange" CHECK ("EndTime" IS NULL OR "EndTime" >= "StartTime")
 );
@@ -478,6 +479,7 @@ CREATE TABLE "dbo"."DataAcquisitionSystem" (
     "Model" VARCHAR(100),
     "Description" TEXT,
     "OrgId" INTEGER NOT NULL DEFAULT NULLIF(current_setting('app.org_id', true), '')::integer,
+    "OwnerAccount_ID" INTEGER DEFAULT NULLIF(current_setting('app.user_id', true), '')::integer,
     CONSTRAINT "PK_DataAcquisitionSystem" PRIMARY KEY ("DataAcquisitionSystem_ID"),
     CONSTRAINT "UQ_DataAcquisitionSystem_Org" UNIQUE ("OrgId", "DataAcquisitionSystem_ID")
 );
@@ -600,6 +602,7 @@ CREATE TABLE "dbo"."Event" (
     "RecordedByPerson_ID" INTEGER,
     "Notes" TEXT,
     "OrgId" INTEGER NOT NULL DEFAULT NULLIF(current_setting('app.org_id', true), '')::integer,
+    "OwnerAccount_ID" INTEGER DEFAULT NULLIF(current_setting('app.user_id', true), '')::integer,
     CONSTRAINT "PK_Event" PRIMARY KEY ("Event_ID"),
     CONSTRAINT "UQ_Event_Org" UNIQUE ("OrgId", "Event_ID"),
     CONSTRAINT "CK_Event_ExclusiveArc" CHECK ((CASE WHEN "Channel_ID" IS NOT NULL THEN 1 ELSE 0 END +
@@ -691,6 +694,7 @@ CREATE TABLE "dbo"."LabPanel" (
     "DefaultSampleEquipment_ID" INTEGER,
     "CreatedAt" TIMESTAMP(6) NOT NULL DEFAULT (NOW() AT TIME ZONE 'UTC'),
     "OrgId" INTEGER NOT NULL DEFAULT NULLIF(current_setting('app.org_id', true), '')::integer,
+    "OwnerAccount_ID" INTEGER DEFAULT NULLIF(current_setting('app.user_id', true), '')::integer,
     CONSTRAINT "PK_LabPanel" PRIMARY KEY ("LabPanel_ID"),
     CONSTRAINT "UQ_LabPanel_Org" UNIQUE ("OrgId", "LabPanel_ID")
 );
@@ -916,6 +920,7 @@ CREATE TABLE "dbo"."SignalInterface" (
     "Description" TEXT,
     "IsActive" BOOLEAN NOT NULL DEFAULT TRUE,
     "OrgId" INTEGER NOT NULL DEFAULT NULLIF(current_setting('app.org_id', true), '')::integer,
+    "OwnerAccount_ID" INTEGER DEFAULT NULLIF(current_setting('app.user_id', true), '')::integer,
     CONSTRAINT "PK_SignalInterface" PRIMARY KEY ("SignalInterface_ID"),
     CONSTRAINT "UQ_SignalInterface_Org" UNIQUE ("OrgId", "SignalInterface_ID")
 );
@@ -1262,6 +1267,7 @@ ALTER TABLE "dbo"."AnalysisSeriesAxis" ADD CONSTRAINT "FK_AnalysisSeriesAxis_Ana
 ALTER TABLE "dbo"."AnalysisSeriesAxis" ADD CONSTRAINT "FK_AnalysisSeriesAxis_ValueBinningAxis_ID" FOREIGN KEY ("OrgId", "ValueBinningAxis_ID") REFERENCES "dbo"."ValueBinningAxis" ("OrgId", "ValueBinningAxis_ID");
 ALTER TABLE "dbo"."Annotation" ADD CONSTRAINT "FK_Annotation_AnnotationKind_ID" FOREIGN KEY ("AnnotationKind_ID") REFERENCES "dbo"."AnnotationKind" ("AnnotationKind_ID");
 ALTER TABLE "dbo"."Annotation" ADD CONSTRAINT "FK_Annotation_OrgId" FOREIGN KEY ("OrgId") REFERENCES "dbo"."Organization" ("Organization_ID");
+ALTER TABLE "dbo"."Annotation" ADD CONSTRAINT "FK_Annotation_OwnerAccount_ID" FOREIGN KEY ("OwnerAccount_ID") REFERENCES "dbo"."UserAccount" ("UserAccount_ID");
 ALTER TABLE "dbo"."Annotation" ADD CONSTRAINT "FK_Annotation_Stream_ID" FOREIGN KEY ("OrgId", "Stream_ID") REFERENCES "dbo"."Stream" ("OrgId", "Stream_ID");
 ALTER TABLE "dbo"."Annotation" ADD CONSTRAINT "FK_Annotation_AuthorPerson_ID" FOREIGN KEY ("AuthorPerson_ID", "OrgId") REFERENCES "dbo"."Person" ("Person_ID", "OrgId");
 ALTER TABLE "dbo"."Annotation" ADD CONSTRAINT "FK_Annotation_Campaign_ID" FOREIGN KEY ("OrgId", "Campaign_ID") REFERENCES "dbo"."Campaign" ("OrgId", "Campaign_ID");
@@ -1334,6 +1340,7 @@ ALTER TABLE "dbo"."DASLocationHistory" ADD CONSTRAINT "FK_DASLocationHistory_Sit
 ALTER TABLE "dbo"."DASLocationHistory" ADD CONSTRAINT "FK_DASLocationHistory_Campaign_ID" FOREIGN KEY ("OrgId", "Campaign_ID") REFERENCES "dbo"."Campaign" ("OrgId", "Campaign_ID");
 ALTER TABLE "dbo"."DataAcquisitionSystem" ADD CONSTRAINT "FK_DataAcquisitionSystem_DataAcquisitionSystemKind_ID" FOREIGN KEY ("DataAcquisitionSystemKind_ID") REFERENCES "dbo"."DataAcquisitionSystemKind" ("DataAcquisitionSystemKind_ID");
 ALTER TABLE "dbo"."DataAcquisitionSystem" ADD CONSTRAINT "FK_DataAcquisitionSystem_OrgId" FOREIGN KEY ("OrgId") REFERENCES "dbo"."Organization" ("Organization_ID");
+ALTER TABLE "dbo"."DataAcquisitionSystem" ADD CONSTRAINT "FK_DataAcquisitionSystem_OwnerAccount_ID" FOREIGN KEY ("OwnerAccount_ID") REFERENCES "dbo"."UserAccount" ("UserAccount_ID");
 ALTER TABLE "dbo"."DataAcquisitionSystem" ADD CONSTRAINT "FK_DataAcquisitionSystem_ParentSystem_ID" FOREIGN KEY ("OrgId", "ParentSystem_ID") REFERENCES "dbo"."DataAcquisitionSystem" ("OrgId", "DataAcquisitionSystem_ID");
 ALTER TABLE "dbo"."Dataset" ADD CONSTRAINT "FK_Dataset_OwnerAccount_ID" FOREIGN KEY ("OwnerAccount_ID") REFERENCES "dbo"."UserAccount" ("UserAccount_ID");
 ALTER TABLE "dbo"."Dataset" ADD CONSTRAINT "FK_Dataset_OrgId" FOREIGN KEY ("OrgId") REFERENCES "dbo"."Organization" ("Organization_ID");
@@ -1363,6 +1370,7 @@ ALTER TABLE "dbo"."EquipmentWiringHistory" ADD CONSTRAINT "FK_EquipmentWiringHis
 ALTER TABLE "dbo"."EquipmentWiringHistory" ADD CONSTRAINT "FK_EquipmentWiringHistory_SignalInterfacePort_ID" FOREIGN KEY ("OrgId", "SignalInterfacePort_ID") REFERENCES "dbo"."SignalInterfacePort" ("OrgId", "SignalInterfacePort_ID");
 ALTER TABLE "dbo"."Event" ADD CONSTRAINT "FK_Event_EventKind_ID" FOREIGN KEY ("EventKind_ID") REFERENCES "dbo"."EventKind" ("EventKind_ID");
 ALTER TABLE "dbo"."Event" ADD CONSTRAINT "FK_Event_OrgId" FOREIGN KEY ("OrgId") REFERENCES "dbo"."Organization" ("Organization_ID");
+ALTER TABLE "dbo"."Event" ADD CONSTRAINT "FK_Event_OwnerAccount_ID" FOREIGN KEY ("OwnerAccount_ID") REFERENCES "dbo"."UserAccount" ("UserAccount_ID");
 ALTER TABLE "dbo"."Event" ADD CONSTRAINT "FK_Event_Channel_ID" FOREIGN KEY ("OrgId", "Channel_ID") REFERENCES "dbo"."Channel" ("OrgId", "Stream_ID");
 ALTER TABLE "dbo"."Event" ADD CONSTRAINT "FK_Event_Equipment_ID" FOREIGN KEY ("OrgId", "Equipment_ID") REFERENCES "dbo"."Equipment" ("OrgId", "Equipment_ID");
 ALTER TABLE "dbo"."Event" ADD CONSTRAINT "FK_Event_SignalInterface_ID" FOREIGN KEY ("OrgId", "SignalInterface_ID") REFERENCES "dbo"."SignalInterface" ("OrgId", "SignalInterface_ID");
@@ -1398,6 +1406,7 @@ ALTER TABLE "dbo"."LabPanel" ADD CONSTRAINT "FK_LabPanel_DefaultSampleCollection
 ALTER TABLE "dbo"."LabPanel" ADD CONSTRAINT "FK_LabPanel_DefaultSampleKind_ID" FOREIGN KEY ("DefaultSampleKind_ID") REFERENCES "dbo"."SampleKind" ("SampleKind_ID");
 ALTER TABLE "dbo"."LabPanel" ADD CONSTRAINT "FK_LabPanel_DefaultSampleMaterialKind_ID" FOREIGN KEY ("DefaultSampleMaterialKind_ID") REFERENCES "dbo"."SampleMaterialKind" ("SampleMaterialKind_ID");
 ALTER TABLE "dbo"."LabPanel" ADD CONSTRAINT "FK_LabPanel_OrgId" FOREIGN KEY ("OrgId") REFERENCES "dbo"."Organization" ("Organization_ID");
+ALTER TABLE "dbo"."LabPanel" ADD CONSTRAINT "FK_LabPanel_OwnerAccount_ID" FOREIGN KEY ("OwnerAccount_ID") REFERENCES "dbo"."UserAccount" ("UserAccount_ID");
 ALTER TABLE "dbo"."LabPanel" ADD CONSTRAINT "FK_LabPanel_CreatedByPerson_ID" FOREIGN KEY ("CreatedByPerson_ID", "OrgId") REFERENCES "dbo"."Person" ("Person_ID", "OrgId");
 ALTER TABLE "dbo"."LabPanel" ADD CONSTRAINT "FK_LabPanel_DefaultSampleEquipment_ID" FOREIGN KEY ("OrgId", "DefaultSampleEquipment_ID") REFERENCES "dbo"."Equipment" ("OrgId", "Equipment_ID");
 ALTER TABLE "dbo"."LabPanelSeries" ADD CONSTRAINT "FK_LabPanelSeries_OrgId" FOREIGN KEY ("OrgId") REFERENCES "dbo"."Organization" ("Organization_ID");
@@ -1452,6 +1461,7 @@ ALTER TABLE "dbo"."SamplingPoint" ADD CONSTRAINT "FK_SamplingPoint_CreatedByCamp
 ALTER TABLE "dbo"."ServiceToken" ADD CONSTRAINT "FK_ServiceToken_Organization_ID" FOREIGN KEY ("Organization_ID") REFERENCES "dbo"."Organization" ("Organization_ID");
 ALTER TABLE "dbo"."ServiceToken" ADD CONSTRAINT "FK_ServiceToken_CreatedByAccount_ID" FOREIGN KEY ("CreatedByAccount_ID") REFERENCES "dbo"."UserAccount" ("UserAccount_ID");
 ALTER TABLE "dbo"."SignalInterface" ADD CONSTRAINT "FK_SignalInterface_OrgId" FOREIGN KEY ("OrgId") REFERENCES "dbo"."Organization" ("Organization_ID");
+ALTER TABLE "dbo"."SignalInterface" ADD CONSTRAINT "FK_SignalInterface_OwnerAccount_ID" FOREIGN KEY ("OwnerAccount_ID") REFERENCES "dbo"."UserAccount" ("UserAccount_ID");
 ALTER TABLE "dbo"."SignalInterface" ADD CONSTRAINT "FK_SignalInterface_DataAcquisitionSystem_ID" FOREIGN KEY ("OrgId", "DataAcquisitionSystem_ID") REFERENCES "dbo"."DataAcquisitionSystem" ("OrgId", "DataAcquisitionSystem_ID");
 ALTER TABLE "dbo"."SignalInterfacePort" ADD CONSTRAINT "FK_SignalInterfacePort_OrgId" FOREIGN KEY ("OrgId") REFERENCES "dbo"."Organization" ("Organization_ID");
 ALTER TABLE "dbo"."SignalInterfacePort" ADD CONSTRAINT "FK_SignalInterfacePort_SignalInterface_ID" FOREIGN KEY ("OrgId", "SignalInterface_ID") REFERENCES "dbo"."SignalInterface" ("OrgId", "SignalInterface_ID");

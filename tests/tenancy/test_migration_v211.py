@@ -473,3 +473,36 @@ def test_overlapping_history_periods_stop_the_migration(scratch_db):  # noqa: F8
 
     assert _version(old) == "2.10.0"
     assert _schema(old) == before
+
+
+AUTHORED_ROWS = (
+    STEPS
+    + """
+    INSERT INTO dbo.Person (LastName) VALUES (N'Login'), (N'No login');
+    INSERT INTO dbo.UserAccount (Email, FirstName, LastName, PasswordHash) VALUES (N'a@example.org', N'A', N'Login', N'x');
+    INSERT INTO dbo.Membership (UserAccount_ID, Organization_ID, Person_ID, Role) VALUES (1, 1, 1, N'member');
+    INSERT INTO dbo.Campaign (CampaignKind_ID, Name) VALUES (1, N'Survey');
+    INSERT INTO dbo.Event (EventKind_ID, EventDateTimeStart, Campaign_ID, RecordedByPerson_ID)
+        VALUES (1, '2026-01-01', 1, 1), (1, '2026-01-02', 1, 2), (1, '2026-01-03', 1, NULL);
+    INSERT INTO dbo.Stream (StreamKind_ID) VALUES (2);
+    INSERT INTO dbo.Annotation (Stream_ID, AnnotationKind_ID, StartTime, AuthorPerson_ID) VALUES (1, 8, '2026-01-01', 1), (1, 8, '2026-01-02', 2);
+    INSERT INTO dbo.LabPanel (Name, CreatedByPerson_ID) VALUES (N'Mine', 1), (N'Nobody''s', NULL);
+    """
+)
+
+
+def test_records_go_to_the_login_of_the_person_who_made_them(scratch_db):  # noqa: F811
+    old = _build(scratch_db, V2100)
+    _run(old, AUTHORED_ROWS)
+
+    _run(old, FORWARD)
+
+    # The person's login owns the rows; the rest stay for admins.
+    assert _all_rows(old, "SELECT OwnerAccount_ID FROM dbo.Event ORDER BY Event_ID") == [(1,), (None,), (None,)]
+    assert _all_rows(old, "SELECT OwnerAccount_ID FROM dbo.Annotation ORDER BY Annotation_ID") == [(1,), (None,)]
+    assert _all_rows(old, "SELECT OwnerAccount_ID FROM dbo.LabPanel ORDER BY LabPanel_ID") == [(1,), (None,)]
+
+    cur = old.cursor()
+    cur.execute("EXEC sp_set_session_context N'OrgId', 1; EXEC sp_set_session_context N'UserId', 1")
+    cur.execute("INSERT INTO dbo.LabPanel (Name) VALUES (N'New')")
+    assert tuple(cur.execute("SELECT OwnerAccount_ID FROM dbo.LabPanel WHERE Name = N'New'").fetchone()) == (1,)

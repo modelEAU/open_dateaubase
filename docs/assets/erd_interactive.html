@@ -689,6 +689,15 @@
           "is_required": true,
           "fk_target": "Organization.Organization_ID",
           "description": "Owning organization; defaults to the session's organization and is enforced by row-level security"
+        },
+        {
+          "name": "OwnerAccount_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": true,
+          "is_required": false,
+          "fk_target": "UserAccount.UserAccount_ID",
+          "description": "User account that owns the row and may edit it besides org admins; defaults to the creating user, changed only by an org admin"
         }
       ],
       "group_name": "Annotations",
@@ -2171,6 +2180,15 @@
           "is_required": true,
           "fk_target": "Organization.Organization_ID",
           "description": "Owning organization; defaults to the session's organization and is enforced by row-level security"
+        },
+        {
+          "name": "OwnerAccount_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": true,
+          "is_required": false,
+          "fk_target": "UserAccount.UserAccount_ID",
+          "description": "User account that owns the row and may edit it besides org admins; defaults to the creating user, changed only by an org admin"
         }
       ],
       "group_name": "Field System & Equipment",
@@ -3048,6 +3066,15 @@
           "is_required": true,
           "fk_target": "Organization.Organization_ID",
           "description": "Owning organization; defaults to the session's organization and is enforced by row-level security"
+        },
+        {
+          "name": "OwnerAccount_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": true,
+          "is_required": false,
+          "fk_target": "UserAccount.UserAccount_ID",
+          "description": "User account that owns the row and may edit it besides org admins; defaults to the creating user, changed only by an org admin"
         }
       ],
       "group_name": "Field System & Equipment",
@@ -3612,6 +3639,15 @@
           "is_required": true,
           "fk_target": "Organization.Organization_ID",
           "description": "Owning organization; defaults to the session's organization and is enforced by row-level security"
+        },
+        {
+          "name": "OwnerAccount_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": true,
+          "is_required": false,
+          "fk_target": "UserAccount.UserAccount_ID",
+          "description": "User account that owns the row and may edit it besides org admins; defaults to the creating user, changed only by an org admin"
         }
       ],
       "group_name": "Lab",
@@ -5431,6 +5467,15 @@
           "is_required": true,
           "fk_target": "Organization.Organization_ID",
           "description": "Owning organization; defaults to the session's organization and is enforced by row-level security"
+        },
+        {
+          "name": "OwnerAccount_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": true,
+          "is_required": false,
+          "fk_target": "UserAccount.UserAccount_ID",
+          "description": "User account that owns the row and may edit it besides org admins; defaults to the creating user, changed only by an org admin"
         }
       ],
       "group_name": "Field System & Equipment",
@@ -7512,6 +7557,13 @@
       "relationship_type": "one-to-many"
     },
     {
+      "from_table": "Annotation",
+      "to_table": "UserAccount",
+      "from_field": "OwnerAccount_ID",
+      "to_field": "UserAccount_ID",
+      "relationship_type": "one-to-many"
+    },
+    {
       "from_table": "AuditLog",
       "to_table": "UserAccount",
       "from_field": "UserAccount_ID",
@@ -7967,6 +8019,13 @@
       "relationship_type": "one-to-many"
     },
     {
+      "from_table": "DataAcquisitionSystem",
+      "to_table": "UserAccount",
+      "from_field": "OwnerAccount_ID",
+      "to_field": "UserAccount_ID",
+      "relationship_type": "one-to-many"
+    },
+    {
       "from_table": "Dataset",
       "to_table": "Person",
       "from_field": "CreatedByPerson_ID",
@@ -8233,6 +8292,13 @@
       "relationship_type": "one-to-many"
     },
     {
+      "from_table": "Event",
+      "to_table": "UserAccount",
+      "from_field": "OwnerAccount_ID",
+      "to_field": "UserAccount_ID",
+      "relationship_type": "one-to-many"
+    },
+    {
       "from_table": "HydrologicalCharacteristics",
       "to_table": "Watershed",
       "from_field": "Watershed_ID",
@@ -8419,6 +8485,13 @@
       "to_table": "Organization",
       "from_field": "OrgId",
       "to_field": "Organization_ID",
+      "relationship_type": "one-to-many"
+    },
+    {
+      "from_table": "LabPanel",
+      "to_table": "UserAccount",
+      "from_field": "OwnerAccount_ID",
+      "to_field": "UserAccount_ID",
       "relationship_type": "one-to-many"
     },
     {
@@ -8776,6 +8849,13 @@
       "to_table": "Organization",
       "from_field": "OrgId",
       "to_field": "Organization_ID",
+      "relationship_type": "one-to-many"
+    },
+    {
+      "from_table": "SignalInterface",
+      "to_table": "UserAccount",
+      "from_field": "OwnerAccount_ID",
+      "to_field": "UserAccount_ID",
       "relationship_type": "one-to-many"
     },
     {

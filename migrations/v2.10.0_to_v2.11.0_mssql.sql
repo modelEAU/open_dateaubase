@@ -82,6 +82,11 @@
 -- A channel measuring a parameter (a non-image Value channel) records its unit.
 -- A channel without one stops the migration.
 --
+-- Acquisition systems, signal interfaces, events, annotations and lab panels
+-- get an owner, who may edit them besides the organization's admins. An event,
+-- annotation or lab panel goes to the login of the person who recorded, wrote
+-- or created it; a row without one is left unowned, for admins only.
+--
 -- Creates the dateaubase_app role the application's login belongs to.
 
 SET QUOTED_IDENTIFIER ON;
@@ -357,6 +362,46 @@ IF COL_LENGTH(N'dbo.Procedures', N'OrgId') IS NULL
     ALTER TABLE [dbo].[Procedures] ADD
         [OrgId] INT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
         [OwnerAccount_ID] INT NULL DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int);
+GO
+
+IF COL_LENGTH(N'dbo.DataAcquisitionSystem', N'OwnerAccount_ID') IS NULL
+    ALTER TABLE [dbo].[DataAcquisitionSystem] ADD [OwnerAccount_ID] INT NULL
+        CONSTRAINT [FK_DataAcquisitionSystem_OwnerAccount_ID] REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+IF COL_LENGTH(N'dbo.SignalInterface', N'OwnerAccount_ID') IS NULL
+    ALTER TABLE [dbo].[SignalInterface] ADD [OwnerAccount_ID] INT NULL
+        CONSTRAINT [FK_SignalInterface_OwnerAccount_ID] REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+IF COL_LENGTH(N'dbo.Event', N'OwnerAccount_ID') IS NULL
+    ALTER TABLE [dbo].[Event] ADD [OwnerAccount_ID] INT NULL
+        CONSTRAINT [FK_Event_OwnerAccount_ID] REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+IF COL_LENGTH(N'dbo.Annotation', N'OwnerAccount_ID') IS NULL
+    ALTER TABLE [dbo].[Annotation] ADD [OwnerAccount_ID] INT NULL
+        CONSTRAINT [FK_Annotation_OwnerAccount_ID] REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+IF COL_LENGTH(N'dbo.LabPanel', N'OwnerAccount_ID') IS NULL
+    ALTER TABLE [dbo].[LabPanel] ADD [OwnerAccount_ID] INT NULL
+        CONSTRAINT [FK_LabPanel_OwnerAccount_ID] REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+GO
+
+-- An event, annotation or lab panel is owned by the login of the person who
+-- recorded, wrote or created it; the other rows stay unowned, for admins.
+UPDATE r SET r.[OwnerAccount_ID] = m.[UserAccount_ID]
+FROM [dbo].[Event] r
+JOIN [dbo].[Membership] m ON m.[Person_ID] = r.[RecordedByPerson_ID] AND m.[Organization_ID] = r.[OrgId]
+WHERE r.[OwnerAccount_ID] IS NULL;
+UPDATE r SET r.[OwnerAccount_ID] = m.[UserAccount_ID]
+FROM [dbo].[Annotation] r
+JOIN [dbo].[Membership] m ON m.[Person_ID] = r.[AuthorPerson_ID] AND m.[Organization_ID] = r.[OrgId]
+WHERE r.[OwnerAccount_ID] IS NULL;
+UPDATE r SET r.[OwnerAccount_ID] = m.[UserAccount_ID]
+FROM [dbo].[LabPanel] r
+JOIN [dbo].[Membership] m ON m.[Person_ID] = r.[CreatedByPerson_ID] AND m.[Organization_ID] = r.[OrgId]
+WHERE r.[OwnerAccount_ID] IS NULL;
+GO
+
+ALTER TABLE [dbo].[DataAcquisitionSystem] ADD DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int) FOR [OwnerAccount_ID];
+ALTER TABLE [dbo].[SignalInterface] ADD DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int) FOR [OwnerAccount_ID];
+ALTER TABLE [dbo].[Event] ADD DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int) FOR [OwnerAccount_ID];
+ALTER TABLE [dbo].[Annotation] ADD DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int) FOR [OwnerAccount_ID];
+ALTER TABLE [dbo].[LabPanel] ADD DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int) FOR [OwnerAccount_ID];
 GO
 
 -- The organizations whose rows use each laboratory, axis and watershed. A

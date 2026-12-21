@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from api.dialect import IntegrityViolation
 from api.database import get_db
-from ..dependencies import get_current_user
+from ..dependencies import get_current_user, owner_or_admin
 from ..repositories import channel_repository, signal_interface_repository
 from ..repositories.audit_repository import AuditRepository, audit_actor_kwargs
 from ..schemas.common import PaginatedResponse
@@ -35,6 +35,8 @@ from ..schemas.signal_interface import (
 )
 
 router = APIRouter()
+_das_owner = owner_or_admin("DataAcquisitionSystem", "DataAcquisitionSystem_ID", "das_id")
+_interface_owner = owner_or_admin("SignalInterface", "SignalInterface_ID", "signal_interface_id")
 
 
 # ---------------------------------------------------------------------------
@@ -161,7 +163,7 @@ def create_das(body: DasCreateIn, conn=Depends(get_db, scope="function")):
     return DasOut(**row)
 
 
-@router.put("/das/{das_id}", response_model=DasOut)
+@router.put("/das/{das_id}", response_model=DasOut, dependencies=[Depends(_das_owner)])
 def update_das(
     das_id: int,
     body: DasUpdateIn,
@@ -190,7 +192,7 @@ def update_das(
     return DasOut(**row)
 
 
-@router.delete("/das/{das_id}", status_code=204)
+@router.delete("/das/{das_id}", status_code=204, dependencies=[Depends(_das_owner)])
 def delete_das(
     das_id: int,
     user: dict = Depends(get_current_user),
@@ -263,7 +265,7 @@ def create_signal_interface(body: SignalInterfaceIn, conn=Depends(get_db, scope=
     return _row_to_signal_interface_out(row)
 
 
-@router.patch("/{signal_interface_id}", response_model=SignalInterfaceOut)
+@router.patch("/{signal_interface_id}", response_model=SignalInterfaceOut, dependencies=[Depends(_interface_owner)])
 def patch_signal_interface(
     signal_interface_id: int,
     body: SignalInterfacePatchRequest,
@@ -300,7 +302,7 @@ def patch_signal_interface(
     return _row_to_signal_interface_out(row)
 
 
-@router.delete("/{signal_interface_id}", status_code=204)
+@router.delete("/{signal_interface_id}", status_code=204, dependencies=[Depends(_interface_owner)])
 def delete_signal_interface(
     signal_interface_id: int,
     user: dict = Depends(get_current_user),
@@ -356,6 +358,7 @@ def list_ports_under_interface(
     "/{signal_interface_id}/ports",
     response_model=SignalInterfacePortOut,
     status_code=201,
+    dependencies=[Depends(_interface_owner)],
 )
 def create_port_under_interface(
     signal_interface_id: int,

@@ -10,7 +10,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 
 from api.database import get_db
-from ..dependencies import caller_person_id, get_current_user
+from ..dependencies import caller_person_id, get_current_user, owner_or_admin
 from ..repositories import calibration_repository, event_repository, reconstruction_repository
 from ..repositories.audit_repository import AuditRepository, audit_actor_kwargs
 from ..schemas.common import UtcDatetime
@@ -31,6 +31,7 @@ from ..services import reconstruction_service
 
 router = APIRouter()
 channel_history_router = APIRouter()
+_event_owner = owner_or_admin("Event", "Event_ID", "event_id")
 
 
 def _get_event(conn, event_id: int) -> dict:
@@ -80,7 +81,7 @@ def _check_record(conn, event: dict, readings, curves) -> None:
         )
 
 
-@router.put("/{event_id}/readings", response_model=list[CalibrationReadingOut])
+@router.put("/{event_id}/readings", response_model=list[CalibrationReadingOut], dependencies=[Depends(_event_owner)])
 def put_event_readings(
     event_id: int,
     body: list[CalibrationReadingIn],
@@ -141,7 +142,7 @@ def post_event_record(body: EventRecordIn, conn=Depends(get_db, scope="function"
         raise _unprocessable(exc) from exc
 
 
-@router.put("/{event_id}/record", response_model=EventRecordOut)
+@router.put("/{event_id}/record", response_model=EventRecordOut, dependencies=[Depends(_event_owner)])
 def put_event_record(
     event_id: int,
     body: EventRecordPatch,
@@ -180,7 +181,7 @@ def get_event_curves(event_id: int, conn=Depends(get_db, scope="function")):
     return calibration_repository.get_curves(conn, event_id)
 
 
-@router.put("/{event_id}/curve", response_model=CalibrationCurveOut)
+@router.put("/{event_id}/curve", response_model=CalibrationCurveOut, dependencies=[Depends(_event_owner)])
 def put_event_curve(
     event_id: int,
     body: CalibrationCurveIn,
@@ -211,7 +212,7 @@ def put_event_curve(
     return saved
 
 
-@router.delete("/{event_id}/curve", status_code=204)
+@router.delete("/{event_id}/curve", status_code=204, dependencies=[Depends(_event_owner)])
 def delete_event_curve(
     event_id: int,
     channel_id: int = Query(...),

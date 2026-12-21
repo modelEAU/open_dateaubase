@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Query
 from fastapi import HTTPException
 
 from api.database import get_db
-from ..dependencies import get_current_user
+from ..dependencies import ensure_owner_or_admin, get_current_user
 from ..repositories import channel_repository
 from ..repositories.audit_repository import AuditRepository, audit_actor_kwargs
 from ..schemas.common import UtcDatetime
@@ -40,6 +40,7 @@ def record_processing_step(
     - A QC algorithm ran but produced no output values.
     - You need to retry lineage recording independently of data ingestion.
     """
+    ensure_owner_or_admin(conn, user, "Channel", "Stream_ID", body.output_channel_id)
     is_admin = user["role"] == "admin"
     step_id = lineage_service.persist_processing(
         conn,

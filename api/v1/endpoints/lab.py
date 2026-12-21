@@ -9,7 +9,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 
 from api.database import get_db
-from ..dependencies import get_current_user
+from ..dependencies import get_current_user, owner_or_admin
 from ..repositories import channel_repository, ingestion_repository, value_binning_repository
 from ..repositories.audit_repository import AuditRepository, audit_actor_kwargs
 from ..schemas.ingestion import (
@@ -24,6 +24,7 @@ from ..schemas.ingestion import (
 )
 
 router = APIRouter()
+_panel_owner = owner_or_admin("LabPanel", "LabPanel_ID", "template_id")
 
 
 # ---------------------------------------------------------------------------
@@ -174,7 +175,7 @@ def get_lab_panel(
     )
 
 
-@router.patch("/templates/{template_id}", response_model=LabPanelResponse)
+@router.patch("/templates/{template_id}", response_model=LabPanelResponse, dependencies=[Depends(_panel_owner)])
 def patch_lab_panel(
     template_id: int,
     body: LabPanelPatchRequest,
@@ -214,7 +215,7 @@ def create_lab_panel(
     return {"lab_panel_id": template_id}
 
 
-@router.post("/templates/{template_id}/series", status_code=201)
+@router.post("/templates/{template_id}/series", status_code=201, dependencies=[Depends(_panel_owner)])
 def add_series_to_template(
     template_id: int,
     body: LabPanelSeriesAddRequest,
@@ -230,6 +231,7 @@ def add_series_to_template(
 @router.delete(
     "/templates/{template_id}/series/{analysis_series_id}",
     status_code=204,
+    dependencies=[Depends(_panel_owner)],
 )
 def remove_series_from_template(
     template_id: int,
@@ -249,7 +251,7 @@ def remove_series_from_template(
     )
 
 
-@router.delete("/templates/{template_id}", status_code=204)
+@router.delete("/templates/{template_id}", status_code=204, dependencies=[Depends(_panel_owner)])
 def delete_lab_panel(
     template_id: int,
     user: dict = Depends(get_current_user),

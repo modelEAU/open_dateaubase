@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from api.dialect import IntegrityViolation
 from api.database import get_db
+from ..dependencies import ensure_owner_or_admin, owner_or_admin, require_org_member
 from ..repositories import signal_interface_repository
 from ..schemas.common import PaginatedResponse
 from ..schemas.signal_interface import (
@@ -24,6 +25,12 @@ from ..schemas.signal_interface import (
 )
 
 router = APIRouter()
+_port_owner = owner_or_admin(
+    "SignalInterfacePort",
+    "SignalInterfacePort_ID",
+    "signal_interface_port_id",
+    parent=("SignalInterface", "SignalInterface_ID"),
+)
 
 
 # ---------------------------------------------------------------------------
@@ -102,11 +109,16 @@ def provision_signal_interface_port(body: SignalInterfacePortProvisionIn, conn=D
 
 
 @router.post("", response_model=SignalInterfacePortOut, status_code=201)
-def create_signal_interface_port(body: SignalInterfacePortIn, conn=Depends(get_db, scope="function")):
+def create_signal_interface_port(
+    body: SignalInterfacePortIn,
+    user: dict = Depends(require_org_member),
+    conn=Depends(get_db, scope="function"),
+):
     """Create a new SignalInterfacePort.
 
     Returns 409 when a port with the same identifier already exists in the same interface.
     """
+    ensure_owner_or_admin(conn, user, "SignalInterface", "SignalInterface_ID", body.signal_interface_id)
     try:
         new_id = signal_interface_repository.create_signal_interface_port(
             conn,
@@ -129,7 +141,7 @@ def create_signal_interface_port(body: SignalInterfacePortIn, conn=Depends(get_d
     return _row_to_port_out(row)  # type: ignore[arg-type]
 
 
-@router.patch("/{signal_interface_port_id}", response_model=SignalInterfacePortOut)
+@router.patch("/{signal_interface_port_id}", response_model=SignalInterfacePortOut, dependencies=[Depends(_port_owner)])
 def patch_signal_interface_port(
     signal_interface_port_id: int,
     body: SignalInterfacePortPatchRequest,
@@ -158,7 +170,7 @@ def patch_signal_interface_port(
     return _row_to_port_out(row)  # type: ignore[arg-type]
 
 
-@router.delete("/{signal_interface_port_id}", status_code=204)
+@router.delete("/{signal_interface_port_id}", status_code=204, dependencies=[Depends(_port_owner)])
 def delete_signal_interface_port(signal_interface_port_id: int, conn=Depends(get_db, scope="function")):
     """Delete a SignalInterfacePort by ID."""
     if not signal_interface_repository.delete_signal_interface_port(

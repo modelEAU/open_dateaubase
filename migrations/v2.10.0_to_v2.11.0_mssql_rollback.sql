@@ -493,14 +493,21 @@ ALTER TABLE [dbo].[Laboratory] DROP CONSTRAINT IF EXISTS [FK_Laboratory_OrgId], 
 ALTER TABLE [dbo].[ValueBinningAxis] DROP CONSTRAINT IF EXISTS [FK_ValueBinningAxis_OrgId], [FK_ValueBinningAxis_OwnerAccount_ID];
 ALTER TABLE [dbo].[Watershed] DROP CONSTRAINT IF EXISTS [FK_Watershed_OrgId], [FK_Watershed_OwnerAccount_ID];
 ALTER TABLE [dbo].[Procedures] DROP CONSTRAINT IF EXISTS [FK_Procedures_OrgId], [FK_Procedures_OwnerAccount_ID];
+ALTER TABLE [dbo].[DataAcquisitionSystem] DROP CONSTRAINT IF EXISTS [FK_DataAcquisitionSystem_OwnerAccount_ID];
+ALTER TABLE [dbo].[SignalInterface] DROP CONSTRAINT IF EXISTS [FK_SignalInterface_OwnerAccount_ID];
+ALTER TABLE [dbo].[Event] DROP CONSTRAINT IF EXISTS [FK_Event_OwnerAccount_ID];
+ALTER TABLE [dbo].[Annotation] DROP CONSTRAINT IF EXISTS [FK_Annotation_OwnerAccount_ID];
+ALTER TABLE [dbo].[LabPanel] DROP CONSTRAINT IF EXISTS [FK_LabPanel_OwnerAccount_ID];
 GO
 
 DECLARE @sql NVARCHAR(MAX) = N'';
 SELECT @sql += N'ALTER TABLE [dbo].' + QUOTENAME(OBJECT_NAME(dc.[parent_object_id])) + N' DROP CONSTRAINT ' + QUOTENAME(dc.[name]) + N';'
 FROM sys.default_constraints dc
 JOIN sys.columns c ON c.[default_object_id] = dc.[object_id] AND c.[object_id] = dc.[parent_object_id]
-WHERE OBJECT_NAME(dc.[parent_object_id]) IN (N'Laboratory', N'ValueBinningAxis', N'Watershed', N'Procedures')
-  AND c.[name] IN (N'OrgId', N'OwnerAccount_ID');
+WHERE (OBJECT_NAME(dc.[parent_object_id]) IN (N'Laboratory', N'ValueBinningAxis', N'Watershed', N'Procedures')
+       AND c.[name] IN (N'OrgId', N'OwnerAccount_ID'))
+   OR (OBJECT_NAME(dc.[parent_object_id]) IN (N'DataAcquisitionSystem', N'SignalInterface', N'Event', N'Annotation', N'LabPanel')
+       AND c.[name] = N'OwnerAccount_ID');
 EXEC (@sql);
 GO
 
@@ -508,6 +515,11 @@ ALTER TABLE [dbo].[Laboratory] DROP COLUMN IF EXISTS [OrgId], [OwnerAccount_ID];
 ALTER TABLE [dbo].[ValueBinningAxis] DROP COLUMN IF EXISTS [OrgId], [OwnerAccount_ID];
 ALTER TABLE [dbo].[Watershed] DROP COLUMN IF EXISTS [OrgId], [OwnerAccount_ID];
 ALTER TABLE [dbo].[Procedures] DROP COLUMN IF EXISTS [OrgId], [OwnerAccount_ID];
+ALTER TABLE [dbo].[DataAcquisitionSystem] DROP COLUMN IF EXISTS [OwnerAccount_ID];
+ALTER TABLE [dbo].[SignalInterface] DROP COLUMN IF EXISTS [OwnerAccount_ID];
+ALTER TABLE [dbo].[Event] DROP COLUMN IF EXISTS [OwnerAccount_ID];
+ALTER TABLE [dbo].[Annotation] DROP COLUMN IF EXISTS [OwnerAccount_ID];
+ALTER TABLE [dbo].[LabPanel] DROP COLUMN IF EXISTS [OwnerAccount_ID];
 GO
 
 ALTER TABLE [dbo].[Watershed] ALTER COLUMN [Name] NVARCHAR(100) NULL;

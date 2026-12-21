@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
 from api.database import get_db
-from ..dependencies import PLATFORM_ADMIN_ONLY, get_current_user
+from ..dependencies import PLATFORM_ADMIN_ONLY, get_current_user, owner_or_admin
 from ..repositories import annotation_repository
 from ..schemas.common import UtcDatetime
 from ..schemas.annotations import (
@@ -125,6 +125,7 @@ def create_annotation_for_series(
 # ---------------------------------------------------------------------------
 
 annotations_router = APIRouter()
+_annotation_owner = owner_or_admin("Annotation", "Annotation_ID", "annotation_id")
 
 
 @annotations_router.get("", response_model=AnnotationListResponse)
@@ -163,7 +164,7 @@ def get_annotations_by_kind(
     return annotation_service.get_annotations_by_kind(conn, type_name, from_dt, to_dt)
 
 
-@annotations_router.put("/{annotation_id}", response_model=AnnotationResponse)
+@annotations_router.put("/{annotation_id}", response_model=AnnotationResponse, dependencies=[Depends(_annotation_owner)])
 def update_annotation(
     annotation_id: int,
     body: AnnotationUpdate,
@@ -174,7 +175,7 @@ def update_annotation(
     return annotation_service.update_annotation(conn, annotation_id, body, user=user)
 
 
-@annotations_router.delete("/{annotation_id}", status_code=204)
+@annotations_router.delete("/{annotation_id}", status_code=204, dependencies=[Depends(_annotation_owner)])
 def delete_annotation(
     annotation_id: int,
     user: dict = Depends(get_current_user),
