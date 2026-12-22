@@ -11,6 +11,9 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
+# Every image runs as uid 1000, so they can share files in ./uploads
+RUN useradd --create-home --uid 1000 app
+
 # Microsoft's ODBC Driver 18 for SQL Server, from its repository for this Debian release,
 # which is signed with the 2025 key
 RUN apt-get update \
@@ -33,6 +36,9 @@ COPY api/ ./api/
 # The schema version the API reports and checks
 COPY schema_dictionary/version.yaml ./schema_dictionary/version.yaml
 
+RUN install -d -o app uploads
+
+USER app
 EXPOSE 8000
 
 CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -12,6 +12,9 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
+# Every image runs as uid 1000, so they can share files in ./uploads
+RUN useradd --create-home --uid 1000 app
+
 # Microsoft's ODBC Driver 18, for SCADA sources read straight from SQL Server. The
 # repository for this Debian release is signed with the 2025 key.
 RUN apt-get update \
@@ -32,4 +35,5 @@ COPY importer/pyproject.toml ./importer/pyproject.toml
 COPY importer/src ./importer/src
 RUN uv sync --frozen --no-dev --package table-import
 
+USER app
 ENTRYPOINT ["table-import"]

@@ -11,6 +11,9 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
+# Every image runs as uid 1000, so they can share files in ./uploads
+RUN useradd --create-home --uid 1000 app
+
 # No ODBC driver: the app reaches the database only through the API
 # Dependency files first for layer caching
 COPY --from=uv /uv /bin/uv
@@ -27,6 +30,7 @@ COPY schema_dictionary/ ./schema_dictionary/
 # Default API URL for Docker Compose networking (overridable via environment)
 ENV API_BASE_URL="http://api:8000/api/v1"
 
+USER app
 EXPOSE 8501
 
 CMD ["streamlit", "run", "app/Home.py", "--server.port=8501", "--server.address=0.0.0.0", "--server.headless=true"]
