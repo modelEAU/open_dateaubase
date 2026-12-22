@@ -1,60 +1,73 @@
-# datEAUbase app theme — the "Reference Edition" world.
+# datEAUbase app theme — white ground, dark ink, one violet accent.
 # Native Streamlit theming so every page, widget and canvas table inherits it at once.
 # Full tokens, rules and usage: DESIGN.md. Colours mirror app/components/theme.py.
 [theme]
 base = "light"
-primaryColor = "#B23A2E"              # rubric vermilion — primary actions, active nav, annotation
-backgroundColor = "#EFEDE8"           # bone canvas
-secondaryBackgroundColor = "#F6F4EF"  # panels, one step up from the canvas
-textColor = "#1A1A1C"                 # iron-black body ink (>=15:1 on bone)
+primaryColor = "#3617C7"              # violet: primary actions, active nav, selection
+backgroundColor = "#FFFFFF"           # canvas
+secondaryBackgroundColor = "#FAFAF9"  # sidebar, panels, fields: one step off the canvas
+textColor = "#111111"                 # body ink (>=15:1 on canvas)
 
-# Voices: headings in the serif Streamlit ships, controls and tables in the system sans
-# (the same face a chart gets inside its iframe), ids and timestamps in mono.
-font = "ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
-headingFont = "serif"
-codeFont = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+# Voices: Inter for everything people read, Deau Mono for ids and timestamps. Both ship in
+# app/static (built by scripts/build_fonts.py), so no page needs a font from the network.
+font = "Inter, ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
+headingFont = "Inter, ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
+codeFont = "'Deau Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
 baseFontSize = 15
 headingFontSizes = ["28px", "21px", "17px", "15px", "14px", "13px"]
-headingFontWeights = [600, 600, 600, 600, 600, 600]
+headingFontWeights = [500, 500, 500, 500, 500, 500]
 codeFontSize = "13px"
 
-# Ruled, not rounded; every control outline keeps 3:1 on both grounds.
-baseRadius = "none"
-buttonRadius = "none"
-borderColor = "#807E7A"
+# Every control outline keeps 3:1 on both grounds.
+baseRadius = "2px"
+buttonRadius = "2px"
+borderColor = "#8A8A8A"
 showWidgetBorder = true
-linkColor = "#B23A2E"
+linkColor = "#3617C7"
 linkUnderline = true
 
-dataframeBorderColor = "#DAD6CE"
-dataframeHeaderBackgroundColor = "#EFEDE8"
+dataframeBorderColor = "#DEDEDE"
+dataframeHeaderBackgroundColor = "#FFFFFF"
 
 # Messages sit on the panel ground; their glyph and words carry the kind.
-redColor = "#A3322C"
-redBackgroundColor = "#F6F4EF"
-redTextColor = "#A3322C"
-orangeColor = "#8A5D12"
-orangeBackgroundColor = "#F6F4EF"
-orangeTextColor = "#8A5D12"
-yellowColor = "#8A5D12"
-yellowBackgroundColor = "#F6F4EF"
-yellowTextColor = "#8A5D12"
+redColor = "#B0122B"
+redBackgroundColor = "#FAFAF9"
+redTextColor = "#B0122B"
+orangeColor = "#8F4E00"
+orangeBackgroundColor = "#FAFAF9"
+orangeTextColor = "#8F4E00"
+yellowColor = "#8F4E00"
+yellowBackgroundColor = "#FAFAF9"
+yellowTextColor = "#8F4E00"
 greenColor = "#2E6B4F"
-greenBackgroundColor = "#F6F4EF"
+greenBackgroundColor = "#FAFAF9"
 greenTextColor = "#2E6B4F"
-blueColor = "#5E5E5F"
-blueBackgroundColor = "#F6F4EF"
-blueTextColor = "#1A1A1C"
-grayTextColor = "#5E5E5F"
+blueColor = "#555555"
+blueBackgroundColor = "#FAFAF9"
+blueTextColor = "#111111"
+grayTextColor = "#555555"
 
 chartCategoricalColors = [
-  "#2A6FB0", "#C9651B", "#1B8A72", "#8A4FA3", "#A07E0E", "#C2477F", "#4D8A2E", "#5B63C4",
+  "#0099E0", "#C21955", "#34601A", "#870488", "#62A33E", "#B974A9", "#1442BE", "#7C60EB",
 ]
 
+[[theme.fontFaces]]
+family = "Inter"
+url = "app/static/inter.woff2"
+weight = "100 900"
+
+[[theme.fontFaces]]
+family = "Deau Mono"
+url = "app/static/juliamono.woff2"
+weight = "400"
+
 [theme.sidebar]
-backgroundColor = "#F6F4EF"
-secondaryBackgroundColor = "#EFEDE8"
-borderColor = "#807E7A"
+backgroundColor = "#FAFAF9"
+secondaryBackgroundColor = "#FFFFFF"
+borderColor = "#8A8A8A"
 
 [client]
 toolbarMode = "minimal"
+
+[server]
+enableStaticServing = true            # app/static: the two fonts

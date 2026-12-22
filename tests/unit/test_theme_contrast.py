@@ -18,12 +18,12 @@ def _contrast(a: str, b: str) -> float:
     return (light + 0.05) / (dark + 0.05)
 
 
-@pytest.mark.parametrize("ground", ["BONE", "SURFACE"])
-@pytest.mark.parametrize("ink", ["INK", "INK_2", "RUBRIC", "CONFIRM", "FLAG", "CRITICAL"])
+@pytest.mark.parametrize("ground", ["CANVAS", "SURFACE"])
+@pytest.mark.parametrize("ink", ["INK", "INK_2", "ACCENT", "CONFIRM", "FLAG", "CRITICAL"])
 def test_text_contrast(ink, ground):
     assert _contrast(getattr(theme, ink), getattr(theme, ground)) >= 4.5
 
 
-@pytest.mark.parametrize("ground", ["BONE", "SURFACE"])
+@pytest.mark.parametrize("ground", ["CANVAS", "SURFACE"])
 def test_control_outline_contrast(ground):
     assert _contrast(theme.BORDER, getattr(theme, ground)) >= 3

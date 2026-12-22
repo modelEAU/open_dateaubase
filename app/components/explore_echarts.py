@@ -583,7 +583,7 @@ def build_scalar_echarts_option(
             "xAxisIndex": 0,
             "throttleType": "debounce",
             "throttleDelay": 300,
-            "brushStyle": {"borderColor": theme.RUBRIC, "color": "rgba(178,58,46,0.10)"},
+            "brushStyle": {"borderColor": theme.ACCENT, "color": "rgba(54,23,199,0.10)"},
         },
         "series": echarts_series,
     }
@@ -945,7 +945,7 @@ def build_image_timeline_option(
         "symbolSize": [3, 44],
         "itemStyle": {"color": SENSOR_PALETTE[0]},
         "cursor": "pointer",
-        "emphasis": {"itemStyle": {"color": theme.RUBRIC, "borderWidth": 0}},
+        "emphasis": {"itemStyle": {"color": theme.ACCENT, "borderWidth": 0}},
         "data": data,
     }
     ticks.update(_markarea_markline(spans))
