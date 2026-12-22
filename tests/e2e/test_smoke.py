@@ -9,10 +9,12 @@ Run:  uv run pytest tests/e2e/ -m browser   (needs `scripts/dev_stack.sh up`)
 from __future__ import annotations
 
 import re
+import tomllib
+from pathlib import Path
 
 import pytest
 
-# Skip this module cleanly if the `test` extra (pytest-playwright) isn't installed.
+# Skip this module cleanly if pytest-playwright isn't installed.
 playwright_sync = pytest.importorskip("playwright.sync_api")
 Page = playwright_sync.Page
 expect = playwright_sync.expect
@@ -33,3 +35,23 @@ def test_app_renders(page: Page, app_url: str) -> None:
     # The brand mark (Reference Edition renders it as apparatus text, not a heading).
     dashboard = page.get_by_text("open_datEAUbase")
     expect(signed_out.or_(dashboard).first).to_be_visible(timeout=30_000)
+
+
+def _rgb(hex_colour: str) -> str:
+    return "rgb({}, {}, {})".format(*bytes.fromhex(hex_colour.removeprefix("#")))
+
+
+@pytest.mark.browser
+def test_app_has_its_theme(page: Page, app_url: str) -> None:
+    """The colours of .streamlit/config.toml reach the page, whichever way the app was installed."""
+    config = Path(__file__).parents[2] / ".streamlit" / "config.toml"
+    theme = tomllib.loads(config.read_text(encoding="utf-8"))["theme"]
+
+    page.goto(f"{app_url}/sites")
+
+    expect(page.get_by_test_id("stApp")).to_have_css(
+        "background-color", _rgb(theme["backgroundColor"]), timeout=30_000
+    )
+    expect(page.get_by_test_id("stBaseButton-primary").first).to_have_css(
+        "background-color", _rgb(theme["primaryColor"]), timeout=30_000
+    )
