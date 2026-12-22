@@ -32,7 +32,7 @@ def test_signed_in_keeps_the_sidebar_session_controls():
     user = {"user_id": 1, "full_name": "Test User", "email": "t@example.com"}
     with (
         patch("app.api_client.get_health", return_value={"api_version": "x"}),
-        patch("app.api_client.list_campaigns_lookup", return_value=[]),
+        patch("app.api_client.list_campaigns", return_value=[]),
         patch("app.auth.list_my_orgs", return_value=[]),
     ):
         at = AppTest.from_file(HOME)

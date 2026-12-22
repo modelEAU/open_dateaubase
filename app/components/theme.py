@@ -8,7 +8,7 @@ for the direction contract.
 
 Native Streamlit theming (ground, ink, primary) lives in `.streamlit/config.toml`
 and applies to every page automatically. This module adds what the native theme
-cannot express — the generated marks, the key rail, the folio header, seam-divided
+cannot express — the generated marks, the folio header, seam-divided
 panels, the story timeline — as one CSS injection plus small HTML helpers.
 
 Design rules carried by this file (do not relax them):
@@ -194,19 +194,10 @@ table td.num, .deau-figure{
 .deau-card .deau-cb{ padding:14px; }
 
 /* the next action owns the blank centre */
-.deau-next{ padding:34px 2px 40px; max-width:660px; }
+.deau-next{ padding:34px 2px 8px; max-width:660px; }
 .deau-next .rule{ width:56px; height:2px; background:var(--rubric); margin-bottom:16px; }
 .deau-next h2{ font-size:27px; line-height:1.25; margin:0 0 10px; }
 .deau-next p{ font-family:var(--serif); color:var(--ink2); margin:0 0 18px; max-width:52ch; }
-
-/* key rail — the margin's keyed list */
-.deau-keys{ list-style:none; margin:0; padding:0; }
-.deau-keys li{ display:flex; align-items:baseline; gap:9px; padding:5px 0; border-bottom:1px solid var(--seam); }
-.deau-keys .k{ width:9px; height:9px; border:1px solid var(--ink); flex:none; position:relative; top:1px; }
-.deau-keys li.on .k{ background:var(--rubric); border-color:var(--rubric); }
-.deau-keys li.on a{ color:var(--rubric); }
-.deau-keys a{ color:var(--ink); text-decoration:none; font-family:var(--serif); font-size:13.5px; }
-.deau-keys a:hover{ text-decoration:underline; text-underline-offset:3px; }
 
 /* story timeline — square nodes on a hairline rail */
 .deau-tl{ position:relative; padding-left:22px; }
@@ -251,11 +242,6 @@ table td.num, .deau-figure{
   top:5px; width:12px; height:1px; background:var(--ink2); transform:rotate(-26deg); }
 .deau-stage .n{ font-family:var(--mono); font-size:11px; color:var(--ink2); margin-left:auto; }
 
-.deau-where{ list-style:none; margin:0; padding:0; }
-.deau-where li{ padding:7px 0; border-bottom:1px solid var(--seam); }
-.deau-where a{ color:var(--ink); text-decoration:none; font-family:var(--serif); font-size:13.5px; }
-.deau-where a:hover{ text-decoration:underline; text-underline-offset:3px; }
-.deau-where .deau-apparatus{ display:block; margin-top:2px; }
 
 .deau-fact{ display:flex; justify-content:space-between; gap:12px; padding:5px 0;
   border-bottom:1px solid var(--seam); font-family:var(--serif); font-size:13px; }
@@ -297,7 +283,6 @@ def badge(label: str, tone: str = "grey", dot: bool = False) -> str:
 
 def detent(state: str, label: str, note: str | int | None = None) -> str:
     """One recording stage as a printed detent (filled / hollow / struck) + note."""
-    kind = {"done": "done", "todo": "todo", "skip": "void"}.get(state, "todo")
     text = _html.escape(label)
     tail = f'<span class="n">{_html.escape(str(note))}</span>' if note is not None else ""
     return f'<div class="deau-stage {state}"><i class="box"></i>{text}{tail}</div>'
@@ -308,11 +293,12 @@ def tag(label: str) -> str:
     return f'<span class="deau-tag">{_html.escape(label)}</span>'
 
 
+def next_action(heading: str, body: str) -> str:
+    """The single next recording action, owning the blank centre of the folio.
 
-def next_action(heading: str, body: str, cta: str) -> str:
-    """The single next recording action, owning the blank centre of the folio."""
+    The caller draws the control that performs it right below.
+    """
     return (
         '<div class="deau-next"><div class="rule"></div>'
-        f"<h2>{_html.escape(heading)}</h2><p>{_html.escape(body)}</p>"
-        f'<span class="deau-apparatus" style="color:var(--rubric)">{_html.escape(cta)}</span></div>'
+        f"<h2>{_html.escape(heading)}</h2><p>{_html.escape(body)}</p></div>"
     )

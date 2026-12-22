@@ -21,8 +21,8 @@ This how-to guide shows the fastest way to set both up in the web app.
 
 ## Verify
 
-- **Entities → Sites** should list the new site.
-- **Entities → Equipment** should list the new equipment instance.
+- **Set up → Sites** should list the new site.
+- **Set up → Equipment** should list the new equipment instance.
 - The site and equipment are now available in the Campaign Wizard.
 
 ## Next step

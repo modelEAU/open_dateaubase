@@ -19,6 +19,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from app.components.sheet_block import decode_text, extract_block, read_grids
+from app.navigation import SIDEBAR
 
 pytestmark = pytest.mark.usefixtures("empty_sheet_lookups")
 
@@ -173,9 +174,8 @@ def test_csv_falls_back_to_cp1252_when_not_utf8():
 
 
 def test_new_page_sits_beside_the_existing_mapper():
-    home = (REPO / "app" / "Home.py").read_text(encoding="utf-8")
-    assert 'sheet_import.py"), title="Import Data (Sheet)"' in home
-    assert 'mapper.py"), title="Import Data (Mapper)"' in home
+    record = [p.title for p in SIDEBAR["Record"]]
+    assert record.index("Import Data (Mapper)") == record.index("Import Data (Sheet)") + 1
 
 
 def test_page_renders_without_an_upload():

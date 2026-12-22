@@ -30,7 +30,7 @@ Go to **Workflows → 3. New Campaign Wizard**. The wizard checks that you alrea
 
 ### 4. Verify the campaign
 
-Go to **Entities → Campaigns**. Your new campaign appears in the table. Click it to see deployments, locations, and linked data.
+Go to **Set up → Campaigns**. Your new campaign appears in the table. Click it to see deployments, locations, and linked data.
 
 ## Next steps
 

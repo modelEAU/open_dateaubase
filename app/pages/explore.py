@@ -1983,7 +1983,6 @@ def _render_visualization_area(
                 "Search for a location, parameter or campaign in the picker on the "
                 "left, choose a stream, and add it to the folio. The readings never "
                 "leave the database — this only changes what the folio shows.",
-                "Pick a stream →",
             ),
             unsafe_allow_html=True,
         )

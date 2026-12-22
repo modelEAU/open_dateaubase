@@ -987,8 +987,8 @@ def _do_submit(result: BuildResult) -> None:
 def sheet_import_page() -> None:
     st.title("📗 Import Data (Sheet)")
     st.caption(
-        "Upload a spreadsheet and point at your table. The old mapper page is "
-        "still available while this one settles in."
+        "For lab or sensor measurements kept in a spreadsheet: upload it and point at your table. "
+        "To import a logbook, use Import Data (Mapper)."
     )
     upload = st.file_uploader(
         "CSV or Excel workbook",

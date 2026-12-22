@@ -82,8 +82,8 @@ All in `app/components/theme.py` (call `theme.inject_css()` once per page).
 | `theme.mark(kind, label)` | a printed state mark + its label. `kind`: `done` `todo` `void` `flag` `critical` `focus` |
 | `theme.badge(label, tone, dot)` | backwards-compatible shim over `mark` |
 | `theme.detent(state, label, note)` | one recording stage — filled / hollow / struck |
-| `theme.keys(items, active)` | the margin's keyed nav list |
-| `theme.next_action(heading, body, cta)` | the next action owning the blank centre |
+| `theme.tag(label)` | a classification (kind, provenance, operation) as a ruled label |
+| `theme.next_action(heading, body)` | the next action owning the blank centre; the caller draws its button below |
 
 Story beats live in `app/components/entity_story.py`: header band, figure strip,
 timeline, annotation feed, freshness table. Plain-language API errors come from
@@ -101,7 +101,7 @@ from app.components import theme
 theme.inject_css()
 st.markdown(theme.mark("void", "superseded"), unsafe_allow_html=True)
 st.markdown(theme.next_action("Bind a channel and you can start recording.",
-                              "Until a channel is bound, no reading can be filed.", "Open →"),
+                              "Until a channel is bound, no reading can be filed."),
             unsafe_allow_html=True)
 ```
 

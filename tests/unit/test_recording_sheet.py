@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
 
+from app.api_client import APIError
 from app.components.recording import STAGE_ORDER, age_state, next_action, stages
 from tests.paths import REPO_ROOT
 
@@ -53,21 +54,21 @@ def test_a_stage_with_content_reads_as_done():
 
 
 def test_next_action_names_the_first_missing_stage():
-    heading, _body, _cta = next_action(stages(_campaign(), _overview()))
+    heading, _body, _cta, _page = next_action(stages(_campaign(), _overview()))
     assert "site" in heading.lower()
 
 
 def test_next_action_moves_on_as_stages_complete():
     filled = _overview(sampling_points=[{}], equipment=[{}],
                        data_acquisition_systems=[{}], freshness=[{}])
-    heading, _b, _c = next_action(stages(_campaign(site_names=["Colwich"]), filled))
+    heading, _b, _c, _p = next_action(stages(_campaign(site_names=["Colwich"]), filled))
     assert "laboratory" in heading.lower()
 
 
 def test_next_action_when_every_stage_is_done():
     full = _overview(sampling_points=[{}], equipment=[{}], data_acquisition_systems=[{}],
                      freshness=[{}], lab_series=[{}])
-    heading, _b, _c = next_action(stages(_campaign(site_names=["Colwich"]), full))
+    heading, _b, _c, _p = next_action(stages(_campaign(site_names=["Colwich"]), full))
     assert "record" in heading.lower()
 
 
@@ -88,10 +89,10 @@ def _run(*, campaigns=None, raise_error: bool = False) -> AppTest:
         stack.enter_context(patch("app.api_client.get_health",
                                   return_value={"api_version": "x", "db": "ok"}))
         if raise_error:
-            stack.enter_context(patch("app.api_client.list_campaigns_lookup",
-                                      side_effect=RuntimeError("boom")))
+            stack.enter_context(patch("app.api_client.list_campaigns",
+                                      side_effect=APIError(503, "boom")))
         else:
-            stack.enter_context(patch("app.api_client.list_campaigns_lookup",
+            stack.enter_context(patch("app.api_client.list_campaigns",
                                       return_value=campaigns or []))
         at = AppTest.from_file(APP)
         at.run()
@@ -101,7 +102,7 @@ def _run(*, campaigns=None, raise_error: bool = False) -> AppTest:
 def test_empty_install_offers_the_first_site():
     at = _run(campaigns=[])
     assert not at.exception
-    text = " ".join(m.value for m in at.get("markdown"))
+    text = " ".join(m.value for m in at.markdown)
     assert "Create your first site" in text
 
 
@@ -110,5 +111,5 @@ def test_a_failed_load_never_reads_as_no_data():
     at = _run(raise_error=True)
     assert not at.exception
     assert any("Nothing was loaded" in e.value for e in at.error)
-    text = " ".join(m.value for m in at.get("markdown"))
+    text = " ".join(m.value for m in at.markdown)
     assert "Create your first site" not in text
