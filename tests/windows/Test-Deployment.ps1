@@ -12,6 +12,47 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+$ErrorActionPreference = 'Continue'
+# TEMPORARY: how does this Windows give a scheduled task's SID? Removed in the next commit.
+function Get-NameHashSid([string]$Name, [int]$Base) {
+    $hash = [Security.Cryptography.SHA1]::HashData([Text.Encoding]::Unicode.GetBytes($Name))
+    "S-1-5-$Base-" + ((0..4 | ForEach-Object { [BitConverter]::ToUInt32($hash, $_ * 4) }) -join '-')
+}
+function Show-TaskSid([string]$Name) {
+    Write-Host "=== $Name"
+    foreach ($arguments in @(
+        @('/showsid', '/tn', "\$Name"), @('/ShowSid', '/TN', "\$Name"), @('/showsid', '/tn', $Name))) {
+        $output = (& schtasks.exe @arguments 2>&1 | Out-String).Trim()
+        Write-Host "schtasks $arguments -> exit ${LASTEXITCODE}: $($output.Substring(0, [Math]::Min(160, $output.Length)))"
+    }
+    $output = (& cmd.exe /c "schtasks /showsid /tn `"\$Name`"" 2>&1 | Out-String).Trim()
+    Write-Host "cmd, quoted -> exit ${LASTEXITCODE}: $($output.Substring(0, [Math]::Min(160, $output.Length)))"
+    try { Write-Host "translated -> $(([Security.Principal.NTAccount]"NT TASK\$Name").Translate([Security.Principal.SecurityIdentifier]))" }
+    catch { Write-Host "translated -> $_" }
+    Write-Host "hash, upper -> $(Get-NameHashSid $Name.ToUpperInvariant() 87)"
+    Write-Host "hash, lower -> $(Get-NameHashSid $Name.ToLowerInvariant() 87)"
+}
+Get-CimInstance Win32_OperatingSystem | ForEach-Object { Write-Host "$($_.Caption) $($_.Version)" }
+Write-Host "service check: $(& sc.exe showsid TrustedInstaller | Out-String) computed $(Get-NameHashSid 'TRUSTEDINSTALLER' 80)"
+New-Item -ItemType Directory C:\sidprobe -Force | Out-Null
+icacls C:\sidprobe /grant '*S-1-1-0:(OI)(CI)F' | Out-Null
+foreach ($name in 'OpenDateaubase-Staging-Importer', 'ProbeNoHyphen') {
+    Write-Host '--- before the task exists'
+    Show-TaskSid $name
+    $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-20' -LogonType ServiceAccount -RunLevel Limited -ProcessTokenSidType Unrestricted
+    $action    = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c whoami /groups /fo csv > C:\sidprobe\$name.txt"
+    Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Force | Out-Null
+    Write-Host '--- once it exists'
+    Show-TaskSid $name
+    Start-ScheduledTask -TaskName $name
+    Start-Sleep 8
+    Write-Host '--- token groups'
+    Get-Content "C:\sidprobe\$name.txt" | Write-Host
+    (Get-ScheduledTask $name).Principal | Format-List * | Out-String | Write-Host
+    Unregister-ScheduledTask -TaskName $name -Confirm:$false
+}
+throw 'End of the temporary probe.'
+
 $root     = (Resolve-Path "$PSScriptRoot\..\..").Path
 $logs     = 'C:\Logs\open_dateaubase\staging'
 $envFile  = Join-Path $root '.env.staging'
