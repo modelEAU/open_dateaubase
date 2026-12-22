@@ -118,4 +118,23 @@ def test_sql_server_connection_uses_the_configured_driver(tmp_path, settings, dr
     odbc = _build_scada_engine(structure).url.query["odbc_connect"]
 
     assert f"DRIVER={{{driver}}};" in unquote_plus(odbc)
-    assert "Encrypt=no;" in odbc
+
+
+@pytest.mark.parametrize(
+    ("settings", "expected"),
+    [
+        ({}, "Encrypt=yes;TrustServerCertificate=no;"),
+        ({"trust_server_certificate": True}, "Encrypt=yes;TrustServerCertificate=yes;"),
+        ({"encrypt": False}, "Encrypt=no;TrustServerCertificate=no;"),
+    ],
+)
+def test_sql_server_connection_is_encrypted_and_verified_unless_told_otherwise(tmp_path, settings, expected):
+    credentials = tmp_path / "credentials.txt"
+    credentials.write_text("reader\nsecret\n")
+    structure = PilEAUteSCADAStructure(
+        server="plant", database="scada", credentials_path=str(credentials), timezone="UTC", **settings
+    )
+
+    odbc = _build_scada_engine(structure).url.query["odbc_connect"]
+
+    assert expected in unquote_plus(odbc)

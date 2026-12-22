@@ -34,9 +34,8 @@ def _build_scada_engine(structure: PilEAUteSCADAStructure) -> sqlalchemy.Engine:
         f"DATABASE={structure.database};"
         f"UID={username};"
         f"PWD={password};"
-        # Driver 17's default. Driver 18 would require encryption, which an old SCADA server may lack.
-        f"Encrypt=no;"
-        f"TrustServerCertificate=yes;"
+        f"Encrypt={'yes' if structure.encrypt else 'no'};"
+        f"TrustServerCertificate={'yes' if structure.trust_server_certificate else 'no'};"
     )
     url = f"mssql+pyodbc:///?odbc_connect={parse.quote_plus(odbc)}"
     return create_engine(url, fast_executemany=True)

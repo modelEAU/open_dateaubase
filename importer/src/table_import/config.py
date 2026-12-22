@@ -311,6 +311,8 @@ class PilEAUteSCADAStructure(BaseModel):
     credentials_path: str | None = None
     float_table: str = "FloatTable_hedi"  # override for DBs that use "FloatTable"
     odbc_driver: str = "ODBC Driver 18 for SQL Server"  # must be installed where the importer runs
+    encrypt: bool = True  # turn off only for a server too old for TLS 1.2
+    trust_server_certificate: bool = False  # accept a self-signed certificate, unverified
 
 
 class PilEAUteSCADAConfig(BaseModel):
