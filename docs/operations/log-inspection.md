@@ -94,9 +94,9 @@ logs from the Docker daemon instead of files:
 docker compose -f docker-compose.yml -f docker-compose.logs.yml up
 ```
 
-Open `http://localhost:5080` and log in with the `ZO_ROOT_USER_*` credentials
-(defaults: `admin@open_dateaubase.local` / `Complexpass#123`; override with
-`LOGVIEWER_USER` / `LOGVIEWER_PASSWORD`). Generate traffic by hitting the app and
+Set `LOGVIEWER_PASSWORD` in `.env` first; the override does not start without it.
+Open `http://localhost:5080`, which is published on this machine only, and log in
+with it as `LOGVIEWER_USER` (default `admin@dateaubase.local`). Generate traffic by hitting the app and
 API, then confirm the `open_dateaubase` stream fills with searchable lines tagged
 `environment=docker` and a `service` derived from each container name. The dev
 pipeline config is
