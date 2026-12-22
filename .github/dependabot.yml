@@ -1,0 +1,42 @@
+version: 2
+
+# Updates go to stage, where changes are merged first. A release waits a week before it is
+# proposed, so one that is withdrawn or found malicious in its first days is not picked up.
+updates:
+  - package-ecosystem: uv
+    directory: /
+    target-branch: stage
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      python-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker
+    directory: /
+    target-branch: stage
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: docker-compose
+    directory: /
+    target-branch: stage
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: stage
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]

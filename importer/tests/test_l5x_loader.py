@@ -13,11 +13,14 @@ Topology:
 
 from __future__ import annotations
 
+from argparse import Namespace
 from unittest.mock import MagicMock
 from xml.etree import ElementTree as ET
 
 import pytest
+from defusedxml import EntitiesForbidden
 
+from table_import.__main__ import _cmd_l5x
 from table_import.l5x_loader import (
     LoadPlan,
     apply_l5x_load,
@@ -25,6 +28,7 @@ from table_import.l5x_loader import (
     parse_modules,
     parse_tags,
     plan_l5x_load,
+    read_l5x,
 )
 
 # ---------------------------------------------------------------------------
@@ -98,6 +102,37 @@ FIXED_VALID_FROM = "2026-01-01T00:00:00"
 @pytest.fixture
 def l5x_root() -> ET.Element:
     return ET.fromstring(SYNTHETIC_L5X)
+
+
+# ---------------------------------------------------------------------------
+# read_l5x
+# ---------------------------------------------------------------------------
+
+ENTITY_EXPANSION = """<?xml version="1.0"?>
+<!DOCTYPE bomb [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;">]>
+<RSLogix5000Content><Controller><Modules><Module Name="&b;"/></Modules></Controller></RSLogix5000Content>
+"""
+
+
+def test_read_l5x_returns_the_root(tmp_path):
+    path = tmp_path / "plc.L5X"
+    path.write_text(SYNTHETIC_L5X, encoding="utf-8")
+    assert len(parse_modules(read_l5x(path))) == 3
+
+
+def test_read_l5x_refuses_xml_entities(tmp_path):
+    path = tmp_path / "bomb.L5X"
+    path.write_text(ENTITY_EXPANSION, encoding="utf-8")
+    with pytest.raises(EntitiesForbidden):
+        read_l5x(path)
+
+
+def test_the_l5x_command_refuses_xml_entities(tmp_path):
+    path = tmp_path / "bomb.L5X"
+    path.write_text(ENTITY_EXPANSION, encoding="utf-8")
+    args = Namespace(l5x_file=path, signal_interface="PLC", das_name=None, si_type="PLC", dry_run=True)
+    with pytest.raises(EntitiesForbidden):
+        _cmd_l5x(args)
 
 
 # ---------------------------------------------------------------------------
