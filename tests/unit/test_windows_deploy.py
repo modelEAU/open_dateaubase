@@ -119,6 +119,17 @@ def test_a_service_configuration_names_the_secrets_file_and_escapes_its_values(t
 
 
 @needs_powershell
+@pytest.mark.parametrize("arguments", ["", "-DbPassword x", "-DbUser deployer"])
+def test_the_database_scripts_have_no_default_login(arguments):
+    output = powershell(f"""
+        Import-Module '{SCRIPTS / "DbHelpers.psm1"}'
+        try {{ Resolve-SqlCredentials {arguments}; 'accepted' }} catch {{ "refused: $_" }}
+    """)
+    assert "refused: Use -WindowsAuth" in output
+    assert "'SA'" not in "\n".join(SOURCES.values())
+
+
+@needs_powershell
 def test_sqlcmd_gets_the_password_through_its_environment_only(tmp_path):
     sqlcmd = tmp_path / "sqlcmd.ps1"
     sqlcmd.write_text('"arguments: $args"\n"password: $env:SQLCMDPASSWORD"\nexit 0\n')

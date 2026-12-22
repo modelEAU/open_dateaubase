@@ -33,14 +33,14 @@
     The name is substituted throughout the schema scripts automatically.
 
 .PARAMETER DbUser
-    SQL Server login for deployment. Defaults to 'SA'.
-    Leave empty to use Windows Authentication (-WindowsAuth).
+    SQL Server login for deployment, if not -WindowsAuth.
 
 .PARAMETER DbPassword
     Password for $DbUser. Required unless -WindowsAuth is set.
 
 .PARAMETER WindowsAuth
-    Use Windows Integrated Authentication instead of SQL login.
+    Connect as the Windows account you are signed in with (recommended). It must be
+    a SQL Server administrator, because the scripts create databases and logins.
 
 .PARAMETER InstallDir
     Root directory of the cloned open_datEAUbase repository.
@@ -67,7 +67,7 @@
     .\Deploy-Database.ps1 `
         -ServerInstance "DBSERVER2025" `
         -Environment    production `
-        -DbPassword     "Str0ngPr0ductionPwd!" `
+        -WindowsAuth `
         -InstallDir     "C:\open_dateaubase"
 
 .EXAMPLE
@@ -75,7 +75,7 @@
     .\Deploy-Database.ps1 `
         -ServerInstance "DBSERVER2025" `
         -Environment    staging `
-        -DbPassword     "StagingPwd123!" `
+        -WindowsAuth `
         -InstallDir     "C:\open_dateaubase" `
         -WithBackupJobs `
         -BackupDir      "D:\Backups"
@@ -86,7 +86,7 @@
         -ServerInstance "DBSERVER2025" `
         -Environment    staging `
         -DatabaseName   "open_dateaubase_staging_qa" `
-        -DbPassword     "StagingPwd123!" `
+        -WindowsAuth `
         -InstallDir     "C:\open_dateaubase"
 #>
 
@@ -102,7 +102,7 @@ param(
     # Defaults to the environment profile's database name (e.g. open_dateaubase_production).
     [string]$DatabaseName = '',
 
-    [string]$DbUser     = 'SA',
+    [string]$DbUser     = '',
     [string]$DbPassword = '',
     [switch]$WindowsAuth,
 

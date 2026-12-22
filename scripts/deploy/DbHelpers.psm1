@@ -84,11 +84,11 @@ function Resolve-SqlCredentials {
     #>
     param(
         [switch]$WindowsAuth,
-        [string]$DbUser     = 'SA',
+        [string]$DbUser     = '',
         [string]$DbPassword = ''
     )
-    if (-not $WindowsAuth -and -not $DbPassword) {
-        throw 'Provide -DbPassword or use -WindowsAuth for Windows Integrated Authentication.'
+    if (-not $WindowsAuth -and -not ($DbUser -and $DbPassword)) {
+        throw 'Use -WindowsAuth to connect as yourself, or give both -DbUser and -DbPassword.'
     }
     return @{
         User     = if ($WindowsAuth) { '' } else { $DbUser }
