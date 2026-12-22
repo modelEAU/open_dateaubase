@@ -85,7 +85,7 @@ def test_no_hand_spelled_sentinel_labels():
         f"{path.relative_to(app.parent)}:{n}: {line.strip()}"
         for path in app.rglob("*.py")
         if path.name != "labels.py"
-        for n, line in enumerate(path.read_text().splitlines(), 1)
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
         if any(b in line for b in banned)
     ]
     assert not offenders, "hand-spelled sentinel labels:\n" + "\n".join(offenders)
@@ -99,7 +99,7 @@ def test_dropdowns_use_the_none_row_not_streamlit_empty_state():
     app = pathlib.Path(__file__).resolve().parents[2] / "app"
     offenders = []
     for path in app.rglob("*.py"):
-        tree = ast.parse(path.read_text())
+        tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
                 continue

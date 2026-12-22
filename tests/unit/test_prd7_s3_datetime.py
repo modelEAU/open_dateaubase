@@ -9,6 +9,7 @@ import zoneinfo
 from datetime import datetime
 
 import pandas as pd
+import pytest
 from streamlit.testing.v1 import AppTest
 
 from app.components.column_mapping import ColumnMapping, MappingSpec
@@ -18,6 +19,8 @@ from app.components.datetime_parse import (
     parse_values,
     to_utc,
 )
+
+pytestmark = pytest.mark.usefixtures("empty_sheet_lookups")
 
 TORONTO = zoneinfo.ZoneInfo("America/Toronto")
 

@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import os
 import re
-import struct
 import sys
+import urllib.parse
 import uuid
-from datetime import datetime, timedelta, timezone
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -31,7 +33,15 @@ else:
 
 PYODBC_AVAILABLE = pyodbc is not None
 
+from sqlalchemy import create_engine
+from sqlalchemy.pool import NullPool
+
 from api.config import settings
+from api.database import stamp_org
+from api.dialect import Connection
+
+if TYPE_CHECKING:
+    from sqlalchemy.engine import Connection as SAConnection
 
 if PYODBC_AVAILABLE:
     from tests.tenancy.conftest import (
@@ -70,23 +80,6 @@ def _schema_version() -> str:
     version_file = PROJECT_ROOT / "schema_dictionary" / "version.yaml"
     data = yaml.safe_load(version_file.read_text(encoding="utf-8"))
     return str(data["schema_version"]).strip()
-
-
-def _handle_datetimeoffset(dto_value: bytes) -> datetime:
-    """Convert SQL Server DATETIMEOFFSET bytes to a timezone-aware Python datetime.
-
-    pyodbc does not natively support DATETIMEOFFSET (ODBC type -155).
-    SQL Server sends it as a 20-byte SQL_SS_TIMESTAMPOFFSET_STRUCT:
-      year(2s) month(2s) day(2s) hour(2s) minute(2s) second(2s)
-      fraction_ns(4u) tz_hour(2s) tz_minute(2s)
-    fraction_ns is in nanoseconds; Python datetime has microsecond precision.
-    """
-    tup = struct.unpack("<6hI2h", dto_value)
-    year, month, day, hour, minute, second = tup[:6]
-    microsecond = tup[6] // 1000  # nanoseconds -> microseconds
-    tz_hour, tz_minute = tup[7], tup[8]
-    tz = timezone(timedelta(hours=tz_hour, minutes=tz_minute))
-    return datetime(year, month, day, hour, minute, second, microsecond, tz)
 
 
 def run_sql_file(conn: "pyodbc.Connection", filepath: Path) -> None:
@@ -151,47 +144,41 @@ def column_exists(conn: "pyodbc.Connection", table: str, column: str) -> bool:
     return cursor.fetchone() is not None
 
 
-class _RollbackConnectionProxy:
-    """Connection proxy isolating each test inside a rollback-only transaction.
+class _RollbackOnlyConnection(Connection):
+    """A repository connection whose work is never written to disk.
 
-    ``.commit()`` records a SQL Server savepoint (``SAVE TRANSACTION _test_sp``)
-    instead of committing to disk, so ``.rollback()`` rolls back only to the
-    latest savepoint while fixture teardown unconditionally rolls back the outer
-    transaction.  ``.close()`` is a no-op during the test.
+    ``commit()`` keeps what the test wrote so far by opening a fresh savepoint;
+    ``rollback()`` returns to the last one. Teardown rolls back the outer
+    transaction, so each test starts from the same scratch database.
     """
 
-    def __init__(self, conn: "pyodbc.Connection") -> None:
-        self._conn = conn
-        self._has_savepoint = False
-
-    def __getattr__(self, name: str):
-        return getattr(self._conn, name)
+    def __init__(self, sa_conn: "SAConnection") -> None:
+        super().__init__(sa_conn, "mssql")
+        self._outer = sa_conn.begin()
+        self._savepoint = sa_conn.begin_nested()
 
     def commit(self) -> None:
-        cur = self._conn.cursor()
-        try:
-            cur.execute(
-                "IF @@TRANCOUNT = 0 BEGIN TRANSACTION; SAVE TRANSACTION _test_sp;"
-            )
-            self._has_savepoint = True
-        finally:
-            cur.close()
+        self._savepoint.commit()
+        self._savepoint = self._sa.begin_nested()
 
     def rollback(self) -> None:
-        if self._has_savepoint:
-            cur = self._conn.cursor()
-            try:
-                cur.execute("ROLLBACK TRANSACTION _test_sp")
-                return
-            except pyodbc.Error:
-                pass
-            finally:
-                cur.close()
-        self._conn.rollback()
-        self._has_savepoint = False
+        if self._outer.is_active and self._savepoint.is_active:
+            self._savepoint.rollback()
+        else:  # SQL Server aborted the whole transaction (an error raised in a trigger)
+            self._outer.rollback()
+            self._outer = self._sa.begin()
+        self._savepoint = self._sa.begin_nested()
 
     def close(self) -> None:
-        """No-op during the test; fixture teardown closes the underlying connection."""
+        """Kept open for the whole test; the fixture closes it."""
+
+    def discard(self) -> None:
+        """Undo everything the test wrote and close the session."""
+        try:
+            if self._outer.is_active:
+                self._outer.rollback()
+        finally:
+            self._sa.close()
 
 
 # ---------------------------------------------------------------------------
@@ -290,73 +277,42 @@ def integration_scratch_db():
             master_conn.close()
 
 
-@pytest.fixture()
-def db_conn(integration_scratch_db):
-    """Function-scoped rollback-isolated connection to the session scratch DB."""
-    scratch_conn_str, db_name, org_id = integration_scratch_db
-    assert_safe_test_db(db_name)
+@contextmanager
+def rollback_only_connection(scratch_conn_str: str, org_id: int) -> Iterator[_RollbackOnlyConnection]:
+    """A repository connection to the scratch DB, stamped with ``org_id``, undone on exit."""
     assert_safe_test_db(_extract_db_name(scratch_conn_str))
-
-    raw_conn = pyodbc.connect(scratch_conn_str, timeout=10, autocommit=False)
-    raw_conn.add_output_converter(-155, _handle_datetimeoffset)
+    engine = create_engine(
+        "mssql+pyodbc:///?odbc_connect=" + urllib.parse.quote_plus(scratch_conn_str),
+        poolclass=NullPool,
+    )
+    conn = _RollbackOnlyConnection(engine.connect())
     try:
-        cur = raw_conn.cursor()
-        try:
-            cur.execute("EXEC sp_set_session_context N'OrgId', ?", org_id)
-        finally:
-            cur.close()
-        proxy = _RollbackConnectionProxy(raw_conn)
-        proxy.commit()
-        yield proxy, db_name
+        stamp_org(conn, org_id)
+        yield conn
     finally:
         try:
-            raw_conn.rollback()
+            conn.discard()
         finally:
-            raw_conn.close()
+            engine.dispose()
+
+
+@pytest.fixture()
+def db_conn(integration_scratch_db):
+    """Function-scoped connection to the session scratch DB, rolled back after the test.
+
+    It is the :class:`api.dialect.Connection` the repositories receive in the
+    API, stamped with the scratch organization.
+    """
+    scratch_conn_str, db_name, org_id = integration_scratch_db
+    assert_safe_test_db(db_name)
+    with rollback_only_connection(scratch_conn_str, org_id) as conn:
+        yield conn, db_name
 
 
 @pytest.fixture()
 def db_at_v200(db_conn):
     """Seeded scratch DB at the active schema version with per-test rollback."""
     return db_conn
-
-
-@pytest.fixture()
-def fresh_db():
-    """Create a uniquely-named empty scratch database, yield it, then drop it."""
-    if not PYODBC_AVAILABLE:
-        pytest.skip("pyodbc not installed (install with: uv sync --extra db)")
-
-    master_str = _ensure_mssql_reachable()
-    db_name = assert_safe_test_db(f"test_{uuid.uuid4().hex[:8]}")
-
-    master_conn = pyodbc.connect(master_str, timeout=10, autocommit=True)
-    created = False
-    conn = None
-    try:
-        master_conn.execute(f"CREATE DATABASE [{db_name}]")
-        created = True
-        db_str = re.sub(
-            r"DATABASE=[^;]*;",
-            f"DATABASE={db_name};",
-            master_str,
-            flags=re.IGNORECASE,
-        )
-        assert_safe_test_db(_extract_db_name(db_str))
-        conn = pyodbc.connect(db_str, timeout=10, autocommit=True)
-        conn.add_output_converter(-155, _handle_datetimeoffset)
-        yield conn, db_name
-    finally:
-        if conn is not None:
-            conn.close()
-        try:
-            if created:
-                master_conn.execute(
-                    f"ALTER DATABASE [{db_name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE"
-                )
-                master_conn.execute(f"DROP DATABASE [{db_name}]")
-        finally:
-            master_conn.close()
 
 
 # ---------------------------------------------------------------------------
@@ -417,16 +373,15 @@ def open_wiring(
     """Open an EquipmentWiringHistory row. Returns EquipmentWiringHistory_ID."""
     if valid_from is None:
         valid_from = datetime.now(timezone.utc)
-    cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[EquipmentWiringHistory]"
-        "    ([Equipment_ID], [SignalInterface_ID], [SignalInterfacePort_ID], [ValidFrom])"
-        " OUTPUT INSERTED.[EquipmentWiringHistory_ID]"
-        " VALUES (?, ?, ?, ?)",
-        equipment_id,
-        si_id,
-        port_id,
-        valid_from,
+    cursor = conn.cursor().insert(
+        "EquipmentWiringHistory",
+        {
+            "Equipment_ID": equipment_id,
+            "SignalInterface_ID": si_id,
+            "SignalInterfacePort_ID": port_id,
+            "ValidFrom": valid_from,
+        },
+        returning=["EquipmentWiringHistory_ID"],
     )
     new_id = cursor.fetchone()[0]
     conn.commit()
@@ -442,15 +397,14 @@ def open_location(
     """Open an EquipmentLocationHistory row. Returns EquipmentLocationHistory_ID."""
     if valid_from is None:
         valid_from = datetime.now(timezone.utc)
-    cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO [dbo].[EquipmentLocationHistory]"
-        "    ([Equipment_ID], [SamplingPoint_ID], [ValidFrom])"
-        " OUTPUT INSERTED.[EquipmentLocationHistory_ID]"
-        " VALUES (?, ?, ?)",
-        equipment_id,
-        sampling_point_id,
-        valid_from,
+    cursor = conn.cursor().insert(
+        "EquipmentLocationHistory",
+        {
+            "Equipment_ID": equipment_id,
+            "SamplingPoint_ID": sampling_point_id,
+            "ValidFrom": valid_from,
+        },
+        returning=["EquipmentLocationHistory_ID"],
     )
     new_id = cursor.fetchone()[0]
     conn.commit()

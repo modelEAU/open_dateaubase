@@ -490,20 +490,43 @@ def test_add_replicate_disabled_when_grid_truly_empty(mocked_lookups):
     assert dup_btn.disabled is True
 
 
-def test_add_replicate_enabled_for_rows_typed_but_not_yet_seeded(mocked_lookups):
-    """Regression for #79: rows typed straight into the data_editor live under
-    `editor_key` (its `added_rows` diff) and never reach the stable
-    `seed_key` until submit or a replicate-copy rewrites it. The button's
-    disabled predicate must see those rows too, not just the stale seed."""
-    at = _at(_base_session(series=[dict(_GRID_SERIES_ITEM)]))
-    at.session_state["lab_grid_editor_1"] = {
-        "edited_rows": {},
-        "added_rows": [{"sample_label": "S1"}],
-        "deleted_rows": [],
-    }
-    at.run()
-    dup_btn = next(b for b in at.button if b.key == "lab_grid_dup_1")
-    assert dup_btn.disabled is False
+def _on_screen(rows: list[dict], val_cols: tuple[str, ...] = ("val_1",)) -> pd.DataFrame:
+    """What the results grid shows: the frame ``st.data_editor`` returns."""
+    return pd.DataFrame(rows, columns=[*_META_COLS, *val_cols, "quality_code", "notes"])
+
+
+def test_add_replicate_copies_the_last_row_on_screen(mocked_lookups):
+    """The rows typed into the grid are what the user sees, so they decide
+    whether there is a row to copy, which one it is, and what must survive."""
+    typed = _on_screen([
+        _row(sample_label="S1", val_1=12.0),
+        _row(sample_label="S2", val_1=54.0, notes="cloudy"),
+    ])
+    with patch("streamlit.data_editor", return_value=typed):
+        at = _at(_base_session(series=[dict(_GRID_SERIES_ITEM)])).run()
+        dup_btn = next(b for b in at.button if b.key == "lab_grid_dup_1")
+        assert dup_btn.disabled is False
+        dup_btn.click().run()
+
+    assert not at.exception
+    grid = at.session_state["lab_grid_seed_1"]
+    assert list(grid["sample_label"]) == ["S1", "S2", "S2"]
+    assert list(grid["val_1"])[:2] == [12.0, 54.0]
+    assert pd.isna(grid["val_1"].iloc[2])
+    assert grid["notes"].iloc[1] == "cloudy"
+    assert grid["notes"].iloc[2] is None
+    assert grid["start"].iloc[2] == grid["start"].iloc[1]
+
+
+def test_no_grid_column_withholds_an_unfinished_row(mocked_lookups):
+    """The browser keeps a new row to itself while a required cell is empty: it
+    could not be replicated, and submit would drop it without a word. Submit
+    names the missing start time instead."""
+    with patch("streamlit.data_editor", return_value=_on_screen([])) as editor:
+        _at(_base_session(series=[dict(_GRID_SERIES_ITEM)])).run()
+
+    columns = editor.call_args.kwargs["column_config"]
+    assert [name for name, column in columns.items() if column.get("required")] == []
 
 
 def test_clear_form_resets_header_and_grid(mocked_lookups):

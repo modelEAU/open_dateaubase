@@ -74,6 +74,40 @@ def _auth_override(request):
     app.dependency_overrides.pop(get_current_user, None)
 
 
+_LIVE_SERVER_MARKERS = ("db", "tenancy", "browser", "postgres")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_http(request, monkeypatch):
+    """Fail any test that sends a real HTTP request instead of mocking it.
+
+    Tests without a live-server marker must mock every API call. An unmocked
+    call otherwise passes on a refused connection, quietly testing the page's
+    error path, and costs ~2 s per attempt on Windows. In-process clients
+    (``TestClient``, ``httpx.MockTransport``) don't use ``HTTPTransport``.
+    """
+    if any(request.node.get_closest_marker(m) for m in _LIVE_SERVER_MARKERS):
+        yield
+        return
+    try:
+        import httpx
+    except ImportError:
+        yield
+        return
+
+    attempted: list[str] = []
+
+    def _refuse(_transport: httpx.HTTPTransport, req: httpx.Request) -> httpx.Response:
+        attempted.append(f"{req.method} {req.url}")
+        raise httpx.ConnectError("real HTTP is blocked in tests", request=req)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", _refuse)
+    yield
+    if attempted:
+        listed = "\n  ".join(dict.fromkeys(attempted))
+        pytest.fail(f"Unmocked HTTP request(s); mock these API calls:\n  {listed}")
+
+
 @pytest.fixture
 def output_dirs(tmp_path):
     """Create standard output directory structure for tests."""

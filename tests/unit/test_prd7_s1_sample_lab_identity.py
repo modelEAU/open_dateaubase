@@ -122,18 +122,18 @@ class TestVersionAndMigration:
 
     def test_version_is_bumped(self):
         version = yaml.safe_load(
-            (_ROOT / "schema_dictionary" / "version.yaml").read_text()
+            (_ROOT / "schema_dictionary" / "version.yaml").read_text(encoding="utf-8")
         )
         assert tuple(int(p) for p in str(version["schema_version"]).split(".")) >= (2, 4, 0)
 
     def test_generated_scripts_exist_and_init_points_at_them(self):
         current = yaml.safe_load(
-            (_ROOT / "schema_dictionary" / "version.yaml").read_text()
+            (_ROOT / "schema_dictionary" / "version.yaml").read_text(encoding="utf-8")
         )["schema_version"]
         gen = _ROOT / "sql_generation_scripts"
         assert (gen / f"v{current}_create_mssql.sql").exists()
         assert (gen / f"v{current}_seed_mssql.sql").exists()
-        init = (_ROOT / "sql" / "init.sql").read_text()
+        init = (_ROOT / "sql" / "init.sql").read_text(encoding="utf-8")
         assert f"v{current}_create_mssql.sql" in init
         assert f"v{current}_seed_mssql.sql" in init
 
@@ -142,7 +142,7 @@ class TestVersionAndMigration:
         rb = _ROOT / "migrations" / "v2.3.0_to_v2.4.0_mssql_rollback.sql"
         assert mig.exists() and rb.exists()
 
-        mig_sql = mig.read_text()
+        mig_sql = mig.read_text(encoding="utf-8")
         # Guarded so a re-run on an already-migrated database is a no-op.
         assert "IF COL_LENGTH('dbo.Sample', 'Replicate') IS NULL" in mig_sql
         assert "IF COL_LENGTH('dbo.AnalysisSeries', 'Laboratory_ID') IS NULL" in mig_sql
@@ -152,7 +152,7 @@ class TestVersionAndMigration:
         assert "COUNT(DISTINCT [Laboratory_ID]) = 1" in mig_sql
         assert "COUNT(DISTINCT [Laboratory_ID]) > 1" in mig_sql
 
-        rb_sql = rb.read_text()
+        rb_sql = rb.read_text(encoding="utf-8")
         assert "DROP COLUMN [Replicate]" in rb_sql
         assert "DROP COLUMN [Laboratory_ID]" in rb_sql
         assert "DELETE FROM [dbo].[SchemaVersion] WHERE [Version] = N'2.4.0'" in rb_sql

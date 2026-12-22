@@ -7,35 +7,9 @@ from types import SimpleNamespace
 
 import pyodbc
 import pytest
+from sqlalchemy import create_engine, event
 
 from tests.integration import conftest as integration_conftest
-
-
-class _FakeCursor:
-    def __init__(self, log: list[str]) -> None:
-        self._log = log
-
-    def execute(self, sql: str, *args) -> None:
-        self._log.append(sql)
-
-    def close(self) -> None:
-        pass
-
-
-class _FakeConn:
-    def __init__(self) -> None:
-        self.log: list[str] = []
-        self.outer_rollbacks = 0
-        self.closed = False
-
-    def cursor(self) -> _FakeCursor:
-        return _FakeCursor(self.log)
-
-    def rollback(self) -> None:
-        self.outer_rollbacks += 1
-
-    def close(self) -> None:
-        self.closed = True
 
 
 class _DummyContext:
@@ -105,22 +79,32 @@ class TestScratchDbGuardAndProxy:
         assert integration_conftest.assert_safe_test_db("scratch_integration_1234abcd")
         assert integration_conftest.assert_safe_test_db("test_abc123")
 
-    def test_rollback_proxy_savepoint_and_noop_close(self):
-        raw = _FakeConn()
-        proxy = integration_conftest._RollbackConnectionProxy(raw)  # type: ignore[arg-type]
+    def test_rollback_only_connection_keeps_commits_until_discard(self):
+        # pysqlite only behaves like SQL Server's transactions once SQLAlchemy emits BEGIN.
+        engine = create_engine("sqlite://", connect_args={"isolation_level": None})
+        event.listen(engine, "begin", lambda c: c.exec_driver_sql("BEGIN"))
+        with engine.connect() as setup:
+            setup.exec_driver_sql("CREATE TABLE t (v INTEGER)")
+            setup.commit()
+        sa_conn = engine.connect()
+        conn = integration_conftest._RollbackOnlyConnection(sa_conn)
 
-        proxy.rollback()
-        assert raw.outer_rollbacks == 1
+        def values() -> list[int]:
+            return [r[0] for r in sa_conn.exec_driver_sql("SELECT v FROM t ORDER BY v")]
 
-        proxy.commit()
-        assert any("SAVE TRANSACTION _test_sp" in sql for sql in raw.log)
+        sa_conn.exec_driver_sql("INSERT INTO t VALUES (1)")
+        conn.commit()
+        sa_conn.exec_driver_sql("INSERT INTO t VALUES (2)")
+        conn.rollback()
+        assert values() == [1]
 
-        proxy.rollback()
-        assert any("ROLLBACK TRANSACTION _test_sp" in sql for sql in raw.log)
-        assert raw.outer_rollbacks == 1
+        conn.close()
+        assert not sa_conn.closed
 
-        proxy.close()
-        assert raw.closed is False
+        conn.discard()
+        assert sa_conn.closed
+        with engine.connect() as check:
+            assert check.exec_driver_sql("SELECT COUNT(*) FROM t").scalar() == 0
 
 
 class TestNoSkipGuard:

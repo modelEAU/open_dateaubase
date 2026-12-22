@@ -130,6 +130,16 @@ class TransportClient:
             )
         except httpx.ConnectError as exc:
             raise APIError(503, "Cannot reach API") from exc
+        except httpx.TransportError as exc:
+            timed_out = isinstance(exc, httpx.TimeoutException)
+            message = (
+                "The API took too long to answer."
+                if timed_out
+                else "The connection to the API was lost."
+            )
+            if method.upper() != "GET":
+                message += " The change may have been saved; check before sending it again."
+            raise APIError(504 if timed_out else 503, message) from exc
         return response, bool(tok)
 
     def handle_response(

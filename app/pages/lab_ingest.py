@@ -597,21 +597,6 @@ def _render_wide_grid() -> dict[int, pd.DataFrame]:
     return grid_state
 
 
-def _grid_row_count(seed_key: str, editor_key: str) -> int:
-    """Rows currently visible in the grid, including ones typed but not yet seeded.
-
-    `data_editor` keeps its own diff (added/deleted rows) under `editor_key` and
-    only reaches `seed_key` when this module rewrites it (on submit or replicate),
-    so `seed_key` alone lags what the user sees on screen.
-    """
-    seed = st.session_state.get(seed_key)
-    count = 0 if seed is None else len(seed.index)
-    editor_state = st.session_state.get(editor_key) or {}
-    count += len(editor_state.get("added_rows", []))
-    count -= len(editor_state.get("deleted_rows", []))
-    return max(count, 0)
-
-
 def _render_sp_grid(sess: dict, sp_id: int, series_list: list[dict]) -> pd.DataFrame:
     value_cols = _grid_value_columns(series_list)
 
@@ -666,20 +651,7 @@ def _render_sp_grid(sess: dict, sp_id: int, series_list: list[dict]) -> pd.DataF
         None,
     )
 
-    if st.button(
-        "➕ Add replicate of last row",
-        key=f"lab_grid_dup_{sp_id}",
-        help="Copy the last row's sample description forward with empty values — "
-        "the quick way to record a second run of the same sample.",
-        disabled=_grid_row_count(seed_key, editor_key) == 0,
-    ):
-        df = st.session_state[seed_key]
-        last = df.iloc[[-1]].copy()
-        for col in (*value_cols, "quality_code", "notes"):
-            last[col] = None
-        st.session_state[seed_key] = pd.concat([df, last], ignore_index=True)
-        st.session_state.pop(editor_key, None)
-        st.rerun()
+    replicate_slot = st.container()
 
     grid_config = {
         "sample_label": st.column_config.TextColumn(
@@ -700,7 +672,7 @@ def _render_sp_grid(sess: dict, sp_id: int, series_list: list[dict]) -> pd.DataF
             help=describe("Sample", "sample_material_kind_id"),
         ),
         "start": st.column_config.DatetimeColumn(
-            "Start *", required=True, help=describe("Sample", "sample_date_time_start")
+            "Start *", help=describe("Sample", "sample_date_time_start")
         ),
         "end": st.column_config.DatetimeColumn(
             "End", help=describe("Sample", "sample_date_time_end")
@@ -737,13 +709,33 @@ def _render_sp_grid(sess: dict, sp_id: int, series_list: list[dict]) -> pd.DataF
         "Notes", help="Free-text remarks about this result (e.g. dilution, re-run)."
     )
 
-    return st.data_editor(
+    grid = st.data_editor(
         st.session_state[seed_key],
         column_config=grid_config,
         use_container_width=True,
         num_rows="dynamic",
         key=editor_key,
     )
+
+    # Sits above the grid but runs after it: only the editor's return value holds
+    # the rows as they stand on screen.
+    if replicate_slot.button(
+        "➕ Add replicate of last row",
+        key=f"lab_grid_dup_{sp_id}",
+        help="Copy the last row's sample description forward with empty values — "
+        "the quick way to record a second run of the same sample.",
+        disabled=grid.empty,
+    ):
+        last = grid.iloc[[-1]].copy()
+        last[[*value_cols, "quality_code", "notes"]] = None
+        st.session_state[seed_key] = _coerce(
+            pd.concat([grid, last], ignore_index=True), dtypes
+        )
+        # The new seed already holds the typed edits; replaying them would double them.
+        st.session_state.pop(editor_key, None)
+        st.rerun()
+
+    return grid
 
 
 # ---------------------------------------------------------------------------

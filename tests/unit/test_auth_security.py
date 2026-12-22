@@ -12,6 +12,7 @@ Covers:
 
 from __future__ import annotations
 
+import json
 import os
 import stat
 import time
@@ -455,7 +456,7 @@ class TestSetupCodeFileAndClientLogout:
             assert stat.S_IMODE(code_file.stat().st_mode) == 0o600
         captured = capsys.readouterr()
         log_text = captured.out + captured.err
-        assert str(code_file) in log_text
+        assert json.dumps(str(code_file))[1:-1] in log_text  # logs are JSON: backslashes escaped
         assert code not in log_text
 
     def test_shared_client_auth_logout_posts_to_auth_logout(self):

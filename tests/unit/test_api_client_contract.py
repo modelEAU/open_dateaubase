@@ -543,6 +543,25 @@ def test_connect_error_raises_api_error_503() -> None:
     assert str(exc_info.value) == "APIError 503: Cannot reach API"
 
 
+@pytest.mark.parametrize(
+    "error, status",
+    [(httpx.ReadTimeout, 504), (httpx.ReadError, 503), (httpx.RemoteProtocolError, 503)],
+)
+def test_a_request_that_dies_midway_raises_api_error(error: type[httpx.TransportError], status: int) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise error("interrupted", request=request)
+
+    with DateaubaseClient("http://testserver/api/v1", transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(APIError) as read:
+            client.health.get()
+        with pytest.raises(APIError) as write:
+            client.request("POST", "/sites", json={})
+
+    assert read.value.status_code == write.value.status_code == status
+    assert "may have been saved" not in read.value.message
+    assert "may have been saved" in write.value.message
+
+
 def test_on_unauthorized_called_only_when_token_was_sent() -> None:
     unauthorized_calls = 0
 

@@ -24,6 +24,7 @@ from app.components.location_picker import render_location_picker
 from app.components.kind_select import kind_caption, kind_options
 from app.components.labels import NONE_LABEL
 from app.components.schema_registry import describe
+from app.components.sheet_block import decode_text
 from app.components.wizard_helpers import (
     clear_wizard,
     nav,
@@ -51,7 +52,7 @@ def _on_ws_geojson_upload() -> None:
         st.session_state.pop(err_key, None)
         return
 
-    raw = uploaded.read().decode("utf-8")
+    raw = decode_text(uploaded.read())
     parsed, err = _validate_ws_geojson(raw)
     if err or parsed is None:
         st.session_state[err_key] = err

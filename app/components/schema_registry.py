@@ -190,6 +190,15 @@ def describe_table(table: str) -> str:
         return ""
 
 
+def is_shared(table: str) -> bool:
+    """Whether every organization uses the same rows of this table.
+
+    A table without ``OrgId`` belongs to no organization, so only a platform
+    admin may write to it.
+    """
+    return all(c.name != "OrgId" for c in load_table(table).columns)
+
+
 def load_table(table_name: str) -> TableMeta:
     """Load and parse a YAML table definition into a TableMeta."""
     raw = load_table_doc(table_name, _SCHEMA_DIR)["table"]

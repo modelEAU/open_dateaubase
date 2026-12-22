@@ -45,7 +45,7 @@ FAILURE = dict(
 def _api() -> httpx.Client:
     token = os.getenv("DEMO_API_TOKEN")
     if not token and TOKEN_FILE.is_file():
-        token = TOKEN_FILE.read_text().strip()
+        token = TOKEN_FILE.read_text(encoding="utf-8").strip()
     if not token:
         raise SystemExit(f"Set DEMO_API_TOKEN, or run the demo loader to write {TOKEN_FILE}")
     return httpx.Client(base_url=API_URL, headers={"Authorization": f"Bearer {token}"})

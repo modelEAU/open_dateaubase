@@ -96,9 +96,9 @@ def test_allowlist_partitions_are_disjoint_and_exclude_sensitive_tables():
 
 
 def test_allowlist_matches_current_schema_and_rls_scripts():
-    version = yaml.safe_load((REPO_ROOT / "schema_dictionary" / "version.yaml").read_text())["schema_version"]
-    create_sql = (REPO_ROOT / "sql_generation_scripts" / f"v{version}_create_mssql.sql").read_text()
-    security_sql = (REPO_ROOT / "sql_generation_scripts" / f"v{version}_security_mssql.sql").read_text()
+    version = yaml.safe_load((REPO_ROOT / "schema_dictionary" / "version.yaml").read_text(encoding="utf-8"))["schema_version"]
+    create_sql = (REPO_ROOT / "sql_generation_scripts" / f"v{version}_create_mssql.sql").read_text(encoding="utf-8")
+    security_sql = (REPO_ROOT / "sql_generation_scripts" / f"v{version}_security_mssql.sql").read_text(encoding="utf-8")
 
     created_tables = set(re.findall(r"CREATE TABLE \[dbo\]\.\[([^\]]+)\]", create_sql))
     rls_tables = set(re.findall(r"ADD FILTER PREDICATE .*? ON dbo\.\[([^\]]+)\]", security_sql))
