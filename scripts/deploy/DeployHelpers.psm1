@@ -744,15 +744,17 @@ $maxLine
 function Initialize-LogStructure {
     <#
     .SYNOPSIS
-        Creates the log folders. Users of this machine can read them; only the SIDs
-        in -Writers, by folder name, can write to theirs.
+        Creates the log folders, closed to other users: the API logs tracebacks and,
+        before setup is complete, the setup code. The SIDs in -Writers, by folder
+        name, can write to theirs, and -Reader (the log shipper) can read them all.
     #>
     param(
         [Parameter(Mandatory)] [string]$LogDir,
-        [Parameter(Mandatory)] [System.Collections.IDictionary]$Writers
+        [Parameter(Mandatory)] [System.Collections.IDictionary]$Writers,
+        [Parameter(Mandatory)] [string]$Reader
     )
     Write-Step "Creating log directory structure under $LogDir..."
-    Set-PathAccess -Path $LogDir -UsersCanRead
+    Set-PathAccess -Path $LogDir
     foreach ($name in $Writers.Keys) {
         $dir = Join-Path $LogDir $name
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
@@ -760,7 +762,7 @@ function Initialize-LogStructure {
             $file = Join-Path $dir $f
             if (-not (Test-Path $file)) { New-Item -ItemType File -Path $file -Force | Out-Null }
         }
-        Set-PathAccess -Path $dir -Modify $Writers[$name] -UsersCanRead
+        Set-PathAccess -Path $dir -Modify $Writers[$name] -Read $Reader
     }
 }
 

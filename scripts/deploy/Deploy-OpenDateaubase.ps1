@@ -20,8 +20,8 @@
 
     Each service runs as its own account, NT SERVICE\<service name>, and the
     scheduled tasks as NETWORK SERVICE. Windows manages these accounts; they have
-    no password. Only administrators can change what is in InstallDir and LogDir;
-    a service can write to its own data and logs, and read its own secrets.
+    no password. Only administrators can change what is in InstallDir, or read the
+    logs; a service can write to its own data and logs, and read its own secrets.
 
 .PARAMETER InstallDir
     Root directory of the cloned repository (e.g. C:\open_dateaubase).
@@ -375,7 +375,7 @@ if (-not $SkipProxy) {
 # Step 6: Create log directory structure
 # ---------------------------------------------------------------------------
 
-Initialize-LogStructure -LogDir $LogDir -Writers ([ordered]@{
+Initialize-LogStructure -LogDir $LogDir -Reader $sidLogShip -Writers ([ordered]@{
     api       = $sidApi
     app       = $sidApp
     proxy     = $sidProxy

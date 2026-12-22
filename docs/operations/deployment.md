@@ -219,8 +219,10 @@ Nothing runs as SYSTEM. Windows manages the accounts below, and they have no pas
 - **The importer and LogRotate tasks** run as `NETWORK SERVICE`, without elevated rights.
   Each file only one task needs is opened to that task, not to all of `NETWORK SERVICE`.
 
-Every user of the machine can read the code and the logs, but only administrators can change
-them. The services can write here only:
+Every user of the machine can read the code, but only administrators can change it. The logs
+are closed to other users, because they hold tracebacks and, before setup is complete, the
+setup code: read them from an elevated terminal or in the log viewer. The log shipper can
+read every service's logs. The services can write here only:
 
 | Service or task | Can write to |
 |---|---|
@@ -277,7 +279,7 @@ A database deployed without seed data has no organization yet. Until one
 exists, the app shows only a setup wizard:
 
 1. Open the app. The API then logs the one-time setup code: search the API's
-   logs (`<LogDir>\api\`) for `Finish setup in the app with the code`.
+   logs (`<LogDir>\api\`, from an elevated terminal) for `Finish setup in the app with the code`.
 2. In the wizard, enter the code, create your account (it becomes the platform
    admin) and name the first organization (you become its admin). Leave
    **Load demo data** off for staging and production.

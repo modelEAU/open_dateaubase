@@ -215,7 +215,8 @@ $readers = @(
     @{ Path = "$root\data\openobserve\staging\old.txt"; Sids = $account.LogViewer }
     @{ Path = "$root\data\app\staging";       Sids = $account.App }
     @{ Path = "$root\uploads\images\old.txt"; Sids = $account.API, (Get-ServiceSid 'OpenDateaubase-Production-API') }
-    @{ Path = "$logs\api\old.txt";            Sids = $account.API, $users }
+    @{ Path = "$logs\api\old.txt";            Sids = $account.API, $account.LogShip }
+    @{ Path = $logs;                           Sids = @() }
     @{ Path = "$root\api\main.py";            Sids = $users }
     @{ Path = "$root\.venv\Scripts\python.exe"; Sids = $users }
 )
@@ -246,6 +247,7 @@ Try-It 'read the token'         { [IO.File]::ReadAllText('$secrets\importer-toke
 Try-It 'read the credentials'   { [IO.File]::ReadAllText('$credentials') }
 Try-It 'read the source'        { [IO.Directory]::GetFiles('$sourceDir\Temp') }
 Try-It 'read the API settings'  { [IO.File]::ReadAllText('$envFile') }
+Try-It 'read API logs'         { [IO.File]::ReadAllText('$logs\api\old.txt') }
 Try-It 'write importer logs'    { [IO.File]::AppendAllText('$logs\importer\probe.log', 'x') }
 Try-It 'write API logs'         { [IO.File]::AppendAllText('$logs\api\probe.log', 'x') }
 [IO.File]::WriteAllText('$result.tmp', (`$can | ConvertTo-Json))
@@ -283,11 +285,11 @@ Assert ($importer.who -eq 'S-1-5-20' -and $other.who -eq 'S-1-5-20') 'both check
 foreach ($what in 'read the code', 'read the token', 'read the credentials', 'read the source', 'write importer logs') {
     Assert $importer[$what] "the importer can $what"
 }
-foreach ($what in 'change the code', 'add code', 'read the API settings', 'write API logs') {
+foreach ($what in 'change the code', 'add code', 'read the API settings', 'read API logs', 'write API logs') {
     Assert (-not $importer[$what]) "the importer cannot $what"
 }
 Assert $other['read the code'] 'another account can read the code'
-foreach ($what in 'change the code', 'add code', 'read the token', 'read the credentials', 'read the source', 'read the API settings', 'write importer logs', 'write API logs') {
+foreach ($what in 'change the code', 'add code', 'read the token', 'read the credentials', 'read the source', 'read the API settings', 'read API logs', 'write importer logs', 'write API logs') {
     Assert (-not $other[$what]) "another account cannot $what"
 }
 
