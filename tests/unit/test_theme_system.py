@@ -12,7 +12,7 @@ from app.components import explore_data, theme
 from tests.unit.test_theme_contrast import _contrast
 
 ROOT = Path(__file__).resolve().parents[2]
-CONFIG = tomllib.loads((ROOT / ".streamlit/config.toml").read_text())["theme"]
+CONFIG = tomllib.loads((ROOT / ".streamlit/config.toml").read_text(encoding="utf-8"))["theme"]
 EMOJI = re.compile("[\U0001f000-\U0001faff\u2600-\u26ff\u2705\u270f\u274c\u2795\u2796\u2b05\ufe0f]")
 
 
@@ -76,7 +76,7 @@ def test_app_prints_no_emoji():
     found = [
         f"{path.relative_to(ROOT)}:{n}"
         for path in sorted((ROOT / "app").rglob("*.py"))
-        for n, line in enumerate(path.read_text().splitlines(), 1)
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
         if EMOJI.search(line)
     ]
     assert found == []
