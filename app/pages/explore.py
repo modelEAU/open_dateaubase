@@ -1358,8 +1358,8 @@ def _render_stream_row(kind: str, sid: int, label: str, stats: dict | None) -> b
             _plot_move_control(bcols[0], kind, sid)
             off = 1
         if bcols[off].button(
-            "Story", key=f"{'insp' if kind == 'ch' else 's_insp'}_{sid}",
-            help="Open this stream's lineage and its story",
+            "Inspect", key=f"{'insp' if kind == 'ch' else 's_insp'}_{sid}",
+            help="Open this stream's provenance: its lineage, processing steps and story",
         ):
             _inspect_stream("channel" if kind == "ch" else "series", sid)
         if bcols[off + 1].button(
@@ -2560,7 +2560,6 @@ def _render_page_body(
 
 def main() -> None:
     _init_state()
-    theme.inject_css()
 
     # --- The lookups the folio needs. A failure of the *stream* lookups must not
     # render as an empty folio (F1): the message is collected and the body shows a

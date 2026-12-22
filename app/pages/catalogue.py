@@ -11,11 +11,9 @@ if _project_root not in sys.path:
 
 import streamlit as st
 
-from app.components import theme
 from app.components.schema_registry import describe_table
 from app.navigation import CATALOGUE_GROUPS
 
-theme.inject_css()
 st.title("Catalogue")
 st.caption("What records are described with: the places, equipment and vocabulary they refer to.")
 

@@ -25,7 +25,6 @@ _EVENT_KINDS = {"", "warn", "bad", "note"}
 
 def inject() -> None:
     """Inject the shared design-system CSS. Call once near the top of a page."""
-    theme.inject_css()
 
 
 def relative_age(ts: str | datetime | None) -> str:

@@ -75,7 +75,7 @@ throughout — it is the world's discipline, not a decoration.
 
 ## Components
 
-All in `app/components/theme.py` (call `theme.inject_css()` once per page).
+All in `app/components/theme.py` (`app/Home.py` puts the stylesheet on every page; pages do not).
 
 | Helper | Renders |
 |---|---|
@@ -97,8 +97,7 @@ parks it. Light theme only. Focus is a 2px rubric outline, offset 1px.
 ## Applying it
 
 ```python
-from app.components import theme
-theme.inject_css()
+from app.components import theme  # Home.py has already put the stylesheet on the page
 st.markdown(theme.mark("void", "superseded"), unsafe_allow_html=True)
 st.markdown(theme.next_action("Bind a channel and you can start recording.",
                               "Until a channel is bound, no reading can be filed."),

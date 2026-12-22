@@ -83,6 +83,8 @@ h1{font-size:23px} h2{font-size:19px} h3{font-size:16px} h4{font-size:15px}
   font-family:var(--sans); font-size:10px; letter-spacing:.16em;
   text-transform:uppercase; color:var(--ink2);
 }
+[data-testid="stHeader"]{ background:var(--bone); }
+[data-testid="stCaptionContainer"]{ opacity:1; }
 [data-testid="stCaptionContainer"] p{ font-family:var(--sans); font-size:11px; color:var(--ink2); }
 
 /* --- numbers are measurements ------------------------------------------- */
@@ -255,7 +257,7 @@ table td.num, .deau-figure{
 
 
 def inject_css() -> None:
-    """Inject the world's CSS once per page run."""
+    """Put the stylesheet on the page. Home.py calls it for every page; pages do not."""
     st.markdown(_CSS, unsafe_allow_html=True)
 
 

@@ -20,12 +20,10 @@ import pandas as pd
 import streamlit as st
 
 from app.api_client import APIError, list_db_tables, read_db_table
-from app.components import theme
 from app.components.id_format import humanize_id_columns
 from app.components.problems import explain
 from app.components.schema_registry import load_table
 
-theme.inject_css()
 
 st.markdown(
     '<div class="deau-hd"><h1>Browse Tables</h1>'

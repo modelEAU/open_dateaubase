@@ -139,6 +139,13 @@ def test_a_campaign_that_fails_to_load_is_reported_beside_the_links():
     assert "Insert Sensor Data" in _links(at)
 
 
+def test_every_page_carries_the_stylesheet_exactly_once():
+    at, _ = _home("member")
+    assert sum("--bone:" in m.value for m in at.markdown) == 1
+    calls = [f.name for f in (APP_DIR / "pages").glob("*.py") if "inject_css" in f.read_text(encoding="utf-8")]
+    assert calls == []
+
+
 def test_the_catalogue_links_to_every_entry():
     with (
         patch("app.api_client.get_health", return_value={}),

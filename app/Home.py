@@ -35,6 +35,7 @@ from app.config import settings
 from app.navigation import CAMPAIGN_ACCESS, PageDef, hidden_for, page, sidebar_for
 
 st.set_page_config(page_title=settings.APP_TITLE, layout="wide")
+theme.inject_css()  # this script runs before every page, so each one inherits the stylesheet
 
 
 def _esc(v) -> str:
@@ -153,11 +154,9 @@ def _infrastructure_footer() -> None:
 
 
 def _home() -> None:
-    theme.inject_css()
     st.markdown(
         '<div class="deau-runhead">'
-        '<span class="deau-apparatus">open_datEAUbase</span>'
-        f'<span class="deau-sp"></span><span class="deau-apparatus">{_esc(getattr(settings, "APP_TITLE", ""))}</span>'
+        f'<span class="deau-apparatus">{_esc(settings.APP_TITLE)}</span>'
         "</div>",
         unsafe_allow_html=True,
     )
@@ -201,7 +200,7 @@ def _guest_sheet(campaigns: list[dict]) -> None:
     for c in campaigns:
         st.markdown(
             f'<div class="deau-fact"><b>{_esc(c["name"])}</b>'
-            f'<span>{_esc(c.get("start_date") or "no start date")} → {_esc(c.get("end_date") or "ongoing")}</span></div>',
+            f"<span>{_esc(_period(c))}</span></div>",
             unsafe_allow_html=True,
         )
     st.page_link(CAMPAIGN_ACCESS.path, label="See their sampling points and channels")
@@ -228,6 +227,12 @@ def _campaign_in_view(campaigns: list[dict]) -> dict | None:
         return None
 
 
+def _period(campaign: dict) -> str:
+    """A campaign's dates, day to day."""
+    start, end = (str(campaign.get(k) or "")[:10] for k in ("start_date", "end_date"))
+    return f"{start or '—'} → {end or 'ongoing'}"
+
+
 def _margin(overview: dict) -> None:
     """The campaign's latest annotations and its identifying facts."""
     st.markdown(
@@ -238,7 +243,7 @@ def _margin(overview: dict) -> None:
     campaign = overview.get("campaign") or {}
     facts = [
         ("campaign", str(campaign.get("name") or "—")),
-        ("period", f"{campaign.get('start_date') or '—'} → {campaign.get('end_date') or 'ongoing'}"),
+        ("period", _period(campaign)),
         ("sites", ", ".join(campaign.get("site_names") or []) or "—"),
         ("lead", str(campaign.get("responsible_person_name") or "—")),
     ]
