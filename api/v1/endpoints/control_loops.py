@@ -201,10 +201,7 @@ def add_port(
             raise
         raise HTTPException(
             status_code=409,
-            detail=(
-                f"Stream {body.stream_id} is already assigned to ControlLoop {loop_id}. "
-                f"Database error: {exc}"
-            ),
+            detail=f"Stream {body.stream_id} is already assigned to ControlLoop {loop_id}.",
         ) from exc
 
     # Look up role name for the response
