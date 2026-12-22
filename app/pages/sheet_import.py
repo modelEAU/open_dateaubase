@@ -72,6 +72,7 @@ from app.components.entity_picker import (
     entity_picker,
 )
 from app.components.field_catalogue import catalogue
+from app.components.fk_options import may_create
 from app.components.measurement_builder import (
     BuildResult,
     MeasurementCandidate,
@@ -721,7 +722,11 @@ def _entity_panel(sheet: str, spec, field, column: int, values, label: str) -> N
             f"{len(texts)} distinct value(s); {len(texts) - len(unresolved)} already "
             f"on record as {field.fk_table}."
         )
-        if unresolved and len(unresolved) > 1 and can_create_from_name(field.fk_table):
+        if (
+            len(unresolved) > 1
+            and can_create_from_name(field.fk_table)
+            and may_create(field.fk_table)
+        ):
             if st.button(
                 f"➕ Create all {len(unresolved)} as new {field.fk_table}",
                 key=f"sheet_bind_all::{sheet}::{column}",

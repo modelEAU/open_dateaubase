@@ -27,12 +27,18 @@ def _script() -> None:  # pragma: no cover - executed inside AppTest
     create_form_dialog(fields=fields, on_submit=lambda data: True, title="Create New Panel")
 
 
+def _at() -> AppTest:
+    at = AppTest.from_function(_script, default_timeout=10)
+    at.session_state["user"] = {"user_id": 1, "is_platform_admin": True}
+    return at
+
+
 def test_add_new_affordance_reaches_the_lab_panels_create_dialog():
     with patch(
         "app.api_client.list_sample_collection_kind_lookup",
         return_value=[{"sample_collection_kind_id": 1, "name": "Grab"}],
     ):
-        at = AppTest.from_function(_script, default_timeout=10).run()
+        at = _at().run()
     assert not at.exception
     assert any("Add new SampleCollectionKind" in b.label for b in at.button)
 
@@ -53,7 +59,7 @@ def test_creating_a_value_from_the_dialog_does_not_error():
         patch("app.api_client.create_sample_collection_kind", side_effect=_create) as m_create,
         patch("app.api_client.clear_lookup_caches"),
     ):
-        at = AppTest.from_function(_script, default_timeout=10).run()
+        at = _at().run()
         toggle = next(b for b in at.button if "Add new SampleCollectionKind" in b.label)
         at = toggle.click().run()
         at.text_input(

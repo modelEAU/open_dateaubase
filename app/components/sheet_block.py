@@ -11,6 +11,7 @@ Pure: no Streamlit, no database.
 from __future__ import annotations
 
 import datetime as dt
+import io
 import re
 from collections import Counter
 from dataclasses import dataclass
@@ -22,18 +23,24 @@ import pandas as pd
 _NATIVE_DATETIME_SHARE = 0.9
 
 
+def decode_text(payload: bytes) -> str:
+    """Text of an uploaded file: UTF-8, else the "ANSI" (cp1252) Excel writes.
+
+    UTF-8 goes first because cp1252 accepts almost any byte and so can't detect
+    a mis-decoded UTF-8 file. The few bytes cp1252 leaves undefined become
+    U+FFFD, visible in the preview.
+    """
+    try:
+        return payload.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return payload.decode("cp1252", errors="replace")
+
+
 def read_grids(source, filename: str) -> dict[str, pd.DataFrame]:
     """Return ``{sheet name: raw grid}`` for a CSV or Excel file."""
     if filename.lower().endswith(".csv"):
-        try:
-            return {"CSV": pd.read_csv(source, header=None, dtype=object)}
-        except UnicodeDecodeError:
-            # ponytail: cp1252 ("ANSI") is what Excel writes on save-as-CSV
-            # outside a UTF-8 locale; utf-8 is tried first since it's the
-            # common case and cp1252 accepts almost any byte, so it can't
-            # itself detect a mis-decoded utf-8 file.
-            source.seek(0)
-            return {"CSV": pd.read_csv(source, header=None, dtype=object, encoding="cp1252")}
+        text = io.StringIO(decode_text(source.read()))
+        return {"CSV": pd.read_csv(text, header=None, dtype=object)}
     return pd.read_excel(source, sheet_name=None, header=None)
 
 

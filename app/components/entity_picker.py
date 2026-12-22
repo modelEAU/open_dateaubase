@@ -20,9 +20,11 @@ from app.components.fk_options import (
     FORM_ENTITY as _FORM_ENTITY,
     NEEDS_PARENT as _NEEDS_PARENT,
     LookupFn,
+    ask_platform_admin,
     can_create_from_name as can_create_from_name,
     create_from_name as create_from_name,
     id_of as _id_of,
+    may_create,
     resolve_fk_options as _resolve_fk_options,
 )
 from app.components.form_specs import get_form_fields
@@ -60,7 +62,10 @@ def entity_picker(
     if hint:
         st.caption(f"Closest on record: **{hint}** — accept it above only if it is the same thing.")
 
-    if allow_create and fk_table in _FORM_ENTITY:
+    creatable = allow_create and fk_table in _FORM_ENTITY
+    if creatable and not may_create(fk_table):
+        st.caption(ask_platform_admin(fk_table))
+    elif creatable:
         creating = st.session_state.get(_OPEN) == key
         if st.button(
             "▲ Close the create form"

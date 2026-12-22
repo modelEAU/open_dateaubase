@@ -18,7 +18,7 @@ import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from app.components.sheet_block import extract_block, read_grids
+from app.components.sheet_block import decode_text, extract_block, read_grids
 
 pytestmark = pytest.mark.usefixtures("empty_sheet_lookups")
 
@@ -219,3 +219,16 @@ def test_pointed_sheet_renders_an_editable_cleaned_block(monkeypatch):
     assert not at.exception
     assert at.session_state[f"sheet_header_row::{SHEET}"] == HEADER_ROW
     assert len(at.session_state[f"sheet_block::{SHEET}"]) == 1697
+
+
+def test_uploaded_text_decodes_whatever_excel_saved():
+    text = "2026-01-01,7.4,Débit\n"
+    assert decode_text(text.encode("utf-8")) == text
+    assert decode_text(text.encode("cp1252")) == text
+    # "CSV UTF-8" starts with a byte-order mark, which must not become part of
+    # the first timestamp.
+    assert decode_text(text.encode("utf-8-sig")) == text
+
+
+def test_a_byte_no_encoding_defines_shows_up_instead_of_crashing():
+    assert decode_text(b"D\xe9bit \x81") == "Débit \ufffd"

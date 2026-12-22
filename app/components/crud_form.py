@@ -8,13 +8,20 @@ from typing import Any, Callable
 import streamlit as st
 
 from app import api_client as api
-from app.components.fk_options import can_create_from_name, create_from_name
+from app.components.fk_options import (
+    ask_platform_admin,
+    can_create_from_name,
+    create_from_name,
+    may_create,
+)
 from app.components.kind_select import NONE_LABEL, kind_select
 from app.components.schema_registry import fk_lookup_fn
 
 
-def _offer_add_new(field_name: str, fk_table: str) -> int | None:
+def _offer_add_new(field_name: str, fk_table: str) -> dict | None:
     """"+ Add new" affordance for a vocabulary-backed select.
+
+    Returns the created row as a select option, on the run that creates it.
 
     Reuses the entity's own CRUD form via ``fk_options`` — same registry the
     sheet-mapper's inline create uses — so a value missing from the vocabulary
@@ -22,6 +29,9 @@ def _offer_add_new(field_name: str, fk_table: str) -> int | None:
     """
 
     if not can_create_from_name(fk_table):
+        return None
+    if not may_create(fk_table):
+        st.caption(ask_platform_admin(fk_table))
         return None
     open_key = f"_offer_add_new::{field_name}"
     if st.button(f"＋ Add new {fk_table}…", key=f"{open_key}::toggle"):
@@ -42,9 +52,13 @@ def _offer_add_new(field_name: str, fk_table: str) -> int | None:
     def _lookup(table: str) -> list[dict]:
         return getattr(api, fk_lookup_fn(table))()
 
-    new_id = create_from_name(fk_table, new_name.strip(), _lookup)
+    try:
+        new_id = create_from_name(fk_table, new_name.strip(), _lookup)
+    except api.APIError as e:
+        st.error(f"Could not create it: {e.message}")
+        return None
     st.session_state[open_key] = False
-    return new_id
+    return {"id": new_id, "label": new_name.strip(), "created_here": True}
 
 
 def render_form_field(
@@ -80,6 +94,16 @@ def render_form_field(
         selected = st.multiselect(label, options=labels, default=current_labels, help=help_text)
         return [option_map[lbl] for lbl in selected]
     elif field_type == "select":
+        if fk_table:
+            created = _offer_add_new(field_name, fk_table)
+            if created is not None and options is not None:
+                # Added to the caller's own list: an open dialog reruns with the
+                # options it was opened with, and the new row must stay among them.
+                options.append(created)
+            value = next(
+                (o["id"] for o in reversed(options or []) if o.get("created_here")), value
+            )
+
         # This widget owns the empty choice; drop any sentinel row the caller
         # prepended so it can't show up twice.
         options = [opt for opt in (options or []) if opt.get("id") is not None]
@@ -89,11 +113,6 @@ def render_form_field(
         # field doesn't silently reassign this one.
         if isinstance(value, int) and not any(opt["id"] == value for opt in options):
             options = [*options, {"id": value, "label": f"#{value} (retired)"}]
-
-        if fk_table:
-            new_id = _offer_add_new(field_name, fk_table)
-            if new_id is not None:
-                return new_id
 
         # If any option carries a description, route through kind_select so the
         # long-form description renders as a caption beneath the selectbox.

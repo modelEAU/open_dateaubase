@@ -27,6 +27,7 @@ from app.auth import is_platform_admin, require_auth
 from app.components.geo_utils import maybe_prefill_area, normalize_geojson_for_folium, validate_geojson
 from app.components.labels import NONE_LABEL
 from app.components.schema_registry import describe
+from app.components.sheet_block import decode_text
 
 require_auth()
 
@@ -75,7 +76,7 @@ def _geojson_uploader(
         help="Must contain only Polygon or MultiPolygon geometries.",
     )
     if uploaded is not None:
-        raw = uploaded.read().decode("utf-8")
+        raw = decode_text(uploaded.read())
         parsed, err = validate_geojson(raw)
         if err:
             st.error(f"Invalid GeoJSON: {err}")
