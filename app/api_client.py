@@ -1727,6 +1727,7 @@ def list_campaign_sampling_points(campaign_id: int) -> list[dict]:
 def get_audit_logs(
     *,
     user_id: int | None = None,
+    author: str | None = None,
     action: str | None = None,
     resource_type: str | None = None,
     from_dt: str | None = None,
@@ -1736,6 +1737,7 @@ def get_audit_logs(
 ) -> dict:
     return _api.admin.get_audit_logs(
         user_id=user_id,
+        author=author,
         action=action,
         resource_type=resource_type,
         from_dt=from_dt,
