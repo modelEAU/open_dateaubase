@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import io
 import uuid
 from datetime import datetime, timedelta
 
 import pyodbc
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from api import database
 from api.main import app
+from api.v1.repositories.campaign_repository import campaign_has_observation
 from api.v1.services.auth_service import AuthService
 from tests.tenancy.conftest import add_login, remove_memberships
 
@@ -446,3 +449,168 @@ def test_guest_with_legacy_campaign_admin_cannot_manage_channels_or_members(worl
 
         channels = client.get(f"/api/v1/campaigns/{campaign}/channels", headers=_as(world, "alice")).json()
     assert [c["channel_id"] for c in channels] == [world["channel"]]
+
+
+@pytest.fixture
+def lab(world):
+    """Two campaigns measuring the same thing at the same place, so sharing one lab series.
+
+    ``mine`` has gus as a viewer, ``other`` has no guest. Yields the ids of the
+    campaigns, of the scalar series and of each campaign's image.
+    """
+    alice = _as(world, "alice")
+    conn = database.get_connection(world["org"])
+    cur = conn.cursor()
+    allowed = cur.execute("SELECT TOP 1 Parameter_ID, Unit_ID FROM dbo.ParameterHasUnit ORDER BY Parameter_ID").fetchone()
+    assert allowed is not None
+    parameter, unit = allowed
+    inserted = cur.execute(
+        "INSERT INTO dbo.Laboratory (Name) OUTPUT INSERTED.Laboratory_ID VALUES (?)", f"lab-{world['tag']}"
+    ).fetchone()
+    assert inserted is not None
+    laboratory = inserted[0]
+    conn.commit()
+    conn.close()
+
+    with TestClient(app) as client:
+        mine, other = _campaign(client, world), _campaign(client, world)
+        client.put(f"/api/v1/campaigns/{mine}/members/{world['people']['gus']}", json={"role": "viewer"}, headers=alice)
+        start, end = _dates(client, world, mine)
+        # A sample is identified by its place and time, so each is taken at its own minute.
+        inside, foreign, unfiled = ((start + timedelta(hours=1, minutes=m)).isoformat() for m in range(3))
+        late = (end + timedelta(days=1)).isoformat()
+        samples = [
+            {"campaign_id": mine, "sample_datetime_start": inside},
+            {"campaign_id": mine, "sample_datetime_start": late},
+            {"campaign_id": other, "sample_datetime_start": foreign},
+            {"campaign_id": None, "sample_datetime_start": unfiled},
+        ]
+        series = {
+            "parameter_id": parameter, "unit_id": unit, "sampling_point_id": world["point"],
+            "laboratory_id": laboratory, "series_name": f"series-{world['tag']}",
+        }
+        done = client.post(
+            "/api/v1/ingest/lab",
+            json={
+                "name": f"exp-{world['tag']}", "experiment_datetime": inside, "campaign_id": mine,
+                "samples": [{"sampling_point_id": world["point"], **s} for s in samples],
+                "measurements": [{**series, "sample_index": i, "value": v} for i, v in enumerate([10, 11, 20, 12])],
+            },
+            headers=alice,
+        )
+        assert done.status_code == 201, done.text
+
+        images = {}
+        for shade, campaign in enumerate((mine, other)):
+            sample = client.post(
+                "/api/v1/ingest/samples",
+                json={"sampling_point_id": world["point"], "campaign_id": campaign, "sample_datetime_start": (start + timedelta(hours=2, minutes=shade)).isoformat()},
+                headers=alice,
+            ).json()["sample_id"]
+            picture = io.BytesIO()
+            Image.new("RGB", (8, 8), (shade * 90, 10, 10)).save(picture, "PNG")
+            stored = client.post(
+                "/api/v1/ingest/lab-image",
+                data={
+                    **series, "name": f"exp-{world['tag']}-{shade}", "experiment_datetime": inside, "sample_id": sample,
+                    "campaign_id": campaign, "series_name": f"images-{world['tag']}",
+                },
+                files=[("images", ("p.png", picture.getvalue(), "image/png"))],
+                headers=alice,
+            )
+            assert stored.status_code == 201, stored.text
+            listed = client.get(f"/api/v1/campaigns/{campaign}/lab-series", headers=alice).json()
+            image_series = next(s["analysis_series_id"] for s in listed if s["value_kind_id"] == 4)
+            url = f"/api/v1/campaigns/{campaign}/lab-series/{image_series}/timeseries"
+            (row,) = client.get(url, headers=alice).json()["data"]
+            images[campaign] = row["observation_id"]
+        scalar = next(s["analysis_series_id"] for s in listed if s["value_kind_id"] == 1)
+
+    yield {"mine": mine, "other": other, "series": scalar, "images": images}
+
+    conn = database.get_connection(world["org"])
+    cur = conn.cursor()
+    analyses = (
+        "SELECT la.LabAnalysis_ID FROM dbo.LabAnalysis la "
+        "JOIN dbo.LabExperiment le ON le.LabExperiment_ID = la.LabExperiment_ID WHERE le.Name LIKE ?"
+    )
+    name = f"exp-{world['tag']}%"
+    for table in ("Value", "ValueImage"):
+        cur.execute(
+            f"DELETE FROM dbo.[{table}] WHERE Observation_ID IN "
+            f"(SELECT Observation_ID FROM dbo.Observation WHERE LabAnalysis_ID IN ({analyses}))", name
+        )
+    streams = [r[0] for r in cur.execute("SELECT Stream_ID FROM dbo.AnalysisSeries WHERE Laboratory_ID = ?", laboratory).fetchall()]
+    cur.execute(f"DELETE FROM dbo.Observation WHERE LabAnalysis_ID IN ({analyses})", name)
+    cur.execute("DELETE FROM dbo.LabAnalysis WHERE LabExperiment_ID IN (SELECT LabExperiment_ID FROM dbo.LabExperiment WHERE Name LIKE ?)", name)
+    cur.execute("DELETE FROM dbo.LabExperiment WHERE Name LIKE ?", name)
+    cur.execute("DELETE FROM dbo.AnalysisSeries WHERE Laboratory_ID = ?", laboratory)
+    for stream in streams:
+        cur.execute("DELETE FROM dbo.Stream WHERE Stream_ID = ?", stream)
+    cur.execute(
+        "DELETE FROM dbo.Sample WHERE Campaign_ID IS NULL AND SamplingPoint_ID = ? AND SampleDateTimeStart = ?",
+        world["point"], datetime.fromisoformat(unfiled).replace(tzinfo=None),
+    )
+    cur.execute("DELETE FROM dbo.Laboratory WHERE Laboratory_ID = ?", laboratory)
+    conn.commit()
+    conn.close()
+
+
+def test_guest_reads_the_lab_results_made_for_the_campaign(world, lab):
+    """A series is shared between campaigns; each guest reads only their campaign's part of it."""
+    gus = _as(world, "gus")
+    with TestClient(app) as client:
+        url = f"/api/v1/campaigns/{lab['mine']}/lab-series"
+        listed = client.get(url, headers=gus)
+        assert listed.status_code == 200, listed.text
+        assert {(s["name"], s["laboratory_name"]) for s in listed.json()} == {
+            (f"series-{world['tag']}", f"lab-{world['tag']}"), (f"images-{world['tag']}", f"lab-{world['tag']}"),
+        }
+
+        read = client.get(f"{url}/{lab['series']}/timeseries", headers=gus)
+        assert read.status_code == 200, read.text
+        # With 11, sampled for the campaign after its last day; without 20, another campaign's sample.
+        assert sorted(r["value"] for r in read.json()["data"]) == [10, 11, 12]
+        until = {"to": _dates(client, world, lab["mine"])[1].isoformat()}
+        assert client.get(f"{url}/{lab['series']}/timeseries", params=until, headers=gus).json()["row_count"] == 2
+
+        assert client.get(f"{url}/2147483000/timeseries", headers=gus).status_code == 404
+        elsewhere = f"/api/v1/campaigns/{lab['other']}/lab-series"
+        assert client.get(elsewhere, headers=gus).status_code == 404
+        assert client.get(f"{elsewhere}/{lab['series']}/timeseries", headers=gus).status_code == 404
+        others = client.get(f"{elsewhere}/{lab['series']}/timeseries", headers=_as(world, "bob")).json()["data"]
+        assert [r["value"] for r in others] == [20]
+        assert client.get(f"/api/v1/analysis-series/{lab['series']}", headers=gus).status_code == 403
+
+
+def test_guest_opens_only_the_campaigns_images(world, lab):
+    gus = _as(world, "gus")
+    own, foreign = lab["images"][lab["mine"]], lab["images"][lab["other"]]
+    with TestClient(app) as client:
+        for part in ("thumbnail", "file"):
+            url = f"/api/v1/campaigns/{lab['mine']}/images"
+            shown = client.get(f"{url}/{own}/{part}", headers=gus)
+            assert shown.status_code == 200 and shown.headers["content-type"].startswith("image/")
+            assert client.get(f"{url}/{foreign}/{part}", headers=gus).status_code == 404
+            assert client.get(f"/api/v1/campaigns/{lab['other']}/images/{foreign}/{part}", headers=gus).status_code == 404
+            assert client.get(f"/api/v1/timeseries/images/{own}/{part}", headers=gus).status_code == 403
+
+        end = _dates(client, world, lab["mine"])[0] + timedelta(minutes=1)
+        client.patch(f"/api/v1/campaigns/{lab['mine']}", json={"end_date": end.isoformat()}, headers=_as(world, "alice"))
+        assert client.get(f"/api/v1/campaigns/{lab['mine']}/images/{own}/file", headers=gus).status_code == 200
+
+
+def test_a_sensors_observation_is_the_campaigns_only_inside_its_dates(world):
+    with TestClient(app) as client:
+        campaign, unlisted = _campaign(client, world), _campaign(client, world)
+        _with_guests(client, world, campaign)
+        start, end = (d.replace(tzinfo=None) for d in _dates(client, world, campaign))
+    conn = database.get_connection(world["org"])
+    find = "SELECT MIN(Observation_ID) FROM dbo.Observation WHERE Channel_ID = ? AND Timestamp"
+    (during,) = conn.cursor().execute(f"{find} BETWEEN ? AND ?", world["channel"], start, end).fetchone() or (None,)
+    (after,) = conn.cursor().execute(f"{find} > ?", world["channel"], end).fetchone() or (None,)
+    assert during and after
+    assert campaign_has_observation(conn, campaign, during, start, end)
+    assert not campaign_has_observation(conn, campaign, after, start, end)
+    assert not campaign_has_observation(conn, unlisted, during, start, end)
+    conn.close()

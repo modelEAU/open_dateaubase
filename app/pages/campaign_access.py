@@ -15,6 +15,7 @@ import streamlit as st
 from app.api_client import (
     APIError,
     add_campaign_channel,
+    get_campaign_overview,
     invite_campaign_guest,
     list_campaign_channels,
     list_campaign_members,
@@ -66,6 +67,10 @@ except APIError as e:
 st.subheader("Sampling points")
 st.dataframe(pd.DataFrame(sampling_points), use_container_width=True, hide_index=True)
 st.subheader("Channels")
+st.caption(
+    "The campaign's collaborators read these channels on Campaign Data, inside the campaign's dates. "
+    "They also read the lab results of its samples, which need no list."
+)
 st.dataframe(pd.DataFrame(channels), use_container_width=True, hide_index=True)
 
 # Collaborators are listed to campaign admins only; anyone else gets a refusal.
@@ -98,7 +103,7 @@ role = st.selectbox(
     "Campaign role",
     CAMPAIGN_ROLES,
     key="ca_role",
-    help="Viewers read the campaign's data within its dates; editors also add to it; admins manage access.",
+    help="Viewers read the campaign's measurements; editors also add to it; admins manage access.",
 )
 col_set, col_remove = st.columns(2)
 try:
@@ -129,6 +134,17 @@ drop = pick_id(
     help="Collaborators stop seeing its data in this campaign.",
 )
 try:
+    measured = {f["stream_id"] for f in get_campaign_overview(campaign_id)["freshness"] if f["kind"] == "sensor"}
+    unlisted = sorted(measured - in_campaign)
+    if unlisted:
+        st.warning(
+            f"{len(unlisted)} channels of the campaign's equipment are not listed, so guests cannot read them: "
+            + ", ".join(options.get(i, f"#{i}") for i in unlisted)
+        )
+        if st.button("Add them all", key="ca_add_unlisted"):
+            for channel_id in unlisted:
+                add_campaign_channel(campaign_id, channel_id)
+            st.rerun()
     if add is not None and st.button("Add", key="ca_add"):
         add_campaign_channel(campaign_id, add)
         st.rerun()
