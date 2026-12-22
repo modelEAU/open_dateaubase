@@ -44,7 +44,8 @@ _CONNECT_STRING = (
     f"DATABASE={os.getenv('DB_NAME', 'open_dateaubase')};"
     f"UID={os.getenv('DB_USER', '')};"
     f"PWD={os.getenv('DB_PASSWORD', '')};"
-    "TrustServerCertificate=yes;"
+    f"Encrypt={os.getenv('DB_ENCRYPT') or 'yes'};"
+    f"TrustServerCertificate={os.getenv('DB_TRUST_SERVER_CERT') or 'no'};"
 )
 
 _TIMEOUT = 3  # seconds — short so docs build doesn't hang waiting for DB

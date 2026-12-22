@@ -43,7 +43,8 @@ uv sync --all-extras
 
 # Copy and configure your env file
 cp .env.example .env.local
-# Edit .env.local: set DB_HOST=localhost, DB_PORT=14330, DB_NAME=..., etc.
+# Edit .env.local: set DB_HOST=localhost, DB_PORT=14330, DB_TRUST_SERVER_CERT=yes (the
+# container's certificate is self-signed), DB_NAME=..., etc.
 
 # Start the database container and load the schema into it
 docker compose up -d db db-init

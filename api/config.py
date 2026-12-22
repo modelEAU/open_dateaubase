@@ -29,6 +29,10 @@ class Settings:
     db_user: str = os.getenv("DB_USER", "")
     db_password: str = os.getenv("DB_PASSWORD", "")
     db_driver: str = os.getenv("DB_DRIVER", "ODBC Driver 18 for SQL Server")
+    # SQL Server connections are encrypted and the server's certificate verified,
+    # unless these say otherwise. Blank counts as unset.
+    db_encrypt: str = os.getenv("DB_ENCRYPT") or "yes"
+    db_trust_server_cert: str = os.getenv("DB_TRUST_SERVER_CERT") or "no"
 
     # Signs user JWTs. Anyone who knows it can forge a login, so there is no
     # default: the API refuses to start without one (see require_auth_secret).

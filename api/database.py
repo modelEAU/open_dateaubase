@@ -69,8 +69,8 @@ def _build_odbc_str() -> str:
         f"DATABASE={settings.db_name};"
         f"UID={settings.db_user};"
         f"PWD={settings.db_password};"
-        "Encrypt=no;"
-        "TrustServerCertificate=yes;"
+        f"Encrypt={settings.db_encrypt};"
+        f"TrustServerCertificate={settings.db_trust_server_cert};"
         "Connection Timeout=10;"
     )
 

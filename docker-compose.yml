@@ -108,6 +108,9 @@ services:
     environment:
       DB_ADMIN_PASSWORD: ""
       DEMO_ADMIN_PASSWORD: ""
+      # Encrypted, but the db container makes its own certificate, which nothing here
+      # can verify. Set to "no" in .env for a server whose certificate a CA signed.
+      DB_TRUST_SERVER_CERT: ${DB_TRUST_SERVER_CERT:-yes}
     volumes:
       - ./uploads:/app/uploads   # must be writable by uid 1000
     depends_on:

@@ -122,6 +122,7 @@ jobs:
           DB_PASSWORD: "CiOnly-Ephemeral-Db-1!"
           DB_NAME: "open_dateaubase"
           DB_DRIVER: "ODBC Driver 18 for SQL Server"
+          DB_TRUST_SERVER_CERT: "yes"  # the service container's certificate is self-signed
           APP_AUTH_SECRET: "ci-ephemeral-test-secret-at-least-32-chars"
         run: |
           uv run pytest -m "db or tenancy" --strict-markers --tb=short -q --junitxml=/tmp/db-results.xml
