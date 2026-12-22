@@ -72,7 +72,8 @@ def cli() -> None:
     p_import.add_argument("--api-url", default=None, metavar="URL",
                           help="Override api_config.api_url from the config file(s)")
     p_import.add_argument("--dry-run", action="store_true", default=False,
-                          help="Collect and format data but do not write to the API")
+                          help="Check the config against the API and print what would be imported, "
+                               "without reading the data or writing anything")
     p_import.add_argument("--min-timestamp", metavar="ISO8601", default=None,
                           help="Earliest timestamp to import (overrides config api_config.min_timestamp)")
 

@@ -208,6 +208,35 @@ def _service_token() -> str | None:
     return None
 
 
+def _print_dry_run(
+    client: DateaubaseClient,
+    label: str,
+    source_cfg,
+    variable,
+    action: str,
+    value_type_id: int = 1,
+) -> None:
+    """Print what importing ``variable`` would do. Sends only GET requests."""
+    # The vector path never sends parent_tag, so there is nothing to check for it.
+    parent_tag = getattr(variable, "parent_tag", None) if value_type_id != 2 else None
+    channel_id, notes = client.preview_channel(
+        das_name=source_cfg.das_name,
+        signal_interface_name=source_cfg.signal_interface_name,
+        tag=getattr(variable, "tag", None),
+        equipment_name=getattr(variable, "equipment_name", None),
+        signal_port_type=variable.signal_port_type,
+        parent_tag=parent_tag,
+        parameter_name=variable.parameter_name,
+        unit_name=variable.destination_unit_name,
+        data_provenance_id=variable.data_provenance_id,
+        value_type_id=value_type_id,
+    )
+    for note in notes:
+        print(f"[WARNING] {label}: {note}")
+    channel = "new channel" if channel_id is None else f"channel_id={channel_id}"
+    print(f"[DRY RUN] {label}: {channel}, would {action}")
+
+
 def main(settings: config.Config, dry_run: bool = False) -> None:
     """Import sensor data from all configured sources via the REST API.
 
@@ -217,6 +246,9 @@ def main(settings: config.Config, dry_run: bool = False) -> None:
     3. load data from source (files / TSDB / SCADA SQL)
     4. filter by watermark + min_timestamp floor; apply conversion_factor
     5. ingest_sensor_values / ingest_sensor_values_tagless
+
+    With ``dry_run``, steps 1-5 are replaced by read-only lookups: see
+    ``_print_dry_run``.
     """
     print(datetime.now())
     api_conf = settings.api_config
@@ -266,6 +298,12 @@ def main(settings: config.Config, dry_run: bool = False) -> None:
             for variable in file_cfg.variables:
                 label = f"{file_cfg.name}/{variable.name}"
 
+                if dry_run:
+                    _print_dry_run(
+                        client, label, file_cfg, variable, f"load from {variable.directory_path!r}"
+                    )
+                    continue
+
                 if mode == "tagged":
                     channel_id, warnings = client.resolve_channel(
                         das_name=file_cfg.das_name,
@@ -289,10 +327,6 @@ def main(settings: config.Config, dry_run: bool = False) -> None:
                     )
                 for w in warnings:
                     print(f"[WARNING] {label}: {w}")
-
-                if dry_run:
-                    print(f"[DRY RUN] {label}: channel_id={channel_id}, would load from {variable.directory_path!r}")
-                    continue
 
                 last_dt = client.get_last_timestamp(channel_id=channel_id)
                 last_ts = last_dt.timestamp() if last_dt is not None else 0.0
@@ -342,6 +376,12 @@ def main(settings: config.Config, dry_run: bool = False) -> None:
             for variable in tsdb_cfg.variables:
                 label = f"{tsdb_cfg.name}/{variable.name}"
 
+                if dry_run:
+                    _print_dry_run(
+                        client, label, tsdb_cfg, variable, f"load from {variable.directory_path!r}"
+                    )
+                    continue
+
                 if mode == "tagged":
                     channel_id, warnings = client.resolve_channel(
                         das_name=tsdb_cfg.das_name,
@@ -365,10 +405,6 @@ def main(settings: config.Config, dry_run: bool = False) -> None:
                     )
                 for w in warnings:
                     print(f"[WARNING] {label}: {w}")
-
-                if dry_run:
-                    print(f"[DRY RUN] {label}: channel_id={channel_id}, would load from {variable.directory_path!r}")
-                    continue
 
                 last_dt = client.get_last_timestamp(channel_id=channel_id)
                 last_ts = last_dt.timestamp() if last_dt is not None else 0.0
@@ -417,6 +453,10 @@ def main(settings: config.Config, dry_run: bool = False) -> None:
             for variable in scada_cfg.variables:
                 label = f"{scada_cfg.name}/{variable.name}"
 
+                if dry_run:
+                    _print_dry_run(client, label, scada_cfg, variable, "query SCADA SQL")
+                    continue
+
                 channel_id, warnings = client.resolve_channel(
                     das_name=scada_cfg.das_name,
                     tag=variable.tag,
@@ -429,10 +469,6 @@ def main(settings: config.Config, dry_run: bool = False) -> None:
                 )
                 for w in warnings:
                     print(f"[WARNING] {label}: {w}")
-
-                if dry_run:
-                    print(f"[DRY RUN] {label}: channel_id={channel_id}, would query SCADA SQL")
-                    continue
 
                 last_dt = client.get_last_timestamp(channel_id=channel_id)
                 last_ts = last_dt.timestamp() if last_dt is not None else 0.0
@@ -506,6 +542,22 @@ def _ingest_vector_source(
     for variable in vec_cfg.variables:
         label = f"{vec_cfg.name}/{variable.name}"
 
+        if dry_run:
+            if client.preview_binning_axis(axis=variable.axis) is None:
+                print(
+                    f"[WARNING] {label}: binning axis {variable.axis.name!r} not found, "
+                    "would be created"
+                )
+            _print_dry_run(
+                client,
+                label,
+                vec_cfg,
+                variable,
+                f"load vector files from {variable.directory_path!r}",
+                value_type_id=2,
+            )
+            continue
+
         # 1. Find-or-create binning axis
         axis_id, created, axis_warnings = client.resolve_binning_axis(
             axis=variable.axis
@@ -542,10 +594,6 @@ def _ingest_vector_source(
             )
         for w in ch_warnings:
             print(f"[WARNING] {label}: {w}")
-
-        if dry_run:
-            print(f"[DRY RUN] {label}: channel_id={channel_id}, would load vector files from {variable.directory_path!r}")
-            continue
 
         # 3. Watermark
         last_dt = client.get_last_timestamp(channel_id=channel_id)
@@ -646,6 +694,17 @@ def _ingest_image_source(
     for variable in img_cfg.variables:
         label = f"{img_cfg.name}/{variable.name}"
 
+        if dry_run:
+            _print_dry_run(
+                client,
+                label,
+                img_cfg,
+                variable,
+                f"scan image folder {variable.directory_path!r}",
+                value_type_id=4,
+            )
+            continue
+
         # 1. Resolve channel (value_type_id=4 for Image channels)
         if mode == "tagged":
             channel_id, warnings = client.resolve_channel(
@@ -672,10 +731,6 @@ def _ingest_image_source(
             )
         for w in warnings:
             print(f"[WARNING] {label}: {w}")
-
-        if dry_run:
-            print(f"[DRY RUN] {label}: channel_id={channel_id}, would scan image folder {variable.directory_path!r}")
-            continue
 
         # 2. Watermark
         last_dt = client.get_last_timestamp(channel_id=channel_id)
