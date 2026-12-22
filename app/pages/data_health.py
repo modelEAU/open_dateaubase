@@ -27,6 +27,7 @@ from app.api_client import (
     get_unclassified_equipment,
     get_unlinked_channels,
 )
+from app.components.wording import in_words
 
 st.title("Data Health")
 st.caption(
@@ -51,7 +52,7 @@ if unlinked:
         "equipment wiring — their data resolves to no equipment and no sampling "
         "point. Wire them via **Move a sensor** / the field-system wizard."
     )
-    st.dataframe(pd.DataFrame(unlinked), use_container_width=True)
+    st.dataframe(in_words(pd.DataFrame(unlinked)), use_container_width=True)
 else:
     st.success("All channels with data are wired to equipment.")
 
@@ -63,7 +64,7 @@ if inactive_refs:
         "deactivated SignalInterface/SignalInterfacePort. They keep resolving "
         "as if active — rewire the equipment or reactivate the parent."
     )
-    st.dataframe(pd.DataFrame(inactive_refs), use_container_width=True)
+    st.dataframe(in_words(pd.DataFrame(inactive_refs)), use_container_width=True)
 else:
     st.success("No active wiring points at a deactivated interface or port.")
 
@@ -76,6 +77,6 @@ if unclassified:
         "missing from the laboratory forms shows up here. Fix it on "
         "**Equipment** (attach a model) or **Equipment Models** (set the kind)."
     )
-    st.dataframe(pd.DataFrame(unclassified), use_container_width=True)
+    st.dataframe(in_words(pd.DataFrame(unclassified)), use_container_width=True)
 else:
     st.success("Every piece of equipment is classified.")

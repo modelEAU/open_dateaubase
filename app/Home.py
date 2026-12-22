@@ -29,10 +29,11 @@ from app.auth import get_current_user, is_platform_admin, logout, org_role, rend
 from app.auth import _show_auth_page as _login
 from app.components import entity_story as story
 from app.components import theme
+from app.components.moments import day, moment, span
 from app.components.problems import explain
 from app.components.recording import STAGE_ACTIONS, age_state, next_action, stages
 from app.config import settings
-from app.navigation import CAMPAIGN_ACCESS, PageDef, hidden_for, page, sidebar_for
+from app.navigation import CAMPAIGN_ACCESS, CAMPAIGN_DATA, PageDef, hidden_for, page, sidebar_for
 
 st.set_page_config(page_title=settings.APP_TITLE, layout="wide")
 theme.inject_css()  # this script runs before every page, so each one inherits the stylesheet
@@ -51,15 +52,11 @@ def _first_present(d: dict, *keys: str):
 
 def _streams_panel(ov: dict) -> None:
     rows = ov.get("freshness") or []
-    st.markdown('<div class="deau-apparatus">Streams bound to this campaign</div>',
-                unsafe_allow_html=True)
+    st.markdown("### Streams bound to this campaign")
     if not rows:
         st.markdown(
-            '<div class="deau-card"><div class="deau-cb">'
-            '<div class="deau-apparatus">No streams bound yet</div>'
-            "<p style='margin-top:6px'>Bind a channel to this campaign and its readings appear here, "
-            "with how fresh each one is.</p></div></div>",
-            unsafe_allow_html=True,
+            "None yet. Bind a channel to this campaign and its readings appear here, "
+            "with how fresh each one is."
         )
         return
     body = []
@@ -69,11 +66,11 @@ def _streams_panel(ov: dict) -> None:
         kind_name = _esc(r.get("kind") or "stream")
         body.append(
             f"<tr><td>{name}</td><td class='deau-stale'>{kind_name}</td>"
-            f"<td class='deau-stale'>{_esc(r.get('last_point') or '—')}</td>"
+            f"<td class='deau-num'>{_esc(moment(r.get('last_point')))}</td>"
             f"<td>{theme.mark(kind, label)}</td></tr>"
         )
     st.markdown(
-        "<table class='deau-card' style='width:100%;border-collapse:collapse'>"
+        "<table class='deau-table'>"
         "<thead><tr><th>Stream</th><th>Kind</th><th>Last point</th><th>Freshness</th></tr></thead>"
         f"<tbody>{''.join(body)}</tbody></table>",
         unsafe_allow_html=True,
@@ -92,9 +89,10 @@ _WHERE_TO_GO = {
 def _where_to_go() -> None:
     for purpose, files in _WHERE_TO_GO.items():
         st.markdown(f'<div class="deau-apparatus">{_esc(purpose)}</div>', unsafe_allow_html=True)
-        for file in files:
-            entry = page(file)
-            st.page_link(entry.path, label=entry.title)
+        with st.container(gap=None):
+            for file in files:
+                entry = page(file)
+                st.page_link(entry.path, label=entry.title)
 
 
 def _next_action(heading: str, body: str, cta: str, file: str) -> None:
@@ -155,9 +153,7 @@ def _infrastructure_footer() -> None:
 
 def _home() -> None:
     st.markdown(
-        '<div class="deau-runhead">'
-        f'<span class="deau-apparatus">{_esc(settings.APP_TITLE)}</span>'
-        "</div>",
+        f'<div class="deau-apparatus">{_esc(settings.APP_TITLE)}</div>',
         unsafe_allow_html=True,
     )
 
@@ -203,6 +199,7 @@ def _guest_sheet(campaigns: list[dict]) -> None:
             f"<span>{_esc(_period(c))}</span></div>",
             unsafe_allow_html=True,
         )
+    st.page_link(CAMPAIGN_DATA.path, label="Read their measurements")
     st.page_link(CAMPAIGN_ACCESS.path, label="See their sampling points and channels")
 
 
@@ -229,26 +226,25 @@ def _campaign_in_view(campaigns: list[dict]) -> dict | None:
 
 def _period(campaign: dict) -> str:
     """A campaign's dates, day to day."""
-    start, end = (str(campaign.get(k) or "")[:10] for k in ("start_date", "end_date"))
-    return f"{start or '—'} → {end or 'ongoing'}"
+    return span(campaign.get("start_date"), campaign.get("end_date"), fmt=day)
 
 
 def _margin(overview: dict) -> None:
     """The campaign's latest annotations and its identifying facts."""
     st.markdown(
-        '<div class="deau-apparatus" style="margin:22px 0 8px">Recent context</div>',
+        '<div class="deau-apparatus">Recent context</div>',
         unsafe_allow_html=True,
     )
     story.annotation_feed((overview.get("annotations") or [])[:6])
     campaign = overview.get("campaign") or {}
     facts = [
-        ("campaign", str(campaign.get("name") or "—")),
-        ("period", _period(campaign)),
-        ("sites", ", ".join(campaign.get("site_names") or []) or "—"),
-        ("lead", str(campaign.get("responsible_person_name") or "—")),
+        ("Campaign", str(campaign.get("name") or "—")),
+        ("Period", _period(campaign)),
+        ("Sites", ", ".join(campaign.get("site_names") or []) or "—"),
+        ("Lead", str(campaign.get("responsible_person_name") or "—")),
     ]
     st.markdown(
-        '<div class="deau-apparatus" style="margin:22px 0 8px">This sheet</div>'
+        '<div class="deau-apparatus">This sheet</div>'
         + "".join(f'<div class="deau-fact"><span>{_esc(k)}</span><b>{_esc(v)}</b></div>' for k, v in facts),
         unsafe_allow_html=True,
     )
@@ -303,7 +299,7 @@ if _user:
     with st.sidebar:
         render_org_sidebar()
         st.markdown(
-            f'<div class="deau-apparatus" style="margin-top:10px">signed in · {_esc(_user.get("full_name", ""))}</div>',
+            f'<div class="deau-stage-note">Signed in as {_esc(_user.get("full_name", ""))}</div>',
             unsafe_allow_html=True,
         )
         if st.button("Sign out"):

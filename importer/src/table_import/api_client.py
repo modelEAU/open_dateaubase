@@ -18,6 +18,14 @@ from table_import.config import AxisConfig
 
 _T = TypeVar("_T")
 
+_PAGE_SIZE = 1000
+_BIN_TOLERANCE = 1e-6  # as in the API's binning-axis check
+
+
+def _same_name(a: str | None, b: str) -> bool:
+    """Compare names the way the API looks them up: trimmed, ignoring case."""
+    return a is not None and a.strip().lower() == b.strip().lower()
+
 
 class ConfigValidationError(Exception):
     """Raised when a config (parameter, unit) pair is not in ParameterHasUnit."""
@@ -58,7 +66,7 @@ class DateaubaseClient:
             raise ApiError(method, f"{self._v1_base}{path}", exc.status_code, exc.message) from exc
 
     # ------------------------------------------------------------------
-    # Channel resolution (no data written)
+    # Channel resolution (writes no values, but creates missing rows)
     # ------------------------------------------------------------------
 
     def resolve_channel(
@@ -120,6 +128,190 @@ class DateaubaseClient:
             ),
         )
         return payload["channel_id"], payload.get("warnings", [])
+
+    # ------------------------------------------------------------------
+    # Dry-run previews (GET requests only)
+    # ------------------------------------------------------------------
+
+    def _get(self, path: str, fn: Callable[[], _T]) -> _T:
+        return self._call("GET", path, fn)
+
+    def _get_all_pages(self, path: str, fetch: Callable[[int], dict]) -> list[dict]:
+        items: list[dict] = []
+        page = 1
+        while True:
+            batch = self._get(path, lambda page=page: fetch(page))["items"]
+            items.extend(batch)
+            if len(batch) < _PAGE_SIZE:
+                return items
+            page += 1
+
+    def _require_unit(self, unit_name: str) -> None:
+        units = self._get("/ingest/lookup/units", self._client.lookups.units)
+        if not any(_same_name(u["unit"], unit_name) for u in units):
+            raise ConfigValidationError(f"Unknown unit '{unit_name}'.")
+
+    def preview_channel(
+        self,
+        *,
+        das_name: str,
+        signal_interface_name: str,
+        tag: str | None = None,
+        equipment_name: str | None = None,
+        signal_port_type: str = "value",
+        parent_tag: str | None = None,
+        parameter_name: str,
+        unit_name: str,
+        data_provenance_id: int = 1,
+        value_type_id: int = 1,
+    ) -> tuple[int | None, list[str]]:
+        """Look up what resolve_channel / resolve_channel_tagless would find, creating nothing.
+
+        Give ``tag`` for a tagged source or ``equipment_name`` for a tagless one.
+        Returns the existing channel's ID (None if a real import would create it)
+        and a note per missing row. Raises ConfigValidationError for a
+        configuration that the API would refuse.
+        """
+        notes: list[str] = []
+        self._require_unit(unit_name)
+
+        if equipment_name is None:
+            kinds = self._get(
+                "/channels/lookup/channel-kinds", self._client.channels.list_channel_kinds
+            )
+            if not any(_same_name(k["name"], signal_port_type) for k in kinds):
+                raise ConfigValidationError(f"Unknown signal_port_type '{signal_port_type}'.")
+
+        all_das = self._get(
+            "/signal-interfaces/das/lookup", self._client.signal_interfaces.list_das_lookup
+        )
+        das_id = next((d["das_id"] for d in all_das if _same_name(d["name"], das_name)), None)
+        if das_id is None:
+            notes.append(f"DataAcquisitionSystem {das_name!r} not found, would be created")
+
+        interface_id = None
+        if das_id is not None:
+            interfaces = self._get_all_pages(
+                "/signal-interfaces",
+                lambda page: self._client.signal_interfaces.list(
+                    das_id=das_id, page=page, page_size=_PAGE_SIZE
+                ),
+            )
+            interface_id = next(
+                (
+                    i["signal_interface_id"]
+                    for i in interfaces
+                    if _same_name(i["name"], signal_interface_name)
+                ),
+                None,
+            )
+        if interface_id is None:
+            notes.append(
+                f"SignalInterface {signal_interface_name!r} (DAS={das_name!r}) not found, "
+                "would be created"
+            )
+
+        if equipment_name is not None:
+            tag = f"{equipment_name.strip()}/{parameter_name.strip()}".lower()
+            all_equipment = self._get("/equipment/lookup", self._client.equipment.lookup)
+            equipment_id = next(
+                (
+                    e["equipment_id"]
+                    for e in all_equipment
+                    if _same_name(e["identifier"], equipment_name)
+                ),
+                None,
+            )
+            if equipment_id is None:
+                notes.append(f"Equipment {equipment_name!r} not found, would be created")
+            else:
+                now = datetime.now(timezone.utc).isoformat()
+                wiring = self._get(
+                    f"/equipment/{equipment_id}/wiring-at",
+                    lambda: self._client.equipment.wiring_at(equipment_id, now),
+                )
+                wired_id = wiring["signal_interface_id"]
+                if wired_id is not None and wired_id != interface_id:
+                    raise ConfigValidationError(
+                        f"Equipment '{equipment_name}' is wired to SignalInterface "
+                        f"'{wiring['signal_interface_name']}' (ID={wired_id}), not to "
+                        f"'{signal_interface_name}'. Record the rewire before importing."
+                    )
+        assert tag is not None
+
+        channels: list[dict] = []
+        if interface_id is not None:
+            channels = self._get_all_pages(
+                "/channels",
+                lambda page: self._client.channels.list(
+                    signal_interface_id=interface_id, page=page, page_size=_PAGE_SIZE
+                ),
+            )
+
+        def find(tag_name: str) -> dict | None:
+            return next(
+                (
+                    c
+                    for c in channels
+                    if _same_name(c["tag_name"], tag_name)
+                    and _same_name(c["parameter_name"], parameter_name)
+                    and c["data_provenance_kind_id"] == data_provenance_id
+                    and c["produced_by_step_id"] is None
+                ),
+                None,
+            )
+
+        if parent_tag is not None and find(parent_tag) is None:
+            notes.append(
+                f"parent_tag {parent_tag!r} has no channel yet; the import fails unless an "
+                "earlier variable creates it"
+            )
+
+        channel = find(tag)
+        if channel is None:
+            notes.append(f"Channel {tag!r} not found, would be created")
+            return None, notes
+        if not _same_name(channel["unit_name"], unit_name):
+            raise ConfigValidationError(
+                f"Channel {channel['channel_id']} ('{tag}') stores unit "
+                f"'{channel['unit_name']}', not '{unit_name}'."
+            )
+        if channel["value_kind_id"] not in (None, value_type_id):
+            raise ConfigValidationError(
+                f"Channel {channel['channel_id']} ('{tag}') holds "
+                f"{channel['value_kind_name']} values, not value kind {value_type_id}."
+            )
+        return channel["channel_id"], notes
+
+    def preview_binning_axis(self, *, axis: AxisConfig) -> int | None:
+        """Look up the axis resolve_binning_axis would find; None if it would create it.
+
+        Raises ConfigValidationError if the unit is unknown or the stored bins differ.
+        """
+        self._require_unit(axis.unit_name)
+        axes = self._get("/value-binning-axes/lookup", self._client.value_binning.lookup_axes)
+        axis_id = next(
+            (a["value_binning_axis_id"] for a in axes if _same_name(a["name"], axis.name)), None
+        )
+        if axis_id is None:
+            return None
+        stored = self._get(
+            f"/value-binning-axes/{axis_id}",
+            lambda: self._client.value_binning.get_axis(axis_id),
+        )
+        stored_bins = {b["bin_index"]: b for b in stored["bins"]}
+        for i, wanted in enumerate(axis.bins):
+            for field in ("lower_bound", "upper_bound", "nominal_value"):
+                value = getattr(wanted, field)
+                if value is None:
+                    continue
+                found = stored_bins.get(i, {}).get(field)
+                if found is None or abs(value - float(found)) > _BIN_TOLERANCE:
+                    raise ConfigValidationError(
+                        f"Binning axis '{axis.name}' (ID={axis_id}) differs from the config "
+                        f"at bin {i}: {field} is {found}, not {value}."
+                    )
+        return axis_id
 
     # ------------------------------------------------------------------
     # Deduplication watermark

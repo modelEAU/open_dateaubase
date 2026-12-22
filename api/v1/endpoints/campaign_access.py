@@ -27,6 +27,7 @@ from ..schemas.common import UtcDatetime, to_utc_naive
 from ..schemas.campaigns import (
     CampaignChannelOut,
     CampaignEquipmentOut,
+    CampaignLabSeriesOut,
     CampaignOut,
     CampaignRoleIn,
     CampaignSampleIn,
@@ -37,9 +38,10 @@ from ..schemas.campaigns import (
     ObservationsWrittenOut,
 )
 from ..schemas.ingestion import ValueItem
-from ..schemas.timeseries import TimeseriesOut
+from ..schemas.timeseries import AnalysisSeriesTimeseriesOut, TimeseriesOut
 from ..services import timeseries_service
 from ..services.auth_service import AuthService
+from . import timeseries as timeseries_endpoints
 
 router = APIRouter()
 
@@ -56,6 +58,17 @@ def _dates(conn, user: dict, campaign_id: int) -> tuple[datetime | None, datetim
     if user["role"] == "guest" and campaign["start_date"] is None:
         raise HTTPException(status_code=409, detail=f"Campaign {campaign_id} has no start date yet.")
     return to_utc_naive(campaign["start_date"]), to_utc_naive(campaign["end_date"])
+
+
+def _window(
+    conn, user: dict, campaign_id: int, from_dt: datetime | None, to_dt: datetime | None
+) -> tuple[datetime | None, datetime | None]:
+    """The part of the requested range that lies inside the campaign's dates."""
+    start, end = _dates(conn, user, campaign_id)
+    return (
+        max(filter(None, (to_utc_naive(from_dt), start)), default=None),
+        min(filter(None, (to_utc_naive(to_dt), end)), default=None),
+    )
 
 
 def _outside(ts: datetime, start: datetime | None, end: datetime | None) -> bool:
@@ -259,11 +272,63 @@ def get_channel_timeseries(
 ):
     """A campaign channel's time series, never reaching outside the campaign's dates."""
     _campaign_channel(conn, campaign_id, channel_id)
-    start, end = _dates(conn, user, campaign_id)
-    from_dt, to_dt = to_utc_naive(from_dt), to_utc_naive(to_dt)
-    from_dt = max(filter(None, (from_dt, start)), default=None)
-    to_dt = min(filter(None, (to_dt, end)), default=None)
-    return timeseries_service.get_timeseries(conn, channel_id, from_dt, to_dt)
+    return timeseries_service.get_timeseries(conn, channel_id, *_window(conn, user, campaign_id, from_dt, to_dt))
+
+
+@router.get(
+    "/{campaign_id:int}/lab-series",
+    response_model=list[CampaignLabSeriesOut],
+    dependencies=[Depends(campaign_viewer)],
+)
+def list_lab_series(campaign_id: int, conn=Depends(get_db, scope="function")):
+    """The lab series holding measurements made for the campaign."""
+    return campaign_repository.list_campaign_lab_series(conn, campaign_id)
+
+
+@router.get(
+    "/{campaign_id:int}/lab-series/{analysis_series_id}/timeseries",
+    response_model=AnalysisSeriesTimeseriesOut,
+    dependencies=[Depends(campaign_viewer)],
+)
+def get_lab_series_timeseries(
+    campaign_id: int,
+    analysis_series_id: int,
+    from_dt: UtcDatetime | None = Query(None, alias="from", description="Start of time range (ISO 8601)"),
+    to_dt: UtcDatetime | None = Query(None, alias="to", description="End of time range (ISO 8601)"),
+    conn=Depends(get_db, scope="function"),
+):
+    """The series' measurements made for the campaign, whenever their samples were taken."""
+    if analysis_series_id not in {
+        s["analysis_series_id"] for s in campaign_repository.list_campaign_lab_series(conn, campaign_id)
+    }:
+        raise HTTPException(
+            status_code=404, detail=f"Lab series {analysis_series_id} is not in campaign {campaign_id}."
+        )
+    return timeseries_service.get_analysis_series_timeseries(
+        conn, analysis_series_id, to_utc_naive(from_dt), to_utc_naive(to_dt), campaign_id
+    )
+
+
+def _campaign_image(
+    campaign_id: int, observation_id: int, user: dict = Depends(campaign_viewer), conn=Depends(get_db, scope="function")
+) -> int:
+    """The observation id, when it is one of the campaign's."""
+    dates = _dates(conn, user, campaign_id)
+    if not campaign_repository.campaign_has_observation(conn, campaign_id, observation_id, *dates):
+        raise HTTPException(status_code=404, detail=f"Image {observation_id} is not in campaign {campaign_id}.")
+    return observation_id
+
+
+@router.get("/{campaign_id:int}/images/{observation_id}/thumbnail")
+def get_campaign_image_thumbnail(image: int = Depends(_campaign_image), conn=Depends(get_db, scope="function")):
+    """The JPEG thumbnail of one of the campaign's images, from a sensor or the lab."""
+    return timeseries_endpoints.get_image_thumbnail(image, conn)
+
+
+@router.get("/{campaign_id:int}/images/{observation_id}/file")
+def get_campaign_image_file(image: int = Depends(_campaign_image), conn=Depends(get_db, scope="function")):
+    """One of the campaign's images at full resolution, from a sensor or the lab."""
+    return timeseries_endpoints.get_image_file(image, conn)
 
 
 @router.post(

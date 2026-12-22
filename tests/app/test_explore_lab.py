@@ -411,7 +411,7 @@ _PROV_GRAPH = {
 
 def test_provenance_panel_renders_in_global_layout():
     """When a provenance trail is active, the page should render the chart in
-    the main body and the provenance panel in the right-hand sidebar column
+    the main body and the provenance panel above the charts
     without throwing."""
     from app.api_client import APIError
 

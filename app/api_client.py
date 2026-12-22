@@ -1715,6 +1715,33 @@ def remove_campaign_channel(campaign_id: int, channel_id: int) -> None:
     _api.campaigns.remove_channel(campaign_id, channel_id)
 
 
+def get_campaign_channel_timeseries(
+    campaign_id: int, channel_id: int, start: str | None = None, end: str | None = None
+) -> dict:
+    """A campaign channel's time series, inside the campaign's dates."""
+    return _api.campaigns.get_channel_timeseries(campaign_id, channel_id, start=start, end=end)
+
+
+def list_campaign_lab_series(campaign_id: int) -> list[dict]:
+    """The lab series holding measurements made for the campaign."""
+    return _api.campaigns.list_lab_series(campaign_id)
+
+
+def get_campaign_lab_series_timeseries(
+    campaign_id: int, analysis_series_id: int, start: str | None = None, end: str | None = None
+) -> dict:
+    """A lab series' measurements made for the campaign, inside its dates."""
+    return _api.campaigns.get_lab_series_timeseries(campaign_id, analysis_series_id, start=start, end=end)
+
+
+def get_campaign_image_thumbnail(campaign_id: int, observation_id: int) -> bytes:
+    return _api.campaigns.get_image_thumbnail(campaign_id, observation_id)
+
+
+def get_campaign_image_file(campaign_id: int, observation_id: int) -> bytes:
+    return _api.campaigns.get_image_file(campaign_id, observation_id)
+
+
 def list_campaign_sampling_points(campaign_id: int) -> list[dict]:
     return _api.campaigns.list_sampling_points(campaign_id)
 

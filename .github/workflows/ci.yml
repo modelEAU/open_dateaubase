@@ -192,6 +192,33 @@ jobs:
         # the docs hook only calls FastAPI's app.openapi(), which never touches the DB.
         run: uv run mkdocs build --strict
 
+  images:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: api
+            check: python -c "import api.main, pyodbc; assert 'ODBC Driver 18 for SQL Server' in pyodbc.drivers()"
+          - image: app
+            # Without .streamlit/ in the image, every page falls back to Streamlit's own look.
+            check: sh -c "streamlit config show | grep -F 'primaryColor = \"#B23A2E\"'"
+          - image: docs
+            check: mkdocs build --strict --site-dir /tmp/site
+          - image: importer
+            check: table-import --help
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Build the image
+        run: docker build --file Dockerfile.${{ matrix.image }} --tag dateaubase-${{ matrix.image }} .
+
+      - name: Check that it runs
+        run: |
+          docker run --rm --entrypoint "" --env APP_AUTH_SECRET=ci-ephemeral-test-secret-at-least-32-chars \
+            dateaubase-${{ matrix.image }} ${{ matrix.check }}
+
   windows-unit:
     runs-on: windows-latest
     steps:

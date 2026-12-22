@@ -1,4 +1,4 @@
-"""Equipment Event Types — vocabulary admin page."""
+"""Equipment Event Kinds — vocabulary admin page."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ require_auth()
 
 render_crud_page(
     shared=True,
-    title="Equipment Event Types",
+    title="Equipment Event Kinds",
     pk_field="event_type_id",
     form_fields=get_form_fields("equipment_event_kind"),
     list_fn=list_equipment_event_kinds,

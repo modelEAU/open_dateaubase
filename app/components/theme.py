@@ -1,22 +1,24 @@
 """Shared visual world for the datEAUbase app — "Reference Edition".
 
 The world is a recording sheet: bone ground, iron-black ink, one rubric vermilion,
-hairline seams one device pixel wide, no radius and no shadows. State is a printed
-mark — filled done, hollow to do, struck void, bracketed focused — always with its
-label. See `DESIGN.md` for the full system and `.impeccable/surfaces/app-home-py.md`
-for the direction contract.
+hairline seams one device pixel wide, square corners and no shadows. State is a printed
+mark — filled done, hollow to do, struck void — always with its label. See `DESIGN.md`
+for the full system.
 
-Native Streamlit theming (ground, ink, primary) lives in `.streamlit/config.toml`
-and applies to every page automatically. This module adds what the native theme
-cannot express — the generated marks, the folio header, seam-divided
-panels, the story timeline — as one CSS injection plus small HTML helpers.
+Native Streamlit theming (ground, ink, primary, type scale, corners, control outlines)
+lives in `.streamlit/config.toml` and applies to every page automatically. This module
+adds what the native theme cannot express — the generated marks, the folio header,
+seam-divided panels, the story timeline, the chart inks — as one CSS injection plus
+small HTML helpers.
 
 Design rules carried by this file (do not relax them):
   * three values only — bone / iron-black / rubric vermilion — plus a minimal
-    state layer applied to data alone;
-  * state is never conveyed by colour alone: a mark *and* its label always ship;
-  * no border-radius anywhere, no drop shadows, no pills;
-  * tabular figures on every number; monospace for ids and timestamps.
+    state layer applied to data alone and a series palette used in charts alone;
+  * state is never conveyed by colour alone: each mark has its own shape, and its
+    label always ships;
+  * three voices: serif for headings and prose, sans for controls, labels and tables,
+    monospace for ids, timestamps and values;
+  * tabular figures on every number.
 """
 
 from __future__ import annotations
@@ -38,25 +40,25 @@ CONFIRM = "#2E6B4F"
 FLAG = "#8A5D12"
 CRITICAL = "#A3322C"
 
-_SANS = 'ui-sans-serif,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif'
-_SERIF = 'ui-serif,Georgia,"Iowan Old Style","Times New Roman",serif'
+# Series identity in charts, assigned in this order. Neighbours stay apart under
+# colour-vision deficiency and every entry keeps 3:1 on bone.
+SERIES = (
+    "#2A6FB0", "#C9651B", "#1B8A72", "#8A4FA3",
+    "#A07E0E", "#C2477F", "#4D8A2E", "#5B63C4",
+)
+
+SANS = 'ui-sans-serif,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif'
+_SERIF = '"Source Serif",ui-serif,Georgia,"Iowan Old Style","Times New Roman",serif'
 _MONO = 'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace'
 
-# mark kind -> (state tone, human label used when the caller passes none)
+# mark kind -> human label used when the caller passes none
 _MARKS = {
-    "done": ("confirm", "done"),
-    "todo": ("muted", "to do"),
-    "void": ("muted", "void"),
-    "flag": ("flag", "flagged"),
-    "critical": ("critical", "critical"),
-    "focus": ("rubric", "in view"),
-}
-_TONE_INK = {
-    "confirm": CONFIRM,
-    "flag": FLAG,
-    "critical": CRITICAL,
-    "rubric": RUBRIC,
-    "muted": INK_2,
+    "done": "done",
+    "todo": "to do",
+    "void": "void",
+    "flag": "flagged",
+    "critical": "critical",
+    "focus": "in view",
 }
 
 _CSS = """
@@ -67,193 +69,230 @@ _CSS = """
   --confirm:#2E6B4F; --flag:#8A5D12; --critical:#A3322C;
   --sans:%(SANS)s; --serif:%(SERIF)s; --mono:%(MONO)s;
 }
-/* --- ground, one world, no radius anywhere ------------------------------- */
-html, body, [class*="css"], .stApp, [data-testid="stAppViewContainer"]{
-  background:var(--bone) !important; color:var(--ink);
-  font-family:var(--serif); font-size:15px; line-height:1.5;
-}
-*{ border-radius:0 !important; box-shadow:none !important; }
-h1,h2,h3,h4{ font-family:var(--serif); font-weight:600; letter-spacing:-.2px; }
-h1{font-size:23px} h2{font-size:19px} h3{font-size:16px} h4{font-size:15px}
+.stApp{ font-variant-numeric:lining-nums tabular-nums; }
 ::selection{ background:rgba(178,58,46,.18); }
-:focus-visible{ outline:2px solid var(--rubric); outline-offset:1px; }
-
-/* --- apparatus: one small-caps size for every label ---------------------- */
-.stApp label, [data-testid="stWidgetLabel"] p, .deau-apparatus{
-  font-family:var(--sans); font-size:10px; letter-spacing:.16em;
-  text-transform:uppercase; color:var(--ink2);
-}
+:focus-visible{ outline:2px solid var(--rubric); outline-offset:2px; }
+.stApp hr{ border-color:var(--seam); margin:18px 0; }
 [data-testid="stHeader"]{ background:var(--bone); }
-[data-testid="stCaptionContainer"]{ opacity:1; }
-[data-testid="stCaptionContainer"] p{ font-family:var(--sans); font-size:11px; color:var(--ink2); }
+[data-testid="stMainBlockContainer"]{ padding-top:3.25rem; padding-bottom:4rem; }
 
-/* --- numbers are measurements ------------------------------------------- */
-.stApp [data-testid="stMetricValue"], .deau-num, .deau-card td.num,
-table td.num, .deau-figure{
-  font-family:var(--mono) !important; font-variant-numeric:tabular-nums;
-}
+/* --- voices --------------------------------------------------------------- */
+.stApp :is(h2,h3,h4){ padding:4px 0 6px; }
+.stApp :is(h1,h2,h3,h4){ letter-spacing:-.01em; text-wrap:balance; }
+[role="dialog"] h2, [data-testid="stDialog"] h2{ font-family:var(--serif); font-size:21px; font-weight:600; }
+[data-testid="stMarkdown"] :is(p,li){ font-family:var(--serif); }
+[data-testid="stMarkdown"] p{ max-width:75ch; }
+[data-testid="stCaptionContainer"]{ opacity:1; color:var(--ink2); }
+[data-testid="stCaptionContainer"] :is(p,li){ font-family:var(--sans) !important; font-size:13px; color:var(--ink2); max-width:80ch; }
+[data-testid="stWidgetLabel"] p{ font-size:13px; font-weight:500; color:var(--ink2); }
 
-/* --- controls: hairline ink outlines, rubric for the primary ------------- */
-.stButton>button, .stDownloadButton>button, [data-testid="stFormSubmitButton"] button{
-  font-family:var(--sans); font-size:11px; letter-spacing:.14em; text-transform:uppercase;
-  background:transparent; color:var(--ink); border:1px solid var(--ink);
-  padding:9px 15px; font-weight:600;
-}
-.stButton>button:hover, .stDownloadButton>button:hover{
-  background:var(--ink); color:var(--bone); border-color:var(--ink);
-}
-.stButton>button[kind="primary"], [data-testid="stFormSubmitButton"] button{
-  background:var(--rubric); color:var(--bone); border-color:var(--rubric);
-}
-.stButton>button[kind="primary"]:hover{ background:var(--ink); border-color:var(--ink); }
-.stButton>button:disabled{ color:var(--border); border-color:var(--seam); background:transparent; }
+/* apparatus: the quiet line that names a group or reports on it */
+.deau-apparatus{ font-family:var(--sans); font-size:13px; font-weight:600; line-height:1.4;
+  color:var(--ink2); }
+/* Streamlit pulls the next element up to absorb a paragraph's margin; our blocks have none */
+[data-testid="stMarkdownContainer"]:has(> div:last-child){ margin-bottom:0; }
+[data-testid="stMarkdownContainer"]:has(> .deau-apparatus:last-child){ margin-bottom:-9px; }
 
-.stTextInput input, .stNumberInput input, .stDateInput input, .stTimeInput input,
-[data-baseweb="select"]>div, [data-baseweb="input"]{
-  background:var(--bone) !important; border:1px solid var(--ink) !important;
-  font-family:var(--serif); color:var(--ink);
+/* --- controls ------------------------------------------------------------- */
+[data-testid^="stBaseButton-secondary"], [data-testid^="stBaseButton-primary"],
+[data-testid="stPopoverButton"]{
+  font-size:14px; font-weight:500; min-height:36px; padding:5px 14px;
+  min-width:max-content; white-space:nowrap;
 }
-[data-baseweb="select"] svg{ fill:var(--ink); }
-[data-baseweb="popover"] [role="listbox"]{ background:var(--surface); border:1px solid var(--ink); }
-.stCheckbox, .stRadio, .stRadio [role="radiogroup"]{ font-family:var(--serif); }
-[data-testid="stSidebar"]{ background:var(--surface); border-right:1px solid var(--seam); }
-
-/* --- panels: seam-divided, persistent, never cards ----------------------- */
-[data-testid="stVerticalBlockBorderWrapper"]{
-  background:var(--surface); border:1px solid var(--seam) !important;
+[data-testid^="stBaseButton-secondary"], [data-testid="stPopoverButton"]{
+  background:transparent; color:var(--ink); border:1px solid var(--border);
 }
-[data-testid="stExpander"] details, [data-testid="stExpander"]{
-  background:var(--surface); border:1px solid var(--seam) !important;
+[data-testid^="stBaseButton-secondary"]:is(:hover,:active,:focus):not(:disabled),
+[data-testid="stPopoverButton"]:is(:hover,:active,:focus):not(:disabled){
+  background:var(--surface); color:var(--ink); border-color:var(--ink);
 }
-[data-testid="stExpander"] summary{ font-family:var(--sans); font-size:11px;
-  letter-spacing:.12em; text-transform:uppercase; color:var(--ink2); }
-[data-testid="stTab"], .stTabs [role="tablist"]{ background:transparent; border-bottom:1px solid var(--seam); gap:20px; }
-.stTabs [role="tab"]{ font-family:var(--sans); font-size:11px; letter-spacing:.12em;
-  text-transform:uppercase; color:var(--ink2); padding:8px 0; }
-.stTabs [aria-selected="true"]{ color:var(--rubric); box-shadow:none; border-bottom:2px solid var(--rubric); }
+[data-testid^="stBaseButton-primary"]{ background:var(--rubric); color:#FFFFFF; border:1px solid var(--rubric); }
+[data-testid^="stBaseButton-primary"]:is(:hover,:active,:focus):not(:disabled){
+  background:var(--ink); color:#FFFFFF; border-color:var(--ink);
+}
+[data-testid^="stBaseButton-secondary"]:disabled, [data-testid^="stBaseButton-primary"]:disabled,
+[data-testid="stPopoverButton"]:disabled{
+  background:transparent; color:var(--border); border:1px dashed var(--border);
+}
+:is([data-testid^="stBaseButton-"], [data-testid="stPopoverButton"]):focus-visible{
+  outline:2px solid var(--rubric); outline-offset:2px; box-shadow:none;
+}
+[data-testid="stButtonGroup"] button[aria-checked="true"]{ color:var(--ink); font-weight:600; border-color:var(--rubric); }
+[data-testid="stSidebar"]{ border-right:1px solid var(--seam); }
 
-/* st.metric becomes a flat figure block, not a KPI card ------------------- */
-[data-testid="stMetric"]{ background:var(--surface); border:1px solid var(--seam); padding:12px 14px; }
-[data-testid="stMetricLabel"] p{ font-family:var(--sans); font-size:10px;
-  letter-spacing:.16em; text-transform:uppercase; color:var(--ink2); }
-[data-testid="stMetricValue"]{ font-size:24px; }
+/* a link out of the page reads as one; the sidebar's own nav does not need it */
+[data-testid="stPageLink-NavLink"]{ padding:3px 0; min-height:24px; background:none; }
+[data-testid="stPageLink-NavLink"] p{ font-size:14px; color:var(--ink);
+  text-decoration:underline; text-decoration-color:var(--border); text-underline-offset:3px; }
+[data-testid="stPageLink-NavLink"]:hover p{ color:var(--rubric); text-decoration-color:currentColor; }
 
-/* --- tables: hairline rows, real figures --------------------------------- */
+/* --- panels: seam-divided, never cards ------------------------------------ */
+[data-testid="stVerticalBlock"], [data-testid="stSidebar"] hr{ border-color:var(--seam); }
+[data-testid="stExpander"] details{ background:var(--surface); border-color:var(--seam); }
+[data-testid="stExpander"] summary p{ font-size:14px; font-weight:500; }
+.stTabs [role="tab"] p{ font-size:14px; }
+
+[data-testid="stMetric"]{ border-top:1px solid var(--seam); padding:8px 0 4px; }
+[data-testid="stMetricLabel"] p{ font-size:13px; color:var(--ink2); }
+[data-testid="stMetricValue"]{ font-family:var(--mono); font-size:21px; line-height:1.4; }
+
+[data-testid="stGraphVizChart"] svg{ max-width:100%%; height:auto; }
+
+/* --- tables: hairline rows ------------------------------------------------- */
 .stApp table{ border-collapse:collapse; }
-.stApp thead th, [data-testid="stDataFrame"] th{
-  font-family:var(--sans); font-size:9.5px; letter-spacing:.14em; text-transform:uppercase;
-  color:var(--ink2); border-bottom:1px solid var(--ink) !important; text-align:left;
-}
-.stApp tbody td{ font-family:var(--serif); font-size:13.5px; border-bottom:1px solid var(--seam) !important; }
+.stApp table.deau-table{ width:100%%; margin:0 0 1rem; }
+.stApp table tr{ border:0; }
+.stApp :is(thead th){ font-family:var(--sans); font-size:13px; font-weight:600; color:var(--ink2);
+  border:0 !important; border-bottom:1px solid var(--ink) !important; text-align:left; padding:6px 14px 6px 0; }
+.stApp tbody td{ font-family:var(--sans); font-size:14px; border:0 !important;
+  border-bottom:1px solid var(--seam) !important; padding:7px 14px 7px 0; vertical-align:baseline; }
+.deau-num{ font-family:var(--mono); font-size:13px; white-space:nowrap; }
 
-/* --- alerts: plain ruled blocks, never coloured cards -------------------- */
-[data-testid="stAlert"]{ background:var(--surface); border:1px solid var(--ink); }
-[data-testid="stAlert"] p{ font-family:var(--serif); color:var(--ink); }
+/* --- messages: a ruled block; the glyph's shape and the words name the kind - */
+[data-testid="stAlertContainer"]{ border:1px solid var(--border); color:var(--ink);
+  display:grid; grid-template-columns:18px 1fr; column-gap:10px; padding:12px 14px; }
+[data-testid="stAlertContainer"]:before{ display:grid; place-items:center; width:18px; height:18px;
+  margin-top:2px; font:700 12px/1 var(--sans); content:"i"; color:var(--ink); border:1.5px solid currentColor; }
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentError"]){ border-color:var(--critical); }
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentError"]):before{
+  content:"\\00d7"; background:var(--critical); border-color:var(--critical); color:#FFFFFF; font-size:16px; }
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentWarning"]){ border-color:var(--flag); }
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentWarning"]):before{ content:"!"; color:var(--flag); }
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentSuccess"]){ border-color:var(--confirm); }
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentSuccess"]):before{
+  content:"\\2713"; background:var(--confirm); border-color:var(--confirm); color:#FFFFFF; }
+[data-testid="stAlertContainer"] p{ font-size:14px; color:var(--ink); max-width:75ch; }
 
 /* ===================== world components ================================= */
 
-/* printed mark: a ruled square with its label */
-.deau-mark{ display:inline-flex; align-items:center; gap:8px; font-family:var(--sans);
-  font-size:10px; letter-spacing:.12em; text-transform:uppercase; color:var(--ink2); white-space:nowrap; }
-.deau-tag{ display:inline-block; font-family:var(--sans); font-size:11px; font-weight:600;
-  color:var(--ink); border:1px solid var(--border); padding:1px 7px; margin-right:4px; }
+/* printed mark: a ruled square with its label; every kind has its own shape */
+.deau-mark{ display:inline-flex; align-items:center; gap:7px; font-family:var(--sans);
+  font-size:13px; color:var(--ink); white-space:nowrap; }
 .deau-mark .box{ width:11px; height:11px; border:1.5px solid currentColor; position:relative; flex:none; }
 .deau-mark.done .box{ background:currentColor; }
-.deau-mark.done{ color:var(--ink); }
-.deau-mark.void .box:after{ content:""; position:absolute; left:-2px; top:5px; width:14px; height:1.5px;
+.deau-mark:is(.todo,.void){ color:var(--ink2); }
+.deau-mark.void .box:after{ content:""; position:absolute; left:-3px; top:3px; width:14px; height:1.5px;
   background:currentColor; transform:rotate(-28deg); }
-.deau-mark.flag .box{ background:currentColor; }
-.deau-mark.critical .box{ background:currentColor; }
-.deau-mark.focus{ color:var(--rubric); }
-.deau-mark.focus .box{ background:currentColor; }
 .deau-mark.flag{ color:var(--flag); }
+.deau-mark.flag .box{ background:linear-gradient(135deg,currentColor 50%%,transparent 50%%); }
 .deau-mark.critical{ color:var(--critical); }
+.deau-mark.critical .box{ background:
+  linear-gradient(45deg,transparent 42%%,currentColor 42%% 58%%,transparent 58%%),
+  linear-gradient(-45deg,transparent 42%%,currentColor 42%% 58%%,transparent 58%%); }
+.deau-mark.focus{ color:var(--rubric); }
+.deau-mark.focus .box:after{ content:""; position:absolute; inset:2px; background:currentColor; }
+.deau-tag{ display:inline-block; font-family:var(--sans); font-size:12px; line-height:1.4;
+  color:var(--ink); border:1px solid var(--border); padding:1px 7px; margin-right:4px; white-space:nowrap; }
 
-/* badge (kept for compatibility) restyles as a printed mark + label */
-.deau-badge{ display:inline-flex; align-items:center; gap:7px; font-family:var(--sans);
-  font-size:9.5px; letter-spacing:.12em; text-transform:uppercase; font-weight:600;
-  color:var(--ink2); padding:1px 0; background:none !important; }
-.deau-badge .deau-dot{ width:9px; height:9px; border:1.5px solid currentColor; border-radius:0; }
-
-/* folio header — the sheet's own header block */
-.deau-hdr{ background:var(--surface); border:1px solid var(--seam); border-left:2px solid var(--ink);
-  padding:16px 20px; }
-.deau-hdr .deau-crumb{ font-family:var(--sans); font-size:10px; letter-spacing:.16em;
-  text-transform:uppercase; color:var(--ink2); margin-bottom:6px; }
-.deau-hdr h2{ margin:0; font-size:23px; }
-.deau-meta{ display:flex; gap:26px; flex-wrap:wrap; margin-top:12px; }
-.deau-meta .k{ display:block; font-family:var(--sans); font-size:9.5px; letter-spacing:.16em;
-  text-transform:uppercase; color:var(--ink2); }
-.deau-meta .v{ font-family:var(--serif); font-size:13.5px; }
+/* page header: the record's name, its marks, its identifying facts */
+.deau-hd{ display:flex; align-items:baseline; gap:6px 16px; flex-wrap:wrap;
+  border-bottom:1px solid var(--ink); padding-bottom:8px; }
+.stApp .deau-hd :is(h1,h2){ margin:0; padding:0; }
+.deau-stage-note{ font-family:var(--sans); font-size:13px; color:var(--ink2); }
+.deau-crumb{ font-family:var(--sans); font-size:13px; color:var(--ink2); }
+.deau-meta{ display:flex; gap:10px 32px; flex-wrap:wrap; margin:12px 0 18px; }
+.deau-meta .k{ display:block; font-family:var(--sans); font-size:13px; color:var(--ink2); }
+.deau-meta .v{ font-family:var(--sans); font-size:14px; }
 
 /* section panel */
-.deau-card{ background:var(--surface); border:1px solid var(--seam); margin-bottom:1px; }
-.deau-card .deau-ch{ display:flex; align-items:baseline; justify-content:space-between; gap:16px;
-  padding:10px 14px; border-bottom:1px solid var(--seam); }
-.deau-card .deau-ch h3{ margin:0; font-size:11px; font-family:var(--sans); letter-spacing:.16em;
-  text-transform:uppercase; color:var(--ink2); font-weight:600; }
-.deau-card .deau-ch .deau-sub{ font-family:var(--mono); font-size:11px; color:var(--ink2); }
+.deau-card{ background:var(--surface); border:1px solid var(--seam); }
 .deau-card .deau-cb{ padding:14px; }
 
 /* the next action owns the blank centre */
-.deau-next{ padding:34px 2px 8px; max-width:660px; }
-.deau-next .rule{ width:56px; height:2px; background:var(--rubric); margin-bottom:16px; }
-.deau-next h2{ font-size:27px; line-height:1.25; margin:0 0 10px; }
-.deau-next p{ font-family:var(--serif); color:var(--ink2); margin:0 0 18px; max-width:52ch; }
+.deau-next{ padding:22px 0 4px; max-width:660px; }
+.stApp .deau-next h2{ margin:0 0 6px; padding:0; }
+[data-testid="stMarkdown"] .deau-next p{ color:var(--ink2); margin:0 0 8px; max-width:60ch; }
 
 /* story timeline — square nodes on a hairline rail */
 .deau-tl{ position:relative; padding-left:22px; }
-.deau-tl:before{ content:""; position:absolute; left:5px; top:5px; bottom:5px; width:1px; background:var(--seam); }
-.deau-ev{ position:relative; padding:0 0 15px; }
+.deau-tl:before{ content:""; position:absolute; left:5px; top:5px; bottom:5px; width:1px; background:var(--border); }
+.deau-ev{ position:relative; padding:0 0 14px; }
 .deau-ev:last-child{ padding-bottom:0; }
 .deau-ev .deau-node{ position:absolute; left:-22px; top:4px; width:11px; height:11px;
   background:var(--bone); border:1.5px solid var(--ink); }
 .deau-ev.warn .deau-node{ border-color:var(--flag); }
-.deau-ev.bad .deau-node{ border-color:var(--critical); }
+.deau-ev.bad .deau-node{ border-color:var(--critical); background:var(--critical); }
 .deau-ev.note .deau-node{ border-color:var(--rubric); }
-.deau-ev .when{ font-family:var(--mono); font-size:11px; color:var(--ink2); }
-.deau-ev .ttl{ font-family:var(--serif); font-weight:600; font-size:14px; margin:1px 0; }
-.deau-ev .desc{ font-family:var(--serif); font-size:13px; color:var(--ink2); }
+.deau-ev .when{ font-family:var(--mono); font-size:12px; color:var(--ink2); }
+.deau-ev .ttl{ font-family:var(--serif); font-weight:600; font-size:15px; margin:1px 0; }
+.deau-ev .deau-tag{ font-weight:400; margin-left:8px; }
+.deau-ev .desc{ font-family:var(--serif); font-size:14px; color:var(--ink2); }
 
 /* annotation feed */
-.deau-annot{ display:flex; gap:12px; padding:10px 0; border-bottom:1px solid var(--seam); }
+.deau-annot{ padding:9px 0; border-bottom:1px solid var(--seam); }
 .deau-annot:last-child{ border:none; }
-.deau-annot .at{ font-family:var(--mono); font-size:11px; color:var(--ink2); flex:none; }
-.deau-annot .ah{ font-family:var(--serif); font-weight:600; font-size:13.5px; }
-.deau-annot .ac{ font-family:var(--serif); font-size:13px; color:var(--ink2); }
-.deau-stale{ font-family:var(--mono); font-size:11px; color:var(--ink2); }
+.deau-annot .at{ font-family:var(--sans); font-size:12px; color:var(--ink2); }
+.deau-annot .ah{ font-family:var(--serif); font-weight:600; font-size:15px; margin:3px 0 1px; }
+.deau-annot .ac{ font-family:var(--serif); font-size:14px; color:var(--ink2); }
+.deau-stale{ font-family:var(--sans); font-size:13px; color:var(--ink2); }
 .deau-seam{ height:1px; background:var(--seam); border:0; margin:14px 0; }
 
-/* the folio's own furniture */
-.deau-runhead{ display:flex; align-items:baseline; gap:10px; border-bottom:1px solid var(--seam);
-  padding-bottom:8px; margin-bottom:16px; }
-.deau-sp{ flex:1; }
-.deau-hd{ display:flex; align-items:baseline; gap:14px; border-bottom:1px solid var(--ink); padding-bottom:9px; }
-.deau-hd h1{ margin:0; font-size:23px; }
-.deau-stage-note{ font-family:var(--sans); font-size:10px; letter-spacing:.16em;
-  text-transform:uppercase; color:var(--ink2); }
-.deau-stages{ display:grid; grid-template-columns:repeat(3,1fr); gap:0 26px; margin:14px 0 4px; }
-.deau-stage{ display:flex; align-items:baseline; gap:9px; padding:6px 0;
-  border-bottom:1px solid var(--seam); font-family:var(--serif); font-size:13.5px; }
-.deau-stage .box{ width:10px; height:10px; border:1px solid var(--ink); flex:none; position:relative; top:1px; }
+/* recording stages */
+.deau-stages{ display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:0 26px; margin:10px 0 0; }
+.deau-stage{ display:flex; align-items:center; gap:9px; padding:6px 0;
+  border-bottom:1px solid var(--seam); font-family:var(--sans); font-size:14px; }
+.deau-stage .box{ width:11px; height:11px; border:1.5px solid var(--ink); flex:none; position:relative; }
 .deau-stage.done .box{ background:var(--ink); }
-.deau-stage.todo{ color:var(--ink2); }
-.deau-stage.skip, .deau-stage.void{ color:var(--ink2); }
-.deau-stage.skip .box, .deau-stage.void .box{ border-color:var(--ink2); }
-.deau-stage.skip .box:after, .deau-stage.void .box:after{ content:""; position:absolute; left:-1px;
-  top:5px; width:12px; height:1px; background:var(--ink2); transform:rotate(-26deg); }
-.deau-stage .n{ font-family:var(--mono); font-size:11px; color:var(--ink2); margin-left:auto; }
+.deau-stage:is(.todo,.skip,.void){ color:var(--ink2); }
+.deau-stage:is(.skip,.void) .box{ border-color:var(--ink2); }
+.deau-stage:is(.skip,.void) .box:after{ content:""; position:absolute; left:-3px;
+  top:3px; width:14px; height:1.5px; background:var(--ink2); transform:rotate(-28deg); }
+.deau-stage .n{ font-family:var(--mono); font-size:13px; color:var(--ink2); margin-left:auto; }
 
-
-.deau-fact{ display:flex; justify-content:space-between; gap:12px; padding:5px 0;
-  border-bottom:1px solid var(--seam); font-family:var(--serif); font-size:13px; }
-.deau-fact span{ font-family:var(--sans); font-size:9.5px; letter-spacing:.14em;
-  text-transform:uppercase; color:var(--ink2); }
-.deau-fact b{ font-weight:600; }
-.deau-foot{ margin-top:22px; padding-top:10px; border-top:1px solid var(--seam);
-  font-family:var(--sans); font-size:10px; letter-spacing:.14em; text-transform:uppercase; color:var(--ink2); }
+.deau-fact{ display:flex; justify-content:space-between; gap:16px; padding:5px 0;
+  border-bottom:1px solid var(--seam); font-family:var(--sans); font-size:14px; }
+.deau-fact span{ color:var(--ink2); }
+.deau-fact b{ font-weight:500; text-align:right; min-width:0; overflow-wrap:anywhere; }
+.deau-foot{ margin-top:22px; font-family:var(--sans); font-size:12px; color:var(--ink2); }
 </style>
-""" % {"SANS": _SANS, "SERIF": _SERIF, "MONO": _MONO}
+""" % {"SANS": SANS, "SERIF": _SERIF, "MONO": _MONO}
+
+
+def _axis(*, grid: bool) -> dict:
+    return {
+        "axisLine": {"show": not grid, "lineStyle": {"color": BORDER}},
+        "axisTick": {"show": not grid, "lineStyle": {"color": BORDER}},
+        "axisLabel": {"color": INK_2, "fontSize": 12},
+        "nameTextStyle": {"color": INK_2, "fontSize": 12, "fontWeight": "normal"},
+        "splitLine": {"show": grid, "lineStyle": {"color": SEAM}},
+    }
+
+
+# What every chart inherits. A chart draws inside its own iframe, out of the
+# stylesheet's reach, so the inks travel with it: ``st_echarts(option, theme=theme.CHART)``.
+CHART: dict = {
+    "color": list(SERIES),
+    "backgroundColor": "transparent",
+    "textStyle": {"fontFamily": SANS, "color": INK},
+    "title": {"textStyle": {"color": INK}, "subtextStyle": {"color": INK_2, "fontSize": 12}},
+    "legend": {
+        "textStyle": {"color": INK, "fontSize": 12},
+        "pageTextStyle": {"color": INK_2}, "pageIconColor": INK, "pageIconInactiveColor": BORDER,
+    },
+    "tooltip": {
+        "backgroundColor": SURFACE, "borderColor": INK, "borderWidth": 1, "borderRadius": 0,
+        "textStyle": {"color": INK, "fontSize": 13},
+        "axisPointer": {"lineStyle": {"color": INK_2}, "crossStyle": {"color": INK_2}},
+        "extraCssText": "box-shadow:none;",
+    },
+    "toolbox": {
+        "iconStyle": {"borderColor": INK_2},
+        "emphasis": {"iconStyle": {"borderColor": RUBRIC}},
+    },
+    "timeAxis": _axis(grid=False),
+    "categoryAxis": _axis(grid=False),
+    "valueAxis": _axis(grid=True),
+    "dataZoom": {
+        "borderColor": SEAM, "backgroundColor": "transparent", "fillerColor": "rgba(26,26,28,.06)",
+        "dataBackground": {"lineStyle": {"color": BORDER, "width": 1}, "areaStyle": {"color": SEAM}},
+        "selectedDataBackground": {"lineStyle": {"color": INK_2, "width": 1}, "areaStyle": {"color": SEAM}},
+        "handleStyle": {"color": SURFACE, "borderColor": INK_2},
+        "moveHandleStyle": {"color": BORDER},
+        "emphasis": {"handleStyle": {"color": SURFACE, "borderColor": RUBRIC}, "moveHandleStyle": {"color": INK_2}},
+        "textStyle": {"color": INK_2},
+    },
+    "visualMap": {"textStyle": {"color": INK_2}},
+}
 
 
 def inject_css() -> None:
@@ -267,20 +306,13 @@ def mark(kind: str, label: str | None = None) -> str:
     ``kind`` is one of done / todo / void / flag / critical / focus. The label is
     always rendered — status is never carried by shape or colour alone.
     """
-    tone, default_label = _MARKS.get(kind, _MARKS["todo"])
-    text = _html.escape(label if label is not None else default_label)
+    text = _html.escape(label if label is not None else _MARKS.get(kind, _MARKS["todo"]))
     return f'<span class="deau-mark {kind}"><i class="box"></i>{text}</span>'
 
 
-def badge(label: str, tone: str = "grey", dot: bool = False) -> str:
-    """Backwards-compatible shim: render a label as a printed mark.
-
-    ``tone`` maps to a mark kind so older call sites keep working; the label is
-    always shown (rule: status is never colour-only).
-    """
-    kind = {"ok": "done", "warn": "flag", "bad": "critical", "amber": "flag",
-            "blue": "focus", "grey": "todo"}.get(tone, "todo")
-    return mark(kind, label)
+def badge(label: str, tone: str = "grey") -> str:
+    """A state in words, as a printed mark; ``tone`` is one of ok / warn / bad / grey."""
+    return mark({"ok": "done", "warn": "flag", "bad": "critical"}.get(tone, "todo"), label)
 
 
 def detent(state: str, label: str, note: str | int | None = None) -> str:
@@ -301,6 +333,6 @@ def next_action(heading: str, body: str) -> str:
     The caller draws the control that performs it right below.
     """
     return (
-        '<div class="deau-next"><div class="rule"></div>'
+        '<div class="deau-next">'
         f"<h2>{_html.escape(heading)}</h2><p>{_html.escape(body)}</p></div>"
     )

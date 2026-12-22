@@ -3,6 +3,8 @@ to a page the API will refuse them."""
 
 from __future__ import annotations
 
+import ast
+import re
 from pathlib import Path
 from unittest.mock import patch
 
@@ -71,6 +73,26 @@ def test_every_page_is_listed_once():
     assert len(listed) == len(set(listed))
 
 
+def _titles(file: str) -> set[str]:
+    """The literal titles a page file prints: ``st.title``, a CRUD page's ``title``, a runhead's ``h1``."""
+    found: set[str] = set()
+    for node in ast.walk(ast.parse((APP_DIR / "pages" / file).read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            found.update(re.findall(r"<h1>(.*?)</h1>", node.value))
+        elif isinstance(node, ast.Call):
+            name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+            args = node.args[:1] if name == "title" else []
+            if name == "render_crud_page":
+                args = [k.value for k in node.keywords if k.arg == "title"]
+            found.update(a.value for a in args if isinstance(a, ast.Constant) and isinstance(a.value, str))
+    return found
+
+
+@pytest.mark.parametrize("entry", navigation.all_pages(), ids=lambda p: p.file)
+def test_a_page_is_titled_as_the_sidebar_names_it(entry):
+    assert entry.title in _titles(entry.file)
+
+
 def test_every_catalogue_entry_has_a_dictionary_definition():
     undefined = [
         p.title
@@ -90,8 +112,8 @@ def test_admin_pages_are_offered_only_to_the_accounts_that_may_use_them():
     assert "browse_tables.py" in platform and "Audit_Log.py" not in platform
 
 
-def test_a_guest_is_offered_only_campaign_access():
-    assert _files(navigation.sidebar_for("guest", False)) == {"campaign_access.py"}
+def test_a_guest_is_offered_only_their_campaigns_pages():
+    assert _files(navigation.sidebar_for("guest", False)) == {"campaign_data.py", "campaign_access.py"}
     assert navigation.hidden_for("guest") == ()
 
 
@@ -130,7 +152,7 @@ def test_a_guest_sees_their_campaigns_and_no_refused_request():
     assert asked == []
     shown = " ".join(m.value for m in at.markdown)
     assert "A first campaign" in shown and "Z latest campaign" in shown
-    assert _links(at) == {"See their sampling points and channels"}
+    assert _links(at) == {"Read their measurements", "See their sampling points and channels"}
 
 
 def test_a_campaign_that_fails_to_load_is_reported_beside_the_links():
