@@ -26,6 +26,7 @@ file_configs:
     first_valid_row_idx: 1
     last_valid_row_idx: -1
     header_row_idx: 0
+  file_reader_type: rodtox   # reads any file with one time and one value column
   variables:
   - name: iqsensor_ph
     parameter_name: pH
