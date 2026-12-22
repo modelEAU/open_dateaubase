@@ -180,7 +180,8 @@ function Get-TaskSid {
         apart from everything else that runs as NETWORK SERVICE.
     #>
     param([Parameter(Mandatory)] [string]$TaskName)
-    $output = & schtasks.exe /showsid /tn $TaskName | Out-String
+    # It wants the full path; our tasks are in the root folder.
+    $output = & schtasks.exe /showsid /tn "\$TaskName" | Out-String
     if ($output -notmatch 'S-1-5-87(-\d+){5}') { throw "Windows gave no SID for task '$TaskName': $output" }
     return $Matches[0]
 }
