@@ -189,3 +189,10 @@ def test_to_int_accepts_numeric_scalars():
     assert _mapper_mod._to_int(np.int64(42)) == 42
     assert _mapper_mod._to_int(np.float64(2.0)) == 2
     assert _mapper_mod._to_int(Decimal("5")) == 5
+
+
+def test_the_deploy_chooses_where_configs_are_saved(tmp_path, monkeypatch):
+    monkeypatch.setenv("MAPPER_CONFIG_DIR", str(tmp_path / "mapper"))
+    cfg = _mapper_mod._build_config(name="Lab", header_row=1, data_start_row=2, role_map={})
+    assert _mapper_mod._save_config(cfg) == tmp_path / "mapper" / "Lab.json"
+    assert _mapper_mod._list_configs() == [tmp_path / "mapper" / "Lab.json"]
