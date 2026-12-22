@@ -1,12 +1,12 @@
 """Browser test — a lab AnalysisSeries annotation renders on the Explore chart.
 
-Real Chromium drives the Data Explorer: add the lab series 6 ("TEST_ COD at Final
-effluent"), snap the window to its data, and assert an annotation created against
+Real Chromium drives the Data Explorer: add the lab series "TEST_ COD at Final
+effluent", snap the window to its data, and assert an annotation created against
 the live API surfaces in the overlay summary table below the chart. This exercises
 the read-back overlay (independent of the Recording *write* dialog).
 
 Preconditions (see scripts/dev_stack.sh + verify-app-in-browser skill):
-  - stack up at :8501 / :8000, APP_DEV_AUTO_LOGIN=1
+  - stack up at :8501 / :8000 (or HOST_APP_PORT / HOST_API_PORT), APP_DEV_AUTO_LOGIN=1
   - the seed annotation is created idempotently below, authenticated with the
     service token the demo loader wrote (API_SERVICE_TOKEN, else the file
     API_SERVICE_TOKEN_FILE names, else uploads/.dev_service_token).
@@ -26,8 +26,8 @@ playwright_sync = pytest.importorskip("playwright.sync_api")
 Page = playwright_sync.Page
 expect = playwright_sync.expect
 
-API = "http://localhost:8000/api/v1"
-SERIES_ID = 6
+API = f"http://localhost:{os.getenv('HOST_API_PORT', '8000')}/api/v1"
+SERIES_NAME = "TEST_ COD at Final effluent"
 RANGE_TITLE = "BROWSER-TEST range"
 _TOKEN_FILE = Path(__file__).resolve().parents[2] / "uploads" / ".dev_service_token"
 
@@ -44,43 +44,42 @@ def _auth() -> dict[str, str]:
 
 
 def _ensure_seed_annotation() -> None:
-    """Idempotently ensure a range annotation exists on series 6 to assert on."""
+    """Idempotently ensure a range annotation exists on the COD series to assert on.
+
+    Skips only when nothing listens at the API's address; an API that answers
+    with an error fails the test.
+    """
     auth = _auth()
     try:
-        r = httpx.get(
-            f"{API}/analysis-series/{SERIES_ID}/annotations",
-            params={"from": "2024-01-01T00:00:00", "to": "2024-12-31T00:00:00"},
-            headers=auth,
-            timeout=10,
-        )
-        r.raise_for_status()
-        if any(a.get("title") == RANGE_TITLE for a in r.json().get("annotations", [])):
-            return
-        httpx.post(
-            f"{API}/analysis-series/{SERIES_ID}/annotations",
-            json={
-                "annotation_type": "Anomaly",
-                "start_time": "2024-02-04T16:00:00",
-                "end_time": "2024-02-05T10:00:00",
-                "title": RANGE_TITLE,
-                "comment": "spans COD effluent samples",
-            },
-            headers=auth,
-            timeout=10,
-        ).raise_for_status()
-    except Exception as exc:  # pragma: no cover - diagnostic aid
-        pytest.skip(f"API not ready to seed annotation: {exc}")
+        r = httpx.get(f"{API}/ingest/lab/analysis-series/lookup", headers=auth, timeout=10)
+    except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+        pytest.skip(f"API not reachable at {API}: {exc}")
+    r.raise_for_status()
+    ids = [s["analysis_series_id"] for s in r.json() if s["name"] == SERIES_NAME]
+    assert len(ids) == 1, f"expected one series named {SERIES_NAME!r}, got ids {ids}"
 
-
-def _set_date(page: Page, idx: int, value: str) -> None:
-    inp = page.locator("[data-testid='stDateInput'] input").nth(idx)
-    inp.click()
-    page.wait_for_timeout(200)
-    page.keyboard.press("Control+A")
-    page.keyboard.press("Backspace")
-    page.keyboard.type(value, delay=35)
-    page.keyboard.press("Enter")
-    page.wait_for_timeout(1600)
+    url = f"{API}/analysis-series/{ids[0]}/annotations"
+    r = httpx.get(
+        url,
+        params={"from": "2024-01-01T00:00:00Z", "to": "2024-12-31T00:00:00Z"},
+        headers=auth,
+        timeout=10,
+    )
+    r.raise_for_status()
+    if any(a.get("title") == RANGE_TITLE for a in r.json()["annotations"]):
+        return
+    httpx.post(
+        url,
+        json={
+            "annotation_type": "Anomaly",
+            "start_time": "2024-02-04T16:00:00Z",
+            "end_time": "2024-02-05T10:00:00Z",
+            "title": RANGE_TITLE,
+            "comment": "spans COD effluent samples",
+        },
+        headers=auth,
+        timeout=10,
+    ).raise_for_status()
 
 
 @pytest.mark.browser
@@ -95,29 +94,19 @@ def test_lab_series_annotation_renders_on_explore(page: Page, app_url: str) -> N
     expect(page.get_by_text("Visualize Data").first).to_be_visible(timeout=30_000)
     page.wait_for_timeout(1500)
 
-    # The annotation is Feb 2024; widen the window so the series' data loads.
-    _set_date(page, 0, "2024/01/01")
-    _set_date(page, 1, "2024/12/31")
-
-    # Unified picker: narrow to the COD effluent series, then add it.
-    picker = page.locator("[data-testid='stExpander']").filter(has_text="Add streams")
-    arrow = picker.locator("text=keyboard_arrow_right")
-    if arrow.count():
-        picker.first.click()
-        page.wait_for_timeout(700)
-    search = page.get_by_placeholder(
-        "type location, parameter, equipment, or campaign…"
-    )
-    search.fill("Final effluent")
-    search.press("Enter")
+    # Unified picker: narrow to the Final effluent streams, then pick the COD
+    # series. Lab series are listed whatever the time window.
+    picker = page.locator("[data-testid='stExpander']").filter(has_text="Add streams").first
+    picker.get_by_placeholder(re.compile("location, parameter, equip")).fill("Final effluent")
+    picker.get_by_role("button", name="Apply filters").click()
     page.wait_for_timeout(1500)
 
-    # The "Matching streams" selectbox is the last one on the page (after the
-    # campaign filter + 5 cascade filters). Open it and pick the COD series.
-    page.locator("[data-testid='stSelectbox']").last.click()
-    page.wait_for_timeout(600)
-    # "COD concentration" uniquely picks series 6 (vs "COD filtered concentration").
-    page.get_by_role("option").filter(has_text="COD concentration").first.click()
+    # The matching streams are the picker's last selectbox, below its filters.
+    picker.locator("[data-testid='stSelectbox']").last.click()
+    # "/ COD concentration (Lab)" uniquely picks it (vs "COD filtered concentration").
+    page.get_by_role("option").filter(
+        has_text="Final effluent / COD concentration (Lab)"
+    ).click()
     page.wait_for_timeout(800)
     page.get_by_role("button", name="+ Add to plot").click()
     page.wait_for_timeout(2500)
