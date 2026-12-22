@@ -29,6 +29,10 @@ class Settings:
     db_user: str = os.getenv("DB_USER", "")
     db_password: str = os.getenv("DB_PASSWORD", "")
     db_driver: str = os.getenv("DB_DRIVER", "ODBC Driver 18 for SQL Server")
+    # SQL Server connections are encrypted and the server's certificate verified,
+    # unless these say otherwise. Blank counts as unset.
+    db_encrypt: str = os.getenv("DB_ENCRYPT") or "yes"
+    db_trust_server_cert: str = os.getenv("DB_TRUST_SERVER_CERT") or "no"
 
     # Signs user JWTs. Anyone who knows it can forge a login, so there is no
     # default: the API refuses to start without one (see require_auth_secret).
@@ -58,8 +62,8 @@ MIN_AUTH_SECRET_LENGTH = 32
 
 
 def require_auth_secret(secret: str) -> None:
-    """Raise if ``secret`` is too weak to sign tokens."""
-    if len(secret) < MIN_AUTH_SECRET_LENGTH:
+    """Raise if ``secret`` is too weak to sign tokens, or still the examples' placeholder."""
+    if len(secret) < MIN_AUTH_SECRET_LENGTH or secret.startswith("CHANGE_ME"):
         raise RuntimeError(
             f"APP_AUTH_SECRET must be set to at least {MIN_AUTH_SECRET_LENGTH} "
             "random characters, e.g. "

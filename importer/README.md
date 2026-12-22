@@ -62,6 +62,15 @@ vector_file_configs: [...]     # spectrophotometry / distribution files
 image_folder_configs: [...]    # inline camera image folders
 ```
 
+A SCADA source on SQL Server connects encrypted and verifies the server's certificate.
+Two fields of its `scada_structure` relax that for one server:
+
+```yaml
+scada_structure:
+  trust_server_certificate: true   # accept a self-signed certificate
+  encrypt: false                   # for a server too old for TLS 1.2: data travels in clear
+```
+
 ### Signal Interface field
 
 `signal_interface_name` sits at the root of every source-level config (under `file_configs`,

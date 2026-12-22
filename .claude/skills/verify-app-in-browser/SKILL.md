@@ -26,16 +26,21 @@ which first sets the install up as organization `modelEAU`.
 Use the helper:
 
 ```bash
-scripts/dev_stack.sh up      # db + init.sql + api(8000) + demo data + app(8501)
-scripts/dev_stack.sh down    # tear everything down
+scripts/dev_stack.sh up      # db + init.sql + api(8000) + demo data + app(8501), in containers
+scripts/dev_stack.sh down    # stop them; the database volume stays
 ```
 
-Or the full compose stack, whose `demo-loader` service does the same and writes
-a service token to `uploads/.dev_service_token` for the app's dev auto-login:
+It builds the images from the checkout, so run `up` again after a change. Its `demo-loader`
+service writes a service token to `uploads/.dev_service_token` for the app's dev auto-login.
+Plain `docker compose up` has neither: only `docker-compose.dev.yml` adds them. To start on a
+fresh database, with the docs and a sample import too:
 
 ```bash
+export COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml
 docker compose down -v && docker compose up --build -d
 ```
+
+When `.env` sets other host ports, load it before the tests: `set -a; . ./.env; set +a`.
 
 App: <http://localhost:8501>  ·  API docs: <http://localhost:8000/docs>
 
@@ -63,6 +68,6 @@ When a flow is hard to assert blindly, drive the live app and look:
 
 ## On failure
 
-Capture: a screenshot, the console output, and the uvicorn + streamlit logs. Hand the
+Capture: a screenshot, the console output, and the API and app logs (`docker compose logs api app`). Hand the
 bundle to the `diagnose` skill. Never report the change verified without a green run —
 state plainly what passed, what failed, and what was skipped.

@@ -1,3 +1,11 @@
+# The stack as an operator runs it: nobody is signed in automatically, there is no
+# demo data, and every port is published on this machine only. Put a reverse proxy
+# with TLS in front of the app to serve others (docs/operations/docker-deployment.md).
+# For development, add docker-compose.dev.yml, or run scripts/dev_stack.sh up.
+#
+# .env.docker holds the secrets of every service, so each service that reads it
+# blanks the ones it has no use for; tests/unit/test_container_config.py checks this.
+
 # Cap per-container log files so nothing can grow unbounded on disk
 # (json-file's default is no limit). Applied to every service below.
 x-logging: &default-logging
@@ -17,6 +25,9 @@ services:
     environment:
       ACCEPT_EULA: "Y"
       MSSQL_PID: "Developer"
+      DB_PASSWORD: ""
+      APP_AUTH_SECRET: ""
+      DEMO_ADMIN_PASSWORD: ""
     # SA password comes from DB_ADMIN_PASSWORD in env_file. Compose-level ${} interpolation
     # reads only the optional .env (stack name + host ports, see .env.stack.example).
     entrypoint: ["/bin/bash", "-c", "MSSQL_SA_PASSWORD=\"$$DB_ADMIN_PASSWORD\" exec /opt/mssql/bin/launch_sqlservr.sh /opt/mssql/bin/sqlservr"]
@@ -34,6 +45,9 @@ services:
     restart: "no"
     env_file:
       - .env.docker
+    environment:
+      APP_AUTH_SECRET: ""
+      DEMO_ADMIN_PASSWORD: ""
     depends_on:
       - db
     volumes:
@@ -91,8 +105,14 @@ services:
       - "127.0.0.1:${HOST_API_PORT:-8000}:8000"
     env_file:
       - .env.docker
+    environment:
+      DB_ADMIN_PASSWORD: ""
+      DEMO_ADMIN_PASSWORD: ""
+      # Encrypted, but the db container makes its own certificate, which nothing here
+      # can verify. Set to "no" in .env for a server whose certificate a CA signed.
+      DB_TRUST_SERVER_CERT: ${DB_TRUST_SERVER_CERT:-yes}
     volumes:
-      - ./uploads:/app/uploads
+      - ./uploads:/app/uploads   # must be writable by uid 1000
     depends_on:
       db-init:
         condition: service_completed_successfully
@@ -104,53 +124,21 @@ services:
       start_period: 15s
     restart: unless-stopped
 
-  # Sets the new install up as organization modelEAU, enters the demo data through
-  # the API and writes a service token of it to uploads/.dev_service_token, which
-  # the importer and the app's dev auto-login read. SEED_DEMO=0 skips it: the
-  # install then opens on setup.
-  demo-loader:
-    build:
-      context: .
-      dockerfile: Dockerfile.app
-    container_name: ${COMPOSE_PROJECT_NAME:-open_dateaubase}_demo_loader
-    logging: *default-logging
-    restart: "no"
-    env_file:
-      - .env.docker          # DEMO_ADMIN_EMAIL, DEMO_ADMIN_PASSWORD
-    environment:
-      SEED_DEMO: ${SEED_DEMO:-1}
-    depends_on:
-      api:
-        condition: service_healthy
-    volumes:
-      - ./uploads:/uploads
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - >-
-        [ "$$SEED_DEMO" = "0" ] && exit 0;
-        exec python -m open_dateaubase.demo --api-url http://api:8000/api/v1
-        --setup-code-file /uploads/.setup_code --token-file /uploads/.dev_service_token
-
+  # Runs on request: docker compose run --rm -v ... importer import --config ...
   importer:
     build:
       context: .
       dockerfile: Dockerfile.importer
     container_name: ${COMPOSE_PROJECT_NAME:-open_dateaubase}_import
     logging: *default-logging
+    profiles: ["importer"]
     restart: "no"
-    env_file:
-      - .env.docker
     environment:
-      API_SERVICE_TOKEN: ""
-      API_SERVICE_TOKEN_FILE: /uploads/.dev_service_token
+      # A service token of the organization to import into, from .env
+      API_SERVICE_TOKEN: ${API_SERVICE_TOKEN:-}
     depends_on:
-      demo-loader:
-        condition: service_completed_successfully
-    volumes:
-      - ./importer/test_data:/app/test_data
-      - ./importer/configs:/configs
-      - ./uploads:/uploads:ro
-    command: ["import", "--config-dir", "/configs", "--api-url", "http://api:8000"]
+      api:
+        condition: service_healthy
 
   app:
     build:
@@ -159,21 +147,20 @@ services:
     container_name: ${COMPOSE_PROJECT_NAME:-open_dateaubase}_app
     logging: *default-logging
     ports:
-      - "${HOST_APP_PORT:-8501}:8501"
-    env_file:
-      - .env.docker
+      - "127.0.0.1:${HOST_APP_PORT:-8501}:8501"
     environment:
-      - API_BASE_URL=http://api:8000/api/v1
-      - API_SERVICE_TOKEN=
-      - API_SERVICE_TOKEN_FILE=/uploads/.dev_service_token   # for dev auto-login
-      - APP_DEV_AUTO_LOGIN=1
-      - APP_PUBLIC_URL=http://localhost:${HOST_APP_PORT:-8501}
-      - APP_DEV_NAME="dev account"  # optional
-    volumes:
-      - ./uploads:/uploads:ro
+      API_BASE_URL: http://api:8000/api/v1
+      # Where users open the app; invitation links start with it
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost:${HOST_APP_PORT:-8501}}
     depends_on:
-      demo-loader:
-        condition: service_completed_successfully
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://localhost:8501/_stcore/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     restart: unless-stopped
 
   docs:
@@ -183,7 +170,7 @@ services:
     container_name: ${COMPOSE_PROJECT_NAME:-open_dateaubase}_docs
     logging: *default-logging
     ports:
-      - "${HOST_DOCS_PORT:-8002}:8000"   # no proxy in compose; docs served directly on :8002
+      - "127.0.0.1:${HOST_DOCS_PORT:-8002}:8000"
     restart: unless-stopped
 
 volumes:

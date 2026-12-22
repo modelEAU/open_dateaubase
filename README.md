@@ -11,21 +11,20 @@ Run the full stack (database + API + web app) with a single command:
 ```bash
 # 1. Copy and edit env file for Docker
 cp .env.docker.example .env.docker
-# Edit .env.docker: set DB_PASSWORD (the API's login) and DB_ADMIN_PASSWORD (SA) to two strong passwords
+# Edit .env.docker: replace every CHANGE_ME value
 
-# 2. Start the database
-docker-compose up -d db
+# 2. Start the stack
+docker compose up --build -d
 
-# 3. Initialize the schema (first time only)
-docker-compose --profile init up db-init
-
-# 4. Start the API and web app
-docker-compose up -d api app
-
-# 5. Open the app
-# Web app:  http://localhost:8501
+# 3. Open http://localhost:8501 and finish setup with the code in uploads/.setup_code
 # API docs: http://localhost:8000/docs
 ```
+
+Every port is published on this machine only; see
+[Docker deployment](docs/operations/docker-deployment.md) to serve others.
+
+For development, `scripts/dev_stack.sh up` starts the same stack with demo data and an
+app that signs you in automatically. `scripts/dev_stack.sh down` stops it.
 
 ## Local Development
 
@@ -44,13 +43,11 @@ uv sync --all-extras
 
 # Copy and configure your env file
 cp .env.example .env.local
-# Edit .env.local: set DB_HOST=localhost, DB_PORT=14330, DB_NAME=..., etc.
+# Edit .env.local: set DB_HOST=localhost, DB_PORT=14330, DB_TRUST_SERVER_CERT=yes (the
+# container's certificate is self-signed), DB_NAME=..., etc.
 
-# Start the database container
-docker-compose up -d db
-
-# Initialize the schema (first time only)
-docker-compose --profile init up db-init
+# Start the database container and load the schema into it
+docker compose up -d db db-init
 
 # Start the API server
 uv run uvicorn api.main:app --reload

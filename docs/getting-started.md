@@ -29,13 +29,13 @@ git clone https://github.com/modeleau/open_dateaubase.git
 cd open_dateaubase
 ```
 
-Copy the Docker environment file and set a strong password:
+Copy the Docker environment file:
 
 ```bash
 cp .env.docker.example .env.docker
 ```
 
-Open `.env.docker` in any editor. Before a first run, set two different strong passwords:
+Open `.env.docker` in any editor. Before a first run, replace every `CHANGE_ME` value. The two database passwords must differ:
 
 ```
 DB_HOST=db
@@ -45,7 +45,10 @@ DB_USER=dateaubase_api
 DB_PASSWORD=ApiPwd123!           # the API's login: change this
 DB_ADMIN_PASSWORD=AdminPwd123!   # the SA administrator: change this too
 DB_DRIVER=ODBC Driver 18 for SQL Server
+APP_AUTH_SECRET=                 # signs sign-in tokens: at least 32 random characters
 ```
+
+The API does not start while `APP_AUTH_SECRET` is short or still the example's value. Generate one with `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
 
 `db-init` creates `DB_USER` as a login in the `dateaubase_app` role, and the API connects with it. The role reads and writes rows under row-level security but owns nothing, so it can neither alter a table nor turn the security policy off. Only `db` and `db-init` use `DB_ADMIN_PASSWORD`.
 
@@ -60,14 +63,15 @@ DB_DRIVER=ODBC Driver 18 for SQL Server
 docker compose up --build -d
 ```
 
-This command builds and starts four services:
+This command builds and starts five services, published on this machine only:
 
 | Service | Container | What it does |
 | --- | --- | --- |
-| `db` | `open_dateaubase_db` | SQL Server (Azure SQL Edge) — persists data in the `mssql_data` Docker volume |
+| `db` | `open_dateaubase_db` | SQL Server 2025 — persists data in the `mssql2025_data` Docker volume |
 | `db-init` | `open_dateaubase_db_init` | Runs once on first start: creates the database, applies all migrations, and loads seed data |
 | `api` | `open_dateaubase_api` | FastAPI REST API on port 8000 |
 | `app` | `open_dateaubase_app` | Streamlit web app on port 8501 |
+| `docs` | `open_dateaubase_docs` | This documentation on port 8002 |
 
 The `db-init` container exits automatically once the schema is ready. All subsequent `docker compose up` calls skip it if the database already exists.
 
@@ -78,6 +82,16 @@ docker compose logs -f api app
 ```
 
 The API is ready when you see `Application startup complete` in the `api` log.
+
+### Developing or trying it out
+
+`docker-compose.dev.yml` adds demo data, a sample import, and an app that signs every visitor in as an administrator. Never let others reach a stack started with it.
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build -d
+```
+
+To have plain `docker compose` commands include it in your checkout, put `COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml` in `.env` (on Windows, separate the names with `;`). `scripts/dev_stack.sh up` starts the database, API, demo data and app of this stack, and writes `.env.docker` with random passwords if there is none.
 
 ### Running on PostgreSQL
 
@@ -99,11 +113,11 @@ Open these URLs in a browser:
 
 | URL | What you should see |
 | --- | --- |
-| `http://localhost:8501` | Streamlit home page with API status metrics |
+| `http://localhost:8501` | The setup page on a new install, then the sign-in page. The setup code is in `uploads/.setup_code` |
 | `http://localhost:8000/docs` | Swagger UI listing all REST endpoints |
 | `http://localhost:8000/` | JSON response: `{"message": "open_datEAUbase API is running.", ...}` |
 
-If the Streamlit home page shows "Cannot reach API", wait 10–15 seconds for the API container to finish its health check and refresh the page.
+If the web app shows "Cannot reach API", wait 10–15 seconds for the API container to finish its health check and refresh the page.
 
 ---
 
@@ -200,11 +214,13 @@ The importer reads tabular files (CSV, TSV, proprietary sensor formats) and post
 Place your data files and a config YAML in accessible directories, then run:
 
 ```bash
-docker compose run --rm \
+API_SERVICE_TOKEN=<token> docker compose run --rm \
   -v /path/to/your/data:/data \
   -v /path/to/your/config.yaml:/config.yaml \
   importer --config /config.yaml
 ```
+
+The token is a service token of the organization to import into. An organization admin creates it with `POST /api/v1/org/service-tokens`, and it is shown once. Put `API_SERVICE_TOKEN=<token>` in `.env` instead of on the command line to reuse it. The container runs as uid 1000, which must be able to read the mounted files.
 
 ### Minimal YAML config example (tagless, scalar)
 
@@ -261,11 +277,11 @@ The `-v` flag removes the data volume so the database is re-created from scratch
 
 **Port 8000 or 8501 already in use**
 
-Another process is using the port. Find and stop it, or change the host-side port in `docker-compose.yml`:
+Another process is using the port. Find and stop it, or set another host port in `.env`:
 
-```yaml
-ports:
-  - "8080:8000"   # change 8080 to any free port
+```
+HOST_API_PORT=8080
+HOST_APP_PORT=8502
 ```
 
 Then restart: `docker compose up -d`.

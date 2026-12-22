@@ -48,6 +48,27 @@ Add a tier (e.g. a `dev` tier allowed to load seed data) there and in the
 Create each environment's `.env` file from `.env.example` before deploying its
 application tier. The database script prints the exact `DB_*` values to paste in.
 
+### Encrypted database connections
+
+The API, `sqlcmd` in the deploy scripts and the importer's SCADA sources encrypt their
+connections to SQL Server and verify its certificate. SQL Server makes its own
+certificate until you give it one, and that one cannot be verified. Choose one of:
+
+- **Install a certificate from your institution's CA.** Assign it to the instance in
+  SQL Server Configuration Manager (Protocols → Properties → Certificate). Its name must
+  match `DB_HOST` and `-ServerInstance`, and the hosts that connect must trust the CA.
+- **Accept the self-signed certificate.** Put `DB_TRUST_SERVER_CERT=yes` in the
+  environment's `.env` file, and run `$env:DB_TRUST_SERVER_CERT = 'yes'` in the PowerShell
+  session before the database scripts. The connection is still encrypted, but nothing
+  proves that the server is yours, so do this only when SQL Server runs on the same host.
+
+`DB_ENCRYPT` in the `.env` file is the ODBC driver's `Encrypt` setting for the API:
+`yes` (the default), `strict` (SQL Server 2022 or later) or `no`.
+
+> **Updating an installation that used a self-signed certificate:** the API cannot
+> reach its database, and logs "The certificate chain was issued by an authority that is
+> not trusted", until you do one of the two.
+
 ---
 
 ## 1. Deploy the Database

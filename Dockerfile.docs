@@ -14,6 +14,9 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
+# Every image runs as uid 1000, so they can share files in ./uploads
+RUN useradd --create-home --uid 1000 app
+
 # Microsoft's ODBC Driver 18 for SQL Server, from its repository for this Debian release,
 # which is signed with the 2025 key
 RUN apt-get update \
@@ -37,9 +40,11 @@ COPY api/ ./api/
 COPY scripts/ ./scripts/
 COPY tools/ ./tools/
 COPY schema_dictionary/ ./schema_dictionary/
-COPY docs/ ./docs/
+# The build writes its generated pages into docs/
+COPY --chown=app docs/ ./docs/
 COPY mkdocs.yml ./
 
+USER app
 EXPOSE 8000
 
 # ponytail: dev server (live-reloads doc edits) is fine for an internal docs site.

@@ -44,5 +44,5 @@ Content-Type = "application/json"
 
 [sinks.openobserve.auth]
 strategy = "basic"
-user = "${ZO_ROOT_USER_EMAIL:-admin@open_dateaubase.local}"
-password = "${ZO_ROOT_USER_PASSWORD:-Complexpass#123}"
+user = "${ZO_ROOT_USER_EMAIL}"
+password = "${ZO_ROOT_USER_PASSWORD}"
