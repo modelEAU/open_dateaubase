@@ -196,7 +196,11 @@ class TestGetCurrentUser:
 # ---------------------------------------------------------------------------
 
 class TestAuthSecret:
-    @pytest.mark.parametrize("secret", ["", "dev-only-auth-secret-change-me"])
+    @pytest.mark.parametrize("secret", [
+        "",
+        "dev-only-auth-secret-change-me",
+        "CHANGE_ME_generate_a_long_random_secret",  # .env.docker.example, copied as is
+    ])
     def test_weak_secret_is_refused(self, secret):
         from api.config import require_auth_secret
 

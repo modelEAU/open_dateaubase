@@ -58,8 +58,8 @@ MIN_AUTH_SECRET_LENGTH = 32
 
 
 def require_auth_secret(secret: str) -> None:
-    """Raise if ``secret`` is too weak to sign tokens."""
-    if len(secret) < MIN_AUTH_SECRET_LENGTH:
+    """Raise if ``secret`` is too weak to sign tokens, or still the examples' placeholder."""
+    if len(secret) < MIN_AUTH_SECRET_LENGTH or secret.startswith("CHANGE_ME"):
         raise RuntimeError(
             f"APP_AUTH_SECRET must be set to at least {MIN_AUTH_SECRET_LENGTH} "
             "random characters, e.g. "
