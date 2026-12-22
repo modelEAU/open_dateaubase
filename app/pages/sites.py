@@ -27,7 +27,7 @@ from app.api_client import list_site_sampling_locations
 from app.components.crud_form import render_form_field
 from app.components.generic_crud import confirm_delete_dialog
 from app.components.schema_registry import describe, max_length
-from app.components.id_format import humanize_id_columns
+from app.components.id_format import record_frame
 from app.components.location_picker import render_location_picker, _clear_location_state
 
 
@@ -260,9 +260,9 @@ def _render_table() -> None:
         st.error(f"Cannot load sites: {e.message}")
         st.stop()
 
-    col1, col2, col3 = st.columns([1, 1, 8])
-    with col1:
-        if st.button("➕ New", type="primary"):
+    actions = st.container(horizontal=True)
+    with actions:
+        if st.button("New", type="primary"):
             st.session_state.sites_mode = "create"
             st.rerun()
 
@@ -273,8 +273,9 @@ def _render_table() -> None:
     if sites:
         df = pd.DataFrame(sites)
         selected_indices = st.dataframe(
-            humanize_id_columns(df, pk_field="id"),
+            record_frame(df, pk_field="id"),
             use_container_width=True,
+            hide_index=True,
             on_select="rerun",
             selection_mode="single-row",
         )
@@ -288,15 +289,15 @@ def _render_table() -> None:
     else:
         st.info("No sites found. Click 'New' to create one.")
 
-    with col2:
-        if st.button("✏️ Edit", disabled=selected_site is None):
+    with actions:
+        if st.button("Edit", disabled=selected_site is None):
             if selected_site:
                 st.session_state.sites_mode = "edit"
                 st.session_state.sites_edit_target = selected_site
                 st.rerun()
 
-    with col3:
-        if st.button("🗑️ Delete", disabled=selected_site is None, type="secondary"):
+    with actions:
+        if st.button("Delete", disabled=selected_site is None, type="secondary"):
             if selected_site:
                 confirm_delete_dialog(
                     title="Site",

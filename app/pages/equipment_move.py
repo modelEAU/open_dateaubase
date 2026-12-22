@@ -156,17 +156,17 @@ def _nav(
     step_key: str,
     total_steps: int,
     on_next,
-    next_label: str = "Next ▶",
+    next_label: str = "Next",
     reset_fn,
 ) -> None:
     st.divider()
     col_cancel, col_back, _, col_next = st.columns([1, 1, 5, 2])
     with col_cancel:
-        if st.button("✖ Cancel", key=f"{prefix}_cancel_{step}"):
+        if st.button("Cancel", key=f"{prefix}_cancel_{step}"):
             reset_fn()
             st.rerun()
     with col_back:
-        if st.button("◀ Back", key=f"{prefix}_back_{step}", disabled=step == 1):
+        if st.button("Back", key=f"{prefix}_back_{step}", disabled=step == 1):
             st.session_state[step_key] -= 1
             st.rerun()
     with col_next:
@@ -755,7 +755,7 @@ def _step_review() -> None:
         step_key="mv_step",
         total_steps=len(RELOCATE_STEPS),
         on_next=on_next,
-        next_label="Confirm Move ✓",
+        next_label="Confirm Move",
         reset_fn=lambda: _reset("mv"),
     )
 
@@ -873,7 +873,7 @@ def _step_mw_review() -> None:
         step_key="mw_step",
         total_steps=len(REWIRE_STEPS),
         on_next=on_next,
-        next_label="Confirm Rewire ✓",
+        next_label="Confirm Rewire",
         reset_fn=lambda: _reset("mw"),
     )
 

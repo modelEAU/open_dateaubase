@@ -13,6 +13,7 @@ from tests.unit.test_theme_contrast import _contrast
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = tomllib.loads((ROOT / ".streamlit/config.toml").read_text())["theme"]
+EMOJI = re.compile("[\U0001f000-\U0001faff\u2600-\u26ff\u2705\u270f\u274c\u2795\u2796\u2b05\ufe0f]")
 
 
 def test_config_mirrors_the_tokens():
@@ -69,3 +70,13 @@ def test_every_mark_has_its_own_shape(kind):
 def test_badge_tone_picks_the_mark_and_prints_the_label():
     assert 'class="deau-mark flag"' in theme.badge("Late <1 d>", "warn")
     assert "Late &lt;1 d&gt;" in theme.badge("Late <1 d>", "warn")
+
+
+def test_app_prints_no_emoji():
+    found = [
+        f"{path.relative_to(ROOT)}:{n}"
+        for path in sorted((ROOT / "app").rglob("*.py"))
+        for n, line in enumerate(path.read_text().splitlines(), 1)
+        if EMOJI.search(line)
+    ]
+    assert found == []

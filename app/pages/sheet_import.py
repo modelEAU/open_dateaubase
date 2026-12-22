@@ -144,7 +144,7 @@ def _sheet_ui(sheet: str, grid: pd.DataFrame) -> None:
                 pass  # selection reports column names; the raw view's are ints
         left, right = st.columns(2)
         if left.button(
-            "☝️ This is my header row",
+            "This is my header row",
             key=f"sheet_pick_header::{sheet}",
             disabled=not picked,
             width="stretch",
@@ -152,7 +152,7 @@ def _sheet_ui(sheet: str, grid: pd.DataFrame) -> None:
             st.session_state[header_key] = picked[0]
             st.rerun()
         if right.button(
-            "👇 This is my first data row",
+            "This is my first data row",
             key=f"sheet_pick_data::{sheet}",
             disabled=not picked,
             width="stretch",
@@ -214,7 +214,7 @@ def _kind_choice(sheet: str, cell) -> str:
     kind = cell.radio(
         "What kind of data is this?",
         options=("lab", "sensor"),
-        format_func=lambda k: {"lab": "🧪 Lab results", "sensor": "📡 Sensor readings"}[k],
+        format_func=lambda k: {"lab": "Lab results", "sensor": "Sensor readings"}[k],
         key=key,
         help="Lab results become samples and analyses; sensor readings become "
         "points on a channel. The two describe columns in different words.",
@@ -231,7 +231,7 @@ def _kind_choice(sheet: str, cell) -> str:
 def _mapping_section(sheet: str, block: SheetBlock, selected_columns: list[int], kind: str):
     """One row per column: what the column holds, keyed by column index."""
     st.divider()
-    st.subheader("🧭 Map the columns")
+    st.subheader("Map the columns")
     cat = catalogue(kind)
     spec_key = f"sheet_mapping::{sheet}"
     gen_key = f"sheet_map_gen::{sheet}"
@@ -406,18 +406,18 @@ def _constant_input(sheet: str, field) -> object | None:
 
 def _constants_editor(sheet: str, cat, spec) -> None:
     """Constants: a value the sheet does not contain, applied to every row."""
-    with st.expander("🔧 Constants — values your sheet does not contain", expanded=True):
+    with st.expander("Constants — values your sheet does not contain", expanded=True):
         for c in spec.constants:
             try:
                 field = cat.by_key(c.field)
                 label, scope, hint = field.label, field.scope, field.help
             except KeyError:
                 label, scope, hint = c.field, "?", ""
-            name_col, value_col, scope_col, del_col = st.columns([3, 3, 2, 1])
+            name_col, value_col, scope_col, del_col = st.columns([3, 3, 2, 1.4])
             name_col.markdown(f"**{label}**", help=hint or None)
             value_col.markdown(str(c.value))
             scope_col.caption(f"{scope} scope")
-            if del_col.button("✕", key=f"sheet_const_del::{sheet}::{c.field}"):
+            if del_col.button("Remove", key=f"sheet_const_del::{sheet}::{c.field}"):
                 st.session_state[f"sheet_mapping::{sheet}"] = without_constant(spec, c.field)
                 st.rerun()
         st.caption(
@@ -461,7 +461,7 @@ def _groups_panel(sheet: str, block: SheetBlock, cat, spec) -> None:
     spec_key = f"sheet_mapping::{sheet}"
     labels = block.labels()
     columns = list(block.columns)
-    with st.expander(f"🧪 Measurement groups ({len(groups)}) — each group's identity", expanded=True):
+    with st.expander(f"Measurement groups ({len(groups)}) — each group's identity", expanded=True):
         st.caption(
             "Columns sharing a group compose one measurement. Parameter, unit, "
             "laboratory and location belong to the group, set independently of "
@@ -541,7 +541,7 @@ def _groups_panel(sheet: str, block: SheetBlock, cat, spec) -> None:
 
 def _catalogue_browser(cat) -> None:
     """The full field vocabulary, grouped by activity — scope shown, never editable."""
-    with st.expander("📖 Field catalogue — everything the import accepts"):
+    with st.expander("Field catalogue — everything the import accepts"):
         st.caption(
             "Grouped by what you did, not by which table a field lives in. "
             "The scope — file, row or measurement — is a property of the "
@@ -574,7 +574,7 @@ def _column_details(sheet: str, block: SheetBlock, spec, data: pd.DataFrame, tz,
     only ever show one column at a time.
     """
     st.divider()
-    st.subheader("⚙️ Column details")
+    st.subheader("Column details")
     cat = catalogue(kind)
     labels = block.labels()
     columns = list(block.columns)
@@ -616,7 +616,7 @@ def _datetime_panel(sheet, block: SheetBlock, column: int, values, tz, field, la
     gaps = dst_gaps(parsed.wall_clock, utc) if parsed is not None and utc is not None else []
 
     with st.expander(
-        f"🕒 {field.label} — column '{label}'",
+        f"{field.label} — column '{label}'",
         expanded=parsed is None or bool(parsed.failures) or bool(gaps),
     ):
         if native:
@@ -699,7 +699,7 @@ def _entity_panel(sheet: str, spec, field, column: int, values, label: str) -> N
     """
     pool = _lookup_or_empty(field.fk_table)
     if not pool:
-        with st.expander(f"🔗 {field.label} — column '{label}'"):
+        with st.expander(f"{field.label} — column '{label}'"):
             st.caption(
                 f"The {field.fk_table} list is not reachable, so this column's "
                 "values cannot be checked yet. Unmatched names name themselves "
@@ -714,7 +714,7 @@ def _entity_panel(sheet: str, spec, field, column: int, values, label: str) -> N
     unresolved = [t for t in texts if t.casefold() not in known and t not in bound]
 
     with st.expander(
-        f"🔗 {field.label} — column '{label}'"
+        f"{field.label} — column '{label}'"
         + (f" · {len(unresolved)} unmatched" if unresolved else ""),
         expanded=bool(unresolved),
     ):
@@ -728,7 +728,7 @@ def _entity_panel(sheet: str, spec, field, column: int, values, label: str) -> N
             and may_create(field.fk_table)
         ):
             if st.button(
-                f"➕ Create all {len(unresolved)} as new {field.fk_table}",
+                f"Create all {len(unresolved)} as new {field.fk_table}",
                 key=f"sheet_bind_all::{sheet}::{column}",
             ):
                 _create_all(sheet, spec, field, unresolved)
@@ -855,7 +855,7 @@ def _measurement_payload(m: MeasurementCandidate, *, sample_index: int) -> dict:
 
 def _submit_section(sheet: str, block: SheetBlock, spec, kind: str) -> None:
     st.divider()
-    st.subheader("🚀 Submit")
+    st.subheader("Submit")
     tz_name = st.session_state.get(f"sheet_tz::{sheet}")
     if spec is None or tz_name is None:
         st.info("Map the columns and set a file timezone above before submitting.")
@@ -985,7 +985,7 @@ def _do_submit(result: BuildResult) -> None:
 
 
 def sheet_import_page() -> None:
-    st.title("📗 Import Data (Sheet)")
+    st.title("Import Data (Sheet)")
     st.caption(
         "For lab or sensor measurements kept in a spreadsheet: upload it and point at your table. "
         "To import a logbook, use Import Data (Mapper)."

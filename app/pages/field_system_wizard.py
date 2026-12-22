@@ -711,7 +711,7 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
 
 
 def main() -> None:
-    st.title("📡 Field System Wizard")
+    st.title("Field System Wizard")
     _init()
 
     with st.spinner("Loading lookup data…"):

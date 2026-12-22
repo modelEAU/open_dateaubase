@@ -7,6 +7,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from functools import lru_cache
 
+from app.components.wording import words
 from open_dateaubase.schema_dictionary import (
     DEFAULT_TABLES_DIR,
     SchemaLoadError,
@@ -123,7 +124,7 @@ class TableMeta:
                 "type": col.form_type,
                 "required": not col.nullable,
                 "help": col.description,
-                "label": col.name,
+                "label": words(col.name.removesuffix("_ID") if col.fk_table else col.name),
             }
             if col.max_length:
                 entry["max_length"] = col.max_length

@@ -28,6 +28,7 @@ from app.components.wizard_helpers import (
     restore_snapshot,
     snapshot_get,
 )
+from app.components import theme
 
 _WIZ = "cmp_wiz"
 
@@ -86,13 +87,14 @@ def _render_prerequisites(lookups: dict) -> None:
     has_sites = bool(lookups.get("sites"))
     has_equipment = bool(lookups.get("equipment"))
 
-    site_icon = "✅" if has_sites else "❌"
-    eq_icon = "✅" if has_equipment else "❌"
+    site_mark = theme.mark(*(("done", "ready") if has_sites else ("todo", "missing")))
+    eq_mark = theme.mark(*(("done", "ready") if has_equipment else ("todo", "missing")))
 
     st.markdown("#### Before you start")
     st.markdown(
-        f"{site_icon} **Site Setup Wizard** — at least one site with sampling locations\n\n"
-        f"{eq_icon} **Field System Wizard** — at least one equipment item registered"
+        f"{site_mark} · **Site Setup Wizard** — at least one site with sampling locations\n\n"
+        f"{eq_mark} · **Field System Wizard** — at least one equipment item registered",
+        unsafe_allow_html=True,
     )
     if not has_sites or not has_equipment:
         missing = []
@@ -280,7 +282,7 @@ def _step_site_and_sls(lookups: dict) -> None:
             with rm:
                 st.write("")
                 if len(block_ids) > 1 and st.button(
-                    "✖", key=f"{_WIZ}_s1_site_{b}_remove", help="Remove this site"
+                    "Remove", key=f"{_WIZ}_s1_site_{b}_remove", help="Remove this site"
                 ):
                     st.session_state[f"{_WIZ}_s1_block_ids"] = [
                         i for i in block_ids if i != b
@@ -306,7 +308,7 @@ def _step_site_and_sls(lookups: dict) -> None:
                     help="The sampling locations at this site that the campaign covers.",
                 )
 
-    if st.button("➕ Add another site", key=f"{_WIZ}_s1_add_site"):
+    if st.button("Add another site", key=f"{_WIZ}_s1_add_site"):
         nxt = st.session_state.get(f"{_WIZ}_s1_next_block", len(block_ids))
         st.session_state[f"{_WIZ}_s1_block_ids"] = block_ids + [nxt]
         st.session_state[f"{_WIZ}_s1_next_block"] = nxt + 1
@@ -579,7 +581,7 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
 
 
 def main() -> None:
-    st.title("🪄 New Campaign")
+    st.title("New Campaign")
     _init()
 
     with st.spinner("Loading lookup data…"):

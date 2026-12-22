@@ -25,7 +25,7 @@ from app.api_client import (
 )
 from app.components.form_dialog import create_form_dialog, edit_form_dialog
 from app.components.form_specs import get_form_fields
-from app.components.id_format import humanize_id_columns
+from app.components.id_format import record_frame
 from app.components.labels import ALL_LABEL
 
 
@@ -130,10 +130,10 @@ def handle_delete(si_id: int) -> None:
 
 
 # Action buttons
-col1, col2, col3 = st.columns([1, 1, 8])
+actions = st.container(horizontal=True)
 
-with col1:
-    if st.button("➕ New", type="primary"):
+with actions:
+    if st.button("New", type="primary"):
         create_form_dialog(
             fields=_interface_fields(),
             on_submit=lambda data: handle_create(data),
@@ -149,8 +149,9 @@ selected_interface = None
 if interfaces:
     df = pd.DataFrame(interfaces)
     selected_indices = st.dataframe(
-        humanize_id_columns(df, pk_field="signal_interface_id"),
+        record_frame(df, pk_field="signal_interface_id"),
         use_container_width=True,
+        hide_index=True,
         on_select="rerun",
         selection_mode="single-row",
     )
@@ -167,8 +168,8 @@ else:
     st.info("No signal interfaces found. Click 'New' to create one or adjust filters.")
     selected_interface = None
 
-with col2:
-    if st.button("✏️ Edit", disabled=selected_interface is None):
+with actions:
+    if st.button("Edit", disabled=selected_interface is None):
         if selected_interface:
             edit_form_dialog(
                 item_data=selected_interface,
@@ -179,8 +180,8 @@ with col2:
                 title=f"Edit Signal Interface: {selected_interface.get('name', '')}",
             )
 
-with col3:
-    if st.button("🗑️ Delete", disabled=selected_interface is None, type="secondary"):
+with actions:
+    if st.button("Delete", disabled=selected_interface is None, type="secondary"):
         if selected_interface:
             handle_delete(selected_interface["signal_interface_id"])
 
@@ -203,11 +204,11 @@ if selected_interface:
             ports = []
 
         if ports:
-            st.dataframe(humanize_id_columns(pd.DataFrame(ports)), use_container_width=True)
+            st.dataframe(record_frame(pd.DataFrame(ports)), use_container_width=True)
         else:
             st.info("No ports configured for this interface.")
 
-        if st.button("➕ Add Port", key=f"add_port_{si_id}"):
+        if st.button("Add Port", key=f"add_port_{si_id}"):
             create_form_dialog(
                 fields=[
                     {
@@ -233,7 +234,7 @@ if selected_interface:
         try:
             channels = list_channels_for_interface(si_id)
             if channels:
-                st.dataframe(humanize_id_columns(pd.DataFrame(channels)), use_container_width=True)
+                st.dataframe(record_frame(pd.DataFrame(channels)), use_container_width=True)
             else:
                 st.info("No channels configured for this interface.")
         except APIError as e:

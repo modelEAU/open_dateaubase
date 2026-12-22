@@ -45,6 +45,7 @@ else:
     sel = st.dataframe(
         params_df[display_cols] if display_cols else params_df,
         use_container_width=True,
+        hide_index=True,
         on_select="rerun",
         selection_mode="single-row",
         key="param_units_sel",
@@ -85,6 +86,7 @@ else:
                 remove_sel = st.dataframe(
                     units_df,
                     use_container_width=True,
+                    hide_index=True,
                     on_select="rerun",
                     selection_mode="multi-row",
                     key=f"remove_units_{parameter_id}",

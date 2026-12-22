@@ -536,7 +536,7 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
 
 
 def main() -> None:
-    st.title("🏭 Site Setup Wizard")
+    st.title("Site Setup Wizard")
     _init()
 
     with st.spinner("Loading lookup data…"):
