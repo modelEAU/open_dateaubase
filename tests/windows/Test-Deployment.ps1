@@ -120,10 +120,12 @@ $redirect = Invoke-WebRequest 'http://127.0.0.1:8080/x' -MaximumRedirection 0 -S
 Assert ($redirect.StatusCode -eq 301 -and "$($redirect.Headers.Location)" -eq 'https://127.0.0.1:8443/x') 'port 8080 redirects to HTTPS'
 
 $socket = [Net.WebSockets.ClientWebSocket]::new()
-$socket.Options.RemoteCertificateValidationCallback = { $true }
 $socket.Options.SetRequestHeader('Origin', 'https://127.0.0.1:8443')
 $socket.Options.AddSubProtocol('streamlit')
-$socket.ConnectAsync('wss://127.0.0.1:8443/_stcore/stream', [Threading.CancellationToken]::None).Wait(30000) | Out-Null
+# A script block cannot check the certificate here: .NET calls it on a thread without PowerShell.
+$handler = [Net.Http.HttpClientHandler]::new()
+$handler.ServerCertificateCustomValidationCallback = [Net.Http.HttpClientHandler]::DangerousAcceptAnyServerCertificateValidator
+$socket.ConnectAsync('wss://127.0.0.1:8443/_stcore/stream', [Net.Http.HttpMessageInvoker]::new($handler), [Threading.CancellationToken]::None).Wait(30000) | Out-Null
 Assert ($socket.State -eq 'Open') 'the app accepts a WebSocket connection through the proxy'
 $socket.Dispose()
 
