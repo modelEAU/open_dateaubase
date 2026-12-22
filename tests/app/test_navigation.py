@@ -3,6 +3,8 @@ to a page the API will refuse them."""
 
 from __future__ import annotations
 
+import ast
+import re
 from pathlib import Path
 from unittest.mock import patch
 
@@ -69,6 +71,26 @@ def test_every_page_file_is_registered():
 def test_every_page_is_listed_once():
     listed = [p.file for g in (navigation.SIDEBAR, navigation.CATALOGUE_GROUPS) for ps in g.values() for p in ps]
     assert len(listed) == len(set(listed))
+
+
+def _titles(file: str) -> set[str]:
+    """The literal titles a page file prints: ``st.title``, a CRUD page's ``title``, a runhead's ``h1``."""
+    found: set[str] = set()
+    for node in ast.walk(ast.parse((APP_DIR / "pages" / file).read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            found.update(re.findall(r"<h1>(.*?)</h1>", node.value))
+        elif isinstance(node, ast.Call):
+            name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+            args = node.args[:1] if name == "title" else []
+            if name == "render_crud_page":
+                args = [k.value for k in node.keywords if k.arg == "title"]
+            found.update(a.value for a in args if isinstance(a, ast.Constant) and isinstance(a.value, str))
+    return found
+
+
+@pytest.mark.parametrize("entry", navigation.all_pages(), ids=lambda p: p.file)
+def test_a_page_is_titled_as_the_sidebar_names_it(entry):
+    assert entry.title in _titles(entry.file)
 
 
 def test_every_catalogue_entry_has_a_dictionary_definition():

@@ -25,6 +25,7 @@ from app.api_client import (
 )
 from app.auth import get_current_user, is_platform_admin, org_role, show_invite
 from app.components.kind_select import pick_id
+from app.components.wording import in_words
 
 ROLES = ["admin", "member", "guest"]
 
@@ -39,7 +40,7 @@ def _members() -> None:
     except APIError as e:
         st.error(f"Cannot load members: {e.message}")
         return
-    st.dataframe(pd.DataFrame(members), use_container_width=True, hide_index=True)
+    st.dataframe(in_words(pd.DataFrame(members)), use_container_width=True, hide_index=True)
     labels = {m["user_id"]: f"{m['full_name']} <{m['email']}> ({m['role']})" for m in members}
     picked = pick_id(
         "Member",
@@ -89,7 +90,7 @@ def _service_tokens() -> None:
         st.error(f"Cannot load service tokens: {e.message}")
         return
     if tokens:
-        st.dataframe(pd.DataFrame(tokens), use_container_width=True, hide_index=True)
+        st.dataframe(in_words(pd.DataFrame(tokens)), use_container_width=True, hide_index=True)
     label = st.text_input(
         "Label", key="org_token_label", help="What the token is for, e.g. the importer on the plant's server."
     )

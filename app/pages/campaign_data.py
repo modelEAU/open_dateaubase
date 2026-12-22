@@ -27,6 +27,7 @@ from app.api_client import (
     list_campaign_lab_series,
     list_campaigns,
 )
+from app.components import theme
 from app.components.explore_data import (
     VALUE_TYPE_IMAGE,
     VALUE_TYPE_MATRIX,
@@ -39,6 +40,8 @@ from app.components.explore_echarts import build_scalar_echarts_option
 from app.components.explore_matrix import build_matrix_timeslice_option
 from app.components.explore_vector import build_vector_heatmap_option
 from app.components.kind_select import pick_id
+from app.components.moments import moment
+from app.components.wording import words
 
 Trace = tuple[str, int]
 IMAGES_PER_PAGE = 12
@@ -190,10 +193,10 @@ def _images(trace: Trace, rows: list[dict]) -> None:
                     st.caption("No preview")
                 else:
                     st.image(thumbnail)
-                st.caption(row["timestamp"][:16].replace("T", " "))
+                st.caption(moment(row["timestamp"]))
     full = pick_id(
         "Open at full size",
-        {r["observation_id"]: f"{r['timestamp'][:16].replace('T', ' ')} (#{r['observation_id']})" for r in shown},
+        {r["observation_id"]: f"{moment(r['timestamp'])} (#{r['observation_id']})" for r in shown},
         key=f"cd_full_{trace[0]}_{trace[1]}",
         help="Images on this page, by the time they were taken.",
     )
@@ -220,7 +223,7 @@ if any((_load(t) or {}).get("data") for t in scalars):
     )
     option.pop("toolbox")
     option.pop("brush")
-    st_echarts(options=option, height="480px", key=f"cd_scalar_{campaign_id}")
+    st_echarts(theme=theme.CHART, options=option, height="480px", key=f"cd_scalar_{campaign_id}")
 
 for trace in chosen:
     data = _load(trace)
@@ -234,7 +237,12 @@ for trace in chosen:
             continue
         value_kind = _value_kind(trace)
         if value_kind == VALUE_TYPE_VECTOR:
-            st_echarts(options=build_vector_heatmap_option(data), height="440px", key=f"cd_vec_{trace[0]}_{trace[1]}")
+            st_echarts(
+                theme=theme.CHART,
+                options=build_vector_heatmap_option(data),
+                height="440px",
+                key=f"cd_vec_{trace[0]}_{trace[1]}",
+            )
         elif value_kind == VALUE_TYPE_MATRIX:
             at = st.selectbox(
                 "Measured at",
@@ -243,7 +251,10 @@ for trace in chosen:
                 help="A matrix is measured whole at one time; choose which one to draw.",
             )
             st_echarts(
-                options=build_matrix_timeslice_option(data, str(at)), height="440px", key=f"cd_mat_{trace[0]}_{trace[1]}"
+                theme=theme.CHART,
+                options=build_matrix_timeslice_option(data, str(at)),
+                height="440px",
+                key=f"cd_mat_{trace[0]}_{trace[1]}",
             )
         elif value_kind == VALUE_TYPE_IMAGE:
             _images(trace, rows)
@@ -251,7 +262,7 @@ for trace in chosen:
         unit = f" ({data['unit']})" if data.get("unit") else ""
         st.caption(f"{len(frame)} rows · {data.get('parameter') or 'no parameter'}{unit} · local time")
         with st.expander("Table"):
-            st.dataframe(frame, width="stretch", hide_index=True)
+            st.dataframe(frame.rename(columns=words), width="stretch", hide_index=True)
         st.download_button(
             "Download CSV",
             frame.to_csv(index=False).encode("utf-8"),

@@ -12,6 +12,7 @@ from PIL import Image
 from streamlit.testing.v1 import AppTest
 
 from app.api_client import APIError
+from app.components import theme
 
 PAGE = str(Path(__file__).resolve().parents[2] / "app" / "pages" / "campaign_data.py")
 AT = "2026-04-02T12:00:00Z"
@@ -92,10 +93,21 @@ def test_every_kind_of_measurement_is_drawn_and_downloadable(api):
     assert not at.exception, at.exception
     charts = {c.kwargs["key"]: c.kwargs["options"] for c in api["chart"].call_args_list}
     assert {"cd_scalar_8", "cd_vec_channel_2", "cd_mat_channel_3"} == set(charts)
+    assert all(c.kwargs["theme"] is theme.CHART for c in api["chart"].call_args_list)
     names = " ".join(s["name"] for s in charts["cd_scalar_8"]["series"])
     assert "CH1" in names and "COD grab @ Inlet" in names
     assert _downloads(at) == 5
-    assert all("storage_path" not in frame.value.columns for frame in at.dataframe)
+    columns = {c for frame in at.dataframe for c in frame.value.columns}
+    assert "Quality code" in columns
+    assert not columns & {"quality_code", "storage_path", "Storage path"}
+
+
+def test_matrices_measured_seconds_apart_stay_distinct_choices(api):
+    matrices = [ROWS[3][0], {**ROWS[3][0], "timestamp": "2026-04-02T12:00:30Z"}]
+    api["get_campaign_channel_timeseries"].side_effect = lambda c, i, **k: _series(matrices if i == 3 else ROWS[i])
+    at = _run()
+    at.multiselect[0].set_value([("channel", 3)]).run()
+    assert len(set(at.selectbox(key="cd_at_channel_3").options)) == 2
 
 
 def test_images_are_paged_and_open_at_full_size(api):

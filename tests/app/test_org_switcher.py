@@ -33,14 +33,14 @@ def _signed_in(user: dict = ME) -> AppTest:
 
 
 def _badge(at: AppTest) -> str:
-    return next(m.value for m in at.sidebar.markdown if m.value.startswith("🏢"))
+    return next(m.value for m in at.sidebar.markdown if " · " in m.value)
 
 
 def test_badge_names_the_active_org_and_role():
     with patch("app.auth.list_my_orgs", return_value=ORGS):
         at = _signed_in().run()
     assert not at.exception
-    assert _badge(at) == "🏢 **modelEAU** · admin"
+    assert _badge(at) == "**modelEAU** · admin"
 
 
 def test_switching_clears_the_old_orgs_state_and_updates_the_badge():
@@ -60,7 +60,7 @@ def test_switching_clears_the_old_orgs_state_and_updates_the_badge():
     clear.assert_called_once()
     assert "selected_site_id" not in at.session_state
     assert at.session_state["access_token"] == "tok-2"
-    assert _badge(at) == "🏢 **Other Lab** · member"
+    assert _badge(at) == "**Other Lab** · member"
 
 
 def test_single_org_shows_no_switcher():

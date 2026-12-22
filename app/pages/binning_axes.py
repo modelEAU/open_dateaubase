@@ -1,4 +1,4 @@
-"""Measurement Axes (Binning) CRUD page."""
+"""Binning Axes CRUD page."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ from app.auth import is_platform_admin
 
 
 
-st.title("Measurement Axes (Binning)")
+st.title("Binning Axes")
 _read_only = not is_platform_admin()
 if _read_only:
     st.caption("Shared by every organization; only a platform admin can change it.")
@@ -121,6 +121,7 @@ if axes:
     event = st.dataframe(
         df_display,
         use_container_width=True,
+        hide_index=True,
         on_select="rerun",
         selection_mode="single-row",
         key="axes_table",
@@ -137,18 +138,18 @@ else:
     st.info("No axes defined yet.")
 
 # Action buttons
-col1, col2, col3 = st.columns([1, 1, 1])
-with col1:
-    if st.button("➕ New Axis", type="primary", disabled=_read_only):
+actions = st.container(horizontal=True)
+with actions:
+    if st.button("New Axis", type="primary", disabled=_read_only):
         st.session_state["show_new_axis_dialog"] = True
-with col2:
+with actions:
     edit_disabled = selected_axis_id is None
-    if st.button("✏️ Edit Axis", disabled=_read_only or edit_disabled):
+    if st.button("Edit Axis", disabled=_read_only or edit_disabled):
         st.session_state["show_edit_axis_dialog"] = True
         st.session_state["axis_to_edit"] = selected_axis_id
-with col3:
+with actions:
     delete_disabled = selected_axis_id is None
-    if st.button("🗑️ Delete Axis", disabled=_read_only or delete_disabled, type="secondary"):
+    if st.button("Delete Axis", disabled=_read_only or delete_disabled, type="secondary"):
         st.session_state["show_delete_confirm"] = True
         st.session_state["axis_to_delete"] = selected_axis_id
 

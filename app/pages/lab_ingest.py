@@ -1,4 +1,4 @@
-"""Lab Analysis Ingest page — compact header + wide measurement grid.
+"""Insert Lab Data page — compact header + wide measurement grid.
 
 One Results grid per sampling point: sample-description columns on the left,
 one value column per assigned (non-image) AnalysisSeries on the right. Samples
@@ -391,7 +391,7 @@ def _render_header() -> None:
     _render_add_series_row(sess)
 
     if sess.get("series"):
-        with st.popover("💾 Save as panel", use_container_width=False):
+        with st.popover("Save as panel", use_container_width=False):
             st.caption("Save the current series list as a reusable panel.")
             panel_name = st.text_input(
                 "Panel name *",
@@ -427,7 +427,7 @@ def _render_header() -> None:
                     except APIError as e:
                         st.error(f"Failed to save panel: {e.message}")
 
-    with st.popover("➕ Add Lab Series", use_container_width=False):
+    with st.popover("Add Lab Series", use_container_width=False):
         st.caption("Create a new AnalysisSeries and add it immediately.")
         col_p, col_sp = st.columns(2)
         with col_p:
@@ -518,7 +518,7 @@ def _render_series_table(sess: dict) -> None:
             st.caption(f"ID: {s.get('analysis_series_id', '')}")
         with col_c:
             if st.button(
-                "🗑️",
+                "Remove",
                 key=f"lab_remove_series_{i}",
                 help="Remove series from this session",
             ):
@@ -592,7 +592,7 @@ def _render_wide_grid() -> dict[int, pd.DataFrame]:
         sp_label = next(
             (sp["label"] for sp in _sp if sp["sampling_point_id"] == sp_id), f"SP {sp_id}"
         )
-        st.markdown(f"##### 📍 {sp_label}")
+        st.markdown(f"##### {sp_label}")
         grid_state[sp_id] = _render_sp_grid(sess, sp_id, series_list)
     return grid_state
 
@@ -720,7 +720,7 @@ def _render_sp_grid(sess: dict, sp_id: int, series_list: list[dict]) -> pd.DataF
     # Sits above the grid but runs after it: only the editor's return value holds
     # the rows as they stand on screen.
     if replicate_slot.button(
-        "➕ Add replicate of last row",
+        "Add replicate of last row",
         key=f"lab_grid_dup_{sp_id}",
         help="Copy the last row's sample description forward with empty values — "
         "the quick way to record a second run of the same sample.",
@@ -768,7 +768,7 @@ def _render_sample_step() -> None:
     for sp_idx, sample_entry in enumerate(sess["samples"]):
         sp_label = sample_entry["label"]
         resolved = sample_entry.get("sample_id") is not None
-        header = f"{'✅' if resolved else '○'} Sample — **{sp_label}**"
+        header = f"Sample — **{sp_label}** · {'chosen' if resolved else 'to choose'}"
         with st.expander(header, expanded=not resolved):
             _render_sp_sample_section(sess, sample_entry, sp_idx)
 
@@ -1028,10 +1028,10 @@ def _render_submit(grid_state: dict[int, pd.DataFrame]) -> None:
     col_a, col_b = st.columns([1, 1])
     with col_a:
         submitted = st.button(
-            "✅  Submit Experiment", type="primary", use_container_width=True
+            "Submit Experiment", type="primary", use_container_width=True
         )
     with col_b:
-        st.button("🔄  Clear form", on_click=_reset_form, use_container_width=True)
+        st.button("Clear form", on_click=_reset_form, use_container_width=True)
 
     if submitted:
         _do_submit(sess, grid_state)
@@ -1119,7 +1119,7 @@ def _do_submit(sess: dict, grid_state: dict[int, pd.DataFrame]) -> None:
                     notes=None,
                 )
             st.success(
-                f"✅ {result_img['rows_written']} image(s) stored. "
+                f"{result_img['rows_written']} image(s) stored. "
                 f"Experiment ID: {result_img['lab_experiment_id']}"
             )
             for path in result_img.get("storage_paths", []):
@@ -1132,7 +1132,7 @@ def _do_submit(sess: dict, grid_state: dict[int, pd.DataFrame]) -> None:
 # Main layout
 # ---------------------------------------------------------------------------
 
-st.title("Lab Analysis Ingest")
+st.title("Insert Lab Data")
 st.markdown("Record laboratory analysis results, then submit.")
 
 _render_header()

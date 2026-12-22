@@ -20,6 +20,7 @@ from app.api_client import (
 )
 from app.api_client import logout as api_logout
 from app.api_client import switch_org as api_switch_org
+from app.components.moments import moment
 
 # Session keys that outlive an organization switch; everything else belongs to
 # the organization being left.
@@ -122,7 +123,7 @@ def show_invite(invite: dict) -> None:
 
     st.success("Invite created. Copy the link now; it is shown only once.")
     st.code(f"{settings.APP_PUBLIC_URL}/?invite={invite['token']}", language=None)
-    st.caption(f"Works once, until {invite['expires_at']}.")
+    st.caption(f"Works once, until {moment(invite['expires_at'])}.")
 
 
 def render_org_sidebar() -> None:
@@ -137,7 +138,7 @@ def render_org_sidebar() -> None:
     names = {o["org_id"]: o["name"] for o in orgs}
     active = user.get("org_id")
     role = "platform admin" if user.get("is_platform_admin") else user.get("role") or "no role"
-    st.markdown(f"🏢 **{names.get(active, 'No organization')}** · {role}")
+    st.markdown(f"**{names.get(active, 'No organization')}** · {role}")
     if len(orgs) < 2:
         return
     labels = {o["org_id"]: o["name"] if o["role"] else f"{o['name']} (enter as platform admin)" for o in orgs}
@@ -186,6 +187,11 @@ def _complete_auth(auth_response: dict) -> None:
 
 def _show_auth_page() -> None:
     _ensure_auth_state()
+    with st.container(horizontal_alignment="center"), st.container(width=480):
+        _auth_forms()
+
+
+def _auth_forms() -> None:
 
     if not st.session_state.get("_set_up"):
         if setup_needed():
@@ -213,7 +219,7 @@ def _show_auth_page() -> None:
                 key="login_password",
                 help="Signing in stores an access token for this browser session.",
             )
-            submitted = st.form_submit_button("Sign in")
+            submitted = st.form_submit_button("Sign in", type="primary")
 
         if submitted:
             if not email or not password:
@@ -253,7 +259,7 @@ def _show_auth_page() -> None:
                 key="invite_password",
                 help="For a new account: at least 8 characters. Otherwise your current password.",
             )
-            submitted = st.form_submit_button("Join")
+            submitted = st.form_submit_button("Join", type="primary")
 
         if submitted:
             if not token or not email or not password:
@@ -306,7 +312,7 @@ def _show_setup_wizard() -> None:
             key="setup_load_demo",
             help="TEST_-prefixed example site, campaigns and lab panels, in the new organization.",
         )
-        submitted = st.form_submit_button("Finish setup")
+        submitted = st.form_submit_button("Finish setup", type="primary")
 
     if submitted:
         if not all([code.strip(), first_name.strip(), last_name.strip(), email, password, org_name]):

@@ -25,7 +25,7 @@ from app.api_client import (
 )
 from app.components.form_dialog import create_form_dialog, edit_form_dialog
 from app.components.form_specs import get_form_fields
-from app.components.id_format import humanize_id_columns
+from app.components.id_format import record_frame
 from app.components.labels import ALL_LABEL
 
 
@@ -192,9 +192,9 @@ for _f in get_form_fields("channel"):
 _EDIT_FORM_FIELDS = [f for f in _FORM_FIELDS if f["name"] != "unit_id"]
 
 # Action buttons
-col1, col2, col3 = st.columns([1, 1, 8])
-with col1:
-    if st.button("➕ New", type="primary"):
+actions = st.container(horizontal=True)
+with actions:
+    if st.button("New", type="primary"):
         create_form_dialog(
             fields=_FORM_FIELDS,
             on_submit=lambda data: handle_create_channel(data),
@@ -216,8 +216,9 @@ if channels:
             lambda t: ", ".join(t) if isinstance(t, (list, tuple)) else t
         )
     selected_indices = st.dataframe(
-        humanize_id_columns(df, pk_field="channel_id"),
+        record_frame(df, pk_field="channel_id"),
         use_container_width=True,
+        hide_index=True,
         on_select="rerun",
         selection_mode="single-row",
     )
@@ -232,8 +233,8 @@ else:
     st.info("No channels found. Click 'New' to create one or adjust filters.")
     selected_item = None
 
-with col2:
-    if st.button("✏️ Edit", disabled=selected_item is None):
+with actions:
+    if st.button("Edit", disabled=selected_item is None):
         if selected_item:
             edit_form_dialog(
                 item_data=selected_item,
@@ -244,7 +245,7 @@ with col2:
                 title=f"Edit Channel: {selected_item.get('channel_id', '')}",
             )
 
-with col3:
-    if st.button("🗑️ Delete", disabled=selected_item is None, type="secondary"):
+with actions:
+    if st.button("Delete", disabled=selected_item is None, type="secondary"):
         if selected_item:
             handle_delete_channel(selected_item["channel_id"])

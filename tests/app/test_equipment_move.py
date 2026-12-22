@@ -1,4 +1,4 @@
-"""AppTest regression tests for the Equipment Move wizard.
+"""AppTest regression tests for the Move a Sensor wizard.
 
 Covers:
   Relocate (Change Location tab):

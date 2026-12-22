@@ -26,6 +26,7 @@ from app.api_client import (
 from app.components.form_specs import get_form_fields
 from app.components.generic_crud import render_crud_page
 from app.components.labels import ALL_LABEL
+from app.components.wording import in_words
 
 st.set_page_config(page_title="Process Units", layout="wide")
 
@@ -163,6 +164,6 @@ else:
                     "Description": u.get("description") or "",
                 }
             )
-        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+        st.dataframe(in_words(pd.DataFrame(rows)), use_container_width=True, hide_index=True)
     else:
         st.info("No process units defined for this site yet.")
