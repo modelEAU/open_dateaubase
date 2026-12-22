@@ -62,12 +62,22 @@ def _channel_source(channel_id: int) -> tuple[str, str, list]:
     return "", "o.[Channel_ID] = ?", [channel_id]
 
 
-def _analysis_series_source(analysis_series_id: int) -> tuple[str, str, list]:
-    return (
-        "JOIN [dbo].[LabAnalysis] la ON la.[LabAnalysis_ID] = o.[LabAnalysis_ID]",
-        "la.[AnalysisSeries_ID] = ?",
-        [analysis_series_id],
-    )
+# The campaign a lab measurement was made for, given ``la`` (LabAnalysis). It is
+# recorded on the sample, else on the lab session, else on the series: a series is
+# shared by every campaign that measures the same thing at the same place.
+LAB_CAMPAIGN_JOIN = """
+        LEFT JOIN [dbo].[Sample] smp ON smp.[Sample_ID] = la.[Sample_ID]
+        LEFT JOIN [dbo].[LabExperiment] lex ON lex.[LabExperiment_ID] = la.[LabExperiment_ID]
+        LEFT JOIN [dbo].[AnalysisSeries] ser ON ser.[Stream_ID] = la.[AnalysisSeries_ID]"""
+LAB_CAMPAIGN = "COALESCE(smp.[Campaign_ID], lex.[Campaign_ID], ser.[Campaign_ID])"
+
+
+def _analysis_series_source(analysis_series_id: int, campaign_id: int | None = None) -> tuple[str, str, list]:
+    join = "JOIN [dbo].[LabAnalysis] la ON la.[LabAnalysis_ID] = o.[LabAnalysis_ID]"
+    where = "la.[AnalysisSeries_ID] = ?"
+    if campaign_id is None:
+        return join, where, [analysis_series_id]
+    return join + LAB_CAMPAIGN_JOIN, f"{where} AND {LAB_CAMPAIGN} = ?", [analysis_series_id, campaign_id]
 
 
 def _scalar_values_by_source(
@@ -153,8 +163,9 @@ def get_analysis_series_scalar_values(
     analysis_series_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,
+    campaign_id: int | None = None,
 ) -> list[dict]:
-    join, where, params = _analysis_series_source(analysis_series_id)
+    join, where, params = _analysis_series_source(analysis_series_id, campaign_id)
     return _scalar_values_by_source(conn, join, where, params, from_dt, to_dt)
 
 
@@ -222,8 +233,9 @@ def get_analysis_series_vector_values(
     analysis_series_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,
+    campaign_id: int | None = None,
 ) -> list[dict]:
-    join, where, params = _analysis_series_source(analysis_series_id)
+    join, where, params = _analysis_series_source(analysis_series_id, campaign_id)
     return _vector_values_by_source(conn, join, where, params, from_dt, to_dt)
 
 
@@ -305,8 +317,9 @@ def get_analysis_series_matrix_values(
     analysis_series_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,
+    campaign_id: int | None = None,
 ) -> list[dict]:
-    join, where, params = _analysis_series_source(analysis_series_id)
+    join, where, params = _analysis_series_source(analysis_series_id, campaign_id)
     return _matrix_values_by_source(conn, join, where, params, from_dt, to_dt)
 
 
@@ -372,8 +385,9 @@ def get_analysis_series_image_values(
     analysis_series_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,
+    campaign_id: int | None = None,
 ) -> list[dict]:
-    join, where, params = _analysis_series_source(analysis_series_id)
+    join, where, params = _analysis_series_source(analysis_series_id, campaign_id)
     return _image_values_by_source(conn, join, where, params, from_dt, to_dt)
 
 
@@ -436,20 +450,22 @@ def get_analysis_series_values_for_metadata(
     value_kind_id: int | None,
     from_dt: datetime | None,
     to_dt: datetime | None,
+    campaign_id: int | None = None,
 ) -> list[dict]:
     """Dispatch a lab AnalysisSeries read to the correct value table.
 
     Mirrors get_values_for_metadata for the lab source. No operational_only
-    (lab has no status channels)."""
+    (lab has no status channels). ``campaign_id`` keeps only the measurements made
+    for that campaign."""
     vt = value_kind_id or _VALUE_TYPE_SCALAR
     if vt == _VALUE_TYPE_VECTOR:
-        return get_analysis_series_vector_values(conn, analysis_series_id, from_dt, to_dt)
+        return get_analysis_series_vector_values(conn, analysis_series_id, from_dt, to_dt, campaign_id)
     elif vt == _VALUE_TYPE_MATRIX:
-        return get_analysis_series_matrix_values(conn, analysis_series_id, from_dt, to_dt)
+        return get_analysis_series_matrix_values(conn, analysis_series_id, from_dt, to_dt, campaign_id)
     elif vt == _VALUE_TYPE_IMAGE:
-        return get_analysis_series_image_values(conn, analysis_series_id, from_dt, to_dt)
+        return get_analysis_series_image_values(conn, analysis_series_id, from_dt, to_dt, campaign_id)
     else:
-        return get_analysis_series_scalar_values(conn, analysis_series_id, from_dt, to_dt)
+        return get_analysis_series_scalar_values(conn, analysis_series_id, from_dt, to_dt, campaign_id)
 
 
 def insert_scalar_values(

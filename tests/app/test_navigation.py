@@ -90,8 +90,8 @@ def test_admin_pages_are_offered_only_to_the_accounts_that_may_use_them():
     assert "browse_tables.py" in platform and "Audit_Log.py" not in platform
 
 
-def test_a_guest_is_offered_only_campaign_access():
-    assert _files(navigation.sidebar_for("guest", False)) == {"campaign_access.py"}
+def test_a_guest_is_offered_only_their_campaigns_pages():
+    assert _files(navigation.sidebar_for("guest", False)) == {"campaign_data.py", "campaign_access.py"}
     assert navigation.hidden_for("guest") == ()
 
 
@@ -130,7 +130,7 @@ def test_a_guest_sees_their_campaigns_and_no_refused_request():
     assert asked == []
     shown = " ".join(m.value for m in at.markdown)
     assert "A first campaign" in shown and "Z latest campaign" in shown
-    assert _links(at) == {"See their sampling points and channels"}
+    assert _links(at) == {"Read their measurements", "See their sampling points and channels"}
 
 
 def test_a_campaign_that_fails_to_load_is_reported_beside_the_links():
