@@ -203,7 +203,7 @@ jobs:
             check: python -c "import api.main, pyodbc; assert 'ODBC Driver 18 for SQL Server' in pyodbc.drivers()"
           - image: app
             # Without .streamlit/ in the image, every page falls back to Streamlit's own look.
-            check: sh -c "streamlit config show | grep -F 'primaryColor = \"#B23A2E\"'"
+            check: sh -c "streamlit config show | grep -F 'primaryColor = \"#3617C7\"'"
           - image: docs
             check: mkdocs build --strict --site-dir /tmp/site
           - image: importer
@@ -241,6 +241,12 @@ jobs:
         run: |
           uv sync --frozen --all-extras
           uv run playwright install --with-deps chromium
+
+      # Before the stack: these start their own app, on synthetic data.
+      - name: Test the Explore graph in a browser
+        run: >-
+          uv run pytest tests/e2e/test_explore_drawing.py tests/e2e/test_explore_workspace.py
+          -m browser --strict-markers --tb=short -q
 
       - name: Start the development stack on a fresh volume
         run: |
