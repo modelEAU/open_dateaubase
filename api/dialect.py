@@ -486,7 +486,8 @@ def _mssql_kind(native: int, message: str) -> IntegrityKind | None:
     if native == 515:
         return "not_null"
     if native == 547:
-        if "FOREIGN KEY constraint" in message or "REFERENCE constraint" in message:
+        # A key from a table to itself reads "FOREIGN KEY SAME TABLE constraint".
+        if "FOREIGN KEY" in message or "REFERENCE constraint" in message:
             return "foreign_key"
         if "CHECK constraint" in message:
             return "check"
