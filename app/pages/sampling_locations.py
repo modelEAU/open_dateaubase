@@ -36,7 +36,7 @@ except APIError as e:
     st.error(f"Cannot load sites: {e.message}")
     st.stop()
 
-site_options = {s["name"]: s["id"] for s in sites_list}
+site_options = {s["name"]: s["site_id"] for s in sites_list}
 
 col1, col2 = st.columns(2)
 
@@ -69,10 +69,10 @@ selected_pu_id: int | None = pu_options_map.get(selected_pu_label)  # type: igno
 # Form field definitions
 # ---------------------------------------------------------------------------
 
-site_form_options = [{"id": s["id"], "label": s["name"]} for s in sites_list]
+site_form_options = [{"id": s["site_id"], "label": s["name"]} for s in sites_list]
 pu_form_options = [{"id": u["id"], "label": f"{u['tag']} — {u['name']}"} for u in pu_candidates]
 
-# site_id is a UI-only scope field (popped in _create); the rest are the
+# site_id names the parent in the create URL and cannot change afterwards; the rest are the
 # SamplingLocationIn contract, sourced from form_specs and wired to live options.
 _overlays = {
     "name": {"label": "Name", "help": 'e.g. "Inlet", "Outlet", "Effluent"'},
@@ -88,7 +88,8 @@ form_fields = [
         "type": "select",
         "required": True,
         "options": site_form_options,
-        "help": "Site this sampling location belongs to",
+        "help": "Site this sampling location belongs to; it cannot be moved to another one.",
+        "create_only": True,
     },
 ]
 for _f in get_form_fields("sampling_location"):
@@ -101,11 +102,6 @@ def _create(data: dict) -> dict:
     return create_sampling_location(site_id, data)
 
 
-def _update(pk: int, data: dict) -> dict:
-    payload = {k: v for k, v in data.items() if k != "site_id"}
-    return update_sampling_location(pk, payload)
-
-
 render_crud_page(
     title="Sampling Locations",
     pk_field="id",
@@ -115,7 +111,7 @@ render_crud_page(
         process_unit_id=selected_pu_id,
     ),
     create_fn=_create,
-    update_fn=_update,
+    update_fn=update_sampling_location,
     delete_fn=delete_sampling_location,
     label_field="name",
 )

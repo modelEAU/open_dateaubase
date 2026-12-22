@@ -49,7 +49,8 @@ def render_crud_page(
     pk_field:    Key in each API response row that holds the primary key integer.
     form_fields: List of field dicts for form_dialog (type, required, help, ...).
                  Fields with an ``options_fn`` key have that function resolved
-                 against app.api_client at render time.
+                 against app.api_client at render time. ``create_only`` fields
+                 are left out of the edit form.
     list_fn:     Callable returning list[dict] or {"items": list[dict]}.
     create_fn:   Callable(data: dict) -> any. Omit to hide the New button.
     update_fn:   Callable(pk: int, data: dict) -> any. Omit to hide Edit.
@@ -149,7 +150,7 @@ def render_crud_page(
     if update_fn and btn and selected:
         edit_form_dialog(
             item_data=selected,
-            fields=resolved_fields,
+            fields=[f for f in resolved_fields if not f.get("create_only")],
             on_submit=lambda data: _handle_update(
                 update_fn, selected[pk_field], data, title
             ),
