@@ -21,8 +21,6 @@ HARNESS = str(Path(__file__).parent / "explore_harness.py")
 MOD = "app.pages.explore"
 DATA = "app.components.explore_data"
 
-_EQUIPMENT = [{"equipment_id": 5, "identifier": "EQ5"}]
-
 
 def _trace(ch_id: int, eq: str, param: str) -> dict:
     return {
@@ -81,11 +79,8 @@ def test_adding_a_stream_does_not_refetch_already_plotted_streams():
         assert not at.exception
         assert calls.count(5) == 1, f"ch5 not loaded exactly once on first run: {calls}"
 
-        # Add channel 6 through the picker, then click "+ Add to plot".
-        at.selectbox(key="upicker_trace_select").set_value(
-            "Campaign A › Effluent / COD (EQ6)"
-        ).run()
-        at.button(key="upicker_add_btn").click().run()
+        # Choosing channel 6 in the picker is all it takes to plot it.
+        at.selectbox(key="upicker_trace_select").select_index(1).run()
         assert not at.exception
 
         # ch6 was added and loaded; ch5 must NOT have been re-fetched.

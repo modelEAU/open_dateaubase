@@ -1,8 +1,8 @@
-"""Multi-plot workspace coverage for the Data Explorer.
+"""Several plots in one graph.
 
-Streams stay in the canonical active_* lists; a thin assignment layer groups
-them across scalar plots. Verifies: new streams land in the target plot, "Add
-plot" switches the target, and the per-chip move control reassigns a stream.
+Streams stay in the canonical active_* lists; a thin layer says which plot each is
+drawn in. A new stream lands beside one like it, or in a plot of its own, and can be
+moved to any other.
 """
 from __future__ import annotations
 
@@ -13,13 +13,11 @@ from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
 
-from tests.app.explore_context import patch_empty_context
+from tests.app.explore_context import patch_empty_context, record_graph
 
 HARNESS = str(Path(__file__).parent / "explore_harness.py")
 MOD = "app.pages.explore"
 DATA = "app.components.explore_data"
-
-_EQUIPMENT = [{"equipment_id": 5, "identifier": "EQ5"}]
 
 
 def _trace(ch_id: int, eq: str, param: str) -> dict:
@@ -53,71 +51,67 @@ def _patches(stack: ExitStack) -> None:
     )
 
 
-def test_add_plot_switches_target_and_new_streams_land_there():
+def _page(stack: ExitStack, traces: list[dict], plots: dict[str, int] | None = None):
+    _patches(stack)
+    stack.enter_context(patch(f"{MOD}.list_deployment_traces_lookup", return_value=traces))
+    at = AppTest.from_file(HARNESS)
+    at.session_state["explore_start"] = date(2026, 5, 1)
+    at.session_state["explore_end"] = date(2026, 5, 8)
+    if plots:
+        at.session_state["explore_active_channels"] = [t["channel_id"] for t in traces]
+        at.session_state["explore_channel_meta"] = {t["channel_id"]: t for t in traces}
+        at.session_state["explore_plot_of"] = plots
+    return at.run()
+
+
+def _pick(at, equipment: str) -> None:
+    box = at.selectbox(key="upicker_trace_select")
+    box.select_index(next(i for i, o in enumerate(box.options) if equipment in o)).run()
+
+
+def test_a_new_stream_gets_its_own_plot_unless_one_like_it_is_there():
+    """Two probes for one parameter at one place are there to be compared."""
+    twin = {**_trace(7, "EQ7", "TSS"), "parameter_id": 5}
     with ExitStack() as stack:
-        _patches(stack)
-        at = AppTest.from_file(HARNESS)
-        at.session_state["explore_start"] = date(2026, 5, 1)
-        at.session_state["explore_end"] = date(2026, 5, 8)
-        at.run()
+        at = _page(stack, [_DT5, _DT6, twin])
+        for equipment in ("EQ5", "EQ6", "EQ7"):
+            _pick(at, equipment)
+        assert at.session_state["explore_plot_of"] == {"ch:5": 1, "ch:6": 2, "ch:7": 1}
+        assert not at.exception
 
-        # Add the first stream (default picker selection = CH-5) -> plot 1.
-        at.button(key="upicker_add_btn").click().run()
-        assert at.session_state["explore_plot_of"] == {"ch:5": 1}
-        assert at.session_state["explore_plots"] == [1]
 
-        # Add a plot -> it becomes the target.
-        at.button(key="btn_add_plot").click().run()
-        assert at.session_state["explore_plots"] == [1, 2]
-        assert at.session_state["explore_target_plot"] == 2
+def test_a_stream_moves_to_another_plot_and_back_to_its_own():
+    with ExitStack() as stack:
+        at = _page(stack, [_DT5, _DT6], {"ch:5": 1, "ch:6": 2})
+        at.selectbox(key="move_ch_6").select("With TSS").run()
+        assert at.session_state["explore_plot_of"] == {"ch:5": 1, "ch:6": 1}
 
-        # Add the second stream -> lands in plot 2.
-        at.selectbox(key="upicker_trace_select").set_value(
-            "Campaign A › Effluent / COD (EQ6)"
-        ).run()
-        at.button(key="upicker_add_btn").click().run()
+        at.selectbox(key="move_ch_6").select("Its own plot").run()
+        assert at.session_state["explore_plot_of"] == {"ch:5": 1, "ch:6": 2}
+        assert not at.exception
+
+
+def test_a_plot_goes_when_its_last_stream_leaves_and_no_stream_is_lost():
+    """Plots are not made or deleted by hand: moving the last stream out removes one."""
+    with ExitStack() as stack:
+        graph = record_graph(stack)
+        at = _page(stack, [_DT5, _DT6], {"ch:5": 1, "ch:6": 2})
+        assert {s["pane"] for s in graph["canvas"]["series"]} == {1, 2}
+        at.selectbox(key="move_ch_6").select("With TSS").run()
+        assert [(s["key"], s["pane"]) for s in graph["canvas"]["series"]] == [("ch:5", 1), ("ch:6", 1)]
+        assert not at.exception
+
+
+def test_streams_that_read_the_same_are_told_apart():
+    """A dropdown hands back the chosen text, so two equal choices would both mean the
+    first: the second stream could never be plotted, nor the second plot chosen."""
+    twin = {**_trace(7, "EQ5", "TSS"), "tag_name": None}
+    away = {**_trace(8, "EQ8", "TSS"), "sampling_point_label": "Influent"}
+    with ExitStack() as stack:
+        at = _page(stack, [_DT5, twin])
+        _pick(at, "CH-7")
+        assert at.session_state["explore_active_channels"] == [7]
+    with ExitStack() as stack:
+        at = _page(stack, [_DT5, away, _DT6], {"ch:5": 1, "ch:8": 2, "ch:6": 3})
+        at.selectbox(key="move_ch_6").select("With TSS, Influent").run()
         assert at.session_state["explore_plot_of"]["ch:6"] == 2
-        assert not at.exception
-
-
-def test_per_chip_move_control_reassigns_stream():
-    with ExitStack() as stack:
-        _patches(stack)
-        at = AppTest.from_file(HARNESS)
-        at.session_state["explore_start"] = date(2026, 5, 1)
-        at.session_state["explore_end"] = date(2026, 5, 8)
-        # Two channels, both in plot 1; a second (empty) plot exists.
-        at.session_state["explore_active_channels"] = [5, 6]
-        at.session_state["explore_channel_meta"] = {5: _DT5, 6: _DT6}
-        at.session_state["explore_plots"] = [1, 2]
-        at.session_state["explore_next_plot_id"] = 3
-        at.session_state["explore_plot_of"] = {"ch:5": 1, "ch:6": 1}
-        at.run()
-
-        # Move CH-6 to Plot 2 via its chip selectbox.
-        at.selectbox(key="move_ch_6").set_value("Plot 2").run()
-        assert at.session_state["explore_plot_of"]["ch:6"] == 2
-        assert at.session_state["explore_plot_of"]["ch:5"] == 1
-        assert not at.exception
-
-
-def test_delete_plot_badge_reassigns_its_streams_to_first_plot():
-    with ExitStack() as stack:
-        _patches(stack)
-        at = AppTest.from_file(HARNESS)
-        at.session_state["explore_start"] = date(2026, 5, 1)
-        at.session_state["explore_end"] = date(2026, 5, 8)
-        at.session_state["explore_active_channels"] = [5, 6]
-        at.session_state["explore_channel_meta"] = {5: _DT5, 6: _DT6}
-        at.session_state["explore_plots"] = [1, 2]
-        at.session_state["explore_next_plot_id"] = 3
-        at.session_state["explore_plot_of"] = {"ch:5": 1, "ch:6": 2}
-        at.run()
-
-        # Delete Plot 2 via its badge ✕ — the plot is removed and its stream
-        # (CH-6) falls back to the first remaining plot (not deleted).
-        at.button(key="delplot_2").click().run()
-        assert at.session_state["explore_plots"] == [1]
-        assert at.session_state["explore_plot_of"]["ch:6"] == 1
-        assert 6 in at.session_state["explore_active_channels"]
-        assert not at.exception

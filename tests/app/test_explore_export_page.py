@@ -194,7 +194,8 @@ def test_changing_date_or_active_channels_invalidates_stale_export_zip():
         assert "explore_export_zip" in at.session_state
 
         # Changing explore_start must invalidate the stale export zip.
-        at.date_input(key="explore_start").set_value(date(2026, 5, 2)).run()
+        at.session_state["explore_start"] = date(2026, 5, 2)
+        at.run()
         assert not at.exception
         assert "explore_export_zip" not in at.session_state
 
