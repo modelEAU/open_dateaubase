@@ -21,7 +21,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 
-# Liveness/readiness paths — hit on a timer by Docker/nginx, carry no signal.
+# Liveness/readiness paths — hit on a timer by Docker or the deploy, carry no signal.
 _SKIP_PATHS = frozenset({"/", "/api/v1/health"})
 
 

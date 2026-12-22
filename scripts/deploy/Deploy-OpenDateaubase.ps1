@@ -7,8 +7,8 @@
 .DESCRIPTION
     Installs Python 3.13 via uv, sets up the REST API and Streamlit app as
     auto-starting Windows Services (via WinSW), the table importer as a Windows
-    Scheduled Task, and nginx as a TLS-terminating reverse proxy service
-    (self-signed cert, generated on first deploy and reused thereafter).
+    Scheduled Task, and Caddy as the HTTPS reverse proxy, the only service other
+    machines can reach. Caddy uses the certificate you give it, or makes its own.
 
     Re-running the script is safe: existing services are replaced, including those
     an earlier version of this script installed with NSSM.
@@ -24,8 +24,8 @@
 .PARAMETER Environment
     Target environment: 'staging' or 'production'. Drives the defaults for
     LogDir, EnvFile and the listening ports, and namespaces every Windows
-    service / scheduled task / nginx prefix so the two tiers can coexist on
-    one host (production: 80/8000/8501, staging: 8080/8010/8511).
+    service / scheduled task so the two tiers can coexist on one host
+    (production: 443/80/8000/8501, staging: 8443/8080/8010/8511).
 
 .PARAMETER LogDir
     Centralised log directory. Defaults to C:\Logs\open_dateaubase\<environment>.
@@ -49,9 +49,6 @@
 .PARAMETER UvPath
     Full path to uv.exe. Auto-detected or installed if omitted.
 
-.PARAMETER NginxPath
-    Full path to nginx.exe. Auto-detected or installed if omitted.
-
 .PARAMETER ApiPort
     Port for the FastAPI/uvicorn service (default: 8000).
 
@@ -59,17 +56,29 @@
     Port for the Streamlit app (default: 8501).
 
 .PARAMETER ProxyPort
-    Port nginx listens on for browser traffic (default: 80).
+    Port the proxy serves HTTPS on (default: production 443, staging 8443).
+
+.PARAMETER HttpPort
+    Port on which the proxy redirects http:// addresses to HTTPS (default:
+    production 80, staging 8080).
 
 .PARAMETER SslCommonName
-    Hostname or IP the self-signed TLS cert is issued for (defaults to this
-    machine's hostname). Set this to whatever address browsers actually use to
-    reach the box (e.g. its LAN/public IP) so the cert matches, e.g.
-    -SslCommonName 203.0.113.10.
+    Every name and IP address browsers use to reach this machine, the main one
+    first: invitation links start with it. The proxy does not answer to others.
+    Defaults to PROXY_NAMES in the .env file, or else to this machine's names and
+    IPv4 addresses. Example: -SslCommonName data.example.org, 203.0.113.10
+
+.PARAMETER CertPath
+    PEM file with the certificate your institution issued, followed by any
+    intermediate certificates. Needs -KeyPath. Without it the proxy uses
+    PROXY_TLS from the .env file, or else a certificate it makes and renews itself.
+
+.PARAMETER KeyPath
+    PEM file with the certificate's private key, without a passphrase.
 
 .PARAMETER LogViewerPort
-    Local port OpenObserve (the log viewer) binds to on 127.0.0.1; exposed only
-    through nginx at /logs/ (default: production 5080, staging 5090).
+    Local port OpenObserve (the log viewer) binds to on 127.0.0.1; at /logs/,
+    never through the proxy (default: production 5080, staging 5090).
 
 .PARAMETER ServiceUser
     Windows account to run services under (default: LocalSystem).
@@ -87,11 +96,11 @@
     Do not register/update the importer Scheduled Task.
 
 .PARAMETER SkipProxy
-    Do not deploy/update the nginx proxy service.
+    Do not deploy/update the proxy service.
 
 .PARAMETER SkipDocs
     Do not build/update the MkDocs documentation site (served statically at
-    /docs/ via nginx; rebuilt once per deploy with 'mkdocs build', not a
+    /docs/ by the proxy; rebuilt once per deploy with 'mkdocs build', not a
     long-running service).
 
 .PARAMETER SkipLogViewer
@@ -158,15 +167,17 @@ param(
     [int]$ImporterExecutionTimeLimitMinutes = -1,
 
     [string]$UvPath          = '',
-    [string]$NginxPath       = '',
 
     # Ports default to the environment profile when omitted
-    # (production: 80/8000/8501, staging: 8080/8010/8511).
+    # (production: 443/80/8000/8501, staging: 8443/8080/8010/8511).
     [string]$ApiPort         = '',
     [string]$AppPort         = '',
     [string]$ProxyPort       = '',
+    [string]$HttpPort        = '',
     [string]$LogViewerPort   = '',
-    [string]$SslCommonName   = '',
+    [string[]]$SslCommonName = @(),
+    [string]$CertPath        = '',
+    [string]$KeyPath         = '',
 
     [string]$ServiceUser     = 'LocalSystem',
     [string]$ServicePassword = '',
@@ -210,6 +221,7 @@ if ([string]::IsNullOrWhiteSpace($EnvFile))   { $EnvFile   = Join-Path $InstallD
 if ([string]::IsNullOrWhiteSpace($ApiPort))       { $ApiPort       = $envProfile.ApiPort }
 if ([string]::IsNullOrWhiteSpace($AppPort))       { $AppPort       = $envProfile.AppPort }
 if ([string]::IsNullOrWhiteSpace($ProxyPort))     { $ProxyPort     = $envProfile.ProxyPort }
+if ([string]::IsNullOrWhiteSpace($HttpPort))      { $HttpPort      = $envProfile.HttpPort }
 if ([string]::IsNullOrWhiteSpace($LogViewerPort)) { $LogViewerPort = $envProfile.LogViewerPort }
 
 # The .env file is only required when deploying the API (it carries DB_*).
@@ -227,6 +239,26 @@ if (-not $Uninstall -and -not $SkipImporter) {
     }
 }
 
+# The proxy's names and certificate, and the address users open. What a flag does
+# not say comes from the .env file, so that it need not be repeated at each deploy.
+if (-not $Uninstall) {
+    $settings = if (Test-Path $EnvFile -PathType Leaf) { Import-EnvFile -Path $EnvFile } else { @{} }
+
+    $proxyNames = if ($SslCommonName) { $SslCommonName } elseif ($settings['PROXY_NAMES']) { $settings['PROXY_NAMES'] } else { Get-MachineName }
+    $proxyNames = @($proxyNames -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+
+    if ([bool]$CertPath -ne [bool]$KeyPath) { throw '-CertPath and -KeyPath go together.' }
+    foreach ($file in $CertPath, $KeyPath) {
+        if ($file -and -not (Test-Path $file -PathType Leaf)) { throw "Certificate file not found: $file" }
+    }
+    $proxyTls = if ($CertPath) { '"{0}" "{1}"' -f (Resolve-Path $CertPath).Path, (Resolve-Path $KeyPath).Path }
+                elseif ($settings['PROXY_TLS']) { $settings['PROXY_TLS'] }
+                else { 'internal' }
+
+    $publicUrl = "https://$($proxyNames[0])$(if ($ProxyPort -ne '443') { ":$ProxyPort" })"
+    if ($settings['APP_PUBLIC_URL']) { $publicUrl = $settings['APP_PUBLIC_URL'].TrimEnd('/') }
+}
+
 # Service / task names — namespaced per environment so staging and production
 # never collide on a shared host.
 $SVC_API        = "OpenDateaubase-$tag-API"
@@ -240,13 +272,12 @@ $TASK_LOGROTATE = "OpenDateaubase-$tag-LogRotate"
 $CMD_PATH       = Join-Path $scriptDir "run-importer-$Environment.cmd"
 $FW_PROXY       = "OpenDateaubase-$tag-Proxy"
 
-# Built once per deploy via 'mkdocs build', served statically by nginx at
+# Built once per deploy via 'mkdocs build', served statically by the proxy at
 # /docs/ (namespaced per environment so staging/production can share InstallDir).
 $SiteDir        = Join-Path $InstallDir "docs_site\$Environment"
 
-# Per-environment nginx prefix dir (own conf/logs/temp) so two proxies on one
-# host do not overwrite each other's configuration.
-$nginxRoot      = Join-Path $InstallDir "tools\nginx\$Environment"
+# The proxy's own certificate authority and what it issued, private keys included.
+$proxyDataDir   = Join-Path $InstallDir "data\caddy\$Environment"
 
 # WinSW and each service's configuration file.
 $serviceDir     = Join-Path $InstallDir "data\services\$Environment"
@@ -267,7 +298,7 @@ Write-Step "  Environment: $Environment"
 Write-Step "  InstallDir : $InstallDir"
 Write-Step "  LogDir     : $LogDir"
 Write-Step "  EnvFile    : $EnvFile"
-Write-Step "  Ports      : proxy=$ProxyPort  api=$ApiPort  app=$AppPort"
+Write-Step "  Ports      : proxy=$ProxyPort (http $HttpPort)  api=$ApiPort  app=$AppPort"
 Write-Step "  Importer   : $(if ($SkipImporter) { '(skipped)' } else { "$ImporterConfig (every $ImporterIntervalMinutes min)" })"
 Write-Step '================================================='
 
@@ -332,16 +363,11 @@ $serviceParams = @{
 }
 
 # ---------------------------------------------------------------------------
-# Step 5: Locate / install nginx
+# Step 5: Install Caddy
 # ---------------------------------------------------------------------------
 
 if (-not $SkipProxy) {
-    Write-Step "Locating nginx (prefix: $nginxRoot)..."
-    $nginxExe = Find-Nginx -NginxPath $NginxPath -NginxRoot $nginxRoot
-    if (-not $nginxExe) {
-        $nginxExe = Install-PinnedTool -Name nginx -InstallDir $InstallDir -DestDir $nginxRoot
-    }
-    Write-Step "nginx found: $nginxExe" -Success
+    $caddyExe = Install-PinnedTool -Name caddy -InstallDir $InstallDir
 }
 
 # ---------------------------------------------------------------------------
@@ -384,6 +410,8 @@ if (-not $SkipApp) {
         # uvicorn binds IPv4-only, so each call stalls ~2s on the dead IPv6 attempt
         # before falling back. Measured localhost=~2085ms vs 127.0.0.1=~35ms/call.
         API_BASE_URL     = "http://127.0.0.1:$ApiPort/api/v1"
+        # Invitation links start with it.
+        APP_PUBLIC_URL   = $publicUrl
         PYTHONUNBUFFERED = '1'
     }
 
@@ -399,11 +427,11 @@ if (-not $SkipApp) {
 
     Start-ManagedService -ServiceName $SVC_APP
     # Streamlit can take a moment to bind; give it a softer check
-    Write-Step "Streamlit app started (access via http://localhost:$AppPort once proxy is up)." -Success
+    Write-Step "Streamlit app started (access via $publicUrl once the proxy is up)." -Success
 }
 
 # ---------------------------------------------------------------------------
-# Step 8b: Build MkDocs documentation site (static, served by nginx)
+# Step 8b: Build MkDocs documentation site (static, served by the proxy)
 # ---------------------------------------------------------------------------
 #
 # Previously ran as a long-lived 'mkdocs serve' service. Its on_pre_build
@@ -428,7 +456,7 @@ if (-not $SkipDocs) {
     } finally {
         Pop-Location
     }
-    Write-Step "Docs built to $SiteDir (access via http://localhost:$ProxyPort/docs/ once proxy is up)." -Success
+    Write-Step "Docs built to $SiteDir (access via $publicUrl/docs/ once the proxy is up)." -Success
 }
 
 # ---------------------------------------------------------------------------
@@ -485,12 +513,11 @@ if (-not $SkipImporter) {
 
 # ---------------------------------------------------------------------------
 # Step 10: Deploy log viewer (OpenObserve) + log shipper (Vector)
-#          Placed before nginx so the /logs/ route is always consistent.
 # ---------------------------------------------------------------------------
 
 if (-not $SkipLogViewer) {
     # The log stack is auxiliary: wrap the whole block so any failure (download,
-    # service start, config) warns and continues — the core app + nginx proxy
+    # service start, config) warns and continues — the core app + proxy
     # must still deploy. Use -SkipLogViewer to opt out entirely.
     try {
     Write-Step 'Deploying log viewer (OpenObserve) + shipper (Vector)...'
@@ -524,7 +551,7 @@ if (-not $SkipLogViewer) {
     )
     Remove-Item $oldCredFile -Force -ErrorAction SilentlyContinue
 
-    # --- OpenObserve (UI + store + search), bound to localhost, behind nginx /logs/
+    # --- OpenObserve (UI + store + search), reachable from this machine only
     $ooExe = Install-PinnedTool -Name openobserve -InstallDir $InstallDir
 
     $ooDataDir = Join-Path $InstallDir "data\openobserve\$Environment"
@@ -543,7 +570,7 @@ if (-not $SkipLogViewer) {
         -Application     $ooExe `
         -AppDirectory    (Split-Path $ooExe) `
         -DisplayName     "open_datEAUbase Log Viewer ($tag)" `
-        -Description     "OpenObserve log viewer for open_datEAUbase ($Environment; localhost:$LogViewerPort behind nginx /logs/)" `
+        -Description     "OpenObserve log viewer for open_datEAUbase ($Environment; http://localhost:$LogViewerPort/logs/, this machine only)" `
         -LogPath         (Join-Path $LogDir 'logviewer') `
         -AppEnvironment  $ooEnv `
         -EnvironmentFile $logViewerEnv
@@ -595,55 +622,49 @@ if (-not $SkipLogViewer) {
         }
     }
 
-    Write-Step "Log viewer ready at http://localhost:$ProxyPort/logs/ (credentials: $logViewerEnv)" -Success
+    Write-Step "Log viewer ready at http://localhost:$LogViewerPort/logs/, on this machine only (credentials: $logViewerEnv)" -Success
     } catch {
         Write-Step "Log stack setup failed ($_). Continuing without it — core app + proxy are unaffected. Inspect $LogDir\logviewer\stderr.log; re-run to retry or pass -SkipLogViewer." -Warn
     }
 }
 
 # ---------------------------------------------------------------------------
-# Step 11: Deploy nginx reverse proxy service
+# Step 11: Deploy the reverse proxy (Caddy)
 # ---------------------------------------------------------------------------
 
 if (-not $SkipProxy) {
-    Write-Step 'Deploying nginx reverse proxy...'
-    $nginxDir = Split-Path -Parent $nginxExe
+    Write-Step 'Deploying the Caddy reverse proxy...'
+    New-Item -ItemType Directory -Path $proxyDataDir -Force | Out-Null
+    Protect-SecretPath -Path $proxyDataDir -ServiceUser $ServiceUser -ServiceRights Modify
 
-    # Holds the private key.
-    $sslDir = Join-Path $nginxDir 'ssl'
-    New-Item -ItemType Directory -Path $sslDir -Force | Out-Null
-    Protect-SecretPath -Path $sslDir -ServiceUser $ServiceUser
-
-    $sslCn = if ([string]::IsNullOrWhiteSpace($SslCommonName)) { hostname } else { $SslCommonName }
-    $cert  = New-SelfSignedNginxCert -CertDir $sslDir -CommonName $sslCn
-
-    Write-NginxConf `
-        -NginxDir      $nginxDir `
-        -ApiPort       $ApiPort `
-        -AppPort       $AppPort `
-        -ProxyPort     $ProxyPort `
-        -LogDir        $LogDir `
-        -CertPath      $cert.CertPath `
-        -KeyPath       $cert.KeyPath `
-        -DocsSiteDir   $(if (-not $SkipDocs) { $SiteDir } else { '' }) `
-        -LogViewerPort $(if (-not $SkipLogViewer) { $LogViewerPort } else { '' })
-
+    $caddyfile = Join-Path $scriptDir 'caddy\Caddyfile'
     Install-ManagedService @serviceParams `
         -ServiceName     $SVC_PROXY `
-        -Application     $nginxExe `
-        -AppParameters   "-p `"$nginxDir`"" `
-        -AppDirectory    $nginxDir `
-        -DisplayName     "open_datEAUbase Proxy - nginx ($tag)" `
-        -Description     "nginx reverse proxy for open_datEAUbase ($Environment; port $ProxyPort → Streamlit / API, TLS via self-signed cert)" `
-        -LogPath         (Join-Path $LogDir 'nginx')
+        -Application     $caddyExe `
+        -AppParameters   "run --config `"$caddyfile`"" `
+        -AppDirectory    (Split-Path $caddyExe) `
+        -DisplayName     "open_datEAUbase Proxy ($tag)" `
+        -Description     "Caddy reverse proxy for open_datEAUbase ($Environment; HTTPS on port $ProxyPort → Streamlit / API)" `
+        -LogPath         (Join-Path $LogDir 'proxy') `
+        -AppEnvironment  (Get-ProxyEnvironment -Names $proxyNames -Tls $proxyTls `
+            -HttpsPort $ProxyPort -HttpPort $HttpPort -ApiPort $ApiPort -AppPort $AppPort `
+            -DataDir $proxyDataDir -DocsDir $SiteDir)
+
+    # Earlier versions used nginx, and kept its private key here.
+    $oldNginx = Join-Path $InstallDir "tools\nginx\$Environment"
+    if (Test-Path $oldNginx) {
+        Invoke-WithRetry { Remove-Item $oldNginx -Recurse -Force }
+        Write-Step "Removed nginx: $oldNginx" -Success
+    }
 
     Start-ManagedService -ServiceName $SVC_PROXY
-    Assert-ServiceHealthy -Url "https://127.0.0.1:$ProxyPort/" -TimeoutSec 30 -SkipCertCheck
+    try {
+        Assert-ServiceHealthy -Url "https://127.0.0.1:$ProxyPort/" -TimeoutSec 30 -SkipCertCheck
+    } catch {
+        throw "$_ The proxy's log is in $LogDir\proxy\. Another program may use port $ProxyPort or $HttpPort, or the certificate may be unreadable."
+    }
 
-    # nginx binds 0.0.0.0 so it's reachable on the LAN once the firewall allows
-    # it; without this rule the default inbound-block policy only lets
-    # localhost traffic through.
-    Set-AppFirewallRule -DisplayName $FW_PROXY -Port $ProxyPort
+    Set-AppFirewallRule -DisplayName $FW_PROXY -Port $ProxyPort, $HttpPort
 }
 
 # ---------------------------------------------------------------------------
@@ -665,16 +686,16 @@ if (-not $SkipApp) {
     $rows += [pscustomobject]@{ Component='App';      Type='Windows Service';     Name=$SVC_APP;     Status=${s}?.Status; URL="http://localhost:$AppPort/" }
 }
 if (-not $SkipDocs) {
-    $rows += [pscustomobject]@{ Component='Docs';     Type='Static site (mkdocs build)'; Name=$SiteDir;    Status='n/a'; URL="http://localhost:$ProxyPort/docs/" }
+    $rows += [pscustomobject]@{ Component='Docs';     Type='Static site (mkdocs build)'; Name=$SiteDir;    Status='n/a'; URL="$publicUrl/docs/" }
 }
 if (-not $SkipProxy) {
     $s = Get-Service $SVC_PROXY -ErrorAction SilentlyContinue
-    $rows += [pscustomobject]@{ Component='Proxy';    Type='Windows Service';     Name=$SVC_PROXY;   Status=${s}?.Status; URL="http://localhost:$ProxyPort/" }
+    $rows += [pscustomobject]@{ Component='Proxy';    Type='Windows Service';     Name=$SVC_PROXY;   Status=${s}?.Status; URL="$publicUrl/" }
 }
 if (-not $SkipLogViewer) {
     $sv = Get-Service $SVC_LOGVIEW -ErrorAction SilentlyContinue
     $ss = Get-Service $SVC_LOGSHIP -ErrorAction SilentlyContinue
-    $rows += [pscustomobject]@{ Component='LogViewer'; Type='Windows Service';    Name=$SVC_LOGVIEW; Status=${sv}?.Status; URL="http://localhost:$ProxyPort/logs/" }
+    $rows += [pscustomobject]@{ Component='LogViewer'; Type='Windows Service';    Name=$SVC_LOGVIEW; Status=${sv}?.Status; URL="http://localhost:$LogViewerPort/logs/" }
     $rows += [pscustomobject]@{ Component='LogShip';   Type='Windows Service';    Name=$SVC_LOGSHIP; Status=${ss}?.Status; URL='(ships to LogViewer)' }
 }
 if (-not $SkipImporter) {
@@ -692,13 +713,16 @@ if (-not $SkipLogViewer) {
 }
 if (-not $SkipProxy) {
     Write-Host ''
-    Write-Host "  Open in browser: https://$(hostname)/ (self-signed cert — browser will warn)" -ForegroundColor Green
+    Write-Host "  Open in browser: $publicUrl/" -ForegroundColor Green
     if (-not $SkipDocs) {
-        Write-Host "  Documentation  : https://$(hostname)/docs/" -ForegroundColor Green
+        Write-Host "  Documentation  : $publicUrl/docs/" -ForegroundColor Green
     }
-    if (-not $SkipLogViewer) {
-        Write-Host "  Inspect logs   : https://$(hostname)/logs/" -ForegroundColor Green
+    if ($proxyTls -eq 'internal') {
+        Write-Host "  Browsers warn about the certificate until they trust $proxyDataDir\pki\authorities\local\root.crt" -ForegroundColor Yellow
     }
+}
+if (-not $SkipLogViewer) {
+    Write-Host "  Inspect logs   : http://localhost:$LogViewerPort/logs/ (on this machine only)" -ForegroundColor Green
 }
 if (-not $SkipImporter) {
     Write-Host ''

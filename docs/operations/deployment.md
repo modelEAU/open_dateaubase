@@ -10,7 +10,7 @@ On the Windows Server, install before running any script:
 
 The deploy downloads everything else itself, in fixed versions whose SHA-256 it checks
 before installing them under `<InstallDir>\tools`: uv (unless it is already installed),
-WinSW (runs the programs as Windows services), nginx, OpenObserve and Vector.
+WinSW (runs the programs as Windows services), Caddy, OpenObserve and Vector.
 To update one, change its version, URL and hash in `scripts/deploy/DeployHelpers.psm1`.
 
 Clone the repository to your target machine (e.g. `C:\open_dateaubase`).
@@ -27,7 +27,8 @@ which means staging and production are isolated from each other.
 | Setting | `staging` | `production` |
 |---|---|---|
 | Database name | `open_dateaubase_staging` | `open_dateaubase_production` |
-| Browser (proxy) port | `8080` | `80` |
+| HTTPS port (browsers) | `8443` | `443` |
+| HTTP port (redirects to HTTPS) | `8080` | `80` |
 | API port | `8010` | `8000` |
 | App port | `8511` | `8501` |
 | Log viewer port (localhost) | `5090` | `5080` |
@@ -35,10 +36,10 @@ which means staging and production are isolated from each other.
 | Importer task | `OpenDateaubase-Staging-Importer` | `OpenDateaubase-Production-Importer` |
 | Log directory | `C:\Logs\open_dateaubase\staging` | `C:\Logs\open_dateaubase\production` |
 | Env file (default) | `<InstallDir>\.env.staging` | `<InstallDir>\.env.production` |
-| nginx prefix | `<InstallDir>\tools\nginx\staging` | `<InstallDir>\tools\nginx\production` |
+| Proxy's data | `<InstallDir>\data\caddy\staging` | `<InstallDir>\data\caddy\production` |
 
 Any derived value can be overridden with its explicit flag (`-DatabaseName`,
-`-LogDir`, `-EnvFile`, `-ApiPort`, `-AppPort`, `-ProxyPort`).
+`-LogDir`, `-EnvFile`, `-ApiPort`, `-AppPort`, `-ProxyPort`, `-HttpPort`).
 
 The profile table lives in one place — `scripts/deploy/EnvironmentProfiles.psm1`.
 Add a tier (e.g. a `dev` tier allowed to load seed data) there and in the
@@ -46,7 +47,7 @@ Add a tier (e.g. a `dev` tier allowed to load seed data) there and in the
 
 > **One environment per host is recommended.** Co-tenanting staging and
 > production on a single box is *supported* (names, ports, log dirs and the
-> nginx prefix are all environment-scoped, so they will not collide) but not
+> proxy's data are all environment-scoped, so they will not collide) but not
 > encouraged — a staging mistake should not share a host with production.
 
 Create each environment's `.env` file from `.env.example` before deploying its
@@ -134,18 +135,18 @@ config.
 
 - `OpenDateaubase-Production-API` — FastAPI on 127.0.0.1:8000; logs → `C:\Logs\open_dateaubase\production\api\`
 - `OpenDateaubase-Production-App` — Streamlit on 127.0.0.1:8501; logs → `C:\Logs\open_dateaubase\production\app\`
-- `OpenDateaubase-Production-Proxy` — nginx reverse proxy on port 80
-- `OpenDateaubase-Production-LogViewer` — OpenObserve log viewer on localhost:5080, exposed via nginx at `/logs/`
+- `OpenDateaubase-Production-Proxy` — Caddy, the HTTPS reverse proxy, on port 443; port 80 redirects to it
+- `OpenDateaubase-Production-LogViewer` — OpenObserve log viewer on this machine only, at `http://localhost:5080/logs/`
 - `OpenDateaubase-Production-LogShip` — Vector, tails the log directory and ships to the viewer
 - `OpenDateaubase-Production-Importer` — Scheduled Task running the table importer every N minutes
 - `OpenDateaubase-Production-LogRotate` — daily 02:00 task that gzips importer logs over 10 MB
 
-(For `staging`, substitute `Staging` and ports 8080/8010/8511, log viewer 5090.)
+(For `staging`, substitute `Staging` and ports 8443/8080/8010/8511, log viewer 5090.)
 
 Only the proxy can be reached from other machines.
 
 Skip the log viewer with `-SkipLogViewer`. See
-[log-inspection.md](log-inspection.md) for the `/logs/` UI, credentials and the
+[log-inspection.md](log-inspection.md) for how to open it, credentials and the
 retention knob.
 
 **To redeploy only one component** (e.g. after updating the API):
@@ -166,6 +167,43 @@ retention knob.
     -Uninstall
 ```
 
+### Names and certificate
+
+The proxy answers only to the names and IP addresses it knows; others get a connection
+error. By default it takes the machine's own names and IPv4 addresses. Set these in the
+environment's `.env` file, then run the deploy again:
+
+| Setting | Holds | Flag for one deploy |
+|---|---|---|
+| `PROXY_NAMES` | Every name and address browsers use, separated by commas, the main one first | `-SslCommonName` |
+| `PROXY_TLS` | The certificate, one of the three below | `-CertPath` and `-KeyPath` |
+| `APP_PUBLIC_URL` | The address invitation links start with, if not the first name | |
+
+- **From your institution's CA (recommended).** Set `PROXY_TLS` to the paths of two PEM
+  files, with `/` and no spaces: `C:/certs/cert.pem C:/certs/key.pem`. The first holds the
+  certificate followed by the intermediate ones, the second its key without a passphrase.
+  Let only Administrators, SYSTEM and the service account read the key. After renewing
+  the certificate, replace the files and restart the Proxy service.
+- **From Let's Encrypt.** Set `PROXY_TLS` to an e-mail address. Production only, and the
+  internet must reach the server on ports 80 and 443 under its public name.
+- **Its own (the default).** Caddy issues the certificate and renews it. Browsers warn
+  until they trust Caddy's root certificate,
+  `<InstallDir>\data\caddy\<environment>\pki\authorities\local\root.crt`. Install it on
+  the client machines as a trusted root, by group policy for instance. Never copy
+  `root.key`, which is beside it.
+
+The proxy adds `Strict-Transport-Security`, so a browser that trusts the certificate uses
+only HTTPS for that name from then on, on every port. On a host that serves both
+environments, open staging as `https://<name>:8443`.
+
+> **Updating an installation that used nginx:** run the deploy again, without
+> `-NginxPath`, which no longer exists. It replaces nginx and deletes
+> `tools\nginx\<environment>` with its private key; if you passed your own `-NginxPath`,
+> delete that copy yourself. Addresses change: production moves from `https://<host>:80` to
+> `https://<host>`, staging from `https://<host>:8080` to `https://<host>:8443`. Open port
+> 443 in any firewall between the server and its users. `/logs/` is no longer
+> reachable from other machines.
+
 ### Where the secrets are
 
 No password or token is written to a service's configuration, the registry or a command
@@ -177,7 +215,7 @@ run under can open them (edit them from an elevated editor):
 | `<InstallDir>\.env.<environment>` | The database password, `APP_AUTH_SECRET` and the other settings; the API reads it when it starts |
 | `<InstallDir>\data\secrets\<environment>\importer-token.txt` | The importer's copy of `API_SERVICE_TOKEN` |
 | `<InstallDir>\data\secrets\<environment>\logviewer.env` | The log viewer's user and password |
-| `<InstallDir>\tools\nginx\<environment>\ssl\key.pem` | The proxy's private key |
+| `<InstallDir>\data\caddy\<environment>\` | The keys of the certificates the proxy makes or gets by itself |
 
 After changing the `.env` file, restart the API service. After changing
 `API_SERVICE_TOKEN` or the `LOGVIEWER_*` values, run the deploy again: it writes the
@@ -220,7 +258,7 @@ All logs for an environment are centralised on disk under its
 C:\Logs\open_dateaubase\production\
   api\       stdout.log  stderr.log
   app\       stdout.log  stderr.log
-  nginx\     stdout.log  stderr.log  access.log  error.log
+  proxy\     stdout.log  stderr.log
   importer\  stdout.log  stderr.log
   logviewer\ stdout.log  stderr.log
   logship\   stdout.log  stderr.log
@@ -235,7 +273,7 @@ C:\Logs\open_dateaubase\production\
 
 These on-disk logs are also indexed for **browser-based search** by the
 OpenObserve log viewer (the Vector shipper tails this tree and forwards every
-line). Open `http://<host>/logs/` to search/filter instead of RDP-ing in — see
+line). It opens on the server itself, at `http://localhost:5080/logs/` — see
 [log-inspection.md](log-inspection.md). The viewer is local to the box; logs are
 still not pushed to any third party.
 

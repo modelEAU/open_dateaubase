@@ -62,7 +62,9 @@ docs/reference/api/openapi.json
 data
 tools
 !/tools/
-# What the Windows deploy downloads and writes there, nginx's private key included
+# What the Windows deploy downloads and writes there
+/tools/caddy/
+# An earlier version's proxy, private key included
 /tools/nginx/
 /tools/openobserve/
 /tools/uv/

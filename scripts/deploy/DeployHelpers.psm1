@@ -91,11 +91,12 @@ $script:PinnedTools = @{
         Sha256  = '224bc2a25e9a7897cd465fa77e1e042d8fe317e48ab45c6f8ae1f15452f8f99a'
         Exe     = 'WinSW-x64.exe'
     }
-    nginx = @{
-        Version = '1.30.9'
-        Url     = 'https://nginx.org/download/nginx-1.30.9.zip'
-        Sha256  = 'db2abd0f1a9fcee92a07ecaeb929a721fe40efe1171ea8cecb3317297791559a'
-        Exe     = 'nginx.exe'
+    # The version docker-compose.proxy.yml runs.
+    caddy = @{
+        Version = '2.11.9'
+        Url     = 'https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_windows_amd64.zip'
+        Sha256  = 'ad93112d335ee687100c4c9f11bced16ca590377976b7fe7883882b9e797e472'
+        Exe     = 'caddy.exe'
     }
     # OpenObserve and Vector: the versions docker-compose.logs.yml runs.
     openobserve = @{
@@ -164,12 +165,13 @@ function Protect-SecretPath {
     <#
     .SYNOPSIS
         Restricts a file or folder to SYSTEM and Administrators (full control)
-        and the service account (read). Permissions inherited from the parent
-        folder are dropped; what is inside a folder inherits these.
+        and the service account (read, or -ServiceRights). Permissions inherited
+        from the parent folder are dropped; what is inside a folder inherits these.
     #>
     param(
         [Parameter(Mandatory)] [string]$Path,
-        [string]$ServiceUser = 'LocalSystem'
+        [string]$ServiceUser = 'LocalSystem',
+        [string]$ServiceRights = 'ReadAndExecute'
     )
     $item = Get-Item -LiteralPath $Path -Force
     if ($item.PSIsContainer) {
@@ -187,7 +189,7 @@ function Protect-SecretPath {
         @{ Identity = [System.Security.Principal.SecurityIdentifier]'S-1-5-32-544'; Rights = 'FullControl' }
     )
     if ($ServiceUser -ne 'LocalSystem') {
-        $grants += @{ Identity = [System.Security.Principal.NTAccount]$ServiceUser; Rights = 'ReadAndExecute' }
+        $grants += @{ Identity = [System.Security.Principal.NTAccount]$ServiceUser; Rights = $ServiceRights }
     }
     foreach ($grant in $grants) {
         $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
@@ -419,233 +421,51 @@ function Stop-ManagedService {
 }
 
 # ---------------------------------------------------------------------------
-# nginx
+# Reverse proxy (Caddy)
 # ---------------------------------------------------------------------------
 
-function Find-Nginx {
+function Get-MachineName {
     <#
     .SYNOPSIS
-        Locates nginx.exe inside a per-environment prefix directory.
-    .DESCRIPTION
-        Only an explicit -NginxPath or the env-specific -NginxRoot is consulted;
-        a globally installed nginx on PATH is deliberately ignored so that two
-        environments on one host never share a single nginx.conf / runtime dir.
+        The names and IPv4 addresses other machines may know this one by. The
+        host name comes first.
     #>
-    param([string]$NginxPath = '', [string]$NginxRoot = '')
-    $candidates = @(
-        $NginxPath,
-        $(if ($NginxRoot) { Join-Path $NginxRoot 'nginx.exe' })
-    ) | Where-Object { $_ -and (Test-Path $_) }
-    # @(...) keeps array context so a lone candidate isn't indexed char-wise.
-    if ($candidates) { return @($candidates)[0] }
-    return $null
+    $names = @([Net.Dns]::GetHostName(), [Net.Dns]::GetHostEntry('').HostName)
+    $names += Get-NetIPAddress -AddressFamily IPv4 -AddressState Preferred |
+        Where-Object { $_.IPAddress -notmatch '^(127|169\.254)\.' } |
+        ForEach-Object IPAddress
+    return @($names | ForEach-Object { $_.ToLowerInvariant() } | Select-Object -Unique)
 }
 
-function New-SelfSignedNginxCert {
+function Get-ProxyEnvironment {
     <#
     .SYNOPSIS
-        Generates a self-signed TLS cert (cert.pem + key.pem) for nginx at
-        $CertDir, if one isn't already there.
-    .DESCRIPTION
-        Uses the Windows PKI cmdlets + built-in .NET PEM export only — no
-        openssl or other external tool required. The cert is created in the
-        machine store just long enough to export it, then removed; the PEM
-        files on disk are the only copy nginx (or anyone else) reads.
-        Browsers will show an untrusted-certificate warning for this cert —
-        that's expected for a self-signed staging/internal deployment.
+        The variables scripts/deploy/caddy/Caddyfile reads.
     #>
     param(
-        [Parameter(Mandatory)]
-        [string]$CertDir,
-        [Parameter(Mandatory)]
-        [string]$CommonName,
-        [int]$ValidityYears = 5
+        [Parameter(Mandatory)] [string[]]$Names,
+        [Parameter(Mandatory)] [string]$HttpsPort,
+        [Parameter(Mandatory)] [string]$HttpPort,
+        [Parameter(Mandatory)] [string]$ApiPort,
+        [Parameter(Mandatory)] [string]$AppPort,
+        [Parameter(Mandatory)] [string]$DataDir,
+        [Parameter(Mandatory)] [string]$DocsDir,
+        # 'internal', a certificate and key file, or an e-mail address (Let's Encrypt)
+        [string]$Tls = 'internal'
     )
-    $certPath = Join-Path $CertDir 'cert.pem'
-    $keyPath  = Join-Path $CertDir 'key.pem'
-
-    if ((Test-Path $certPath) -and (Test-Path $keyPath)) {
-        Write-Step "Self-signed cert already present at $CertDir — reusing." -Success
-        return [pscustomobject]@{ CertPath = $certPath; KeyPath = $keyPath }
+    # The Caddyfile always serves 127.0.0.1, and refuses a name that is there twice.
+    $served = @($Names | Where-Object { $_ -ne '127.0.0.1' } | Select-Object -Unique)
+    if (-not $served) { throw 'The proxy needs at least one name other than 127.0.0.1.' }
+    return [ordered]@{
+        PROXY_NAMES      = $served -join ', '
+        PROXY_TLS        = $Tls.Replace('\', '/')
+        PROXY_HTTPS_PORT = $HttpsPort
+        PROXY_HTTP_PORT  = $HttpPort
+        PROXY_API        = "127.0.0.1:$ApiPort"
+        PROXY_APP        = "127.0.0.1:$AppPort"
+        PROXY_DATA_DIR   = $DataDir.Replace('\', '/')
+        PROXY_DOCS_DIR   = $DocsDir.Replace('\', '/')
     }
-
-    Write-Step "Generating self-signed cert for '$CommonName' (valid $ValidityYears years)..."
-    New-Item -ItemType Directory -Path $CertDir -Force | Out-Null
-
-    $cert = New-SelfSignedCertificate `
-        -DnsName           $CommonName `
-        -CertStoreLocation 'Cert:\LocalMachine\My' `
-        -KeyExportPolicy   Exportable `
-        -KeyAlgorithm      RSA `
-        -KeyLength         2048 `
-        -NotAfter          (Get-Date).AddYears($ValidityYears) `
-        -FriendlyName      'open_datEAUbase self-signed (nginx)'
-
-    try {
-        $certPem = "-----BEGIN CERTIFICATE-----`n" +
-            [Convert]::ToBase64String(
-                $cert.Export([Security.Cryptography.X509Certificates.X509ContentType]::Cert),
-                [Base64FormattingOptions]::InsertLineBreaks
-            ) + "`n-----END CERTIFICATE-----"
-
-        # Called via the extension class explicitly: Windows PowerShell 5.1 does
-        # not resolve GetRSAPrivateKey() as an instance-method call on
-        # X509Certificate2 the way pwsh 7 does.
-        $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
-        $keyPem = "-----BEGIN PRIVATE KEY-----`n" +  # gitleaks:allow
-            [Convert]::ToBase64String(
-                $rsa.ExportPkcs8PrivateKey(),
-                [Base64FormattingOptions]::InsertLineBreaks
-            ) + "`n-----END PRIVATE KEY-----"
-
-        Set-Content -Path $certPath -Value $certPem -Encoding ASCII
-        Set-Content -Path $keyPath  -Value $keyPem  -Encoding ASCII
-    } finally {
-        # Exportable private key shouldn't linger in the machine store once
-        # it's on disk as key.pem.
-        Remove-Item -Path "Cert:\LocalMachine\My\$($cert.Thumbprint)" -Force -ErrorAction SilentlyContinue
-    }
-
-    Write-Step "Self-signed cert written to $CertDir." -Success
-    return [pscustomobject]@{ CertPath = $certPath; KeyPath = $keyPath }
-}
-
-function Write-NginxConf {
-    <#
-    .SYNOPSIS
-        Generates nginx.conf pointing logs to $LogDir\nginx\ and writing
-        WebSocket-aware proxy rules for the Streamlit app and FastAPI, with the
-        public server block terminating TLS via a self-signed cert.
-    #>
-    param(
-        [string]$NginxDir,
-        [string]$ApiPort,
-        [string]$AppPort,
-        [string]$ProxyPort,
-        [string]$LogDir,
-        [Parameter(Mandatory)]
-        [string]$CertPath,
-        [Parameter(Mandatory)]
-        [string]$KeyPath,
-        [string]$LogViewerPort = '',
-        [string]$DocsSiteDir = ''
-    )
-    # nginx requires forward slashes in paths
-    $logDirFwd  = $LogDir.Replace('\', '/')
-    $certPathFwd = $CertPath.Replace('\', '/')
-    $keyPathFwd  = $KeyPath.Replace('\', '/')
-
-    # Static MkDocs site (built once per deploy via 'mkdocs build'), exposed
-    # under /docs/. Served directly by nginx rather than proxied to a live
-    # 'mkdocs serve' process — that process's own doc-generation hook writes
-    # into its watched docs_dir, which retriggers its watcher, which rebuilds,
-    # which writes again: an infinite loop that leaked ~24GB over 8 days
-    # before being caught (2026-08-05). No live process means no watcher.
-    $docsBlock = ''
-    if ($DocsSiteDir) {
-        $docsSiteDirFwd = $DocsSiteDir.Replace('\', '/')
-        $docsBlock = @"
-
-        # MkDocs documentation site (static, built by 'mkdocs build')
-        location = /docs { return 301 /docs/; }
-        location /docs/ {
-            alias $docsSiteDirFwd/;
-            try_files `$uri `$uri/ `$uri/index.html =404;
-        }
-"@
-    }
-
-    # Optional OpenObserve log viewer block, exposed under /logs/ (set via
-    # ZO_BASE_URI=/logs on the service). Uses the same WebSocket-upgrade headers
-    # as the Streamlit block because OpenObserve's UI streams live tail over ws.
-    $logViewerBlock = ''
-    if ($LogViewerPort) {
-        $logViewerBlock = @"
-
-        # OpenObserve log viewer -- WebSocket upgrade for live tail
-        location /logs/ {
-            proxy_pass         http://127.0.0.1:$LogViewerPort;
-            proxy_http_version 1.1;
-            proxy_set_header   Upgrade `$http_upgrade;
-            proxy_set_header   Connection "upgrade";
-            proxy_set_header   Host `$host;
-            proxy_set_header   X-Real-IP `$remote_addr;
-            proxy_read_timeout 86400;
-            proxy_buffering    off;
-        }
-"@
-    }
-
-    $conf = @"
-worker_processes 1;
-
-events {
-    worker_connections 1024;
-}
-
-http {
-    include       mime.types;
-    default_type  application/octet-stream;
-
-    # nginx defaults to 1M, which rejects real phone photos (lab image
-    # uploads) with a bare 413 before Streamlit/FastAPI ever see the request.
-    client_max_body_size 25M;
-
-    # JSON access log with request/upstream timing, ingested by Vector ->
-    # OpenObserve for the performance dashboard. upstream_* fields are quoted
-    # because nginx writes '-' (or comma-joined values) when there's no upstream.
-    log_format perf_json escape=json
-        '{'
-          '"time":"`$time_iso8601",'
-          '"remote_addr":"`$remote_addr",'
-          '"method":"`$request_method",'
-          '"uri":"`$uri",'
-          '"status":`$status,'
-          '"body_bytes":`$body_bytes_sent,'
-          '"request_time":`$request_time,'
-          '"upstream_response_time":"`$upstream_response_time",'
-          '"upstream_addr":"`$upstream_addr"'
-        '}';
-
-    access_log  $logDirFwd/nginx/access.log perf_json;
-    error_log   $logDirFwd/nginx/error.log;
-
-    # Streamlit app -- WebSocket upgrade required for live reactivity.
-    # TLS-terminated with a self-signed cert (see New-SelfSignedNginxCert) —
-    # browsers show an untrusted-certificate warning, which is expected.
-    server {
-        listen $ProxyPort ssl;
-
-        ssl_certificate     $certPathFwd;
-        ssl_certificate_key $keyPathFwd;
-
-        location / {
-            proxy_pass         http://127.0.0.1:$AppPort;
-            proxy_http_version 1.1;
-            proxy_set_header   Upgrade `$http_upgrade;
-            proxy_set_header   Connection "upgrade";
-            proxy_set_header   Host `$host;
-            proxy_set_header   X-Real-IP `$remote_addr;
-            proxy_read_timeout 86400;
-            proxy_buffering    off;
-        }
-
-        # FastAPI REST API
-        location /api/ {
-            proxy_pass       http://127.0.0.1:$ApiPort/api/;
-            proxy_set_header Host `$host;
-            proxy_set_header X-Real-IP `$remote_addr;
-        }
-$docsBlock
-$logViewerBlock
-    }
-}
-"@
-
-    $confPath = Join-Path $NginxDir 'conf\nginx.conf'
-    New-Item -ItemType Directory -Path (Split-Path $confPath) -Force | Out-Null
-    Set-Content -Path $confPath -Value $conf -Encoding UTF8
-    Write-Step "nginx.conf written to $confPath" -Success
 }
 
 # ---------------------------------------------------------------------------
@@ -677,7 +497,7 @@ function Write-VectorConfig {
 
     $toml = @"
 # Generated by Deploy-OpenDateaubase.ps1 -- do not edit by hand.
-# Tails $logDirFwd/{api,app,nginx,importer}/*.log and ships to OpenObserve.
+# Tails $logDirFwd/{api,app,proxy,importer}/*.log and ships to OpenObserve.
 data_dir = "$dataDirFwd"
 
 [sources.open_dateaubase_logs]
@@ -686,13 +506,13 @@ read_from = "beginning"
 include = [
   "$logDirFwd/api/*.log",
   "$logDirFwd/app/*.log",
-  "$logDirFwd/nginx/*.log",
+  "$logDirFwd/proxy/*.log",
   "$logDirFwd/importer/*.log",
 ]
 
 # Merge continuation lines (Python tracebacks, etc.) into the preceding
-# log entry: a new event starts only on a leading timestamp, nginx bracket/IP
-# prefix, '{' (JSON perf records from the API and nginx), or a uvicorn/logging
+# log entry: a new event starts only on a leading timestamp, bracket/IP
+# prefix, '{' (JSON records from the API and the proxy), or a uvicorn/logging
 # level prefix. The level prefixes are essential: without them a uvicorn
 # "INFO: ... GET ... 200 OK" access line gets merged onto the preceding JSON
 # perf line, corrupting it so parse_json fails and duration_ms is never hoisted.
@@ -712,9 +532,9 @@ matched = parse_regex(.file, r'[\\/](?P<svc>[^\\/]+)[\\/][^\\/]+$') ?? {}
 if is_string(matched.svc) {
     .service = matched.svc
 }
-# Hoist structured JSON log lines (API request-timing records and nginx
-# perf_json access logs) to top-level fields so duration_ms / request_time /
-# status / route become queryable columns. Non-JSON lines pass through.
+# Hoist structured JSON log lines (API request-timing records and the proxy's
+# access log) to top-level fields so duration_ms / duration / status / route
+# become queryable columns. Non-JSON lines pass through.
 parsed = parse_json(.message) ?? null
 if is_object(parsed) {
     . = merge(., object!(parsed))
@@ -849,7 +669,7 @@ function Initialize-LogStructure {
         [string]$ServiceUser = 'LocalSystem'
     )
     Write-Step "Creating log directory structure under $LogDir..."
-    $services = 'api', 'app', 'docs', 'nginx', 'importer', 'logviewer', 'logship'
+    $services = 'api', 'app', 'docs', 'proxy', 'importer', 'logviewer', 'logship'
     foreach ($svc in $services) {
         $dir = Join-Path $LogDir $svc
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
@@ -857,11 +677,6 @@ function Initialize-LogStructure {
             $file = Join-Path $dir $f
             if (-not (Test-Path $file)) { New-Item -ItemType File -Path $file -Force | Out-Null }
         }
-    }
-    # nginx also needs access.log and error.log pre-created
-    foreach ($f in 'access.log', 'error.log') {
-        $file = Join-Path $LogDir "nginx\$f"
-        if (-not (Test-Path $file)) { New-Item -ItemType File -Path $file -Force | Out-Null }
     }
 
     # Grant Full Control to the service account
@@ -1033,21 +848,17 @@ foreach (`$log in Get-ChildItem `$dir -Filter '*.log') {
 function Set-AppFirewallRule {
     <#
     .SYNOPSIS
-        Ensures an inbound-allow firewall rule exists for the given TCP port,
-        so LAN clients (not just localhost) can reach the nginx proxy.
+        Lets other machines reach the given TCP ports, and only those: a rule of
+        that name an earlier deploy made, perhaps for other ports, is replaced.
     #>
     param(
         [string]$DisplayName,
-        [int]$Port
+        [string[]]$Port
     )
-    if (Get-NetFirewallRule -DisplayName $DisplayName -ErrorAction SilentlyContinue) {
-        Set-NetFirewallRule -DisplayName $DisplayName -Enabled True -Action Allow -Profile Any | Out-Null
-        Write-Step "Firewall rule '$DisplayName' already present (TCP $Port) — ensured enabled." -Success
-    } else {
-        New-NetFirewallRule -DisplayName $DisplayName -Direction Inbound -Action Allow `
-            -Protocol TCP -LocalPort $Port -Profile Any | Out-Null
-        Write-Step "Firewall rule '$DisplayName' created (inbound TCP $Port)." -Success
-    }
+    Remove-AppFirewallRule -DisplayName $DisplayName
+    New-NetFirewallRule -DisplayName $DisplayName -Direction Inbound -Action Allow `
+        -Protocol TCP -LocalPort $Port -Profile Any | Out-Null
+    Write-Step "Firewall rule '$DisplayName' created (inbound TCP $($Port -join ', '))." -Success
 }
 
 function Remove-AppFirewallRule {

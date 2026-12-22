@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import shutil
 import subprocess
@@ -73,6 +74,20 @@ def test_only_the_proxy_listens_beyond_this_machine():
     assert "--server.address=127.0.0.1 " in deploy
     assert re.search(r"ZO_HTTP_ADDR\s+= '127\.0\.0\.1'", deploy)
     assert not re.search(r"(--host|address=)\s*0\.0\.0\.0", deploy)
+
+
+@needs_powershell
+def test_the_proxy_gets_every_variable_the_caddyfile_reads():
+    output = powershell(f"""
+        Import-Module '{SCRIPTS / "DeployHelpers.psm1"}'
+        Get-ProxyEnvironment -Names 'data.example.org', '127.0.0.1', '10.0.0.5' -Tls '"C:\\a b\\cert.pem" "C:\\a b\\key.pem"' `
+            -HttpsPort 8443 -HttpPort 8080 -ApiPort 8010 -AppPort 8511 -DataDir 'C:\\data' -DocsDir 'C:\\docs' | ConvertTo-Json
+    """)
+    variables = json.loads(output)
+    caddyfile = (SCRIPTS / "caddy" / "Caddyfile").read_text(encoding="utf-8")
+    assert set(variables) == set(re.findall(r"\{\$(\w+)", caddyfile))
+    assert variables["PROXY_NAMES"] == "data.example.org, 10.0.0.5"
+    assert variables["PROXY_TLS"] == '"C:/a b/cert.pem" "C:/a b/key.pem"'
 
 
 @needs_powershell
