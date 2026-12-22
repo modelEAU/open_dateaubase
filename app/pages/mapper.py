@@ -941,7 +941,7 @@ def _load_config(path: Path) -> dict:
 
 
 def mapper_page() -> None:
-    st.header("Import Data (Mapper)")
+    st.title("Import Data (Mapper)")
     st.caption(
         "For logbooks and files that fit a profile: upload a file, pick its profile, map the columns, "
         "preview, and submit. To point at a table in a spreadsheet, use Import Data (Sheet)."

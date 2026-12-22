@@ -1,4 +1,4 @@
-"""Field System Wizard — create Data Acquisition Systems, signal interfaces, equipment, and channels."""
+"""New Field System Wizard — create Data Acquisition Systems, signal interfaces, equipment, and channels."""
 
 from __future__ import annotations
 
@@ -711,7 +711,7 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
 
 
 def main() -> None:
-    st.title("Field System Wizard")
+    st.title("New Field System Wizard")
     _init()
 
     with st.spinner("Loading lookup data…"):

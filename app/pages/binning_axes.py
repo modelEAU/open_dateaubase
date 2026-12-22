@@ -1,4 +1,4 @@
-"""Measurement Axes (Binning) CRUD page."""
+"""Binning Axes CRUD page."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ from app.auth import is_platform_admin
 
 
 
-st.title("Measurement Axes (Binning)")
+st.title("Binning Axes")
 _read_only = not is_platform_admin()
 if _read_only:
     st.caption("Shared by every organization; only a platform admin can change it.")

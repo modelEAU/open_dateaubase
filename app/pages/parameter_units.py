@@ -1,4 +1,4 @@
-"""Parameter Units — manage ParameterHasUnit associations."""
+"""Parameter – Unit Associations — manage ParameterHasUnit associations."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from app.api_client import (
 )
 from app.auth import is_platform_admin
 
-st.title("Parameter Units")
+st.title("Parameter – Unit Associations")
 _read_only = not is_platform_admin()
 if _read_only:
     st.caption("Shared by every organization; only a platform admin can change it.")

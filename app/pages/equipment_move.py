@@ -1,4 +1,4 @@
-"""Equipment Move — guided wizard to relocate equipment or change its wiring.
+"""Move a Sensor — guided wizard to relocate equipment or change its wiring.
 
 Change Location tab:
   Step 1: Select the equipment to move.
@@ -899,7 +899,7 @@ def _step_mw_summary() -> None:
 # Page
 # ---------------------------------------------------------------------------
 
-st.title("Equipment Move")
+st.title("Move a Sensor")
 st.markdown(
     "Guided workflow to relocate equipment to a new sampling point, "
     "change its wiring to a new signal interface, "

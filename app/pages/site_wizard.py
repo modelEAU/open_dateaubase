@@ -1,4 +1,4 @@
-"""Site Setup Wizard — create a site with process units and sampling locations."""
+"""New Site Wizard — create a site with process units and sampling locations."""
 
 from __future__ import annotations
 
@@ -536,7 +536,7 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
 
 
 def main() -> None:
-    st.title("Site Setup Wizard")
+    st.title("New Site Wizard")
     _init()
 
     with st.spinner("Loading lookup data…"):

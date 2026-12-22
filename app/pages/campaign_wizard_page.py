@@ -92,16 +92,16 @@ def _render_prerequisites(lookups: dict) -> None:
 
     st.markdown("#### Before you start")
     st.markdown(
-        f"{site_mark} · **Site Setup Wizard** — at least one site with sampling locations\n\n"
-        f"{eq_mark} · **Field System Wizard** — at least one equipment item registered",
+        f"{site_mark} · **New Site Wizard** — at least one site with sampling locations\n\n"
+        f"{eq_mark} · **New Field System Wizard** — at least one equipment item registered",
         unsafe_allow_html=True,
     )
     if not has_sites or not has_equipment:
         missing = []
         if not has_sites:
-            missing.append("**Site Setup Wizard** (Workflows → Site Setup Wizard)")
+            missing.append("**New Site Wizard** (Set up → New Site Wizard)")
         if not has_equipment:
-            missing.append("**Field System Wizard** (Workflows → Field System Wizard)")
+            missing.append("**New Field System Wizard** (Set up → New Field System Wizard)")
         st.warning("Complete the following first:\n\n" + "\n\n".join(f"- {m}" for m in missing))
     st.divider()
 
@@ -244,7 +244,7 @@ def _step_site_and_sls(lookups: dict) -> None:
     if not sites:
         st.warning(
             "No sites configured yet. "
-            "Use the **Site Setup Wizard** in the Workflows sidebar section to create one first."
+            "Use the **New Site Wizard** in the Set up section of the sidebar to create one first."
         )
         nav(
             wiz_id=_WIZ,
@@ -372,7 +372,7 @@ def _step_equipment_deployments(lookups: dict) -> None:
         if not equipment:
             st.warning(
                 "No equipment configured yet. "
-                "Use the **Field System Wizard** to add equipment first."
+                "Use the **New Field System Wizard** to add equipment first."
             )
         else:
             st.info(
@@ -581,7 +581,7 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
 
 
 def main() -> None:
-    st.title("New Campaign")
+    st.title("New Campaign Wizard")
     _init()
 
     with st.spinner("Loading lookup data…"):

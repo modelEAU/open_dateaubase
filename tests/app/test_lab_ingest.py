@@ -1,4 +1,4 @@
-"""AppTest regression suite for the Lab Analysis Ingest page's wide-grid flow.
+"""AppTest regression suite for the Insert Lab Data page's wide-grid flow.
 
 Phase 4 of the wide-table redesign (.tasks/lab_wide_table_plan.md). This
 replaces the Phase 0 safety-net suite, which pinned the old per-series

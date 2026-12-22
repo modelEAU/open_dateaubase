@@ -1,4 +1,4 @@
-"""Lab Analysis Ingest page — compact header + wide measurement grid.
+"""Insert Lab Data page — compact header + wide measurement grid.
 
 One Results grid per sampling point: sample-description columns on the left,
 one value column per assigned (non-image) AnalysisSeries on the right. Samples
@@ -1132,7 +1132,7 @@ def _do_submit(sess: dict, grid_state: dict[int, pd.DataFrame]) -> None:
 # Main layout
 # ---------------------------------------------------------------------------
 
-st.title("Lab Analysis Ingest")
+st.title("Insert Lab Data")
 st.markdown("Record laboratory analysis results, then submit.")
 
 _render_header()

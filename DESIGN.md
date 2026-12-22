@@ -67,7 +67,8 @@ order starts on blue so that a first series is never mistaken for an accent or a
 | Apparatus | system sans | 13–14px, 12px for tags and dates | controls, labels, tables, captions, chart text |
 | Figures | system monospace | 13px; 21px for a headline figure | ids, codes, counts, timeline dates |
 
-Heading scale, the same on every page: **28 / 21 / 17 / 15**. A page has one `st.title`;
+Heading scale, the same on every page: **28 / 21 / 17 / 15**. A page has one `st.title`, the name
+`app/navigation.py` gives it;
 sections are `##` or `###`. Body measure 65–75ch.
 
 Labels are set in sentence case at the size of the text they serve, told apart by weight
