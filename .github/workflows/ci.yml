@@ -29,6 +29,15 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen --all-extras
 
+      - name: Install Caddy, for the proxy's tests
+        env:
+          CADDY_VERSION: 2.11.9
+          CADDY_SHA256: 5b8cb7faf8726a2028ad96a66e54e6e81e8f361bc6175e5d22bbd997cc5177fb
+        run: |
+          curl -fsSL -o /tmp/caddy.tar.gz "https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_amd64.tar.gz"
+          echo "$CADDY_SHA256  /tmp/caddy.tar.gz" | sha256sum --check
+          sudo tar -xzf /tmp/caddy.tar.gz -C /usr/local/bin caddy
+
       - name: Run unit, contract, and app tests
         run: uv run pytest -m "not db and not tenancy and not browser and not postgres" --strict-markers --tb=short -q
 

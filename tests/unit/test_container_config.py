@@ -119,6 +119,8 @@ def test_every_secret_in_the_example_has_known_readers():
 @pytest.mark.parametrize(("name", "service"), _cases(COMPOSE_FILES))
 class TestEveryComposeFile:
     def test_ports_are_published_on_this_machine_only(self, name, service):
+        if name == "proxy":
+            pytest.skip("the proxy is there to serve other machines")
         for port in service.get("ports", []):
             assert str(port).startswith("127.0.0.1:"), port
 

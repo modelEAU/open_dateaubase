@@ -1,0 +1,82 @@
+# The reverse proxy of both deployments: Deploy-OpenDateaubase.ps1 on Windows and
+# docker-compose.proxy.yml on Docker. They set the PROXY_ variables.
+{
+	admin off
+	persist_config off
+	skip_install_trust
+	storage file_system "{$PROXY_DATA_DIR}"
+
+	http_port {$PROXY_HTTP_PORT}
+	https_port {$PROXY_HTTPS_PORT}
+	# Caddy's own redirect leaves out a port other than 443
+	auto_https disable_redirects
+	# The certificate for a browser that asks for an IP address, which names no site
+	default_sni 127.0.0.1
+	servers {
+		protocols h1 h2
+	}
+
+	# A query string can hold an invitation token
+	log {
+		output stdout
+		format filter {
+			request>uri regexp \?.* ""
+			request>headers delete
+			request>tls delete
+			resp_headers delete
+		}
+	}
+}
+
+(headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Content-Security-Policy "frame-ancestors 'self'"
+		-Server
+		defer
+	}
+}
+
+(site) {
+	log
+	import headers
+	handle_errors {
+		import headers
+		respond "{err.status_code} {err.status_text}"
+	}
+
+	# Phone photos of lab results are larger than 10 MB
+	request_body {
+		max_size 25MiB
+	}
+
+	redir /docs /docs/ permanent
+	handle_path /docs/* {
+		root "{$PROXY_DOCS_DIR}"
+		file_server
+	}
+	handle /api/* {
+		reverse_proxy {$PROXY_API}
+	}
+	handle {
+		reverse_proxy {$PROXY_APP}
+	}
+}
+
+http:// {
+	redir https://{host}:{$PROXY_HTTPS_PORT}{uri} permanent
+}
+
+{$PROXY_NAMES} {
+	# "internal", a certificate file and its key file, or an e-mail address for Let's Encrypt
+	tls {$PROXY_TLS:internal}
+	import site
+}
+
+# For health checks on the machine itself
+https://127.0.0.1 {
+	tls internal
+	import site
+}
