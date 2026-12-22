@@ -38,7 +38,9 @@ New-NetFirewallRule -DisplayName 'OpenDateaubase-Staging-Proxy' -Direction Inbou
 
 # Earlier versions ran as SYSTEM: what they wrote belongs to it, and only it and
 # administrators could open some of it. The services must still be able to use it.
-$systemsOwn = "$root\data\caddy\staging", "$root\data\openobserve\staging", "$root\tools\vector\staging\data", "$root\uploads\images", "$logs\api", "$logs\proxy"
+$systemsOwn = "$root\data\caddy\staging", "$root\data\openobserve\staging", "$root\tools\vector\staging\data", "$root\uploads", "$logs\api", "$logs\proxy"
+New-Item -ItemType Directory "$root\uploads\images" -Force | Out-Null
+Set-Content "$root\uploads\images\old.txt" 'an uploaded image'
 foreach ($dir in $systemsOwn) {
     New-Item -ItemType Directory $dir -Force | Out-Null
     Set-Content "$dir\old.txt" 'written by SYSTEM'
@@ -218,7 +220,7 @@ $readers = @(
     @{ Path = "$root\data\app\staging";       Sids = $account.App }
     @{ Path = "$root\uploads\images\old.txt"; Sids = $account.API, (Get-ServiceSid 'OpenDateaubase-Production-API') }
     @{ Path = "$logs\api\old.txt";            Sids = $account.API, $account.LogShip }
-    @{ Path = $logs;                           Sids = @() }
+    @{ Path = $logs;                          Sids = @() }
     @{ Path = "$root\api\main.py";            Sids = $users }
     @{ Path = "$root\.venv\Scripts\python.exe"; Sids = $users }
 )
@@ -249,7 +251,7 @@ Try-It 'read the token'         { [IO.File]::ReadAllText('$secrets\importer-toke
 Try-It 'read the credentials'   { [IO.File]::ReadAllText('$credentials') }
 Try-It 'read the source'        { [IO.Directory]::GetFiles('$sourceDir\Temp') }
 Try-It 'read the API settings'  { [IO.File]::ReadAllText('$envFile') }
-Try-It 'read API logs'         { [IO.File]::ReadAllText('$logs\api\old.txt') }
+Try-It 'read API logs'          { [IO.File]::ReadAllText('$logs\api\old.txt') }
 Try-It 'write importer logs'    { [IO.File]::AppendAllText('$logs\importer\probe.log', 'x') }
 Try-It 'write API logs'         { [IO.File]::AppendAllText('$logs\api\probe.log', 'x') }
 [IO.File]::WriteAllText('$result.tmp', (`$can | ConvertTo-Json))
