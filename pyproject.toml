@@ -99,6 +99,7 @@ dev = [
     "ruff>=0.8",
     "types-defusedxml>=0.7.0",
     "types-pyyaml>=6.0.12.20260408",
+    "zizmor>=1.33",
 ]
 # Building the site also needs the api extra: its hook exports the API's OpenAPI spec.
 docs = [
