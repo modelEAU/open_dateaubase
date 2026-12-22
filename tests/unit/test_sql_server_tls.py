@@ -43,9 +43,7 @@ def test_the_environment_overrides_the_default(odbc_str):
     assert "Encrypt=strict;TrustServerCertificate=yes;" in odbc_str(DB_ENCRYPT="strict", DB_TRUST_SERVER_CERT="yes")
 
 
-@pytest.mark.skipif(shutil.which("pwsh") is None, reason="PowerShell is not installed")
-@pytest.mark.parametrize(("trust", "trusts"), [("", False), ("no", False), ("yes", True)])
-def test_the_deploy_scripts_encrypt_and_verify_unless_told_to_trust(trust, trusts):
+def _sqlcmd_arguments(trust: str = "") -> list[str]:
     module = ROOT / "scripts" / "deploy" / "DbHelpers.psm1"
     script = f"Import-Module '{module}'; Get-SqlCmdArgs -ServerInstance db"
     result = subprocess.run(
@@ -55,6 +53,17 @@ def test_the_deploy_scripts_encrypt_and_verify_unless_told_to_trust(trust, trust
         text=True,
         check=True,
     )
-    arguments = result.stdout.split()
+    return result.stdout.split()
+
+
+@pytest.mark.skipif(shutil.which("pwsh") is None, reason="PowerShell is not installed")
+@pytest.mark.parametrize(("trust", "trusts"), [("", False), ("no", False), ("yes", True)])
+def test_the_deploy_scripts_encrypt_and_verify_unless_told_to_trust(trust, trusts):
+    arguments = _sqlcmd_arguments(trust)
     assert "-N" in arguments
     assert ("-C" in arguments) is trusts
+
+
+@pytest.mark.skipif(shutil.which("pwsh") is None, reason="PowerShell is not installed")
+def test_the_deploy_scripts_run_with_quoted_identifiers():
+    assert "-I" in _sqlcmd_arguments()
