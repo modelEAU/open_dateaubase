@@ -231,3 +231,29 @@ def test_orgs_lists_memberships_and_every_org_for_a_platform_admin(org):
     assert [(o["org_id"], o["role"]) for o in mine] == [(org_id, "member")]
     entry = next(o for o in everything if o["org_id"] == org_id)
     assert entry["role"] is None and len(everything) > 1
+
+
+def test_audit_log_is_searched_by_author(org):
+    """The author filter reaches every page of the log, by name or e-mail, and combines with the others."""
+    org_id, people = org
+    conn = database.get_connection(org_id)
+    repo = AuditRepository(conn)
+    for name in ("alice", "bob", "bob"):
+        repo.log("CREATE", "Site", user_id=people[name][0])
+    repo.log("CREATE", "Site", details={"service_token_id": 1})
+    conn.commit()
+    conn.close()
+
+    def search(**params):
+        with TestClient(app) as client:
+            response = client.get("/api/v1/audit/logs", params=params, headers=_auth(people, "admin", org_id))
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    page = search(author="ALICE te", limit=1)
+    assert (page["total"], page["items"][0]["email"]) == (1, people["alice"][1])
+    page = search(author=people["bob"][1], limit=1, offset=1)
+    assert (page["total"], len(page["items"])) == (2, 1)
+    assert search(author="%")["total"] == 0
+    assert search(author="bob", user_id=people["alice"][0])["total"] == 0
+    assert search(user_id=people["bob"][0], action="CREATE")["total"] == 2
