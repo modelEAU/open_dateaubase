@@ -558,6 +558,7 @@ def build_scalar_echarts_option(
         "xAxis": {
             "type": "time", "name": "Time",
             "nameLocation": "middle", "nameGap": 28,
+            "axisLabel": {"hideOverlap": True},
         },
         "yAxis": y_axes[0] if extra_axes == 0 else y_axes,
         "dataZoom": [
@@ -901,7 +902,7 @@ def build_image_timeline_option(
             "formatter": JsCode(IMAGE_TOOLTIP_JS).js_code,
         },
         "grid": {"left": 40, "right": 20, "top": 200, "bottom": 40},
-        "xAxis": {"type": "time"},
+        "xAxis": {"type": "time", "axisLabel": {"hideOverlap": True}},
         "yAxis": {"type": "value", "min": -1, "max": 1, "show": False},
         "series": [ticks],
     }

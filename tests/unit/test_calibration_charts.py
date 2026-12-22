@@ -158,3 +158,14 @@ def test_cumulative_subtitle_sits_over_the_cumulative_panel():
     title_top = float(option["title"]["top"].rstrip("%"))
     assert title_top > first_bottom
     assert title_top < float(second["top"].rstrip("%"))
+
+
+def test_time_axis_labels_never_overlap():
+    for option in (
+        cc.error_over_time_option(PAIRS, [], "mg/L"),
+        cc.parameters_option({}, "mg/L"),
+        cc.reconstruction_option([], [], [], "mg/L"),
+    ):
+        axes = option["xAxis"] if isinstance(option["xAxis"], list) else [option["xAxis"]]
+        labelled = [a["axisLabel"] for a in axes if a.get("axisLabel", {}).get("show", True)]
+        assert labelled and all(label["hideOverlap"] for label in labelled)
