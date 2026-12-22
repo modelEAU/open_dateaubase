@@ -18,6 +18,11 @@
     a service's configuration: the API reads the .env file itself, and the files
     under <InstallDir>\data\secrets\<environment> hold the rest.
 
+    Each service runs as its own account, NT SERVICE\<service name>, and the
+    scheduled tasks as NETWORK SERVICE. Windows manages these accounts; they have
+    no password. Only administrators can change what is in InstallDir and LogDir;
+    a service can write to its own data and logs, and read its own secrets.
+
 .PARAMETER InstallDir
     Root directory of the cloned repository (e.g. C:\open_dateaubase).
 
@@ -29,25 +34,25 @@
 
 .PARAMETER LogDir
     Centralised log directory. Defaults to C:\Logs\open_dateaubase\<environment>.
-    Created automatically if it does not exist.
+    Created automatically if it does not exist. The deploy sets its permissions, so
+    use a folder that holds nothing else.
 
 .PARAMETER EnvFile
     Path to the .env file containing DB_HOST, DB_PORT, DB_NAME, DB_USER,
     DB_PASSWORD, DB_DRIVER (and optionally API_BASE_URL).
     Defaults to <InstallDir>\.env.<environment>. The deploy restricts it to
-    Administrators, SYSTEM and the service account.
+    Administrators, SYSTEM and the API's account.
 
 .PARAMETER ImporterConfig
     Path to a single YAML config file, or to a directory containing multiple
     YAML config files. A file triggers --config; a directory triggers --config-dir
     (all *.yaml files in the directory are loaded). Required unless -SkipImporter
-    is set; omit it when deploying the app without the importer.
+    is set; omit it when deploying the app without the importer. The deploy lets
+    the importer read the local folders these files name, and closes the
+    credentials files they name to other users.
 
 .PARAMETER ImporterIntervalMinutes
     How often the importer Scheduled Task runs (default: 5).
-
-.PARAMETER UvPath
-    Full path to uv.exe. Auto-detected or installed if omitted.
 
 .PARAMETER ApiPort
     Port for the FastAPI/uvicorn service (default: 8000).
@@ -79,12 +84,6 @@
 .PARAMETER LogViewerPort
     Local port OpenObserve (the log viewer) binds to on 127.0.0.1; at /logs/,
     never through the proxy (default: production 5080, staging 5090).
-
-.PARAMETER ServiceUser
-    Windows account to run services under (default: LocalSystem).
-
-.PARAMETER ServicePassword
-    Password for ServiceUser. Leave empty for LocalSystem.
 
 .PARAMETER SkipApi
     Do not deploy/update the API service.
@@ -166,8 +165,6 @@ param(
     # sources (e.g. -ImporterExecutionTimeLimitMinutes 14 for 5 sources × 5 min).
     [int]$ImporterExecutionTimeLimitMinutes = -1,
 
-    [string]$UvPath          = '',
-
     # Ports default to the environment profile when omitted
     # (production: 443/80/8000/8501, staging: 8443/8080/8010/8511).
     [string]$ApiPort         = '',
@@ -178,9 +175,6 @@ param(
     [string[]]$SslCommonName = @(),
     [string]$CertPath        = '',
     [string]$KeyPath         = '',
-
-    [string]$ServiceUser     = 'LocalSystem',
-    [string]$ServicePassword = '',
 
     [switch]$SkipApi,
     [switch]$SkipApp,
@@ -194,14 +188,14 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# Registering SYSTEM/Highest scheduled tasks and (re)installing services
-# both require an elevated session. Fail fast with a clear message rather than
+# Setting permissions, registering scheduled tasks and (re)installing services
+# all require an elevated session. Fail fast with a clear message rather than
 # silently skipping the importer task (Register-ScheduledTask -> Access denied).
 $__id = [System.Security.Principal.WindowsIdentity]::GetCurrent()
 if (-not (New-Object System.Security.Principal.WindowsPrincipal($__id)).IsInRole(
         [System.Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw "This deploy must run from an elevated PowerShell (Run as administrator). " +
-          "Registering the SYSTEM scheduled task and configuring services requires admin rights."
+          "Setting permissions and configuring services and scheduled tasks requires admin rights."
 }
 
 # ---------------------------------------------------------------------------
@@ -211,6 +205,8 @@ if (-not (New-Object System.Security.Principal.WindowsPrincipal($__id)).IsInRole
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 Import-Module (Join-Path $scriptDir 'DeployHelpers.psm1') -Force
 Import-Module (Join-Path $scriptDir 'EnvironmentProfiles.psm1') -Force
+
+$InstallDir = (Resolve-Path $InstallDir).Path
 
 # Resolve the environment profile and derive any defaults the caller omitted.
 $envProfile = Get-EnvironmentProfile -Environment $Environment
@@ -237,6 +233,7 @@ if (-not $Uninstall -and -not $SkipImporter) {
     if (-not (Test-Path $ImporterConfig)) {
         throw "Importer config not found: $ImporterConfig (must be a YAML file or a directory of YAML files)"
     }
+    $ImporterConfig = (Resolve-Path $ImporterConfig).Path
 }
 
 # The proxy's names and certificate, and the address users open. What a flag does
@@ -287,6 +284,15 @@ $secretDir      = Join-Path $InstallDir "data\secrets\$Environment"
 $logViewerEnv   = Join-Path $secretDir 'logviewer.env'
 $importerToken  = Join-Path $secretDir 'importer-token.txt'
 
+# Who each file is opened to. The uploads folder and an importer's credentials file
+# may serve both environments.
+$sidApi, $sidApp, $sidProxy, $sidLogView, $sidLogShip =
+    $SVC_API, $SVC_APP, $SVC_PROXY, $SVC_LOGVIEW, $SVC_LOGSHIP | ForEach-Object { Get-ServiceSid $_ }
+$sidImporter   = Get-TaskSid $TASK_IMPORT
+$tags          = Get-KnownEnvironments | ForEach-Object { (Get-EnvironmentProfile -Environment $_).ServiceTag }
+$sidsApi       = $tags | ForEach-Object { Get-ServiceSid "OpenDateaubase-$_-API" }
+$sidsImporter  = $tags | ForEach-Object { Get-TaskSid "OpenDateaubase-$_-Importer" }
+
 # Ensure log dir exists before starting transcript
 New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
 $transcriptPath = Join-Path $LogDir "deploy-$(Get-Date -Format 'yyyyMMdd-HHmmss').log"
@@ -320,46 +326,41 @@ if ($Uninstall) {
 }
 
 # ---------------------------------------------------------------------------
-# Step 1: Locate / install uv
+# Step 1: Restrict who can change the code, and who can read the secrets
 # ---------------------------------------------------------------------------
 
-Write-Step 'Locating uv...'
-$uvExe = Find-Uv -UvPath $UvPath
-if (-not $uvExe) {
-    $uvExe = Install-PinnedTool -Name uv -InstallDir $InstallDir
+# A folder made directly under C:\ can be changed by every user of the machine.
+Write-Step "Restricting $InstallDir to administrators (other users can read it)..."
+Set-PathAccess -Path $InstallDir -UsersCanRead
+
+New-Item -ItemType Directory -Path $secretDir -Force | Out-Null
+Set-PathAccess -Path $secretDir
+if (Test-Path $EnvFile -PathType Leaf) {
+    Set-PathAccess -Path $EnvFile -Read $sidApi
 }
-Write-Step "uv found: $uvExe" -Success
 
 # ---------------------------------------------------------------------------
-# Step 2: Verify Python 3.13
+# Step 2: Install uv
 # ---------------------------------------------------------------------------
 
-Assert-PythonVersion -UvExe $uvExe -InstallDir $InstallDir
+$uvExe = Install-PinnedTool -Name uv -InstallDir $InstallDir
 
 # ---------------------------------------------------------------------------
-# Step 3: Install Python dependencies
+# Step 3: Install Python and the dependencies
 # ---------------------------------------------------------------------------
 
-Invoke-UvSync -UvExe $uvExe -InstallDir $InstallDir -WithDocs:(-not $SkipDocs)
+$pythonExe = Invoke-UvSync -UvExe $uvExe -InstallDir $InstallDir -WithDocs:(-not $SkipDocs)
 
 # ---------------------------------------------------------------------------
-# Step 4: Install the service wrapper, restrict access to the secrets
+# Step 4: Install the service wrapper
 # ---------------------------------------------------------------------------
 
 $winSwExe = Install-PinnedTool -Name winsw -InstallDir $InstallDir
 
-New-Item -ItemType Directory -Path $secretDir -Force | Out-Null
-Protect-SecretPath -Path $secretDir -ServiceUser $ServiceUser
-if (Test-Path $EnvFile -PathType Leaf) {
-    Protect-SecretPath -Path $EnvFile -ServiceUser $ServiceUser
-}
-
 # What every service has in common.
 $serviceParams = @{
-    WinSwExe        = $winSwExe
-    ServiceDir      = $serviceDir
-    ServiceUser     = $ServiceUser
-    ServicePassword = $ServicePassword
+    WinSwExe   = $winSwExe
+    ServiceDir = $serviceDir
 }
 
 # ---------------------------------------------------------------------------
@@ -374,7 +375,14 @@ if (-not $SkipProxy) {
 # Step 6: Create log directory structure
 # ---------------------------------------------------------------------------
 
-Initialize-LogStructure -LogDir $LogDir -ServiceUser $ServiceUser
+Initialize-LogStructure -LogDir $LogDir -Writers ([ordered]@{
+    api       = $sidApi
+    app       = $sidApp
+    proxy     = $sidProxy
+    importer  = $sidImporter, (Get-TaskSid $TASK_LOGROTATE)
+    logviewer = $sidLogView
+    logship   = $sidLogShip
+})
 
 # ---------------------------------------------------------------------------
 # Step 7: Deploy REST API service
@@ -385,10 +393,15 @@ if (-not $SkipApi) {
     # uvicorn loads the .env file itself, so its passwords appear neither in the
     # service's configuration nor on a command line.
 
+    # Closed to other users: before setup is complete it holds the setup code.
+    $uploadDir = Join-Path $InstallDir 'uploads'
+    New-Item -ItemType Directory -Path $uploadDir -Force | Out-Null
+    Set-PathAccess -Path $uploadDir -Modify $sidsApi
+
     Install-ManagedService @serviceParams `
         -ServiceName     $SVC_API `
-        -Application     $uvExe `
-        -AppParameters   "run --no-sync uvicorn api.main:app --host 127.0.0.1 --port $ApiPort --env-file `"$EnvFile`"" `
+        -Application     $pythonExe `
+        -AppParameters   "-m uvicorn api.main:app --host 127.0.0.1 --port $ApiPort --env-file `"$EnvFile`"" `
         -AppDirectory    $InstallDir `
         -DisplayName     "open_datEAUbase REST API ($tag)" `
         -Description     "FastAPI/uvicorn REST API for open_datEAUbase ($Environment)" `
@@ -405,20 +418,34 @@ if (-not $SkipApi) {
 
 if (-not $SkipApp) {
     Write-Step 'Deploying Streamlit app service...'
+    $mapperDir = Join-Path $InstallDir "data\app\$Environment"
+    if (-not (Test-Path $mapperDir)) {
+        New-Item -ItemType Directory -Path $mapperDir -Force | Out-Null
+        # Earlier versions ran as SYSTEM and kept these in its home folder. The
+        # originals stay, for a return to such a version.
+        $oldMapperDir = "$env:SystemRoot\System32\config\systemprofile\.dateaubase_mapper_configs"
+        if (Test-Path $oldMapperDir) {
+            Copy-Item "$oldMapperDir\*.json" -Destination $mapperDir
+            Write-Step "Copied the saved mapper configurations to $mapperDir" -Success
+        }
+    }
+    Set-PathAccess -Path $mapperDir -Modify $sidApp
+
     $appEnv = [ordered]@{
         # 127.0.0.1 (not localhost): on Windows, localhost resolves ::1 first and
         # uvicorn binds IPv4-only, so each call stalls ~2s on the dead IPv6 attempt
         # before falling back. Measured localhost=~2085ms vs 127.0.0.1=~35ms/call.
-        API_BASE_URL     = "http://127.0.0.1:$ApiPort/api/v1"
+        API_BASE_URL      = "http://127.0.0.1:$ApiPort/api/v1"
         # Invitation links start with it.
-        APP_PUBLIC_URL   = $publicUrl
-        PYTHONUNBUFFERED = '1'
+        APP_PUBLIC_URL    = $publicUrl
+        MAPPER_CONFIG_DIR = $mapperDir
+        PYTHONUNBUFFERED  = '1'
     }
 
     Install-ManagedService @serviceParams `
         -ServiceName     $SVC_APP `
-        -Application     $uvExe `
-        -AppParameters   "run --no-sync streamlit run app/Home.py --server.port=$AppPort --server.address=127.0.0.1 --server.headless=true" `
+        -Application     $pythonExe `
+        -AppParameters   "-m streamlit run app/Home.py --server.port=$AppPort --server.address=127.0.0.1 --server.headless=true" `
         -AppDirectory    $InstallDir `
         -DisplayName     "open_datEAUbase Web App ($tag)" `
         -Description     "Streamlit web UI for open_datEAUbase ($Environment)" `
@@ -451,7 +478,7 @@ if (-not $SkipDocs) {
     if (Test-Path $SiteDir) { Remove-Item -Recurse -Force $SiteDir }
     Push-Location $InstallDir
     try {
-        & $uvExe run --no-sync mkdocs build --site-dir $SiteDir
+        & $pythonExe -m mkdocs build --site-dir $SiteDir
         if ($LASTEXITCODE -ne 0) { throw "mkdocs build failed with exit code $LASTEXITCODE" }
     } finally {
         Pop-Location
@@ -474,6 +501,7 @@ if (-not $SkipImporter) {
         $token = (Import-EnvFile -Path $EnvFile)['API_SERVICE_TOKEN']
     }
     Set-Content -Path $importerToken -Value $token -Encoding UTF8
+    Set-PathAccess -Path $importerToken -Read $sidImporter
     if ([string]::IsNullOrWhiteSpace($token)) {
         Write-Step "API_SERVICE_TOKEN not set in $EnvFile; importer calls will be rejected by the secured API." -Warn
     }
@@ -486,8 +514,11 @@ if (-not $SkipImporter) {
     } else { $ImporterExecutionTimeLimitMinutes }
     $importerMaxSeconds = [Math]::Max(60, ($effLimitMin * 60) - 60)
 
+    Grant-ImporterAccess -PythonExe $pythonExe -InstallDir $InstallDir -ImporterConfig $ImporterConfig `
+        -Sid $sidImporter -CredentialsReaders $sidsImporter
+
     Write-ImporterCmd `
-        -UvExe         $uvExe `
+        -PythonExe     $pythonExe `
         -InstallDir    $InstallDir `
         -ImporterConfig $ImporterConfig `
         -OutPath       $CMD_PATH `
@@ -500,15 +531,11 @@ if (-not $SkipImporter) {
         -InstallDir                  $InstallDir `
         -LogDir                      $LogDir `
         -IntervalMinutes             $ImporterIntervalMinutes `
-        -ExecutionTimeLimitMinutes   $ImporterExecutionTimeLimitMinutes `
-        -ServiceUser                 $ServiceUser `
-        -ServicePassword             $ServicePassword
+        -ExecutionTimeLimitMinutes   $ImporterExecutionTimeLimitMinutes
 
     Register-LogRotateTask `
         -TaskName        $TASK_LOGROTATE `
-        -LogDir          $LogDir `
-        -ServiceUser     $ServiceUser `
-        -ServicePassword $ServicePassword
+        -LogDir          $LogDir
 }
 
 # ---------------------------------------------------------------------------
@@ -549,6 +576,7 @@ if (-not $SkipLogViewer) {
         "ZO_ROOT_USER_EMAIL=$lvUser"
         "ZO_ROOT_USER_PASSWORD=$lvPass"
     )
+    Set-PathAccess -Path $logViewerEnv -Read $sidLogView, $sidLogShip
     Remove-Item $oldCredFile -Force -ErrorAction SilentlyContinue
 
     # --- OpenObserve (UI + store + search), reachable from this machine only
@@ -556,6 +584,7 @@ if (-not $SkipLogViewer) {
 
     $ooDataDir = Join-Path $InstallDir "data\openobserve\$Environment"
     New-Item -ItemType Directory -Path $ooDataDir -Force | Out-Null
+    Set-PathAccess -Path $ooDataDir -Modify $sidLogView
 
     $ooEnv = [ordered]@{
         ZO_DATA_DIR                    = $ooDataDir
@@ -596,6 +625,7 @@ if (-not $SkipLogViewer) {
         -Environment $Environment `
         -ViewerPort  $LogViewerPort `
         -DataDir     $vecData
+    Set-PathAccess -Path $vecData -Modify $sidLogShip
 
     Install-ManagedService @serviceParams `
         -ServiceName     $SVC_LOGSHIP `
@@ -635,7 +665,10 @@ if (-not $SkipLogViewer) {
 if (-not $SkipProxy) {
     Write-Step 'Deploying the Caddy reverse proxy...'
     New-Item -ItemType Directory -Path $proxyDataDir -Force | Out-Null
-    Protect-SecretPath -Path $proxyDataDir -ServiceUser $ServiceUser -ServiceRights Modify
+    Set-PathAccess -Path $proxyDataDir -Modify $sidProxy
+    # Your own certificate: leave its other permissions alone.
+    $certFiles = if ($CertPath) { $CertPath, $KeyPath } else { "$proxyTls".Replace('"', '') -split '\s+' }
+    $certFiles | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | ForEach-Object { Grant-PathRead -Path $_ -Sid $sidProxy }
 
     $caddyfile = Join-Path $scriptDir 'caddy\Caddyfile'
     Install-ManagedService @serviceParams `

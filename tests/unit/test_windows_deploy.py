@@ -108,14 +108,32 @@ def test_a_service_configuration_names_the_secrets_file_and_escapes_its_values(t
         Import-Module '{SCRIPTS / "DeployHelpers.psm1"}'
         Write-ServiceConfig -Path '{path}' -ServiceName svc -DisplayName 'A & B' -LogPath logs `
             -Application 'uv.exe' -AppDirectory dir -AppParameters 'run --env-file "C:\\a & b\\.env"' `
-            -ServiceUser 'LAB\\runner' -AppEnvironment @{{ URL = 'http://x/?a=1&b=<2>' }} -EnvironmentFile 'secret.env'
+            -AppEnvironment @{{ URL = 'http://x/?a=1&b=<2>' }} -EnvironmentFile 'secret.env'
     """)
     service = ElementTree.parse(path).getroot()
     assert service.findtext("arguments") == 'run --env-file "C:\\a & b\\.env"'
     assert [env.attrib for env in service.findall("env")] == [{"name": "URL", "value": "http://x/?a=1&b=<2>"}]
     assert service.findtext("envFile") == "secret.env"
-    assert service.findtext("serviceaccount/user") == "runner"
-    assert service.find("serviceaccount/password") is None
+
+
+def test_nothing_runs_as_system():
+    source = "\n".join(SOURCES.values())
+    assert "LocalSystem" not in source
+    assert not re.search(r"-UserId\s+'SYSTEM'|-RunLevel\s+Highest", source)
+    assert 'obj= "NT SERVICE\\$ServiceName"' in SOURCES["DeployHelpers.psm1"]
+
+
+@needs_powershell
+def test_the_importer_starts_the_installed_python_and_holds_no_token(tmp_path):
+    script = tmp_path / "run-importer.cmd"
+    powershell(f"""
+        Import-Module '{SCRIPTS / "DeployHelpers.psm1"}'
+        Write-ImporterCmd -PythonExe 'C:\\app\\.venv\\Scripts\\python.exe' -InstallDir 'C:\\app' `
+            -ImporterConfig '{tmp_path}' -OutPath '{script}' -ApiServiceTokenFile 'C:\\app\\token.txt'
+    """)
+    lines = script.read_text().splitlines()
+    assert 'set "API_SERVICE_TOKEN_FILE=C:\\app\\token.txt"' in lines
+    assert lines[-1].startswith(f'"C:\\app\\.venv\\Scripts\\python.exe" -m table_import import --config-dir "{tmp_path}"')
 
 
 @needs_powershell

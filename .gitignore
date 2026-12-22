@@ -67,6 +67,7 @@ tools
 # An earlier version's proxy, private key included
 /tools/nginx/
 /tools/openobserve/
+/tools/python/
 /tools/uv/
 /tools/vector/
 /tools/winsw/

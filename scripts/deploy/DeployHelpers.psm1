@@ -158,20 +158,45 @@ function Install-PinnedTool {
 }
 
 # ---------------------------------------------------------------------------
-# Secrets on disk
+# Accounts and permissions
 # ---------------------------------------------------------------------------
 
-function Protect-SecretPath {
+function Get-ServiceSid {
     <#
     .SYNOPSIS
-        Restricts a file or folder to SYSTEM and Administrators (full control)
-        and the service account (read, or -ServiceRights). Permissions inherited
-        from the parent folder are dropped; what is inside a folder inherits these.
+        The SID of NT SERVICE\<ServiceName>, the account Windows keeps for that
+        service. It follows from the name, so it exists before the service does.
+    #>
+    param([Parameter(Mandatory)] [string]$ServiceName)
+    $output = & sc.exe showsid $ServiceName | Out-String
+    if ($output -notmatch 'S-1-5-80(-\d+){5}') { throw "Windows gave no SID for service '$ServiceName': $output" }
+    return $Matches[0]
+}
+
+function Get-TaskSid {
+    <#
+    .SYNOPSIS
+        The SID a scheduled task carries besides its account's, which tells it
+        apart from everything else that runs as NETWORK SERVICE.
+    #>
+    param([Parameter(Mandatory)] [string]$TaskName)
+    $output = & schtasks.exe /showsid /tn $TaskName | Out-String
+    if ($output -notmatch 'S-1-5-87(-\d+){5}') { throw "Windows gave no SID for task '$TaskName': $output" }
+    return $Matches[0]
+}
+
+function Set-PathAccess {
+    <#
+    .SYNOPSIS
+        Restricts a file or folder to SYSTEM and Administrators (full control) and
+        the SIDs in -Read and -Modify. Permissions inherited from the parent folder
+        are dropped; what is inside a folder inherits these.
     #>
     param(
         [Parameter(Mandatory)] [string]$Path,
-        [string]$ServiceUser = 'LocalSystem',
-        [string]$ServiceRights = 'ReadAndExecute'
+        [string[]]$Read   = @(),
+        [string[]]$Modify = @(),
+        [switch]$UsersCanRead
     )
     $item = Get-Item -LiteralPath $Path -Force
     if ($item.PSIsContainer) {
@@ -185,17 +210,77 @@ function Protect-SecretPath {
 
     # Well-known SIDs, because the account names are translated on a localized Windows.
     $grants = @(
-        @{ Identity = [System.Security.Principal.SecurityIdentifier]'S-1-5-18';     Rights = 'FullControl' }
-        @{ Identity = [System.Security.Principal.SecurityIdentifier]'S-1-5-32-544'; Rights = 'FullControl' }
+        @{ Sid = 'S-1-5-18';     Rights = 'FullControl' }
+        @{ Sid = 'S-1-5-32-544'; Rights = 'FullControl' }
     )
-    if ($ServiceUser -ne 'LocalSystem') {
-        $grants += @{ Identity = [System.Security.Principal.NTAccount]$ServiceUser; Rights = $ServiceRights }
-    }
+    if ($UsersCanRead) { $grants += @{ Sid = 'S-1-5-32-545'; Rights = 'ReadAndExecute' } }
+    foreach ($sid in $Read)   { $grants += @{ Sid = $sid; Rights = 'ReadAndExecute' } }
+    foreach ($sid in $Modify) { $grants += @{ Sid = $sid; Rights = 'Modify' } }
     foreach ($grant in $grants) {
         $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
-            $grant.Identity, $grant.Rights, $inherit, 'None', 'Allow')))
+            [System.Security.Principal.SecurityIdentifier]$grant.Sid, $grant.Rights, $inherit, 'None', 'Allow')))
     }
     [System.IO.FileSystemAclExtensions]::SetAccessControl($item, $acl)
+}
+
+function Grant-PathRead {
+    <#
+    .SYNOPSIS
+        Lets a SID read a file or folder this deploy does not own, and leaves its
+        other permissions alone.
+    #>
+    param(
+        [Parameter(Mandatory)] [string]$Path,
+        [Parameter(Mandatory)] [string]$Sid
+    )
+    $item     = Get-Item -LiteralPath $Path -Force
+    $acl      = [System.IO.FileSystemAclExtensions]::GetAccessControl($item, 'Access')
+    $identity = [System.Security.Principal.SecurityIdentifier]$Sid
+    # Changing a folder's permissions rewrites those of every file in it, so do it once.
+    $rules = $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
+    if ($rules | Where-Object IdentityReference -eq $identity) { return }
+    $inherit  = if ($item.PSIsContainer) { 'ContainerInherit,ObjectInherit' } else { 'None' }
+    $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
+        $identity, 'ReadAndExecute', $inherit, 'None', 'Allow')))
+    [System.IO.FileSystemAclExtensions]::SetAccessControl($item, $acl)
+}
+
+function Grant-ImporterAccess {
+    <#
+    .SYNOPSIS
+        Lets the importer read its configuration and the local files it names. A
+        credentials file is closed to everyone but SYSTEM, Administrators and
+        -CredentialsReaders. Network paths are listed, not changed.
+    #>
+    param(
+        [Parameter(Mandatory)] [string]$PythonExe,
+        [Parameter(Mandatory)] [string]$InstallDir,
+        [Parameter(Mandatory)] [string]$ImporterConfig,
+        [Parameter(Mandatory)] [string]$Sid,
+        # Both environments may name the same credentials file.
+        [Parameter(Mandatory)] [string[]]$CredentialsReaders
+    )
+    $configFlag = if (Test-Path $ImporterConfig -PathType Container) { '--config-dir' } else { '--config' }
+    $json = & $PythonExe -m table_import paths $configFlag $ImporterConfig
+    if ($LASTEXITCODE -ne 0) { throw "The importer cannot read its configuration $ImporterConfig (exit $LASTEXITCODE)." }
+    $paths = $json | ConvertFrom-Json
+
+    Grant-PathRead -Path $ImporterConfig -Sid $Sid
+    foreach ($kind in 'data', 'credentials') {
+        foreach ($named in $paths.$kind) {
+            # The importer runs in InstallDir, where a relative path starts.
+            $path = [IO.Path]::GetFullPath($named, (Resolve-Path $InstallDir).Path)
+            if ($path.StartsWith('\\') -or ([IO.DriveInfo]::new($path)).DriveType -eq 'Network') {
+                Write-Step "$path is on the network: check that this computer's account ($env:COMPUTERNAME`$) can read it." -Warn
+            } elseif (-not (Test-Path -LiteralPath $path)) {
+                Write-Step "The importer's configuration names $path, which does not exist. Run the deploy again once it does." -Warn
+            } elseif ($kind -eq 'credentials') {
+                Set-PathAccess -Path $path -Read $CredentialsReaders
+            } else {
+                Grant-PathRead -Path $path -Sid $Sid
+            }
+        }
+    }
 }
 
 function New-RandomPassword {
@@ -214,52 +299,59 @@ function New-RandomPassword {
 # uv
 # ---------------------------------------------------------------------------
 
-function Find-Uv {
-    param([string]$UvPath = '')
-    $candidates = @(
-        $UvPath,
-        (Get-Command uv -ErrorAction SilentlyContinue)?.Source,
-        "$env:USERPROFILE\.cargo\bin\uv.exe",
-        "$env:LOCALAPPDATA\uv\uv.exe",
-        "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\astral-sh.uv_Microsoft.Winget.Source_*\uv.exe"
-    ) | Where-Object { $_ -and (Test-Path $_) }
-    # @(...) keeps array context so a lone candidate isn't indexed char-wise.
-    if ($candidates) { return @($candidates)[0] }
-    return $null
-}
-
-function Assert-PythonVersion {
-    param([string]$UvExe, [string]$InstallDir)
-    Write-Step 'Checking Python 3.13...'
-    Push-Location $InstallDir
-    try {
-        $list = & $UvExe python list 2>&1 | Out-String
-        if ($list -notmatch '3\.13') {
-            Write-Step 'Python 3.13 not found; installing via uv...'
-            & $UvExe python install '3.13'
-        } else {
-            Write-Step 'Python 3.13 available.' -Success
-        }
-    } finally {
-        Pop-Location
-    }
-}
-
 function Invoke-UvSync {
+    <#
+    .SYNOPSIS
+        Installs Python and the dependencies in <InstallDir>\.venv, and returns the
+        path of its python.exe.
+
+        Python goes under <InstallDir>\tools and packages are copied, not linked to
+        uv's cache: both would otherwise stay in the profile of the administrator who
+        deploys, which the services cannot read.
+    #>
     param([string]$UvExe, [string]$InstallDir, [switch]$WithDocs)
     Write-Step 'Running uv sync (api + app extras; importer workspace member)...'
-    # --frozen installs exactly what uv.lock lists. The services then start with
-    # 'uv run --no-sync', so a restart never changes what is installed.
+    $venv      = Join-Path $InstallDir '.venv'
+    $pythonDir = Join-Path $InstallDir 'tools\python'
+
+    # An earlier version's .venv uses a Python from elsewhere. Both environments may
+    # share it, so stop whatever runs from it while it is replaced.
+    $stopped = @()
+    $config  = Join-Path $venv 'pyvenv.cfg'
+    if ((Test-Path $venv) -and -not ((Test-Path $config) -and (Get-Content $config -Raw).Contains("home = $pythonDir\", 'OrdinalIgnoreCase'))) {
+        Write-Step "Replacing $venv, whose Python the services could not read..."
+        $stopped = @(Get-Service 'OpenDateaubase-*-API', 'OpenDateaubase-*-App' | Where-Object Status -eq 'Running')
+        $stopped | ForEach-Object { Stop-ManagedService -ServiceName $_.Name }
+        Get-ScheduledTask 'OpenDateaubase-*-Importer' -ErrorAction SilentlyContinue | Stop-ScheduledTask
+        Invoke-WithRetry { Remove-Item $venv -Recurse -Force }
+    }
+
+    $uvSettings = @{
+        UV_PYTHON_INSTALL_DIR = $pythonDir
+        UV_PYTHON_PREFERENCE  = 'only-managed'
+        UV_LINK_MODE          = 'copy'
+        # The services cannot write the compiled files themselves.
+        UV_COMPILE_BYTECODE   = '1'
+    }
+    $previous = @{}
+    foreach ($name in $uvSettings.Keys) {
+        $previous[$name] = [Environment]::GetEnvironmentVariable($name)
+        [Environment]::SetEnvironmentVariable($name, $uvSettings[$name])
+    }
+    # --frozen installs exactly what uv.lock lists.
     $syncArgs = @('sync', '--frozen', '--no-dev', '--all-packages', '--extra', 'api', '--extra', 'app')
     if ($WithDocs) { $syncArgs += @('--group', 'docs') }
     Push-Location $InstallDir
     try {
-        & $UvExe @syncArgs
+        & $UvExe @syncArgs | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "uv sync exited with code $LASTEXITCODE" }
     } finally {
         Pop-Location
+        foreach ($name in $previous.Keys) { [Environment]::SetEnvironmentVariable($name, $previous[$name]) }
     }
+    $stopped | ForEach-Object { Start-ManagedService -ServiceName $_.Name }
     Write-Step 'uv sync complete.' -Success
+    return Join-Path $venv 'Scripts\python.exe'
 }
 
 # ---------------------------------------------------------------------------
@@ -281,7 +373,6 @@ function Write-ServiceConfig {
         [Parameter(Mandatory)] [string]$DisplayName,
         [string]$Description = '',
         [Parameter(Mandatory)] [string]$LogPath,
-        [string]$ServiceUser = 'LocalSystem',
         [System.Collections.IDictionary]$AppEnvironment = @{},
         [string]$EnvironmentFile = ''
     )
@@ -292,15 +383,6 @@ function Write-ServiceConfig {
         $optional += "  <env name=`"$(Escape $entry.Key)`" value=`"$(Escape $entry.Value)`" />"
     }
     if ($EnvironmentFile) { $optional += "  <envFile>$(Escape $EnvironmentFile)</envFile>" }
-    if ($ServiceUser -ne 'LocalSystem') {
-        # Install-ManagedService gives Windows the password; it is never written here.
-        $domain, $user = if ($ServiceUser.Contains('\')) { $ServiceUser.Split('\', 2) } else { '.', $ServiceUser }
-        $optional += '  <serviceaccount>'
-        $optional += "    <domain>$(Escape $domain)</domain>"
-        $optional += "    <user>$(Escape $user)</user>"
-        $optional += '    <allowservicelogon>true</allowservicelogon>'
-        $optional += '  </serviceaccount>'
-    }
 
     # Output goes to stdout.log and stderr.log (log name + pattern), rolled at 10 MB.
     $xml = @"
@@ -333,7 +415,8 @@ function Install-ManagedService {
     .SYNOPSIS
         Installs a program as an auto-starting Windows service run by WinSW. An
         existing service of that name, including one an earlier version installed
-        with NSSM, is stopped and replaced.
+        with NSSM, is stopped and replaced. The service runs as its own account,
+        NT SERVICE\<ServiceName>, which has no password.
     #>
     param(
         [Parameter(Mandatory)] [string]$WinSwExe,
@@ -345,8 +428,6 @@ function Install-ManagedService {
         [Parameter(Mandatory)] [string]$DisplayName,
         [string]$Description = '',
         [Parameter(Mandatory)] [string]$LogPath,
-        [string]$ServiceUser     = 'LocalSystem',
-        [string]$ServicePassword = '',
         [System.Collections.IDictionary]$AppEnvironment = @{},
         [string]$EnvironmentFile = ''
     )
@@ -366,18 +447,15 @@ function Install-ManagedService {
         -DisplayName     $DisplayName `
         -Description     $Description `
         -LogPath         $LogPath `
-        -ServiceUser     $ServiceUser `
         -AppEnvironment  $AppEnvironment `
         -EnvironmentFile $EnvironmentFile
 
     $output = & $wrapper install 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) { throw "Installing service '$ServiceName' failed (exit $LASTEXITCODE):`n$output" }
 
-    if ($ServicePassword) {
-        $account = if ($ServiceUser.Contains('\')) { $ServiceUser } else { ".\$ServiceUser" }
-        $secure  = ConvertTo-SecureString $ServicePassword -AsPlainText -Force
-        Set-Service -Name $ServiceName -Credential ([pscredential]::new($account, $secure))
-    }
+    # It is not running yet, so it never runs as SYSTEM.
+    $output = & sc.exe config $ServiceName obj= "NT SERVICE\$ServiceName" | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "Giving service '$ServiceName' its own account failed (exit $LASTEXITCODE):`n$output" }
     Write-Step "Service '$ServiceName' installed." -Success
 }
 
@@ -628,7 +706,7 @@ function Write-ImporterCmd {
         YAML files (--config-dir); the flag is chosen automatically.
     #>
     param(
-        [string]$UvExe,
+        [string]$PythonExe,
         [string]$InstallDir,
         [string]$ImporterConfig,
         [string]$OutPath,           # full path for the .cmd file
@@ -652,7 +730,7 @@ function Write-ImporterCmd {
 cd /d "$InstallDir"
 $tokenLine
 $maxLine
-"$UvExe" run --no-sync --package table-import python -m table_import import $configFlag "$ImporterConfig" >>%LOG_STDOUT% 2>>%LOG_STDERR%
+"$PythonExe" -m table_import import $configFlag "$ImporterConfig" >>%LOG_STDOUT% 2>>%LOG_STDERR%
 "@
     New-Item -ItemType Directory -Path (Split-Path $OutPath) -Force | Out-Null
     Set-Content -Path $OutPath -Value $cmd -Encoding ASCII
@@ -664,43 +742,42 @@ $maxLine
 # ---------------------------------------------------------------------------
 
 function Initialize-LogStructure {
+    <#
+    .SYNOPSIS
+        Creates the log folders. Users of this machine can read them; only the SIDs
+        in -Writers, by folder name, can write to theirs.
+    #>
     param(
-        [string]$LogDir,
-        [string]$ServiceUser = 'LocalSystem'
+        [Parameter(Mandatory)] [string]$LogDir,
+        [Parameter(Mandatory)] [System.Collections.IDictionary]$Writers
     )
     Write-Step "Creating log directory structure under $LogDir..."
-    $services = 'api', 'app', 'docs', 'proxy', 'importer', 'logviewer', 'logship'
-    foreach ($svc in $services) {
-        $dir = Join-Path $LogDir $svc
+    Set-PathAccess -Path $LogDir -UsersCanRead
+    foreach ($name in $Writers.Keys) {
+        $dir = Join-Path $LogDir $name
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
         foreach ($f in 'stdout.log', 'stderr.log') {
             $file = Join-Path $dir $f
             if (-not (Test-Path $file)) { New-Item -ItemType File -Path $file -Force | Out-Null }
         }
-    }
-
-    # Grant Full Control to the service account
-    $identity = if ($ServiceUser -eq 'LocalSystem') { 'NT AUTHORITY\SYSTEM' } else { $ServiceUser }
-    try {
-        $acl = Get-Acl $LogDir
-        $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
-            $identity,
-            'FullControl',
-            'ContainerInherit,ObjectInherit',
-            'None',
-            'Allow'
-        )
-        $acl.SetAccessRule($rule)
-        Set-Acl -Path $LogDir -AclObject $acl
-        Write-Step "ACL set: $identity has FullControl on $LogDir" -Success
-    } catch {
-        Write-Step "Could not set ACL on $LogDir (non-fatal): $_" -Warn
+        Set-PathAccess -Path $dir -Modify $Writers[$name] -UsersCanRead
     }
 }
 
 # ---------------------------------------------------------------------------
 # Task Scheduler: importer
 # ---------------------------------------------------------------------------
+
+function New-TaskPrincipal {
+    <#
+    .SYNOPSIS
+        NETWORK SERVICE, without elevated rights. It reaches other machines as this
+        computer's account, and needs no password. The task's own SID (Get-TaskSid)
+        is added to it, so that files can be opened to this task alone.
+    #>
+    return New-ScheduledTaskPrincipal -UserId 'S-1-5-20' -LogonType ServiceAccount `
+        -RunLevel Limited -ProcessTokenSidType Unrestricted
+}
 
 function Test-ImporterTaskExists {
     param([string]$TaskName)
@@ -717,9 +794,7 @@ function Register-ImporterTask {
         # Max wall-clock time before the task is killed. Defaults to IntervalMinutes - 1
         # so a single-source run can never bleed into the next trigger. When using
         # --config-dir with many sources, pass a larger value (e.g. IntervalMinutes * 3).
-        [int]$ExecutionTimeLimitMinutes = -1,
-        [string]$ServiceUser     = 'LocalSystem',
-        [string]$ServicePassword = ''
+        [int]$ExecutionTimeLimitMinutes = -1
     )
     if ($ExecutionTimeLimitMinutes -lt 0) {
         $ExecutionTimeLimitMinutes = [Math]::Max(1, $IntervalMinutes - 1)
@@ -753,18 +828,12 @@ function Register-ImporterTask {
         -RestartInterval     (New-TimeSpan -Minutes 1) `
         -StartWhenAvailable
 
-    $principal = if ($ServiceUser -eq 'LocalSystem') {
-        New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
-    } else {
-        New-ScheduledTaskPrincipal -UserId $ServiceUser -Password $ServicePassword -LogonType Password -RunLevel Highest
-    }
-
     Register-ScheduledTask `
         -TaskName  $TaskName `
         -Action    $action `
         -Trigger   $trigger `
         -Settings  $settings `
-        -Principal $principal `
+        -Principal (New-TaskPrincipal) `
         -Force -ErrorAction Stop | Out-Null
 
     Write-Step "Scheduled task '$TaskName' registered." -Success
@@ -785,9 +854,7 @@ function Register-LogRotateTask {
     #>
     param(
         [string]$LogDir,
-        [string]$TaskName        = 'OpenDateaubase-LogRotate',
-        [string]$ServiceUser     = 'LocalSystem',
-        [string]$ServicePassword = ''
+        [string]$TaskName = 'OpenDateaubase-LogRotate'
     )
     $taskName = $TaskName
 
@@ -824,18 +891,12 @@ foreach (`$log in Get-ChildItem `$dir -Filter '*.log') {
         -ExecutionTimeLimit (New-TimeSpan -Minutes 5) `
         -MultipleInstances  IgnoreNew
 
-    $principal = if ($ServiceUser -eq 'LocalSystem') {
-        New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
-    } else {
-        New-ScheduledTaskPrincipal -UserId $ServiceUser -Password $ServicePassword -LogonType Password -RunLevel Highest
-    }
-
     Register-ScheduledTask `
         -TaskName  $taskName `
         -Action    $action `
         -Trigger   $trigger `
         -Settings  $settings `
-        -Principal $principal `
+        -Principal (New-TaskPrincipal) `
         -Force -ErrorAction Stop | Out-Null
 
     Write-Step "Log-rotation task '$taskName' registered (daily 02:00)." -Success
