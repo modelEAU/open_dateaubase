@@ -217,15 +217,13 @@ def _print_dry_run(
     value_type_id: int = 1,
 ) -> None:
     """Print what importing ``variable`` would do. Sends only GET requests."""
-    # The vector path never sends parent_tag, so there is nothing to check for it.
-    parent_tag = getattr(variable, "parent_tag", None) if value_type_id != 2 else None
     channel_id, notes = client.preview_channel(
         das_name=source_cfg.das_name,
         signal_interface_name=source_cfg.signal_interface_name,
         tag=getattr(variable, "tag", None),
         equipment_name=getattr(variable, "equipment_name", None),
         signal_port_type=variable.signal_port_type,
-        parent_tag=parent_tag,
+        parent_tag=getattr(variable, "parent_tag", None),
         parameter_name=variable.parameter_name,
         unit_name=variable.destination_unit_name,
         data_provenance_id=variable.data_provenance_id,
@@ -575,6 +573,7 @@ def _ingest_vector_source(
                 das_name=vec_cfg.das_name,
                 tag=variable.tag,
                 signal_port_type=variable.signal_port_type,
+                parent_tag=variable.parent_tag,
                 parameter_name=variable.parameter_name,
                 unit_name=variable.destination_unit_name,
                 data_provenance_id=variable.data_provenance_id,

@@ -181,9 +181,10 @@ def test_dry_run_finds_a_channel_beyond_the_first_page(api, capsys):
     assert "channel_id=42" in capsys.readouterr().out
 
 
-def test_dry_run_notes_a_missing_parent_tag(api, capsys):
-    api.populate("file_configs", "tagged")
-    main(_config("file_configs", "tagged", parent_tag="absent"), dry_run=True)
+@pytest.mark.parametrize("kind", _STRUCTURES)
+def test_dry_run_notes_a_missing_parent_tag(kind, api, capsys):
+    api.populate(kind, "tagged")
+    main(_config(kind, "tagged", parent_tag="absent"), dry_run=True)
     assert "parent_tag 'absent'" in capsys.readouterr().out
 
 
