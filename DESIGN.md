@@ -7,9 +7,8 @@ mode: operate
 
 # DESIGN.md — Reference Edition
 
-The visual world of the open_datEAUbase app. It replaced the undocumented
-"Data-Dense Dashboard" (previously in `docs/design-system.md`). Everything here is
-durable: carry it into any new page so the app reads as one product.
+The visual world of the open_datEAUbase app. Carry it into any new page so the app
+reads as one product.
 
 ## What this world is
 
@@ -49,16 +48,41 @@ Colour is a *third* signal, never the first: **state is a printed mark and its
 label**, and colour only reinforces. Nothing in this world is conveyed by colour
 alone (WCAG 1.4.1, 1.4.11).
 
+Rubric is spent on three things: the primary action, the active or focused control,
+and annotation. A classification (event, sensor, lab) is never red; it is a ruled tag.
+Routine maintenance is not a warning and takes no state colour.
+
+**Series palette — identity in charts alone, assigned in this order:**
+
+`#2A6FB0` `#C9651B` `#1B8A72` `#8A4FA3` `#A07E0E` `#C2477F` `#4D8A2E` `#5B63C4`
+
+Neighbours stay apart under colour-vision deficiency and each keeps 3:1 on bone. The
+order starts on blue so that a first series is never mistaken for an accent or a fault.
+
 ## Type
 
-| Voice | Face | Size / tracking | Used for |
+| Voice | Face | Size | Used for |
 |---|---|---|---|
-| Prose | text serif (system stack) | 14.5–15px, 1.5 leading | body, headings, tables |
-| Apparatus | system sans | 10–11px, `.16em`, upper case | labels, captions, kickers |
-| Figures | system monospace, `tabular-nums` | 11.5–12.5px | ids, timestamps, values |
+| Record | serif (Source Serif, shipped with Streamlit) | headings below; prose 15px | headings, prose, story entries |
+| Apparatus | system sans | 13–14px, 12px for tags and dates | controls, labels, tables, captions, chart text |
+| Figures | system monospace | 13px; 21px for a headline figure | ids, codes, counts, timeline dates |
 
-Heading scale: 23 / 19 / 16 / 15. Body measure 65–75ch. One apparatus size
-throughout — it is the world's discipline, not a decoration.
+Heading scale, the same on every page: **28 / 21 / 17 / 15**. A page has one `st.title`;
+sections are `##` or `###`. Body measure 65–75ch.
+
+Labels are set in sentence case at the size of the text they serve, told apart by weight
+and secondary ink. No letterspaced capitals, nothing below 12px. Figures are lining and
+tabular everywhere.
+
+## Words
+
+- **Database names stay in the database.** `person_role_id` is printed "Person role ID"
+  (`wording.words`, `wording.in_words`, `id_format.record_frame`). Browse Tables is the
+  one exception: it shows the schema itself.
+- **A timestamp prints to the minute and names its zone**: `2026-05-26 09:00 UTC`
+  (`moments.moment`); a period prints days (`moments.day`, `moments.span`). Fields that
+  accept ISO 8601, and exports, keep ISO 8601.
+- **No emoji.** Navigation uses Material symbols; content uses marks and words.
 
 ## Density and rules
 
@@ -80,10 +104,31 @@ All in `app/components/theme.py` (`app/Home.py` puts the stylesheet on every pag
 | Helper | Renders |
 |---|---|
 | `theme.mark(kind, label)` | a printed state mark + its label. `kind`: `done` `todo` `void` `flag` `critical` `focus` |
-| `theme.badge(label, tone, dot)` | backwards-compatible shim over `mark` |
+| `theme.badge(label, tone)` | a state in words, as a mark. `tone`: `ok` `warn` `bad` `grey` |
+| `theme.CHART` | the ECharts theme: `st_echarts(option, theme=theme.CHART)` |
 | `theme.detent(state, label, note)` | one recording stage — filled / hollow / struck |
 | `theme.tag(label)` | a classification (kind, provenance, operation) as a ruled label |
 | `theme.next_action(heading, body)` | the next action owning the blank centre; the caller draws its button below |
+
+Each mark has its own shape: `done` filled, `todo` hollow, `void` struck, `flag` half
+filled, `critical` crossed, `focus` a dot in its box.
+
+**Controls.** Ruled 1px in the control outline, 36px high, square. A secondary button is
+outlined; the primary is solid rubric and turns ink on hover; a disabled one is dashed.
+Page actions sit in a toolbar (`st.container(horizontal=True)`) so they keep their labels
+whole at any width. A page link is underlined.
+
+**Messages.** `st.error`, `st.warning`, `st.success` and `st.info` are ruled blocks on the
+panel ground. A glyph (×, !, ✓, i) and the sentence name the kind; the rule takes the
+state colour.
+
+**Tables.** Use `st.dataframe` for records to sort or select, with `hide_index=True`, and
+`<table class="deau-table">` for short read-only facts. Rows are divided by hairlines.
+
+**Charts.** A chart draws in its own iframe, out of the stylesheet's reach, so it must be
+given `theme.CHART`. Quality codes differ by symbol as well as colour. Event numbers above
+a chart are thinned where they would overprint; every line stays, and the table below
+lists them all.
 
 Story beats live in `app/components/entity_story.py`: header band, figure strip,
 timeline, annotation feed, freshness table. Plain-language API errors come from
@@ -92,7 +137,7 @@ timeline, annotation feed, freshness table. Plain-language API errors come from
 ## Motion and accessibility
 
 Motion only where it clarifies state, damped and single-axis, and `prefers-reduced-motion`
-parks it. Light theme only. Focus is a 2px rubric outline, offset 1px.
+parks it. Light theme only. Focus is a 2px rubric outline, offset 2px.
 
 ## Applying it
 
@@ -104,20 +149,23 @@ st.markdown(theme.next_action("Bind a channel and you can start recording.",
             unsafe_allow_html=True)
 ```
 
-Most of the ground, ink and accent arrive automatically from `.streamlit/config.toml`;
-reach for the helpers only for what the native theme cannot express.
+Ground, ink, accent, type scale, corners and control outlines arrive from
+`.streamlit/config.toml`; reach for the helpers only for what the native theme cannot
+express. The two files repeat the tokens, and `tests/unit/test_theme_system.py` keeps them
+equal.
 
 ## The five core surfaces
 
-All are built. The reference is Home (`app/Home.py`, the recording sheet); the
-five rebuilds are Home, **Visualize Data** (`app/pages/explore.py`), Browse Tables,
+The reference is Home (`app/Home.py`, the recording sheet). The five are Home, **Visualize Data** (`app/pages/explore.py`), Browse Tables,
 Campaign Story and the CRUD pattern (`sites.py` + `generic_crud.py`).
 
 Visualize Data carries the world as **two panels** under one control strip:
 
-- **Chart-first** — the runhead, one campaign-scope + range panel, then the charts
+- **Chart-first** — the header, one campaign-scope + range panel, then the charts
   (right) beside the picker and the streams in the folio (left). The chart is visible
-  on arrival, not behind six stacked blocks.
+  on arrival.
+- **Provenance opens above the charts**, in the wide column. The picker and the stream
+  list keep their width.
 - **One range control** — a single preset (`Last 7 days / Last 30 days / All data /
   Custom`) that drives the two dates; editing a date moves the preset to `Custom`.
 - **Search-first picker** — a search box and two facets visible, the rest behind one
@@ -128,17 +176,3 @@ Visualize Data carries the world as **two panels** under one control strip:
   ≈ point count before it is acknowledged and carried out.
 - **A load failure is stated, not shown as empty** — the folio offers a Retry and
   never renders "no streams match" for an outage.
-
-## What it replaced, and what is still open
-
-Replaced: the slate/blue card-and-shadow dashboard, emoji-as-icons in content and
-navigation, coloured-only status, raw validation dumps, KPI cards over a table, and
-the 8-control Explore picker over a chart below the fold.
-
-Still open in this world's rollout:
-
-- **Live render verification** and the finish review are pending: they need the full
-  stack (MSSQL + demo seed + API + app) running.
-- **Backend dependencies** to file as issues: guest campaign scoping (a guest's nav
-  now reaches Campaign Story, which assumes the API scopes it), and whether a
-  water-body hierarchy exists in the schema.
