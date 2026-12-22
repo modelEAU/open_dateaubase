@@ -219,6 +219,41 @@ jobs:
           docker run --rm --entrypoint "" --env APP_AUTH_SECRET=ci-ephemeral-test-secret-at-least-32-chars \
             dateaubase-${{ matrix.image }} ${{ matrix.check }}
 
+  dev-stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: |
+          uv sync --frozen --all-extras
+          uv run playwright install --with-deps chromium
+
+      - name: Start the development stack on a fresh volume
+        run: |
+          sudo chown -R 1000 uploads   # the containers' user
+          scripts/dev_stack.sh up
+
+      - name: Open the app in a browser
+        run: uv run pytest tests/e2e/test_smoke.py -m browser --strict-markers --tb=short -q
+
+      - name: Stop it, leaving no container behind
+        run: |
+          scripts/dev_stack.sh down
+          test -z "$(docker ps --all --quiet)"
+
   windows-unit:
     runs-on: windows-latest
     steps:
