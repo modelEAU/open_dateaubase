@@ -37,6 +37,8 @@ SCHEMA_QUERIES = {
         LEFT JOIN sys.columns sc ON sc.object_id = OBJECT_ID('dbo.' + c.TABLE_NAME) AND sc.name = c.COLUMN_NAME
         LEFT JOIN sys.default_constraints d ON d.object_id = sc.default_object_id
         WHERE c.TABLE_SCHEMA = 'dbo'""",
+    "identities": """SELECT OBJECT_NAME(object_id), name FROM sys.identity_columns
+        WHERE OBJECTPROPERTY(object_id, 'IsUserTable') = 1""",
     "constraints": """SELECT OBJECT_NAME(parent_object_id), name, type FROM sys.objects
         WHERE type IN ('PK', 'UQ', 'F', 'C') AND SCHEMA_NAME(schema_id) = 'dbo'""",
     "checks": "SELECT name, definition FROM sys.check_constraints",
