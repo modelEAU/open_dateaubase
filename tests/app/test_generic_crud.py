@@ -116,7 +116,7 @@ def test_table_rows_match_display_order():
                                        {"widget_id": 4, "name": "Four"}]})
     assert not at.exception
     rendered = at.dataframe[0].value
-    assert list(rendered["widget_id"]) == [4, 9]
+    assert list(rendered["Widget ID"]) == [4, 9]
 
 
 def test_handle_delete_flags_the_mutation_for_embedded_callers():

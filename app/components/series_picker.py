@@ -187,7 +187,7 @@ def render_series_picker(
     # -----------------------------------------------------------------------
     creating = st.session_state.get(sk_creating, False)
     if st.button(
-        "▲ Close create form" if creating else "▼ Create new series",
+        "Close create form" if creating else "Create new series",
         key=f"spkr_{field}_toggle_create",
     ):
         st.session_state[sk_creating] = not creating

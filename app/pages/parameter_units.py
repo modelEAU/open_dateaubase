@@ -1,4 +1,4 @@
-"""Parameter Units — manage ParameterHasUnit associations."""
+"""Parameter – Unit Associations — manage ParameterHasUnit associations."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from app.api_client import (
 )
 from app.auth import is_platform_admin
 
-st.title("Parameter Units")
+st.title("Parameter – Unit Associations")
 _read_only = not is_platform_admin()
 if _read_only:
     st.caption("Shared by every organization; only a platform admin can change it.")
@@ -45,6 +45,7 @@ else:
     sel = st.dataframe(
         params_df[display_cols] if display_cols else params_df,
         use_container_width=True,
+        hide_index=True,
         on_select="rerun",
         selection_mode="single-row",
         key="param_units_sel",
@@ -85,6 +86,7 @@ else:
                 remove_sel = st.dataframe(
                     units_df,
                     use_container_width=True,
+                    hide_index=True,
                     on_select="rerun",
                     selection_mode="multi-row",
                     key=f"remove_units_{parameter_id}",

@@ -1,4 +1,4 @@
-"""AppTest regression suite for the Lab Analysis Ingest page's wide-grid flow.
+"""AppTest regression suite for the Insert Lab Data page's wide-grid flow.
 
 Phase 4 of the wide-table redesign (.tasks/lab_wide_table_plan.md). This
 replaces the Phase 0 safety-net suite, which pinned the old per-series
@@ -298,7 +298,7 @@ def test_grid_row_creates_sample_and_submits(mock_apis):
     at = _at(_base_session(series=[dict(_GRID_SERIES_ITEM)]))
     _seed_grid(at, 1, [_row()])
     at.run()
-    submit_btn = next(b for b in at.button if b.label == "✅  Submit Experiment")
+    submit_btn = next(b for b in at.button if b.label == "Submit Experiment")
     submit_btn.click().run()
 
     assert not _errors(at)
@@ -338,7 +338,7 @@ def test_grid_same_sample_name_is_one_sample_with_replicates(mock_apis):
         ],
     )
     at.run()
-    submit_btn = next(b for b in at.button if b.label == "✅  Submit Experiment")
+    submit_btn = next(b for b in at.button if b.label == "Submit Experiment")
     submit_btn.click().run()
 
     assert not _errors(at)
@@ -358,7 +358,7 @@ def test_grid_two_samples_create_two_samples(mock_apis):
         [_row(sample_label="S1", val_1=12.3), _row(sample_label="S2", val_1=15.0)],
     )
     at.run()
-    submit_btn = next(b for b in at.button if b.label == "✅  Submit Experiment")
+    submit_btn = next(b for b in at.button if b.label == "Submit Experiment")
     submit_btn.click().run()
 
     assert mock_apis["create_sample"].call_count == 2
@@ -378,7 +378,7 @@ def test_grid_blank_sample_names_stand_alone(mock_apis):
         [_row(sample_label=None, val_1=12.3), _row(sample_label=None, val_1=15.0)],
     )
     at.run()
-    submit_btn = next(b for b in at.button if b.label == "✅  Submit Experiment")
+    submit_btn = next(b for b in at.button if b.label == "Submit Experiment")
     submit_btn.click().run()
 
     assert mock_apis["create_sample"].call_count == 2
@@ -393,7 +393,7 @@ def test_grid_row_quality_code_and_notes_pass_through(mock_apis):
         at, 1, [_row(quality_code="Good — No issues", notes="split sample")]
     )
     at.run()
-    submit_btn = next(b for b in at.button if b.label == "✅  Submit Experiment")
+    submit_btn = next(b for b in at.button if b.label == "Submit Experiment")
     submit_btn.click().run()
 
     payload = mock_apis["ingest_lab"].call_args[0][0]
@@ -406,7 +406,7 @@ def test_grid_row_quality_code_and_notes_default_when_blank(mock_apis):
     at = _at(_base_session(series=[dict(_GRID_SERIES_ITEM)]))
     _seed_grid(at, 1, [_row()])
     at.run()
-    submit_btn = next(b for b in at.button if b.label == "✅  Submit Experiment")
+    submit_btn = next(b for b in at.button if b.label == "Submit Experiment")
     submit_btn.click().run()
 
     payload = mock_apis["ingest_lab"].call_args[0][0]
@@ -420,7 +420,7 @@ def test_sample_missing_start_blocks_with_error(mock_apis):
     at = _at(_base_session(series=[dict(_GRID_SERIES_ITEM)]))
     _seed_grid(at, 1, [_row(start=None)])
     at.run()
-    submit_btn = next(b for b in at.button if b.label == "✅  Submit Experiment")
+    submit_btn = next(b for b in at.button if b.label == "Submit Experiment")
     submit_btn.click().run()
 
     assert any("no start time" in e for e in _errors(at))
@@ -432,7 +432,7 @@ def test_grid_empty_measurements_no_measurements_error(mock_apis):
     at = _at(_base_session(series=[dict(_GRID_SERIES_ITEM)]))
     _seed_grid(at, 1, [_row(val_1=None)])
     at.run()
-    submit_btn = next(b for b in at.button if b.label == "✅  Submit Experiment")
+    submit_btn = next(b for b in at.button if b.label == "Submit Experiment")
     submit_btn.click().run()
 
     assert any("No measurements to submit" in e for e in _errors(at))
@@ -447,7 +447,7 @@ def test_grid_submit_append_existing_minimal_payload(mock_apis):
     # sess["experiment_id"] is derived from its own selectbox every render —
     # seeding the dict directly isn't enough, the picker must be driven.
     at.selectbox(key="lab_existing_exp_sel").set_value("Exp 1 (2026-01-01)").run()
-    submit_btn = next(b for b in at.button if b.label == "✅  Submit Experiment")
+    submit_btn = next(b for b in at.button if b.label == "Submit Experiment")
     submit_btn.click().run()
 
     mock_apis["ingest_lab"].assert_called_once()
@@ -538,7 +538,7 @@ def test_clear_form_resets_header_and_grid(mocked_lookups):
     at.text_area(key="lab_exp_desc").set_value("scratch notes").run()
     assert at.text_area(key="lab_exp_desc").value == "scratch notes"
 
-    clear_btn = next(b for b in at.button if b.label == "🔄  Clear form")
+    clear_btn = next(b for b in at.button if b.label == "Clear form")
     clear_btn.click().run()
 
     assert at.text_area(key="lab_exp_desc").value == ""

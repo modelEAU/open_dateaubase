@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import pandas as pd
 
+from app.components.wording import in_words
+
 # Orphan FK id columns (no sibling label in the row data) -> api_client lookup
 # function name. Each lookup returns ``[{*_id: ..., name/label/...: ...}]`` and
 # the id/label fields are auto-detected. Add a line to extend coverage.
@@ -130,3 +132,12 @@ def humanize_id_columns(
 
         out = out.rename(columns={col: base.replace("_", " ").capitalize()})
     return out
+
+
+def record_frame(
+    df: pd.DataFrame,
+    pk_field: str | None = None,
+    resolvers: dict[str, dict] | None = None,
+) -> pd.DataFrame:
+    """The table a page shows for ``df``: ids labelled, headers and timestamps in words."""
+    return in_words(humanize_id_columns(df, pk_field=pk_field, resolvers=resolvers))

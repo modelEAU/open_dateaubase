@@ -105,3 +105,26 @@ class TestListLogs:
         cursor.fetchall.return_value = [self._make_row()]
         result = repo.list_logs()
         assert result[0]["details"] is None
+
+
+class TestAuthorFilter:
+    def test_list_and_count_search_the_same_author(self):
+        repo, conn, cursor = _make_repo()
+        cursor.fetchall.return_value = []
+        cursor.fetchone.return_value = (0,)
+        repo.list_logs(author=" Alice L ", limit=25, offset=50)
+        assert cursor.execute.call_args[0][1:] == ("%alice l%", "%alice l%", 50, 25)
+        repo.count_logs(author=" Alice L ")
+        assert cursor.execute.call_args[0][1:] == ("%alice l%", "%alice l%")
+
+    def test_wildcards_are_searched_literally(self):
+        repo, conn, cursor = _make_repo()
+        cursor.fetchone.return_value = (0,)
+        repo.count_logs(author="a_b%[c!")
+        assert cursor.execute.call_args[0][1] == "%a!_b!%![c!!%"
+
+    def test_blank_author_does_not_filter(self):
+        repo, conn, cursor = _make_repo()
+        cursor.fetchone.return_value = (0,)
+        repo.count_logs(author="  ")
+        assert cursor.execute.call_args[0][1:] == ()

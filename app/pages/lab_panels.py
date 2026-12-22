@@ -33,7 +33,7 @@ from app.api_client import (
 from app.auth import current_person_id
 from app.components.form_dialog import create_form_dialog, edit_form_dialog
 from app.components.form_specs import get_form_fields
-from app.components.id_format import humanize_id_columns
+from app.components.id_format import record_frame
 from app.components.series_picker import render_series_picker
 
 st.title("Lab Panels")
@@ -161,9 +161,9 @@ def _handle_delete(panel_id: int) -> None:
 # Action buttons (New / Edit / Delete)
 # ---------------------------------------------------------------------------
 
-col1, col2, col3 = st.columns([1, 1, 8])
-with col1:
-    if st.button("➕ New", type="primary"):
+actions = st.container(horizontal=True)
+with actions:
+    if st.button("New", type="primary"):
         create_form_dialog(
             fields=_fields,
             on_submit=_handle_create,
@@ -187,7 +187,7 @@ if _panels:
         ]
     )
     selection = st.dataframe(
-        humanize_id_columns(df, pk_field="lab_panel_id"),
+        record_frame(df, pk_field="lab_panel_id"),
         use_container_width=True,
         on_select="rerun",
         selection_mode="single-row",
@@ -198,11 +198,11 @@ if _panels:
     else:
         selected_item = None
 else:
-    st.info("No panels defined yet. Click '➕ New' to create one.")
+    st.info("No panels defined yet. Click 'New' to create one.")
     selected_item = None
 
-with col2:
-    if st.button("✏️ Edit", disabled=selected_item is None):
+with actions:
+    if st.button("Edit", disabled=selected_item is None):
         if selected_item:
             try:
                 detail = get_lab_panel(selected_item["lab_panel_id"])
@@ -221,7 +221,7 @@ with col2:
             except APIError as e:
                 st.error(f"Cannot load panel detail: {e.message}")
 
-with col3:
-    if st.button("🗑️ Delete", disabled=selected_item is None, type="secondary"):
+with actions:
+    if st.button("Delete", disabled=selected_item is None, type="secondary"):
         if selected_item:
             _handle_delete(selected_item["lab_panel_id"])
