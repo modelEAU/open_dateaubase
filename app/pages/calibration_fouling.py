@@ -27,6 +27,7 @@ from app.api_client import (
     put_channel_reconstructed,
 )
 from app.components import calibration_charts as charts
+from app.components import theme
 
 _EQUIPMENT_KEY = "calibration_fouling_equipment"
 _CHANNEL_KEY = "calibration_fouling_channel"
@@ -104,6 +105,7 @@ def _reconstruction_panel(
             "calibration curve in effect and have no reconstruction."
         )
     st_echarts(
+        theme=theme.CHART,
         options=charts.reconstruction_option(recorded, rebuilt, spans, unit),
         height="440px",
         key="calfoul_reconstruction",
@@ -274,6 +276,7 @@ def main() -> None:
     tol = tolerance or None
     st.subheader(mode.heading)
     st_echarts(
+        theme=theme.CHART,
         options=charts.error_over_time_option(
             pairs, adjustments, unit, tol, mode.error_label, mode.total_label
         ),
@@ -285,6 +288,7 @@ def main() -> None:
     with col_a:
         st.subheader("Sensor vs reference")
         st_echarts(
+            theme=theme.CHART,
             options=charts.sensor_vs_reference_option(
                 pairs, unit, signal, mode.reference_label
             ),
@@ -294,6 +298,7 @@ def main() -> None:
     with col_b:
         st.subheader("Difference vs reference (Bland-Altman)")
         st_echarts(
+            theme=theme.CHART,
             options=charts.tukey_option(
                 pairs, unit, tol, mode.reference_label, mode.error_label
             ),
@@ -308,6 +313,7 @@ def main() -> None:
     st.subheader("Fouling bias vs days since previous cleaning")
     fouling = analysis.within(analysis.fouling_points(whole["events"]), *window)
     st_echarts(
+        theme=theme.CHART,
         options=charts.fouling_option(fouling, analysis.fit_drift_rate(fouling), unit),
         height="360px",
         key="calfoul_fouling",
@@ -349,6 +355,7 @@ def main() -> None:
             *window,
         )
     st_echarts(
+        theme=theme.CHART,
         options=charts.parameters_option(histories, unit),
         height="440px",
         key="calfoul_parameters",

@@ -26,6 +26,7 @@ from app.api_client import (
     list_equipment_lookup,
 )
 from app.components import entity_story as story
+from app.components.moments import day
 
 
 def _short_date(v) -> str:
@@ -51,13 +52,13 @@ def _build_timeline(s: dict) -> list[dict]:
 
     for ev in s["events"]:
         name = (ev.get("kind") or "Event").lower()
-        kind = "bad" if any(w in name for w in ("fail", "fault", "broke")) else "warn"
+        kind = "bad" if any(w in name for w in ("fail", "fault", "broke")) else ""
         when = _short_date(ev.get("start"))
         if not ev.get("instantaneous") and ev.get("end"):
             when += f" → {_short_date(ev['end'])}"
         items.append((_sort_key(ev.get("start")), {
             "when": when, "title": ev.get("kind") or "Event",
-            "desc": ev.get("notes") or "", "kind": kind, "tag": "Event",
+            "desc": ev.get("notes") or "", "kind": kind,
         }))
 
     for loc in s["location_history"]:
@@ -206,7 +207,7 @@ def _render_calibration_details(
 
 
 story.inject()
-st.markdown("## Equipment Story")
+st.title("Equipment Story")
 
 try:
     equipment = list_equipment_lookup()
@@ -244,17 +245,13 @@ eq = s["equipment"]
 # --- Header band -----------------------------------------------------------
 story.header(
     eq.get("identifier") or f"Equipment {eq['equipment_id']}",
-    crumb=f"Reports › Equipment Story · Equipment_ID {eq['equipment_id']}",
-    badges=[
-        (eq.get("model") or "Equipment", "blue", False),
-        ("In service", "ok", True) if eq.get("is_active") else ("Decommissioned", "grey", True),
-    ],
+    badges=[("In service", "ok") if eq.get("is_active") else ("Decommissioned", "grey")],
     meta=[
         ("Model", eq.get("model") or "—"),
         ("Serial", eq.get("serial_number") or "—"),
         ("Owner", eq.get("owner") or "—"),
         ("Currently at", eq.get("current_location") or "—"),
-        ("Purchased", eq.get("purchase_date") or "—"),
+        ("Purchased", day(eq.get("purchase_date"))),
     ],
 )
 
@@ -270,12 +267,12 @@ story.kpis([
 left, right = st.columns([1.5, 1])
 with left:
     with st.container(border=True):
-        st.markdown("#### Lifetime")
-        st.caption("events · moves · campaigns, merged")
+        st.markdown("### Lifetime")
+        st.caption("Events, moves and campaigns, newest first.")
         story.timeline(_build_timeline(s))
 with right:
     with st.container(border=True):
-        st.markdown("#### Where it's been")
+        st.markdown("### Where it's been")
         if s["location_history"]:
             st.dataframe(
                 pd.DataFrame([
@@ -291,7 +288,7 @@ with right:
         else:
             st.caption("No location history.")
     with st.container(border=True):
-        st.markdown("#### Streams produced")
+        st.markdown("### Streams produced")
         if s["streams"]:
             st.dataframe(
                 pd.DataFrame([
@@ -314,11 +311,11 @@ if _failed:
     st.caption(f"Calibration details could not be loaded for: {', '.join(_failed)}.")
 if _details:
     with st.container(border=True):
-        st.markdown("#### Calibration, cleaning and validation")
-        st.caption("readings and adjustment per channel")
+        st.markdown("### Calibration, cleaning and validation")
+        st.caption("Readings and adjustment, per channel.")
         _render_calibration_details(_details, eq["equipment_id"], labels)
 
 # --- Annotations -----------------------------------------------------------
 with st.container(border=True):
-    st.markdown(f"#### Annotations on this equipment's streams · {len(s['annotations'])}")
+    st.markdown(f"### Annotations on this equipment's streams · {len(s['annotations'])}")
     story.annotation_feed(s["annotations"])
