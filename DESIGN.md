@@ -1,179 +1,166 @@
 ---
-world: reference-edition
-seed: 78f9a803ccae0fb4
-platform: web
-mode: operate
+name: open_datEAUbase
+description: A white, quiet work surface where the data is the only thing with colour of its own.
+colors:
+  canvas: "#FFFFFF"
+  surface: "#FAFAF9"
+  ink: "#111111"
+  ink-2: "#555555"
+  accent: "#3617C7"
+  accent-tint: "#E8E0FF"
+  seam: "#DEDEDE"
+  border: "#8A8A8A"
+  confirm: "#2E6B4F"
+  flag: "#8F4E00"
+  critical: "#B0122B"
+  series-1: "#0099E0"
+  series-2: "#C21955"
+  series-3: "#34601A"
+  series-4: "#870488"
+  series-5: "#62A33E"
+  series-6: "#B974A9"
+  series-7: "#1442BE"
+  series-8: "#7C60EB"
+typography:
+  page-title: { fontFamily: Inter, fontSize: 28px, fontWeight: 500 }
+  section: { fontFamily: Inter, fontSize: 21px, fontWeight: 500 }
+  subsection: { fontFamily: Inter, fontSize: 17px, fontWeight: 500 }
+  body: { fontFamily: Inter, fontSize: 15px, fontWeight: 400 }
+  label: { fontFamily: Inter, fontSize: 13px, fontWeight: 500 }
+  figure: { fontFamily: Deau Mono, fontSize: 13px, fontWeight: 400 }
+rounded:
+  all: 2px
+components:
+  button-primary: { backgroundColor: "{colors.accent}", textColor: "{colors.canvas}", rounded: "{rounded.all}" }
+  button-secondary: { backgroundColor: transparent, textColor: "{colors.ink}", rounded: "{rounded.all}" }
+  chosen-item: { backgroundColor: "{colors.accent-tint}", textColor: "{colors.accent}" }
 ---
 
-# DESIGN.md — Reference Edition
+# DESIGN.md
 
-The visual world of the open_datEAUbase app. Carry it into any new page so the app
-reads as one product.
+## Overview
 
-## What this world is
+People open this app to record data and to read it. The page is a white work surface: the data
+sits in front, and everything around it stays quiet. Two rules follow, and they come before
+any matter of taste:
 
-A **recording sheet**, drawn from the ruling engine of a reference setting and, in
-its panel structure, disciplined by a working console. The surface's first job is to
-say **where the current campaign stands**, **what to record next**, and **how fresh
-and trustworthy its data is** — never to lead with server plumbing.
+1. **Every record carries its state.** A reading is never shown without its freshness and
+   quality.
+2. **Every stage of recording is visible.** Setup, acquisition, experiment and context each
+   say what is done, what remains and where to go next.
 
-Two rules follow from that and are the reason the world exists:
+Light theme only. The reference page is Home (`app/Home.py`).
 
-1. **Every record carries its state.** A reading is never shown without its
-   freshness and quality.
-2. **Every stage of recording is visible.** Setup, acquisition, experiment and
-   context each state what is done, what remains, and where to go next.
-
-## Palette — three values, plus a state layer
+## Colors
 
 | Role | Hex | Use |
 |---|---|---|
-| Bone | `#EFEDE8` | canvas ground |
-| Surface | `#F6F4EF` | panels, one step up from the canvas |
-| Iron-black | `#1A1A1C` | body ink (≈15:1 on bone) |
-| Rubric vermilion | `#B23A2E` | the one accent — primary action, active nav, annotation (5.1:1 on bone) |
-| Secondary | `#5E5E5F` | apparatus and secondary text (5.5:1 on bone) |
-| Seam | `#DAD6CE` | decorative hairlines only |
-| Control outline | `#807E7A` | non-ink control boundaries (3.4:1 on bone) |
+| Canvas | `#FFFFFF` | page and chart ground |
+| Surface | `#FAFAF9` | sidebar, panels, fields |
+| Ink | `#111111` | body text |
+| Secondary ink | `#555555` | labels, captions, supporting text |
+| Accent | `#3617C7` | primary action, active or focused control, selection |
+| Accent tint | `#E8E0FF` | ground of the chosen item, under accent or ink text |
+| Seam | `#DEDEDE` | hairlines that only divide |
+| Control outline | `#8A8A8A` | the edge of anything you can operate (3:1 on both grounds) |
 
-**State layer — applied to data alone:**
+**State colours, for data only:** confirm `#2E6B4F`, flag `#8F4E00`, critical `#B0122B`.
+Colour is a third signal: the mark's shape and its label come first (WCAG 1.4.1, 1.4.11).
+A classification (event, sensor, lab) takes no state colour, and neither does routine
+maintenance.
 
-| State | Hex | Ratio on bone |
-|---|---|---|
-| Confirm | `#2E6B4F` | 5.4:1 |
-| Flag | `#8A5D12` | 4.9:1 |
-| Critical | `#A3322C` | 5.9:1 |
+**Series colours, for charts only, in this order:**
+`#0099E0` `#C21955` `#34601A` `#870488` `#62A33E` `#B974A9` `#1442BE` `#7C60EB`.
+Every pair stays apart under simulated red-green colour blindness, and each keeps 3:1 on the
+canvas.
 
-Colour is a *third* signal, never the first: **state is a printed mark and its
-label**, and colour only reinforces. Nothing in this world is conveyed by colour
-alone (WCAG 1.4.1, 1.4.11).
-
-Rubric is spent on three things: the primary action, the active or focused control,
-and annotation. A classification (event, sensor, lab) is never red; it is a ruled tag.
-Routine maintenance is not a warning and takes no state colour.
-
-**Series palette — identity in charts alone, assigned in this order:**
-
-`#2A6FB0` `#C9651B` `#1B8A72` `#8A4FA3` `#A07E0E` `#C2477F` `#4D8A2E` `#5B63C4`
-
-Neighbours stay apart under colour-vision deficiency and each keeps 3:1 on bone. The
-order starts on blue so that a first series is never mistaken for an accent or a fault.
-
-## Type
+## Typography
 
 | Voice | Face | Size | Used for |
 |---|---|---|---|
-| Record | serif (Source Serif, shipped with Streamlit) | headings below; prose 15px | headings, prose, story entries |
-| Apparatus | system sans | 13–14px, 12px for tags and dates | controls, labels, tables, captions, chart text |
-| Figures | system monospace | 13px; 21px for a headline figure | ids, codes, counts, timeline dates |
+| Reading | Inter | headings 28 / 21 / 17 / 15; body 15px; labels 13–14px; tags and dates 12px | everything people read |
+| Figures | Deau Mono | 13px; 21px for a headline figure | ids, codes, counts, timeline dates |
 
-Heading scale, the same on every page: **28 / 21 / 17 / 15**. A page has one `st.title`, the name
-`app/navigation.py` gives it;
-sections are `##` or `###`. Body measure 65–75ch.
+Deau Mono is JuliaMono, trimmed to the characters the app prints and renamed as its licence
+asks. Both fonts ship in `app/static`, so no page fetches one from the network;
+`scripts/build_fonts.py` rebuilds them.
 
-Labels are set in sentence case at the size of the text they serve, told apart by weight
-and secondary ink. No letterspaced capitals, nothing below 12px. Figures are lining and
-tabular everywhere.
+A page has one `st.title`, the name `app/navigation.py` gives it; sections are `##` or `###`.
+Headings are weight 500. Labels are sentence case at the size of the text they serve, told
+apart by weight and secondary ink. No letterspaced capitals, nothing below 12px, prose at most
+75ch. Figures are lining and tabular everywhere.
 
-## Words
+**Words.**
 
-- **Database names stay in the database.** `person_role_id` is printed "Person role ID"
-  (`wording.words`, `wording.in_words`, `id_format.record_frame`). Browse Tables is the
-  one exception: it shows the schema itself.
-- **A timestamp prints to the minute and names its zone**: `2026-05-26 09:00 UTC`
-  (`moments.moment`); a period prints days (`moments.day`, `moments.span`). Fields that
-  accept ISO 8601, and exports, keep ISO 8601.
-- **No emoji.** Navigation uses Material symbols; content uses marks and words.
+- Database names stay in the database: `person_role_id` prints as "Person role ID"
+  (`wording.words`, `wording.in_words`, `id_format.record_frame`). Browse Tables is the one
+  exception, because it shows the schema itself.
+- A timestamp prints to the minute and names its zone: `2026-05-26 09:00 UTC`
+  (`moments.moment`). A period prints days (`moments.day`, `moments.span`). Exports, and
+  fields that accept ISO 8601, keep ISO 8601.
+- No emoji. Navigation uses Material symbols; content uses marks and words.
 
-## Density and rules
+## Layout
 
-- Hairline seams **one device pixel** wide divide everything; there are **no
-  border-radii and no shadows anywhere**.
-- Panels are **persistent and tiled**; navigating changes panel contents rather
-  than replacing the layout. Panels collapse by declared priority on narrow screens.
-- One primary action per screen. Destructive actions are **isolated with deliberate
-  empty space** and styled as destructive — never the default button.
-- The single next recording action **owns the blank centre** of the folio; unprinted
-  space is material, not waste.
-- Selection pulls one row into full ink while its neighbours recede.
-- A voided or retired record **stays in place, printed struck** — nothing disappears.
+- Hairlines divide a page; boxes are for groups that need one.
+- One primary action per screen. A destructive action stands apart and is never the default.
+- Page actions sit in a toolbar (`st.container(horizontal=True)`) so their labels stay whole
+  at any width.
+- The next recording action has open space to itself on Home.
+- A voided or retired record stays in place, printed struck. Nothing disappears.
+
+## Elevation & Depth
+
+No shadows. A dialog has an outline and dims the page behind it; a panel is one step of
+ground (`surface` on `canvas`) with a hairline.
+
+## Shapes
+
+Corners are 2px on everything, and state marks are 11px squares. Each mark has its own shape:
+`done` filled, `todo` hollow, `void` struck, `flag` half filled, `critical` crossed, `focus`
+a dot in its box.
 
 ## Components
 
-All in `app/components/theme.py` (`app/Home.py` puts the stylesheet on every page; pages do not).
+All in `app/components/theme.py`. `app/Home.py` puts the stylesheet on every page; pages do
+not.
 
 | Helper | Renders |
 |---|---|
-| `theme.mark(kind, label)` | a printed state mark + its label. `kind`: `done` `todo` `void` `flag` `critical` `focus` |
+| `theme.mark(kind, label)` | a state mark and its label |
 | `theme.badge(label, tone)` | a state in words, as a mark. `tone`: `ok` `warn` `bad` `grey` |
+| `theme.detent(state, label, note)` | one recording stage |
+| `theme.tag(label)` | a classification (kind, provenance, operation), outlined |
+| `theme.next_action(heading, body)` | the next action; the caller draws its button below |
 | `theme.CHART` | the ECharts theme: `st_echarts(option, theme=theme.CHART)` |
-| `theme.detent(state, label, note)` | one recording stage — filled / hollow / struck |
-| `theme.tag(label)` | a classification (kind, provenance, operation) as a ruled label |
-| `theme.next_action(heading, body)` | the next action owning the blank centre; the caller draws its button below |
 
-Each mark has its own shape: `done` filled, `todo` hollow, `void` struck, `flag` half
-filled, `critical` crossed, `focus` a dot in its box.
+**Controls** are 36px high with a 1px outline. The primary button is solid accent and turns
+ink on hover; a disabled one is dashed. The chosen segment or nav item is accent text on the
+tint. A page link is underlined.
 
-**Controls.** Ruled 1px in the control outline, 36px high, square. A secondary button is
-outlined; the primary is solid rubric and turns ink on hover; a disabled one is dashed.
-Page actions sit in a toolbar (`st.container(horizontal=True)`) so they keep their labels
-whole at any width. A page link is underlined.
+**Messages.** `st.error`, `st.warning`, `st.success` and `st.info` are outlined blocks. A
+glyph (×, !, ✓, i) and the sentence name the kind; the outline takes the state colour.
+Plain-language API errors come from `app/components/problems.py`; never print a FastAPI
+`detail` payload.
 
-**Messages.** `st.error`, `st.warning`, `st.success` and `st.info` are ruled blocks on the
-panel ground. A glyph (×, !, ✓, i) and the sentence name the kind; the rule takes the
-state colour.
+**Tables.** `st.dataframe` with `hide_index=True` for records to sort or select;
+`<table class="deau-table">` for short read-only facts.
 
-**Tables.** Use `st.dataframe` for records to sort or select, with `hide_index=True`, and
-`<table class="deau-table">` for short read-only facts. Rows are divided by hairlines.
+**Charts.** An ECharts chart draws in its own iframe, out of the stylesheet's reach, so give
+it `theme.CHART`. Quality codes differ by symbol as well as colour.
 
-**Charts.** A chart draws in its own iframe, out of the stylesheet's reach, so it must be
-given `theme.CHART`. Quality codes differ by symbol as well as colour. Event numbers above
-a chart are thinned where they would overprint; every line stays, and the table below
-lists them all.
+**Stories.** The header band, figures, timeline, annotation feed and freshness table live in
+`app/components/entity_story.py`.
 
-Story beats live in `app/components/entity_story.py`: header band, figure strip,
-timeline, annotation feed, freshness table. Plain-language API errors come from
-`app/components/problems.py` — **never render a FastAPI `detail` payload**.
+Motion only where it explains a change of state, and `prefers-reduced-motion` stops it. Focus
+is a 2px accent outline, offset 2px.
 
-## Motion and accessibility
+## Do's and Don'ts
 
-Motion only where it clarifies state, damped and single-axis, and `prefers-reduced-motion`
-parks it. Light theme only. Focus is a 2px rubric outline, offset 2px.
-
-## Applying it
-
-```python
-from app.components import theme  # Home.py has already put the stylesheet on the page
-st.markdown(theme.mark("void", "superseded"), unsafe_allow_html=True)
-st.markdown(theme.next_action("Bind a channel and you can start recording.",
-                              "Until a channel is bound, no reading can be filed."),
-            unsafe_allow_html=True)
-```
-
-Ground, ink, accent, type scale, corners and control outlines arrive from
-`.streamlit/config.toml`; reach for the helpers only for what the native theme cannot
-express. The two files repeat the tokens, and `tests/unit/test_theme_system.py` keeps them
-equal.
-
-## The five core surfaces
-
-The reference is Home (`app/Home.py`, the recording sheet). The five are Home, **Visualize Data** (`app/pages/explore.py`), Browse Tables,
-Campaign Story and the CRUD pattern (`sites.py` + `generic_crud.py`).
-
-Visualize Data carries the world as **two panels** under one control strip:
-
-- **Chart-first** — the header, one campaign-scope + range panel, then the charts
-  (right) beside the picker and the streams in the folio (left). The chart is visible
-  on arrival.
-- **Provenance opens above the charts**, in the wide column. The picker and the stream
-  list keep their width.
-- **One range control** — a single preset (`Last 7 days / Last 30 days / All data /
-  Custom`) that drives the two dates; editing a date moves the preset to `Custom`.
-- **Search-first picker** — a search box and two facets visible, the rest behind one
-  disclosure, and edits land on **Apply filters** (never a keystroke). One
-  **Clear filters** resets the lot.
-- **Every stream carries its state** — each row prints its first/last span and a
-  freshness mark beside its label, and a quality-code rewrite states its scope and
-  ≈ point count before it is acknowledged and carried out.
-- **A load failure is stated, not shown as empty** — the folio offers a Retry and
-  never renders "no streams match" for an outage.
+- Do keep `.streamlit/config.toml` and `theme.py` equal. `tests/unit/test_theme_system.py`
+  fails when they differ.
+- Do reach for the helpers only for what the native theme cannot express.
+- Do state a load failure and offer a retry. An outage never looks like an empty page.
+- Don't spend the accent on decoration, or a state colour on anything but data.
+- Don't convey anything by colour alone.
+- Don't load a font, script or style from another host.
