@@ -1,4 +1,4 @@
-"""Sensor Data Ingest page with Scalar, Vector, Matrix, and Image tabs.
+"""Insert Sensor Data page with Scalar, Vector, Matrix, and Image tabs.
 
 Thin caller around the reusable blocks in
 ``app.components.ingest_shapes``. Lab ingest (Wave F3) reuses the same blocks
@@ -42,7 +42,7 @@ from app.components.ingest_shapes import (
 )
 
 
-st.title("Sensor Data Ingest")
+st.title("Insert Sensor Data")
 st.markdown(
     "Upload or paste timestamped sensor measurements. The channel is "
     "created automatically if it does not yet exist."

@@ -50,6 +50,7 @@ else:
     sel = st.dataframe(
         models_df[display_cols] if display_cols else models_df,
         use_container_width=True,
+        hide_index=True,
         on_select="rerun",
         selection_mode="single-row",
         key="eq_model_sel",
@@ -89,6 +90,7 @@ else:
                     remove_sel = st.dataframe(
                         params_df,
                         use_container_width=True,
+                        hide_index=True,
                         on_select="rerun",
                         selection_mode="multi-row",
                         key=f"remove_params_{model_id}",
@@ -146,6 +148,7 @@ else:
                     remove_sel = st.dataframe(
                         procs_df,
                         use_container_width=True,
+                        hide_index=True,
                         on_select="rerun",
                         selection_mode="multi-row",
                         key=f"remove_procs_{model_id}",

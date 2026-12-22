@@ -30,7 +30,7 @@ from app.api_client import (
 )
 from app.components.form_dialog import create_form_dialog, edit_form_dialog
 from app.components.form_specs import get_form_fields
-from app.components.id_format import humanize_id_columns
+from app.components.id_format import record_frame
 from app.components.labels import ALL_LABEL
 
 
@@ -233,9 +233,9 @@ def handle_delete_campaign(campaign_id: int) -> None:
 
 
 # Action buttons
-col1, col2, col3 = st.columns([1, 1, 8])
-with col1:
-    if st.button("➕ New", type="primary"):
+actions = st.container(horizontal=True)
+with actions:
+    if st.button("New", type="primary"):
         create_form_dialog(
             fields=_campaign_fields(),
             on_submit=lambda data: handle_create_campaign(data),
@@ -250,8 +250,9 @@ if "selected_campaign_id" not in st.session_state:
 if filtered_campaigns:
     df = pd.DataFrame(filtered_campaigns)
     selected_indices = st.dataframe(
-        humanize_id_columns(df, pk_field="campaign_id"),
+        record_frame(df, pk_field="campaign_id"),
         use_container_width=True,
+        hide_index=True,
         on_select="rerun",
         selection_mode="single-row",
     )
@@ -266,8 +267,8 @@ else:
     st.info("No campaigns found. Click 'New' to create one.")
     selected_campaign = None
 
-with col2:
-    if st.button("✏️ Edit", disabled=selected_campaign is None):
+with actions:
+    if st.button("Edit", disabled=selected_campaign is None):
         if selected_campaign:
             edit_form_dialog(
                 item_data=selected_campaign,
@@ -278,8 +279,8 @@ with col2:
                 title=f"Edit Campaign: {selected_campaign.get('name', '')}",
             )
 
-with col3:
-    if st.button("🗑️ Delete", disabled=selected_campaign is None, type="secondary"):
+with actions:
+    if st.button("Delete", disabled=selected_campaign is None, type="secondary"):
         if selected_campaign:
             handle_delete_campaign(selected_campaign["campaign_id"])
 
@@ -303,8 +304,9 @@ if selected_campaign is not None:
         if deployments:
             deploy_df = pd.DataFrame(deployments)
             deploy_selection = st.dataframe(
-                humanize_id_columns(deploy_df),
+                record_frame(deploy_df),
                 use_container_width=True,
+                hide_index=True,
                 on_select="rerun",
                 selection_mode="single-row",
                 key="deploy_table",
@@ -320,7 +322,7 @@ if selected_campaign is not None:
         # Add Deployment button
         col_add, col_remove = st.columns([1, 1])
         with col_add:
-            if st.button("➕ Add Deployment", type="primary"):
+            if st.button("Add Deployment", type="primary"):
                 deployed_ids = {d["equipment_id"] for d in deployments}
                 add_deployment_dialog(
                     selected_campaign_id,
@@ -333,7 +335,7 @@ if selected_campaign is not None:
         with col_remove:
             can_remove = selected_deploy_idx is not None and not deploy_df.empty
             if st.button(
-                "🗑️ Remove Deployment", disabled=not can_remove, type="secondary"
+                "Remove Deployment", disabled=not can_remove, type="secondary"
             ):
                 if selected_deploy_idx is not None:
                     deploy_row = deploy_df.iloc[selected_deploy_idx]

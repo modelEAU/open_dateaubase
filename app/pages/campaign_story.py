@@ -31,6 +31,7 @@ from streamlit_echarts import st_echarts
 from app.components import entity_story as story
 from app.components import theme
 from app.components.explore_echarts import build_scalar_echarts_option
+from app.components.moments import day, span
 from app.components.problems import explain
 
 _MAX_PLOT_CHANNELS = 12  # chart-noise ceiling; lab series added on top
@@ -86,17 +87,17 @@ def _seed_explore_state(start: date, end: date) -> None:
         st.session_state.setdefault(cache, {})
 
 
-def _status_badge(e: dict) -> tuple[str, str, bool]:
-    """Map a campaign-equipment row to a (label, tone, dot) status badge."""
+def _status_badge(e: dict) -> tuple[str, str]:
+    """Map a campaign-equipment row to a (label, tone) status badge."""
     if e.get("ongoing_event"):
-        return (e["ongoing_event"], "warn", True)
+        return (e["ongoing_event"], "warn")
     if not e.get("is_active", True):
-        return ("Decommissioned", "grey", True)
-    return ("In service", "ok", True)
+        return ("Decommissioned", "grey")
+    return ("In service", "ok")
 
 
 story.inject()
-st.markdown("## Campaign Story")
+st.title("Campaign Story")
 
 # --- Campaign picker -------------------------------------------------------
 try:
@@ -130,19 +131,15 @@ camp = ov["campaign"]
 
 # --- Header band -----------------------------------------------------------
 ongoing = camp.get("end_date") is None
-period = f"{(camp.get('start_date') or '—')} → {camp.get('end_date') or 'ongoing'}"
 ws = ov.get("watershed") or {}
 story.header(
     camp["name"],
-    crumb="Campaign Story",
-    badges=[
-        (camp.get("campaign_kind_name") or "Campaign", "blue", False),
-        ("Ongoing" if ongoing else "Ended", "ok" if ongoing else "grey", True),
-    ],
+    tags=[camp.get("campaign_kind_name") or "Campaign"],
+    badges=[("Ongoing" if ongoing else "Ended", "ok" if ongoing else "grey")],
     meta=[
         ("Site", ", ".join(camp.get("site_names") or []) or "—"),
         ("Watershed", ws.get("name") or "—"),
-        ("Period", period),
+        ("Period", span(camp.get("start_date"), camp.get("end_date"), fmt=day)),
         ("Lead", camp.get("responsible_person_name") or "—"),
     ],
 )
@@ -167,7 +164,7 @@ story.kpis([
 left, right = st.columns([1.4, 1])
 with left:
     with st.container(border=True):
-        st.markdown("#### Where it's monitored")
+        st.markdown("### Where it's monitored")
         pts = [p for p in ov["sampling_points"] if p.get("lat") and p.get("lon")]
         if pts:
             st.map(pd.DataFrame([{"lat": p["lat"], "lon": p["lon"]} for p in pts]))
@@ -177,29 +174,28 @@ with left:
             st.caption("No sampling points recorded for this campaign.")
 with right:
     with st.container(border=True):
-        st.markdown("#### Data freshness")
-        st.caption("last point per stream — no SLA judgment")
+        st.markdown("### Data freshness")
+        st.caption("Last point per stream, and how long ago it was.")
         story.freshness_table(ov["freshness"])
 
 # --- Equipment & status ----------------------------------------------------
 with st.container(border=True):
-    st.markdown("#### Equipment & current status")
+    st.markdown("### Equipment & current status")
     if ov["equipment"]:
         rows = []
         for e in ov["equipment"]:
-            label, tone, dot = _status_badge(e)
+            label, tone = _status_badge(e)
             rows.append(
                 "<tr>"
                 f"<td>{story._esc(e.get('identifier') or e['equipment_id'])}</td>"
                 f"<td>{story._esc(e.get('model') or '—')}</td>"
                 f"<td>{story._esc(e.get('role') or '—')}</td>"
                 f"<td>{story._esc(e.get('location') or '—')}</td>"
-                f"<td>{theme.badge(label, tone=tone, dot=dot)}</td>"
+                f"<td>{theme.badge(label, tone=tone)}</td>"
                 "</tr>"
             )
         st.markdown(
-            "<table style='width:100%;border-collapse:collapse' class='deau-num'>"
-            "<thead><tr style='text-align:left;color:var(--ink2);font-size:12px'>"
+            "<table class='deau-table'><thead><tr>"
             "<th>Equipment</th><th>Model</th><th>Role</th><th>Location</th><th>Status</th>"
             "</tr></thead><tbody>" + "".join(rows) + "</tbody></table>",
             unsafe_allow_html=True,
@@ -209,7 +205,7 @@ with st.container(border=True):
 
 # --- Combined series plot (reuses Explore's scalar figure builder) ---------
 with st.container(border=True):
-    st.markdown("#### All series tracked")
+    st.markdown("### All series tracked")
     ch_items = list_channels(campaign_id=cid, page_size=300).get("items", [])
     meta_by_id = {it["channel_id"]: it for it in ch_items}
     sensor_ids = [f["stream_id"] for f in ov["freshness"] if f["kind"] == "sensor"]
@@ -248,7 +244,7 @@ with st.container(border=True):
         option, _, _ = build_scalar_echarts_option(
             active_channels, channel_meta, "viz", active_series, series_meta
         )
-        st_echarts(options=option, height="480px", key="campaign_story_scalar")
+        st_echarts(options=option, theme=theme.CHART, height="480px", key="campaign_story_scalar")
         if n_sensor > len(active_channels):
             st.caption(f"Showing {len(active_channels)} of {n_sensor} sensor streams (value channels).")
         if len(ov["lab_series"]) > len(active_series):
@@ -263,7 +259,7 @@ with st.container(border=True):
 lcol, rcol = st.columns(2)
 with lcol:
     with st.container(border=True):
-        st.markdown("#### Lab series & panels")
+        st.markdown("### Lab series & panels")
         if ov["lab_series"]:
             st.dataframe(
                 pd.DataFrame([
@@ -282,11 +278,11 @@ with lcol:
             st.caption("No lab series in this campaign.")
         for p in ov["lab_panels"]:
             st.markdown(
-                theme.badge("Panel", tone="grey") + f" {story._esc(p['name'])} "
+                theme.tag("Panel") + f" {story._esc(p['name'])} "
                 f"<span class='deau-stale'>· {p['series_count']} series</span>",
                 unsafe_allow_html=True,
             )
 with rcol:
     with st.container(border=True):
-        st.markdown(f"#### Campaign log · {len(ov['annotations'])}")
+        st.markdown(f"### Campaign log · {len(ov['annotations'])}")
         story.annotation_feed(ov["annotations"])

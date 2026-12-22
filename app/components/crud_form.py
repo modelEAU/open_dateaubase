@@ -16,6 +16,7 @@ from app.components.fk_options import (
 )
 from app.components.kind_select import NONE_LABEL, kind_select
 from app.components.schema_registry import fk_lookup_fn
+from app.components.wording import words
 
 
 def _offer_add_new(field_name: str, fk_table: str) -> dict | None:
@@ -189,5 +190,5 @@ def validate_required_fields(data: dict, required_fields: list[str]) -> list[str
             or (isinstance(value, str) and not value.strip())
             or (isinstance(value, list) and not value)
         ):
-            errors.append(f"{field} is required")
+            errors.append(f"{words(field.removesuffix('_id'))} is required")
     return errors

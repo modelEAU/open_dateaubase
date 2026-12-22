@@ -26,6 +26,7 @@ class PageDef:
 
 
 CATALOGUE = PageDef("catalogue.py", "Catalogue", ":material/list_alt:")
+CAMPAIGN_DATA = PageDef("campaign_data.py", "Campaign Data", ":material/monitoring:")
 CAMPAIGN_ACCESS = PageDef("campaign_access.py", "Campaign Access", ":material/key:")
 AUDIT_LOG = PageDef("Audit_Log.py", "Audit Log", ":material/history:")
 BROWSE_TABLES = PageDef("browse_tables.py", "Browse Tables", ":material/table_view:")
@@ -44,6 +45,7 @@ SIDEBAR: dict[str, tuple[PageDef, ...]] = {
     "Explore": (
         PageDef("explore.py", "Visualize Data", ":material/query_stats:"),
         PageDef("campaign_story.py", "Campaign Story", ":material/menu_book:"),
+        CAMPAIGN_DATA,
         PageDef("equipment_story.py", "Equipment Story", ":material/precision_manufacturing:"),
         PageDef("data_health.py", "Data Health", ":material/monitor_heart:"),
     ),
@@ -118,7 +120,7 @@ CATALOGUE_GROUPS: dict[str, tuple[PageDef, ...]] = {
 def sidebar_for(role: str | None, platform_admin: bool) -> dict[str, tuple[PageDef, ...]]:
     """The sidebar sections an account may use; the API enforces the same limits."""
     if role == "guest":
-        return {"Campaigns": (CAMPAIGN_ACCESS,)}
+        return {"Campaigns": (CAMPAIGN_DATA, CAMPAIGN_ACCESS)}
     sections = dict(SIDEBAR)
     admin: tuple[PageDef, ...] = ()
     if role == "admin":

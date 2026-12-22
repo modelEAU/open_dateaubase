@@ -1,13 +1,60 @@
 # datEAUbase app theme — the "Reference Edition" world.
-# Native Streamlit theming so every page inherits the ground, ink and accent at once.
-# Full tokens, rules and usage: DESIGN.md
+# Native Streamlit theming so every page, widget and canvas table inherits it at once.
+# Full tokens, rules and usage: DESIGN.md. Colours mirror app/components/theme.py.
 [theme]
 base = "light"
 primaryColor = "#B23A2E"              # rubric vermilion — primary actions, active nav, annotation
 backgroundColor = "#EFEDE8"           # bone canvas
 secondaryBackgroundColor = "#F6F4EF"  # panels, one step up from the canvas
 textColor = "#1A1A1C"                 # iron-black body ink (>=15:1 on bone)
-font = "serif"
+
+# Voices: headings in the serif Streamlit ships, controls and tables in the system sans
+# (the same face a chart gets inside its iframe), ids and timestamps in mono.
+font = "ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
+headingFont = "serif"
+codeFont = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+baseFontSize = 15
+headingFontSizes = ["28px", "21px", "17px", "15px", "14px", "13px"]
+headingFontWeights = [600, 600, 600, 600, 600, 600]
+codeFontSize = "13px"
+
+# Ruled, not rounded; every control outline keeps 3:1 on both grounds.
+baseRadius = "none"
+buttonRadius = "none"
+borderColor = "#807E7A"
+showWidgetBorder = true
+linkColor = "#B23A2E"
+linkUnderline = true
+
+dataframeBorderColor = "#DAD6CE"
+dataframeHeaderBackgroundColor = "#EFEDE8"
+
+# Messages sit on the panel ground; their glyph and words carry the kind.
+redColor = "#A3322C"
+redBackgroundColor = "#F6F4EF"
+redTextColor = "#A3322C"
+orangeColor = "#8A5D12"
+orangeBackgroundColor = "#F6F4EF"
+orangeTextColor = "#8A5D12"
+yellowColor = "#8A5D12"
+yellowBackgroundColor = "#F6F4EF"
+yellowTextColor = "#8A5D12"
+greenColor = "#2E6B4F"
+greenBackgroundColor = "#F6F4EF"
+greenTextColor = "#2E6B4F"
+blueColor = "#5E5E5F"
+blueBackgroundColor = "#F6F4EF"
+blueTextColor = "#1A1A1C"
+grayTextColor = "#5E5E5F"
+
+chartCategoricalColors = [
+  "#2A6FB0", "#C9651B", "#1B8A72", "#8A4FA3", "#A07E0E", "#C2477F", "#4D8A2E", "#5B63C4",
+]
+
+[theme.sidebar]
+backgroundColor = "#F6F4EF"
+secondaryBackgroundColor = "#EFEDE8"
+borderColor = "#807E7A"
 
 [client]
 toolbarMode = "minimal"

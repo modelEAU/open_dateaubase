@@ -115,7 +115,7 @@ id_to_name = {w["watershed_id"]: w["name"] or f"#{w['watershed_id']}" for w in i
 # Create form
 # ---------------------------------------------------------------------------
 
-with st.expander("➕ Create new watershed", expanded=False):
+with st.expander("Create new watershed", expanded=False):
     with st.form("ws_create_form", clear_on_submit=True):
         c_name = st.text_input("Name", help=describe("Watershed", "name"))
         c_desc = st.text_area("Description", help=describe("Watershed", "description"))
@@ -209,7 +209,7 @@ if not items:
 
 import pandas as pd
 
-from app.components.id_format import humanize_id_columns
+from app.components.id_format import record_frame
 
 id_to_name = {w["watershed_id"]: w["name"] for w in items}
 df = pd.DataFrame(
@@ -228,8 +228,9 @@ df = pd.DataFrame(
 ).sort_values("ID").reset_index(drop=True)
 
 sel = st.dataframe(
-    humanize_id_columns(df, resolvers={"parent_watershed_id": id_to_name}),
+    record_frame(df, resolvers={"parent_watershed_id": id_to_name}),
     use_container_width=True,
+    hide_index=True,
     on_select="rerun",
     selection_mode="single-row",
 )
@@ -323,7 +324,7 @@ with col_form:
             )
 
         save_btn = st.form_submit_button("Save changes", disabled=_read_only)
-        del_btn = st.form_submit_button("🗑 Delete", type="secondary", disabled=_read_only)
+        del_btn = st.form_submit_button("Delete", type="secondary", disabled=_read_only)
 
     # GeoJSON uploader (outside form)
     st.caption("Replace boundary (upload new GeoJSON, or leave blank to keep existing)")

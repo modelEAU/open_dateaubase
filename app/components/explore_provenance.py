@@ -1,7 +1,7 @@
 """Provenance / lineage inspector panel for the Explore page.
 
 Extracted from explore.py (Phase 5). Holds the lineage-graph helpers and the
-right-hand inspector panel renderer. The plot, inspect and story actions
+inspector panel renderer. The plot, inspect and story actions
 (``_add_node_to_plot``, ``_inspect_stream``, ``_render_stream_story``) are passed
 in as callbacks by explore.py so this module never needs to import the page and
 there is no risk of re-executing it. Function names are re-exported from
@@ -11,6 +11,7 @@ working.
 
 from __future__ import annotations
 
+import html
 import json
 from collections.abc import Callable
 from typing import Any
@@ -20,6 +21,7 @@ import streamlit as st
 from app.api_client import APIError, get_stream_provenance
 from app.components import theme
 from app.components.problems import explain
+from app.components.moments import moment
 
 def _load_provenance(stream_id: int) -> dict | None:
     """Fetch and cache the resolved provenance graph for a stream."""
@@ -100,7 +102,7 @@ def _build_dag_dot(graph: dict, nodes: dict[int, dict], root_id: int) -> str:
         "digraph prov {",
         "rankdir=LR; bgcolor=transparent;",
         f'node [shape=box style=filled fillcolor="{theme.SURFACE}" color="{theme.BORDER}" '
-        f'fontcolor="{theme.INK}" fontname="Helvetica" fontsize=10];',
+        f'fontcolor="{theme.INK}" fontname="Helvetica,Arial,sans-serif" fontsize=11];',
     ]
     for sid, node in nodes.items():
         label = (node.get("label") or str(sid)).replace('"', "'")
@@ -164,11 +166,11 @@ def _render_prov_node_card(
 
 
 def _render_breadcrumb(trail: list) -> None:
-    cols = st.columns(len(trail) + 1)
+    crumbs = st.container(horizontal=True)
     for i, (kind, sid) in enumerate(trail):
         prefix = "LAB" if kind == "series" else "CH"
         is_last = i == len(trail) - 1
-        if cols[i].button(
+        if crumbs.button(
             f"{prefix}-{sid}",
             key=f"prov_crumb_{i}_{sid}",
             disabled=is_last,
@@ -176,7 +178,7 @@ def _render_breadcrumb(trail: list) -> None:
         ):
             st.session_state.explore_inspect_trail = trail[: i + 1]
             st.rerun()
-    if cols[-1].button("Close", key="prov_crumb_close", help="Close panel"):
+    if crumbs.button("Close", key="prov_crumb_close", help="Close panel"):
         st.session_state.explore_inspect_trail = []
         st.rerun()
 
@@ -192,9 +194,14 @@ def _render_prov_overview(root: dict) -> None:
         ("Stream ID", root.get("stream_id")),
         ("Type", root.get("kind")),
     ]
-    for label, value in rows:
-        shown = value if value not in (None, "") else "—"
-        st.markdown(f"**{label}:** {shown}")
+    st.markdown(
+        "".join(
+            f'<div class="deau-fact"><span>{label}</span>'
+            f"<b>{html.escape(str(value)) if value not in (None, '') else '—'}</b></div>"
+            for label, value in rows
+        ),
+        unsafe_allow_html=True,
+    )
     st.caption(
         "Traits are the accumulated set of operations across the full lineage "
         "(ChannelTrait), not just the last step."
@@ -208,7 +215,7 @@ def _render_prov_lineage(
     add_node_to_plot: Callable[..., None],
     inspect_stream: Callable[[str, int], None],
 ) -> None:
-    st.graphviz_chart(_build_dag_dot(graph, nodes, root_id), use_container_width=True)
+    st.graphviz_chart(_build_dag_dot(graph, nodes, root_id), width="content")
 
     steps = _ordered_ancestor_steps(graph, root_id)
     if not steps:
@@ -276,8 +283,8 @@ def _render_prov_steps(graph: dict) -> None:
                 with st.expander("Method parameters", expanded=params.count("\n") < 12):
                     st.code(params, language="json", wrap_lines=True)
             who = step.get("executed_by_name") or "(automated)"
-            when = str(step.get("executed_at") or "")[:19]
-            st.caption(f"▸ {who} · {when}")
+            when = moment(step.get("executed_at"))
+            st.caption(f"{who} · {when}")
             ins = ", ".join(str(i) for i in step.get("input_stream_ids", []))
             outs = ", ".join(str(o) for o in step.get("output_stream_ids", []))
             st.caption(f"inputs: {ins} → outputs: {outs}")
@@ -288,7 +295,7 @@ def _render_provenance_panel(
     inspect_stream: Callable[[str, int], None],
     render_story: Callable[[int], None],
 ) -> None:
-    """Right-hand Provenance inspector for the stream at the top of the trail."""
+    """Provenance inspector for the stream at the top of the trail."""
     trail = st.session_state.explore_inspect_trail
     if not trail:
         return

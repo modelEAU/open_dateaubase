@@ -10,7 +10,7 @@ name: open_dateaubase_pg
 
 services:
   db:
-    image: postgres:17
+    image: postgres:17.12-trixie@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a
     platform: !reset null
     env_file:
       - .env.docker
@@ -23,7 +23,7 @@ services:
       - postgres17_data:/var/lib/postgresql/data
 
   db-init:
-    image: postgres:17
+    image: postgres:17.12-trixie@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a
     platform: !reset null
     volumes: !override
       - ./sql:/sql

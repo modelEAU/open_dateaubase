@@ -57,7 +57,7 @@ api_config:
 
 file_configs: [...]            # tagged or tagless CSV/text files
 tsdb_configs: [...]            # WTW TSDB binary files
-scada_sql_configs: [...]       # PilEAUte SCADA SQLite/SQL Server
+scada_sql_configs: [...]       # PilEAUte SCADA SQLite/SQL Server (ODBC Driver 18; scada_structure.odbc_driver names another)
 vector_file_configs: [...]     # spectrophotometry / distribution files
 image_folder_configs: [...]    # inline camera image folders
 ```

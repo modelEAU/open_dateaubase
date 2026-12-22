@@ -6,6 +6,7 @@ import os
 from datetime import datetime as dt
 from datetime import timezone
 from typing import Any, List
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 
@@ -25,6 +26,15 @@ from table_import.file_base import (
 )
 from table_import.tables import ValueTable
 from table_import.tsdb_file import TsdbFile
+
+
+def _to_utc(wall_clock: dt, tz: ZoneInfo) -> dt:
+    """The UTC instant of a wall-clock time, read as standard time when a clock change makes it unclear.
+
+    Changing this choice would store the same file's rows again at other instants.
+    """
+    # The two folds differ only at a clock change, where standard time is the later instant.
+    return max(wall_clock.replace(tzinfo=tz, fold=fold).astimezone(timezone.utc) for fold in (0, 1))
 
 
 # ---------------------------------------------------------------------------
@@ -232,10 +242,7 @@ class SpectroFile:
         last_raw = df[self.structure.dt_column].iloc[-1]
         try:
             ts = dt.strptime(str(last_raw).strip(), self.structure.dt_format)
-            import pytz
-            tz = pytz.timezone(self.structure.timezone)
-            ts = tz.localize(ts)
-            return ts.astimezone(timezone.utc).replace(tzinfo=None)
+            return _to_utc(ts, ZoneInfo(self.structure.timezone)).replace(tzinfo=None)
         except (ValueError, KeyError):
             return None
 
@@ -251,13 +258,11 @@ class SpectroFile:
         Each observation: {timestamp: ISO 8601 str, bin_values: list[float|None],
                            quality_code: int|None}
         """
-        import pytz
-
         df = self._load()
         if df.empty:
             return []
 
-        tz = pytz.timezone(self.structure.timezone)
+        tz = ZoneInfo(self.structure.timezone)
         results = []
 
         for _, row in df.iterrows():
@@ -266,8 +271,7 @@ class SpectroFile:
                 ts_naive = dt.strptime(str(row[self.structure.dt_column]).strip(), self.structure.dt_format)
             except ValueError:
                 continue
-            ts_local = tz.localize(ts_naive)
-            ts_utc = ts_local.astimezone(timezone.utc)
+            ts_utc = _to_utc(ts_naive, tz)
             unix_ts = ts_utc.timestamp()
 
             # Watermark filter
@@ -324,9 +328,7 @@ def extract_image_timestamp(
     2. Filename stem parsed with ``structure.filename_format`` (strptime).
     3. Returns None — caller should log a warning and skip the file.
     """
-    import pytz
-
-    tz = pytz.timezone(structure.timezone)
+    tz = ZoneInfo(structure.timezone)
 
     # --- Strategy 1: EXIF ---
     try:
@@ -342,7 +344,7 @@ def extract_image_timestamp(
                     if tag_id and tag_id in exif_data:
                         raw = exif_data[tag_id]
                         ts_naive = dt.strptime(raw, "%Y:%m:%d %H:%M:%S")
-                        return tz.localize(ts_naive).astimezone(timezone.utc)
+                        return _to_utc(ts_naive, tz)
     except Exception:
         pass
 
@@ -351,7 +353,7 @@ def extract_image_timestamp(
         stem = os.path.splitext(os.path.basename(filepath))[0]
         try:
             ts_naive = dt.strptime(stem, structure.filename_format)
-            return tz.localize(ts_naive).astimezone(timezone.utc)
+            return _to_utc(ts_naive, tz)
         except ValueError:
             pass
 
@@ -360,7 +362,7 @@ def extract_image_timestamp(
         try:
             mtime = os.path.getmtime(filepath)
             ts_naive = dt.fromtimestamp(mtime)
-            return tz.localize(ts_naive).astimezone(timezone.utc)
+            return _to_utc(ts_naive, tz)
         except Exception:
             pass
 
