@@ -35,7 +35,6 @@ st.title("Campaign Access")
 
 try:
     campaigns = list_campaigns()
-    campaigns = campaigns.get("items", []) if isinstance(campaigns, dict) else campaigns
 except APIError as e:
     st.error(f"Cannot load campaigns: {e.message}")
     st.stop()

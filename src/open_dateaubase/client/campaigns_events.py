@@ -10,8 +10,9 @@ from .transport import _Resource
 class CampaignsResource(_Resource):
     """Campaign, campaign-kind, deployment, collaborator, and channel-list endpoints."""
 
-    def list(self, page: int = 1, page_size: int = 100) -> dict[str, Any]:
-        return self._request("GET", "/campaigns", params={"page": page, "page_size": page_size})
+    def list(self) -> list[dict[str, Any]]:
+        """Every campaign the account may see; the endpoint does not page."""
+        return self._request("GET", "/campaigns")
 
     def get(self, campaign_id: int) -> dict[str, Any]:
         return self._request("GET", f"/campaigns/{campaign_id}")
