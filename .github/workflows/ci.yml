@@ -277,6 +277,22 @@ jobs:
       - name: Run unit, contract, and app tests
         run: uv run pytest -m "not db and not tenancy and not browser and not postgres" --strict-markers --tb=short -q
 
+  windows-deploy:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Deploy, check what it left on the machine, uninstall
+        shell: pwsh
+        run: ./tests/windows/Test-Deployment.ps1
+
+      - name: Show the logs
+        if: failure()
+        shell: pwsh
+        run: Get-ChildItem C:\Logs -Recurse -File | Where-Object Length | ForEach-Object { "== $_"; Get-Content $_ -Tail 40 }
+
   postgres-ddl-validation:
     runs-on: ubuntu-latest
     services:
