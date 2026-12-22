@@ -153,6 +153,8 @@ table td.num, .deau-figure{
 /* printed mark: a ruled square with its label */
 .deau-mark{ display:inline-flex; align-items:center; gap:8px; font-family:var(--sans);
   font-size:10px; letter-spacing:.12em; text-transform:uppercase; color:var(--ink2); white-space:nowrap; }
+.deau-tag{ display:inline-block; font-family:var(--sans); font-size:11px; font-weight:600;
+  color:var(--ink); border:1px solid var(--border); padding:1px 7px; margin-right:4px; }
 .deau-mark .box{ width:11px; height:11px; border:1.5px solid currentColor; position:relative; flex:none; }
 .deau-mark.done .box{ background:currentColor; }
 .deau-mark.done{ color:var(--ink); }
@@ -301,13 +303,10 @@ def detent(state: str, label: str, note: str | int | None = None) -> str:
     return f'<div class="deau-stage {state}"><i class="box"></i>{text}{tail}</div>'
 
 
-def keys(items: list[tuple[str, str]], active: str | int | None = None) -> str:
-    """The margin's keyed list: ``items`` is a list of (id, label)."""
-    rows = []
-    for i, (key, label) in enumerate(items):
-        on = " on" if (active == key or active == i) else ""
-        rows.append(f'<li class="on{on}"><i class="k"></i><a href="#">{_html.escape(label)}</a></li>')
-    return '<ul class="deau-keys">' + "".join(rows) + "</ul>"
+def tag(label: str) -> str:
+    """A classification (kind, provenance, operation): a ruled label, never a colour code."""
+    return f'<span class="deau-tag">{_html.escape(label)}</span>'
+
 
 
 def next_action(heading: str, body: str, cta: str) -> str:

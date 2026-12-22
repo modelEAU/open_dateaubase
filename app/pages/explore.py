@@ -70,16 +70,10 @@ from app.components.schema_registry import describe
 # ``explore.<name>``. The panel receives ``_add_node_to_plot`` and
 # ``_inspect_stream`` as callbacks so it never needs to import this page.
 from app.components.explore_provenance import (  # noqa: E402,F401
-    PROVENANCE_COLORS,
-    DEFAULT_PROVENANCE_COLOR,
-    OPERATION_COLORS,
-    DEFAULT_OPERATION_COLOR,
     _ancestor_stream_ids,
     _descendant_stream_ids,
     _ordered_ancestor_steps,
     _build_dag_dot,
-    _prov_badge_html,
-    _op_badge_html,
     _trait_pills_html,
     _load_provenance,
     _render_provenance_panel,
@@ -1439,55 +1433,41 @@ def _inspect_stream(kind: str, stream_id: int) -> None:
     st.rerun()
 
 
-def _render_stream_story_panel() -> None:
-    """Stream Story — the additive narrative for the currently-inspected stream.
-
-    The provenance DAG and time-series history already live in Explore; this
-    panel adds what the stream records, where it has been, its freshness, and
-    its annotation log, reusing the shared entity_story components.
-    """
-    trail = st.session_state.explore_inspect_trail
-    if not trail:
-        return
-    _, stream_id = trail[-1]
+def _render_stream_story(stream_id: int) -> None:
+    """What the inspected stream records, where it has been, its freshness and its
+    annotation log. Drawn in the provenance panel, so it stays in one narrow column."""
     try:
         s = get_stream_story(stream_id)
-    except APIError:
+    except APIError as exc:
+        st.error(explain(exc, action="loaded"))
         return
 
-    story.inject()
     rec = s["record"]
-    title = rec.get("parameter_name") or rec.get("label") or f"Stream {stream_id}"
-    with st.expander(f"📖 Stream Story — {title}", expanded=False):
-        c1, c2 = st.columns(2)
-        with c1:
-            st.markdown("#### What it records")
-            kind_label = "Sensor channel" if rec.get("kind") == "sensor" else "Lab series"
-            last = rec.get("last_point")
-            st.markdown(
-                f"- **Parameter:** {rec.get('parameter_name') or '—'}\n"
-                f"- **Unit / shape:** {rec.get('unit_name') or '—'} · "
-                f"{rec.get('value_kind_name') or '—'}\n"
-                f"- **Kind:** {kind_label}\n"
-                f"- **First point:** {rec.get('first_point') or '—'}\n"
-                f"- **Last point:** {last or '—'} ({story.relative_age(last)})\n"
-                f"- **Total points:** {rec.get('point_count', 0)}"
-            )
-        with c2:
-            st.markdown("#### Where it's been")
-            locs = s["location_history"]
-            if locs:
-                for loc in locs:
-                    span = str(loc.get("valid_from") or "")[:10]
-                    span += f" → {str(loc.get('valid_to'))[:10]}" if loc.get("valid_to") else " → now"
-                    eq = f" · {loc['equipment']}" if loc.get("equipment") else ""
-                    st.markdown(f"- **{loc.get('location') or '?'}** "
-                                f"<span class='deau-stale'>{span}{eq}</span>",
-                                unsafe_allow_html=True)
-            else:
-                st.caption("No location history.")
-        st.markdown(f"#### Annotations on this stream · {len(s['annotations'])}")
-        story.annotation_feed(s["annotations"])
+    st.markdown("#### What it records")
+    kind_label = "Sensor channel" if rec.get("kind") == "sensor" else "Lab series"
+    last = rec.get("last_point")
+    st.markdown(
+        f"- **Parameter:** {rec.get('parameter_name') or '—'}\n"
+        f"- **Unit / shape:** {rec.get('unit_name') or '—'} · "
+        f"{rec.get('value_kind_name') or '—'}\n"
+        f"- **Kind:** {kind_label}\n"
+        f"- **First point:** {rec.get('first_point') or '—'}\n"
+        f"- **Last point:** {last or '—'} ({story.relative_age(last)})\n"
+        f"- **Total points:** {rec.get('point_count', 0)}"
+    )
+    st.markdown("#### Where it's been")
+    if not s["location_history"]:
+        st.caption("No location history.")
+    for loc in s["location_history"]:
+        span = str(loc.get("valid_from") or "")[:10]
+        span += f" → {str(loc.get('valid_to'))[:10]}" if loc.get("valid_to") else " → now"
+        eq = f" · {loc['equipment']}" if loc.get("equipment") else ""
+        st.markdown(
+            f"- **{loc.get('location') or '?'}** <span class='deau-stale'>{span}{eq}</span>",
+            unsafe_allow_html=True,
+        )
+    st.markdown(f"#### Annotations on this stream · {len(s['annotations'])}")
+    story.annotation_feed(s["annotations"])
 
 
 # ---------------------------------------------------------------------------
@@ -2626,14 +2606,11 @@ def main() -> None:
                 deployment_traces, series_list, campaigns, load_error, campaigns_failed
             )
         with prov_col:
-            _render_provenance_panel(_add_node_to_plot, _inspect_stream)
+            _render_provenance_panel(_add_node_to_plot, _inspect_stream, _render_stream_story)
     else:
         _render_page_body(
             deployment_traces, series_list, campaigns, load_error, campaigns_failed
         )
-
-    # Stream Story — additive narrative panel for the inspected stream.
-    _render_stream_story_panel()
 
 
 def _in_streamlit_run() -> bool:

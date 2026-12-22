@@ -1,8 +1,4 @@
-"""Stream Story panel coverage (the additive Explore section).
-
-Exercises ``explore._render_stream_story_panel`` in isolation via a tiny AppTest
-harness that seeds an inspected stream and patches the api_client source.
-"""
+"""The Story tab of the provenance panel: what a stream records, where it has been, its notes."""
 
 from __future__ import annotations
 
@@ -10,15 +6,15 @@ from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
 
+from app.api_client import APIError
+
 _HARNESS = """
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path.cwd()))
-import streamlit as st
-from app.pages.explore import _render_stream_story_panel
+from app.pages.explore import _render_stream_story
 
-st.session_state.setdefault("explore_inspect_trail", [("channel", 101)])
-_render_stream_story_panel()
+_render_stream_story(101)
 """
 
 _STORY = {
@@ -36,10 +32,10 @@ _STORY = {
 }
 
 
-def _run():
+def _run(**source):
     # The harness imports the panel from the already-loaded explore module, so
     # patch the name where explore bound it (not the api_client source).
-    with patch("app.pages.explore.get_stream_story", return_value=_STORY):
+    with patch("app.pages.explore.get_stream_story", **(source or {"return_value": _STORY})):
         return AppTest.from_string(_HARNESS).run()
 
 
@@ -53,3 +49,9 @@ def test_panel_shows_record_location_and_annotations():
     assert "What it records" in blob
     assert "Inlet" in blob                      # location history
     assert "Sensor fault masked" in blob        # annotation feed
+
+
+def test_a_failed_load_says_so():
+    at = _run(side_effect=APIError(503, "down"))
+    assert not at.exception
+    assert any("Nothing was loaded" in e.value for e in at.error)

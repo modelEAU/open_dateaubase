@@ -112,15 +112,16 @@ def test_build_dag_dot_marks_root_and_draws_fusion_edges():
 
     assert dot.startswith("digraph prov")
     # Root node is emphasised.
-    assert '"22" [label="TSS reconstructed"' in dot
+    assert '"22" [label="TSS reconstructed' in dot
     assert "penwidth=2" in dot
     # Multi-input fusion: both LAB-3 and CH-18 point at CH-22.
     assert '"3" -> "22"' in dot
     assert '"18" -> "22"' in dot
     assert '"7" -> "12"' in dot
     assert 'label="Interpolation"' in dot
-    # Lab node coloured as Laboratory provenance.
-    assert explore.PROVENANCE_COLORS["Laboratory"] in dot
+    # Provenance is written on the node, never carried by its fill.
+    assert "\\nLaboratory" in dot
+    assert dot.count("fillcolor") == 1
 
 
 # ---------------------------------------------------------------------------
@@ -145,12 +146,8 @@ def test_add_node_to_plot_dispatches_by_kind():
 # ---------------------------------------------------------------------------
 
 
-def test_prov_badge_and_trait_pills_use_colour_maps():
-    badge = explore._prov_badge_html("Laboratory")
-    assert explore.PROVENANCE_COLORS["Laboratory"] in badge
-
+def test_trait_pills_name_the_operation():
     pills = explore._trait_pills_html([{"operation_kind_id": 5, "name": "Smoothing"}])
     assert "Smoothing" in pills
-    assert explore.OPERATION_COLORS["Smoothing"] in pills
 
     assert "no traits" in explore._trait_pills_html([])
