@@ -9,11 +9,14 @@ On the Windows Server, install before running any script:
 - **PowerShell 7** — runs the deploy scripts (`winget install Microsoft.PowerShell`)
 
 The deploy downloads everything else itself, in fixed versions whose SHA-256 it checks
-before installing them under `<InstallDir>\tools`: uv (unless it is already installed),
+before installing them under `<InstallDir>\tools`: uv (which installs Python there too),
 WinSW (runs the programs as Windows services), Caddy, OpenObserve and Vector.
 To update one, change its version, URL and hash in `scripts/deploy/DeployHelpers.psm1`.
 
-Clone the repository to your target machine (e.g. `C:\open_dateaubase`).
+From an elevated PowerShell, clone the repository directly under a drive's root (e.g.
+`C:\open_dateaubase`), or in a folder only administrators can change. The deploy makes
+the clone read-only for everyone else, so run `git pull` and edit configurations there from
+an elevated terminal too.
 
 ---
 
@@ -81,13 +84,16 @@ certificate until you give it one, and that one cannot be verified. Choose one o
 ## 1. Deploy the Database
 
 Run once per environment to create the database and apply the full schema.
+`-WindowsAuth` connects as the Windows account you are signed in with, which must be a
+SQL Server administrator. To use a SQL login instead, give `-DbUser` and `-DbPassword`;
+there is no default login. This applies to `Run-Migrations.ps1` too.
 
 ```powershell
 # From an elevated PowerShell prompt:
 .\scripts\deploy\Deploy-Database.ps1 `
     -ServerInstance "DBSERVER2025" `
     -Environment    production `
-    -DbPassword     "YourStrongPassword!" `
+    -WindowsAuth `
     -InstallDir     "C:\open_dateaubase" `
     -WithBackupJobs `
     -BackupDir      "D:\Backups"
@@ -113,7 +119,7 @@ as the administrator.
 |------|---------|
 | `-WithBackupJobs` | Install SQL Agent backup schedule. Requires Standard/Enterprise. |
 | `-Force` | Drop and recreate an existing database. **Destroys all data.** |
-| `-WindowsAuth` | Use Windows Authentication instead of a SQL login. |
+| `-WindowsAuth` | Connect as your Windows account instead of a SQL login (recommended). |
 | `-DatabaseName` | Override the environment-derived database name. |
 
 ---
@@ -182,8 +188,8 @@ environment's `.env` file, then run the deploy again:
 - **From your institution's CA (recommended).** Set `PROXY_TLS` to the paths of two PEM
   files, with `/` and no spaces: `C:/certs/cert.pem C:/certs/key.pem`. The first holds the
   certificate followed by the intermediate ones, the second its key without a passphrase.
-  Let only Administrators, SYSTEM and the service account read the key. After renewing
-  the certificate, replace the files and restart the Proxy service.
+  Let only Administrators and SYSTEM read the key; the deploy adds the proxy's account.
+  After renewing the certificate, replace the files and run the deploy again.
 - **From Let's Encrypt.** Set `PROXY_TLS` to an e-mail address. Production only, and the
   internet must reach the server on ports 80 and 443 under its public name.
 - **Its own (the default).** Caddy issues the certificate and renews it. Browsers warn
@@ -204,18 +210,54 @@ environments, open staging as `https://<name>:8443`.
 > 443 in any firewall between the server and its users. `/logs/` is no longer
 > reachable from other machines.
 
+### Accounts and permissions
+
+Nothing runs as SYSTEM. Windows manages the accounts below, and they have no password:
+
+- **Each service** runs as `NT SERVICE\<service name>`, for example
+  `NT SERVICE\OpenDateaubase-Production-API`.
+- **The importer and LogRotate tasks** run as `NETWORK SERVICE`, without elevated rights.
+  Each file only one task needs is opened to that task, not to all of `NETWORK SERVICE`.
+
+Every user of the machine can read the code and the logs, but only administrators can change
+them. The services can write here only:
+
+| Service or task | Can write to |
+|---|---|
+| API | `uploads` (shared by both environments, closed to other users) |
+| App | `data\app\<environment>`: the saved mapper configurations |
+| Proxy | `data\caddy\<environment>` |
+| LogViewer | `data\openobserve\<environment>` |
+| LogShip | `tools\vector\<environment>\data` |
+| All of them, and the importer | Their own folder in the log directory |
+
+**What the importer reads.** At each deploy, the importer is allowed to read the local folders
+its YAML files name. The deploy also closes the SCADA credentials files they name to other
+users. Run the deploy again after adding a source. The deploy lists network paths and does
+not change them: the importer reaches them as the computer's own account,
+`<domain>\<server>$`, so that account needs read access to both the share and its files.
+Drive letters mapped by a user do not exist for the importer: use `\\server\share` paths.
+
+> **Updating an installation that ran as SYSTEM:** run the deploy again from an elevated
+> PowerShell, without `-ServiceUser`, `-ServicePassword` or `-UvPath`, which no longer exist.
+> It rebuilds `.venv`, which stops the API and the app of both environments for a few minutes
+> if they share the folder. Saved mapper configurations are copied from SYSTEM's home
+> folder. Then run the importer task once and check its log. A script of your own that calls
+> the functions of `DeployHelpers.psm1` may need changes.
+
 ### Where the secrets are
 
 No password or token is written to a service's configuration, the registry or a command
-line. These files hold them, and only Administrators, SYSTEM and the account the services
-run under can open them (edit them from an elevated editor):
+line. These files hold them. Besides Administrators and SYSTEM, only the accounts listed
+can open them (edit them from an elevated editor):
 
-| File | Holds |
-|---|---|
-| `<InstallDir>\.env.<environment>` | The database password, `APP_AUTH_SECRET` and the other settings; the API reads it when it starts |
-| `<InstallDir>\data\secrets\<environment>\importer-token.txt` | The importer's copy of `API_SERVICE_TOKEN` |
-| `<InstallDir>\data\secrets\<environment>\logviewer.env` | The log viewer's user and password |
-| `<InstallDir>\data\caddy\<environment>\` | The keys of the certificates the proxy makes or gets by itself |
+| File | Holds | Opened to |
+|---|---|---|
+| `<InstallDir>\.env.<environment>` | The database password, `APP_AUTH_SECRET` and the other settings; the API reads it when it starts | API |
+| `<InstallDir>\data\secrets\<environment>\importer-token.txt` | The importer's copy of `API_SERVICE_TOKEN` | Importer |
+| `<InstallDir>\data\secrets\<environment>\logviewer.env` | The log viewer's user and password | LogViewer, LogShip |
+| `<InstallDir>\data\caddy\<environment>\` | The keys of the certificates the proxy makes or gets by itself | Proxy |
+| The SCADA credentials files the importer's configuration names | A database user and password | Importers of both environments |
 
 After changing the `.env` file, restart the API service. After changing
 `API_SERVICE_TOKEN` or the `LOGVIEWER_*` values, run the deploy again: it writes the
@@ -310,7 +352,7 @@ the data. The target database is derived from `-Environment` (or pass `-Database
 .\scripts\deploy\Run-Migrations.ps1 `
     -ServerInstance "DBSERVER2025" `
     -Environment    production `
-    -DbPassword     "YourStrongPassword!" `
+    -WindowsAuth `
     -InstallDir     "C:\open_dateaubase" `
     -DryRun
 
@@ -318,7 +360,7 @@ the data. The target database is derived from `-Environment` (or pass `-Database
 .\scripts\deploy\Run-Migrations.ps1 `
     -ServerInstance "DBSERVER2025" `
     -Environment    production `
-    -DbPassword     "YourStrongPassword!" `
+    -WindowsAuth `
     -InstallDir     "C:\open_dateaubase"
 ```
 
@@ -333,13 +375,13 @@ and, once the database is at version 2.11.0 or later, the script creates the
 login and its database user if missing and adds the user to the role, with the
 script `db-init` runs in Docker (`sql\api_login_mssql.sql`). An existing login
 keeps its password. `Rebuild-Staging.ps1` does this from `.env.staging`, where
-`DB_ADMIN_USER` (default `SA`) and `DB_ADMIN_PASSWORD` are the administrator.
+`DB_ADMIN_USER` and `DB_ADMIN_PASSWORD` are the administrator; both are required.
 
 ```powershell
 .\scripts\deploy\Run-Migrations.ps1 `
     -ServerInstance "DBSERVER2025" `
     -Environment    production `
-    -DbPassword     "YourStrongPassword!" `
+    -WindowsAuth `
     -InstallDir     "C:\open_dateaubase" `
     -ApiLogin       "dateaubase_api" `
     -ApiPassword    "TheApiPassword!"

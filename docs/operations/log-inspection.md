@@ -50,8 +50,8 @@ credentials so they always match:
   <InstallDir>\data\secrets\<environment>\logviewer.env
   ```
 
-  as `ZO_ROOT_USER_PASSWORD`. Only Administrators, SYSTEM and the account the
-  services run under can open it. The deploy summary prints this path.
+  as `ZO_ROOT_USER_PASSWORD`. Only Administrators, SYSTEM and the accounts of
+  these two services can open it. The deploy summary prints this path.
 
 To pin your own credentials, set both keys in the environment's `.env` file
 (see `.env.example`) before deploying.
