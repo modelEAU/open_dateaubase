@@ -401,3 +401,22 @@ class Config(BaseModel):
         Annotated[TaggedImageFolderConfig | TaglessImageFolderConfig, Discriminator("mode")]
     ] = []
     matrix_file_configs: list[TaggedMatrixFileConfig] = []
+
+
+def named_paths(configuration: Config) -> dict[str, list[str]]:
+    """The files and folders the importer reads, so that a deploy can let its account read them."""
+    kinds = {"directory_path": "data", "sqlite_path": "data", "credentials_path": "credentials"}
+    found: dict[str, set[str]] = {"data": set(), "credentials": set()}
+
+    def visit(value: object) -> None:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key in kinds and item:
+                    found[kinds[key]].add(item)
+                visit(item)
+        elif isinstance(value, list):
+            for item in value:
+                visit(item)
+
+    visit(configuration.model_dump())
+    return {kind: sorted(paths) for kind, paths in found.items()}

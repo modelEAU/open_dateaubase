@@ -11,7 +11,7 @@ uv sync
 
 ## Usage
 
-The entry point exposes two subcommands.
+The entry point exposes three subcommands.
 
 ### import — ingest sensor data from a YAML config
 
@@ -24,6 +24,15 @@ uv run table-import import --config /path/to/config.yaml --min-timestamp 2024-01
 `--dry-run` resolves each channel via the API (auto-creating DAS and SignalInterface if absent)
 but skips file loading and all write calls.  Use it to validate a new config against a running
 database without ingesting any data.
+
+### paths — list what a config names
+
+```bash
+uv run table-import paths --config /path/to/config.yaml
+```
+
+Prints, as JSON, the data files and folders and the credentials files the config names. The Windows
+deploy uses it to let the importer's account read them.
 
 ### l5x — load a Logix5000 L5X export
 
