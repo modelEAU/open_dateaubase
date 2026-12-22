@@ -90,8 +90,6 @@ $dbPassword     = $envVars['DB_ADMIN_PASSWORD']
 $apiLogin       = $envVars['DB_USER']
 $apiPassword    = $envVars['DB_PASSWORD']
 
-$nssm = Find-Nssm
-if (-not $nssm) { throw "nssm.exe not found." }
 $sqlcmd = Find-SqlCmd
 if (-not $sqlcmd) { throw "sqlcmd.exe not found." }
 
@@ -107,8 +105,8 @@ Write-Step "Rebuild target: $dbName on $serverInstance" -Success
 # ---------------------------------------------------------------------------
 
 Write-Step "Stopping services..."
-Stop-ManagedService -NssmExe $nssm -ServiceName $SVC_APP
-Stop-ManagedService -NssmExe $nssm -ServiceName $SVC_API
+Stop-ManagedService -ServiceName $SVC_APP
+Stop-ManagedService -ServiceName $SVC_API
 
 # ---------------------------------------------------------------------------
 # 2. Drop + recreate the database from the regenerated baseline
@@ -145,8 +143,8 @@ if ($LASTEXITCODE -ne 0) { throw "Run-Migrations.ps1 failed (exit $LASTEXITCODE)
 # ---------------------------------------------------------------------------
 
 Write-Step "Starting services..."
-Start-ManagedService -NssmExe $nssm -ServiceName $SVC_API
-Start-ManagedService -NssmExe $nssm -ServiceName $SVC_APP
+Start-ManagedService -ServiceName $SVC_API
+Start-ManagedService -ServiceName $SVC_APP
 Assert-ServiceHealthy -Url $apiHealth -TimeoutSec 60
 
 if ($SkipImporter) {
@@ -185,7 +183,7 @@ if ($state -eq 'Running') {
 
 Write-Step "Running reconcile_pileaute.py (master data + process units + sampling locations)..."
 $uv = Find-Uv
-if (-not $uv) { throw "uv.exe not found." }
+if (-not $uv) { $uv = Install-PinnedTool -Name uv -InstallDir $InstallDir }
 & $uv run --isolated --with openpyxl python C:\source\pileaute-ops\reconcile_pileaute.py
 if ($LASTEXITCODE -ne 0) { throw "reconcile_pileaute.py failed (exit $LASTEXITCODE)." }
 

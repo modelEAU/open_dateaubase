@@ -1,6 +1,6 @@
 """Request-timing middleware — emits one JSON line per request to stdout.
 
-Vector tails the NSSM-captured stdout log, detects lines starting with '{'
+Vector tails the service's stdout log, detects lines starting with '{'
 as JSON records, and hoists duration_ms / status / method / uri / level as
 queryable columns in the OpenObserve dashboards.
 

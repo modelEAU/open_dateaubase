@@ -6,8 +6,12 @@ On the Windows Server, install before running any script:
 
 - **SQL Server 2025** (Standard or Enterprise for backups; Express works for schema-only)
 - **SQL Server Management Studio (SSMS) 20+** — provides `sqlcmd.exe` and ODBC Driver 18
-- **uv** — Python environment manager (`winget install astral-sh.uv`)
-- **NSSM** — Non-Sucking Service Manager, used to wrap Python processes as Windows services (`winget install NSSM.NSSM`)
+- **PowerShell 7** — runs the deploy scripts (`winget install Microsoft.PowerShell`)
+
+The deploy downloads everything else itself, in fixed versions whose SHA-256 it checks
+before installing them under `<InstallDir>\tools`: uv (unless it is already installed),
+WinSW (runs the programs as Windows services), nginx, OpenObserve and Vector.
+To update one, change its version, URL and hash in `scripts/deploy/DeployHelpers.psm1`.
 
 Clone the repository to your target machine (e.g. `C:\open_dateaubase`).
 
@@ -47,6 +51,8 @@ Add a tier (e.g. a `dev` tier allowed to load seed data) there and in the
 
 Create each environment's `.env` file from `.env.example` before deploying its
 application tier. The database script prints the exact `DB_*` values to paste in.
+Put double quotes around a value that contains a space followed by `#`: the API reads
+the file as Docker Compose does, and takes the rest of an unquoted line as a comment.
 
 ### Encrypted database connections
 
@@ -126,8 +132,8 @@ config.
 
 **What it installs as Windows services (auto-restart on failure), for `production`:**
 
-- `OpenDateaubase-Production-API` — FastAPI on port 8000; logs → `C:\Logs\open_dateaubase\production\api\`
-- `OpenDateaubase-Production-App` — Streamlit on port 8501; logs → `C:\Logs\open_dateaubase\production\app\`
+- `OpenDateaubase-Production-API` — FastAPI on 127.0.0.1:8000; logs → `C:\Logs\open_dateaubase\production\api\`
+- `OpenDateaubase-Production-App` — Streamlit on 127.0.0.1:8501; logs → `C:\Logs\open_dateaubase\production\app\`
 - `OpenDateaubase-Production-Proxy` — nginx reverse proxy on port 80
 - `OpenDateaubase-Production-LogViewer` — OpenObserve log viewer on localhost:5080, exposed via nginx at `/logs/`
 - `OpenDateaubase-Production-LogShip` — Vector, tails the log directory and ships to the viewer
@@ -135,6 +141,8 @@ config.
 - `OpenDateaubase-Production-LogRotate` — daily 02:00 task that gzips importer logs over 10 MB
 
 (For `staging`, substitute `Staging` and ports 8080/8010/8511, log viewer 5090.)
+
+Only the proxy can be reached from other machines.
 
 Skip the log viewer with `-SkipLogViewer`. See
 [log-inspection.md](log-inspection.md) for the `/logs/` UI, credentials and the
@@ -158,6 +166,31 @@ retention knob.
     -Uninstall
 ```
 
+### Where the secrets are
+
+No password or token is written to a service's configuration, the registry or a command
+line. These files hold them, and only Administrators, SYSTEM and the account the services
+run under can open them (edit them from an elevated editor):
+
+| File | Holds |
+|---|---|
+| `<InstallDir>\.env.<environment>` | The database password, `APP_AUTH_SECRET` and the other settings; the API reads it when it starts |
+| `<InstallDir>\data\secrets\<environment>\importer-token.txt` | The importer's copy of `API_SERVICE_TOKEN` |
+| `<InstallDir>\data\secrets\<environment>\logviewer.env` | The log viewer's user and password |
+| `<InstallDir>\tools\nginx\<environment>\ssl\key.pem` | The proxy's private key |
+
+After changing the `.env` file, restart the API service. After changing
+`API_SERVICE_TOKEN` or the `LOGVIEWER_*` values, run the deploy again: it writes the
+other files.
+
+> **Updating an installation that used NSSM:** run the deploy again, without `-NssmPath`,
+> which no longer exists. It replaces the services and deletes the old
+> `credentials.txt`. Any user of the machine could read the secrets the earlier version
+> stored in the registry, `run-importer-<environment>.cmd`, `vector.toml` and
+> `credentials.txt`, so change them: the database password, `APP_AUTH_SECRET` (this logs
+> everyone out), the service token and the log viewer's password. Other machines can no
+> longer reach the API and app ports directly; use the proxy.
+
 ### First run: the setup wizard
 
 A database deployed without seed data has no organization yet. Until one
@@ -169,8 +202,8 @@ exists, the app shows only a setup wizard:
    admin) and name the first organization (you become its admin). Leave
    **Load demo data** off for staging and production.
 3. On the **Organization** page, create a service token for the importer and
-   put it in the environment file as `API_SERVICE_TOKEN`, then restart the
-   importer task. The token is shown once.
+   put it in the environment file as `API_SERVICE_TOKEN`, then run the deploy
+   again, which gives it to the importer. The token is shown once.
 
 The code stops working once setup completes, and the wizard never appears on
 a database that already has an organization. Restarting the API before setup
@@ -189,13 +222,14 @@ C:\Logs\open_dateaubase\production\
   app\       stdout.log  stderr.log
   nginx\     stdout.log  stderr.log  access.log  error.log
   importer\  stdout.log  stderr.log
-  logviewer\ stdout.log  stderr.log  credentials.txt
+  logviewer\ stdout.log  stderr.log
   logship\   stdout.log  stderr.log
   deploy-<timestamp>.log      # full transcript of each deploy run
 ```
 
-- API / App / nginx services route stdout+stderr via NSSM, which rotates them
-  **online at 10 MB**.
+- WinSW writes the services' stdout and stderr, and starts a new file at 10 MB
+  (it keeps the last 8). Its own log is `<service>.wrapper.log`, in the same folder:
+  look there when a service does not start.
 - The importer (a Scheduled Task) appends to its own logs; the daily LogRotate
   task gzips any importer log over 10 MB.
 

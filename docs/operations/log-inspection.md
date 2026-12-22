@@ -14,7 +14,7 @@ small, self-contained log viewer:
   and `service` (from the sub-folder), merges multi-line Python tracebacks into
   one event, and ships everything to OpenObserve.
 
-Both are NSSM-managed Windows services, namespaced per environment exactly like
+Both are Windows services, namespaced per environment exactly like
 the API/App/Proxy, so staging and production never collide on a shared host.
 
 ## Opening the viewer
@@ -38,11 +38,11 @@ credentials so they always match:
   (re-runs are idempotent). It is written to:
 
   ```text
-  <LogDir>\logviewer\credentials.txt
+  <InstallDir>\data\secrets\<environment>\logviewer.env
   ```
 
-  (e.g. `C:\Logs\open_dateaubase\production\logviewer\credentials.txt`). The
-  deploy summary prints this path.
+  as `ZO_ROOT_USER_PASSWORD`. Only Administrators, SYSTEM and the account the
+  services run under can open it. The deploy summary prints this path.
 
 To pin your own credentials, set both keys in the environment's `.env` file
 (see `.env.example`) before deploying.
@@ -75,7 +75,7 @@ skipped, and `-Uninstall` removes both services along with the rest.
 2. Browse `http://<host>/logs/` and log in (creds file above).
 3. `Restart-Service OpenDateaubase-<Tag>-API`, then confirm the restart lines
    appear in the `open_dateaubase` stream within a few seconds.
-4. Re-run the deploy — services are reconfigured in place, not duplicated, and
+4. Re-run the deploy — services are replaced, not duplicated, and
    the generated password is preserved.
 
 > **Note on `ZO_BASE_URI`.** OpenObserve serves under the `/logs` subpath

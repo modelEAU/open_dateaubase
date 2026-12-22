@@ -1,16 +1,22 @@
 #Requires -RunAsAdministrator
-#Requires -Version 5.1
+#Requires -Version 7.0
 <#
 .SYNOPSIS
     Deploy open_datEAUbase on a Windows Server.
 
 .DESCRIPTION
     Installs Python 3.13 via uv, sets up the REST API and Streamlit app as
-    auto-starting Windows Services (via NSSM), the table importer as a Windows
+    auto-starting Windows Services (via WinSW), the table importer as a Windows
     Scheduled Task, and nginx as a TLS-terminating reverse proxy service
     (self-signed cert, generated on first deploy and reused thereafter).
 
-    Re-running the script is safe: existing services are reconfigured in place.
+    Re-running the script is safe: existing services are replaced, including those
+    an earlier version of this script installed with NSSM.
+
+    Programs it needs are downloaded in fixed versions, checked against their
+    SHA-256 and kept under <InstallDir>\tools. No password or token is written to
+    a service's configuration: the API reads the .env file itself, and the files
+    under <InstallDir>\data\secrets\<environment> hold the rest.
 
 .PARAMETER InstallDir
     Root directory of the cloned repository (e.g. C:\open_dateaubase).
@@ -28,7 +34,8 @@
 .PARAMETER EnvFile
     Path to the .env file containing DB_HOST, DB_PORT, DB_NAME, DB_USER,
     DB_PASSWORD, DB_DRIVER (and optionally API_BASE_URL).
-    Defaults to <InstallDir>\.env.<environment>.
+    Defaults to <InstallDir>\.env.<environment>. The deploy restricts it to
+    Administrators, SYSTEM and the service account.
 
 .PARAMETER ImporterConfig
     Path to a single YAML config file, or to a directory containing multiple
@@ -40,10 +47,7 @@
     How often the importer Scheduled Task runs (default: 5).
 
 .PARAMETER UvPath
-    Full path to uv.exe. Auto-detected if omitted.
-
-.PARAMETER NssmPath
-    Full path to nssm.exe. Auto-detected or installed if omitted.
+    Full path to uv.exe. Auto-detected or installed if omitted.
 
 .PARAMETER NginxPath
     Full path to nginx.exe. Auto-detected or installed if omitted.
@@ -154,7 +158,6 @@ param(
     [int]$ImporterExecutionTimeLimitMinutes = -1,
 
     [string]$UvPath          = '',
-    [string]$NssmPath        = '',
     [string]$NginxPath       = '',
 
     # Ports default to the environment profile when omitted
@@ -180,7 +183,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# Registering SYSTEM/Highest scheduled tasks and (re)configuring NSSM services
+# Registering SYSTEM/Highest scheduled tasks and (re)installing services
 # both require an elevated session. Fail fast with a clear message rather than
 # silently skipping the importer task (Register-ScheduledTask -> Access denied).
 $__id = [System.Security.Principal.WindowsIdentity]::GetCurrent()
@@ -245,6 +248,14 @@ $SiteDir        = Join-Path $InstallDir "docs_site\$Environment"
 # host do not overwrite each other's configuration.
 $nginxRoot      = Join-Path $InstallDir "tools\nginx\$Environment"
 
+# WinSW and each service's configuration file.
+$serviceDir     = Join-Path $InstallDir "data\services\$Environment"
+
+# What the services must know but other users of this machine must not.
+$secretDir      = Join-Path $InstallDir "data\secrets\$Environment"
+$logViewerEnv   = Join-Path $secretDir 'logviewer.env'
+$importerToken  = Join-Path $secretDir 'importer-token.txt'
+
 # Ensure log dir exists before starting transcript
 New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
 $transcriptPath = Join-Path $LogDir "deploy-$(Get-Date -Format 'yyyyMMdd-HHmmss').log"
@@ -266,14 +277,8 @@ Write-Step '================================================='
 
 if ($Uninstall) {
     Write-Step 'Uninstall mode — removing all services and tasks...'
-    $nssmExe = Find-Nssm -NssmPath $NssmPath -InstallDir $InstallDir
-    if ($nssmExe) {
-        Remove-NssmService -NssmExe $nssmExe -ServiceName $SVC_LOGSHIP
-        Remove-NssmService -NssmExe $nssmExe -ServiceName $SVC_LOGVIEW
-        Remove-NssmService -NssmExe $nssmExe -ServiceName $SVC_PROXY
-        Remove-NssmService -NssmExe $nssmExe -ServiceName $SVC_DOCS
-        Remove-NssmService -NssmExe $nssmExe -ServiceName $SVC_APP
-        Remove-NssmService -NssmExe $nssmExe -ServiceName $SVC_API
+    foreach ($name in $SVC_LOGSHIP, $SVC_LOGVIEW, $SVC_PROXY, $SVC_DOCS, $SVC_APP, $SVC_API) {
+        Remove-ManagedService -ServiceName $name
     }
     Remove-ImporterTask -TaskName $TASK_IMPORT
     Remove-ImporterTask -TaskName $TASK_LOGROTATE
@@ -290,7 +295,7 @@ if ($Uninstall) {
 Write-Step 'Locating uv...'
 $uvExe = Find-Uv -UvPath $UvPath
 if (-not $uvExe) {
-    $uvExe = Install-Uv
+    $uvExe = Install-PinnedTool -Name uv -InstallDir $InstallDir
 }
 Write-Step "uv found: $uvExe" -Success
 
@@ -304,18 +309,27 @@ Assert-PythonVersion -UvExe $uvExe -InstallDir $InstallDir
 # Step 3: Install Python dependencies
 # ---------------------------------------------------------------------------
 
-Invoke-UvSync -UvExe $uvExe -InstallDir $InstallDir
+Invoke-UvSync -UvExe $uvExe -InstallDir $InstallDir -WithDocs:(-not $SkipDocs)
 
 # ---------------------------------------------------------------------------
-# Step 4: Locate / install NSSM
+# Step 4: Install the service wrapper, restrict access to the secrets
 # ---------------------------------------------------------------------------
 
-Write-Step 'Locating NSSM...'
-$nssmExe = Find-Nssm -NssmPath $NssmPath -InstallDir $InstallDir
-if (-not $nssmExe) {
-    $nssmExe = Install-Nssm -InstallDir $InstallDir
+$winSwExe = Install-PinnedTool -Name winsw -InstallDir $InstallDir
+
+New-Item -ItemType Directory -Path $secretDir -Force | Out-Null
+Protect-SecretPath -Path $secretDir -ServiceUser $ServiceUser
+if (Test-Path $EnvFile -PathType Leaf) {
+    Protect-SecretPath -Path $EnvFile -ServiceUser $ServiceUser
 }
-Write-Step "NSSM found: $nssmExe" -Success
+
+# What every service has in common.
+$serviceParams = @{
+    WinSwExe        = $winSwExe
+    ServiceDir      = $serviceDir
+    ServiceUser     = $ServiceUser
+    ServicePassword = $ServicePassword
+}
 
 # ---------------------------------------------------------------------------
 # Step 5: Locate / install nginx
@@ -325,7 +339,7 @@ if (-not $SkipProxy) {
     Write-Step "Locating nginx (prefix: $nginxRoot)..."
     $nginxExe = Find-Nginx -NginxPath $NginxPath -NginxRoot $nginxRoot
     if (-not $nginxExe) {
-        $nginxExe = Install-Nginx -DestDir $nginxRoot
+        $nginxExe = Install-PinnedTool -Name nginx -InstallDir $InstallDir -DestDir $nginxRoot
     }
     Write-Step "nginx found: $nginxExe" -Success
 }
@@ -342,24 +356,20 @@ Initialize-LogStructure -LogDir $LogDir -ServiceUser $ServiceUser
 
 if (-not $SkipApi) {
     Write-Step 'Deploying API service...'
-    $envVars = Import-EnvFile -Path $EnvFile
-    $envVars['PYTHONUNBUFFERED'] = '1'
+    # uvicorn loads the .env file itself, so its passwords appear neither in the
+    # service's configuration nor on a command line.
 
-    Install-NssmService `
-        -NssmExe         $nssmExe `
+    Install-ManagedService @serviceParams `
         -ServiceName     $SVC_API `
         -Application     $uvExe `
-        -AppParameters   "run uvicorn api.main:app --host 0.0.0.0 --port $ApiPort" `
+        -AppParameters   "run --no-sync uvicorn api.main:app --host 127.0.0.1 --port $ApiPort --env-file `"$EnvFile`"" `
         -AppDirectory    $InstallDir `
         -DisplayName     "open_datEAUbase REST API ($tag)" `
         -Description     "FastAPI/uvicorn REST API for open_datEAUbase ($Environment)" `
-        -StdoutLog       (Join-Path $LogDir 'api\stdout.log') `
-        -StderrLog       (Join-Path $LogDir 'api\stderr.log') `
-        -ServiceUser     $ServiceUser `
-        -ServicePassword $ServicePassword `
-        -AppEnvironment  $envVars
+        -LogPath         (Join-Path $LogDir 'api') `
+        -AppEnvironment  @{ PYTHONUNBUFFERED = '1' }
 
-    Start-ManagedService -NssmExe $nssmExe -ServiceName $SVC_API
+    Start-ManagedService -ServiceName $SVC_API
     Assert-ServiceHealthy -Url "http://127.0.0.1:$ApiPort/" -TimeoutSec 30
 }
 
@@ -377,21 +387,17 @@ if (-not $SkipApp) {
         PYTHONUNBUFFERED = '1'
     }
 
-    Install-NssmService `
-        -NssmExe         $nssmExe `
+    Install-ManagedService @serviceParams `
         -ServiceName     $SVC_APP `
         -Application     $uvExe `
-        -AppParameters   "run streamlit run app/Home.py --server.port=$AppPort --server.address=0.0.0.0 --server.headless=true" `
+        -AppParameters   "run --no-sync streamlit run app/Home.py --server.port=$AppPort --server.address=127.0.0.1 --server.headless=true" `
         -AppDirectory    $InstallDir `
         -DisplayName     "open_datEAUbase Web App ($tag)" `
         -Description     "Streamlit web UI for open_datEAUbase ($Environment)" `
-        -StdoutLog       (Join-Path $LogDir 'app\stdout.log') `
-        -StderrLog       (Join-Path $LogDir 'app\stderr.log') `
-        -ServiceUser     $ServiceUser `
-        -ServicePassword $ServicePassword `
+        -LogPath         (Join-Path $LogDir 'app') `
         -AppEnvironment  $appEnv
 
-    Start-ManagedService -NssmExe $nssmExe -ServiceName $SVC_APP
+    Start-ManagedService -ServiceName $SVC_APP
     # Streamlit can take a moment to bind; give it a softer check
     Write-Step "Streamlit app started (access via http://localhost:$AppPort once proxy is up)." -Success
 }
@@ -400,7 +406,7 @@ if (-not $SkipApp) {
 # Step 8b: Build MkDocs documentation site (static, served by nginx)
 # ---------------------------------------------------------------------------
 #
-# Previously ran as a long-lived 'mkdocs serve' NSSM service. Its on_pre_build
+# Previously ran as a long-lived 'mkdocs serve' service. Its on_pre_build
 # hook (docs/hooks/call_orchestrator.py) regenerates docs/reference/*.md,
 # docs/assets/erd_interactive.html and docs/reference/api/openapi.json on
 # every build — files that live inside mkdocs' watched docs_dir. mkdocs serve's
@@ -412,12 +418,12 @@ if (-not $SkipDocs) {
     Write-Step 'Building docs site (mkdocs build)...'
 
     # Clean up a legacy 'mkdocs serve' service from a prior deploy, if present.
-    Remove-NssmService -NssmExe $nssmExe -ServiceName $SVC_DOCS
+    Remove-ManagedService -ServiceName $SVC_DOCS
 
     if (Test-Path $SiteDir) { Remove-Item -Recurse -Force $SiteDir }
     Push-Location $InstallDir
     try {
-        & $uvExe run mkdocs build --site-dir $SiteDir
+        & $uvExe run --no-sync mkdocs build --site-dir $SiteDir
         if ($LASTEXITCODE -ne 0) { throw "mkdocs build failed with exit code $LASTEXITCODE" }
     } finally {
         Pop-Location
@@ -434,11 +440,13 @@ if (-not $SkipImporter) {
 
     # The importer authenticates to the secured API with the service token from
     # the env file (same secret the API validates). Optional: warn if absent.
-    $importerToken = ''
+    # The importer gets the token alone, not the API's other secrets.
+    $token = ''
     if (Test-Path $EnvFile) {
-        $importerToken = (Import-EnvFile -Path $EnvFile)['API_SERVICE_TOKEN']
+        $token = (Import-EnvFile -Path $EnvFile)['API_SERVICE_TOKEN']
     }
-    if ([string]::IsNullOrWhiteSpace($importerToken)) {
+    Set-Content -Path $importerToken -Value $token -Encoding UTF8
+    if ([string]::IsNullOrWhiteSpace($token)) {
         Write-Step "API_SERVICE_TOKEN not set in $EnvFile; importer calls will be rejected by the secured API." -Warn
     }
 
@@ -455,7 +463,7 @@ if (-not $SkipImporter) {
         -InstallDir    $InstallDir `
         -ImporterConfig $ImporterConfig `
         -OutPath       $CMD_PATH `
-        -ApiServiceToken $importerToken `
+        -ApiServiceTokenFile $importerToken `
         -MaxSeconds    $importerMaxSeconds
 
     Register-ImporterTask `
@@ -499,29 +507,30 @@ if (-not $SkipLogViewer) {
         if ($envForLv.Contains('LOGVIEWER_USER')     -and $envForLv['LOGVIEWER_USER'])     { $lvUser = $envForLv['LOGVIEWER_USER'] }
         if ($envForLv.Contains('LOGVIEWER_PASSWORD') -and $envForLv['LOGVIEWER_PASSWORD']) { $lvPass = $envForLv['LOGVIEWER_PASSWORD'] }
     }
-    $credFile = Join-Path $LogDir 'logviewer\credentials.txt'
-    if (-not $lvPass -and (Test-Path $credFile)) {
-        $existing = Import-EnvFile -Path $credFile
-        if ($existing.Contains('password') -and $existing['password']) { $lvPass = $existing['password'] }
+    # Earlier versions kept the password in the log directory and in vector.toml,
+    # where any user of the machine could read it.
+    $oldCredFile = Join-Path $LogDir 'logviewer\credentials.txt'
+    if (-not $lvPass -and (Test-Path $logViewerEnv)) {
+        $lvPass = (Import-EnvFile -Path $logViewerEnv)['ZO_ROOT_USER_PASSWORD']
     }
-    if (-not $lvPass) {
-        $chars  = (48..57) + (65..90) + (97..122)
-        $lvPass = (-join ($chars | Get-Random -Count 24 | ForEach-Object { [char]$_ })) + '!aA9'
+    if (-not $lvPass -and (Test-Path $oldCredFile)) {
+        $lvPass = (Import-EnvFile -Path $oldCredFile)['password']
     }
-    New-Item -ItemType Directory -Path (Split-Path $credFile) -Force | Out-Null
-    Set-Content -Path $credFile -Value @("user=$lvUser", "password=$lvPass") -Encoding UTF8
+    if (-not $lvPass) { $lvPass = New-RandomPassword }
+    # WinSW gives both services these variables.
+    Set-Content -Path $logViewerEnv -Encoding UTF8 -Value @(
+        "ZO_ROOT_USER_EMAIL=$lvUser"
+        "ZO_ROOT_USER_PASSWORD=$lvPass"
+    )
+    Remove-Item $oldCredFile -Force -ErrorAction SilentlyContinue
 
     # --- OpenObserve (UI + store + search), bound to localhost, behind nginx /logs/
-    $ooDir = Join-Path $InstallDir 'tools\openobserve'
-    $ooExe = Find-OpenObserve -DestDir $ooDir
-    if (-not $ooExe) { $ooExe = Install-OpenObserve -DestDir $ooDir }
+    $ooExe = Install-PinnedTool -Name openobserve -InstallDir $InstallDir
 
     $ooDataDir = Join-Path $InstallDir "data\openobserve\$Environment"
     New-Item -ItemType Directory -Path $ooDataDir -Force | Out-Null
 
     $ooEnv = [ordered]@{
-        ZO_ROOT_USER_EMAIL             = $lvUser
-        ZO_ROOT_USER_PASSWORD          = $lvPass
         ZO_DATA_DIR                    = $ooDataDir
         ZO_HTTP_PORT                   = $LogViewerPort
         ZO_HTTP_ADDR                   = '127.0.0.1'
@@ -529,21 +538,17 @@ if (-not $SkipLogViewer) {
         ZO_COMPACT_DATA_RETENTION_DAYS = '30'
     }
 
-    Install-NssmService `
-        -NssmExe         $nssmExe `
+    Install-ManagedService @serviceParams `
         -ServiceName     $SVC_LOGVIEW `
         -Application     $ooExe `
-        -AppParameters   '' `
         -AppDirectory    (Split-Path $ooExe) `
         -DisplayName     "open_datEAUbase Log Viewer ($tag)" `
         -Description     "OpenObserve log viewer for open_datEAUbase ($Environment; localhost:$LogViewerPort behind nginx /logs/)" `
-        -StdoutLog       (Join-Path $LogDir 'logviewer\stdout.log') `
-        -StderrLog       (Join-Path $LogDir 'logviewer\stderr.log') `
-        -ServiceUser     $ServiceUser `
-        -ServicePassword $ServicePassword `
-        -AppEnvironment  $ooEnv
+        -LogPath         (Join-Path $LogDir 'logviewer') `
+        -AppEnvironment  $ooEnv `
+        -EnvironmentFile $logViewerEnv
 
-    Start-ManagedService -NssmExe $nssmExe -ServiceName $SVC_LOGVIEW
+    Start-ManagedService -ServiceName $SVC_LOGVIEW
     # HTTP health is a bonus signal; ZO_BASE_URI=/logs relocates /healthz under
     # that prefix, and the viewer is auxiliary, so a failed probe warns rather
     # than aborting the deploy.
@@ -554,9 +559,7 @@ if (-not $SkipLogViewer) {
     }
 
     # --- Vector (tails $LogDir, ships to the viewer), started after viewer is up
-    $vecDir = Join-Path $InstallDir 'tools\vector'
-    $vecExe = Find-Vector -DestDir $vecDir
-    if (-not $vecExe) { $vecExe = Install-Vector -DestDir $vecDir }
+    $vecExe = Install-PinnedTool -Name vector -InstallDir $InstallDir
 
     $vecConf = Join-Path $InstallDir "tools\vector\$Environment\vector.toml"
     $vecData = Join-Path $InstallDir "tools\vector\$Environment\data"
@@ -565,24 +568,20 @@ if (-not $SkipLogViewer) {
         -LogDir      $LogDir `
         -Environment $Environment `
         -ViewerPort  $LogViewerPort `
-        -User        $lvUser `
-        -Password    $lvPass `
         -DataDir     $vecData
 
-    Install-NssmService `
-        -NssmExe         $nssmExe `
+    Install-ManagedService @serviceParams `
         -ServiceName     $SVC_LOGSHIP `
         -Application     $vecExe `
         -AppParameters   "--config `"$vecConf`"" `
         -AppDirectory    (Split-Path $vecExe) `
         -DisplayName     "open_datEAUbase Log Shipper ($tag)" `
         -Description     "Vector log shipper for open_datEAUbase ($Environment; tails $LogDir → OpenObserve)" `
-        -StdoutLog       (Join-Path $LogDir 'logship\stdout.log') `
-        -StderrLog       (Join-Path $LogDir 'logship\stderr.log') `
-        -ServiceUser     $ServiceUser `
-        -ServicePassword $ServicePassword
+        -LogPath         (Join-Path $LogDir 'logship') `
+        -AppEnvironment  @{ VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION = 'true' } `
+        -EnvironmentFile $logViewerEnv   # vector.toml refers to its two variables
 
-    Start-ManagedService -NssmExe $nssmExe -ServiceName $SVC_LOGSHIP
+    Start-ManagedService -ServiceName $SVC_LOGSHIP
 
     # --- Dashboards (idempotent: matched/updated by title, not re-created on each deploy)
     $dashboardDir = Join-Path $PSScriptRoot 'openobserve\dashboards'
@@ -596,7 +595,7 @@ if (-not $SkipLogViewer) {
         }
     }
 
-    Write-Step "Log viewer ready at http://localhost:$ProxyPort/logs/ (credentials: $credFile)" -Success
+    Write-Step "Log viewer ready at http://localhost:$ProxyPort/logs/ (credentials: $logViewerEnv)" -Success
     } catch {
         Write-Step "Log stack setup failed ($_). Continuing without it — core app + proxy are unaffected. Inspect $LogDir\logviewer\stderr.log; re-run to retry or pass -SkipLogViewer." -Warn
     }
@@ -610,8 +609,13 @@ if (-not $SkipProxy) {
     Write-Step 'Deploying nginx reverse proxy...'
     $nginxDir = Split-Path -Parent $nginxExe
 
+    # Holds the private key.
+    $sslDir = Join-Path $nginxDir 'ssl'
+    New-Item -ItemType Directory -Path $sslDir -Force | Out-Null
+    Protect-SecretPath -Path $sslDir -ServiceUser $ServiceUser
+
     $sslCn = if ([string]::IsNullOrWhiteSpace($SslCommonName)) { hostname } else { $SslCommonName }
-    $cert  = New-SelfSignedNginxCert -CertDir (Join-Path $nginxDir 'ssl') -CommonName $sslCn
+    $cert  = New-SelfSignedNginxCert -CertDir $sslDir -CommonName $sslCn
 
     Write-NginxConf `
         -NginxDir      $nginxDir `
@@ -624,20 +628,16 @@ if (-not $SkipProxy) {
         -DocsSiteDir   $(if (-not $SkipDocs) { $SiteDir } else { '' }) `
         -LogViewerPort $(if (-not $SkipLogViewer) { $LogViewerPort } else { '' })
 
-    Install-NssmService `
-        -NssmExe         $nssmExe `
+    Install-ManagedService @serviceParams `
         -ServiceName     $SVC_PROXY `
         -Application     $nginxExe `
         -AppParameters   "-p `"$nginxDir`"" `
         -AppDirectory    $nginxDir `
         -DisplayName     "open_datEAUbase Proxy - nginx ($tag)" `
         -Description     "nginx reverse proxy for open_datEAUbase ($Environment; port $ProxyPort → Streamlit / API, TLS via self-signed cert)" `
-        -StdoutLog       (Join-Path $LogDir 'nginx\stdout.log') `
-        -StderrLog       (Join-Path $LogDir 'nginx\stderr.log') `
-        -ServiceUser     $ServiceUser `
-        -ServicePassword $ServicePassword
+        -LogPath         (Join-Path $LogDir 'nginx')
 
-    Start-ManagedService -NssmExe $nssmExe -ServiceName $SVC_PROXY
+    Start-ManagedService -ServiceName $SVC_PROXY
     Assert-ServiceHealthy -Url "https://127.0.0.1:$ProxyPort/" -TimeoutSec 30 -SkipCertCheck
 
     # nginx binds 0.0.0.0 so it's reachable on the LAN once the firewall allows
@@ -688,7 +688,7 @@ Write-Host ''
 Write-Host "  Log directory : $LogDir" -ForegroundColor Cyan
 Write-Host "  Deploy log    : $transcriptPath" -ForegroundColor Cyan
 if (-not $SkipLogViewer) {
-    Write-Host "  Log viewer creds: $credFile" -ForegroundColor Cyan
+    Write-Host "  Log viewer creds: $logViewerEnv" -ForegroundColor Cyan
 }
 if (-not $SkipProxy) {
     Write-Host ''
