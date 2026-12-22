@@ -383,7 +383,14 @@ function Remove-ManagedService {
     param([string]$ServiceName, [int]$TimeoutSeconds = 30)
     if (-not (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue)) { return }
     Write-Step "Removing service '$ServiceName'..."
+    $id      = (Get-CimInstance Win32_Service -Filter "Name='$ServiceName'").ProcessId
+    $process = if ($id) { Get-Process -Id $id -ErrorAction SilentlyContinue }
     Stop-ManagedService -ServiceName $ServiceName
+    # A service counts as stopped a little before its process ends, and until then
+    # its files cannot be replaced.
+    if ($process -and -not $process.WaitForExit($TimeoutSeconds * 1000)) {
+        throw "Service '$ServiceName' has stopped, but its process $id is still running after ${TimeoutSeconds}s."
+    }
     Remove-Service -Name $ServiceName
     # Windows deletes the service once every program has closed it.
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)

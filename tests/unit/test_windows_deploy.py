@@ -97,7 +97,7 @@ def test_a_service_configuration_names_the_secrets_file_and_escapes_its_values(t
     """)
     service = ElementTree.parse(path).getroot()
     assert service.findtext("arguments") == 'run --env-file "C:\\a & b\\.env"'
-    assert service.find("env").attrib == {"name": "URL", "value": "http://x/?a=1&b=<2>"}
+    assert [env.attrib for env in service.findall("env")] == [{"name": "URL", "value": "http://x/?a=1&b=<2>"}]
     assert service.findtext("envFile") == "secret.env"
     assert service.findtext("serviceaccount/user") == "runner"
     assert service.find("serviceaccount/password") is None
