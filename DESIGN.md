@@ -149,6 +149,23 @@ Plain-language API errors come from `app/components/problems.py`; never print a 
 **Charts.** An ECharts chart draws in its own iframe, out of the stylesheet's reach, so give
 it `theme.CHART`. Quality codes differ by symbol as well as colour.
 
+**Explore.** The one page where the graph is the page. It fills the window beside a 300px
+panel, and nothing scrolls but the panel.
+
+- Panning, zooming, the crosshair and selecting run in the browser and never wait for Python.
+  They never lose the view, the selection or a half-written note to a rerun.
+- The graph draws every extreme, every outage and every flagged run at any zoom. An outage is a
+  break in the line, never a bridge across it. `tests/e2e/test_explore_drawing.py` fails on one
+  counterexample.
+- No dialogs. Adding, recording and reading happen in the panel while the graph stays in view.
+- One selection, shared by the graph and the form, so the form always states the period that is
+  shaded.
+- Everything the mouse does has a key; the graph's label lists them.
+- The accent marks the selection and the open note. Streams take the series colours, a dash
+  from the ninth on, and a diamond when the reading is from the lab.
+
+The code is `app/components/workspace/` (uPlot, vendored) and `app/pages/explore.py`.
+
 **Stories.** The header band, figures, timeline, annotation feed and freshness table live in
 `app/components/entity_story.py`.
 
