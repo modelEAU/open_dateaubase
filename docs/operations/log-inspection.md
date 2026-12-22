@@ -32,7 +32,7 @@ The OpenObserve root account and the Vector shipper share one set of
 credentials so they always match:
 
 - **User** — `LOGVIEWER_USER` from the `.env` file, or
-  `admin@open_dateaubase.local` if unset.
+  `admin@open-dateaubase.local` if unset.
 - **Password** — `LOGVIEWER_PASSWORD` from the `.env` file. If unset, the deploy
   generates a strong password on first run and reuses it on subsequent runs
   (re-runs are idempotent). It is written to:
@@ -96,7 +96,7 @@ docker compose -f docker-compose.yml -f docker-compose.logs.yml up
 
 Set `LOGVIEWER_PASSWORD` in `.env` first; the override does not start without it.
 Open `http://localhost:5080`, which is published on this machine only, and log in
-with it as `LOGVIEWER_USER` (default `admin@dateaubase.local`). Generate traffic by hitting the app and
+with it as `LOGVIEWER_USER` (default `admin@open-dateaubase.local`). Generate traffic by hitting the app and
 API, then confirm the `open_dateaubase` stream fills with searchable lines tagged
 `environment=docker` and a `service` derived from each container name. The dev
 pipeline config is
