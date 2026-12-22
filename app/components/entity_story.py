@@ -18,6 +18,8 @@ from datetime import datetime, timezone
 import streamlit as st
 
 from app.components import theme
+from app.components.moments import moment, span
+from app.components.recording import age_state
 
 # Event kind -> timeline node CSS modifier (see theme.py .deau-ev.<kind>).
 _EVENT_KINDS = {"", "warn", "bad", "note"}
@@ -58,16 +60,16 @@ def _esc(v) -> str:
 def header(
     title: str,
     *,
-    crumb: str = "",
-    badges: list[tuple[str, str, bool]] | None = None,
+    tags: list[str] | None = None,
+    badges: list[tuple[str, str]] | None = None,
     meta: list[tuple[str, str]] | None = None,
 ) -> None:
-    """Render the page header band: crumb, title, status badges, meta grid.
+    """Render a record's header: name, classification tags, state marks, identifying facts.
 
-    ``badges`` items are ``(label, tone, dot)``; ``meta`` items are ``(key, value)``.
+    ``badges`` items are ``(label, tone)``; ``meta`` items are ``(key, value)``.
     """
-    badge_html = "".join(
-        theme.badge(_esc(lbl), tone=tone, dot=dot) for lbl, tone, dot in (badges or [])
+    marks = "".join(theme.tag(t) for t in tags or []) + "".join(
+        theme.badge(label, tone=tone) for label, tone in badges or []
     )
     meta_html = "".join(
         f'<div><span class="k">{_esc(k)}</span>'
@@ -75,18 +77,15 @@ def header(
         for k, v in (meta or [])
     )
     st.markdown(
-        f'<div class="deau-hdr">'
-        f'<div class="deau-crumb">{_esc(crumb)}</div>'
-        f'<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">'
-        f"<h2>{_esc(title)}</h2>{badge_html}</div>"
-        f'<div class="deau-meta">{meta_html}</div></div>',
+        f'<div class="deau-hd"><h2>{_esc(title)}</h2>{marks}</div>'
+        f'<div class="deau-meta">{meta_html}</div>',
         unsafe_allow_html=True,
     )
 
 
 def kpis(items: list[tuple[str, str | int]]) -> None:
-    """Render a KPI strip (themed st.metric cards), max 4 per row."""
-    cols = st.columns(len(items)) if items else []
+    """Render a strip of figures, max 4 per strip, so stacked strips share their columns."""
+    cols = st.columns(4)
     for col, (label, value) in zip(cols, items):
         col.metric(label, value)
 
@@ -100,7 +99,7 @@ def timeline(events: list[dict]) -> None:
     for ev in events:
         kind = ev.get("kind", "") if ev.get("kind", "") in _EVENT_KINDS else ""
         tag = ev.get("tag")
-        tag_html = f'<span style="margin-left:8px">{theme.mark("focus", str(tag))}</span>' if tag else ""
+        tag_html = theme.tag(str(tag)) if tag else ""
         rows.append(
             f'<div class="deau-ev {kind}"><div class="deau-node"></div>'
             f'<div class="when">{_esc(ev.get("when", ""))}</div>'
@@ -118,19 +117,16 @@ def annotation_feed(annotations: list[dict]) -> None:
         return
     rows = []
     for a in annotations:
-        when = _esc(a.get("start_time", "") or "")
-        if a.get("end_time"):
-            when += f" → {_esc(a['end_time'])}"
+        start, end = a.get("start_time"), a.get("end_time")
+        when = _esc(span(start, end) if end else moment(start))
         anchor = a.get("anchor")
         anchor_html = f" · {_esc(anchor)}" if anchor else ""
-        # The world carries one accent: kind is shown as a printed mark + label,
-        # never as an arbitrary hue on an annotation's own colour field.
-        kind_mark = theme.mark("focus", str(a.get("kind") or "Note"))
+        # A kind is a classification: a tag, never the annotation's own colour field.
+        title = f"<div class='ah'>{_esc(a['title'])}</div>" if a.get("title") else ""
+        comment = f"<div class='ac'>{_esc(a['comment'])}</div>" if a.get("comment") else ""
         rows.append(
-            f'<div class="deau-annot"><div style="flex:none;min-width:96px">{kind_mark}</div>'
-            f"<div><div class='at'>{when}{anchor_html}</div>"
-            f"<div class='ah'>{_esc(a.get('title') or '')}</div>"
-            f"<div class='ac'>{_esc(a.get('comment') or '')}</div></div></div>"
+            f'<div class="deau-annot"><div class="at">{theme.tag(str(a.get("kind") or "Note"))} '
+            f"{when}{anchor_html}</div>{title}{comment}</div>"
         )
     st.markdown("".join(rows), unsafe_allow_html=True)
 
@@ -145,19 +141,18 @@ def freshness_table(rows: list[dict]) -> None:
         st.caption("No streams.")
         return
     def _row(r: dict) -> str:
-        age = relative_age(r.get("last_point"))
-        fresh = age.endswith("min ago") or age == "just now"
         # Freshness is a fact, not a verdict: plain marks, no traffic lights.
-        m = theme.mark("done" if fresh else "todo", age)
+        state, label = age_state(r.get("last_point"))
+        age = theme.mark(state, relative_age(r["last_point"]) if r.get("last_point") else label)
         return (
             f"<tr><td>{_esc(r.get('label') or r.get('stream_id'))}</td>"
-            f"<td class='deau-stale'>{_esc(r.get('last_point') or '—')}</td>"
-            f"<td>{m}</td></tr>"
+            f"<td class='deau-num'>{_esc(moment(r.get('last_point')))}</td>"
+            f"<td>{age}</td></tr>"
         )
 
     body = "".join(_row(r) for r in rows)
     st.markdown(
-        "<table class='deau-card' style='width:100%;border-collapse:collapse'>"
+        "<table class='deau-table'>"
         "<thead><tr><th>Stream</th><th>Last point</th><th>Age</th></tr></thead>"
         f"<tbody>{body}</tbody></table>",
         unsafe_allow_html=True,

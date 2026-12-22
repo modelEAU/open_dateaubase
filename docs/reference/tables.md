@@ -1129,7 +1129,7 @@ Self-referential, site-scoped hierarchy of functional process locations. Each un
 | Description | NVARCHAR(MAX) | - |  | <span id="Description"></span>Optional description of the process unit's role or function | - |
 | ProcessUnitKind_ID | INT | [ProcessUnitKind](valuesets.md#processunitkind) |  | <span id="ProcessUnitKind_ID"></span>Foreign key to ProcessUnitKind lookup | FK → [ProcessUnitKind.ProcessUnitKind_ID](#ProcessUnitKind) |
 | TreatmentStage_ID | INT | [TreatmentStage](valuesets.md#treatmentstage) |  | <span id="TreatmentStage_ID"></span>Where this unit sits in its plant's treatment train (FK to TreatmentStage). A role held relative to one sequence, not a property of the equipment — which is what lets a single Clarifier kind serve as both a primary and a secondary clarifier. NULL where the unit holds no stage (a pipe, a site area) or where it is simply unrecorded. | FK → [TreatmentStage.TreatmentStage_ID](#TreatmentStage) |
-| Parent_ID | INT | - |  | <span id="Parent_ID"></span>Self-reference to the parent ProcessUnit, enabling an unlimited-depth tree | FK → [ProcessUnit.ProcessUnit_ID](#ProcessUnit) |
+| Parent_ID | INT | - |  | <span id="Parent_ID"></span>Self-reference to the parent ProcessUnit at the same site, enabling an unlimited-depth tree | FK → [ProcessUnit.ProcessUnit_ID](#ProcessUnit) |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="ProcessUnitKind"></span>
@@ -1334,7 +1334,7 @@ Stores the identification, specific geographical coordinates (Latitude/Longitude
 | PicturePath | NVARCHAR(500) | - |  | <span id="PicturePath"></span>Relative path to the sampling point reference photo on disk (e.g. sampling_points/42_abc123.jpg) | - |
 | ValidFrom | DATETIME2(7) | - |  | <span id="ValidFrom"></span>Date from which this sampling point record is considered valid (UTC). NULL means valid from the beginning of records. | - |
 | ValidTo | DATETIME2(7) | - |  | <span id="ValidTo"></span>Date until which this sampling point record is valid (UTC). NULL means currently active. | - |
-| ProcessUnit_ID | INT | - |  | <span id="ProcessUnit_ID"></span>Optional process unit this sampling point is located within (e.g. a tank or zone) | FK → [ProcessUnit.ProcessUnit_ID](#ProcessUnit) |
+| ProcessUnit_ID | INT | - |  | <span id="ProcessUnit_ID"></span>Optional process unit this sampling point is located within (e.g. a tank or zone), at the sampling point's own site | FK → [ProcessUnit.ProcessUnit_ID](#ProcessUnit) |
 | CreatedByCampaign_ID | INT | - |  | <span id="CreatedByCampaign_ID"></span>Campaign during which this sampling point was first established (if applicable) | FK → [Campaign.Campaign_ID](#Campaign) |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 

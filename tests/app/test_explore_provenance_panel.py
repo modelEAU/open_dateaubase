@@ -103,8 +103,8 @@ def test_overview_labels_equipment_as_current_and_shows_the_tag():
     node["equipment_identifier"] = "Turb-002"
     graph = {"root_id": 17, "nodes": [node], "ancestors": [], "descendants": []}
     shown = " ".join(m.value for m in _run("Overview", graph).markdown)
-    assert "**Equipment (current):** Turb-002" in shown
-    assert "**Tag:** Turb-001/Turbidity" in shown
+    assert "<span>Equipment (current)</span><b>Turb-002</b>" in shown
+    assert "<span>Tag</span><b>Turb-001/Turbidity</b>" in shown
 
 
 def test_panel_header_shows_the_kind_of_the_inspected_series():

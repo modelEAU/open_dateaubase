@@ -316,6 +316,8 @@ class PilEAUteSCADAStructure(BaseModel):
         pattern=r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$",
     )
     odbc_driver: str = "ODBC Driver 18 for SQL Server"  # must be installed where the importer runs
+    encrypt: bool = True  # turn off only for a server too old for TLS 1.2
+    trust_server_certificate: bool = False  # accept a self-signed certificate, unverified
 
 
 class PilEAUteSCADAConfig(BaseModel):

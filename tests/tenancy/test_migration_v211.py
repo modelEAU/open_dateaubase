@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 
 import pytest
 
@@ -506,3 +507,56 @@ def test_records_go_to_the_login_of_the_person_who_made_them(scratch_db):  # noq
     cur.execute("EXEC sp_set_session_context N'OrgId', 1; EXEC sp_set_session_context N'UserId', 1")
     cur.execute("INSERT INTO dbo.LabPanel (Name) VALUES (N'New')")
     assert tuple(cur.execute("SELECT OwnerAccount_ID FROM dbo.LabPanel WHERE Name = N'New'").fetchone()) == (1,)
+
+
+V200 = [GEN / "v2.0.0_create_mssql.sql", GEN / "v2.0.0_seed_mssql.sql"]
+TO_V2100 = [MIG / f"v2.{minor}.0_to_v2.{minor + 1}.0_mssql.sql" for minor in range(10)]
+WATERSHED_ROWS = """
+INSERT INTO dbo.Watershed (Name) VALUES (N'Shared'), (N'Bare'), (N'Idle');
+SET IDENTITY_INSERT dbo.LandUse ON;
+INSERT INTO dbo.LandUse (Watershed_ID, Residential) VALUES (1, 0.5), (3, 0.25);
+SET IDENTITY_INSERT dbo.LandUse OFF;
+SET IDENTITY_INSERT dbo.HydrologicalCharacteristics ON;
+INSERT INTO dbo.HydrologicalCharacteristics (Watershed_ID, Forest) VALUES (1, 0.5), (3, 0.25);
+SET IDENTITY_INSERT dbo.HydrologicalCharacteristics OFF;
+"""
+SITES_OF_TWO_ORGANIZATIONS = """
+DECLARE @first INT, @second INT;
+INSERT INTO dbo.Organization (Name) VALUES (N'First');
+SET @first = SCOPE_IDENTITY();
+INSERT INTO dbo.Organization (Name) VALUES (N'Second');
+SET @second = SCOPE_IDENTITY();
+EXEC sp_set_session_context N'OrgId', @first;
+INSERT INTO dbo.Site (Name, Watershed_ID) VALUES (N'Inlet', 1);
+EXEC sp_set_session_context N'OrgId', @second;
+INSERT INTO dbo.Site (Name, Watershed_ID) VALUES (N'Outlet', 1);
+"""
+
+
+def _schema_without_comments(conn) -> dict[str, set]:
+    schema = _schema(conn)
+    schema["modules"] = {
+        (name, " ".join(re.sub(r"--[^\n]*", "", definition).split())) for name, definition in schema["modules"]
+    }
+    return schema
+
+
+@pytest.mark.parametrize("with_rows", [False, True])
+def test_an_install_created_at_v200_reaches_v211(scratch_db, with_rows):  # noqa: F811
+    old = _build(scratch_db, V200)
+    if with_rows:
+        _run(old, WATERSHED_ROWS)
+    for script in TO_V2100:
+        _run(old, script)
+    if with_rows:
+        _run(old, SITES_OF_TWO_ORGANIZATIONS)
+
+    _run(old, FORWARD)
+
+    assert _schema_without_comments(old) == _schema_without_comments(_build(scratch_db, V2110))
+    copied = [(1, 0.5), (3, 0.25), (4, 0.5)] if with_rows else []
+    assert _all_rows(old, "SELECT Watershed_ID, Residential FROM dbo.LandUse ORDER BY 1") == copied
+    assert _all_rows(old, "SELECT Watershed_ID, Forest FROM dbo.HydrologicalCharacteristics ORDER BY 1") == copied
+
+    _run(old, ROLLBACK)
+    assert _schema_without_comments(old) == _schema_without_comments(_build(scratch_db, V2100))

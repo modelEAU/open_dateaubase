@@ -87,6 +87,10 @@
 -- annotation or lab panel goes to the login of the person who recorded, wrote
 -- or created it; a row without one is left unowned, for admins only.
 --
+-- LandUse and HydrologicalCharacteristics rows take the number of the watershed
+-- they describe: databases created at v2.0.0 number them automatically, which
+-- stops here.
+--
 -- Creates the dateaubase_app role the application's login belongs to.
 
 SET QUOTED_IDENTIFIER ON;
@@ -102,6 +106,53 @@ GO
 
 SET XACT_ABORT ON;
 BEGIN TRANSACTION;
+GO
+
+-- Watershed_ID names the watershed a row describes. Where the column is an
+-- identity, the table is rebuilt with a plain column, keeping its rows.
+IF COLUMNPROPERTY(OBJECT_ID(N'dbo.LandUse'), N'Watershed_ID', 'IsIdentity') = 1
+BEGIN
+    CREATE TABLE [dbo].[LandUse_plain] (
+        [Watershed_ID] INT NOT NULL,
+        [Commercial] REAL,
+        [GreenSpaces] REAL,
+        [Industrial] REAL,
+        [Institutional] REAL,
+        [Residential] REAL,
+        [Agricultural] REAL,
+        [Recreational] REAL
+    );
+    INSERT INTO [dbo].[LandUse_plain] ([Watershed_ID], [Commercial], [GreenSpaces], [Industrial], [Institutional], [Residential], [Agricultural], [Recreational])
+    SELECT [Watershed_ID], [Commercial], [GreenSpaces], [Industrial], [Institutional], [Residential], [Agricultural], [Recreational]
+    FROM [dbo].[LandUse];
+    DROP TABLE [dbo].[LandUse];
+    EXEC sp_rename N'dbo.LandUse_plain', N'LandUse';
+    ALTER TABLE [dbo].[LandUse] ADD
+        CONSTRAINT [PK_LandUse] PRIMARY KEY ([Watershed_ID]),
+        CONSTRAINT [FK_LandUse_Watershed_ID] FOREIGN KEY ([Watershed_ID]) REFERENCES [dbo].[Watershed] ([Watershed_ID]);
+END
+GO
+
+IF COLUMNPROPERTY(OBJECT_ID(N'dbo.HydrologicalCharacteristics'), N'Watershed_ID', 'IsIdentity') = 1
+BEGIN
+    CREATE TABLE [dbo].[HydrologicalCharacteristics_plain] (
+        [Watershed_ID] INT NOT NULL,
+        [UrbanArea] REAL,
+        [Forest] REAL,
+        [Wetlands] REAL,
+        [Cropland] REAL,
+        [Meadow] REAL,
+        [Grassland] REAL
+    );
+    INSERT INTO [dbo].[HydrologicalCharacteristics_plain] ([Watershed_ID], [UrbanArea], [Forest], [Wetlands], [Cropland], [Meadow], [Grassland])
+    SELECT [Watershed_ID], [UrbanArea], [Forest], [Wetlands], [Cropland], [Meadow], [Grassland]
+    FROM [dbo].[HydrologicalCharacteristics];
+    DROP TABLE [dbo].[HydrologicalCharacteristics];
+    EXEC sp_rename N'dbo.HydrologicalCharacteristics_plain', N'HydrologicalCharacteristics';
+    ALTER TABLE [dbo].[HydrologicalCharacteristics] ADD
+        CONSTRAINT [PK_HydrologicalCharacteristics] PRIMARY KEY ([Watershed_ID]),
+        CONSTRAINT [FK_HydrologicalCharacteristics_Watershed_ID] FOREIGN KEY ([Watershed_ID]) REFERENCES [dbo].[Watershed] ([Watershed_ID]);
+END
 GO
 
 IF COL_LENGTH(N'dbo.ProcessingStep', N'MethodAuthor') IS NULL

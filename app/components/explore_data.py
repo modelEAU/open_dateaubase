@@ -24,6 +24,7 @@ from app.api_client import (
     get_equipment_events,
     get_stream_pedigree,
 )
+from app.components import theme
 
 _LOCAL_TZ = datetime.now().astimezone().tzinfo  # type: ignore[attr-defined]
 
@@ -66,14 +67,14 @@ VALUE_TYPE_NAMES = {
 }
 
 QUALITY_COLORS = {
-    1: "#2ecc71",  # Accepted — green
-    2: "#f39c12",  # Suspect — orange
-    3: "#e74c3c",  # Rejected — red
-    4: "#95a5a6",  # BelowLoD — grey
-    5: "#8e44ad",  # AboveLoQ — purple
-    6: "#3498db",  # Outlier — blue
+    1: theme.BORDER,  # Accepted — quiet, so the points that need a look stand out
+    2: theme.FLAG,  # Suspect
+    3: theme.CRITICAL,  # Rejected
+    4: theme.INK_2,  # BelowLoD
+    5: theme.SERIES[3],  # AboveLoQ
+    6: theme.SERIES[7],  # Outlier
 }
-DEFAULT_QUALITY_COLOR = "#aaaaaa"
+DEFAULT_QUALITY_COLOR = theme.BORDER
 
 VIZ_MAX_POINTS = 1000
 

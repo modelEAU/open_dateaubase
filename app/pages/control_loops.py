@@ -29,7 +29,7 @@ from app.api_client import (
 from app.components.crud_form import render_form_field, validate_required_fields
 from app.components.form_dialog import _serialize_form_data, create_form_dialog
 from app.components.form_specs import get_form_fields
-from app.components.id_format import humanize_id_columns
+from app.components.id_format import record_frame
 
 
 st.title("Control Loops")
@@ -50,16 +50,16 @@ stream_options = [
     {
         "id": ch["channel_id"],
         "label": (
-            f"🛰 {ch['signal_interface_name']} / {ch['tag_name']}"
+            f"Sensor · {ch['signal_interface_name']} / {ch['tag_name']}"
             if ch.get("signal_interface_name")
-            else f"🛰 {ch['display_name']}"
+            else f"Sensor · {ch['display_name']}"
         ),
     }
     for ch in channels
 ] + [
     {
         "id": s["analysis_series_id"],
-        "label": f"🧪 {s['name']} ({s.get('parameter_name', '?')} @ {s.get('sampling_point_label') or 'no location'})",
+        "label": f"Lab · {s['name']} ({s.get('parameter_name', '?')} @ {s.get('sampling_point_label') or 'no location'})",
     }
     for s in lab_series
 ]
@@ -213,7 +213,7 @@ def _render_loop_ports(loop_id: int) -> None:
         ports = resp.get("ports") if resp else None
         if ports:
             st.dataframe(
-                humanize_id_columns(pd.DataFrame(ports)), use_container_width=True
+                record_frame(pd.DataFrame(ports)), use_container_width=True
             )
         else:
             st.info("No ports wired yet.")
@@ -288,13 +288,11 @@ def _create_loop_wizard() -> None:
 
 
 # Action buttons
-col1, col2 = st.columns([1, 9])
-with col1:
-    if st.button("➕ New Loop", type="primary"):
-        st.session_state.cl_wizard_open = True
-        st.session_state.cl_wizard_step = 1
-        st.session_state.pop("cl_wizard_loop_id", None)
-        st.rerun()
+if st.button("New Loop", type="primary"):
+    st.session_state.cl_wizard_open = True
+    st.session_state.cl_wizard_step = 1
+    st.session_state.pop("cl_wizard_loop_id", None)
+    st.rerun()
 
 if st.session_state.get("cl_wizard_open"):
     _create_loop_wizard()
@@ -307,8 +305,9 @@ if "selected_loop_id" not in st.session_state:
 if loops:
     df = pd.DataFrame(loops)
     selected_indices = st.dataframe(
-        humanize_id_columns(df, pk_field="control_loop_id"),
+        record_frame(df, pk_field="control_loop_id"),
         use_container_width=True,
+        hide_index=True,
         on_select="rerun",
         selection_mode="single-row",
     )
@@ -335,7 +334,7 @@ if selected_loop:
     with tab_ports:
         col_add, _ = st.columns([1, 9])
         with col_add:
-            if st.button("➕ Add Port"):
+            if st.button("Add Port"):
                 create_form_dialog(
                     fields=_port_fields(),
                     on_submit=lambda data: handle_add_port(

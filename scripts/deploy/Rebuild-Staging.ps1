@@ -75,6 +75,9 @@ foreach ($k in 'DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USER', 'DB_PASSWORD', 'DB_AD
     }
 }
 
+# sqlcmd verifies the server's certificate or not as the API does (see Get-SqlCmdArgs).
+$env:DB_TRUST_SERVER_CERT = if ($envVars.Contains('DB_TRUST_SERVER_CERT')) { $envVars['DB_TRUST_SERVER_CERT'] } else { '' }
+
 # go-sqlcmd (C:\Program Files\SqlCmd) builds a sqlserver:// URL and rejects a
 # backslash instance name combined with a port ("invalid URL escape %5C"). The
 # instance listens on a static port, so connect by machine,port and drop the

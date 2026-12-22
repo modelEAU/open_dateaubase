@@ -360,6 +360,7 @@ Write-Host "DB_NAME=$DatabaseName"
 Write-Host 'DB_USER=<the API login, e.g. dateaubase_api>'
 Write-Host 'DB_PASSWORD=<its password>'
 Write-Host 'DB_DRIVER=ODBC Driver 18 for SQL Server'
+if ($env:DB_TRUST_SERVER_CERT -eq 'yes') { Write-Host 'DB_TRUST_SERVER_CERT=yes' }
 Write-Host 'API_SERVICE_TOKEN=<generate a long random token>'
 Write-Host 'APP_AUTH_SECRET=<generate 32+ random characters; the API will not start without it>'
 Write-Host ''

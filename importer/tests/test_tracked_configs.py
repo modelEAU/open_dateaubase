@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from open_dateaubase.demo.base import IMPORTER_INTERFACES
+from table_import.data_file import get_file_reader
 from table_import.import_script import read_config_from_file, read_configs_from_dir
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -21,6 +22,12 @@ def test_tracked_configs_are_found():
 @pytest.mark.parametrize("path", TRACKED, ids=lambda p: str(p.relative_to(REPO_ROOT)))
 def test_config_file_validates(path: Path):
     read_config_from_file(str(path))
+
+
+@pytest.mark.parametrize("path", TRACKED, ids=lambda p: str(p.relative_to(REPO_ROOT)))
+def test_config_file_names_a_file_reader(path: Path):
+    for source in read_config_from_file(str(path)).file_configs:
+        get_file_reader(source.file_reader_type or source.name)
 
 
 def test_config_dir_validates_as_merged_by_the_service():

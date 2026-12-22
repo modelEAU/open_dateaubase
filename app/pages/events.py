@@ -28,6 +28,7 @@ from app.components.event_create_form import (
     CREATED_KEY,
     create_event_form,
 )
+from app.components.wording import in_words
 
 require_auth()
 
@@ -84,10 +85,8 @@ def _create_dialog() -> None:
 # Page layout
 # ---------------------------------------------------------------------------
 
-col1, _rest = st.columns([1, 9])
-with col1:
-    if st.button("➕ New", type="primary"):
-        _create_dialog()
+if st.button("New", type="primary"):
+    _create_dialog()
 
 # ---------------------------------------------------------------------------
 # Table
@@ -100,11 +99,12 @@ if events:
 
     display_cols = [c for c in ["event_id", "event_kind_name", "target", "start_datetime", "notes"]
                     if c in df.columns]
-    display_df = df[display_cols]
+    display_df = pd.DataFrame(df[display_cols])
 
     selected = st.dataframe(
-        display_df,
+        in_words(display_df),
         use_container_width=True,
+        hide_index=True,
         on_select="rerun",
         selection_mode="single-row",
     )
@@ -115,7 +115,7 @@ if events:
     if selected_item:
         event_id = selected_item["event_id"]
         st.markdown(f"**Selected event ID:** {event_id}")
-        if st.button("🗑️ Delete selected event", type="secondary"):
+        if st.button("Delete selected event", type="secondary"):
             try:
                 delete_event(event_id)
                 st.success(f"Event {event_id} deleted.")
@@ -123,4 +123,4 @@ if events:
             except APIError as e:
                 st.error(f"Failed to delete event: {e.message}")
 else:
-    st.info("No events found. Click '➕ New' to create one.")
+    st.info("No events found. Click 'New' to create one.")

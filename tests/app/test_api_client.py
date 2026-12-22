@@ -250,8 +250,10 @@ class TestGetAuditLogs:
         response = _mock_response(200, payload)
         client = _FakeClient(response)
         with patch("app.api_client._get_client", return_value=client):
-            get_audit_logs(user_id=1, action="login", limit=10)
-        assert client.last_kwargs.get("params", {}).get("user_id") == 1
+            get_audit_logs(user_id=1, author="alice", action="login", limit=10)
+        params = client.last_kwargs.get("params", {})
+        assert params.get("user_id") == 1
+        assert params.get("author") == "alice"
 
 
 # ---------------------------------------------------------------------------

@@ -158,7 +158,7 @@ def create_das(body: DasCreateIn, conn=Depends(get_db, scope="function")):
             raise
         raise HTTPException(
             status_code=409,
-            detail=f"A DataAcquisitionSystem named {body.name!r} already exists. Database error: {exc}",
+            detail=f"A DataAcquisitionSystem named {body.name!r} already exists.",
         ) from exc
     return DasOut(**row)
 
@@ -257,7 +257,7 @@ def create_signal_interface(body: SignalInterfaceIn, conn=Depends(get_db, scope=
             raise
         raise HTTPException(
             status_code=409,
-            detail=f"A SignalInterface with name {body.name!r} already exists in DAS {body.data_acquisition_system_id}. Database error: {exc}",
+            detail=f"A SignalInterface with name {body.name!r} already exists in DAS {body.data_acquisition_system_id}.",
         ) from exc
 
     row = signal_interface_repository.get_signal_interface_by_id(conn, new_id)
@@ -386,7 +386,7 @@ def create_port_under_interface(
             raise
         raise HTTPException(
             status_code=409,
-            detail=f"Port {body.port_identifier!r} already exists on interface {signal_interface_id}. Database error: {exc}",
+            detail=f"Port {body.port_identifier!r} already exists on interface {signal_interface_id}.",
         ) from exc
     row = signal_interface_repository.get_signal_interface_port_by_id(conn, new_id)
     return _row_to_port_out(row)  # type: ignore[arg-type]

@@ -118,6 +118,10 @@ function Get-SqlCmdArgs {
     .SYNOPSIS
         Returns common sqlcmd argument list for a given connection.
         Uses Windows Authentication if $DbUser is empty.
+
+        The connection is encrypted and the server's certificate verified. Set
+        the environment variable DB_TRUST_SERVER_CERT to 'yes', as in the API's
+        .env file, to accept a self-signed certificate.
     #>
     param(
         [string]$ServerInstance,
@@ -125,11 +129,10 @@ function Get-SqlCmdArgs {
         [string]$DbUser         = '',
         [string]$DbPassword     = ''
     )
-    # -C trusts the server certificate. Modern sqlcmd (go-sqlcmd / ODBC Driver 18)
-    # defaults to mandatory encryption with full cert validation, which fails against
-    # a SQL Server using a self-signed cert. This matches the TrustServerCertificate=yes
-    # used in the generated .env connection string (see Get-ConnectionString).
-    $cmdArgs = @('-S', $ServerInstance, '-d', $DatabaseName, '-b', '-V', '1', '-C')
+    # -N asks for encryption, which only the newer sqlcmds do by default; -C skips
+    # verifying the certificate.
+    $cmdArgs = @('-S', $ServerInstance, '-d', $DatabaseName, '-b', '-V', '1', '-N')
+    if ($env:DB_TRUST_SERVER_CERT -eq 'yes') { $cmdArgs += '-C' }
     if ($DbUser) {
         $cmdArgs += @('-U', $DbUser, '-P', $DbPassword)
     } else {
@@ -376,22 +379,6 @@ function Set-ApiLogin {
         -Description    "API login '$ApiLogin' in dateaubase_app" `
         -SubstituteName `
         -Variables      @{ API_LOGIN = $ApiLogin; API_PASSWORD = $ApiPassword.Replace("'", "''") }
-}
-
-# ---------------------------------------------------------------------------
-# Connection string generator (for .env output)
-# ---------------------------------------------------------------------------
-
-function Get-ConnectionString {
-    param(
-        [string]$ServerInstance,
-        [string]$DatabaseName,
-        [string]$DbUser,
-        [string]$DbPassword,
-        [string]$Driver = 'ODBC Driver 18 for SQL Server'
-    )
-    $addr = Split-ServerInstance $ServerInstance
-    return "DRIVER={$Driver};SERVER=$($addr.Host),$($addr.Port);DATABASE=$DatabaseName;UID=$DbUser;PWD=$DbPassword;Encrypt=no;TrustServerCertificate=yes;Connection Timeout=10;"
 }
 
 Export-ModuleMember -Function * -Variable TEMPLATE_DB_NAME

@@ -21,7 +21,6 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from api.dialect import DatabaseError, IntegrityViolation
 from api.database import get_db
 from ..dependencies import owner_or_admin
 from ..repositories import temporal_history_repository
@@ -66,34 +65,14 @@ def rewire_equipment_endpoint(
     Closes the current active EquipmentWiringHistory row (if any) with
     ``ValidTo = valid_from`` and opens a new row.
     """
-    try:
-        new_id, closed_id = temporal_history_repository.rewire_equipment(
-            conn,
-            equipment_id=equipment_id,
-            new_signal_interface_id=body.signal_interface_id,
-            new_signal_interface_port_id=body.signal_interface_port_id,
-            swap_time=body.valid_from,
-            note=body.note,
-        )
-    except IntegrityViolation as exc:
-        if exc.kind != "unique":
-            raise
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"Could not open a new wiring history row for equipment {equipment_id}: "
-                "a concurrent active row already exists. "
-                f"Database error: {exc}"
-            ),
-        ) from exc
-    except DatabaseError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"Could not rewire equipment {equipment_id}. "
-                f"Database error: {exc}"
-            ),
-        ) from exc
+    new_id, closed_id = temporal_history_repository.rewire_equipment(
+        conn,
+        equipment_id=equipment_id,
+        new_signal_interface_id=body.signal_interface_id,
+        new_signal_interface_port_id=body.signal_interface_port_id,
+        swap_time=body.valid_from,
+        note=body.note,
+    )
 
     return EquipmentRewireResponse(
         equipment_id=equipment_id,
@@ -166,34 +145,14 @@ def relocate_equipment_endpoint(
     ``ValidTo = valid_from`` and opens a new row for the new
     ``sampling_point_id``.
     """
-    try:
-        new_id, closed_id = temporal_history_repository.relocate_equipment(
-            conn,
-            equipment_id=equipment_id,
-            new_sampling_point_id=body.sampling_point_id,
-            start_time=body.valid_from,
-            campaign_id=body.campaign_id,
-            notes=body.notes,
-        )
-    except IntegrityViolation as exc:
-        if exc.kind != "unique":
-            raise
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"Could not open a new location history row for equipment {equipment_id}: "
-                "a concurrent active row already exists. "
-                f"Database error: {exc}"
-            ),
-        ) from exc
-    except DatabaseError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"Could not relocate equipment {equipment_id}. "
-                f"Database error: {exc}"
-            ),
-        ) from exc
+    new_id, closed_id = temporal_history_repository.relocate_equipment(
+        conn,
+        equipment_id=equipment_id,
+        new_sampling_point_id=body.sampling_point_id,
+        start_time=body.valid_from,
+        campaign_id=body.campaign_id,
+        notes=body.notes,
+    )
 
     return EquipmentRelocateResponse(
         equipment_id=equipment_id,

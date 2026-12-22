@@ -68,9 +68,9 @@ def entity_picker(
     elif creatable:
         creating = st.session_state.get(_OPEN) == key
         if st.button(
-            "▲ Close the create form"
+            "Close the create form"
             if creating
-            else (f'➕ Create "{text}"' if text else f"➕ Create a {fk_table}"),
+            else (f'Create "{text}"' if text else f"Create a {fk_table}"),
             key=f"{key}::toggle",
         ):
             st.session_state[_OPEN] = None if creating else key

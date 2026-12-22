@@ -17,6 +17,8 @@ Two things make this test what it is (both learned the hard way, keep them):
 """
 from __future__ import annotations
 
+import time
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -160,6 +162,15 @@ def test_recording_gesture_writes_an_event(page, app_url: str) -> None:
     assert options.count() > 1, "no event kinds offered on the equipment rung"
     options.nth(1).click()
     page.wait_for_timeout(700)
+
+    # The brush selects the same points on every run, and the database refuses a
+    # second event of one kind on one target at one start time. Move the prefilled
+    # start back by the time of day so that a rerun on the same stack can record.
+    started = dialog.get_by_label("Started")
+    start = datetime.fromisoformat(started.input_value()) - timedelta(seconds=time.time() % 86_400)
+    started.fill(start.isoformat())
+    started.press("Tab")
+    page.wait_for_timeout(1000)
 
     dialog.get_by_role("button", name="Record").click()
     page.wait_for_timeout(2500)  # create_event + st.rerun (closes the dialog)

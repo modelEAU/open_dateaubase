@@ -127,6 +127,20 @@ class CampaignChannelOut(BaseModel):
     parameter_id: int | None
     unit_id: int | None
     value_kind_id: int
+    parameter_name: str | None
+    unit_name: str | None
+
+
+class CampaignLabSeriesOut(BaseModel):
+    """A lab series holding measurements made for the campaign."""
+
+    analysis_series_id: int
+    name: str
+    parameter_name: str | None
+    unit_name: str | None
+    value_kind_id: int
+    sampling_point_name: str | None
+    laboratory_name: str | None
 
 
 class CampaignSamplingPointOut(BaseModel):

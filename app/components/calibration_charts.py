@@ -14,7 +14,7 @@ from open_dateaubase.calibration.analysis import (
     Pair,
     summarize_errors,
 )
-from app.components.explore_echarts import SENSOR_PALETTE
+from app.components import theme
 
 ESTIMATE_NOTE = "hollow markers: estimated from readings"
 _Y_NAME_GAP = 52
@@ -91,10 +91,10 @@ def _epoch_ms(when: datetime) -> int:
     return int(when.timestamp() * 1000)
 
 
-def _hline(value: float, label: str, color: str = "#888") -> dict[str, Any]:
+def _hline(value: float, label: str, color: str = theme.INK_2) -> dict[str, Any]:
     return {
         "yAxis": value,
-        "label": {"formatter": f"{label} {value:.3g}", "position": "insideEndTop"},
+        "label": {"formatter": f"{label} {value:.3g}", "position": "insideEndTop", "color": theme.INK_2},
         "lineStyle": {"color": color, "type": "dashed"},
     }
 
@@ -106,7 +106,7 @@ def _mark_lines(values: Sequence[tuple[float, str, str]]) -> dict[str, Any]:
 def _tolerance_lines(tolerance: float | None) -> list[tuple[float, str, str]]:
     if not tolerance:
         return []
-    return [(tolerance, "+tol", "#d62728"), (-tolerance, "-tol", "#d62728")]
+    return [(tolerance, "+tol", theme.CRITICAL), (-tolerance, "-tol", theme.CRITICAL)]
 
 
 def error_over_time_option(
@@ -119,7 +119,7 @@ def error_over_time_option(
 ) -> dict[str, Any]:
     """Sensor minus reference per pair, with the running total of adjustments as a step plot
     below (estimated from readings)."""
-    lines = [(0.0, "zero", "#888"), *_tolerance_lines(tolerance)]
+    lines = [(0.0, "zero", theme.INK_2), *_tolerance_lines(tolerance)]
     return {
         "tooltip": {"trigger": "axis"},
         "title": {
@@ -184,7 +184,7 @@ def sensor_vs_reference_option(
             "top": "middle",
             "calculable": False,
             "text": ["later", "earlier"],
-            "inRange": {"color": ["#4575b4", "#ffffbf", "#d73027"]},
+            "inRange": {"color": ["#8DB4DB", theme.SERIES[0], "#12365A"]},
             "formatter": "{value}",
             "show": bool(pairs),
         },
@@ -194,7 +194,7 @@ def sensor_vs_reference_option(
                 "type": "line",
                 "symbol": "none",
                 "silent": True,
-                "lineStyle": {"color": "#888", "type": "dashed"},
+                "lineStyle": {"color": theme.INK_2, "type": "dashed"},
                 "data": [[lo, lo], [hi, hi]],
             },
             {
@@ -218,12 +218,12 @@ def tukey_option(
     summary = summarize_errors(pairs)
     lines = list(_tolerance_lines(tolerance))
     if summary.mean is not None:
-        lines.append((summary.mean, "bias", "#1f77b4"))
+        lines.append((summary.mean, "bias", theme.INK))
         if summary.sd is not None and summary.n >= 3:
             t_crit = _t_critical_975(summary.n - 1)
             lines += [
-                (summary.mean + t_crit * summary.sd, f"+{t_crit:.2f} sd", "#7f7f7f"),
-                (summary.mean - t_crit * summary.sd, f"-{t_crit:.2f} sd", "#7f7f7f"),
+                (summary.mean + t_crit * summary.sd, f"+{t_crit:.2f} sd", theme.INK_2),
+                (summary.mean - t_crit * summary.sd, f"-{t_crit:.2f} sd", theme.INK_2),
             ]
     return {
         "title": {"subtext": "bias and limits: estimated from readings", "left": "center"},
@@ -272,7 +272,7 @@ def fouling_option(
                 "name": "Linear fit",
                 "type": "line",
                 "symbol": "none",
-                "lineStyle": {"color": "#d62728"},
+                "lineStyle": {"color": theme.SERIES[1]},
                 "data": [[x0, fit.intercept + fit.slope * x0], [x1, fit.intercept + fit.slope * x1]],
             }
         )
@@ -307,7 +307,7 @@ def parameters_option(
     has_higher_degree = False
 
     for index, (name, history) in enumerate(histories.items()):
-        color = SENSOR_PALETTE[index % len(SENSOR_PALETTE)]
+        color = theme.SERIES[index % len(theme.SERIES)]
         for axis, field in ((0, "offset"), (1, "slope")):
             data = []
             for params in history:
@@ -394,13 +394,13 @@ def reconstruction_option(
 ) -> dict[str, Any]:
     """Recorded and reconstructed signal, with the stretches resting on an estimate shaded."""
     shading = [
-        [{"xAxis": _iso(start), "itemStyle": {"color": "rgba(255, 165, 0, 0.15)"}},
+        [{"xAxis": _iso(start), "itemStyle": {"color": "rgba(138, 93, 18, 0.14)"}},
          {"xAxis": _iso(stop)}]
         for start, stop in estimated_spans
     ]
     lines = (
-        ("Recorded", recorded, SENSOR_PALETTE[0]),
-        ("Reconstructed", reconstructed, SENSOR_PALETTE[1]),
+        ("Recorded", recorded, theme.SERIES[0]),
+        ("Reconstructed", reconstructed, theme.SERIES[1]),
     )
     series: list[dict[str, Any]] = [
         {

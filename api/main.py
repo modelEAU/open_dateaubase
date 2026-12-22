@@ -237,6 +237,12 @@ _CONSTRAINT_MEANINGS = {
     "UQ_Equipment_Identifier": "An equipment with this identifier already exists.",
     "UQ_EquipmentModel_Name": "This manufacturer already has a model with this name.",
     "UQ_Procedures_Name": "A procedure with this name already exists.",
+    "FK_SamplingPoint_ProcessUnitSite": (
+        "A sampling point and its process unit must be at the same site."
+    ),
+    "FK_ProcessUnit_ParentSite": (
+        "A process unit and its parent unit must be at the same site."
+    ),
     "UQ_SamplingPoint_Name": "This site already has a sampling point with this name.",
     "UQ_Annotation_Identity": (
         "An annotation of this kind on this stream, starting at this time, is already recorded."
@@ -244,11 +250,20 @@ _CONSTRAINT_MEANINGS = {
     "UQ_EquipmentWiringHistory_Start": (
         "A wiring period for this equipment already starts at this time."
     ),
+    "UQ_EquipmentWiringHistory_ActiveRow": (
+        "This equipment already has an open wiring period; another change may have just been recorded."
+    ),
     "UQ_EquipmentLocationHistory_Start": (
         "An installation period for this equipment already starts at this time."
     ),
+    "UQ_EquipmentLocationHistory_ActiveRow": (
+        "This equipment already has an open installation period; another move may have just been recorded."
+    ),
     "UQ_DASLocationHistory_Start": (
         "A location period for this data acquisition system already starts at this time."
+    ),
+    "UQ_DASLocationHistory_ActivePerDAS": (
+        "This data acquisition system already has an open location period; another move may have just been recorded."
     ),
     "UQ_ChannelPortHistory_Start": (
         "A port period for this channel already starts at this time."
