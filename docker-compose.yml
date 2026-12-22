@@ -8,7 +8,7 @@ x-logging: &default-logging
 
 services:
   db:
-    image: mcr.microsoft.com/mssql/server:2025-latest
+    image: mcr.microsoft.com/mssql/server:2025-CU11-GDR1-ubuntu-24.04@sha256:8b39805405ae65bd6342cc9e848ee8fe33f7af819b85899654610c368ebfb901
     platform: linux/amd64
     container_name: ${COMPOSE_PROJECT_NAME:-open_dateaubase}_db
     logging: *default-logging
@@ -27,7 +27,7 @@ services:
     restart: unless-stopped
 
   db-init:
-    image: mcr.microsoft.com/mssql-tools
+    image: mcr.microsoft.com/mssql/server:2025-CU11-GDR1-ubuntu-24.04@sha256:8b39805405ae65bd6342cc9e848ee8fe33f7af819b85899654610c368ebfb901  # for its sqlcmd
     platform: linux/amd64
     container_name: ${COMPOSE_PROJECT_NAME:-open_dateaubase}_db_init
     logging: *default-logging
@@ -44,8 +44,8 @@ services:
       /bin/bash -lc '
       set -euo pipefail
 
-      SQLCMD=/opt/mssql-tools18/bin/sqlcmd
-      [ -x "$$SQLCMD" ] || SQLCMD=/opt/mssql-tools/bin/sqlcmd
+      # -C: the db container makes its own certificate, which nothing here can verify.
+      sqlcmd() { /opt/mssql-tools18/bin/sqlcmd -C -S db,1433 -U SA -P "$$DB_ADMIN_PASSWORD" "$$@"; }
 
       # The API logs in as DB_USER, a login of its own; SA keeps DB_ADMIN_PASSWORD.
       if [ -z "$${DB_ADMIN_PASSWORD:-}" ] || [ "$$DB_USER" = "SA" ] || [ "$$DB_PASSWORD" = "$$DB_ADMIN_PASSWORD" ]; then
@@ -56,7 +56,7 @@ services:
 
       WAIT=$${DB_WAIT_SECONDS:-600}
       echo "Waiting up to $$WAIT s for SQL Server..."
-      until "$$SQLCMD" -S db,1433 -U SA -P "$$DB_ADMIN_PASSWORD" -Q "SELECT 1" > /dev/null 2>&1; do
+      until sqlcmd -Q "SELECT 1" > /dev/null 2>&1; do
         if [ "$$SECONDS" -ge "$$WAIT" ]; then
           echo "SQL Server did not answer within $$WAIT s. Raise DB_WAIT_SECONDS in .env.docker on a slow machine." >&2
           exit 1
@@ -65,7 +65,7 @@ services:
       done
 
       # Check if DB is already initialised; skip if so
-      INITIALIZED=$$("$$SQLCMD" -S db,1433 -U SA -P "$$DB_ADMIN_PASSWORD" -h-1 \
+      INITIALIZED=$$(sqlcmd -h-1 \
         -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM sys.databases WHERE name = '"'"'open_dateaubase'"'"'" \
         2>/dev/null | tr -d " \r\n")
       if [ "$$INITIALIZED" = "1" ]; then
@@ -74,9 +74,9 @@ services:
       fi
 
       echo "Running init.sql..."
-      "$$SQLCMD" -S db,1433 -U SA -P "$$DB_ADMIN_PASSWORD" -b -V 11 -r 1 -I -i /sql/init.sql
+      sqlcmd -b -V 11 -r 1 -I -i /sql/init.sql
       API_LOGIN="$$DB_USER" API_PASSWORD="$$DB_PASSWORD" \
-        "$$SQLCMD" -S db,1433 -U SA -P "$$DB_ADMIN_PASSWORD" -b -I -i /sql/api_login_mssql.sql
+        sqlcmd -b -I -i /sql/api_login_mssql.sql
 
       echo "Done."
       '

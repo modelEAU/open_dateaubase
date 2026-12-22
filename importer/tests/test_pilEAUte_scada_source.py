@@ -2,12 +2,13 @@
 
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import unquote_plus
 
 import pytest
 from sqlalchemy import create_engine
 
 from table_import.config import PilEAUteSCADAStructure, PilEAUteSCADAVariable
-from table_import.pilEAUte_scada_source import PilEAUteSCADASource
+from table_import.pilEAUte_scada_source import PilEAUteSCADASource, _build_scada_engine
 from table_import.tables import ValueTable
 
 DB_PATH = Path(__file__).parent.parent / "test_data" / "scada_sql" / "float_table.db"
@@ -98,3 +99,23 @@ def test_no_new_values(source):
     vt = source.get_values_since(far_future_ts)
     assert isinstance(vt, ValueTable)
     assert vt.empty
+
+
+@pytest.mark.parametrize(
+    ("settings", "driver"),
+    [
+        ({}, "ODBC Driver 18 for SQL Server"),
+        ({"odbc_driver": "ODBC Driver 17 for SQL Server"}, "ODBC Driver 17 for SQL Server"),
+    ],
+)
+def test_sql_server_connection_uses_the_configured_driver(tmp_path, settings, driver):
+    credentials = tmp_path / "credentials.txt"
+    credentials.write_text("reader\nsecret\n")
+    structure = PilEAUteSCADAStructure(
+        server="plant", database="scada", credentials_path=str(credentials), timezone="UTC", **settings
+    )
+
+    odbc = _build_scada_engine(structure).url.query["odbc_connect"]
+
+    assert f"DRIVER={{{driver}}};" in unquote_plus(odbc)
+    assert "Encrypt=no;" in odbc

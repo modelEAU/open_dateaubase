@@ -1,29 +1,35 @@
-# Dockerfile for the table-import tool
-FROM python:3.13-slim
+# The table-import tool
+FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
+
+FROM python:3.13-slim-trixie@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534
 
 ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1
+    PYTHONDONTWRITEBYTECODE=1 \
+    UV_COMPILE_BYTECODE=1 \
+    UV_NO_CACHE=1 \
+    UV_PYTHON_DOWNLOADS=never \
+    PATH="/app/.venv/bin:$PATH"
 
 WORKDIR /app
 
-# Install system dependencies (unixodbc-dev required for pyodbc build)
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl \
-    unixodbc-dev \
-    && rm -rf /var/lib/apt/lists/*
-
-RUN pip install --no-cache-dir uv
+# Microsoft's ODBC Driver 18, for SCADA sources read straight from SQL Server. The
+# repository for this Debian release is signed with the 2025 key.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends curl ca-certificates gnupg \
+ && curl -fsSL -o /tmp/microsoft.asc https://packages.microsoft.com/keys/microsoft-2025.asc \
+ && gpg --dearmor -o /usr/share/keyrings/microsoft-prod.gpg /tmp/microsoft.asc \
+ && curl -fsSL -o /etc/apt/sources.list.d/microsoft-prod.list https://packages.microsoft.com/config/debian/13/prod.list \
+ && apt-get update \
+ && ACCEPT_EULA=Y apt-get install -y --no-install-recommends msodbcsql18 unixodbc \
+ && rm -rf /var/lib/apt/lists/* /tmp/microsoft.asc
 
 # The importer depends on open-dateaubase, a member of this repository's uv
 # workspace that is not published: install both from the source and the lock.
+COPY --from=uv /uv /bin/uv
 COPY pyproject.toml uv.lock ./
 COPY src/ ./src/
 COPY importer/pyproject.toml ./importer/pyproject.toml
 COPY importer/src ./importer/src
-
 RUN uv sync --frozen --no-dev --package table-import
 
-ENV PATH="/app/.venv/bin:$PATH"
-
-# Set the entrypoint to the table-import CLI
 ENTRYPOINT ["table-import"]

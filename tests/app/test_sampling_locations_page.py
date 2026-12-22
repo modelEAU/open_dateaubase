@@ -37,7 +37,7 @@ def _run(at: AppTest) -> tuple[AppTest, dict]:
 
 def test_locations_are_listed():
     at, _ = _run(AppTest.from_file(PAGE))
-    assert list(at.dataframe[0].value["name"]) == ["Inlet"]
+    assert list(at.dataframe[0].value["Name"]) == ["Inlet"]
 
 
 def test_the_site_filter_narrows_units_and_locations_by_site_id():

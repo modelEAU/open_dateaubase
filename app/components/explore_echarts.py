@@ -23,11 +23,14 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Callable
+from datetime import datetime, timezone
 from html import escape
 
 from streamlit_echarts import JsCode
 
 from app import api_client
+from app.components import theme
+from app.components.moments import moment
 from app.components.lttb import lttb, lttb_indices  # noqa: F401
 from app.components.explore_data import (
     DEFAULT_QUALITY_COLOR,
@@ -42,16 +45,11 @@ from app.components.explore_data import (
     channel_legend_label,
 )
 
-SENSOR_PALETTE = [
-    "#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd",
-    "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf",
-]
-LAB_PALETTE = [
-    "#1b9e77", "#d95f02", "#7570b3", "#e7298a",
-    "#66a61e", "#e6ab02", "#a6761d", "#666666",
-]
-EVENT_BAND = "#5588aa"
-EVENT_LINE = "#7aaabb"
+SENSOR_PALETTE = theme.SERIES
+# Lab series walk the same order from its far end, so a sensor and a lab series on one
+# plot only meet once more than eight are drawn.
+LAB_PALETTE = theme.SERIES[::-1]
+EVENT_BAND = theme.INK_2
 
 # JS handler registered on the chart. ECharts fires brushSelected with a
 # `batch`; each batch entry's `selected` lists the in-brush dataIndex per
@@ -137,7 +135,9 @@ def _qc_symbol(qc, qc_map: dict[int, dict], *, is_lab: bool = False) -> str:
         if name == "AboveLoQ":
             return "roundRect"
         return "rect"
-    if name in ("Suspect", "Outlier") or qc != 1:
+    if name == "Outlier":
+        return "emptyTriangle"
+    if qc != 1:
         return "triangle"
     return "circle"
 
@@ -170,6 +170,12 @@ def _qc_legend_swatch(sym: str, color: str) -> dict:
             "type": "polygon",
             "shape": {"points": [[5, 1], [10, 11], [0, 11]]},
             "style": {"fill": color},
+        }
+    if sym == "emptyTriangle":
+        return {
+            "type": "polygon",
+            "shape": {"points": [[5, 2], [9, 10], [1, 10]]},
+            "style": {"fill": "none", "stroke": color, "lineWidth": 2},
         }
     if sym == "pin":
         return {
@@ -211,8 +217,8 @@ def _build_qc_legend_graphic(qc_map: dict[int, dict]) -> dict:
                         "top": 0,
                         "style": {
                             "text": label,
-                            "fill": "#444",
-                            "font": "11px sans-serif",
+                            "fill": theme.INK_2,
+                            "font": f"12px {theme.SANS}",
                         },
                     },
                 ],
@@ -223,8 +229,8 @@ def _build_qc_legend_graphic(qc_map: dict[int, dict]) -> dict:
     return {
         "type": "group",
         "id": "qc-legend",
-        "left": "center",
-        "top": 26,
+        "left": 5,
+        "top": 28,
         "children": children,
     }
 
@@ -238,7 +244,7 @@ def annotation_items(annotations: list[dict]) -> list[dict]:
             "category": (a.get("type") or {}).get("name", ""),
             "title": a.get("title"),
             "comment": a.get("comment"),
-            "color": (a.get("type") or {}).get("color") or "#888888",
+            "color": (a.get("type") or {}).get("color") or theme.INK_2,
         }
         for a in annotations
     ]
@@ -301,7 +307,6 @@ def _value_axis(name: str, index: int) -> dict:
         # Render the parameter (unit) as a proper rotated axis title, like the
         # old Plotly yaxis_title — not the tiny default label at the axis top.
         "nameLocation": "middle", "nameGap": 44,
-        "nameTextStyle": {"fontWeight": "bold"},
     }
     if index:
         axis.update(
@@ -326,10 +331,10 @@ _MARK_TOOLTIP = {
 def _hover_html(row: dict) -> str:
     """Tooltip body for one overlay row: what it is, where it is filed, when, and
     the comment (truncated). Every free-text field is escaped."""
-    head = f"<b>{escape(row['category'] or row['kind'])}</b>"
+    head = f"[{row['ref']}] <b>{escape(row['category'] or row['kind'])}</b>"
     if row["title"]:
         head += f" — {escape(row['title'])}"
-    when = row["start"][:19] + (f" → {row['end'][:19]}" if row["end"] else "")
+    when = moment(row["start"]) + (f" → {moment(row['end'])}" if row["end"] else "")
     lines = [head, f"{escape(row['kind'])} · filed on {escape(row['source'])}", escape(when)]
     comment = row["comment"].strip()
     if comment:
@@ -557,10 +562,11 @@ def build_scalar_echarts_option(
             "confine": True,
             "formatter": JsCode(SCALAR_TOOLTIP_JS).js_code,
         },
-        "legend": {"top": 0, "type": "scroll"},
+        # Stops short of the toolbox, which holds the top-right corner.
+        "legend": {"top": 0, "left": 0, "right": 140, "type": "scroll"},
         "grid": {
-            "left": 76, "right": 24 + EXTRA_AXIS_WIDTH * extra_axes,
-            "top": 56, "bottom": 80, "containLabel": True,
+            "left": 40, "right": 24 + EXTRA_AXIS_WIDTH * extra_axes,
+            "top": 64, "bottom": 80, "containLabel": True,
         },
         "xAxis": {
             "type": "time", "name": "Time",
@@ -577,13 +583,58 @@ def build_scalar_echarts_option(
             "xAxisIndex": 0,
             "throttleType": "debounce",
             "throttleDelay": 300,
-            "brushStyle": {"borderColor": "#5b8def", "color": "rgba(91,141,239,0.12)"},
+            "brushStyle": {"borderColor": theme.RUBRIC, "color": "rgba(178,58,46,0.10)"},
         },
         "series": echarts_series,
     }
+    _thin_ref_labels(echarts_series, series_index_map)
     if qc_map:
         option["graphic"] = [_build_qc_legend_graphic(qc_map)]
     return option, series_index_map, overlay_rows
+
+
+# Share of the time axis a [ref] label needs to itself.
+_REF_LABEL_ROOM = 0.06
+
+
+def _thin_ref_labels(echarts_series: list[dict], series_index_map: list[dict]) -> None:
+    """Hide the [ref] labels that would print over a neighbour.
+
+    Every line stays, its number is in its tooltip, and the table below the chart
+    lists them all.
+    """
+    lines = [
+        (ts, line)
+        for s in echarts_series
+        for line in s.get("markLine", {}).get("data", [])
+        if (ts := _epoch(line["xAxis"])) is not None
+    ]
+    if not lines:
+        return
+    lines.sort(key=lambda pair: pair[0])
+    drawn = [
+        ts
+        for smap in series_index_map
+        if (points := smap.get("points"))
+        for p in (points[0], points[-1])
+        if (ts := _epoch(p["x"])) is not None
+    ] + [lines[0][0], lines[-1][0]]
+    room = (max(drawn) - min(drawn)) * _REF_LABEL_ROOM
+    last: float | None = None
+    for ts, line in lines:
+        if last is not None and ts - last < room:
+            line["label"]["show"] = False
+        else:
+            last = ts
+
+
+def _epoch(value: object) -> float | None:
+    """A stored timestamp in seconds; a value without a zone is read as UTC."""
+    try:
+        ts = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return (ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)).timestamp()
 
 
 def _markarea_markline(spans: list[dict]) -> dict:
@@ -614,8 +665,8 @@ def _markarea_markline(spans: list[dict]) -> dict:
             {
                 "name": s["tip"],
                 "xAxis": s["start"],
-                "lineStyle": {"color": s["color"], "type": "dashed", "width": 1.5},
-                "label": {"formatter": f"[{s['ref']}]", "color": s["color"]},
+                "lineStyle": {"color": s["color"], "type": "dashed", "width": 1, "opacity": 0.6},
+                "label": {"formatter": f"[{s['ref']}]", "color": theme.INK_2},
             }
             for s in spans
         ],
@@ -638,7 +689,7 @@ def _sensor_marker_series(name: str, color: str, data: list[dict]) -> dict:
     name as the line so the two toggle together; per-point qc colours ride on
     each data item's itemStyle (data is shared with the line)."""
     return {
-        "name": name, "type": "scatter", "symbol": "circle", "symbolSize": 5,
+        "name": name, "type": "scatter", "symbol": "circle", "symbolSize": 4,
         "itemStyle": {"color": color}, "emphasis": {"focus": "series"},
         "data": data,
     }
@@ -739,7 +790,7 @@ def heatmap_option(
                 "type": "heatmap",
                 "data": cells,
                 "progressive": 2000,
-                "emphasis": {"itemStyle": {"borderColor": "#333", "borderWidth": 1}},
+                "emphasis": {"itemStyle": {"borderColor": theme.INK, "borderWidth": 1}},
             }
         ],
     }
@@ -864,7 +915,7 @@ def build_image_timeline_option(
         {
             "value": [str(r.get("timestamp", "")), 0],
             "img": thumbnails.get(r["observation_id"]) if r.get("observation_id") is not None else None,
-            "label": str(r.get("timestamp", ""))[:19],
+            "label": moment(r.get("timestamp")),
             "obs": r.get("observation_id"),
         }
         for r in rows
@@ -894,7 +945,7 @@ def build_image_timeline_option(
         "symbolSize": [3, 44],
         "itemStyle": {"color": SENSOR_PALETTE[0]},
         "cursor": "pointer",
-        "emphasis": {"itemStyle": {"color": "#d62728", "borderWidth": 0}},
+        "emphasis": {"itemStyle": {"color": theme.RUBRIC, "borderWidth": 0}},
         "data": data,
     }
     ticks.update(_markarea_markline(spans))

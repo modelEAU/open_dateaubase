@@ -162,7 +162,7 @@ def _submit_tabular_block(
     build_items_fn: Callable[[list[dict]], list[dict]],
     submit_fn: Callable[[str, dict], dict],
     extra_fields: dict[str, Any] | None = None,
-    success_prefix: str = "✅ ",
+    success_prefix: str = "",
 ) -> None:
     has_required = all(required.values())
     submit_disabled = len(valid_items) == 0 or not has_required
@@ -673,7 +673,7 @@ def image_ingest_block(
                             quality_code=img_quality_code,
                             data_provenance_kind_id=1,
                         )
-                    st.success(f"✅ Image stored at **{result['storage_path']}**")
+                    st.success(f"Image stored at **{result['storage_path']}**")
                     st.info(
                         f"Channel ID: {result['channel_id']} | ValueImage ID: {result['value_image_id']}"
                     )

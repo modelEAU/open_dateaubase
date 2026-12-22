@@ -31,7 +31,7 @@ docker-compose up -d api app
 
 ### Prerequisites
 
-- Python 3.12+
+- Python 3.13+
 - [uv](https://docs.astral.sh/uv/) — fast Python package manager
 - Docker (for the MSSQL database)
 - ODBC Driver 18 for SQL Server ([install guide](https://learn.microsoft.com/en-us/sql/connect/odbc/linux-mac/installing-the-microsoft-odbc-driver-for-sql-server))
@@ -40,7 +40,7 @@ docker-compose up -d api app
 
 ```bash
 # Install all dependencies (API + app + dev tools)
-uv sync --extra api --extra app --extra dev
+uv sync --all-extras
 
 # Copy and configure your env file
 cp .env.example .env.local

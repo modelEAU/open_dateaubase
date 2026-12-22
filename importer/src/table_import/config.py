@@ -310,6 +310,7 @@ class PilEAUteSCADAStructure(BaseModel):
     database: str | None = None
     credentials_path: str | None = None
     float_table: str = "FloatTable_hedi"  # override for DBs that use "FloatTable"
+    odbc_driver: str = "ODBC Driver 18 for SQL Server"  # must be installed where the importer runs
 
 
 class PilEAUteSCADAConfig(BaseModel):

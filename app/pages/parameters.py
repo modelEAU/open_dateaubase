@@ -21,7 +21,7 @@ from app.api_client import (
 )
 from app.components.form_dialog import create_form_dialog, edit_form_dialog
 from app.components.form_specs import get_form_fields
-from app.components.id_format import humanize_id_columns
+from app.components.id_format import record_frame
 from app.auth import is_platform_admin
 
 
@@ -75,9 +75,9 @@ def handle_delete_parameter(param_id: int) -> None:
 _FORM_FIELDS = get_form_fields("parameter")
 
 # Action buttons
-col1, col2, col3 = st.columns([1, 1, 8])
-with col1:
-    if st.button("➕ New", type="primary", disabled=_read_only):
+actions = st.container(horizontal=True)
+with actions:
+    if st.button("New", type="primary", disabled=_read_only):
         create_form_dialog(
             fields=_FORM_FIELDS,
             on_submit=lambda data: handle_create_parameter(data),
@@ -92,8 +92,9 @@ if "selected_parameter_id" not in st.session_state:
 if parameters:
     df = pd.DataFrame(parameters)
     selected_indices = st.dataframe(
-        humanize_id_columns(df, pk_field="parameter_id"),
+        record_frame(df, pk_field="parameter_id"),
         use_container_width=True,
+        hide_index=True,
         on_select="rerun",
         selection_mode="single-row",
     )
@@ -108,8 +109,8 @@ else:
     st.info("No parameters found. Click 'New' to create one.")
     selected_item = None
 
-with col2:
-    if st.button("✏️ Edit", disabled=_read_only or selected_item is None):
+with actions:
+    if st.button("Edit", disabled=_read_only or selected_item is None):
         if selected_item:
             edit_form_dialog(
                 item_data=selected_item,
@@ -120,7 +121,7 @@ with col2:
                 title=f"Edit Parameter: {selected_item.get('parameter_name', '')}",
             )
 
-with col3:
-    if st.button("🗑️ Delete", disabled=_read_only or selected_item is None, type="secondary"):
+with actions:
+    if st.button("Delete", disabled=_read_only or selected_item is None, type="secondary"):
         if selected_item:
             handle_delete_parameter(selected_item["parameter_id"])

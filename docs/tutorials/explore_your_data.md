@@ -31,7 +31,7 @@ Click **Plot**. Explore renders the right visualization for each value type:
 
 ## 4. Add annotations or inspect provenance
 
-Click and drag on a scalar plot to mark an interesting interval, then add an annotation. Open the provenance panel to see how a derived stream was computed from its ancestors.
+Click and drag on a scalar plot to mark an interesting interval, then add an annotation. Select **Inspect** on a stream to open its provenance panel above the charts, and see how a derived stream was computed from its ancestors.
 
 ## 5. Export
 

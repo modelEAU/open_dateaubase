@@ -29,11 +29,13 @@ def _build_scada_engine(structure: PilEAUteSCADAStructure) -> sqlalchemy.Engine:
         username = f.readline().strip()
         password = f.readline().strip()
     odbc = (
-        f"DRIVER={{ODBC Driver 17 for SQL Server}};"
+        f"DRIVER={{{structure.odbc_driver}}};"
         f"SERVER={structure.server};"
         f"DATABASE={structure.database};"
         f"UID={username};"
         f"PWD={password};"
+        # Driver 17's default. Driver 18 would require encryption, which an old SCADA server may lack.
+        f"Encrypt=no;"
         f"TrustServerCertificate=yes;"
     )
     url = f"mssql+pyodbc:///?odbc_connect={parse.quote_plus(odbc)}"

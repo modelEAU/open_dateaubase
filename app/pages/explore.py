@@ -61,6 +61,7 @@ from app.components import entity_story as story
 from app.components import explore_export as export
 from app.components import theme
 from app.components.labels import NONE_LABEL
+from app.components.moments import moment
 from app.components.problems import explain
 from app.components.recording import age_state
 from app.components.schema_registry import describe
@@ -281,29 +282,27 @@ def _render_plot_badges() -> None:
     plots = st.session_state.explore_plots
     target = st.session_state.explore_target_plot
     st.markdown(
-        '<div class="deau-apparatus">Plots · new streams go to the plot marked target</div>',
+        '<div class="deau-apparatus">Plots — new streams go to the target</div>',
         unsafe_allow_html=True,
     )
-    cols = st.columns(len(plots) + 1)
-    for i, pid in enumerate(plots):
+    row = st.container(horizontal=True)
+    for pid in plots:
         is_target = pid == target
-        sel_col, del_col = cols[i].columns([3, 1])
-        if sel_col.button(
+        cell = row.container(horizontal=True, width="content", gap=None)
+        if cell.button(
             f"Plot {pid} · target" if is_target else f"Plot {pid}",
             key=f"seltgt_{pid}",
-            type="primary" if is_target else "secondary",
             help="Send newly added streams to this plot",
-            use_container_width=True,
         ):
             st.session_state.explore_target_plot = pid
             st.rerun()
-        if del_col.button(
+        if cell.button(
             "Delete", key=f"delplot_{pid}", disabled=len(plots) <= 1,
             help=f"Delete Plot {pid} (its streams move to the first remaining plot)",
         ):
             _delete_plot(pid)
             st.rerun()
-    if cols[-1].button("Add plot", key="btn_add_plot", use_container_width=True):
+    if row.button("Add plot", key="btn_add_plot"):
         _add_plot()
         st.rerun()
 
@@ -736,11 +735,6 @@ def _render_top_bar() -> None:
     contain full-resolution data, so the choice never changes what is saved.
     """
     st.markdown(
-        '<div class="deau-runhead">'
-        '<span class="deau-apparatus">open_datEAUbase</span>'
-        '<span class="deau-sp"></span>'
-        '<span class="deau-apparatus">Visualize Data</span>'
-        "</div>"
         '<div class="deau-hd"><h1>Visualize Data</h1>'
         '<span class="deau-stage-note">read what was recorded</span></div>',
         unsafe_allow_html=True,
@@ -851,42 +845,40 @@ def _render_time_strip(
     if "explore_range_preset" not in st.session_state:
         st.session_state["explore_range_preset"] = "Last 30 days"
 
-    with st.container(border=True):
-        st.markdown('<div class="deau-apparatus">Time window</div>', unsafe_allow_html=True)
-        st.segmented_control(
-            "Range",
-            _RANGE_PRESETS,
-            key="explore_range_preset",
-            on_change=_range_preset_changed,
-            label_visibility="collapsed",
-            help=(
-                "One window for every chart, overlay and export. Pick a preset, or "
-                "set a custom span with the two dates below."
-            ),
-        )
-        from_col, to_col = st.columns(2)
-        # A range change must drop the id-keyed annotation/event caches; the
-        # timeseries cache is range-keyed and refreshes itself.
-        from_col.date_input(
-            "From",
-            key="explore_start",
-            on_change=_range_custom_changed,
-            help="Start of the window — charts, overlays and exports all read it.",
-        )
-        to_col.date_input(
-            "To",
-            key="explore_end",
-            on_change=_range_custom_changed,
-            help="End of the window (inclusive, to end of day).",
-        )
-        start = st.session_state.explore_start
-        end = st.session_state.explore_end
-        days = (end - start).days + 1 if start and end else 0
-        st.markdown(
-            f'<div class="deau-apparatus" style="margin-top:4px">'
-            f"window · {start} → {end} · {days} day(s)</div>",
-            unsafe_allow_html=True,
-        )
+    st.markdown('<div class="deau-apparatus">Time window</div>', unsafe_allow_html=True)
+    st.segmented_control(
+        "Range",
+        _RANGE_PRESETS,
+        key="explore_range_preset",
+        on_change=_range_preset_changed,
+        label_visibility="collapsed",
+        help=(
+            "One window for every chart, overlay and export. Pick a preset, or "
+            "set a custom span with the two dates below."
+        ),
+    )
+    from_col, to_col = st.columns(2)
+    # A range change must drop the id-keyed annotation/event caches; the
+    # timeseries cache is range-keyed and refreshes itself.
+    from_col.date_input(
+        "From",
+        key="explore_start",
+        on_change=_range_custom_changed,
+        help="Start of the window — charts, overlays and exports all read it.",
+    )
+    to_col.date_input(
+        "To",
+        key="explore_end",
+        on_change=_range_custom_changed,
+        help="End of the window (inclusive, to end of day).",
+    )
+    start = st.session_state.explore_start
+    end = st.session_state.explore_end
+    days = (end - start).days + 1 if start and end else 0
+    st.markdown(
+        f'<div class="deau-stage-note">{start} → {end}, {days} day(s)</div>',
+        unsafe_allow_html=True,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1148,7 +1140,6 @@ def _render_unified_picker(
         )
 
         def _selectbox_id(
-            col,
             label: str,
             opts: dict[str, int | None],
             current: int | None,
@@ -1157,7 +1148,7 @@ def _render_unified_picker(
         ) -> int | None:
             labels = list(opts.keys())
             cur_label = next((lbl for lbl, v in opts.items() if v == current), labels[0])
-            sel = col.selectbox(
+            sel = st.selectbox(
                 label, labels, index=labels.index(cur_label), key=key, help=help
             )
             return opts[sel]
@@ -1179,13 +1170,12 @@ def _render_unified_picker(
                     "name. Applies on top of the facets, when you press Apply."
                 ),
             )
-            c1, c2 = st.columns(2)
             new_campaign = _selectbox_id(
-                c1, "Campaign", campaign_opts, applied_campaign, "upicker_campaign",
+                "Campaign", campaign_opts, applied_campaign, "upicker_campaign",
                 help="Only streams measured under this campaign.",
             )
             new_parameter = _selectbox_id(
-                c2, "Parameter", parameter_opts, applied_parameter, "upicker_parameter",
+                "Parameter", parameter_opts, applied_parameter, "upicker_parameter",
                 help="Only streams measuring this parameter.",
             )
 
@@ -1193,13 +1183,12 @@ def _render_unified_picker(
                 v is not None
                 for v in (applied_location, applied_equipment, applied_vtype)
             )):
-                c3, c4, c5 = st.columns(3)
                 new_location = _selectbox_id(
-                    c3, "Location", location_opts, applied_location, "upicker_location",
+                    "Location", location_opts, applied_location, "upicker_location",
                     help="Only streams sampled at this sampling location.",
                 )
                 new_equipment = _selectbox_id(
-                    c4, "Equipment", equipment_opts, applied_equipment, "upicker_equipment",
+                    "Equipment", equipment_opts, applied_equipment, "upicker_equipment",
                     help=(
                         "Only sensor channels on this equipment. Lab series have no "
                         "equipment, so picking one hides them."
@@ -1211,7 +1200,7 @@ def _render_unified_picker(
                     vtype_labels[0],
                 )
                 new_vtype = _VALUE_TYPE_OPTIONS[
-                    c5.selectbox(
+                    st.selectbox(
                         "Type", vtype_labels, index=vtype_labels.index(cur_vtype_label),
                         key="upicker_vtype",
                         help=(
@@ -1221,7 +1210,7 @@ def _render_unified_picker(
                     )
                 ]
 
-            submitted = st.form_submit_button("Apply filters", type="primary")
+            submitted = st.form_submit_button("Apply filters")
 
         if submitted:
             st.session_state.picker_search_text = new_search
@@ -1272,7 +1261,7 @@ def _render_unified_picker(
             st.caption("Nothing was hidden by a load failure — widen the filters and apply again.")
         else:
             st.markdown(
-                f'<div class="deau-apparatus">{len(options)} stream(s) match</div>',
+                f'<div class="deau-stage-note">{len(options)} stream(s) match</div>',
                 unsafe_allow_html=True,
             )
             sel_label = st.selectbox(
@@ -1340,29 +1329,21 @@ def _render_stream_row(kind: str, sid: int, label: str, stats: dict | None) -> b
     min_str, max_str, (fresh_kind, fresh_label) = _stream_stats_span(stats)
     multi = len(st.session_state.explore_plots) > 1
     with st.container(border=True):
-        top = st.columns([5, 2])
-        top[0].markdown(label)
-        top[1].markdown(
-            theme.mark(fresh_kind, fresh_label), unsafe_allow_html=True
-        )
+        st.markdown(label)
         st.markdown(
-            f'<div class="deau-apparatus">first {min_str} · last {max_str}</div>',
+            theme.mark(fresh_kind, fresh_label)
+            + f' <span class="deau-stage-note">{min_str} → {max_str}</span>',
             unsafe_allow_html=True,
         )
         if multi:
-            bcols = st.columns([2, 1, 1])
-        else:
-            bcols = st.columns([1, 1])
-        off = 0
-        if multi:
-            _plot_move_control(bcols[0], kind, sid)
-            off = 1
-        if bcols[off].button(
+            _plot_move_control(st.container(), kind, sid)
+        gestures = st.container(horizontal=True)
+        if gestures.button(
             "Inspect", key=f"{'insp' if kind == 'ch' else 's_insp'}_{sid}",
             help="Open this stream's provenance: its lineage, processing steps and story",
         ):
             _inspect_stream("channel" if kind == "ch" else "series", sid)
-        if bcols[off + 1].button(
+        if gestures.button(
             "Remove", key=f"{'rm' if kind == 'ch' else 's_rm'}_{sid}",
             help="Take this stream out of the folio — the readings stay stored",
         ):
@@ -1495,6 +1476,8 @@ def _render_overlay_table(overlay_rows: list[dict]) -> None:
         "End",
         "Comment",
     ]
+    for bound in ("Start", "End"):
+        df_ov[bound] = [moment(v) if v else "" for v in df_ov[bound]]
     st.dataframe(df_ov, use_container_width=True, hide_index=True)
 
 
@@ -1541,6 +1524,7 @@ def _render_scalar_view(
     # toolbox brush (rect / polygon / lineX) for multi-select. resolve_brush_selection
     # maps either back to stream/observation identity.
     brush_payload = st_echarts(
+        theme=theme.CHART,
         options=option,
         events={"click": CLICK_SELECTED_JS, "brushSelected": BRUSH_SELECTED_JS},
         height="480px",
@@ -1580,11 +1564,11 @@ def _render_scalar_view(
     if selected_pts:
         sel_rows = [
             {"Stream": f"CH-{p['id']}", "Kind": "sensor",
-             "Timestamp": p["x"], "Value": p["y"], "Observation": p.get("obs_id")}
+             "Timestamp": moment(p["x"]), "Value": p["y"], "Observation": p.get("obs_id")}
             for p in sensor_pts
         ] + [
             {"Stream": f"LAB-{p['id']}", "Kind": "lab",
-             "Timestamp": p["x"], "Value": p["y"], "Observation": p.get("obs_id")}
+             "Timestamp": moment(p["x"]), "Value": p["y"], "Observation": p.get("obs_id")}
             for p in lab_pts
         ]
         st.dataframe(
@@ -1660,12 +1644,14 @@ def _render_vector_view(
 
     if as_3d:
         st_echarts(
+            theme=theme.CHART,
             options=build_vector_surface_option(data),
             height="520px",
             key="vector_chart_3d",
         )
     else:
         st_echarts(
+            theme=theme.CHART,
             options=build_vector_heatmap_option(data),
             height="440px",
             key="vector_chart_2d",
@@ -1683,6 +1669,7 @@ def _render_vector_view(
         timestamps = sorted({str(r.get("timestamp", "")) for r in rows})
         sel_ts = st.select_slider("Timestamp", options=timestamps, key="vec_slice_ts")
         st_echarts(
+            theme=theme.CHART,
             options=build_vector_slice_time_option(data, sel_ts),
             height="320px",
             key="vec_slice_time_chart",
@@ -1698,6 +1685,7 @@ def _render_vector_view(
         sel_bin_label = st.select_slider("Bin", options=list(bin_options.keys()), key="vec_slice_bin")
         sel_bin_idx = bin_options[sel_bin_label]
         st_echarts(
+            theme=theme.CHART,
             options=build_vector_slice_bin_option(data, sel_bin_idx),
             height="320px",
             key="vec_slice_bin_chart",
@@ -1761,6 +1749,7 @@ def _render_matrix_view(
     if view_mode == "Time slice (heatmap at timestamp)":
         sel_ts = st.select_slider("Timestamp", options=timestamps, key="mat_ts_slider")
         st_echarts(
+            theme=theme.CHART,
             options=build_matrix_timeslice_option(data, sel_ts),
             height="440px",
             key="matrix_chart",
@@ -1777,6 +1766,7 @@ def _render_matrix_view(
         )
         sel_row = row_options[sel_row_label]
         st_echarts(
+            theme=theme.CHART,
             options=build_matrix_slice_line_option(data, "row", sel_row),
             height="380px",
             key="matrix_row_chart",
@@ -1793,6 +1783,7 @@ def _render_matrix_view(
         )
         sel_col = col_options[sel_col_label]
         st_echarts(
+            theme=theme.CHART,
             options=build_matrix_slice_line_option(data, "col", sel_col),
             height="380px",
             key="matrix_col_chart",
@@ -1861,6 +1852,7 @@ def _render_image_view(
     )
     clicked = st_echarts(
         option,
+        theme=theme.CHART,
         events={"click": IMAGE_CLICK_JS},
         height=IMAGE_TIMELINE_HEIGHT,
         key=f"img_timeline_{trace[0]}_{t_id}",
@@ -2424,7 +2416,7 @@ def _render_campaign_filter(campaigns: list[dict], failed: bool = False) -> None
     )
     if failed and current is None:
         st.markdown(
-            '<div class="deau-apparatus">campaign list unavailable · scope is off</div>',
+            '<div class="deau-stage-note">The campaign list is unavailable, so the scope is off.</div>',
             unsafe_allow_html=True,
         )
     new_id = opts[sel]
@@ -2437,8 +2429,7 @@ def _render_campaign_filter(campaigns: list[dict], failed: bool = False) -> None
 
     if current is not None:
         st.markdown(
-            '<div class="deau-apparatus">scoped · the window and the picker are '
-            "restricted · exports cover only this span</div>",
+            '<div class="deau-stage-note">The window, the picker and exports cover this campaign only.</div>',
             unsafe_allow_html=True,
         )
 
@@ -2455,8 +2446,8 @@ def _render_page_body(
     The left panel holds the picker and the streams already in the folio; the
     right panel holds the charts and the export. Chart-first (F12): with streams
     already plotted the chart is visible on arrival, not behind six stacked
-    blocks. When a provenance trail is active, the whole thing sits in a wider
-    left column with the provenance panel as a right-hand sidebar.
+    blocks. An inspected stream's provenance opens at the top of the right panel,
+    so neither the picker nor the charts lose width to it.
     """
     # --- Runhead: the folio's name + Viz/Extract ---
     _render_top_bar()
@@ -2516,15 +2507,14 @@ def _render_page_body(
             )
 
     # --- Two panels: picker + streams (left), charts + export (right) ---
-    left, right = st.columns([1.05, 2.6], gap="large")
+    left, right = st.columns([1.2, 2.6], gap="large")
 
     with left:
         _render_unified_picker(deployment_traces, series_list)
 
         n_streams = len(active_channels) + len(active_series)
         st.markdown(
-            f'<div class="deau-apparatus" style="margin-top:14px">Streams in the '
-            f"folio · {n_streams}</div>",
+            f'<div class="deau-apparatus">Streams in the folio · {n_streams}</div>',
             unsafe_allow_html=True,
         )
         _render_active_chips(channel_meta)
@@ -2544,6 +2534,9 @@ def _render_page_body(
             )
 
     with right:
+        if st.session_state.explore_inspect_trail:
+            with st.container(border=True):
+                _render_provenance_panel(_add_node_to_plot, _inspect_stream, _render_stream_story)
         _render_visualization_area(
             active_channels, channel_meta, active_series, series_meta,
         )
@@ -2596,19 +2589,7 @@ def main() -> None:
         deployment_traces, series_list, st.session_state.explore_campaign_filter_id
     )
 
-    # --- Global page layout: provenance panel as a right-hand sidebar ---
-    if st.session_state.explore_inspect_trail and load_error is None:
-        body_col, prov_col = st.columns([7, 3])
-        with body_col:
-            _render_page_body(
-                deployment_traces, series_list, campaigns, load_error, campaigns_failed
-            )
-        with prov_col:
-            _render_provenance_panel(_add_node_to_plot, _inspect_stream, _render_stream_story)
-    else:
-        _render_page_body(
-            deployment_traces, series_list, campaigns, load_error, campaigns_failed
-        )
+    _render_page_body(deployment_traces, series_list, campaigns, load_error, campaigns_failed)
 
 
 def _in_streamlit_run() -> bool:
