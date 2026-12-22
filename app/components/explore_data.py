@@ -371,9 +371,9 @@ def _load_context_events(stream_id: int) -> list[dict]:
             )
             if found else []
         )
-    except APIError:
-        cache[stream_id] = []
-        return cache[stream_id]
+    except APIError as e:
+        st.warning(f"Could not load events around stream {stream_id}: {e.message}")
+        return []
     events = []
     for ev in raw:
         arc = next((a for a in _CONTEXT_ARCS if ev.get(a) is not None), None)
