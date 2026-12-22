@@ -1,71 +1,45 @@
 #!/usr/bin/env bash
-# dev_stack.sh — bring the open_datEAUbase stack up/down for browser (e2e) testing.
+# dev_stack.sh — bring the development stack up/down for browser (e2e) testing.
 #
-#   scripts/dev_stack.sh up     # db + init.sql + API(:8000) + demo data + app(:8501)
-#   scripts/dev_stack.sh down   # stop API/app and tear down containers
+#   scripts/dev_stack.sh up     # database, API, demo data and app, built from this checkout
+#   scripts/dev_stack.sh down   # stop and remove the containers; the database volume stays
 #
-# db-init loads the schema and vocabulary. The demo organization and its
-# TEST_-prefixed rows are then entered through the API by `python -m
-# open_dateaubase.demo`; that's the data the browser tests exercise.
+# The app signs every visitor in and holds the TEST_-prefixed rows the browser
+# tests exercise. Host ports come from .env (see .env.stack.example).
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$ROOT"
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-DC="docker compose"
-export DEMO_ADMIN_EMAIL="${DEMO_ADMIN_EMAIL:-admin@example.com}"
-export DEMO_ADMIN_PASSWORD="${DEMO_ADMIN_PASSWORD:-dev-stack-password}"
-TOKEN_FILE="uploads/.dev_service_token"
-PID_DIR=".dev_stack"
-mkdir -p "$PID_DIR"
+compose() { docker compose -f docker-compose.yml -f docker-compose.dev.yml "$@"; }
 
-up() {
-  echo "==> Starting MSSQL"
-  $DC up -d db
-
-  echo "==> Initialising schema and vocabulary (init.sql)"
-  $DC up db-init
-
-  echo "==> Starting API on :8000"
-  APP_DEV_AUTO_LOGIN=0 uv run uvicorn api.main:app --port 8000 \
-    > "$PID_DIR/api.log" 2>&1 &
-  echo $! > "$PID_DIR/api.pid"
-
-  echo "==> Entering the demo data through the API"
-  uv run python -m open_dateaubase.demo --api-url http://localhost:8000/api/v1 \
-    --setup-code-file uploads/.setup_code --token-file "$TOKEN_FILE"
-
-  echo "==> Starting Streamlit app on :8501"
-  API_SERVICE_TOKEN_FILE="$TOKEN_FILE" \
-  uv run streamlit run app/Home.py --server.port 8501 --server.headless true \
-    > "$PID_DIR/app.log" 2>&1 &
-  echo $! > "$PID_DIR/app.pid"
-
-  echo "==> Waiting for app on :8501"
-  for _ in $(seq 1 60); do
-    if curl -sf http://localhost:8501/ >/dev/null 2>&1; then
-      echo "Stack up: app http://localhost:8501  ·  API http://localhost:8000/docs"
-      return 0
-    fi
-    sleep 1
-  done
-  echo "App did not come up in time; see $PID_DIR/app.log" >&2
-  return 1
+# A new checkout gets a .env.docker with random passwords.
+create_env() {
+  local line
+  (
+    umask 077
+    while IFS= read -r line; do
+      case "$line" in
+        *=CHANGE_ME*) echo "${line%%=*}=Dev-$(openssl rand -hex 24)" ;;
+        *) echo "$line" ;;
+      esac
+    done < .env.docker.example > .env.docker
+  )
+  echo "==> Created .env.docker with random passwords"
 }
 
-down() {
-  for name in app api; do
-    if [[ -f "$PID_DIR/$name.pid" ]]; then
-      kill "$(cat "$PID_DIR/$name.pid")" 2>/dev/null || true
-      rm -f "$PID_DIR/$name.pid"
-    fi
-  done
-  echo "==> Stopping containers"
-  $DC down
+up() {
+  [[ -f .env.docker ]] || create_env
+  if ! compose up --build --wait app; then
+    compose ps --all
+    compose logs --tail 30 db-init api demo-loader app
+    echo "The stack did not start. Fix the cause above, or run '$0 down'." >&2
+    return 1
+  fi
+  echo "Stack up: app http://$(compose port app 8501)  ·  API http://$(compose port api 8000)/docs"
 }
 
 case "${1:-}" in
   up)   up ;;
-  down) down ;;
+  down) compose down ;;
   *)    echo "usage: $0 {up|down}" >&2; exit 2 ;;
 esac

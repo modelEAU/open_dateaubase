@@ -1,5 +1,6 @@
 # Runs the stack on PostgreSQL instead of SQL Server, as its own compose project:
 #   docker compose -f docker-compose.yml -f docker-compose.postgres.yml up --build -d
+# Add -f docker-compose.dev.yml for the demo data and auto-login.
 # Containers are named <project>_<service> and ports come from HOST_PG_*, so it
 # runs beside the SQL Server stack. A COMPOSE_PROJECT_NAME set in .env overrides
 # the project name below: pass -p <name>_pg in that checkout.
@@ -16,6 +17,9 @@ services:
       - .env.docker
     environment: !override
       POSTGRES_DB: open_dateaubase
+      DB_PASSWORD: ""
+      APP_AUTH_SECRET: ""
+      DEMO_ADMIN_PASSWORD: ""
     entrypoint: !override ["/bin/bash", "-c", "POSTGRES_PASSWORD=\"$$DB_ADMIN_PASSWORD\" exec docker-entrypoint.sh postgres"]
     ports: !override
       - "127.0.0.1:${HOST_PG_DB_PORT:-15432}:5432"
@@ -69,13 +73,13 @@ services:
 
   app:
     ports: !override
-      - "${HOST_PG_APP_PORT:-8521}:8501"
+      - "127.0.0.1:${HOST_PG_APP_PORT:-8521}:8501"
     environment:
-      - APP_PUBLIC_URL=http://localhost:${HOST_PG_APP_PORT:-8521}
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost:${HOST_PG_APP_PORT:-8521}}
 
   docs:
     ports: !override
-      - "${HOST_PG_DOCS_PORT:-8022}:8000"
+      - "127.0.0.1:${HOST_PG_DOCS_PORT:-8022}:8000"
 
 volumes:
   postgres17_data:
