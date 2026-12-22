@@ -8,7 +8,7 @@ from api.dialect import Connection
 from open_dateaubase.datetime_utils import attach_utc, to_utc_naive
 
 from ..display_name import display_name
-from . import temporal_history_repository
+from . import temporal_history_repository, value_repository
 
 
 def _campaign_dt(value: datetime | str | None) -> datetime | str | None:
@@ -280,20 +280,94 @@ def list_campaign_channels(conn: Connection, campaign_id: int) -> list[dict]:
     cursor = conn.cursor()
     rows = cursor.execute(
         "SELECT ch.[Stream_ID], ch.[TagName], ch.[Parameter_ID], ch.[Unit_ID], ch.[ValueKind_ID],"
+        " p.[Parameter], u.[Unit],"
         " COALESCE(ch.[TagName], CASE WHEN p.[Parameter] IS NULL THEN ps.[Name]"
         " ELSE CONCAT(p.[Parameter], N' (', ps.[Name], N')') END)"
         " FROM [dbo].[CampaignChannel] cc"
         " JOIN [dbo].[Channel] ch ON ch.[Stream_ID] = cc.[Channel_ID]"
         " LEFT JOIN [dbo].[Parameter] p ON p.[Parameter_ID] = ch.[Parameter_ID]"
+        " LEFT JOIN [dbo].[Unit] u ON u.[Unit_ID] = ch.[Unit_ID]"
         " LEFT JOIN [dbo].[ProcessingStep] ps ON ps.[ProcessingStep_ID] = ch.[ProducedByStep_ID]"
         " WHERE cc.[Campaign_ID] = ? ORDER BY ch.[Stream_ID]",
         campaign_id,
     ).fetchall()
     cursor.close()
     return [
-        {"channel_id": r[0], "tag_name": r[1], "parameter_id": r[2], "unit_id": r[3], "value_kind_id": r[4], "display_name": r[5]}
+        {
+            "channel_id": r[0],
+            "tag_name": r[1],
+            "parameter_id": r[2],
+            "unit_id": r[3],
+            "value_kind_id": r[4],
+            "parameter_name": r[5],
+            "unit_name": r[6],
+            "display_name": r[7],
+        }
         for r in rows
     ]
+
+
+def list_campaign_lab_series(conn: Connection, campaign_id: int) -> list[dict]:
+    """The lab series holding measurements made for the campaign."""
+    cursor = conn.cursor()
+    rows = cursor.execute(
+        f"""
+        SELECT a.[Stream_ID], a.[Name], p.[Parameter], u.[Unit], a.[ValueKind_ID],
+               sp.[SamplingPoint], l.[Name]
+        FROM [dbo].[AnalysisSeries] a
+        LEFT JOIN [dbo].[Parameter] p ON p.[Parameter_ID] = a.[Parameter_ID]
+        LEFT JOIN [dbo].[Unit] u ON u.[Unit_ID] = a.[Unit_ID]
+        LEFT JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = a.[SamplingPoint_ID]
+        LEFT JOIN [dbo].[Laboratory] l ON l.[Laboratory_ID] = a.[Laboratory_ID]
+        WHERE EXISTS (
+            SELECT 1 FROM [dbo].[LabAnalysis] la
+            {value_repository.LAB_CAMPAIGN_JOIN}
+            WHERE la.[AnalysisSeries_ID] = a.[Stream_ID] AND {value_repository.LAB_CAMPAIGN} = ?
+        )
+        ORDER BY a.[Name], a.[Stream_ID]
+        """,
+        campaign_id,
+    ).fetchall()
+    cursor.close()
+    return [
+        {
+            "analysis_series_id": r[0],
+            "name": r[1],
+            "parameter_name": r[2],
+            "unit_name": r[3],
+            "value_kind_id": r[4],
+            "sampling_point_name": r[5],
+            "laboratory_name": r[6],
+        }
+        for r in rows
+    ]
+
+
+def campaign_has_observation(
+    conn: Connection, campaign_id: int, observation_id: int, start: datetime | None, end: datetime | None
+) -> bool:
+    """Whether the observation was made for the campaign in the lab, or is on one of its
+    channels between ``start`` and ``end`` (None: open)."""
+    cursor = conn.cursor()
+    row = cursor.execute(
+        f"""
+        SELECT o.[Timestamp], o.[Channel_ID] FROM [dbo].[Observation] o
+        LEFT JOIN [dbo].[LabAnalysis] la ON la.[LabAnalysis_ID] = o.[LabAnalysis_ID]
+        {value_repository.LAB_CAMPAIGN_JOIN}
+        WHERE o.[Observation_ID] = ?
+          AND ({value_repository.LAB_CAMPAIGN} = ?
+               OR EXISTS (SELECT 1 FROM [dbo].[CampaignChannel] cc
+                          WHERE cc.[Channel_ID] = o.[Channel_ID] AND cc.[Campaign_ID] = ?))
+        """,
+        observation_id,
+        campaign_id,
+        campaign_id,
+    ).fetchone()
+    cursor.close()
+    if row is None:
+        return False
+    timestamp, channel_id = row
+    return channel_id is None or ((start is None or timestamp >= start) and (end is None or timestamp <= end))
 
 
 def add_campaign_channel(conn: Connection, campaign_id: int, channel_id: int) -> None:
