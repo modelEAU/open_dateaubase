@@ -1,0 +1,43 @@
+name: Dependency Scan
+
+# Fails on a known High or Critical vulnerability in uv.lock. When no fixed version exists
+# yet, acknowledge the advisory in osv-scanner.toml at the repository root:
+#
+#   [[IgnoredVulns]]
+#   id = "GHSA-xxxx-xxxx-xxxx"
+#   ignoreUntil = 2027-01-31
+#   reason = "why it does not affect us"
+
+on:
+  pull_request:
+    branches: ["**"]
+  schedule:
+    - cron: "17 6 * * 1"  # Mondays, 06:17 UTC; GitHub runs it from the default branch only
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  osv-scanner:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install osv-scanner
+        env:
+          OSV_VERSION: "2.7.1"
+          OSV_SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+        run: |
+          curl -sSLf "https://github.com/google/osv-scanner/releases/download/v${OSV_VERSION}/osv-scanner_linux_amd64" -o /tmp/osv-scanner
+          echo "${OSV_SHA256}  /tmp/osv-scanner" | sha256sum --check
+          chmod +x /tmp/osv-scanner
+
+      - name: Scan uv.lock
+        run: |
+          # Exit code 1 means "found something", of any severity; anything above is a failed scan.
+          /tmp/osv-scanner scan source --lockfile=uv.lock --format=json > /tmp/osv.json || test $? -eq 1
+          scripts/check_vulnerabilities.py /tmp/osv.json
