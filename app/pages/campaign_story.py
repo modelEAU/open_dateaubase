@@ -199,7 +199,7 @@ with st.container(border=True):
             )
         st.markdown(
             "<table style='width:100%;border-collapse:collapse' class='deau-num'>"
-            "<thead><tr style='text-align:left;color:#475569;font-size:12px'>"
+            "<thead><tr style='text-align:left;color:var(--ink2);font-size:12px'>"
             "<th>Equipment</th><th>Model</th><th>Role</th><th>Location</th><th>Status</th>"
             "</tr></thead><tbody>" + "".join(rows) + "</tbody></table>",
             unsafe_allow_html=True,

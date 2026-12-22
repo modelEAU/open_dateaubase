@@ -147,7 +147,7 @@ def freshness_table(rows: list[dict]) -> None:
         return
     def _row(r: dict) -> str:
         age = relative_age(r.get("last_point"))
-        fresh = age.endswith("min ago") or age.endswith("min ago".replace("min", "mins")) or age in ("just now",)
+        fresh = age.endswith("min ago") or age == "just now"
         # Freshness is a fact, not a verdict: plain marks, no traffic lights.
         m = theme.mark("done" if fresh else "todo", age)
         return (
