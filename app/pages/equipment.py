@@ -22,7 +22,7 @@ from app.api_client import (
 )
 from app.components.form_dialog import create_form_dialog, edit_form_dialog
 from app.components.form_specs import get_form_fields
-from app.components.id_format import humanize_id_columns
+from app.components.id_format import record_frame
 
 
 
@@ -94,9 +94,9 @@ def handle_delete_equipment(equipment_id: int) -> None:
 
 
 # Action buttons
-col1, col2, col3 = st.columns([1, 1, 8])
-with col1:
-    if st.button("➕ New", type="primary"):
+actions = st.container(horizontal=True)
+with actions:
+    if st.button("New", type="primary"):
         create_form_dialog(
             fields=_equipment_fields(),
             on_submit=lambda data: handle_create_equipment(data),
@@ -111,8 +111,9 @@ if "selected_equipment_id" not in st.session_state:
 if equipment:
     df = pd.DataFrame(equipment)
     selected_indices = st.dataframe(
-        humanize_id_columns(df, pk_field="equipment_id"),
+        record_frame(df, pk_field="equipment_id"),
         use_container_width=True,
+        hide_index=True,
         on_select="rerun",
         selection_mode="single-row",
     )
@@ -127,8 +128,8 @@ else:
     st.info("No equipment found. Click 'New' to create one.")
     selected_item = None
 
-with col2:
-    if st.button("✏️ Edit", disabled=selected_item is None):
+with actions:
+    if st.button("Edit", disabled=selected_item is None):
         if selected_item:
             edit_form_dialog(
                 item_data=selected_item,
@@ -139,13 +140,13 @@ with col2:
                 title=f"Edit Equipment: {selected_item.get('identifier', '')}",
             )
 
-with col3:
-    if st.button("🗑️ Delete", disabled=selected_item is None, type="secondary"):
+with actions:
+    if st.button("Delete", disabled=selected_item is None, type="secondary"):
         if selected_item:
             handle_delete_equipment(selected_item["equipment_id"])
 
 # Deep-link the selected row into the Equipment Story report.
 if selected_item:
-    if st.button("📖 View story", help="Open this equipment's lifetime story"):
+    if st.button("View story", help="Open this equipment's lifetime story"):
         st.session_state["equipment_story_target"] = selected_item["equipment_id"]
         st.switch_page("pages/equipment_story.py")

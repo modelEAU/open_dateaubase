@@ -26,6 +26,7 @@ from app.api_client import (
 from app.components.form_specs import get_form_fields
 from app.components.generic_crud import render_crud_page
 from app.components.labels import ALL_LABEL
+from app.components.wording import in_words
 
 st.set_page_config(page_title="Process Units", layout="wide")
 
@@ -81,8 +82,10 @@ except APIError:
     stage_options = []
 
 try:
-    parent_candidates = list_process_units_lookup(site_id=selected_site_id)
-    parent_options = [{"id": u["id"], "label": f"{u['tag']} — {u['name']}"} for u in parent_candidates]
+    parent_options = [
+        {"id": u["id"], "label": f"{u['tag']} — {u['name']}", "site_id": u["site_id"]}
+        for u in list_process_units_lookup()
+    ]
 except APIError:
     parent_options = []
 
@@ -105,6 +108,8 @@ for _f in get_form_fields("process_unit"):
         _f.pop("options_fn", None)
         _f["type"] = "select"
         _f["options"] = _site_scoped_options[_f["name"]]
+    if _f["name"] == "parent_id":
+        _f["within"] = "site_id"
     form_fields.append(_f)
 
 render_crud_page(
@@ -159,6 +164,6 @@ else:
                     "Description": u.get("description") or "",
                 }
             )
-        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+        st.dataframe(in_words(pd.DataFrame(rows)), use_container_width=True, hide_index=True)
     else:
         st.info("No process units defined for this site yet.")

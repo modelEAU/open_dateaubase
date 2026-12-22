@@ -154,3 +154,19 @@ def test_all_data_preset_spans_the_loaded_streams():
         assert at.session_state["explore_start"] == date(2026, 5, 1)
         assert at.session_state["explore_end"] == date(2026, 5, 8)
         assert not at.exception
+
+
+def test_inspecting_a_stream_keeps_the_picker_and_chart_widths():
+    def shares(at):
+        return [round(col.weight, 3) for col in at.main.columns]
+
+    graph = {"nodes": [], "ancestors": [], "descendants": []}
+    with _explore() as at, patch(
+        "app.components.explore_provenance.get_stream_provenance", return_value=graph
+    ):
+        before = shares(at)
+        at.session_state["explore_inspect_trail"] = [("channel", 5)]
+        at.run()
+        assert not at.exception
+        assert "Provenance" in [h.value for h in at.subheader]
+        assert shares(at)[: len(before)] == before

@@ -153,6 +153,7 @@ def _campaign(user: dict = ADMIN, **extra):
         invite_campaign_guest={**INVITE, "role": "guest", "campaign_id": 8, "campaign_role": "viewer"},
         set_campaign_member=None,
         add_campaign_channel=None,
+        get_campaign_overview={"freshness": []},
     )
     base.update(extra)
     return _page("campaign_access.py", user, **base)
@@ -176,6 +177,18 @@ def test_campaign_admin_gives_a_role_and_adds_a_channel():
     mocks["set_campaign_member"].assert_called_once_with(8, 2, "editor")
     at.selectbox(key="ca_add_channel").select("COD-1").run()
     at.button(key="ca_add").click().run()
+    mocks["add_campaign_channel"].assert_called_once_with(8, 3)
+
+
+def test_channels_guests_cannot_read_yet_are_pointed_out_and_added():
+    freshness = [{"stream_id": 3, "kind": "sensor"}, {"stream_id": 4, "kind": "sensor"}, {"stream_id": 9, "kind": "lab"}]
+    at, mocks = _campaign(
+        get_campaign_overview={"freshness": freshness},
+        list_campaign_channels=[{"channel_id": 4, "display_name": "pH-1"}],
+    )
+    at.run()
+    assert [w.value for w in at.warning if "COD-1" in w.value]
+    at.button(key="ca_add_unlisted").click().run()
     mocks["add_campaign_channel"].assert_called_once_with(8, 3)
 
 

@@ -11,9 +11,8 @@ Endpoints:
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 
-from api.dialect import IntegrityViolation
 from api.database import get_db
 from ..repositories import temporal_history_repository
 from ..schemas.das_move import (
@@ -43,26 +42,14 @@ def deploy_das_endpoint(
     Closes any currently active DASLocationHistory row (if any) and opens a
     new one.  Safe to call when the DAS has never been deployed before.
     """
-    try:
-        new_id, closed_id = temporal_history_repository.deploy_das(
-            conn,
-            das_id=das_id,
-            site_id=body.site_id,
-            valid_from=body.valid_from,
-            campaign_id=body.campaign_id,
-            notes=body.notes,
-        )
-    except IntegrityViolation as exc:
-        if exc.kind != "unique":
-            raise
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"Could not open a new deployment row for DAS {das_id}: "
-                "a concurrent active row already exists. "
-                f"Database error: {exc}"
-            ),
-        ) from exc
+    new_id, closed_id = temporal_history_repository.deploy_das(
+        conn,
+        das_id=das_id,
+        site_id=body.site_id,
+        valid_from=body.valid_from,
+        campaign_id=body.campaign_id,
+        notes=body.notes,
+    )
 
     return DASDeployResponse(
         das_id=das_id,

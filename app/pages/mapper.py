@@ -941,7 +941,7 @@ def _load_config(path: Path) -> dict:
 
 
 def mapper_page() -> None:
-    st.header("Import Data (Mapper)")
+    st.title("Import Data (Mapper)")
     st.caption(
         "For logbooks and files that fit a profile: upload a file, pick its profile, map the columns, "
         "preview, and submit. To point at a table in a spreadsheet, use Import Data (Sheet)."
@@ -1073,7 +1073,7 @@ def mapper_page() -> None:
     # ------------------------------------------------------------------
     # S4: Save / Load mapping config
     # ------------------------------------------------------------------
-    with st.expander("💾 Save config", expanded=False):
+    with st.expander("Save config", expanded=False):
         cfg_name = st.text_input(
             "Config name",
             value="My Lab Sheet v1",
@@ -1095,7 +1095,7 @@ def mapper_page() -> None:
                 saved_path = _save_config(cfg)
                 st.success(f"Config saved to `{saved_path}`")
 
-    with st.expander("📂 Load config", expanded=False):
+    with st.expander("Load config", expanded=False):
         config_files = _list_configs()
         if not config_files:
             st.info("No saved configs yet. Save one above first.")
@@ -1667,7 +1667,7 @@ def _logbook_resolve_and_submit(
         and rr["target"] is None
     ]
     if fixable and pools:
-        with st.expander(f"🎯 Confirm targets ({len(fixable)} need a pick)", expanded=True):
+        with st.expander(f"Confirm targets ({len(fixable)} need a pick)", expanded=True):
             st.caption(
                 "These rows name no known entity. Pick the right target — nothing "
                 "is submitted until you confirm. The level is pre-filled from a "

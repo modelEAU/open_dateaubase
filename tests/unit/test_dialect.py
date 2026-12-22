@@ -95,6 +95,12 @@ def _failing(platform, orig):
             "FK_T_P",
         ),
         (
+            '[Microsoft][ODBC Driver 18 for SQL Server][SQL Server]The UPDATE statement conflicted with the FOREIGN KEY SAME TABLE constraint "FK_T_T". '
+            "The conflict occurred in database \"db\", table \"dbo.T\". (547) (SQLExecDirectW)",
+            "foreign_key",
+            "FK_T_T",
+        ),
+        (
             '[Microsoft][ODBC Driver 18 for SQL Server][SQL Server]The DELETE statement conflicted with the REFERENCE constraint "FK_T_P". The conflict '
             "occurred in database \"db\", table \"dbo.T\", column 'P'. (547) (SQLExecDirectW)",
             "foreign_key",

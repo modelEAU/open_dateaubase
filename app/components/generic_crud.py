@@ -25,7 +25,7 @@ from app.auth import is_platform_admin
 from app.components.problems import explain
 from app.components.fk_options import resolve_fk_options as _resolve_fk_options
 from app.components.form_dialog import create_form_dialog, edit_form_dialog
-from app.components.id_format import humanize_id_columns
+from app.components.id_format import record_frame
 
 
 def render_crud_page(
@@ -90,7 +90,7 @@ def render_crud_page(
         st.stop()
         return
 
-    col_new, col_edit, col_del, _ = st.columns([2, 2, 2, 6] if not embedded else [1, 1, 1, 7])
+    actions = st.container(horizontal=True)
 
     session_key = f"_crud_sel_{pk_field}"
     if session_key not in st.session_state:
@@ -102,10 +102,11 @@ def render_crud_page(
         # One ordering for both the table and the row lookup — a selection index
         # is meaningless against any other order.
         sel = st.dataframe(
-            humanize_id_columns(
+            record_frame(
                 pd.DataFrame(display_order(items, pk_field)), pk_field=pk_field
             ),
             use_container_width=True,
+            hide_index=True,
             on_select="rerun",
             selection_mode="single-row",
         )
@@ -125,26 +126,20 @@ def render_crud_page(
     if items:
         shown = item_label or (selected[pk_field] if selected else "none")
         st.markdown(
-            '<div class="deau-apparatus" style="margin-top:8px">selected · '
+            '<div class="deau-stage-note">Selected: '
             f"{str(shown).replace('<', '&lt;').replace('>', '&gt;')}</div>",
             unsafe_allow_html=True,
         )
 
-    with col_new:
-        if create_fn and st.button("New", type="primary", use_container_width=True):
+    with actions:
+        if create_fn and st.button("New", type="primary"):
             create_form_dialog(
                 fields=resolved_fields,
                 on_submit=lambda data: _handle_create(create_fn, data, title),
                 title=f"New {title}",
             )
-    with col_edit:
-        btn = update_fn and st.button(
-            "Edit", disabled=selected is None, use_container_width=True
-        )
-    with col_del:
-        btn_del = delete_fn and st.button(
-            "Delete", disabled=selected is None, type="secondary", use_container_width=True
-        )
+        btn = update_fn and st.button("Edit", disabled=selected is None)
+        btn_del = delete_fn and st.button("Delete", disabled=selected is None)
 
     # Edit action (shared layout)
     if update_fn and btn and selected:

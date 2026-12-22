@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
 from api.config import settings
 from api.database import get_db
 from ..repositories import health_repository
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -23,12 +27,13 @@ def health(conn=Depends(get_db, scope="function")):
             "schema_version": schema_version,
             "api_version": settings.api_version,
         }
-    except Exception as exc:
+    except Exception:
+        logger.exception("Health check could not read the schema version")
         return JSONResponse(
             status_code=503,
             content={
                 "status": "degraded",
-                "db": f"error: {exc}",
+                "db": "unavailable",
                 "api_version": settings.api_version,
             },
         )

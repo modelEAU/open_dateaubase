@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime
 from typing import Any, Optional
 
@@ -34,6 +35,52 @@ def audit_actor_kwargs(
     user_id, actor_details = audit_actor(user)
     merged = {**(details or {}), **actor_details} or None
     return {"user_id": user_id, "details": merged}
+
+
+_FROM = """
+            FROM dbo.[AuditLog] al
+            LEFT JOIN dbo.[UserAccount] ua
+                ON ua.[UserAccount_ID] = al.[UserAccount_ID]
+"""
+
+
+def _where(
+    *,
+    user_id: Optional[int],
+    author: Optional[str],
+    action: Optional[str],
+    resource_type: Optional[str],
+    from_dt: Optional[datetime],
+    to_dt: Optional[datetime],
+) -> tuple[str, list[Any]]:
+    """The WHERE clause and its parameters, over ``_FROM``."""
+    filters: list[str] = []
+    params: list[Any] = []
+
+    if user_id is not None:
+        filters.append("al.[UserAccount_ID] = ?")
+        params.append(user_id)
+    if author and author.strip():
+        needle = re.sub(r"([!%_\[])", r"!\1", author.strip().lower())
+        filters.append(
+            "(LOWER(CONCAT(ua.[FirstName], N' ', ua.[LastName])) LIKE ? ESCAPE '!'"
+            " OR LOWER(ua.[Email]) LIKE ? ESCAPE '!')"
+        )
+        params += [f"%{needle}%"] * 2
+    if action:
+        filters.append("al.[Action] = ?")
+        params.append(action)
+    if resource_type:
+        filters.append("al.[ResourceType] = ?")
+        params.append(resource_type)
+    if from_dt:
+        filters.append("al.[Timestamp] >= ?")
+        params.append(to_utc_naive(from_dt))
+    if to_dt:
+        filters.append("al.[Timestamp] <= ?")
+        params.append(to_utc_naive(to_dt))
+
+    return (f"WHERE {' AND '.join(filters)}" if filters else ""), params
 
 
 class AuditRepository:
@@ -74,6 +121,7 @@ class AuditRepository:
         self,
         *,
         user_id: Optional[int] = None,
+        author: Optional[str] = None,
         action: Optional[str] = None,
         resource_type: Optional[str] = None,
         from_dt: Optional[datetime] = None,
@@ -81,26 +129,15 @@ class AuditRepository:
         limit: int = 100,
         offset: int = 0,
     ) -> list[dict]:
-        filters: list[str] = []
-        params: list[Any] = []
-
-        if user_id is not None:
-            filters.append("[UserAccount_ID] = ?")
-            params.append(user_id)
-        if action:
-            filters.append("[Action] = ?")
-            params.append(action)
-        if resource_type:
-            filters.append("[ResourceType] = ?")
-            params.append(resource_type)
-        if from_dt:
-            filters.append("[Timestamp] >= ?")
-            params.append(to_utc_naive(from_dt))
-        if to_dt:
-            filters.append("[Timestamp] <= ?")
-            params.append(to_utc_naive(to_dt))
-
-        where = f"WHERE {' AND '.join(filters)}" if filters else ""
+        """Entries newest first. ``author`` matches part of a name or an e-mail, in any case."""
+        where, params = _where(
+            user_id=user_id,
+            author=author,
+            action=action,
+            resource_type=resource_type,
+            from_dt=from_dt,
+            to_dt=to_dt,
+        )
         params += [offset, limit]
 
         cursor = self.conn.cursor()
@@ -117,11 +154,9 @@ class AuditRepository:
                 al.[ResourceID],
                 al.[Details],
                 al.[Timestamp]
-            FROM dbo.[AuditLog] al
-            LEFT JOIN dbo.[UserAccount] ua
-                ON ua.[UserAccount_ID] = al.[UserAccount_ID]
+            {_FROM}
             {where}
-            ORDER BY al.[Timestamp] DESC
+            ORDER BY al.[Timestamp] DESC, al.[AuditLog_ID] DESC
             OFFSET ? ROWS FETCH NEXT ? ROWS ONLY
             """,
             *params,
@@ -148,33 +183,22 @@ class AuditRepository:
         self,
         *,
         user_id: Optional[int] = None,
+        author: Optional[str] = None,
         action: Optional[str] = None,
         resource_type: Optional[str] = None,
         from_dt: Optional[datetime] = None,
         to_dt: Optional[datetime] = None,
     ) -> int:
-        filters: list[str] = []
-        params: list[Any] = []
-
-        if user_id is not None:
-            filters.append("[UserAccount_ID] = ?")
-            params.append(user_id)
-        if action:
-            filters.append("[Action] = ?")
-            params.append(action)
-        if resource_type:
-            filters.append("[ResourceType] = ?")
-            params.append(resource_type)
-        if from_dt:
-            filters.append("[Timestamp] >= ?")
-            params.append(to_utc_naive(from_dt))
-        if to_dt:
-            filters.append("[Timestamp] <= ?")
-            params.append(to_utc_naive(to_dt))
-
-        where = f"WHERE {' AND '.join(filters)}" if filters else ""
+        where, params = _where(
+            user_id=user_id,
+            author=author,
+            action=action,
+            resource_type=resource_type,
+            from_dt=from_dt,
+            to_dt=to_dt,
+        )
         cursor = self.conn.cursor()
-        cursor.execute(f"SELECT COUNT(*) FROM dbo.[AuditLog] {where}", *params)
+        cursor.execute(f"SELECT COUNT(*) {_FROM} {where}", *params)
         count = cursor.fetchone()[0]
         cursor.close()
         return count

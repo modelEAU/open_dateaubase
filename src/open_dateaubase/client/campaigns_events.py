@@ -79,6 +79,31 @@ class CampaignsResource(_Resource):
     def remove_channel(self, campaign_id: int, channel_id: int) -> None:
         self._request("DELETE", f"/campaigns/{campaign_id}/channels/{channel_id}")
 
+    def get_channel_timeseries(
+        self, campaign_id: int, channel_id: int, start: str | None = None, end: str | None = None
+    ) -> dict[str, Any]:
+        params = {k: v for k, v in (("from", start), ("to", end)) if v is not None}
+        return self._request("GET", f"/campaigns/{campaign_id}/channels/{channel_id}/timeseries", params=params)
+
+    def list_lab_series(self, campaign_id: int) -> list[dict[str, Any]]:
+        return self._request("GET", f"/campaigns/{campaign_id}/lab-series")
+
+    def get_lab_series_timeseries(
+        self, campaign_id: int, analysis_series_id: int, start: str | None = None, end: str | None = None
+    ) -> dict[str, Any]:
+        params = {k: v for k, v in (("from", start), ("to", end)) if v is not None}
+        return self._request(
+            "GET", f"/campaigns/{campaign_id}/lab-series/{analysis_series_id}/timeseries", params=params
+        )
+
+    def get_image_thumbnail(self, campaign_id: int, observation_id: int) -> bytes:
+        return self._request(
+            "GET", f"/campaigns/{campaign_id}/images/{observation_id}/thumbnail", return_="content"
+        )
+
+    def get_image_file(self, campaign_id: int, observation_id: int) -> bytes:
+        return self._request("GET", f"/campaigns/{campaign_id}/images/{observation_id}/file", return_="content")
+
     def list_sampling_points(self, campaign_id: int) -> list[dict[str, Any]]:
         return self._request("GET", f"/campaigns/{campaign_id}/sampling-points")
 
