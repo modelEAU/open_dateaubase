@@ -124,6 +124,7 @@ class AdminResource(_Resource):
         self,
         *,
         user_id: int | None = None,
+        author: str | None = None,
         action: str | None = None,
         resource_type: str | None = None,
         from_dt: str | None = None,
@@ -134,6 +135,8 @@ class AdminResource(_Resource):
         params: dict[str, Any] = {"limit": limit, "offset": offset}
         if user_id is not None:
             params["user_id"] = user_id
+        if author:
+            params["author"] = author
         if action:
             params["action"] = action
         if resource_type:

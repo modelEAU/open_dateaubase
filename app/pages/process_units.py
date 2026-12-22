@@ -82,8 +82,10 @@ except APIError:
     stage_options = []
 
 try:
-    parent_candidates = list_process_units_lookup(site_id=selected_site_id)
-    parent_options = [{"id": u["id"], "label": f"{u['tag']} — {u['name']}"} for u in parent_candidates]
+    parent_options = [
+        {"id": u["id"], "label": f"{u['tag']} — {u['name']}", "site_id": u["site_id"]}
+        for u in list_process_units_lookup()
+    ]
 except APIError:
     parent_options = []
 
@@ -106,6 +108,8 @@ for _f in get_form_fields("process_unit"):
         _f.pop("options_fn", None)
         _f["type"] = "select"
         _f["options"] = _site_scoped_options[_f["name"]]
+    if _f["name"] == "parent_id":
+        _f["within"] = "site_id"
     form_fields.append(_f)
 
 render_crud_page(
