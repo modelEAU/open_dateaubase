@@ -22,6 +22,7 @@ functions.
 from __future__ import annotations
 
 import base64
+from collections.abc import Callable
 from html import escape
 
 from streamlit_echarts import JsCode
@@ -376,6 +377,9 @@ def build_scalar_echarts_option(
     active_series: list[int] | None = None,
     series_meta: dict[int, dict] | None = None,
     quality_codes: dict[int, dict] | None = None,
+    *,
+    load: Callable[[tuple[str, int]], dict | None] | None = None,
+    overlays: bool = True,
 ) -> tuple[dict, list[dict], list[dict]]:
     """Build the ECharts ``option`` for the scalar view.
 
@@ -385,6 +389,9 @@ def build_scalar_echarts_option(
         ``{"x","y","obs_id"}`` so a brush dataIndex maps straight to an
         observation.
       * ``overlay_rows`` feeds the annotations & equipment-events summary table.
+
+    ``load`` fetches one trace, ``("channel"|"series", id)``; Explore's cached
+    loaders by default. ``overlays=False`` leaves out annotations and events.
     """
     active_series = active_series or []
     series_meta = series_meta or {}
@@ -411,7 +418,7 @@ def build_scalar_echarts_option(
 
     # --- Sensor channels: line+markers ---
     for idx, ch_id in enumerate(active_channels):
-        data = _load_timeseries(ch_id)
+        data = load(("channel", ch_id)) if load else _load_timeseries(ch_id)
         if not data or not data.get("data"):
             continue
         rows = data["data"]
@@ -454,11 +461,11 @@ def build_scalar_echarts_option(
         spans: list[dict] = []
         _overlay_markers(
             overlay_rows, spans, source=f"CH-{ch_id}", kind="Annotation",
-            items=annotation_items(_load_annotations(ch_id)),
+            items=annotation_items(_load_annotations(ch_id)) if overlays else [],
             color_of=lambda it: it["color"],
         )
         eq_id = meta.get("equipment_id")
-        if eq_id is not None and eq_id not in drawn_eq:
+        if overlays and eq_id is not None and eq_id not in drawn_eq:
             drawn_eq.add(eq_id)
             eq_label = meta.get("equipment_identifier") or f"EQ-{eq_id}"
             _overlay_markers(
@@ -468,7 +475,7 @@ def build_scalar_echarts_option(
             )
         _overlay_markers(
             overlay_rows, spans, source=f"CH-{ch_id}", kind="Context Event",
-            items=context_event_items(_unseen_context_events(ch_id, drawn_ctx)),
+            items=context_event_items(_unseen_context_events(ch_id, drawn_ctx)) if overlays else [],
             color_of=lambda it: EVENT_BAND, band_color=EVENT_BAND,
         )
 
@@ -491,7 +498,7 @@ def build_scalar_echarts_option(
 
     # --- Lab AnalysisSeries: scatter (diamonds) ---
     for idx, s_id in enumerate(active_series):
-        data = _load_series_timeseries(s_id)
+        data = load(("series", s_id)) if load else _load_series_timeseries(s_id)
         if not data or not data.get("data"):
             continue
         rows = data["data"]
@@ -524,12 +531,12 @@ def build_scalar_echarts_option(
         spans = []
         _overlay_markers(
             overlay_rows, spans, source=f"LAB-{s_id}", kind="Annotation",
-            items=annotation_items(_load_series_annotations(s_id)),
+            items=annotation_items(_load_series_annotations(s_id)) if overlays else [],
             color_of=lambda it: it["color"],
         )
         _overlay_markers(
             overlay_rows, spans, source=f"LAB-{s_id}", kind="Context Event",
-            items=context_event_items(_unseen_context_events(s_id, drawn_ctx)),
+            items=context_event_items(_unseen_context_events(s_id, drawn_ctx)) if overlays else [],
             color_of=lambda it: EVENT_BAND, band_color=EVENT_BAND,
         )
 
