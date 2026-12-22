@@ -359,8 +359,9 @@ def delete_equipment_model(model_id: int) -> None:
 # ---------------------------------------------------------------------------
 
 
-def list_campaigns(page: int = 1, page_size: int = 100) -> dict:
-    return _api.campaigns.list(page=page, page_size=page_size)
+def list_campaigns() -> list[dict]:
+    """Every campaign the account may see, with dates; a guest gets those they have a role in."""
+    return _api.campaigns.list()
 
 
 def get_campaign(campaign_id: int) -> dict:

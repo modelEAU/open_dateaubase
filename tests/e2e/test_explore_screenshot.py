@@ -75,7 +75,8 @@ def _add_first_trace(page) -> None:
     add.click()
     page.wait_for_timeout(2500)
     # Frame the stream's real data range so the chart actually has points in view.
-    page.get_by_role("button", name="All data").click()
+    # The range is a segmented control (a "radio" group), not a button row.
+    page.get_by_role("radio", name="All data").click()
     page.wait_for_timeout(3000)
 
 
@@ -146,8 +147,10 @@ def test_recording_gesture_writes_an_event(page, app_url: str) -> None:
     dialog = page.get_by_role("dialog")
     expect(dialog).to_be_visible(timeout=10_000)
     # The dialog leads with the target rung, defaulting to the equipment ("the
-    # probe") — a cause target, never the Event/Annotation split.
-    assert "What did this happen to" in dialog.inner_text()
+    # probe") — a cause target, never the Event/Annotation split. The label is
+    # rendered upper-case by the design system's apparatus style, so compare
+    # case-insensitively.
+    assert "what did this happen to" in dialog.inner_text().lower()
 
     # Pick a kind (index 0 is the "— none —" sentinel), then record.
     kind = dialog.locator("[data-testid='stSelectbox']").nth(1)

@@ -128,12 +128,7 @@ st.title("Campaigns")
 # Load campaigns, sites, campaign types, equipment, and sampling points
 try:
     with st.spinner("Loading..."):
-        campaigns_data = list_campaigns()
-        campaigns = (
-            campaigns_data.get("items", [])
-            if isinstance(campaigns_data, dict)
-            else campaigns_data
-        )
+        campaigns = list_campaigns()
         sites = list_sites_lookup()
         campaign_types = list_campaign_kinds()
         equipment_lookup = list_equipment_lookup()

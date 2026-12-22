@@ -65,6 +65,7 @@ def test_option_has_line_and_scatter_with_zoom_and_brush():
     # dataZoom slider + inside, and a brush config (the UX wins)
     assert {z["type"] for z in option["dataZoom"]} == {"inside", "slider"}
     assert "brush" in option and option["xAxis"]["type"] == "time"
+    assert option["xAxis"]["axisLabel"]["hideOverlap"] is True
     # series_index_map aligns 1:1 with series order; the decor line is skipped,
     # sensor identity rides on the (brushable) marker scatter at index 1.
     assert smap[0]["kind"] == "decor"
@@ -159,6 +160,7 @@ class TestImageTimeline:
         assert [p["obs"] for p in pts] == [501, 502]
         assert len({p["img"] for p in pts}) == 2
         assert opt["xAxis"]["type"] == "time"
+        assert opt["xAxis"]["axisLabel"]["hideOverlap"] is True
         # The tooltip must render the thumbnail, not just the timestamp.
         assert "<img src=" in opt["tooltip"]["formatter"]
 

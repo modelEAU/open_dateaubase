@@ -1,12 +1,10 @@
-"""The Steps view of the provenance panel: long parameter lists fold away, kinds have their own colour."""
+"""The Steps view of the provenance panel: long parameter lists fold away."""
 
 from __future__ import annotations
 
 import json
 
 from streamlit.testing.v1 import AppTest
-
-from app.components import explore_provenance as prov
 
 
 def _render(parameters: dict) -> AppTest:
@@ -41,8 +39,3 @@ def test_a_short_parameter_list_is_open():
 def test_a_long_parameter_list_is_folded():
     at = _render({"adjustments": [{"event_id": i, "basis": "reported"} for i in range(14)]})
     assert not at.expander[0].proto.expanded
-
-
-def test_the_adjustment_reversal_kind_has_its_own_colour():
-    assert "AdjustmentReversal" in prov.OPERATION_COLORS
-    assert prov.OPERATION_COLORS["AdjustmentReversal"] != prov.DEFAULT_OPERATION_COLOR

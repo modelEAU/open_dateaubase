@@ -31,6 +31,7 @@ from streamlit_echarts import st_echarts
 from app.components import entity_story as story
 from app.components import theme
 from app.components.explore_echarts import build_scalar_echarts_option
+from app.components.problems import explain
 
 _MAX_PLOT_CHANNELS = 12  # chart-noise ceiling; lab series added on top
 _MAX_PLOT_SERIES = 8
@@ -101,7 +102,7 @@ st.markdown("## Campaign Story")
 try:
     campaigns = list_campaigns_lookup()
 except APIError as exc:
-    st.error(f"Could not load campaigns: {exc.message}")
+    st.error(explain(exc, action="loaded"))
     st.stop()
 
 if not campaigns:
@@ -122,7 +123,7 @@ if cid is None:
 try:
     ov = get_campaign_overview(cid)
 except APIError as exc:
-    st.error(f"Could not load campaign overview: {exc.message}")
+    st.error(explain(exc, action="loaded"))
     st.stop()
 
 camp = ov["campaign"]
@@ -133,7 +134,7 @@ period = f"{(camp.get('start_date') or '—')} → {camp.get('end_date') or 'ong
 ws = ov.get("watershed") or {}
 story.header(
     camp["name"],
-    crumb=f"Reports › Campaign Story · Campaign_ID {camp['campaign_id']}",
+    crumb="Campaign Story",
     badges=[
         (camp.get("campaign_kind_name") or "Campaign", "blue", False),
         ("Ongoing" if ongoing else "Ended", "ok" if ongoing else "grey", True),
@@ -149,11 +150,17 @@ story.header(
 # --- KPI strip -------------------------------------------------------------
 n_sensor = sum(1 for f in ov["freshness"] if f["kind"] == "sensor")
 n_lab = sum(1 for f in ov["freshness"] if f["kind"] == "lab")
+# One number per figure: a slash bundles two facts and hides both.
 story.kpis([
     ("Sampling points", len(ov["sampling_points"])),
-    ("Equipment / DAS", f"{len(ov['equipment'])} / {len(ov['data_acquisition_systems'])}"),
-    ("Streams", f"{n_sensor + n_lab}"),
-    ("Lab series / panels", f"{len(ov['lab_series'])} / {len(ov['lab_panels'])}"),
+    ("Equipment", len(ov["equipment"])),
+    ("Acquisition systems", len(ov["data_acquisition_systems"])),
+    ("Streams", n_sensor + n_lab),
+])
+story.kpis([
+    ("Sensor streams", n_sensor),
+    ("Lab series", len(ov["lab_series"])),
+    ("Lab panels", len(ov["lab_panels"])),
 ])
 
 # --- Sites surveilled (map) + freshness ------------------------------------
@@ -192,7 +199,7 @@ with st.container(border=True):
             )
         st.markdown(
             "<table style='width:100%;border-collapse:collapse' class='deau-num'>"
-            "<thead><tr style='text-align:left;color:#475569;font-size:12px'>"
+            "<thead><tr style='text-align:left;color:var(--ink2);font-size:12px'>"
             "<th>Equipment</th><th>Model</th><th>Role</th><th>Location</th><th>Status</th>"
             "</tr></thead><tbody>" + "".join(rows) + "</tbody></table>",
             unsafe_allow_html=True,
@@ -244,6 +251,11 @@ with st.container(border=True):
         st_echarts(options=option, height="480px", key="campaign_story_scalar")
         if n_sensor > len(active_channels):
             st.caption(f"Showing {len(active_channels)} of {n_sensor} sensor streams (value channels).")
+        if len(ov["lab_series"]) > len(active_series):
+            st.caption(
+                f"Showing {len(active_series)} of {len(ov['lab_series'])} lab series; "
+                "open Visualize Data for the full set."
+            )
     else:
         st.info("No scalar series to plot for this campaign yet.")
 

@@ -133,7 +133,7 @@ def error_over_time_option(
         ],
         "xAxis": [
             {"type": "time", "gridIndex": 0, "axisLabel": {"show": False}},
-            {"type": "time", "gridIndex": 1},
+            {"type": "time", "gridIndex": 1, "axisLabel": {"hideOverlap": True}},
         ],
         "yAxis": [
             _y_axis(f"{error_label} ({unit})", gridIndex=0),
@@ -375,7 +375,7 @@ def parameters_option(
         ],
         "xAxis": [
             {"type": "time", "gridIndex": 0, "axisLabel": {"show": False}},
-            {"type": "time", "gridIndex": 1},
+            {"type": "time", "gridIndex": 1, "axisLabel": {"hideOverlap": True}},
         ],
         "yAxis": [
             _y_axis(f"offset ({unit})", gridIndex=0),
@@ -425,7 +425,7 @@ def reconstruction_option(
         "tooltip": {"trigger": "axis"},
         "legend": {"data": [name for name, _, _ in lines], "top": 0, "left": 0},
         "grid": {"left": _Y_GRID_LEFT, "right": 24, "top": 50, "bottom": 60},
-        "xAxis": {"type": "time"},
+        "xAxis": {"type": "time", "axisLabel": {"hideOverlap": True}},
         "yAxis": _y_axis(unit),
         "dataZoom": [{"type": "inside"}, {"type": "slider", "height": 18}],
         "series": series,

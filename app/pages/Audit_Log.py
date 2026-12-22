@@ -25,22 +25,6 @@ st.title("Audit Log")
 st.caption("Complete history of all actions performed in the system — who did what, and when.")
 
 # ---------------------------------------------------------------------------
-# Action badge colours
-# ---------------------------------------------------------------------------
-_ACTION_BADGE = {
-    "SIGNUP": "🟢 SIGNUP",
-    "LOGIN":  "🔵 LOGIN",
-    "CREATE": "🟡 CREATE",
-    "UPDATE": "🟠 UPDATE",
-    "DELETE": "🔴 DELETE",
-}
-
-
-def _badge(action: str) -> str:
-    return _ACTION_BADGE.get(action, f"⚪ {action}")
-
-
-# ---------------------------------------------------------------------------
 # Summary metrics
 # ---------------------------------------------------------------------------
 try:
@@ -60,7 +44,7 @@ if all_items:
     st.markdown("### Activity overview")
     cols = st.columns(len(action_counts) or 1)
     for col, (action, count) in zip(cols, action_counts.items()):
-        col.metric(_badge(action), count)
+        col.metric(action, count)
     st.divider()
 
 # ---------------------------------------------------------------------------
@@ -185,7 +169,7 @@ for entry in items:
     if email:
         row[1].caption(email)
 
-    row[2].write(_badge(action))
+    row[2].write(action)
     row[3].write(resource)
     row[4].write(f"`{record_id}`")
 

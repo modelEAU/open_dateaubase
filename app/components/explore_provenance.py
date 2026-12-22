@@ -1,8 +1,8 @@
 """Provenance / lineage inspector panel for the Explore page.
 
-Extracted from explore.py (Phase 5). Holds the lineage-graph helpers, the
-colour maps used only here, and the right-hand inspector panel renderer. The
-two plot/inspect actions (``_add_node_to_plot``, ``_inspect_stream``) are passed
+Extracted from explore.py (Phase 5). Holds the lineage-graph helpers and the
+right-hand inspector panel renderer. The plot, inspect and story actions
+(``_add_node_to_plot``, ``_inspect_stream``, ``_render_stream_story``) are passed
 in as callbacks by explore.py so this module never needs to import the page and
 there is no risk of re-executing it. Function names are re-exported from
 explore.py so existing tests that reference ``explore._build_dag_dot`` etc. keep
@@ -18,30 +18,8 @@ from typing import Any
 import streamlit as st
 
 from app.api_client import APIError, get_stream_provenance
-
-# Provenance panel colour maps (mirror .tasks/provenance-panel/mockup.html)
-PROVENANCE_COLORS = {
-    "Sensor": "#1f77b4",
-    "Laboratory": "#16a085",
-    "Derived": "#8e44ad",
-    "Model Output": "#e67e22",
-    "Forecast": "#d4a017",
-    "Controller Output": "#34495e",
-    "External Source": "#7f8c8d",
-}
-DEFAULT_PROVENANCE_COLOR = "#7f8c8d"
-
-OPERATION_COLORS = {
-    "Unprocessed": "#95a5a6",
-    "OutlierRemoval": "#e74c3c",
-    "DriftCorrection": "#3498db",
-    "AdjustmentReversal": "#d35400",
-    "FaultRemoval": "#a6761d",
-    "Smoothing": "#8e44ad",
-    "Interpolation": "#2ecc71",
-}
-DEFAULT_OPERATION_COLOR = "#95a5a6"
-
+from app.components import theme
+from app.components.problems import explain
 
 def _load_provenance(stream_id: int) -> dict | None:
     """Fetch and cache the resolved provenance graph for a stream."""
@@ -50,51 +28,20 @@ def _load_provenance(stream_id: int) -> dict | None:
         try:
             cache[stream_id] = get_stream_provenance(stream_id)
         except APIError as e:
-            st.error(f"Failed to load provenance for stream {stream_id}: {e.message}")
+            st.error(explain(e, action="loaded"))
             return None
     return cache[stream_id]
 
 
-def _prov_badge_html(name: str | None) -> str:
-    label = name or "—"
-    color = PROVENANCE_COLORS.get(label, DEFAULT_PROVENANCE_COLOR)
-    return (
-        f"<span style='background:{color};color:#fff;padding:2px 8px;"
-        f"border-radius:999px;font-size:11px;font-weight:700'>{label}</span>"
-    )
-
-
-def _op_badge_html(name: str | None) -> str:
-    label = name or "?"
-    color = OPERATION_COLORS.get(label, DEFAULT_OPERATION_COLOR)
-    return (
-        f"<span style='background:{color};color:#fff;padding:2px 8px;"
-        f"border-radius:999px;font-size:11px;font-weight:700'>{label}</span>"
-    )
-
-
-def _kind_badge_html(name: str | None) -> str:
-    """Outlined badge for a channel's kind (Value / Status / Alarm / Uncertainty)."""
-    if not name:
-        return ""
-    return (
-        "<span style='border:1px solid #7f8c8d;color:#7f8c8d;padding:1px 7px;"
-        f"border-radius:999px;font-size:11px;font-weight:700'>{name}</span>"
-    )
+def _tags_html(*names: str | None) -> str:
+    """The stream's classifications (provenance, kind) as ruled labels; blanks are left out."""
+    return "".join(theme.tag(n) for n in names if n)
 
 
 def _trait_pills_html(traits: list[dict]) -> str:
     if not traits:
-        return "<span style='color:#888;font-size:11px'>no traits</span>"
-    spans = []
-    for t in traits:
-        name = t.get("name") or "?"
-        color = OPERATION_COLORS.get(name, DEFAULT_OPERATION_COLOR)
-        spans.append(
-            f"<span style='border:1px solid {color};color:{color};padding:1px 7px;"
-            f"border-radius:6px;font-size:11px;font-weight:600;margin-right:4px'>{name}</span>"
-        )
-    return "".join(spans)
+        return "<span class='deau-apparatus'>no traits</span>"
+    return "".join(theme.tag(t.get("name") or "?") for t in traits)
 
 
 def _ancestor_stream_ids(graph: dict, root_id: int) -> list[int]:
@@ -152,20 +99,16 @@ def _build_dag_dot(graph: dict, nodes: dict[int, dict], root_id: int) -> str:
     lines = [
         "digraph prov {",
         "rankdir=LR; bgcolor=transparent;",
-        'node [shape=box style="rounded,filled" fontname="Helvetica" fontsize=10];',
+        f'node [shape=box style=filled fillcolor="{theme.SURFACE}" color="{theme.BORDER}" '
+        f'fontcolor="{theme.INK}" fontname="Helvetica" fontsize=10];',
     ]
     for sid, node in nodes.items():
-        pk_name = node.get("provenance_kind_name")
-        color = (
-            PROVENANCE_COLORS.get(pk_name, DEFAULT_PROVENANCE_COLOR)
-            if isinstance(pk_name, str)
-            else DEFAULT_PROVENANCE_COLOR
-        )
         label = (node.get("label") or str(sid)).replace('"', "'")
-        pen = ' penwidth=2 color="#1f2733"' if sid == root_id else ""
-        lines.append(
-            f'"{sid}" [label="{label}" fillcolor="{color}" fontcolor="white"{pen}];'
-        )
+        provenance = node.get("provenance_kind_name")
+        if provenance:
+            label += f"\\n{provenance}"
+        pen = f' penwidth=2 color="{theme.INK}"' if sid == root_id else ""
+        lines.append(f'"{sid}" [label="{label}"{pen}];')
     for step in graph.get("ancestors", []) + graph.get("descendants", []):
         op = (step.get("operation_kind_name") or "").replace('"', "'")
         for src in step.get("input_stream_ids", []):
@@ -186,9 +129,7 @@ def _render_prov_node_card(
     sid = node["stream_id"]
     with st.container(border=True):
         st.markdown(
-            _prov_badge_html(node.get("provenance_kind_name"))
-            + " "
-            + _kind_badge_html(node.get("channel_kind_name"))
+            _tags_html(node.get("provenance_kind_name") or "—", node.get("channel_kind_name"))
             + f" &nbsp;<b>{node.get('label', sid)}</b>",
             unsafe_allow_html=True,
         )
@@ -208,14 +149,14 @@ def _render_prov_node_card(
         )
         c1, c2 = st.columns(2)
         if c1.button(
-            "✓ plotted" if in_plot else "➕ plot",
+            "Plotted" if in_plot else "Add to plot",
             key=f"prov_plot_{key_ctx}_{sid}",
             disabled=in_plot,
             use_container_width=True,
         ):
             add_node_to_plot(node)
         if c2.button(
-            "🔬 inspect",
+            "Inspect",
             key=f"prov_insp_{key_ctx}_{sid}",
             use_container_width=True,
         ):
@@ -235,7 +176,7 @@ def _render_breadcrumb(trail: list) -> None:
         ):
             st.session_state.explore_inspect_trail = trail[: i + 1]
             st.rerun()
-    if cols[-1].button("✕", key="prov_crumb_close", help="Close panel"):
+    if cols[-1].button("Close", key="prov_crumb_close", help="Close panel"):
         st.session_state.explore_inspect_trail = []
         st.rerun()
 
@@ -277,11 +218,8 @@ def _render_prov_lineage(
         seen: set[int] = set()
         for step in steps:
             op = step.get("operation_kind_name") or "?"
-            color = OPERATION_COLORS.get(op, DEFAULT_OPERATION_COLOR)
             st.markdown(
-                f"<span style='color:{color};font-weight:600'>● {op}</span> "
-                f"<span style='color:#888;font-size:12px'>· "
-                f"{step.get('method_name') or ''}</span>",
+                f"{theme.tag(op)} <span class='deau-stale'>{step.get('method_name') or ''}</span>",
                 unsafe_allow_html=True,
             )
             for inp in step.get("input_stream_ids", []):
@@ -302,7 +240,7 @@ def _render_prov_lineage(
         nodes[d] for d in _descendant_stream_ids(graph, root_id) if d in nodes
     ]
     if desc_nodes:
-        with st.expander(f"⬇ Downstream — what this became ({len(desc_nodes)})"):
+        with st.expander(f"Downstream — what this became ({len(desc_nodes)})"):
             for node in desc_nodes:
                 _render_prov_node_card(
                     node,
@@ -323,7 +261,7 @@ def _render_prov_steps(graph: dict) -> None:
             if step.get("name"):
                 st.markdown(f"**{step['name']}**")
             st.markdown(
-                _op_badge_html(step.get("operation_kind_name"))
+                theme.tag(step.get("operation_kind_name") or "?")
                 + f" &nbsp;<code>{step.get('method_name') or ''}"
                 + (f" · {step.get('method_version')}" if step.get("method_version") else "")
                 + "</code>",
@@ -348,13 +286,14 @@ def _render_prov_steps(graph: dict) -> None:
 def _render_provenance_panel(
     add_node_to_plot: Callable[..., Any],
     inspect_stream: Callable[[str, int], None],
+    render_story: Callable[[int], None],
 ) -> None:
     """Right-hand Provenance inspector for the stream at the top of the trail."""
     trail = st.session_state.explore_inspect_trail
     if not trail:
         return
 
-    st.subheader("🔬 Provenance")
+    st.subheader("Provenance")
     _render_breadcrumb(trail)
 
     _, sid = trail[-1]
@@ -369,9 +308,7 @@ def _render_provenance_panel(
         return
 
     st.markdown(
-        _prov_badge_html(root.get("provenance_kind_name"))
-        + " "
-        + _kind_badge_html(root.get("channel_kind_name"))
+        _tags_html(root.get("provenance_kind_name") or "—", root.get("channel_kind_name"))
         + f" &nbsp;<b>{root.get('label', sid)}</b>",
         unsafe_allow_html=True,
     )
@@ -391,7 +328,7 @@ def _render_provenance_panel(
     if anc_ids:
         c1, c2 = st.columns(2)
         if c1.button(
-            f"➕ Overlay all {len(anc_ids)} ancestors",
+            f"Overlay all {len(anc_ids)} ancestors",
             key="prov_add_all",
             use_container_width=True,
         ):
@@ -400,7 +337,7 @@ def _render_provenance_panel(
                     add_node_to_plot(nodes[i], rerun=False)
             st.rerun()
         if raw_ids and c2.button(
-            "➕ Raw source only", key="prov_add_raw", use_container_width=True
+            "Raw source only", key="prov_add_raw", use_container_width=True
         ):
             for i in raw_ids:
                 if i in nodes:
@@ -409,16 +346,18 @@ def _render_provenance_panel(
 
     tab = st.radio(
         "Provenance view",
-        ["Overview", "Lineage", "Steps"],
+        ["Overview", "Lineage", "Steps", "Story"],
         horizontal=True,
         label_visibility="collapsed",
         key="explore_prov_tab",
-        help="Overview summarises where this stream came from; Lineage draws the full graph back to raw sources; Steps lists each processing operation applied.",
+        help="Overview summarises where this stream came from; Lineage draws the full graph back to raw sources; Steps lists each processing operation applied; Story tells what it records, where it has been and what was noted about it.",
     )
     if tab == "Overview":
         _render_prov_overview(root)
     elif tab == "Steps":
         _render_prov_steps(graph)
+    elif tab == "Story":
+        render_story(sid)
     else:
         _render_prov_lineage(
             graph, nodes, sid, add_node_to_plot=add_node_to_plot, inspect_stream=inspect_stream

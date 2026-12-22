@@ -150,20 +150,20 @@ All steps below use the Streamlit web app at `http://localhost:8501`. The same a
 
 ### 5a. Create a Site
 
-1. In the sidebar, navigate to **Administration > Sites**.
+1. In the sidebar, open **Set up > Sites**.
 2. Click **Add** and fill in at minimum: Name and Site Type.
 3. Save. The new site appears in the table.
 
 ### 5b. Create an Equipment Model and Equipment instance
 
-1. Navigate to **Administration > Equipment Models**.
+1. Open **Set up > Catalogue**, then **Equipment Models**.
 2. Click **Add**. Enter the manufacturer and model name (e.g., "s::can spectro::lyser V2"). Save.
-3. Navigate to **Administration > Equipment**.
+3. Open **Set up > Equipment**.
 4. Click **Add**. Select the model you just created, enter a unique identifier (serial number or asset tag), and save.
 
 ### 5c. Create a Campaign
 
-1. Navigate to **Campaigns**.
+1. Open **Set up > Campaigns**.
 2. Click **New Campaign** to open the campaign wizard.
 3. Step through the wizard:
    - Select the site you created in step 5a.
@@ -176,14 +176,14 @@ All steps below use the Streamlit web app at `http://localhost:8501`. The same a
 
 This step is only required if you are importing data via the YAML-based importer in tagged mode. If you plan to use tagless mode or manual entry, skip to step 5e.
 
-1. Navigate to **Administration > Data Acquisition Systems**.
+1. Open **Set up > Catalogue**, then **Data Acquisition Systems**.
 2. Click **Add**. Enter a name for the DAS (e.g., "Basestation-01"). Save.
-3. Navigate to **Administration > Signal Ports**.
+3. Open **Set up > Catalogue**, then **Signal Interfaces**.
 4. Click **Add**. Select the DAS, enter the tag string exactly as it appears in your data files, and save.
 
 ### 5e. Explore data in the Data Explorer
 
-1. Navigate to **Operations > Explore**.
+1. Open **Explore > Visualize Data**.
 2. Select a site and a date range. Available channels for that site appear as a list.
 3. Select one or more channels and click **Plot** to render the time series.
 
@@ -282,7 +282,7 @@ Run `cp .env.docker.example .env.docker` and restart.
 
 **Importer fails with HTTP 422 on parameter or unit lookup**
 
-The `parameter_name` or `source_unit_name` in your YAML config does not match any row in the database. Navigate to **Administration > Parameters** and **Administration > Units** in the web app to verify the exact names, or add the missing rows there.
+The `parameter_name` or `source_unit_name` in your YAML config does not match any row in the database. Open **Set up > Parameters** and **Set up > Catalogue > Units** in the web app to verify the exact names, or add the missing rows there.
 
 **Web app shows "Cannot reach API"**
 

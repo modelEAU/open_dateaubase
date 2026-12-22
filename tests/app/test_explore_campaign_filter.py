@@ -54,7 +54,7 @@ def test_clearing_campaign_filter_removes_scope():
         at.run()
 
         at.selectbox(key="explore_campaign_filter_sel").set_value(
-            "📂 All campaigns (no filter)"
+            "All campaigns (no scope)"
         ).run()
 
         assert at.session_state["explore_campaign_filter_id"] is None
