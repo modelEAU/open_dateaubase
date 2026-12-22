@@ -4480,7 +4480,7 @@
           "is_fk": true,
           "is_required": false,
           "fk_target": "ProcessUnit.ProcessUnit_ID",
-          "description": "Self-reference to the parent ProcessUnit, enabling an unlimited-depth tree"
+          "description": "Self-reference to the parent ProcessUnit at the same site, enabling an unlimited-depth tree"
         },
         {
           "name": "OrgId",
@@ -5229,7 +5229,7 @@
           "is_fk": true,
           "is_required": false,
           "fk_target": "ProcessUnit.ProcessUnit_ID",
-          "description": "Optional process unit this sampling point is located within (e.g. a tank or zone)"
+          "description": "Optional process unit this sampling point is located within (e.g. a tank or zone), at the sampling point's own site"
         },
         {
           "name": "CreatedByCampaign_ID",

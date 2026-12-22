@@ -237,6 +237,12 @@ _CONSTRAINT_MEANINGS = {
     "UQ_Equipment_Identifier": "An equipment with this identifier already exists.",
     "UQ_EquipmentModel_Name": "This manufacturer already has a model with this name.",
     "UQ_Procedures_Name": "A procedure with this name already exists.",
+    "FK_SamplingPoint_ProcessUnitSite": (
+        "A sampling point and its process unit must be at the same site."
+    ),
+    "FK_ProcessUnit_ParentSite": (
+        "A process unit and its parent unit must be at the same site."
+    ),
     "UQ_SamplingPoint_Name": "This site already has a sampling point with this name.",
     "UQ_Annotation_Identity": (
         "An annotation of this kind on this stream, starting at this time, is already recorded."
