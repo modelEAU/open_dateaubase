@@ -10,6 +10,7 @@ Contains:
 from __future__ import annotations
 
 import csv
+import zoneinfo
 from collections.abc import Callable
 from datetime import datetime, timezone
 from io import StringIO
@@ -17,11 +18,6 @@ from typing import Any
 
 import pandas as pd
 import streamlit as st
-
-try:
-    import zoneinfo
-except ImportError:
-    from backports import zoneinfo  # type: ignore[no-retype]
 
 from app.api_client import APIError
 from app.components.kind_select import kind_options, select_or_none

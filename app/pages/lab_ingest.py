@@ -13,6 +13,7 @@ Uses the LabIngestRequest / LabImageIngestResponse API.
 from __future__ import annotations
 
 import sys
+import zoneinfo
 from datetime import datetime, time, timezone
 from pathlib import Path
 
@@ -22,11 +23,6 @@ if _project_root not in sys.path:
 
 import pandas as pd
 import streamlit as st
-
-try:
-    import zoneinfo
-except ImportError:
-    from backports import zoneinfo  # type: ignore[no-retype]
 
 from app.auth import current_person_id
 from app.components.ingest_common import (
