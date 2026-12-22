@@ -176,14 +176,16 @@ function Get-ServiceSid {
 function Get-TaskSid {
     <#
     .SYNOPSIS
-        The SID a scheduled task carries besides its account's, which tells it
-        apart from everything else that runs as NETWORK SERVICE.
+        The SID a scheduled task in the root folder carries besides its account's,
+        which tells it apart from everything else that runs as NETWORK SERVICE. It
+        follows from the name, so it exists before the task does.
     #>
     param([Parameter(Mandatory)] [string]$TaskName)
-    # It wants the full path; our tasks are in the root folder.
-    $output = & schtasks.exe /showsid /tn "\$TaskName" | Out-String
-    if ($output -notmatch 'S-1-5-87(-\d+){5}') { throw "Windows gave no SID for task '$TaskName': $output" }
-    return $Matches[0]
+    # The same hash as a service's SID. 'schtasks /showsid' would give it too, but
+    # refuses a name with a hyphen.
+    $hash  = [System.Security.Cryptography.SHA1]::HashData([Text.Encoding]::Unicode.GetBytes($TaskName.ToUpperInvariant()))
+    $parts = 0..4 | ForEach-Object { [BitConverter]::ToUInt32($hash, $_ * 4) }
+    return "S-1-5-87-$($parts -join '-')"
 }
 
 function Set-PathAccess {

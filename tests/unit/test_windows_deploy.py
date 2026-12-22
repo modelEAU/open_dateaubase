@@ -68,6 +68,13 @@ def test_every_download_goes_through_the_hash_check():
     assert not re.search(r"\b(iex|Invoke-Expression|DownloadString|DownloadFile)\b", source)
 
 
+@needs_powershell
+def test_a_task_sid_is_the_one_windows_gives():
+    # Read from the token of a task of that name on Windows Server 2025.
+    sid = powershell(f"Import-Module '{SCRIPTS / 'DeployHelpers.psm1'}'; Get-TaskSid 'OpenDateaubase-Staging-Importer'")
+    assert sid.strip() == "S-1-5-87-2761974068-495572755-913860621-3115523661-13111823"
+
+
 def test_only_the_proxy_listens_beyond_this_machine():
     deploy = SOURCES["Deploy-OpenDateaubase.ps1"]
     assert "--host 127.0.0.1 " in deploy

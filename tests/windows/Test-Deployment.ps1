@@ -205,6 +205,8 @@ $account = @{}
 foreach ($name in 'API', 'App', 'Proxy', 'LogViewer', 'LogShip') { $account[$name] = Get-ServiceSid "OpenDateaubase-Staging-$name" }
 $importerTask = 'OpenDateaubase-Staging-Importer'
 $users        = 'S-1-5-32-545'
+$windowsSays  = ([Security.Principal.NTAccount]"NT TASK\$importerTask").Translate([Security.Principal.SecurityIdentifier]).Value
+Assert ($windowsSays -eq (Get-TaskSid $importerTask)) "the deploy computes the importer task's SID as Windows does"
 $readers = @(
     @{ Path = $envFile;                        Sids = $account.API }
     @{ Path = $secrets;                        Sids = @() }
