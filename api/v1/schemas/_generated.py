@@ -601,7 +601,7 @@ class ProcessUnitBase(BaseModel):
     description: str | None = Field(default=None, description="Optional description of the process unit's role or function")
     process_unit_kind_id: int | None = Field(default=None, description='Foreign key to ProcessUnitKind lookup')
     treatment_stage_id: int | None = Field(default=None, description="Where this unit sits in its plant's treatment train (FK to TreatmentStage). A role held relative to one sequence, not a property of the equipment — which is what lets a single Clarifier kind serve as both a primary and a secondary clarifier. NULL where the unit holds no stage (a pipe, a site area) or where it is simply unrecorded.")
-    parent_id: int | None = Field(default=None, description='Self-reference to the parent ProcessUnit, enabling an unlimited-depth tree')
+    parent_id: int | None = Field(default=None, description='Self-reference to the parent ProcessUnit at the same site, enabling an unlimited-depth tree')
 
 
 class ProcessUnitKindBase(BaseModel):
@@ -713,7 +713,7 @@ class SamplingPointBase(BaseModel):
     picture_path: str | None = Field(default=None, max_length=500, description='Relative path to the sampling point reference photo on disk (e.g. sampling_points/42_abc123.jpg)')
     valid_from: datetime | None = Field(default=None, description='Date from which this sampling point record is considered valid (UTC). NULL means valid from the beginning of records.')
     valid_to: datetime | None = Field(default=None, description='Date until which this sampling point record is valid (UTC). NULL means currently active.')
-    process_unit_id: int | None = Field(default=None, description='Optional process unit this sampling point is located within (e.g. a tank or zone)')
+    process_unit_id: int | None = Field(default=None, description="Optional process unit this sampling point is located within (e.g. a tank or zone), at the sampling point's own site")
     created_by_campaign_id: int | None = Field(default=None, description='Campaign during which this sampling point was first established (if applicable)')
 
 

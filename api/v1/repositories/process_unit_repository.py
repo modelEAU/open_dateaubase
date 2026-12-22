@@ -277,6 +277,7 @@ def patch_process_unit(
         "name": "[Name]",
         "description": "[Description]",
         "process_unit_kind_id": "[ProcessUnitKind_ID]",
+        "treatment_stage_id": "[TreatmentStage_ID]",
         "parent_id": "[Parent_ID]",
     }
     fields = []

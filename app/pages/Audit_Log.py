@@ -77,7 +77,7 @@ with f_col4:
     author_filter = st.text_input(
         "Author (name or email)",
         placeholder="optional",
-        help="Show only entries made by this user.",
+        help="Part of a name or e-mail. Searches the whole log within the period.",
     )
 
 now     = datetime.now(timezone.utc)
@@ -104,6 +104,7 @@ offset = st.session_state["audit_offset"]
 # ---------------------------------------------------------------------------
 try:
     data = get_audit_logs(
+        author=author_filter.strip() or None,
         action=action_filter if action_filter != ALL_LABEL else None,
         resource_type=resource_filter or None,
         from_dt=from_dt,
@@ -116,15 +117,6 @@ except APIError as e:
 
 total = data["total"]
 items = data["items"]
-
-# Client-side author filter (API doesn't expose it yet)
-if author_filter:
-    needle = author_filter.lower()
-    items = [
-        e for e in items
-        if needle in (e.get("full_name") or "").lower()
-        or needle in (e.get("email") or "").lower()
-    ]
 
 # ---------------------------------------------------------------------------
 # Results header

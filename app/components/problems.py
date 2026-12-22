@@ -73,6 +73,8 @@ def explain(exc: object, *, action: str = "saved") -> str:
 
     if status == 422:
         return f"Nothing was {action}: some required values are missing or out of range. Check the form and try again."
+    if status == 409 and message and not message.startswith("The database rejected"):
+        return f"Nothing was {action}: {message}"
     if status == 409:
         return f"Nothing was {action}: that change conflicts with something already recorded. Reload the page and try again."
     if status == 401 or status == 403:

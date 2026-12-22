@@ -53,7 +53,7 @@ table:
     - name: ProcessUnit_ID
       logical_type: integer
       nullable: true
-      description: "Optional process unit this sampling point is located within (e.g. a tank or zone)"
+      description: "Optional process unit this sampling point is located within (e.g. a tank or zone), at the sampling point's own site"
       foreign_key:
         table: ProcessUnit
         column: ProcessUnit_ID
@@ -74,6 +74,12 @@ table:
         column: Organization_ID
 
   primary_key: [SamplingPoint_ID]
+
+  foreign_keys:
+    - name: FK_SamplingPoint_ProcessUnitSite
+      columns: [ProcessUnit_ID, Site_ID]
+      ref_table: ProcessUnit
+      ref_columns: [ProcessUnit_ID, Site_ID]
 
   check_constraints:
     - name: CK_SamplingPoint_ValidRange
