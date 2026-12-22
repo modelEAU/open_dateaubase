@@ -3,7 +3,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Discriminator, model_validator
+from pydantic import BaseModel, Discriminator, Field, model_validator
 
 
 # ---------------------------------------------------------------------------
@@ -309,7 +309,12 @@ class PilEAUteSCADAStructure(BaseModel):
     server: str | None = None
     database: str | None = None
     credentials_path: str | None = None
-    float_table: str = "FloatTable_hedi"  # override for DBs that use "FloatTable"
+    # Override for DBs that use "FloatTable". It is written into the SQL text, so only a
+    # plain table name, optionally with its schema, is accepted.
+    float_table: str = Field(
+        default="FloatTable_hedi",
+        pattern=r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$",
+    )
     odbc_driver: str = "ODBC Driver 18 for SQL Server"  # must be installed where the importer runs
 
 

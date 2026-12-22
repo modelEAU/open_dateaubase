@@ -28,13 +28,10 @@ def _cmd_import(args: argparse.Namespace) -> None:
 
 
 def _cmd_l5x(args: argparse.Namespace) -> None:
-    from xml.etree import ElementTree as ET
-
     from table_import.api_client import DateaubaseClient
-    from table_import.l5x_loader import apply_l5x_load, plan_l5x_load
+    from table_import.l5x_loader import apply_l5x_load, plan_l5x_load, read_l5x
 
-    tree = ET.parse(args.l5x_file)
-    root = tree.getroot()
+    root = read_l5x(args.l5x_file)
 
     plan = plan_l5x_load(
         root,

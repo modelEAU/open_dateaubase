@@ -1,6 +1,7 @@
 """Logix5000 L5X parser and API loader.
 
 Provides:
+  read_l5x(path)                                  — reads the file safely
   parse_modules / parse_tags / parse_io_mapping  — pure XML parsing
   plan_l5x_load(root, si_name, ...)               — pure plan derivation
   apply_l5x_load(plan, client, *, dry_run)         — HTTP writes via DateaubaseClient
@@ -12,8 +13,11 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import TYPE_CHECKING
 from xml.etree import ElementTree as ET
+
+from defusedxml.ElementTree import parse as parse_untrusted_xml
 
 if TYPE_CHECKING:
     from table_import.api_client import DateaubaseClient
@@ -21,6 +25,18 @@ if TYPE_CHECKING:
 # Match Logix I/O references: Local:6:I.Ch0Data, Local:2:O.Data.3, etc.
 IO_REF_RE = re.compile(r"Local:(\d+):([IO])\.(Ch\d+Data|Data(?:\.\d+)?)")
 MOV_RE = re.compile(r"\b(?:MOV|COP|CPS|CPT)\s*\(\s*([^,\s)]+)\s*,\s*([^,\s)]+)")
+
+
+def read_l5x(path: Path) -> ET.Element:
+    """The root element of an L5X export, which may come from a vendor or partner.
+
+    Raises ``defusedxml.EntitiesForbidden`` if the file declares XML entities, which
+    a Logix export never does and which can expand to exhaust memory.
+    """
+    root = parse_untrusted_xml(path).getroot()
+    if root is None:
+        raise ValueError(f"{path} has no root element")
+    return root
 
 
 # ---------------------------------------------------------------------------

@@ -91,11 +91,13 @@ members = ["importer"]
 # Installed by default; `uv sync --no-dev` leaves out both groups.
 dev = [
     { include-group = "docs" },
+    "defusedxml>=0.7.1",  # scripts/parse_l5x.py runs the importer's L5X parser from here
     "import-linter>=2.0",
     "pyright>=1.1.400",
     "pytest>=8.4.2",
     "pytest-playwright>=0.5",
     "ruff>=0.8",
+    "types-defusedxml>=0.7.0",
     "types-pyyaml>=6.0.12.20260408",
 ]
 # Building the site also needs the api extra: its hook exports the API's OpenAPI spec.
