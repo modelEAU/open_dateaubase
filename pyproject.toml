@@ -1,32 +1,29 @@
 [build-system]
-requires = ["setuptools>=61.0", "wheel"]
+requires = ["setuptools>=77.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "open-dateaubase"
 version = "0.1.0"
-description = "Add your description here"
+description = "Database, API client and data model for water quality data stored with its context"
 readme = "README.md"
+license = "CC-BY-4.0"
 requires-python = ">=3.13"
+# What src/open_dateaubase needs. The API and the app (whose image also runs the
+# demo loader) add their own extras. tests/unit/test_declared_dependencies.py
+# checks each against its imports.
 dependencies = [
-    "mkdocs>=1.6.1,<2.0",
-    "mkdocs-material>=9.6.22",
-    "pydantic>=2.0.0",
-    "mkdocs-gen-files>=0.5.0",
-    "markdown-exec>=1.12.1",
-    "pymdown-extensions>=10.16.1",
-    "python-multipart>=0.0.22",
-    "numpy>=1.26",
     "httpx>=0.27",
+    "numpy>=1.26",
+    "pydantic>=2.0.0",
+    "pyyaml>=6.0",
 ]
 
+[project.urls]
+Documentation = "https://modeleau.github.io/open_dateaubase/"
+Repository = "https://github.com/modelEAU/open_dateaubase"
+
 [project.optional-dependencies]
-dev = [
-    "pytest>=8.4.2",
-]
-test = [
-    "pytest-playwright>=0.5",
-]
 db = [
     "pyodbc>=5.1",
     "psycopg[binary]>=3.2",
@@ -38,11 +35,15 @@ api = [
     "psycopg[binary]>=3.2",
     "sqlalchemy>=2.0",
     "python-dotenv>=1.0.0",
+    "python-multipart>=0.0.22",
     "pillow>=10.0.0",
     "pyjwt>=2.0",
+    "starlette>=0.40",
 ]
 app = [
     "streamlit>=1.67",
+    "pandas>=2.0",
+    "python-dotenv>=1.0.0",
     # Pinned to the classic components.v1 release: 0.7.x switched to the
     # bleeding-edge st.components.v2 API and fails to import on Streamlit 1.55.
     "streamlit-echarts==0.4.0",
@@ -87,12 +88,24 @@ open_dateaubase = ["*.json"]
 members = ["importer"]
 
 [dependency-groups]
+# Installed by default; `uv sync --no-dev` leaves out both groups.
 dev = [
+    { include-group = "docs" },
     "import-linter>=2.0",
-    "mkdocs-swagger-ui-tag>=0.8.0",
     "pyright>=1.1.400",
+    "pytest>=8.4.2",
+    "pytest-playwright>=0.5",
     "ruff>=0.8",
     "types-pyyaml>=6.0.12.20260408",
+]
+# Building the site also needs the api extra: its hook exports the API's OpenAPI spec.
+docs = [
+    "markdown-exec>=1.12.1",
+    "mkdocs>=1.6.1,<2.0",
+    "mkdocs-gen-files>=0.5.0",
+    "mkdocs-material>=9.6.22",
+    "mkdocs-swagger-ui-tag>=0.8.0",
+    "pymdown-extensions>=10.16.1",
 ]
 
 [tool.ruff]
