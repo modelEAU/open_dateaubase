@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import sys
 from html import escape
 from pathlib import Path
@@ -10,6 +11,7 @@ _project_root = str(Path(__file__).resolve().parent.parent.parent)
 if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
 
+import numpy as np
 import pandas as pd
 import streamlit as st
 
@@ -88,16 +90,75 @@ def _empty_bins_df(mode: str, n: int) -> pd.DataFrame:
     return pd.DataFrame({c: [None] * n for c in cols})
 
 
+def _resize_bins_df(df: pd.DataFrame, mode: str, target_rows: int) -> pd.DataFrame:
+    """Resize a bin editor DataFrame to ``target_rows``, preserving existing entries."""
+    cols = _bin_kind_columns(mode)
+    base = df.reindex(columns=cols).reset_index(drop=True)
+    current = len(base)
+    if target_rows == current:
+        return base
+    if target_rows < current:
+        return base.iloc[:target_rows].reset_index(drop=True)
+    extra = _empty_bins_df(mode, target_rows - current)
+    return pd.concat([base, extra], ignore_index=True)
+
+
+def generate_bins_df(
+    mode: str,
+    min_val: float,
+    max_val: float,
+    n_bins: int,
+    scale: str = "Linear",
+) -> pd.DataFrame:
+    """Generate evenly or logarithmically spaced bins for the chosen ``mode``."""
+    if n_bins < 1:
+        raise ValueError("Number of bins must be at least 1.")
+    if min_val >= max_val:
+        raise ValueError("Min must be strictly less than Max.")
+    if scale == "Logarithmic" and min_val <= 0:
+        raise ValueError("Logarithmic scale requires Min > 0.")
+
+    def _clean(value: float) -> float:
+        return round(float(value), 10)
+
+    if mode == "nominal":
+        if n_bins == 1:
+            centers = [min_val]
+        elif scale == "Logarithmic":
+            centers = list(np.geomspace(min_val, max_val, n_bins))
+        else:
+            centers = list(np.linspace(min_val, max_val, n_bins))
+        return pd.DataFrame({"nominal_value": [_clean(v) for v in centers]})
+
+    if scale == "Logarithmic":
+        edges = list(np.geomspace(min_val, max_val, n_bins + 1))
+    else:
+        edges = list(np.linspace(min_val, max_val, n_bins + 1))
+
+    lowers = [_clean(edges[i]) for i in range(n_bins)]
+    uppers = [_clean(edges[i + 1]) for i in range(n_bins)]
+    if mode == "interval":
+        return pd.DataFrame({"lower_bound": lowers, "upper_bound": uppers})
+
+    if scale == "Logarithmic":
+        nominals = [_clean(math.sqrt(lo * hi)) for lo, hi in zip(lowers, uppers)]
+    else:
+        nominals = [_clean((lo + hi) / 2.0) for lo, hi in zip(lowers, uppers)]
+    return pd.DataFrame(
+        {"lower_bound": lowers, "upper_bound": uppers, "nominal_value": nominals}
+    )
+
+
 def _bins_from_editor(df: pd.DataFrame, mode: str) -> list[dict]:
-    """Convert data_editor DataFrame to API bin dicts, filtering incomplete rows."""
+    """Convert data_editor DataFrame to API bin dicts, filtering empty rows."""
     bins = []
     cols = _bin_kind_columns(mode)
-    for i, row in enumerate(df.itertuples(index=False)):
+    for row in df.itertuples(index=False):
         vals = {c: getattr(row, c, None) for c in cols}
         # Skip entirely empty rows
         if all(v is None or (isinstance(v, float) and pd.isna(v)) for v in vals.values()):
             continue
-        entry: dict = {"bin_index": i}
+        entry: dict = {"bin_index": len(bins)}
         for c in cols:
             v = vals[c]
             entry[c] = (
@@ -107,6 +168,27 @@ def _bins_from_editor(df: pd.DataFrame, mode: str) -> list[dict]:
             )
         bins.append(entry)
     return bins
+
+
+def validate_bins(bins: list[dict], mode: str) -> list[str]:
+    """Return human-readable validation errors for bin rows (naming offending rows)."""
+    errors: list[str] = []
+    for idx, b in enumerate(bins, start=1):
+        row_num = b.get("bin_index", idx - 1) + 1
+        if mode in ("interval", "interval_with_nominal"):
+            lo = b.get("lower_bound")
+            hi = b.get("upper_bound")
+            if lo is None or hi is None:
+                errors.append(f"Row {row_num}: both Lower Bound and Upper Bound are required.")
+            elif lo >= hi:
+                errors.append(
+                    f"Row {row_num}: Lower Bound ({lo:g}) must be strictly less than "
+                    f"Upper Bound ({hi:g})."
+                )
+        if mode in ("interval_with_nominal", "nominal"):
+            if b.get("nominal_value") is None:
+                errors.append(f"Row {row_num}: Nominal Value is required.")
+    return errors
 
 
 def _bins_to_df(bins: list[dict], mode: str) -> pd.DataFrame:
@@ -128,15 +210,85 @@ def _selection_rows(selection: object) -> list[int]:
 
 
 def _clear_new_axis_bins() -> None:
+    prefixes = (
+        "new_axis_bins_",
+        "new_axis_row_count_",
+        "new_axis_editor_ver_",
+        "new_axis_editor_",
+        "new_axis_gen_",
+    )
     for key in list(st.session_state.keys()):
-        if isinstance(key, str) and key.startswith("new_axis_bins_"):
+        if isinstance(key, str) and key.startswith(prefixes):
             del st.session_state[key]
 
 
 def _clear_edit_axis_bins() -> None:
+    prefixes = (
+        "edit_axis_bins_",
+        "edit_axis_editor_ver_",
+        "edit_axis_editor_",
+        "edit_axis_gen_",
+    )
     for key in list(st.session_state.keys()):
-        if isinstance(key, str) and key.startswith("edit_axis_bins_"):
+        if isinstance(key, str) and key.startswith(prefixes):
             del st.session_state[key]
+
+
+def _render_bin_generator(
+    *,
+    prefix: str,
+    mode: str,
+    df_key: str,
+    ver_key: str,
+) -> None:
+    """Render a compact Linear / Logarithmic bin generator that populates ``df_key``."""
+    with st.container(border=True):
+        st.caption("Generate bins automatically")
+        c_min, c_max, c_n, c_scale = st.columns([1, 1, 1, 1.3])
+        with c_min:
+            gen_min = st.number_input(
+                "Min",
+                value=1.0,
+                format="%g",
+                key=f"{prefix}_gen_min_{mode}",
+                help="Lowest bin edge (or first nominal value).",
+            )
+        with c_max:
+            gen_max = st.number_input(
+                "Max",
+                value=100.0,
+                format="%g",
+                key=f"{prefix}_gen_max_{mode}",
+                help="Highest bin edge (or last nominal value).",
+            )
+        with c_n:
+            gen_n = int(
+                st.number_input(
+                    "Number of bins",
+                    min_value=1,
+                    max_value=1000,
+                    value=10,
+                    step=1,
+                    key=f"{prefix}_gen_n_{mode}",
+                    help="How many bins to generate across [Min, Max].",
+                )
+            )
+        with c_scale:
+            gen_scale = st.radio(
+                "Scale",
+                options=["Linear", "Logarithmic"],
+                horizontal=True,
+                key=f"{prefix}_gen_scale_{mode}",
+                help="Linear spacing or geometric (logarithmic) spacing.",
+            )
+        if st.button("Generate bins", key=f"{prefix}_gen_btn_{mode}"):
+            try:
+                generated = generate_bins_df(mode, float(gen_min), float(gen_max), gen_n, gen_scale)
+            except ValueError as err:
+                st.error(str(err))
+            else:
+                st.session_state[df_key] = generated
+                st.session_state[ver_key] = st.session_state.get(ver_key, 0) + 1
 
 
 def _handle_delete_axis(axis_id: int) -> bool:
@@ -185,36 +337,62 @@ def new_axis_dialog() -> None:
     )
 
     st.markdown("### Bins")
-    n_initial = st.number_input(
-        "Initial number of rows",
-        min_value=1,
-        max_value=1000,
-        value=10,
-        step=1,
-        help="Total number of bins defined on this axis",
+    init_key = f"new_axis_bins_{bin_kind}"
+    count_key = f"new_axis_row_count_{bin_kind}"
+    ver_key = f"new_axis_editor_ver_{bin_kind}"
+
+    n_initial = int(
+        st.number_input(
+            "Initial number of rows",
+            min_value=1,
+            max_value=1000,
+            value=10,
+            step=1,
+            key=f"new_axis_n_initial_{bin_kind}",
+            help="Resize the blank bin table below, or use the generator to populate bins automatically.",
+        )
     )
 
-    init_key = f"new_axis_bins_{bin_kind}"
     if init_key not in st.session_state:
-        st.session_state[init_key] = _empty_bins_df(bin_kind, int(n_initial))
+        st.session_state[init_key] = _empty_bins_df(bin_kind, n_initial)
+        st.session_state[count_key] = n_initial
+    elif st.session_state.get(count_key) != n_initial:
+        st.session_state[init_key] = _resize_bins_df(
+            st.session_state[init_key], bin_kind, n_initial
+        )
+        st.session_state[count_key] = n_initial
+        st.session_state[ver_key] = st.session_state.get(ver_key, 0) + 1
 
+    _render_bin_generator(
+        prefix="new_axis",
+        mode=bin_kind,
+        df_key=init_key,
+        ver_key=ver_key,
+    )
+
+    editor_ver = st.session_state.get(ver_key, 0)
     edited_df = st.data_editor(
         st.session_state[init_key],
         column_config=_editor_column_config(bin_kind),
         num_rows="dynamic",
         width="stretch",
-        key=f"new_axis_editor_{bin_kind}",
+        key=f"new_axis_editor_{bin_kind}_{editor_ver}",
     )
 
     bins = _bins_from_editor(edited_df, bin_kind)
-    if bins:
+    bin_errors = validate_bins(bins, bin_kind)
+    if bin_errors:
+        st.error("\n\n".join(bin_errors))
+    elif bins:
         st.caption(f"{len(bins)} valid bin(s) ready to submit.")
 
     feedback = st.container()
     col_submit, col_cancel = st.columns([1, 4])
     with col_submit:
         submitted = st.button(
-            "Create Axis", type="primary", disabled=not (name and unit_id and bins)
+            "Create Axis",
+            type="primary",
+            disabled=not (name and unit_id and bins and not bin_errors),
         )
     with col_cancel:
         cancelled = st.button("Cancel")
@@ -223,6 +401,10 @@ def new_axis_dialog() -> None:
         _clear_new_axis_bins()
         st.rerun()
     if submitted:
+        if bin_errors:
+            with feedback:
+                st.error("\n\n".join(bin_errors))
+            return
         data = {
             "name": name,
             "description": description if description else None,
@@ -283,6 +465,7 @@ def edit_axis_dialog(current: dict) -> None:
 
     new_bins: list | None = None
     new_mode: str = current_mode
+    bin_errors: list[str] = []
 
     if replace_bins:
         new_mode = st.radio(
@@ -297,6 +480,7 @@ def edit_axis_dialog(current: dict) -> None:
 
         # Load current bins to pre-populate the editor
         edit_init_key = f"edit_axis_bins_{axis_id}_{new_mode}"
+        edit_ver_key = f"edit_axis_editor_ver_{axis_id}_{new_mode}"
         if edit_init_key not in st.session_state:
             try:
                 axis_detail = get_binning_axis(axis_id)
@@ -310,20 +494,31 @@ def edit_axis_dialog(current: dict) -> None:
             except APIError:
                 st.session_state[edit_init_key] = _empty_bins_df(new_mode, 10)
 
+        _render_bin_generator(
+            prefix=f"edit_axis_{axis_id}",
+            mode=new_mode,
+            df_key=edit_init_key,
+            ver_key=edit_ver_key,
+        )
+
+        edit_ver = st.session_state.get(edit_ver_key, 0)
         edited_df = st.data_editor(
             st.session_state[edit_init_key],
             column_config=_editor_column_config(new_mode),
             num_rows="dynamic",
             width="stretch",
-            key=f"edit_axis_editor_{axis_id}_{new_mode}",
+            key=f"edit_axis_editor_{axis_id}_{new_mode}_{edit_ver}",
         )
 
         new_bins = _bins_from_editor(edited_df, new_mode)
-        if new_bins:
+        bin_errors = validate_bins(new_bins, new_mode)
+        if bin_errors:
+            st.error("\n\n".join(bin_errors))
+        elif new_bins:
             st.caption(f"{len(new_bins)} valid bin(s) ready to submit.")
 
     feedback = st.container()
-    save_disabled = not name or (replace_bins and not new_bins)
+    save_disabled = not name or (replace_bins and (not new_bins or bool(bin_errors)))
     col_submit, col_cancel = st.columns([1, 4])
     with col_submit:
         submitted = st.button("Save Changes", type="primary", disabled=save_disabled)
@@ -334,6 +529,10 @@ def edit_axis_dialog(current: dict) -> None:
         _clear_edit_axis_bins()
         st.rerun()
     if submitted:
+        if replace_bins and bin_errors:
+            with feedback:
+                st.error("\n\n".join(bin_errors))
+            return
         payload: dict = {}
         if name != current["name"]:
             payload["name"] = name

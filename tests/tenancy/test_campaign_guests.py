@@ -768,14 +768,18 @@ def test_guest_campaign_equipment_report_is_strictly_scoped(world):
 
             conn = database.get_connection(world["org"])
             cur = conn.cursor()
-            (in_window_count,) = cur.execute(
+            in_win_row = cur.execute(
                 "SELECT COUNT(*) FROM dbo.Observation WHERE Channel_ID = ? AND [Timestamp] >= ? AND [Timestamp] <= ?",
                 world["channel"], start, end,
             ).fetchone()
-            (total_count,) = cur.execute(
+            assert in_win_row is not None
+            in_window_count = in_win_row[0]
+            total_row = cur.execute(
                 "SELECT COUNT(*) FROM dbo.Observation WHERE Channel_ID = ?",
                 world["channel"],
             ).fetchone()
+            assert total_row is not None
+            total_count = total_row[0]
             assert 0 < in_window_count < total_count
 
             for ts, note in (

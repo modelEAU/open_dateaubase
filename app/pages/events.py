@@ -26,11 +26,13 @@ from app.api_client import (
 from app.auth import require_auth
 from app.components.event_create_form import (
     ARC_TARGETS as _ARC_TARGETS,
+    ARC_TARGET_LABELS as _ARC_TARGET_LABELS,
     CREATED_KEY,
     create_event_form,
 )
 from app.components.generic_crud import confirm_delete_dialog, display_order, selected_row
 from app.components.id_format import record_frame
+from app.components.moments import moment
 from app.components.problems import explain
 from app.components.schema_registry import describe_table
 
@@ -51,8 +53,6 @@ except APIError as e:
     st.error(explain(e, action="loaded"))
     event_kinds = []
 
-event_kind_options = {ek["name"]: ek["event_kind_id"] for ek in event_kinds}
-
 # ---------------------------------------------------------------------------
 # Load events
 # ---------------------------------------------------------------------------
@@ -70,11 +70,12 @@ except APIError as e:
 
 
 def _target_summary(row: dict) -> str:
-    """Return '<field>=<id>' for the single non-null arc FK, or '—'."""
+    """Return a human-readable label for the single target attached to the event, or '—'."""
     for field in _ARC_TARGETS:
         val = row.get(field)
         if val is not None:
-            return f"{field}={val}"
+            label = _ARC_TARGET_LABELS.get(field, field)
+            return f"{label} #{val}"
     return "—"
 
 
@@ -95,7 +96,7 @@ def _handle_delete_event(event_id: int) -> bool:
 
 @st.dialog("Create Event", width="large")
 def _create_dialog() -> None:
-    create_event_form(event_kind_options)
+    create_event_form(event_kinds)
 
 
 # ---------------------------------------------------------------------------
@@ -116,6 +117,8 @@ if events:
     shown = display_order(events, "event_id")
     df = pd.DataFrame(shown)
     df["target"] = df.apply(_target_summary, axis=1)
+    if "start_datetime" in df.columns:
+        df["start_datetime"] = df["start_datetime"].map(moment)
 
     display_cols = [
         c

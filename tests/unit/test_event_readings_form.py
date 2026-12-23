@@ -1,9 +1,9 @@
-"""Events page: recording a calibration with readings against a new standard bottle."""
+"""Events page: recording a calibration with readings against standard bottles, meters, and lab observations."""
 
 from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
-from datetime import date
+from datetime import date, time
 from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
@@ -11,14 +11,25 @@ from streamlit.testing.v1 import AppTest
 CHANNEL = {"channel_id": 5, "tag_name": "COD probe", "parameter_id": 2, "unit_id": 3}
 DEFAULTS = {
     "list_channels": {"items": [CHANNEL]},
+    "list_channel_lookup": [{"channel_id": 5, "name": "COD probe"}],
     "get_channel": CHANNEL,
     "list_analysis_series_lookup": [],
     "get_analysis_series_timeseries": {"data": []},
     "list_parameters_lookup": [{"parameter_id": 2, "parameter_name": "COD"}],
     "list_units_lookup": [{"unit_id": 3, "unit": "mg/L"}, {"unit_id": 4, "unit": "mV"}],
     "list_laboratories_lookup": [],
-    "list_sampling_points_lookup": [],
-    "list_equipment_lookup": [],
+    "list_sampling_points_lookup": [{"sampling_point_id": 11, "label": "Inlet"}],
+    "list_equipment_lookup": [
+        {"equipment_id": 3, "identifier": "COD-PROBE-03"},
+        {"equipment_id": 4, "identifier": "COD-PROBE-04"},
+    ],
+    "list_signal_interfaces_lookup": [
+        {"signal_interface_id": 21, "name": "AI_01", "das_name": "PLC-1"}
+    ],
+    "list_das_lookup": [{"das_id": 31, "name": "PLC-1"}],
+    "list_process_units_lookup": [{"id": 41, "name": "Aeration Tank", "tag": "AT-1"}],
+    "list_sites_lookup": [{"site_id": 51, "name": "North Plant"}],
+    "list_campaigns_lookup": [{"campaign_id": 61, "name": "Spring Survey"}],
     "create_event": {"event_id": 10},
     "record_event": {"event": {"event_id": 10}, "readings": [], "curves": []},
 }
@@ -27,7 +38,12 @@ DEFAULTS = {
 def _form() -> None:  # pragma: no cover - executed inside AppTest
     from app.components.event_create_form import create_event_form
 
-    create_event_form({"Calibration": 1, "Repair": 3})
+    create_event_form(
+        [
+            {"event_kind_id": 1, "name": "Calibration", "description": "Adjust sensor against reference."},
+            {"event_kind_id": 3, "name": "Repair", "description": "Hardware repair."},
+        ]
+    )
 
 
 def _widget(elements, label):
@@ -45,15 +61,15 @@ def _patched(**overrides):
 
 @contextmanager
 def _dialog(kind: str = "Calibration", **overrides):
-    """The Create Event form, aimed at equipment 3, with every API call mocked."""
+    """The Create Event form, aimed at equipment COD-PROBE-03 (#3) at 2026-03-01 09:00 UTC."""
     with _patched(**overrides) as mocks:
         at = AppTest.from_function(_form, default_timeout=10).run()
         _widget(at.selectbox, "Event kind *").select(kind).run()
-        _widget(at.selectbox, "Target type *").select("equipment_id").run()
-        _widget(at.number_input, "Target ID *").set_value(3).run()
-        _widget(at.text_input, "Start datetime * (YYYY-MM-DD HH:MM:SS)").set_value(
-            "2026-03-01 09:00:00"
-        ).run()
+        _widget(at.selectbox, "Timezone").select("UTC").run()
+        _widget(at.date_input, "Start date *").set_value(date(2026, 3, 1)).run()
+        _widget(at.time_input, "Start time *").set_value(time(9, 0)).run()
+        _widget(at.selectbox, "Target type *").select("Equipment").run()
+        _widget(at.selectbox, "Equipment *").select("COD-PROBE-03").run()
         yield at, mocks
 
 
@@ -119,6 +135,7 @@ def test_curve_applied_by_the_instrument_is_saved_with_its_coefficients() -> Non
         _widget(at.selectbox, "Input unit").select("mV").run()
         _widget(at.number_input, "Coefficient of x^0").set_value(0.1).run()
         _widget(at.number_input, "Coefficient of x^1").set_value(0.98).run()
+        assert any("y = 0.98·x + 0.1" in c.value for c in at.caption)
         _widget(at.button, "Create").click().run()
 
     assert not at.exception
@@ -141,16 +158,29 @@ def test_other_event_kinds_have_no_readings_section() -> None:
     mocks["record_event"].assert_not_called()
 
 
-def test_calibration_against_an_existing_lab_observation_creates_no_reference() -> None:
+def test_calibration_against_an_existing_lab_observation_filters_to_7d_and_formats_moment() -> None:
     series = [{"analysis_series_id": 9, "name": "COD lab"}]
-    points = {"data": [{"timestamp": "2026-02-01T10:00:00", "value": 10.0, "observation_id": 6751}]}
+    points = {
+        "data": [
+            {"timestamp": "2026-02-01T10:00:00Z", "value": 9.0, "observation_id": 6750},
+            {"timestamp": "2026-02-28T10:00:00Z", "value": 10.0, "observation_id": 6751},
+        ]
+    }
     with _dialog(
         list_analysis_series_lookup=series, get_analysis_series_timeseries=points
     ) as (at, mocks):
         at.radio[0].set_value("Existing lab observation").run()
         _widget(at.selectbox, "Lab series").select("COD lab (#9)").run()
-        _widget(at.selectbox, "Observation").select("2026-02-01T10:00:00  —  10.0").run()
+        obs_box = _widget(at.selectbox, "Observation")
+        # Default ±7 days around 2026-03-01 shows Feb 28 (formatted via moment), hides Feb 1
+        assert "2026-02-28 10:00 UTC — 10.0" in obs_box.options
+        assert not any("2026-02-01" in opt for opt in obs_box.options)
+        assert not any("T10:00:00" in opt for opt in obs_box.options)
+
+        obs_box.select("2026-02-28 10:00 UTC — 10.0").run()
         _widget(at.number_input, "As found").set_value(10.4).run()
+        # Live drift delta appears for existing lab observations too
+        assert any("Drift delta: +0.4 mg/L (+4.00%)" in c.value for c in at.caption)
         _widget(at.button, "Create").click().run()
 
     assert not at.exception
@@ -159,7 +189,34 @@ def test_calibration_against_an_existing_lab_observation_creates_no_reference() 
     assert "reference" not in reading
 
 
+def test_show_all_dates_toggle_reveals_lab_observations_outside_7_days() -> None:
+    series = [{"analysis_series_id": 9, "name": "COD lab"}]
+    points = {
+        "data": [
+            {"timestamp": "2026-02-01T10:00:00Z", "value": 9.0, "observation_id": 6750},
+        ]
+    }
+    with _dialog(
+        list_analysis_series_lookup=series, get_analysis_series_timeseries=points
+    ) as (at, mocks):
+        at.radio[0].set_value("Existing lab observation").run()
+        _widget(at.selectbox, "Lab series").select("COD lab (#9)").run()
+        assert any("within ±7 days" in c.value for c in at.caption)
+        _widget(at.checkbox, "Show all dates").check().run()
+        obs_box = _widget(at.selectbox, "Observation")
+        assert "2026-02-01 10:00 UTC — 9.0" in obs_box.options
+        obs_box.select("2026-02-01 10:00 UTC — 9.0").run()
+        _widget(at.number_input, "As found").set_value(9.5).run()
+        _widget(at.button, "Create").click().run()
+
+    assert not at.exception
+    (reading,) = mocks["record_event"].call_args.args[0]["readings"]
+    assert reading["reference_observation_id"] == 6750
+
+
 def _stepped_section() -> None:  # pragma: no cover - executed inside AppTest
+    from datetime import datetime, timezone
+
     import streamlit as st
 
     from app.components.calibration_readings import render_readings
@@ -169,6 +226,7 @@ def _stepped_section() -> None:  # pragma: no cover - executed inside AppTest
             "rd",
             kind_name="Calibration",
             channels=[{"channel_id": 5, "tag_name": "COD probe", "parameter_id": 2, "unit_id": 3}],
+            event_datetime=datetime(2026, 3, 1, 9, 0, tzinfo=timezone.utc),
         )
 
 
@@ -195,6 +253,7 @@ def test_an_offset_only_curve_is_sent_without_a_gain_term() -> None:
         _widget(at.checkbox, "Curve applied by the instrument").check().run()
         _widget(at.selectbox, "Input unit").select("mg/L").run()
         _widget(at.number_input, "Coefficient of x^0").set_value(0.4).run()
+        assert any("y = x + 0.4" in c.value for c in at.caption)
         _widget(at.button, "Create").click().run()
 
     (curve,) = mocks["record_event"].call_args.args[0]["curves"]
@@ -229,7 +288,7 @@ def test_a_failed_save_leaves_the_form_to_retry_and_never_splits_the_save() -> N
         mocks["record_event"].side_effect = [APIError(422, "unit mismatch"), {"event": {"event_id": 11}}]
         _fill_bottle_point(at)
         _widget(at.button, "Create").click().run()
-        assert any("unit mismatch" in e.value for e in at.error)
+        assert any("Nothing was created" in e.value for e in at.error)
         assert _widget(at.number_input, "As found").value == 47.5
         _widget(at.button, "Create").click().run()
 
@@ -239,14 +298,14 @@ def test_a_failed_save_leaves_the_form_to_retry_and_never_splits_the_save() -> N
     assert first == second
 
 
-def test_a_failed_channel_lookup_is_shown_not_hidden() -> None:
+def test_a_failed_channel_lookup_is_shown_with_plain_language_error() -> None:
     from app.api_client import APIError
 
     with _dialog(get_channel={}) as (at, mocks):
         mocks["list_channels"].side_effect = APIError(500, "down")
-        _widget(at.number_input, "Target ID *").set_value(4).run()
+        _widget(at.selectbox, "Equipment *").select("COD-PROBE-04").run()
 
-    assert any("down" in e.value for e in at.error)
+    assert any("Nothing was loaded" in e.value for e in at.error)
 
 
 def _switching_section() -> None:  # pragma: no cover - executed inside AppTest

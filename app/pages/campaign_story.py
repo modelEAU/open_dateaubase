@@ -147,6 +147,8 @@ cid = st.selectbox(
 )
 if cid is None:
     st.stop()
+assert cid is not None
+campaign_id: int = cid
 
 try:
     ov = get_campaign_overview(cid)
@@ -300,7 +302,7 @@ with st.container(border=True):
                 )
                 try:
                     data = fetch(
-                        cid,
+                        campaign_id,
                         stream_id,
                         start=_local_to_utc_iso(win_start),
                         end=_local_to_utc_iso(win_end, end_of_day=True),

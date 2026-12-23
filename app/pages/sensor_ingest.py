@@ -29,7 +29,6 @@ from app.api_client import (
     list_das_lookup,
     list_data_provenance_lookup,
     list_equipment_lookup,
-    list_operation_kinds_lookup,
     list_parameters_lookup,
     list_signal_interfaces_lookup,
     list_units_lookup,
@@ -40,6 +39,7 @@ from app.components.ingest_shapes import (
     scalar_ingest_block,
     vector_ingest_block,
 )
+from app.components.problems import explain
 
 
 st.title("Insert Sensor Data")
@@ -55,13 +55,12 @@ try:
             "parameters": list_parameters_lookup(),
             "units": list_units_lookup(),
             "provenance": list_data_provenance_lookup(),
-            "operation_kinds": list_operation_kinds_lookup(),
             "binning_axes": list_binning_axes_lookup(),
             "das": list_das_lookup(),
             "signal_interfaces": list_signal_interfaces_lookup(),
         }
 except APIError as e:
-    st.error(f"Cannot load lookup data: {e.message}")
+    st.error(explain(e, action="loaded"))
     st.stop()
 
 

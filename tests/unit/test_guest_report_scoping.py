@@ -12,6 +12,7 @@ cursor (no Docker/DB required) to verify:
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Any, cast
 
 from api.dialect import translate
 from api.v1.repositories import campaign_repository, equipment_repository
@@ -63,7 +64,7 @@ def test_guest_campaign_overview_sql_scoping_and_dialect():
     end = datetime(2026, 6, 30, tzinfo=timezone.utc)
 
     res = campaign_repository.get_campaign_overview(
-        conn, 7, guest_scope=True, window=(start, end)
+        cast(Any, conn), 7, guest_scope=True, window=(start, end)
     )
     assert set(res) == {
         "watershed",
@@ -113,7 +114,7 @@ def test_campaign_equipment_report_sql_scoping_and_dialect():
     end = datetime(2026, 6, 30, tzinfo=timezone.utc)
 
     res = equipment_repository.get_campaign_equipment_report(
-        conn, 7, 12, window=(start, end)
+        cast(Any, conn), 7, 12, window=(start, end)
     )
     assert res is not None
     assert res["equipment"]["equipment_id"] == 12
@@ -147,7 +148,7 @@ def test_campaign_equipment_report_open_ended_window_translates():
     start = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
     res = equipment_repository.get_campaign_equipment_report(
-        conn, 7, 12, window=(start, None)
+        cast(Any, conn), 7, 12, window=(start, None)
     )
     assert res is not None
     _assert_sql_portable(conn.cur.calls)

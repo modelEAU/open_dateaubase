@@ -128,7 +128,7 @@ _PANEL_OVERLAYS = {
         "label": "Default sample material",
         "fk_table": "SampleMaterialKind",
     },
-    "series_ids": {"label": "AnalysisSeries", "render_fn": _series_render_fn},
+    "series_ids": {"label": "Lab series", "render_fn": _series_render_fn},
 }
 _fields = [
     {**f, **_PANEL_OVERLAYS.get(f["name"], {})} for f in get_form_fields("lab_panel")
