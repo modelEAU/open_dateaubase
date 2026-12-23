@@ -87,7 +87,7 @@ def test_the_selected_readings_are_listed_in_a_table():
 
     assert not at.exception
     [table] = [df.value for df in at.dataframe]
-    assert table[["Stream", "Observation", "Value"]].to_dict("records") == [
+    assert table.loc[:, ["Stream", "Observation", "Value"]].to_dict("records") == [
         {"Stream": "CH-5", "Observation": 501, "Value": 10.0}
     ], "only the readings inside the period, and only the selected stream's"
 

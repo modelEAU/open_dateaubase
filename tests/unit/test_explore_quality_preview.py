@@ -10,7 +10,7 @@ from app.pages import explore
 
 def _count(a: float, b: float) -> int:
     t = np.array([10.0, 20.0, 30.0])
-    points = Points(t, t, np.ones(3, int), t.astype(int), "mg/L")
+    points = Points(t, t, np.ones(3, int), t.astype(int).tolist(), "mg/L")
     return len(points.t[points.between(a, b)])
 
 

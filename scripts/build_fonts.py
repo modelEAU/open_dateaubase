@@ -18,8 +18,9 @@ version ships as "Deau Mono".
 import sys
 from pathlib import Path
 
-from fontTools import subset
-from fontTools.ttLib import TTFont
+# Installed by `uv run` from the block above, not in the project's environment.
+from fontTools import subset  # pyright: ignore[reportMissingImports]
+from fontTools.ttLib import TTFont  # pyright: ignore[reportMissingImports]
 
 OUT = Path(__file__).resolve().parent.parent / "app" / "static"
 # Latin, Greek, punctuation, super/subscripts, currency, letterlike, arrows, maths, marks
@@ -37,10 +38,11 @@ def cut(source: str, target: str, features: list[str], rename: str | None = None
     cutter.populate(unicodes=CHARACTERS)
     cutter.subset(font)
     gsub = font["GSUB"].table if "GSUB" in font else None
+    lookups = gsub.LookupList.Lookup if gsub else []
     for record in gsub.FeatureList.FeatureRecord if gsub else []:
         if record.FeatureTag == "tnum":
             for index in record.Feature.LookupListIndex:
-                for table in gsub.LookupList.Lookup[index].SubTable:
+                for table in lookups[index].SubTable:
                     table = getattr(table, "ExtSubTable", table)
                     table.mapping = {
                         k: v for k, v in table.mapping.items() if not k.startswith("hyphen")

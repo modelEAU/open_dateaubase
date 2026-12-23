@@ -18,7 +18,7 @@ import importlib.metadata
 import re
 import sys
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone, tzinfo
 from pathlib import Path
@@ -362,7 +362,8 @@ def _lookup(key: Any, fetch) -> Any:
 def _tz() -> tzinfo:
     """The browser's zone: what the graph shows, so what the panel must say."""
     try:
-        return ZoneInfo(st.context.timezone)
+        name = st.context.timezone
+        return ZoneInfo(name) if name else _LOCAL_TZ
     except Exception:  # noqa: BLE001 - no browser (tests), or a zone this machine lacks
         return _LOCAL_TZ
 
@@ -814,7 +815,7 @@ def _render_picker(traces: list[dict], series: list[dict]) -> None:
             help="Type part of a place, parameter, tag or campaign.",
         )
         with st.popover(f"Filter ({n_filters})" if n_filters else "Filter", width="content"):
-            opts = dict(zip(
+            opts: dict[str, dict[str, int | None]] = dict(zip(
                 ("upicker_campaign", "upicker_location", "upicker_parameter", "upicker_equipment"),
                 _build_picker_opts(traces, series),
             ))
@@ -1421,13 +1422,16 @@ def _choose(shape: int, streams: list[Stream], key: str, what: str) -> tuple[Str
     return next(s for s in streams if s.trace == trace), data, data["data"]
 
 
-def _record_button(s: Stream, stamps: list[float], obs: int | None, key: str) -> None:
-    sel = {"a": min(stamps), "b": max(stamps), "key": s.key, "point": obs is not None, "i": None, "obs": obs}
+def _record_button(s: Stream, stamps: Sequence[float | None], obs: int | None, key: str) -> None:
+    known = [t for t in stamps if t is not None]
+    if not known:
+        return
+    sel = {"a": min(known), "b": max(known), "key": s.key, "point": obs is not None, "i": None, "obs": obs}
     st.button("Record what happened", key=key, on_click=_open_record, args=(sel,))
 
 
 def _chart(option: dict, height: str, key: str, **events: str) -> Any:
-    return st_echarts(option, theme=theme.CHART, height=height, key=key, events=events or None)
+    return st_echarts(option, theme=theme.CHART, height=height, key=key, events=events)
 
 
 def _render_vector_view(streams: list[Stream]) -> None:
@@ -1860,10 +1864,11 @@ def _render_bar(streams: list[Stream], campaigns: list[dict], campaigns_failed: 
         if len(shapes) > 1:
             if ss.get("explore_view") not in shapes:
                 ss.explore_view = view
-            view = st.segmented_control(
+            st.segmented_control(
                 "View", shapes, key="explore_view", required=True, label_visibility="collapsed",
                 format_func=lambda v: "Series" if v == VALUE_TYPE_SCALAR else VALUE_TYPE_NAMES[v],
             )
+            view = ss.explore_view
         workspace.period(_span(streams), _window(), _on_period)
         st.space("stretch")
         if streams:

@@ -17,6 +17,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import streamlit as st
+from streamlit.components.v2 import component
 
 _HERE = Path(__file__).parent
 
@@ -61,14 +62,14 @@ _PERIOD_HTML = """
 <label><span>From</span> <input type="datetime-local"></label>
 <label><span>to</span> <input type="datetime-local"></label></div>"""
 
-_canvas = st.components.v2.component(
+_canvas = component(
     "explore_canvas", html=_CANVAS_HTML, css=_read("workspace.css"),
     js=_read("shared.js", "uPlot.iife.min.js", "plot.js", "workspace.js"),
 )
-_period = st.components.v2.component(
+_period = component(
     "explore_period", html=_PERIOD_HTML, css=_read("period.css"), js=_read("shared.js", "period.js"),
 )
-_feed = st.components.v2.component("explore_feed", js=_read("shared.js", "feed.js"))
+_feed = component("explore_feed", js=_read("shared.js", "feed.js"))
 
 
 def page_css() -> None:
@@ -76,13 +77,21 @@ def page_css() -> None:
     st.html(f"<style>{_read('page.css')}</style>")
 
 
-def canvas(data: dict, **on_change: Callable[[], None]) -> None:
-    """The graph. ``on_change`` takes ``on_selection_change``, ``on_active_change`` (states)
-    and ``on_annotate_change``, ``on_details_change`` (one-off), read back from
-    ``st.session_state.canvas``."""
+def canvas(
+    data: dict,
+    *,
+    on_selection_change: Callable[[], None],
+    on_active_change: Callable[[], None],
+    on_annotate_change: Callable[[], None],
+    on_details_change: Callable[[], None],
+) -> None:
+    """The graph. Selection and active are states, annotate and details one-off; all are read
+    back from ``st.session_state.canvas``."""
     _canvas(
         key="canvas", height="stretch", data=data,
-        default={"selection": None, "active": None}, **on_change,
+        default={"selection": None, "active": None},
+        on_selection_change=on_selection_change, on_active_change=on_active_change,
+        on_annotate_change=on_annotate_change, on_details_change=on_details_change,
     )
 
 

@@ -12,7 +12,7 @@ from __future__ import annotations
 import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone, tzinfo
 from functools import cached_property
 from typing import TypeVar
 
@@ -31,7 +31,7 @@ from app.api_client import (
 )
 from app.components import theme
 
-_LOCAL_TZ = datetime.now().astimezone().tzinfo  # type: ignore[attr-defined]
+_LOCAL_TZ: tzinfo = datetime.now().astimezone().tzinfo or timezone.utc
 
 
 def _local_to_utc_iso(d: date, end_of_day: bool = False) -> str:
