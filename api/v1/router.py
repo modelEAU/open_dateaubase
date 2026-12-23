@@ -59,6 +59,8 @@ from .endpoints.calibration import (
 from .endpoints.org import invites_router, orgs_router, router as org_router
 from .endpoints.setup import router as setup_router
 from .endpoints.datasets import router as datasets_router
+from .endpoints.import_recipes import router as import_recipes_router
+from .endpoints.campaign_workbooks import router as campaign_workbooks_router
 
 router = APIRouter()
 
@@ -84,6 +86,9 @@ protected.include_router(invites_router, prefix="/auth/invites", tags=["auth"])
 protected.include_router(sites_router, prefix="/sites", tags=["sites"])
 protected.include_router(channels_router, prefix="/channels", tags=["channels"])
 protected.include_router(datasets_router, prefix="/datasets", tags=["datasets"])
+protected.include_router(
+    import_recipes_router, prefix="/import-recipes", tags=["import-recipes"]
+)
 protected.include_router(streams_router, prefix="/streams", tags=["streams"])
 protected.include_router(timeseries_router, prefix="/timeseries", tags=["timeseries"])
 protected.include_router(
@@ -179,6 +184,9 @@ shared_vocab.include_router(event_kinds_router, prefix="/event-kinds", tags=["ev
 # (``/campaigns/lookup``, ...) match first.
 campaign_scoped = APIRouter(dependencies=[Depends(require_org_role)])
 campaign_scoped.include_router(campaign_access_router, prefix="/campaigns", tags=["campaigns"])
+campaign_scoped.include_router(
+    campaign_workbooks_router, prefix="/campaigns", tags=["campaign-workbooks"]
+)
 
 # Mount the public, protected and campaign-scoped groups onto the v1 router.
 router.include_router(public_router)

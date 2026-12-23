@@ -156,6 +156,21 @@ class CampaignSamplingLocationBase(BaseModel):
     role: str | None = Field(default=None, max_length=100, description="Role of this location in the campaign (e.g., 'Inlet', 'Reference')")
 
 
+class CampaignWorkbookBase(BaseModel):
+    """A campaign-owned import workbook binding a portable recipe structure to org-local entities and recording committed row fingerprints for idempotent Drop-to-Sync and Living Sheet workflows. One campaign may hold many workbooks; workbooks are shared across campaign members respecting campaign roles and are strictly confined to a single organization via RLS."""
+
+    campaign_id: int = Field(description='Owning campaign (many workbooks per campaign)')
+    import_recipe_id: int | None = Field(default=None, description='Optional provenance reference to the ImportRecipe this workbook was instantiated from (may originate from another organization via shared_orgs or public_template; intentionally decoupled so source recipe changes or revocations never break or leak campaign workbooks).')
+    name: str = Field(max_length=200, description='Human-readable workbook name (unique within the campaign)')
+    description: str | None = Field(default=None, max_length=2000, description='Free-text description of this campaign workbook')
+    target_kind: str = Field(max_length=30, description='Target ingestion domain: lab, sensor, event, or calibration')
+    recipe_json: str = Field(description='Working portable recipe JSON snapshot (structure, transform DAG, target mappings, named defaults)')
+    config_json: str = Field(description='Local workbook configuration JSON (recipe overrides, org-local entity bindings, default local IDs, sync_mode, last_synced_at)')
+    committed_hashes_json: str = Field(default='[]', description='JSON array of deterministic row fingerprints already committed from this workbook for idempotent re-sync')
+    created_at: datetime = Field(description='UTC timestamp when this workbook was created')
+    updated_at: datetime = Field(description='UTC timestamp when this workbook was last updated')
+
+
 class ChannelBase(BaseModel):
     """Invariant descriptor for a measurement stream (sensor channel). Channel is the sensor subtype of Stream (table-per-type inheritance): it shares Stream_ID as its own primary key, which is simultaneously a foreign key to Stream.Stream_ID. Each row is identified by a unique (SignalInterface, TagName, Parameter, DataProvenance) combination when raw, or by (ProducedByStep, Parameter, ChannelKind) when derived. A Channel is created once and never changes — equipment swaps and sensor relocations are tracked on the physical Equipment via EquipmentWiringHistory and EquipmentLocationHistory, leaving Stream_ID stable. The specific SignalInterfacePort carrying the stream is optional at ingest time and is recorded over time in ChannelPortHistory (the active row is the current port). Queries that need the current port resolve it through the vw_ChannelResolved view, so there is a single source of truth and no denormalised column to drift. Lab sample results are stored in LabAnalysis + AnalysisSeries (not in Channel). Raw/ingested channels have SignalInterface_ID and TagName NOT NULL and ProducedByStep_ID NULL. Derived/processed channels have ProducedByStep_ID pointing to the ProcessingStep that produced them and no TagName: a derived channel is not a tag on an interface, so its display name is composed from its Parameter and the name of the producing step. Every channel is either on a SignalInterface or produced by a step. A step produces at most one channel per Parameter and ChannelKind. Accumulated processing operations applied to a Channel live in the ChannelTrait junction."""
 
@@ -414,6 +429,27 @@ class HydrologicalCharacteristicsBase(BaseModel):
     cropland: float | None = Field(default=None, description='Percentage [%] of croplands')
     meadow: float | None = Field(default=None, description='Percentage [%] of meadow areas')
     grassland: float | None = Field(default=None, description='Percentage [%] of grasslands')
+
+
+class ImportRecipeBase(BaseModel):
+    """Portable sheet-import recipe defining structure, transform DAG, target wiring, and canonical named defaults — never org-local data rows or org-local numeric entity IDs. Shareable privately, within the owning organization, with specific collaborating organizations via ImportRecipeShare, or globally as a public template."""
+
+    name: str = Field(max_length=200, description='Human-readable recipe name (unique within the owning organization)')
+    description: str | None = Field(default=None, max_length=2000, description='Free-text description of the source sheet layout and intended workflow')
+    target_kind: str = Field(max_length=30, description='Target ingestion domain: lab, sensor, event, or calibration')
+    visibility: str = Field(default='org', max_length=30, description='Sharing scope: private, org, shared_orgs, or public_template')
+    schema_version: str = Field(default='1.0', max_length=20, description='Portable recipe JSON schema version')
+    recipe_json: str = Field(description='Sanitized portable recipe JSON (structure, transform DAG, target mappings, named defaults only)')
+    created_at: datetime = Field(description='UTC timestamp when this recipe was created')
+    updated_at: datetime = Field(description='UTC timestamp when this recipe was last updated')
+
+
+class ImportRecipeShareBase(BaseModel):
+    """Read-only grant of a portable ImportRecipe (with Visibility='shared_orgs') to another organization. Members of the receiving organization can read, export, and instantiate workbooks from the recipe, but cannot edit or delete it."""
+
+    import_recipe_id: int = Field(description='The shared import recipe')
+    organization_id: int = Field(description='The organization the import recipe is shared with')
+    created_at: datetime = Field(description='UTC timestamp when the share was granted')
 
 
 class InviteBase(BaseModel):
