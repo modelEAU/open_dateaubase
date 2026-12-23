@@ -151,8 +151,8 @@ with actions:
                 on_confirm=lambda: handle_delete_equipment(selected_item["equipment_id"]),
             )
 
-# Deep-link the selected row into the Equipment Story report.
+# Deep-link the selected row into the Equipment Report.
 if selected_item:
-    if st.button("View story", help="Open this equipment's lifetime story"):
+    if st.button("View report", help="Open this equipment's lifetime report"):
         st.session_state["equipment_story_target"] = selected_item["equipment_id"]
         st.switch_page("pages/equipment_story.py")

@@ -33,7 +33,16 @@ from app.components.moments import day, moment, span
 from app.components.problems import explain
 from app.components.recording import STAGE_ACTIONS, age_state, next_action, stages
 from app.config import settings
-from app.navigation import CAMPAIGN_ACCESS, CAMPAIGN_DATA, PageDef, hidden_for, page, sidebar_for
+from app.navigation import (
+    CAMPAIGN_ACCESS,
+    CAMPAIGN_DATA,
+    CAMPAIGN_REPORT,
+    EQUIPMENT_REPORT,
+    PageDef,
+    hidden_for,
+    page,
+    sidebar_for,
+)
 
 st.set_page_config(page_title=settings.APP_TITLE, layout="wide")
 theme.inject_css()  # this script runs before every page, so each one inherits the stylesheet
@@ -199,6 +208,8 @@ def _guest_sheet(campaigns: list[dict]) -> None:
             f"<span>{_esc(_period(c))}</span></div>",
             unsafe_allow_html=True,
         )
+    st.page_link(CAMPAIGN_REPORT.path, label=CAMPAIGN_REPORT.title)
+    st.page_link(EQUIPMENT_REPORT.path, label=EQUIPMENT_REPORT.title)
     st.page_link(CAMPAIGN_DATA.path, label="Read their measurements")
     st.page_link(CAMPAIGN_ACCESS.path, label="See their sampling points and channels")
 

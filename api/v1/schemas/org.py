@@ -18,6 +18,12 @@ class MemberOut(BaseModel):
     role: OrgRole
 
 
+class MemberLookupOut(BaseModel):
+    user_id: int
+    full_name: str
+    role: OrgRole
+
+
 class RoleIn(BaseModel):
     role: OrgRole
 
