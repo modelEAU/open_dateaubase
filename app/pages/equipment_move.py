@@ -2,15 +2,17 @@
 
 Change Location tab:
   Step 1: Select the equipment to move.
-  Step 2: Choose destination sampling point and move timestamp.
-  Step 3: Optionally record an equipment event alongside the move.
+  Step 2: Choose destination site, sampling point, campaign, and move timestamp.
+  Step 3: Optionally record an equipment event (and calibration readings) alongside the move.
   Step 4: Review and confirm.
+  Step 5: Summary.
 
 Change Wiring tab:
   Step 1: Select the equipment to rewire.
   Step 2: Choose destination signal interface / port and timestamp.
-  Step 3: Optionally record an equipment event alongside the rewire.
+  Step 3: Optionally record an equipment event (and calibration readings) alongside the rewire.
   Step 4: Review and confirm.
+  Step 5: Summary.
 
 Location and wiring are tracked per Equipment via history tables.
 Relocating or rewiring an equipment automatically affects all channels wired to it.
@@ -19,8 +21,10 @@ Relocating or rewiring an equipment automatically affects all channels wired to 
 from __future__ import annotations
 
 import sys
+from collections import Counter
 from datetime import date, datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 _project_root = str(Path(__file__).resolve().parent.parent.parent)
 if _project_root not in sys.path:
@@ -31,16 +35,18 @@ import streamlit as st
 from app.api_client import (
     APIError,
     create_event,
-    record_event,
-    list_channels,
     get_location_at_time,
     get_wiring_at_time,
+    list_all_sampling_locations,
     list_campaigns_lookup,
-    list_event_kinds_lookup,
+    list_channels,
     list_equipment_lookup,
-    list_sampling_points_lookup,
+    list_event_kinds_lookup,
     list_signal_interface_ports,
     list_signal_interfaces_lookup,
+    list_site_sampling_locations,
+    list_sites_lookup,
+    record_event,
     relocate_equipment,
     rewire_equipment,
 )
@@ -50,6 +56,19 @@ from app.components.calibration_readings import (
     record_body,
     render_readings,
 )
+from app.components.moments import moment
+from app.components.problems import explain
+from app.components.timezone_select import timezone_selector
+from app.components.wizard_helpers import (
+    clear_wizard,
+    nav,
+    render_page_link,
+    render_wizard_header,
+    render_wizard_result,
+    restore_snapshot,
+    snapshot_get,
+)
+from app.navigation import page
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -71,58 +90,109 @@ REWIRE_STEPS = [
     "Summary",
 ]
 
-# ---------------------------------------------------------------------------
-# Session-state helpers
-# ---------------------------------------------------------------------------
+_NO_PORT_LABEL = "No port (interface-level only)"
 
-_DEFAULTS_MV: dict = {
-    "mv_step": 1,
-    "mv_equipment_id": None,
-    "mv_equipment_label": None,
-    "mv_dest_sp_id": None,
-    "mv_dest_sp_label": None,
-    "mv_campaign_id": None,
-    "mv_campaign_label": None,
-    "mv_date": None,
-    "mv_time": None,
-    "mv_notes": "",
-    "mv_add_event": False,
-    "mv_event_type_id": None,
-    "mv_event_type_label": None,
-    "mv_event_notes": "",
-    "mv_event_is_instantaneous": False,
+_MV_STEP_PREFIXES: dict[int, list[str]] = {
+    0: ["mv_eq_", "mv_equipment_", "mv_origin_"],
+    1: [
+        "mv_dest_",
+        "mv_campaign_",
+        "mv_date",
+        "mv_time",
+        "mv_tz",
+        "mv_notes",
+    ],
+    2: ["mv_add_event", "mv_event_"],
+    3: [],
+    4: [],
 }
 
-_DEFAULTS_MW: dict = {
-    "mw_step": 1,
-    "mw_equipment_id": None,
-    "mw_equipment_label": None,
-    "mw_dest_si_id": None,
-    "mw_dest_si_label": None,
-    "mw_dest_port_id": None,
-    "mw_dest_port_label": None,
-    "mw_date": None,
-    "mw_time": None,
-    "mw_notes": "",
-    "mw_add_event": False,
-    "mw_event_type_id": None,
-    "mw_event_type_label": None,
-    "mw_event_notes": "",
-    "mw_event_is_instantaneous": False,
+_MW_STEP_PREFIXES: dict[int, list[str]] = {
+    0: ["mw_eq_", "mw_equipment_", "mw_origin_"],
+    1: [
+        "mw_dest_",
+        "mw_date",
+        "mw_time",
+        "mw_tz",
+        "mw_notes",
+    ],
+    2: ["mw_add_event", "mw_event_"],
+    3: [],
+    4: [],
 }
+
+
+# ---------------------------------------------------------------------------
+# Session-state & formatting helpers
+# ---------------------------------------------------------------------------
 
 
 def _init() -> None:
-    for k, v in {**_DEFAULTS_MV, **_DEFAULTS_MW}.items():
-        st.session_state.setdefault(k, v)
+    st.session_state.setdefault("mv_step", 0)
+    st.session_state.setdefault("mw_step", 0)
 
 
 def _reset(prefix: str) -> None:
-    defaults = {**_DEFAULTS_MV, **_DEFAULTS_MW}
-    for k, v in defaults.items():
-        if k.startswith(prefix):
-            st.session_state[k] = v
     clear_readings(f"{prefix}_readings")
+    clear_wizard(prefix)
+    st.session_state.pop(f"_{prefix}_created", None)
+    st.session_state.pop(f"_{prefix}_errors", None)
+    st.session_state[f"{prefix}_step"] = 0
+
+
+def _state_val(prefix: str, step: int, key: str, default=None):
+    return snapshot_get(prefix, step, key, default)
+
+
+def _now_utc() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _resolve_utc_dt(prefix: str) -> tuple[datetime, datetime, str]:
+    """Return ``(local_dt, utc_dt, tz_name)`` from step-1 date/time/timezone state."""
+    d = _state_val(prefix, 1, f"{prefix}_date") or date.today()
+    t = _state_val(prefix, 1, f"{prefix}_time") or _now_utc().time().replace(
+        second=0, microsecond=0
+    )
+    tz_name = _state_val(prefix, 1, f"{prefix}_tz") or "UTC"
+    try:
+        tz = ZoneInfo(tz_name)
+    except Exception:
+        tz = ZoneInfo("UTC")
+        tz_name = "UTC"
+    local_dt = datetime.combine(d, t, tzinfo=tz)
+    utc_dt = local_dt.astimezone(timezone.utc)
+    return local_dt, utc_dt, tz_name
+
+
+def _format_place(site_name: str | None, sp_name: str | None, *, fallback: str = "Unassigned") -> str:
+    if site_name and sp_name:
+        return f"{site_name} › {sp_name}"
+    if sp_name:
+        return sp_name
+    if site_name:
+        return site_name
+    return fallback
+
+
+def _format_wiring(si_label: str | None, port_label: str | None, *, fallback: str = "Unwired") -> str:
+    if not si_label:
+        return fallback
+    if port_label and port_label not in ("—", _NO_PORT_LABEL):
+        return f"{si_label} (port {port_label})"
+    return si_label
+
+
+def _site_options(sites: list[dict]) -> list[dict]:
+    counts = Counter(s["name"] for s in sites)
+    return [
+        {
+            "site_id": s["site_id"],
+            "name": s["name"],
+            "label": s["name"] if counts[s["name"]] == 1 else f"{s['name']} (#{s['site_id']})",
+        }
+        for s in sites
+    ]
 
 
 def _record_event(prefix: str, event: dict) -> dict:
@@ -133,148 +203,61 @@ def _record_event(prefix: str, event: dict) -> dict:
     return create_event(event)
 
 
-def _now_utc() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-# ---------------------------------------------------------------------------
-# Header & navigation
-# ---------------------------------------------------------------------------
-
-
-def _render_header(step: int, steps: list[str]) -> None:
-    fraction = (step - 1) / max(len(steps) - 1, 1)
-    st.progress(fraction)
-    st.caption(f"Step {step} / {len(steps)}: **{steps[step - 1]}**")
-    st.markdown(f"## {steps[step - 1]}")
-
-
-def _nav(
-    step: int,
-    *,
-    prefix: str,
-    step_key: str,
-    total_steps: int,
-    on_next,
-    next_label: str = "Next",
-    reset_fn,
-) -> None:
-    st.divider()
-    col_cancel, col_back, _, col_next = st.columns([1, 1, 5, 2])
-    with col_cancel:
-        if st.button("Cancel", key=f"{prefix}_cancel_{step}"):
-            reset_fn()
-            st.rerun()
-    with col_back:
-        if st.button("Back", key=f"{prefix}_back_{step}", disabled=step == 1):
-            st.session_state[step_key] -= 1
-            st.rerun()
-    with col_next:
-        if st.button(next_label, key=f"{prefix}_next_{step}", type="primary"):
-            errors = on_next()
-            if errors:
-                for e in errors:
-                    st.error(e)
-            else:
-                if step < total_steps:
-                    st.session_state[step_key] += 1
-                st.rerun()
-
-
-# ---------------------------------------------------------------------------
-# Step 1: Select equipment
-# ---------------------------------------------------------------------------
-
-
-def _step_select_equipment(
-    equipment_lookup: list[dict],
-    *,
-    prefix: str,
-    step_key: str,
-    total_steps: int,
-    show_wiring: bool = False,
-) -> None:
-    eq_map = {e["identifier"]: e["equipment_id"] for e in equipment_lookup}
-    eq_labels = list(eq_map.keys())
-
-    if not eq_labels:
-        st.warning("No equipment found in the database.")
-        _nav(
-            1,
-            prefix=prefix,
-            step_key=step_key,
-            total_steps=total_steps,
-            on_next=lambda: ["No equipment available."],
-            reset_fn=lambda: _reset(prefix),
-        )
+def _render_readings_summary(readings_prefix: str, *, channel_names: dict[int, str] | None = None) -> None:
+    """Summarize any calibration / verification readings and curves on the Review step."""
+    readings, curves = record_body(readings_prefix)
+    if not readings and not curves:
         return
 
-    # Restore previous selection index
-    equipment_label_key = f"{prefix}_equipment_label"
-    prev_label = st.session_state.get(equipment_label_key)
-    default_idx = (
-        eq_labels.index(prev_label) if prev_label and prev_label in eq_labels else 0
-    )
+    names = channel_names or {}
+    if readings:
+        st.markdown(f"**Calibration / verification readings ({len(readings)}):**")
+        for idx, row in enumerate(readings, start=1):
+            ch_id = row.get("channel_id")
+            ch_label = names.get(ch_id, f"Channel #{ch_id}") if ch_id is not None else "Channel"
+            parts = [f"as found: {row.get('as_found_value')}"]
+            if row.get("as_left_value") is not None:
+                parts.append(f"as left: {row['as_left_value']}")
+            if row.get("reference_observation_id") is not None:
+                parts.append(f"lab observation #{row['reference_observation_id']}")
+            elif isinstance(row.get("reference"), dict):
+                ref = row["reference"]
+                if ref.get("value") is not None:
+                    ref_text = f"ref: {ref['value']}"
+                    if ref.get("lot"):
+                        ref_text += f" (lot {ref['lot']})"
+                    parts.append(ref_text)
+            st.markdown(f"- Point {idx} ({ch_label}): {', '.join(parts)}")
 
-    selected_label = st.selectbox(
-        "Equipment *",
-        eq_labels,
-        index=default_idx,
-        key=f"{prefix}_eq_select",
-        help="The physical instrument whose location or wiring will be changed",
-    )
-    if selected_label is None:
-        st.error("Please select an equipment.")
-        _nav(
-            1,
-            prefix=prefix,
-            step_key=step_key,
-            total_steps=total_steps,
-            on_next=lambda: ["No equipment selected."],
-            reset_fn=lambda: _reset(prefix),
-        )
-        return
-
-    selected_eq_id = eq_map[selected_label]
-
-    # Live info panel
-    now_str = _now_utc().isoformat()
-    try:
-        loc = get_location_at_time(selected_eq_id, now_str)
-    except APIError:
-        loc = {}
-
-    _render_equipment_info_panel(selected_label, loc)
-
-    if show_wiring:
-        try:
-            wiring = get_wiring_at_time(selected_eq_id, now_str)
-        except APIError:
-            wiring = {}
-        _render_equipment_wiring_info(wiring)
-
-    def on_next() -> list[str]:
-        st.session_state[f"{prefix}_equipment_id"] = selected_eq_id
-        st.session_state[equipment_label_key] = selected_label
-        return []
-
-    _nav(
-        1,
-        prefix=prefix,
-        step_key=step_key,
-        total_steps=total_steps,
-        on_next=on_next,
-        reset_fn=lambda: _reset(prefix),
-    )
+    if curves:
+        st.markdown(f"**Calibration curves ({len(curves)}):**")
+        for curve in curves:
+            ch_id = curve.get("channel_id")
+            ch_label = names.get(ch_id, f"Channel #{ch_id}") if ch_id is not None else "Channel"
+            coeffs = curve.get("coefficients") or []
+            terms = ", ".join(f"x^{c['power']}={c['value']}" for c in coeffs)
+            span_bits = []
+            if curve.get("input_min") is not None:
+                span_bits.append(f"min {curve['input_min']}")
+            if curve.get("input_max") is not None:
+                span_bits.append(f"max {curve['input_max']}")
+            span_str = f" [{', '.join(span_bits)}]" if span_bits else ""
+            st.markdown(f"- {ch_label}: {terms or 'no terms'}{span_str}")
 
 
-def _render_equipment_info_panel(label: str, loc: dict) -> None:
+# ---------------------------------------------------------------------------
+# Step 0: Select equipment
+# ---------------------------------------------------------------------------
+
+
+def _render_equipment_info_panel(label: str, loc: dict, origin_site: str | None) -> None:
     with st.container(border=True):
         st.markdown(f"**{label}**")
-        sp_name = loc.get("sampling_point_name") or "—"
+        sp_name = loc.get("sampling_point_name")
+        place = _format_place(origin_site, sp_name, fallback="—")
         since = loc.get("valid_from")
         delta = f"since {since[:10]}" if since else ""
-        st.metric("Current sampling point", sp_name, delta=delta, delta_color="off")
+        st.metric("Current location", place, delta=delta, delta_color="off")
 
 
 def _render_equipment_wiring_info(wiring: dict) -> None:
@@ -291,49 +274,195 @@ def _render_equipment_wiring_info(wiring: dict) -> None:
             st.metric("Port", port_id)
 
 
-# ---------------------------------------------------------------------------
-# Step 2: Move details (relocate)
-# ---------------------------------------------------------------------------
+def _step_select_equipment(
+    equipment_lookup: list[dict],
+    *,
+    prefix: str,
+    steps: list[str],
+    step_prefixes: dict[int, list[str]],
+    sp_site_map: dict[int, str] | None = None,
+    show_wiring: bool = False,
+) -> None:
+    restore_snapshot(prefix, 0)
 
+    eq_map = {e["identifier"]: e["equipment_id"] for e in equipment_lookup}
+    eq_labels = list(eq_map.keys())
 
-def _step_move_details(sp_opts: list[dict], campaign_opts: list[dict]) -> None:
-    eq_label = st.session_state.mv_equipment_label
-    st.info(f"Moving **{eq_label}**.")
-
-    sp_map = {s["label"]: s["sampling_point_id"] for s in sp_opts}
-    sp_labels = list(sp_map.keys())
-
-    if not sp_labels:
-        st.error(
-            "No sampling points found. Add one via Sites → Sampling Locations first."
+    if not eq_labels:
+        st.warning("No equipment found in the database. Register equipment first:")
+        render_page_link(
+            page("field_system_wizard.py").path,
+            label="Open New Field System Wizard",
         )
-        _nav(
-            2,
-            prefix="mv",
-            step_key="mv_step",
-            total_steps=len(RELOCATE_STEPS),
-            on_next=lambda: ["No destination sampling points available."],
-            reset_fn=lambda: _reset("mv"),
+        nav(
+            wiz_id=prefix,
+            step=0,
+            steps=steps,
+            step_prefixes=step_prefixes,
+            on_next=lambda: ["No equipment available."],
+            on_cancel=lambda: _reset(prefix),
+            is_dirty=False,
         )
         return
 
-    prev_label = st.session_state.mv_dest_sp_label
+    equipment_label_key = f"{prefix}_equipment_label"
+    prev_label = st.session_state.get(equipment_label_key)
     default_idx = (
-        sp_labels.index(prev_label) if prev_label and prev_label in sp_labels else 0
+        eq_labels.index(prev_label) if prev_label and prev_label in eq_labels else 0
     )
-    dest_label = st.selectbox(
-        "Destination sampling point *",
-        sp_labels,
+
+    selected_label = st.selectbox(
+        "Equipment *",
+        eq_labels,
         index=default_idx,
-        key="mv_dest_label_widget",
-        help="Sampling location where this equipment will be installed",
+        key=f"{prefix}_eq_select",
+        help="The physical instrument whose location or wiring will be changed",
     )
+    if selected_label is None:
+        st.error("Please select an equipment.")
+        nav(
+            wiz_id=prefix,
+            step=0,
+            steps=steps,
+            step_prefixes=step_prefixes,
+            on_next=lambda: ["No equipment selected."],
+            on_cancel=lambda: _reset(prefix),
+            is_dirty=False,
+        )
+        return
+
+    selected_eq_id = eq_map[selected_label]
+
+    now_str = _now_utc().isoformat()
+    try:
+        loc = get_location_at_time(selected_eq_id, now_str)
+    except APIError:
+        loc = {}
+
+    origin_sp_id = loc.get("sampling_point_id")
+    origin_sp_name = loc.get("sampling_point_name")
+    origin_site_name = (sp_site_map or {}).get(origin_sp_id) if origin_sp_id is not None else None
+    _render_equipment_info_panel(selected_label, loc, origin_site_name)
+
+    wiring: dict = {}
+    if show_wiring:
+        try:
+            wiring = get_wiring_at_time(selected_eq_id, now_str)
+        except APIError:
+            wiring = {}
+        _render_equipment_wiring_info(wiring)
+
+    def on_next() -> list[str]:
+        st.session_state[f"{prefix}_equipment_id"] = selected_eq_id
+        st.session_state[equipment_label_key] = selected_label
+        st.session_state[f"{prefix}_origin_sp_id"] = origin_sp_id
+        st.session_state[f"{prefix}_origin_sp_name"] = origin_sp_name
+        st.session_state[f"{prefix}_origin_site_name"] = origin_site_name
+        if show_wiring:
+            st.session_state[f"{prefix}_origin_si_name"] = wiring.get("signal_interface_name")
+            st.session_state[f"{prefix}_origin_port_label"] = wiring.get(
+                "signal_interface_port_identifier"
+            )
+        return []
+
+    nav(
+        wiz_id=prefix,
+        step=0,
+        steps=steps,
+        step_prefixes=step_prefixes,
+        on_next=on_next,
+        on_cancel=lambda: _reset(prefix),
+        is_dirty=False,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Step 1: Move details (relocate)
+# ---------------------------------------------------------------------------
+
+
+def _step_move_details(sites: list[dict], campaign_opts: list[dict]) -> None:
+    restore_snapshot("mv", 1)
+
+    eq_label = _state_val("mv", 0, "mv_equipment_label")
+    eq_id = _state_val("mv", 0, "mv_equipment_id")
+    st.info(f"Moving **{eq_label}**.")
+
+    site_opts = _site_options(sites)
+    site_map = {o["label"]: o for o in site_opts}
+    site_labels = list(site_map.keys())
+
+    if not site_labels:
+        st.warning("No sites configured yet. Create a site and sampling locations first:")
+        render_page_link(page("site_wizard.py").path, label="Open New Site Wizard")
+        nav(
+            wiz_id="mv",
+            step=1,
+            steps=RELOCATE_STEPS,
+            step_prefixes=_MV_STEP_PREFIXES,
+            on_next=lambda: ["No destination sites available."],
+            on_cancel=lambda: _reset("mv"),
+        )
+        return
+
+    prev_site_label = st.session_state.get("mv_dest_site_label")
+    default_site_idx = (
+        site_labels.index(prev_site_label)
+        if prev_site_label and prev_site_label in site_labels
+        else 0
+    )
+    dest_site_label = st.selectbox(
+        "Destination site *",
+        site_labels,
+        index=default_site_idx,
+        key="mv_dest_site_widget",
+        help="Site where this equipment will be installed. Sampling locations below are scoped to this site.",
+    )
+    dest_site = site_map[dest_site_label]
+    dest_site_id = dest_site["site_id"]
+    dest_site_name = dest_site["name"]
+
+    try:
+        site_sps = list_site_sampling_locations(dest_site_id)
+    except APIError as e:
+        st.error(explain(e, action="loaded"))
+        site_sps = []
+
+    sp_map = {
+        (sp.get("name") or sp.get("label") or f"Point #{sp.get('id', sp.get('sampling_point_id'))}"): (
+            sp.get("id") if sp.get("id") is not None else sp.get("sampling_point_id")
+        )
+        for sp in site_sps
+    }
+    sp_labels = list(sp_map.keys())
+
+    dest_label: str | None = None
+    if not sp_labels:
+        st.warning(f"No sampling locations found at **{dest_site_name}**. Add one first:")
+        render_page_link(
+            page("sampling_locations.py").path,
+            label="Open Sampling Locations",
+        )
+    else:
+        prev_sp_label = st.session_state.get("mv_dest_sp_label")
+        default_sp_idx = (
+            sp_labels.index(prev_sp_label)
+            if prev_sp_label and prev_sp_label in sp_labels
+            else 0
+        )
+        dest_label = st.selectbox(
+            "Destination sampling point *",
+            sp_labels,
+            index=default_sp_idx,
+            key=f"mv_dest_sp_widget_{dest_site_id}",
+            help="Sampling location at the selected site where this equipment will be installed",
+        )
 
     # Campaign picker — required (Campaign_ID NOT NULL in schema)
     camp_map = {c["name"]: c["campaign_id"] for c in campaign_opts}
     camp_labels = list(camp_map.keys())
     if camp_labels:
-        prev_camp_label = st.session_state.mv_campaign_label
+        prev_camp_label = st.session_state.get("mv_campaign_label")
         default_camp_idx = (
             camp_labels.index(prev_camp_label)
             if prev_camp_label and prev_camp_label in camp_labels
@@ -347,49 +476,59 @@ def _step_move_details(sp_opts: list[dict], campaign_opts: list[dict]) -> None:
             help="Campaign under which this deployment is recorded. Every deployment must belong to a campaign.",
         )
     else:
-        st.warning("No campaigns found. Create a campaign first.")
+        st.warning("No campaigns found. Create a campaign first:")
+        render_page_link(
+            page("campaign_wizard_page.py").path,
+            label="Open New Campaign Wizard",
+        )
         selected_camp_label = None
 
-    col_date, col_time = st.columns(2)
+    col_date, col_time, col_tz = st.columns([2, 2, 3])
     with col_date:
         move_date = st.date_input(
             "Move date *",
-            value=st.session_state.mv_date or date.today(),
+            value=st.session_state.get("mv_date") or date.today(),
             key="mv_date_widget",
             help="When the equipment physically moved. The old deployment is closed and the new one opened at this instant.",
         )
     with col_time:
         move_time = st.time_input(
-            "Move time (UTC) *",
-            value=st.session_state.mv_time
+            "Move time *",
+            value=st.session_state.get("mv_time")
             or _now_utc().time().replace(second=0, microsecond=0),
             key="mv_time_widget",
             step=60,
-            help="Time of day of the move, in UTC.",
+            help="Local wall-clock time of the move in the timezone selected on the right.",
         )
+    with col_tz:
+        tz = timezone_selector(
+            key="mv_tz_widget",
+            label="Timezone *",
+            help="Timezone of the move date and time. Converted to UTC on submit.",
+        )
+
+    preview_utc = datetime.combine(move_date, move_time, tzinfo=tz).astimezone(timezone.utc)
+    st.caption(f"Will be recorded as **{moment(preview_utc)}**")
 
     notes = st.text_area(
         "Notes (optional)",
-        value=st.session_state.mv_notes,
+        value=st.session_state.get("mv_notes") or "",
         key="mv_notes_widget",
         placeholder="Reason for move, calibration status, etc.",
         help="Free-text notes about the deployment or relocation",
     )
 
     def on_next() -> list[str]:
-        dest_sp_id = sp_map.get(dest_label)
+        dest_sp_id = sp_map.get(dest_label) if dest_label is not None else None
         if dest_sp_id is None:
             return ["Select a destination sampling point."]
 
         if selected_camp_label is None or selected_camp_label not in camp_map:
             return ["Select a campaign."]
 
-        # Guard: destination must differ from current location
         now_str = _now_utc().isoformat()
         try:
-            current_loc = get_location_at_time(
-                st.session_state.mv_equipment_id, now_str
-            )
+            current_loc = get_location_at_time(eq_id, now_str)
         except APIError:
             current_loc = {}
         current_sp_id = current_loc.get("sampling_point_id")
@@ -399,32 +538,39 @@ def _step_move_details(sp_opts: list[dict], campaign_opts: list[dict]) -> None:
                 "Choose a different destination."
             ]
 
-        st.session_state.mv_dest_sp_id = dest_sp_id
-        st.session_state.mv_dest_sp_label = dest_label
-        st.session_state.mv_campaign_id = camp_map[selected_camp_label]
-        st.session_state.mv_campaign_label = selected_camp_label
-        st.session_state.mv_date = move_date
-        st.session_state.mv_time = move_time
-        st.session_state.mv_notes = notes
+        st.session_state["mv_dest_site_id"] = dest_site_id
+        st.session_state["mv_dest_site_name"] = dest_site_name
+        st.session_state["mv_dest_site_label"] = dest_site_label
+        st.session_state["mv_dest_sp_id"] = dest_sp_id
+        st.session_state["mv_dest_sp_label"] = dest_label
+        st.session_state["mv_campaign_id"] = camp_map[selected_camp_label]
+        st.session_state["mv_campaign_label"] = selected_camp_label
+        st.session_state["mv_date"] = move_date
+        st.session_state["mv_time"] = move_time
+        st.session_state["mv_tz"] = tz.key
+        st.session_state["mv_notes"] = notes
         return []
 
-    _nav(
-        2,
-        prefix="mv",
-        step_key="mv_step",
-        total_steps=len(RELOCATE_STEPS),
+    nav(
+        wiz_id="mv",
+        step=1,
+        steps=RELOCATE_STEPS,
+        step_prefixes=_MV_STEP_PREFIXES,
         on_next=on_next,
-        reset_fn=lambda: _reset("mv"),
+        on_cancel=lambda: _reset("mv"),
     )
 
 
 # ---------------------------------------------------------------------------
-# Step 2: Wiring details (rewire)
+# Step 1: Wiring details (rewire)
 # ---------------------------------------------------------------------------
 
 
 def _step_mw_wiring_details(si_opts: list[dict]) -> None:
-    eq_label = st.session_state.mw_equipment_label
+    restore_snapshot("mw", 1)
+
+    eq_label = _state_val("mw", 0, "mw_equipment_label")
+    eq_id = _state_val("mw", 0, "mw_equipment_id")
     st.info(f"Rewiring **{eq_label}**.")
 
     si_map = {
@@ -433,18 +579,22 @@ def _step_mw_wiring_details(si_opts: list[dict]) -> None:
     si_labels = list(si_map.keys())
 
     if not si_labels:
-        st.error("No signal interfaces found.")
-        _nav(
-            2,
-            prefix="mw",
-            step_key="mw_step",
-            total_steps=len(REWIRE_STEPS),
+        st.warning("No signal interfaces found. Configure a field system first:")
+        render_page_link(
+            page("field_system_wizard.py").path,
+            label="Open New Field System Wizard",
+        )
+        nav(
+            wiz_id="mw",
+            step=1,
+            steps=REWIRE_STEPS,
+            step_prefixes=_MW_STEP_PREFIXES,
             on_next=lambda: ["No signal interfaces available."],
-            reset_fn=lambda: _reset("mw"),
+            on_cancel=lambda: _reset("mw"),
         )
         return
 
-    prev_label = st.session_state.mw_dest_si_label
+    prev_label = st.session_state.get("mw_dest_si_label")
     default_idx = (
         si_labels.index(prev_label) if prev_label and prev_label in si_labels else 0
     )
@@ -457,7 +607,6 @@ def _step_mw_wiring_details(si_opts: list[dict]) -> None:
     )
     dest_si_id = si_map.get(dest_si_label)
 
-    # Load ports for selected interface
     port_opts: list[dict] = []
     if dest_si_id:
         try:
@@ -466,14 +615,10 @@ def _step_mw_wiring_details(si_opts: list[dict]) -> None:
             port_opts = []
 
     port_map = {p["port_identifier"]: p["signal_interface_port_id"] for p in port_opts}
-    port_labels = list(port_map.keys())
+    port_labels_with_none = [_NO_PORT_LABEL] + list(port_map.keys())
+    port_map_with_none: dict[str, int | None] = {_NO_PORT_LABEL: None, **port_map}
 
-    # Add "No port" option
-    port_labels_with_none = ["No port (interface-level only)"] + port_labels
-    port_map_with_none: dict[str, int | None] = {"No port (interface-level only)": None}
-    port_map_with_none.update(port_map)
-
-    prev_port_label = st.session_state.mw_dest_port_label
+    prev_port_label = st.session_state.get("mw_dest_port_label")
     default_port_idx = (
         port_labels_with_none.index(prev_port_label)
         if prev_port_label and prev_port_label in port_labels_with_none
@@ -489,27 +634,36 @@ def _step_mw_wiring_details(si_opts: list[dict]) -> None:
     )
     dest_port_id = port_map_with_none.get(dest_port_label)
 
-    col_date, col_time = st.columns(2)
+    col_date, col_time, col_tz = st.columns([2, 2, 3])
     with col_date:
         rewire_date = st.date_input(
             "Rewire date *",
-            value=st.session_state.mw_date or date.today(),
+            value=st.session_state.get("mw_date") or date.today(),
             key="mw_date_widget",
             help="When the equipment was rewired to the new signal interface.",
         )
     with col_time:
         rewire_time = st.time_input(
-            "Rewire time (UTC) *",
-            value=st.session_state.mw_time
+            "Rewire time *",
+            value=st.session_state.get("mw_time")
             or _now_utc().time().replace(second=0, microsecond=0),
             key="mw_time_widget",
             step=60,
-            help="Time of day of the rewire, in UTC.",
+            help="Local wall-clock time of the rewire in the timezone selected on the right.",
         )
+    with col_tz:
+        tz = timezone_selector(
+            key="mw_tz_widget",
+            label="Timezone *",
+            help="Timezone of the rewire date and time. Converted to UTC on submit.",
+        )
+
+    preview_utc = datetime.combine(rewire_date, rewire_time, tzinfo=tz).astimezone(timezone.utc)
+    st.caption(f"Will be recorded as **{moment(preview_utc)}**")
 
     notes = st.text_area(
         "Notes (optional)",
-        value=st.session_state.mw_notes,
+        value=st.session_state.get("mw_notes") or "",
         key="mw_notes_widget",
         placeholder="Reason for rewire, configuration details, etc.",
         help="Free-text notes about the wiring change",
@@ -519,12 +673,9 @@ def _step_mw_wiring_details(si_opts: list[dict]) -> None:
         if dest_si_id is None:
             return ["Select a destination signal interface."]
 
-        # Guard: destination must differ from current wiring
         now_str = _now_utc().isoformat()
         try:
-            current_wiring = get_wiring_at_time(
-                st.session_state.mw_equipment_id, now_str
-            )
+            current_wiring = get_wiring_at_time(eq_id, now_str)
         except APIError:
             current_wiring = {}
         current_si_id = current_wiring.get("signal_interface_id")
@@ -535,27 +686,28 @@ def _step_mw_wiring_details(si_opts: list[dict]) -> None:
                 "Choose a different destination."
             ]
 
-        st.session_state.mw_dest_si_id = dest_si_id
-        st.session_state.mw_dest_si_label = dest_si_label
-        st.session_state.mw_dest_port_id = dest_port_id
-        st.session_state.mw_dest_port_label = dest_port_label
-        st.session_state.mw_date = rewire_date
-        st.session_state.mw_time = rewire_time
-        st.session_state.mw_notes = notes
+        st.session_state["mw_dest_si_id"] = dest_si_id
+        st.session_state["mw_dest_si_label"] = dest_si_label
+        st.session_state["mw_dest_port_id"] = dest_port_id
+        st.session_state["mw_dest_port_label"] = dest_port_label
+        st.session_state["mw_date"] = rewire_date
+        st.session_state["mw_time"] = rewire_time
+        st.session_state["mw_tz"] = tz.key
+        st.session_state["mw_notes"] = notes
         return []
 
-    _nav(
-        2,
-        prefix="mw",
-        step_key="mw_step",
-        total_steps=len(REWIRE_STEPS),
+    nav(
+        wiz_id="mw",
+        step=1,
+        steps=REWIRE_STEPS,
+        step_prefixes=_MW_STEP_PREFIXES,
         on_next=on_next,
-        reset_fn=lambda: _reset("mw"),
+        on_cancel=lambda: _reset("mw"),
     )
 
 
 # ---------------------------------------------------------------------------
-# Step 3: Equipment event (optional)
+# Step 2: Equipment event (optional)
 # ---------------------------------------------------------------------------
 
 
@@ -563,10 +715,11 @@ def _step_equipment_event(
     event_types: list[dict],
     *,
     prefix: str,
-    step_key: str,
-    step_num: int,
-    total_steps: int,
+    steps: list[str],
+    step_prefixes: dict[int, list[str]],
 ) -> None:
+    restore_snapshot(prefix, 2)
+
     st.write(
         "Optionally record an equipment event (maintenance, re-calibration, inspection) "
         "triggered by this move."
@@ -580,7 +733,7 @@ def _step_equipment_event(
 
     add_event = st.checkbox(
         "Record an equipment event alongside this move",
-        value=st.session_state.get(add_event_key, False),
+        value=bool(st.session_state.get(add_event_key, False)),
         key=f"{prefix}_add_event_widget",
         help="Also log an Event against this equipment (e.g. the calibration or cleaning done while it was out).",
     )
@@ -596,7 +749,8 @@ def _step_equipment_event(
         et_labels = list(et_map.keys())
 
         if not et_labels:
-            st.warning("No equipment event types found in the database.")
+            st.warning("No equipment event types found in the database. Add one first:")
+            render_page_link(page("event_kinds.py").path, label="Open Event Kinds")
         else:
             prev_label = st.session_state.get(event_type_label_key)
             default_idx = (
@@ -613,7 +767,7 @@ def _step_equipment_event(
             )
             is_instantaneous = st.checkbox(
                 "Instantaneous event (no duration)",
-                value=st.session_state.get(event_instantaneous_key, False),
+                value=bool(st.session_state.get(event_instantaneous_key, False)),
                 key=f"{prefix}_event_instantaneous_widget",
                 help="Check if this event occurred at a single point in time rather than over an interval",
             )
@@ -625,15 +779,17 @@ def _step_equipment_event(
             )
 
     readings_prefix = f"{prefix}_readings"
-    equipment_id = st.session_state.get(f"{prefix}_equipment_id")
+    equipment_id = _state_val(prefix, 0, f"{prefix}_equipment_id")
+    channels: list[dict] = []
+    if add_event and equipment_id:
+        try:
+            channels = list_channels(equipment_id=equipment_id, page_size=1000).get("items", [])
+        except APIError:
+            channels = []
     render_readings(
         readings_prefix,
         kind_name=et_label if add_event and et_labels else None,
-        channels=(
-            list_channels(equipment_id=equipment_id, page_size=1000).get("items", [])
-            if add_event and equipment_id
-            else []
-        ),
+        channels=channels,
     )
 
     def on_next() -> list[str]:
@@ -658,240 +814,288 @@ def _step_equipment_event(
             st.session_state[event_instantaneous_key] = False
         return []
 
-    _nav(
-        step_num,
-        prefix=prefix,
-        step_key=step_key,
-        total_steps=total_steps,
+    nav(
+        wiz_id=prefix,
+        step=2,
+        steps=steps,
+        step_prefixes=step_prefixes,
         on_next=on_next,
-        reset_fn=lambda: _reset(prefix),
+        on_cancel=lambda: _reset(prefix),
     )
 
 
 # ---------------------------------------------------------------------------
-# Step 4: Review & Confirm (relocate)
+# Step 3: Review & Confirm (relocate)
 # ---------------------------------------------------------------------------
 
 
-def _step_review() -> None:
-    eq_label = st.session_state.mv_equipment_label
+def _step_mv_review() -> None:
+    for s in range(3):
+        restore_snapshot("mv", s)
 
-    move_dt = datetime.combine(
-        st.session_state.mv_date,
-        st.session_state.mv_time,
-        tzinfo=timezone.utc,
-    )
+    eq_id = _state_val("mv", 0, "mv_equipment_id")
+    eq_label = _state_val("mv", 0, "mv_equipment_label")
+    origin_site = _state_val("mv", 0, "mv_origin_site_name")
+    origin_sp = _state_val("mv", 0, "mv_origin_sp_name")
+    dest_site = _state_val("mv", 1, "mv_dest_site_name")
+    dest_sp_id = _state_val("mv", 1, "mv_dest_sp_id")
+    dest_sp = _state_val("mv", 1, "mv_dest_sp_label")
+    camp_id = _state_val("mv", 1, "mv_campaign_id")
+    camp_label = _state_val("mv", 1, "mv_campaign_label")
+    notes = _state_val("mv", 1, "mv_notes") or ""
+    add_event = bool(_state_val("mv", 2, "mv_add_event", False))
+    event_type_id = _state_val("mv", 2, "mv_event_type_id")
+    event_type_label = _state_val("mv", 2, "mv_event_type_label")
+    event_notes = _state_val("mv", 2, "mv_event_notes") or ""
+    event_instantaneous = bool(_state_val("mv", 2, "mv_event_is_instantaneous", False))
+
+    local_dt, utc_dt, tz_name = _resolve_utc_dt("mv")
+    origin_display = _format_place(origin_site, origin_sp, fallback="Unassigned")
+    dest_display = _format_place(dest_site, dest_sp, fallback="—")
 
     st.write("Review the details below and click **Confirm Move** to apply.")
 
     with st.container(border=True):
         st.markdown(f"**Equipment:** {eq_label}")
-        st.markdown(f"**To:** {st.session_state.mv_dest_sp_label}")
-        st.markdown(f"**Campaign:** {st.session_state.mv_campaign_label or '—'}")
-        st.markdown(f"**Move timestamp (UTC):** {move_dt.strftime('%Y-%m-%d %H:%M')}")
-        if st.session_state.mv_notes:
-            st.markdown(f"**Notes:** {st.session_state.mv_notes}")
+        st.markdown(f"**Route:** {origin_display} → {dest_display}")
+        st.markdown(f"**From:** {origin_display}")
+        st.markdown(f"**To:** {dest_display}")
+        st.markdown(f"**Campaign:** {camp_label or '—'}")
+        if tz_name != "UTC":
+            st.markdown(
+                f"**Move timestamp:** {local_dt.strftime('%Y-%m-%d %H:%M')} {tz_name} "
+                f"({moment(utc_dt)})"
+            )
+        else:
+            st.markdown(f"**Move timestamp:** {moment(utc_dt)}")
+        if notes:
+            st.markdown(f"**Notes:** {notes}")
 
-    if st.session_state.mv_add_event:
+    if add_event:
         with st.container(border=True):
             st.markdown("**Equipment event will be recorded:**")
-            st.markdown(f"- Type: {st.session_state.mv_event_type_label or '—'}")
-            if st.session_state.get("mv_event_is_instantaneous"):
+            st.markdown(f"- Type: {event_type_label or '—'}")
+            if event_instantaneous:
                 st.markdown("- Instantaneous event")
-            if st.session_state.get("mv_event_notes"):
-                st.markdown(f"- Notes: {st.session_state.mv_event_notes}")
+            if event_notes:
+                st.markdown(f"- Notes: {event_notes}")
+            _render_readings_summary("mv_readings")
 
     def on_next() -> list[str]:
-        move_ts = move_dt.isoformat()
+        move_ts = utc_dt.isoformat()
         payload: dict = {
-            "sampling_point_id": st.session_state.mv_dest_sp_id,
+            "sampling_point_id": dest_sp_id,
             "valid_from": move_ts,
-            "campaign_id": st.session_state.mv_campaign_id,
+            "campaign_id": camp_id,
         }
-        if st.session_state.mv_notes:
-            payload["notes"] = st.session_state.mv_notes
+        if notes:
+            payload["notes"] = notes
 
         created: list[dict] = []
         errors: list[str] = []
 
         try:
-            relocate_equipment(st.session_state.mv_equipment_id, payload)
-            created.append({
-                "label": f"{eq_label} moved to {st.session_state.mv_dest_sp_label}",
-                "detail": move_dt.strftime("%Y-%m-%d %H:%M UTC"),
-            })
+            relocate_equipment(eq_id, payload)
+            created.append(
+                {
+                    "label": f"{eq_label} moved: {origin_display} → {dest_display}",
+                    "detail": moment(utc_dt),
+                }
+            )
         except APIError as e:
-            errors.append(f"Move failed for {eq_label}: {e.message}")
+            errors.append(f"Move failed for {eq_label}: {explain(e, action='saved')}")
 
-        if not errors and st.session_state.mv_add_event and st.session_state.mv_event_type_id:
+        if not errors and add_event and event_type_id:
             try:
                 _record_event(
                     "mv",
                     {
-                        "equipment_id": st.session_state.mv_equipment_id,
-                        "event_kind_id": st.session_state.mv_event_type_id,
+                        "equipment_id": eq_id,
+                        "event_kind_id": event_type_id,
                         "start_datetime": move_ts,
-                        "is_instantaneous": st.session_state.get("mv_event_is_instantaneous", False),
-                        "notes": st.session_state.get("mv_event_notes") or None,
+                        "is_instantaneous": event_instantaneous,
+                        "notes": event_notes or None,
+                    },
+                )
+                created.append(
+                    {
+                        "label": f"Equipment event: {event_type_label or 'event'}",
+                        "detail": None,
                     }
                 )
-                created.append({
-                    "label": f"Equipment event: {st.session_state.mv_event_type_label or 'event'}",
-                    "detail": None,
-                })
                 clear_readings("mv_readings")
             except APIError as e:
                 errors.append(
-                    f"Move succeeded but equipment event could not be recorded: {e.message}"
+                    f"Move succeeded, but the equipment event failed: {explain(e, action='recorded')}"
                 )
 
         st.session_state["_mv_created"] = created
         st.session_state["_mv_errors"] = errors
         return []
 
-    _nav(
-        4,
-        prefix="mv",
-        step_key="mv_step",
-        total_steps=len(RELOCATE_STEPS),
+    nav(
+        wiz_id="mv",
+        step=3,
+        steps=RELOCATE_STEPS,
+        step_prefixes=_MV_STEP_PREFIXES,
         on_next=on_next,
+        on_cancel=lambda: _reset("mv"),
         next_label="Confirm Move",
-        reset_fn=lambda: _reset("mv"),
+        show_spinner=True,
+        spinner_text="Recording equipment relocation…",
     )
 
 
 def _step_mv_summary() -> None:
-    from app.components.wizard_helpers import render_wizard_result
-
-    def _restart() -> None:
-        _reset("mv")
-        st.session_state["_mv_created"] = []
-        st.session_state["_mv_errors"] = []
-
     render_wizard_result(
         wiz_id="mv",
         title="Relocation",
         created=st.session_state.get("_mv_created", []),
         errors=st.session_state.get("_mv_errors", []),
-        on_restart=_restart,
+        on_restart=lambda: _reset("mv"),
+        next_links=[
+            (page("equipment_story.py").path, "Open Equipment Story"),
+            (page("equipment.py").path, "View Equipment"),
+            (page("events.py").path, "View Events"),
+        ],
+        restart_label="Move another sensor",
     )
 
 
 # ---------------------------------------------------------------------------
-# Step 4: Review & Confirm (rewire)
+# Step 3: Review & Confirm (rewire)
 # ---------------------------------------------------------------------------
 
 
 def _step_mw_review() -> None:
-    eq_label = st.session_state.mw_equipment_label
+    for s in range(3):
+        restore_snapshot("mw", s)
 
-    rewire_dt = datetime.combine(
-        st.session_state.mw_date,
-        st.session_state.mw_time,
-        tzinfo=timezone.utc,
-    )
+    eq_id = _state_val("mw", 0, "mw_equipment_id")
+    eq_label = _state_val("mw", 0, "mw_equipment_label")
+    origin_si = _state_val("mw", 0, "mw_origin_si_name")
+    origin_port = _state_val("mw", 0, "mw_origin_port_label")
+    dest_si_id = _state_val("mw", 1, "mw_dest_si_id")
+    dest_si_label = _state_val("mw", 1, "mw_dest_si_label")
+    dest_port_id = _state_val("mw", 1, "mw_dest_port_id")
+    dest_port_label = _state_val("mw", 1, "mw_dest_port_label")
+    notes = _state_val("mw", 1, "mw_notes") or ""
+    add_event = bool(_state_val("mw", 2, "mw_add_event", False))
+    event_type_id = _state_val("mw", 2, "mw_event_type_id")
+    event_type_label = _state_val("mw", 2, "mw_event_type_label")
+    event_notes = _state_val("mw", 2, "mw_event_notes") or ""
+    event_instantaneous = bool(_state_val("mw", 2, "mw_event_is_instantaneous", False))
+
+    local_dt, utc_dt, tz_name = _resolve_utc_dt("mw")
+    origin_display = _format_wiring(origin_si, origin_port, fallback="Unwired")
+    dest_display = _format_wiring(dest_si_label, dest_port_label, fallback="—")
 
     st.write("Review the details below and click **Confirm Rewire** to apply.")
 
     with st.container(border=True):
         st.markdown(f"**Equipment:** {eq_label}")
-        st.markdown(f"**To interface:** {st.session_state.mw_dest_si_label}")
-        if (
-            st.session_state.mw_dest_port_label
-            and st.session_state.mw_dest_port_label != "No port (interface-level only)"
-        ):
-            st.markdown(f"**To port:** {st.session_state.mw_dest_port_label}")
-        st.markdown(
-            f"**Rewire timestamp (UTC):** {rewire_dt.strftime('%Y-%m-%d %H:%M')}"
-        )
-        if st.session_state.mw_notes:
-            st.markdown(f"**Notes:** {st.session_state.mw_notes}")
+        st.markdown(f"**Wiring change:** {origin_display} → {dest_display}")
+        st.markdown(f"**From:** {origin_display}")
+        st.markdown(f"**To:** {dest_display}")
+        if tz_name != "UTC":
+            st.markdown(
+                f"**Rewire timestamp:** {local_dt.strftime('%Y-%m-%d %H:%M')} {tz_name} "
+                f"({moment(utc_dt)})"
+            )
+        else:
+            st.markdown(f"**Rewire timestamp:** {moment(utc_dt)}")
+        if notes:
+            st.markdown(f"**Notes:** {notes}")
 
-    if st.session_state.mw_add_event:
+    if add_event:
         with st.container(border=True):
             st.markdown("**Equipment event will be recorded:**")
-            st.markdown(f"- Type: {st.session_state.mw_event_type_label or '—'}")
-            if st.session_state.get("mw_event_is_instantaneous"):
+            st.markdown(f"- Type: {event_type_label or '—'}")
+            if event_instantaneous:
                 st.markdown("- Instantaneous event")
-            if st.session_state.get("mw_event_notes"):
-                st.markdown(f"- Notes: {st.session_state.mw_event_notes}")
+            if event_notes:
+                st.markdown(f"- Notes: {event_notes}")
+            _render_readings_summary("mw_readings")
 
     def on_next() -> list[str]:
-        rewire_ts = rewire_dt.isoformat()
+        rewire_ts = utc_dt.isoformat()
         payload: dict = {
-            "signal_interface_id": st.session_state.mw_dest_si_id,
+            "signal_interface_id": dest_si_id,
             "valid_from": rewire_ts,
         }
-        if st.session_state.mw_dest_port_id is not None:
-            payload["signal_interface_port_id"] = st.session_state.mw_dest_port_id
-        if st.session_state.mw_notes:
-            payload["notes"] = st.session_state.mw_notes
+        if dest_port_id is not None:
+            payload["signal_interface_port_id"] = dest_port_id
+        if notes:
+            payload["notes"] = notes
 
         created: list[dict] = []
         errors: list[str] = []
 
         try:
-            rewire_equipment(st.session_state.mw_equipment_id, payload)
-            dest = st.session_state.mw_dest_si_label
-            port = st.session_state.mw_dest_port_label or ""
-            detail = rewire_dt.strftime("%Y-%m-%d %H:%M UTC")
-            if port and port != "No port (interface-level only)":
-                detail = f"port {port} — {detail}"
-            created.append({"label": f"{eq_label} rewired to {dest}", "detail": detail})
+            rewire_equipment(eq_id, payload)
+            created.append(
+                {
+                    "label": f"{eq_label} rewired: {origin_display} → {dest_display}",
+                    "detail": moment(utc_dt),
+                }
+            )
         except APIError as e:
-            errors.append(f"Rewire failed for {eq_label}: {e.message}")
+            errors.append(f"Rewire failed for {eq_label}: {explain(e, action='saved')}")
 
-        if not errors and st.session_state.mw_add_event and st.session_state.mw_event_type_id:
+        if not errors and add_event and event_type_id:
             try:
                 _record_event(
                     "mw",
                     {
-                        "equipment_id": st.session_state.mw_equipment_id,
-                        "event_kind_id": st.session_state.mw_event_type_id,
+                        "equipment_id": eq_id,
+                        "event_kind_id": event_type_id,
                         "start_datetime": rewire_ts,
-                        "is_instantaneous": st.session_state.get("mw_event_is_instantaneous", False),
-                        "notes": st.session_state.get("mw_event_notes") or None,
+                        "is_instantaneous": event_instantaneous,
+                        "notes": event_notes or None,
+                    },
+                )
+                created.append(
+                    {
+                        "label": f"Equipment event: {event_type_label or 'event'}",
+                        "detail": None,
                     }
                 )
-                created.append({
-                    "label": f"Equipment event: {st.session_state.mw_event_type_label or 'event'}",
-                    "detail": None,
-                })
                 clear_readings("mw_readings")
             except APIError as e:
                 errors.append(
-                    f"Rewire succeeded but equipment event could not be recorded: {e.message}"
+                    f"Rewire succeeded, but the equipment event failed: {explain(e, action='recorded')}"
                 )
 
         st.session_state["_mw_created"] = created
         st.session_state["_mw_errors"] = errors
         return []
 
-    _nav(
-        4,
-        prefix="mw",
-        step_key="mw_step",
-        total_steps=len(REWIRE_STEPS),
+    nav(
+        wiz_id="mw",
+        step=3,
+        steps=REWIRE_STEPS,
+        step_prefixes=_MW_STEP_PREFIXES,
         on_next=on_next,
+        on_cancel=lambda: _reset("mw"),
         next_label="Confirm Rewire",
-        reset_fn=lambda: _reset("mw"),
+        show_spinner=True,
+        spinner_text="Recording wiring change…",
     )
 
 
 def _step_mw_summary() -> None:
-    from app.components.wizard_helpers import render_wizard_result
-
-    def _restart() -> None:
-        _reset("mw")
-        st.session_state["_mw_created"] = []
-        st.session_state["_mw_errors"] = []
-
     render_wizard_result(
         wiz_id="mw",
         title="Rewire",
         created=st.session_state.get("_mw_created", []),
         errors=st.session_state.get("_mw_errors", []),
-        on_restart=_restart,
+        on_restart=lambda: _reset("mw"),
+        next_links=[
+            (page("equipment_story.py").path, "Open Equipment Story"),
+            (page("channels.py").path, "View Channels"),
+            (page("equipment.py").path, "View Equipment"),
+        ],
+        restart_label="Rewire another sensor",
     )
 
 
@@ -916,7 +1120,7 @@ try:
         _event_types = list_event_kinds_lookup()
         _equipment_lookup = list_equipment_lookup()
 except APIError as e:
-    st.error(f"Cannot load lookup data: {e.message}")
+    st.error(explain(e, action="loaded"))
     st.stop()
 
 tab_relocate, tab_rewire = st.tabs(["Change Location", "Change Wiring"])
@@ -924,35 +1128,45 @@ tab_relocate, tab_rewire = st.tabs(["Change Location", "Change Wiring"])
 with tab_relocate:
     try:
         with st.spinner("Loading…"):
-            _sp_opts = list_sampling_points_lookup()
+            _sites = list_sites_lookup()
             _campaign_opts = list_campaigns_lookup()
+            try:
+                _all_sps = list_all_sampling_locations()
+            except APIError:
+                _all_sps = []
     except APIError as e:
-        st.error(f"Cannot load lookup data: {e.message}")
+        st.error(explain(e, action="loaded"))
         st.stop()
 
-    step = st.session_state.mv_step
-    _render_header(step, RELOCATE_STEPS)
+    _sp_site_map = {
+        sp["id"]: sp["site_name"]
+        for sp in _all_sps
+        if sp.get("id") is not None and sp.get("site_name")
+    }
 
-    if step == 1:
+    mv_step = st.session_state["mv_step"]
+    render_wizard_header(mv_step, RELOCATE_STEPS)
+
+    if mv_step == 0:
         _step_select_equipment(
             _equipment_lookup,
             prefix="mv",
-            step_key="mv_step",
-            total_steps=len(RELOCATE_STEPS),
+            steps=RELOCATE_STEPS,
+            step_prefixes=_MV_STEP_PREFIXES,
+            sp_site_map=_sp_site_map,
         )
-    elif step == 2:
-        _step_move_details(_sp_opts, _campaign_opts)
-    elif step == 3:
+    elif mv_step == 1:
+        _step_move_details(_sites, _campaign_opts)
+    elif mv_step == 2:
         _step_equipment_event(
             _event_types,
             prefix="mv",
-            step_key="mv_step",
-            step_num=3,
-            total_steps=len(RELOCATE_STEPS),
+            steps=RELOCATE_STEPS,
+            step_prefixes=_MV_STEP_PREFIXES,
         )
-    elif step == 4:
-        _step_review()
-    elif step == 5:
+    elif mv_step == 3:
+        _step_mv_review()
+    elif mv_step == 4:
         _step_mv_summary()
 
 with tab_rewire:
@@ -960,31 +1174,30 @@ with tab_rewire:
         with st.spinner("Loading…"):
             _si_opts = list_signal_interfaces_lookup()
     except APIError as e:
-        st.error(f"Cannot load signal interfaces: {e.message}")
+        st.error(explain(e, action="loaded"))
         st.stop()
 
-    step = st.session_state.mw_step
-    _render_header(step, REWIRE_STEPS)
+    mw_step = st.session_state["mw_step"]
+    render_wizard_header(mw_step, REWIRE_STEPS)
 
-    if step == 1:
+    if mw_step == 0:
         _step_select_equipment(
             _equipment_lookup,
             prefix="mw",
-            step_key="mw_step",
-            total_steps=len(REWIRE_STEPS),
+            steps=REWIRE_STEPS,
+            step_prefixes=_MW_STEP_PREFIXES,
             show_wiring=True,
         )
-    elif step == 2:
+    elif mw_step == 1:
         _step_mw_wiring_details(_si_opts)
-    elif step == 3:
+    elif mw_step == 2:
         _step_equipment_event(
             _event_types,
             prefix="mw",
-            step_key="mw_step",
-            step_num=3,
-            total_steps=len(REWIRE_STEPS),
+            steps=REWIRE_STEPS,
+            step_prefixes=_MW_STEP_PREFIXES,
         )
-    elif step == 4:
+    elif mw_step == 3:
         _step_mw_review()
-    elif step == 5:
+    elif mw_step == 4:
         _step_mw_summary()

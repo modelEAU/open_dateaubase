@@ -18,10 +18,12 @@ from app.api_client import (
 )
 from app.components.kind_select import kind_caption, kind_options
 from app.components.labels import NONE_LABEL
+from app.components.problems import explain
 from app.components.schema_registry import describe, describe_table, max_length
 from app.components.wizard_helpers import (
     clear_wizard,
     nav,
+    render_page_link,
     render_wizard_header,
     render_wizard_result,
     resolve_id,
@@ -29,6 +31,7 @@ from app.components.wizard_helpers import (
     snapshot_get,
 )
 from app.components import theme
+from app.navigation import page
 
 _WIZ = "cmp_wiz"
 
@@ -74,7 +77,7 @@ def _load_lookups() -> dict | None:
             "equipment": list_equipment_lookup(),
         }
     except APIError as e:
-        st.error(f"Failed to load lookup data: {e.message}")
+        st.error(explain(e, action="loaded"))
         return None
 
 
@@ -97,12 +100,14 @@ def _render_prerequisites(lookups: dict) -> None:
         unsafe_allow_html=True,
     )
     if not has_sites or not has_equipment:
-        missing = []
+        st.warning("Complete the missing setup prerequisites before continuing:")
         if not has_sites:
-            missing.append("**New Site Wizard** (Set up → New Site Wizard)")
+            render_page_link(page("site_wizard.py").path, label="Open New Site Wizard")
         if not has_equipment:
-            missing.append("**New Field System Wizard** (Set up → New Field System Wizard)")
-        st.warning("Complete the following first:\n\n" + "\n\n".join(f"- {m}" for m in missing))
+            render_page_link(
+                page("field_system_wizard.py").path,
+                label="Open New Field System Wizard",
+            )
     st.divider()
 
 
@@ -131,7 +136,8 @@ def _step_details(lookups: dict) -> None:
         )
         kind_caption(kind_opts, st.session_state.get(f"{_WIZ}_s0_kind"))
     else:
-        st.warning("No campaign types found — add one in Vocabulary → Campaign Kinds first.")
+        st.warning("No campaign types found. Add a campaign kind before continuing:")
+        render_page_link(page("campaign_kinds.py").path, label="Open Campaign Kinds")
     col_start, col_end = st.columns(2)
     with col_start:
         st.date_input(
@@ -223,6 +229,12 @@ def _step_details(lookups: dict) -> None:
             errors.append("Campaign name is required.")
         if not kind_labels:
             errors.append("No campaign types available — cannot proceed.")
+        start_d = st.session_state.get(f"{_WIZ}_s0_start_date")
+        end_d = st.session_state.get(f"{_WIZ}_s0_end_date")
+        if start_d and end_d and end_d < start_d:
+            errors.append(
+                f"End date ({end_d.isoformat()}) cannot be before start date ({start_d.isoformat()})."
+            )
         person_mode_ = st.session_state.get(f"{_WIZ}_s0_person_mode", "Select existing")
         if person_mode_ == "Select existing":
             if not person_labels:
@@ -236,6 +248,14 @@ def _step_details(lookups: dict) -> None:
                 errors.append("Person: at least first name or last name is required.")
         return errors
 
+    is_dirty = bool(
+        (st.session_state.get(f"{_WIZ}_s0_name") or "").strip()
+        or (st.session_state.get(f"{_WIZ}_s0_description") or "").strip()
+        or st.session_state.get(f"{_WIZ}_s0_start_date") is not None
+        or st.session_state.get(f"{_WIZ}_s0_end_date") is not None
+        or st.session_state.get(f"{_WIZ}_s0_person_mode", "Select existing") != "Select existing"
+    )
+
     nav(
         wiz_id=_WIZ,
         step=0,
@@ -243,6 +263,7 @@ def _step_details(lookups: dict) -> None:
         step_prefixes=_STEP_PREFIXES,
         on_next=on_next,
         on_cancel=_cancel,
+        is_dirty=is_dirty,
     )
 
 
@@ -250,13 +271,11 @@ def _step_site_and_sls(lookups: dict) -> None:
     restore_snapshot(_WIZ, 1)
 
     sites = lookups.get("sites", [])
-    site_labels = [s["name"] for s in sites]
+    site_labels = list(dict.fromkeys(s["name"] for s in sites))
 
     if not sites:
-        st.warning(
-            "No sites configured yet. "
-            "Use the **New Site Wizard** in the Set up section of the sidebar to create one first."
-        )
+        st.warning("No sites configured yet. Create a site first:")
+        render_page_link(page("site_wizard.py").path, label="Open New Site Wizard")
         nav(
             wiz_id=_WIZ,
             step=1,
@@ -268,12 +287,25 @@ def _step_site_and_sls(lookups: dict) -> None:
         return
 
     # Campaigns are multi-site: one repeatable block per site, each with its own
-    # sampling-location multiselect. The campaign's sites are the union.
+    # sampling-location multiselect. Each site can only appear once.
     block_ids: list[int] = st.session_state.get(f"{_WIZ}_s1_block_ids") or []
     if not block_ids:
         block_ids = [0]
         st.session_state[f"{_WIZ}_s1_block_ids"] = block_ids
         st.session_state[f"{_WIZ}_s1_next_block"] = 1
+
+    # Ensure no block defaults to a site already claimed by an earlier block
+    assigned_so_far: set[str] = set()
+    for b in block_ids:
+        key = f"{_WIZ}_s1_site_{b}"
+        val = st.session_state.get(key)
+        if not val or val not in site_labels or val in assigned_so_far:
+            unused = next((s for s in site_labels if s not in assigned_so_far), None)
+            if unused is not None:
+                st.session_state[key] = unused
+                assigned_so_far.add(unused)
+        else:
+            assigned_so_far.add(val)
 
     st.caption(
         "Add each site this campaign covers and pick its sampling locations. "
@@ -281,12 +313,22 @@ def _step_site_and_sls(lookups: dict) -> None:
     )
 
     for b in block_ids:
+        taken_by_others = {
+            st.session_state.get(f"{_WIZ}_s1_site_{other}")
+            for other in block_ids
+            if other != b
+        }
+        current_val = st.session_state.get(f"{_WIZ}_s1_site_{b}")
+        options_for_block = [
+            s for s in site_labels if s not in taken_by_others or s == current_val
+        ]
+
         with st.container(border=True):
             head, rm = st.columns([6, 1])
             with head:
                 selected_site = st.selectbox(
                     "Site *",
-                    site_labels,
+                    options_for_block,
                     key=f"{_WIZ}_s1_site_{b}",
                     help=describe_table("Site"),
                 )
@@ -298,6 +340,8 @@ def _step_site_and_sls(lookups: dict) -> None:
                     st.session_state[f"{_WIZ}_s1_block_ids"] = [
                         i for i in block_ids if i != b
                     ]
+                    st.session_state.pop(f"{_WIZ}_s1_site_{b}", None)
+                    st.session_state.pop(f"{_WIZ}_s1_sls_{b}", None)
                     st.rerun()
 
             site_record = next((s for s in sites if s["name"] == selected_site), None)
@@ -307,7 +351,7 @@ def _step_site_and_sls(lookups: dict) -> None:
                 try:
                     sls = list_site_sampling_locations(site_id)
                 except APIError as e:
-                    st.error(f"Failed to load sampling locations: {e.message}")
+                    st.error(explain(e, action="loaded"))
 
             if not sls:
                 st.info("This site has no sampling locations yet.")
@@ -319,18 +363,30 @@ def _step_site_and_sls(lookups: dict) -> None:
                     help="The sampling locations at this site that the campaign covers.",
                 )
 
-    if st.button("Add another site", key=f"{_WIZ}_s1_add_site"):
-        nxt = st.session_state.get(f"{_WIZ}_s1_next_block", len(block_ids))
-        st.session_state[f"{_WIZ}_s1_block_ids"] = block_ids + [nxt]
-        st.session_state[f"{_WIZ}_s1_next_block"] = nxt + 1
-        st.rerun()
+    used_sites = {st.session_state.get(f"{_WIZ}_s1_site_{b}") for b in block_ids}
+    remaining_sites = [s for s in site_labels if s not in used_sites]
+    if remaining_sites:
+        if st.button("Add another site", key=f"{_WIZ}_s1_add_site"):
+            nxt = st.session_state.get(f"{_WIZ}_s1_next_block", len(block_ids))
+            st.session_state[f"{_WIZ}_s1_block_ids"] = block_ids + [nxt]
+            st.session_state[f"{_WIZ}_s1_next_block"] = nxt + 1
+            st.session_state[f"{_WIZ}_s1_site_{nxt}"] = remaining_sites[0]
+            st.rerun()
+    elif len(site_labels) > 1:
+        st.caption("All configured sites have been added.")
+
+    def on_next() -> list[str]:
+        chosen = [st.session_state.get(f"{_WIZ}_s1_site_{b}") for b in block_ids]
+        if len(chosen) != len(set(chosen)):
+            return ["Each site can only be added once. Remove duplicate site blocks."]
+        return []
 
     nav(
         wiz_id=_WIZ,
         step=1,
         steps=STEPS,
         step_prefixes=_STEP_PREFIXES,
-        on_next=lambda: [],
+        on_next=on_next,
         on_cancel=_cancel,
     )
 
@@ -363,12 +419,22 @@ def _selected_sls(lookups: dict) -> list[dict]:
     return out
 
 
+def _sl_equipment_selection(sl_id: int) -> list[str]:
+    """Read the equipment identifiers assigned to ``sl_id`` (supports list or legacy string)."""
+    raw = snapshot_get(_WIZ, 2, f"{_WIZ}_s2_sl_{sl_id}_eq")
+    if isinstance(raw, list):
+        return [x for x in raw if x and x != NONE_LABEL]
+    if isinstance(raw, str) and raw and raw != NONE_LABEL:
+        return [raw]
+    return []
+
+
 def _step_equipment_deployments(lookups: dict) -> None:
     restore_snapshot(_WIZ, 2)
 
     # Sampling locations come from the step-1 snapshot (its widgets aren't
     # rendered here, so Streamlit drops their live keys on the rerun an
-    # equipment selectbox triggers, which otherwise blanks this step).
+    # equipment multiselect triggers, which otherwise blanks this step).
     selected_sls = _selected_sls(lookups)
 
     equipment = lookups.get("equipment", [])
@@ -381,28 +447,54 @@ def _step_equipment_deployments(lookups: dict) -> None:
         )
     else:
         if not equipment:
-            st.warning(
-                "No equipment configured yet. "
-                "Use the **New Field System Wizard** to add equipment first."
+            st.warning("No equipment configured yet. Add equipment first:")
+            render_page_link(
+                page("field_system_wizard.py").path,
+                label="Open New Field System Wizard",
             )
         else:
             st.info(
-                "Select which equipment to deploy at each sampling location."
+                "Select one or more pieces of equipment to deploy at each sampling location. "
+                "Equipment already assigned to another location is hidden from other pickers."
             )
             for sl in selected_sls:
-                st.selectbox(
+                current = _sl_equipment_selection(sl["id"])
+                taken_elsewhere = {
+                    eq
+                    for other in selected_sls
+                    if other["id"] != sl["id"]
+                    for eq in _sl_equipment_selection(other["id"])
+                }
+                available = [
+                    lbl for lbl in eq_labels if lbl not in taken_elsewhere or lbl in current
+                ]
+                st.multiselect(
                     f"Equipment at **{sl['name']}** ({sl['site_name']})",
-                    [NONE_LABEL] + eq_labels,
+                    available,
                     key=f"{_WIZ}_s2_sl_{sl['id']}_eq",
                     help=describe_table("CampaignDeployment"),
                 )
+
+    def on_next() -> list[str]:
+        errors: list[str] = []
+        seen_eq: dict[str, str] = {}
+        for sl in selected_sls:
+            for eq_label in _sl_equipment_selection(sl["id"]):
+                if eq_label in seen_eq:
+                    errors.append(
+                        f"Equipment '{eq_label}' is assigned to both {seen_eq[eq_label]} and {sl['name']}. "
+                        "Each piece of equipment can only be deployed at one sampling location."
+                    )
+                else:
+                    seen_eq[eq_label] = sl["name"]
+        return errors
 
     nav(
         wiz_id=_WIZ,
         step=2,
         steps=STEPS,
         step_prefixes=_STEP_PREFIXES,
-        on_next=lambda: [],
+        on_next=on_next,
         on_cancel=_cancel,
     )
 
@@ -448,10 +540,10 @@ def _step_review(lookups: dict) -> None:
     equipment = lookups.get("equipment", [])
     deployments = []
     for sl in selected_sls:
-        eq_label = st.session_state.get(f"{_WIZ}_s2_sl_{sl['id']}_eq") or NONE_LABEL
-        eq_record = next((e for e in equipment if e["identifier"] == eq_label), None)
-        if eq_record:
-            deployments.append((sl, eq_record))
+        for eq_label in _sl_equipment_selection(sl["id"]):
+            eq_record = next((e for e in equipment if e["identifier"] == eq_label), None)
+            if eq_record:
+                deployments.append((sl, eq_record))
 
     if deployments:
         st.markdown("### Equipment Deployments")
@@ -472,6 +564,8 @@ def _step_review(lookups: dict) -> None:
         on_next=on_next,
         on_cancel=_cancel,
         next_label="Confirm & Create",
+        show_spinner=True,
+        spinner_text="Creating campaign and deployments…",
     )
 
 
@@ -482,6 +576,12 @@ def _step_summary(lookups: dict) -> None:
         created=st.session_state.get(f"_{_WIZ}_created", []),
         errors=st.session_state.get(f"_{_WIZ}_errors", []),
         on_restart=lambda: clear_wizard(_WIZ),
+        next_links=[
+            (page("campaigns.py").path, "View Campaigns"),
+            (page("campaign_story.py").path, "Open Campaign Story"),
+            (page("lab_ingest.py").path, "Insert Lab Data"),
+            (page("sensor_ingest.py").path, "Insert Sensor Data"),
+        ],
     )
 
 
@@ -533,7 +633,7 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
                 responsible_person_id = new_person["person_id"]
                 created.append({"label": f"Person: {(fn or '')} {(ln or '')}".strip(), "detail": f"id={responsible_person_id}"})
             except APIError as e:
-                errors.append(f"Person creation failed: {e.message}")
+                errors.append(f"Person: {explain(e, action='created')}")
                 return created, errors
     else:
         person_label = st.session_state.get(f"{_WIZ}_s0_person_label")
@@ -561,27 +661,27 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
         campaign_id: int = campaign["campaign_id"]
         created.append({"label": f"Campaign: {campaign.get('name', '')}", "detail": f"id={campaign_id}"})
     except APIError as e:
-        errors.append(f"Campaign creation failed: {e.message}")
+        errors.append(f"Campaign: {explain(e, action='created')}")
         return created, errors
 
     # 3. Create deployments (across every site block's selected locations)
     for sl in _selected_sls(lookups):
-        eq_label = st.session_state.get(f"{_WIZ}_s2_sl_{sl['id']}_eq") or NONE_LABEL
-        eq_id = resolve_id(eq_label, eq_opts) if eq_label != NONE_LABEL else None
-        if eq_id is not None:
-            try:
-                create_campaign_deployment(
-                    campaign_id,
-                    {
-                        "equipment_id": eq_id,
-                        "sampling_point_id": sl["id"],
-                    },
-                )
-                created.append(
-                    {"label": f"Deployment at {sl['name']} ({sl['site_name']})", "detail": eq_label}
-                )
-            except APIError as e:
-                errors.append(f"Deployment at '{sl['name']}': {e.message}")
+        for eq_label in _sl_equipment_selection(sl["id"]):
+            eq_id = resolve_id(eq_label, eq_opts)
+            if eq_id is not None:
+                try:
+                    create_campaign_deployment(
+                        campaign_id,
+                        {
+                            "equipment_id": eq_id,
+                            "sampling_point_id": sl["id"],
+                        },
+                    )
+                    created.append(
+                        {"label": f"Deployment at {sl['name']} ({sl['site_name']})", "detail": eq_label}
+                    )
+                except APIError as e:
+                    errors.append(f"Deployment '{eq_label}' at '{sl['name']}': {explain(e, action='created')}")
 
     return created, errors
 
