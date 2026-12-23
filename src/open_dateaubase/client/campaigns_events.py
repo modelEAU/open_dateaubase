@@ -245,3 +245,74 @@ class DatasetsResource(_Resource):
 
     def unshare(self, dataset_id: int, org_id: int) -> None:
         self._request("DELETE", f"/datasets/{dataset_id}/shares/{org_id}")
+
+
+class ImportRecipesResource(_Resource):
+    """Portable ImportRecipe CRUD, cross-org sharing, and JSON export/import."""
+
+    def list(
+        self,
+        *,
+        target_kind: str | None = None,
+        visibility: str | None = None,
+    ) -> list[dict[str, Any]]:
+        params = {
+            k: v
+            for k, v in {"target_kind": target_kind, "visibility": visibility}.items()
+            if v is not None
+        }
+        return self._request("GET", "/import-recipes", params=params or None)
+
+    def get(self, recipe_id: int) -> dict[str, Any]:
+        return self._request("GET", f"/import-recipes/{recipe_id}")
+
+    def create(self, data: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/import-recipes", json=data)
+
+    def update(self, recipe_id: int, data: dict[str, Any]) -> dict[str, Any]:
+        return self._request("PATCH", f"/import-recipes/{recipe_id}", json=data)
+
+    def delete(self, recipe_id: int) -> None:
+        self._request("DELETE", f"/import-recipes/{recipe_id}")
+
+    def share(self, recipe_id: int, org_id: int) -> dict[str, Any]:
+        return self._request("PUT", f"/import-recipes/{recipe_id}/shares/{org_id}")
+
+    def unshare(self, recipe_id: int, org_id: int) -> None:
+        self._request("DELETE", f"/import-recipes/{recipe_id}/shares/{org_id}")
+
+    def export_json(self, recipe_id: int) -> dict[str, Any]:
+        return self._request("GET", f"/import-recipes/{recipe_id}/export")
+
+    def import_json(self, data: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/import-recipes/import", json=data)
+
+
+class CampaignWorkbooksResource(_Resource):
+    """Campaign-owned ImportWorkbooks (shared across members of a campaign)."""
+
+    def list(self, campaign_id: int) -> list[dict[str, Any]]:
+        return self._request("GET", f"/campaigns/{campaign_id}/workbooks")
+
+    def get(self, campaign_id: int, workbook_id: int) -> dict[str, Any]:
+        return self._request("GET", f"/campaigns/{campaign_id}/workbooks/{workbook_id}")
+
+    def create(self, campaign_id: int, data: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", f"/campaigns/{campaign_id}/workbooks", json=data)
+
+    def update(
+        self, campaign_id: int, workbook_id: int, data: dict[str, Any]
+    ) -> dict[str, Any]:
+        return self._request(
+            "PATCH", f"/campaigns/{campaign_id}/workbooks/{workbook_id}", json=data
+        )
+
+    def record_commits(
+        self, campaign_id: int, workbook_id: int, data: dict[str, Any]
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST", f"/campaigns/{campaign_id}/workbooks/{workbook_id}/commits", json=data
+        )
+
+    def delete(self, campaign_id: int, workbook_id: int) -> None:
+        self._request("DELETE", f"/campaigns/{campaign_id}/workbooks/{workbook_id}")

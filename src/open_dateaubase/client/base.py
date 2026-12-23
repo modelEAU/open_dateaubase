@@ -8,9 +8,11 @@ import httpx
 
 from .campaigns_events import (
     CalibrationResource,
+    CampaignWorkbooksResource,
     CampaignsResource,
     DatasetsResource,
     EventsResource,
+    ImportRecipesResource,
 )
 from .core import (
     AdminResource,
@@ -72,6 +74,8 @@ class ClientResources:
         self.events = EventsResource(requester)
         self.calibration = CalibrationResource(requester)
         self.datasets = DatasetsResource(requester)
+        self.import_recipes = ImportRecipesResource(requester)
+        self.campaign_workbooks = CampaignWorkbooksResource(requester)
         self.lookups = LookupsResource(requester)
         self.convert = ConvertResource(requester)
 

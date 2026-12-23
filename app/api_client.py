@@ -1959,3 +1959,85 @@ def get_channel_calibration_history(
 ) -> dict:
     """Calibration, cleaning and validation history of a channel."""
     return _api.calibration.get_channel_history(channel_id, start=start, end=end)
+
+
+# ---------------------------------------------------------------------------
+# Import Recipes & Campaign Workbooks (Wave 4 Track 3)
+# ---------------------------------------------------------------------------
+
+
+def list_import_recipes(
+    *, target_kind: str | None = None, visibility: str | None = None
+) -> list[dict]:
+    """List portable import recipes visible to the caller's organization."""
+    return _api.import_recipes.list(target_kind=target_kind, visibility=visibility)
+
+
+def get_import_recipe(recipe_id: int) -> dict:
+    """Return a single visible import recipe."""
+    return _api.import_recipes.get(recipe_id)
+
+
+def create_import_recipe(data: dict) -> dict:
+    """Create a portable import recipe."""
+    return _api.import_recipes.create(data)
+
+
+def update_import_recipe(recipe_id: int, data: dict) -> dict:
+    """Update an owned import recipe."""
+    return _api.import_recipes.update(recipe_id, data)
+
+
+def delete_import_recipe(recipe_id: int) -> None:
+    """Delete an owned import recipe."""
+    return _api.import_recipes.delete(recipe_id)
+
+
+def share_import_recipe(recipe_id: int, org_id: int) -> dict:
+    """Share a portable import recipe read-only with another organization."""
+    return _api.import_recipes.share(recipe_id, org_id)
+
+
+def unshare_import_recipe(recipe_id: int, org_id: int) -> None:
+    """Revoke an organization's access to a shared import recipe."""
+    return _api.import_recipes.unshare(recipe_id, org_id)
+
+
+def export_import_recipe(recipe_id: int) -> dict:
+    """Export a stripped portable recipe JSON (zero org/entity IDs)."""
+    return _api.import_recipes.export_json(recipe_id)
+
+
+def import_recipe_from_json(data: dict) -> dict:
+    """Import a portable recipe JSON envelope into the current organization."""
+    return _api.import_recipes.import_json(data)
+
+
+def list_campaign_workbooks(campaign_id: int) -> list[dict]:
+    """List all workbooks owned by a campaign."""
+    return _api.campaign_workbooks.list(campaign_id)
+
+
+def get_campaign_workbook(campaign_id: int, workbook_id: int) -> dict:
+    """Return a single campaign workbook."""
+    return _api.campaign_workbooks.get(campaign_id, workbook_id)
+
+
+def create_campaign_workbook(campaign_id: int, data: dict) -> dict:
+    """Create a campaign workbook (optionally instantiated from a portable recipe)."""
+    return _api.campaign_workbooks.create(campaign_id, data)
+
+
+def update_campaign_workbook(campaign_id: int, workbook_id: int, data: dict) -> dict:
+    """Update a campaign workbook's structure, bindings, or metadata."""
+    return _api.campaign_workbooks.update(campaign_id, workbook_id, data)
+
+
+def record_workbook_commits(campaign_id: int, workbook_id: int, data: dict) -> dict:
+    """Merge committed row hashes into a campaign workbook's sync ledger."""
+    return _api.campaign_workbooks.record_commits(campaign_id, workbook_id, data)
+
+
+def delete_campaign_workbook(campaign_id: int, workbook_id: int) -> None:
+    """Delete a campaign workbook."""
+    return _api.campaign_workbooks.delete(campaign_id, workbook_id)
