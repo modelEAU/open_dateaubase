@@ -1,6 +1,6 @@
 """Request-timing middleware — emits one JSON line per request to stdout.
 
-Vector tails the NSSM-captured stdout log, detects lines starting with '{'
+Vector tails the service's stdout log, detects lines starting with '{'
 as JSON records, and hoists duration_ms / status / method / uri / level as
 queryable columns in the OpenObserve dashboards.
 
@@ -22,7 +22,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 
-# Liveness/readiness paths — hit on a timer by Docker/nginx, carry no signal.
+# Liveness/readiness paths — hit on a timer by Docker or the deploy, carry no signal.
 _SKIP_PATHS = frozenset({"/", "/api/v1/health"})
 
 

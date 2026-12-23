@@ -31,6 +31,15 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen --all-extras
 
+      - name: Install Caddy, for the proxy's tests
+        env:
+          CADDY_VERSION: 2.11.9
+          CADDY_SHA256: 5b8cb7faf8726a2028ad96a66e54e6e81e8f361bc6175e5d22bbd997cc5177fb
+        run: |
+          curl -fsSL -o /tmp/caddy.tar.gz "https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_amd64.tar.gz"
+          echo "$CADDY_SHA256  /tmp/caddy.tar.gz" | sha256sum --check
+          sudo tar -xzf /tmp/caddy.tar.gz -C /usr/local/bin caddy
+
       - name: Run unit, contract, and app tests
         run: uv run pytest -m "not db and not tenancy and not browser and not postgres" --strict-markers --tb=short -q
 
@@ -295,6 +304,24 @@ jobs:
 
       - name: Run unit, contract, and app tests
         run: uv run pytest -m "not db and not tenancy and not browser and not postgres" --strict-markers --tb=short -q
+
+  windows-deploy:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Deploy, check what it left on the machine, uninstall
+        shell: pwsh
+        run: ./tests/windows/Test-Deployment.ps1
+
+      - name: Show the logs
+        if: failure()
+        shell: pwsh
+        run: Get-ChildItem C:\Logs -Recurse -File | Where-Object Length | ForEach-Object { "== $_"; Get-Content $_ -Tail 40 }
 
   postgres-ddl-validation:
     runs-on: ubuntu-latest

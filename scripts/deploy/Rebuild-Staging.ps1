@@ -24,7 +24,7 @@
          the ingest moment).
 
     Credentials are read from .env.staging, so no secrets go on the command
-    line: DB_ADMIN_USER (default SA) and DB_ADMIN_PASSWORD rebuild the
+    line: DB_ADMIN_USER and DB_ADMIN_PASSWORD rebuild the
     database; DB_USER and DB_PASSWORD are the API's login, created in the
     dateaubase_app role after the migrations; API_SERVICE_TOKEN.
 
@@ -69,7 +69,7 @@ if (-not $Force) {
 $envPath = Join-Path $installDir '.env.staging'
 $envVars = Import-EnvFile -Path $envPath
 
-foreach ($k in 'DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USER', 'DB_PASSWORD', 'DB_ADMIN_PASSWORD') {
+foreach ($k in 'DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USER', 'DB_PASSWORD', 'DB_ADMIN_USER', 'DB_ADMIN_PASSWORD') {
     if (-not $envVars.Contains($k) -or [string]::IsNullOrWhiteSpace($envVars[$k])) {
         throw "$k missing from $envPath"
     }
@@ -85,13 +85,11 @@ $env:DB_TRUST_SERVER_CERT = if ($envVars.Contains('DB_TRUST_SERVER_CERT')) { $en
 $dbMachine      = $envVars['DB_HOST'].Split('\')[0]
 $serverInstance = "$dbMachine,$($envVars['DB_PORT'])"
 $dbName         = $envVars['DB_NAME']
-$dbUser         = if ($envVars.Contains('DB_ADMIN_USER') -and $envVars['DB_ADMIN_USER']) { $envVars['DB_ADMIN_USER'] } else { 'SA' }
+$dbUser         = $envVars['DB_ADMIN_USER']
 $dbPassword     = $envVars['DB_ADMIN_PASSWORD']
 $apiLogin       = $envVars['DB_USER']
 $apiPassword    = $envVars['DB_PASSWORD']
 
-$nssm = Find-Nssm
-if (-not $nssm) { throw "nssm.exe not found." }
 $sqlcmd = Find-SqlCmd
 if (-not $sqlcmd) { throw "sqlcmd.exe not found." }
 
@@ -107,8 +105,8 @@ Write-Step "Rebuild target: $dbName on $serverInstance" -Success
 # ---------------------------------------------------------------------------
 
 Write-Step "Stopping services..."
-Stop-ManagedService -NssmExe $nssm -ServiceName $SVC_APP
-Stop-ManagedService -NssmExe $nssm -ServiceName $SVC_API
+Stop-ManagedService -ServiceName $SVC_APP
+Stop-ManagedService -ServiceName $SVC_API
 
 # ---------------------------------------------------------------------------
 # 2. Drop + recreate the database from the regenerated baseline
@@ -145,8 +143,8 @@ if ($LASTEXITCODE -ne 0) { throw "Run-Migrations.ps1 failed (exit $LASTEXITCODE)
 # ---------------------------------------------------------------------------
 
 Write-Step "Starting services..."
-Start-ManagedService -NssmExe $nssm -ServiceName $SVC_API
-Start-ManagedService -NssmExe $nssm -ServiceName $SVC_APP
+Start-ManagedService -ServiceName $SVC_API
+Start-ManagedService -ServiceName $SVC_APP
 Assert-ServiceHealthy -Url $apiHealth -TimeoutSec 60
 
 if ($SkipImporter) {
@@ -184,8 +182,7 @@ if ($state -eq 'Running') {
 # ---------------------------------------------------------------------------
 
 Write-Step "Running reconcile_pileaute.py (master data + process units + sampling locations)..."
-$uv = Find-Uv
-if (-not $uv) { throw "uv.exe not found." }
+$uv = Install-PinnedTool -Name uv -InstallDir $installDir
 & $uv run --isolated --with openpyxl python C:\source\pileaute-ops\reconcile_pileaute.py
 if ($LASTEXITCODE -ne 0) { throw "reconcile_pileaute.py failed (exit $LASTEXITCODE)." }
 

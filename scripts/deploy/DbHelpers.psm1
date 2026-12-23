@@ -84,11 +84,11 @@ function Resolve-SqlCredentials {
     #>
     param(
         [switch]$WindowsAuth,
-        [string]$DbUser     = 'SA',
+        [string]$DbUser     = '',
         [string]$DbPassword = ''
     )
-    if (-not $WindowsAuth -and -not $DbPassword) {
-        throw 'Provide -DbPassword or use -WindowsAuth for Windows Integrated Authentication.'
+    if (-not $WindowsAuth -and -not ($DbUser -and $DbPassword)) {
+        throw 'Use -WindowsAuth to connect as yourself, or give both -DbUser and -DbPassword.'
     }
     return @{
         User     = if ($WindowsAuth) { '' } else { $DbUser }
@@ -126,19 +126,40 @@ function Get-SqlCmdArgs {
     param(
         [string]$ServerInstance,
         [string]$DatabaseName   = 'master',
-        [string]$DbUser         = '',
-        [string]$DbPassword     = ''
+        [string]$DbUser         = ''
     )
     # -N asks for encryption, which only the newer sqlcmds do by default; -C skips
     # verifying the certificate.
     $cmdArgs = @('-S', $ServerInstance, '-d', $DatabaseName, '-b', '-V', '1', '-N')
     if ($env:DB_TRUST_SERVER_CERT -eq 'yes') { $cmdArgs += '-C' }
     if ($DbUser) {
-        $cmdArgs += @('-U', $DbUser, '-P', $DbPassword)
+        $cmdArgs += @('-U', $DbUser)   # Invoke-SqlCmdExe supplies the password
     } else {
         $cmdArgs += '-E'   # Windows Authentication
     }
     return $cmdArgs
+}
+
+function Invoke-SqlCmdExe {
+    <#
+    .SYNOPSIS
+        Runs sqlcmd and returns its output; $LASTEXITCODE holds its exit code.
+        The password goes through the environment variable sqlcmd reads it from,
+        because any user can see a process's command line.
+    #>
+    param(
+        [string]$SqlCmdExe,
+        [string[]]$Arguments,
+        [string]$DbPassword = ''
+    )
+    $previous = $env:SQLCMDPASSWORD
+    # An empty value removes the variable, which Windows Authentication needs.
+    $env:SQLCMDPASSWORD = $DbPassword
+    try {
+        & $SqlCmdExe @Arguments 2>&1
+    } finally {
+        $env:SQLCMDPASSWORD = $previous
+    }
 }
 
 function Test-DatabaseConnection {
@@ -155,9 +176,9 @@ function Test-DatabaseConnection {
         [int]$MaxAttempts   = 5,
         [int]$DelaySeconds  = 5
     )
-    $baseArgs = Get-SqlCmdArgs -ServerInstance $ServerInstance -DbUser $DbUser -DbPassword $DbPassword
+    $baseArgs = Get-SqlCmdArgs -ServerInstance $ServerInstance -DbUser $DbUser
     for ($i = 1; $i -le $MaxAttempts; $i++) {
-        $output = & $SqlCmdExe @baseArgs -Q 'SELECT 1 AS connected' 2>&1
+        $output = Invoke-SqlCmdExe $SqlCmdExe ($baseArgs + @('-Q', 'SELECT 1 AS connected')) $DbPassword
         if ($LASTEXITCODE -eq 0) {
             Write-DbStep "Connected to '$ServerInstance'." -Success
             return
@@ -180,10 +201,10 @@ function Test-DatabaseExists {
         [string]$DbUser     = '',
         [string]$DbPassword = ''
     )
-    $baseArgs  = Get-SqlCmdArgs -ServerInstance $ServerInstance -DbUser $DbUser -DbPassword $DbPassword
+    $baseArgs  = Get-SqlCmdArgs -ServerInstance $ServerInstance -DbUser $DbUser
     $safeName  = $DatabaseName.Replace("'", "''")
     $query     = "SELECT name FROM sys.databases WHERE name = N'$safeName'"
-    $output    = & $SqlCmdExe @baseArgs -Q $query -h -1 2>&1 | Where-Object { $_ -match '\S' }
+    $output    = Invoke-SqlCmdExe $SqlCmdExe ($baseArgs + @('-Q', $query, '-h', '-1')) $DbPassword | Where-Object { $_ -match '\S' }
     return ($output -join '' -match [regex]::Escape($DatabaseName))
 }
 
@@ -265,9 +286,9 @@ function Invoke-SqlScript {
         }
 
         $baseArgs = Get-SqlCmdArgs -ServerInstance $ServerInstance -DatabaseName $DatabaseName `
-                                   -DbUser $DbUser -DbPassword $DbPassword
+                                   -DbUser $DbUser
         if ($Variables.Count -gt 0) { $baseArgs += '-x' }
-        $output = & $SqlCmdExe @baseArgs -i $scriptToRun 2>&1
+        $output = Invoke-SqlCmdExe $SqlCmdExe ($baseArgs + @('-i', $scriptToRun)) $DbPassword
         if ($LASTEXITCODE -ne 0) {
             $msg = $output | Out-String
             throw "Script '$label' failed (exit $LASTEXITCODE):`n$msg"
@@ -292,8 +313,8 @@ function Invoke-SqlQuery {
         [string]$DbPassword = ''
     )
     $baseArgs = Get-SqlCmdArgs -ServerInstance $ServerInstance -DatabaseName $DatabaseName `
-                               -DbUser $DbUser -DbPassword $DbPassword
-    $output = & $SqlCmdExe @baseArgs -Q $Query -h -1 2>&1
+                               -DbUser $DbUser
+    $output = Invoke-SqlCmdExe $SqlCmdExe ($baseArgs + @('-Q', $Query, '-h', '-1')) $DbPassword
     if ($LASTEXITCODE -ne 0) {
         $msg = $output | Out-String
         throw "Query failed (exit $LASTEXITCODE):`n$msg"

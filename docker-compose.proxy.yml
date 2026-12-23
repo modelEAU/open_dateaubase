@@ -1,0 +1,49 @@
+# Serves the stack to other machines over HTTPS, with the reverse proxy and the
+# Caddyfile the Windows deploy uses.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.proxy.yml up -d
+#
+# Set PROXY_NAMES and APP_PUBLIC_URL in .env first (docs/operations/docker-deployment.md).
+services:
+  proxy:
+    image: caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+    container_name: ${COMPOSE_PROJECT_NAME:-open_dateaubase}_proxy
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile"]
+    ports:
+      - "${PROXY_HTTPS_PORT:-443}:${PROXY_HTTPS_PORT:-443}"
+      - "${PROXY_HTTP_PORT:-80}:${PROXY_HTTP_PORT:-80}"
+    environment:
+      PROXY_NAMES: ${PROXY_NAMES:?Set PROXY_NAMES in .env}
+      PROXY_TLS: ${PROXY_TLS:-internal}
+      PROXY_HTTPS_PORT: ${PROXY_HTTPS_PORT:-443}
+      PROXY_HTTP_PORT: ${PROXY_HTTP_PORT:-80}
+      PROXY_API: api:8000
+      PROXY_APP: app:8501
+      PROXY_DATA_DIR: /data/caddy
+      PROXY_DOCS_DIR: /srv/docs   # empty: the docs service stays on this machine
+    volumes:
+      - ./scripts/deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./data/certs:/certs:ro
+      - caddy_data:/data
+    depends_on:
+      app:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--no-check-certificate", "-O", "/dev/null", "https://127.0.0.1:${PROXY_HTTPS_PORT:-443}/_stcore/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
+
+  app:
+    environment:
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:?Set APP_PUBLIC_URL in .env}
+
+volumes:
+  caddy_data:

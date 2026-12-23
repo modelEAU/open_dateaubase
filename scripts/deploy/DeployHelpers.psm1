@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+#Requires -Version 7.0
 <#
 .SYNOPSIS
     Helper functions for deploying open_datEAUbase on Windows Server.
@@ -72,629 +72,486 @@ function Import-EnvFile {
 }
 
 # ---------------------------------------------------------------------------
+# Pinned downloads
+# ---------------------------------------------------------------------------
+
+# Every program the deploy downloads. To update one, change its version, URL and
+# hash together; take the hash from the publisher's release page, not from the
+# downloaded file. A new version installs next to the old one, in its own folder.
+$script:PinnedTools = @{
+    uv = @{
+        Version = '0.14.0'
+        Url     = 'https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-pc-windows-msvc.zip'
+        Sha256  = '4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f'
+        Exe     = 'uv.exe'
+    }
+    winsw = @{
+        Version = '2.15.0'
+        Url     = 'https://github.com/winsw/winsw/releases/download/v2.15.0/WinSW-x64.exe'
+        Sha256  = '224bc2a25e9a7897cd465fa77e1e042d8fe317e48ab45c6f8ae1f15452f8f99a'
+        Exe     = 'WinSW-x64.exe'
+    }
+    # The version docker-compose.proxy.yml runs.
+    caddy = @{
+        Version = '2.11.9'
+        Url     = 'https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_windows_amd64.zip'
+        Sha256  = 'ad93112d335ee687100c4c9f11bced16ca590377976b7fe7883882b9e797e472'
+        Exe     = 'caddy.exe'
+    }
+    # OpenObserve and Vector: the versions docker-compose.logs.yml runs.
+    openobserve = @{
+        Version = '1.2.0'
+        Url     = 'https://downloads.openobserve.ai/releases/openobserve/v1.2.0/openobserve-v1.2.0-windows-amd64.zip'
+        Sha256  = 'f27726426cd3ccb8a2a4ab98ef35293da15b66dd0c401d89af082c940bb195b7'
+        Exe     = 'openobserve.exe'
+    }
+    vector = @{
+        Version = '0.64.0'
+        Url     = 'https://github.com/vectordotdev/vector/releases/download/v0.64.0/vector-0.64.0-x86_64-pc-windows-msvc.zip'
+        Sha256  = '2f15d4b588d7e829bcfca3c3a249ad99051dea35e334f7a60e3b11f2c1905639'
+        Exe     = 'vector.exe'
+    }
+}
+
+function Install-PinnedTool {
+    <#
+    .SYNOPSIS
+        Returns the path of a program in $script:PinnedTools, downloading it to
+        <InstallDir>\tools\<name>\<version> (or -DestDir) if it isn't there yet.
+        A download whose SHA-256 differs from the pinned one is never installed.
+    #>
+    param(
+        [Parameter(Mandatory)] [string]$Name,
+        [Parameter(Mandatory)] [string]$InstallDir,
+        [string]$DestDir = ''
+    )
+    $tool = $script:PinnedTools[$Name]
+    if (-not $tool) { throw "No pinned download is defined for '$Name'." }
+    if (-not $DestDir) { $DestDir = Join-Path $InstallDir "tools\$Name\$($tool.Version)" }
+    $exe = Join-Path $DestDir $tool.Exe
+    if (Test-Path $exe) { return $exe }
+
+    Write-Step "Downloading $Name $($tool.Version)..."
+    $work = Join-Path ([IO.Path]::GetTempPath()) "open_dateaubase-$(New-Guid)"
+    New-Item -ItemType Directory -Path $work | Out-Null
+    try {
+        $file = Join-Path $work ([IO.Path]::GetFileName($tool.Url))
+        Invoke-WithRetry { Invoke-WebRequest -Uri $tool.Url -OutFile $file -UseBasicParsing }
+        $actual = (Get-FileHash -Path $file -Algorithm SHA256).Hash
+        if ($actual -ne $tool.Sha256) {
+            throw "The download of $Name $($tool.Version) does not match its pinned SHA-256 and was not installed. Expected $($tool.Sha256), got $actual."
+        }
+        if ($file.EndsWith('.zip')) {
+            $extracted = Join-Path $work 'extracted'
+            Expand-Archive -Path $file -DestinationPath $extracted
+            $source = (Get-ChildItem $extracted -Recurse -Filter $tool.Exe | Select-Object -First 1).DirectoryName
+        } else {
+            $source = $work
+        }
+        New-Item -ItemType Directory -Path $DestDir -Force | Out-Null
+        Copy-Item (Join-Path $source '*') -Destination $DestDir -Recurse -Force
+    } finally {
+        Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    Write-Step "$Name $($tool.Version) installed: $exe" -Success
+    return $exe
+}
+
+# ---------------------------------------------------------------------------
+# Accounts and permissions
+# ---------------------------------------------------------------------------
+
+function Get-ServiceSid {
+    <#
+    .SYNOPSIS
+        The SID of NT SERVICE\<ServiceName>, the account Windows keeps for that
+        service. It follows from the name, so it exists before the service does.
+    #>
+    param([Parameter(Mandatory)] [string]$ServiceName)
+    $output = & sc.exe showsid $ServiceName | Out-String
+    if ($output -notmatch 'S-1-5-80(-\d+){5}') { throw "Windows gave no SID for service '$ServiceName': $output" }
+    return $Matches[0]
+}
+
+function Get-TaskSid {
+    <#
+    .SYNOPSIS
+        The SID a scheduled task in the root folder carries besides its account's,
+        which tells it apart from everything else that runs as NETWORK SERVICE. It
+        follows from the name, so it exists before the task does.
+    #>
+    param([Parameter(Mandatory)] [string]$TaskName)
+    # The same hash as a service's SID. 'schtasks /showsid' would give it too, but
+    # refuses a name with a hyphen.
+    $hash  = [System.Security.Cryptography.SHA1]::HashData([Text.Encoding]::Unicode.GetBytes($TaskName.ToUpperInvariant()))
+    $parts = 0..4 | ForEach-Object { [BitConverter]::ToUInt32($hash, $_ * 4) }
+    return "S-1-5-87-$($parts -join '-')"
+}
+
+function Set-PathAccess {
+    <#
+    .SYNOPSIS
+        Restricts a file or folder to SYSTEM and Administrators (full control) and
+        the SIDs in -Read and -Modify. Permissions inherited from the parent folder
+        are dropped; what is inside a folder inherits these.
+    #>
+    param(
+        [Parameter(Mandatory)] [string]$Path,
+        [string[]]$Read   = @(),
+        [string[]]$Modify = @(),
+        [switch]$UsersCanRead
+    )
+    $item = Get-Item -LiteralPath $Path -Force
+    if ($item.PSIsContainer) {
+        $acl     = New-Object System.Security.AccessControl.DirectorySecurity
+        $inherit = 'ContainerInherit,ObjectInherit'
+    } else {
+        $acl     = New-Object System.Security.AccessControl.FileSecurity
+        $inherit = 'None'
+    }
+    $acl.SetAccessRuleProtection($true, $false)
+
+    # Well-known SIDs, because the account names are translated on a localized Windows.
+    $grants = @(
+        @{ Sid = 'S-1-5-18';     Rights = 'FullControl' }
+        @{ Sid = 'S-1-5-32-544'; Rights = 'FullControl' }
+    )
+    if ($UsersCanRead) { $grants += @{ Sid = 'S-1-5-32-545'; Rights = 'ReadAndExecute' } }
+    foreach ($sid in $Read)   { $grants += @{ Sid = $sid; Rights = 'ReadAndExecute' } }
+    foreach ($sid in $Modify) { $grants += @{ Sid = $sid; Rights = 'Modify' } }
+    foreach ($grant in $grants) {
+        $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
+            [System.Security.Principal.SecurityIdentifier]$grant.Sid, $grant.Rights, $inherit, 'None', 'Allow')))
+    }
+    [System.IO.FileSystemAclExtensions]::SetAccessControl($item, $acl)
+}
+
+function Grant-PathRead {
+    <#
+    .SYNOPSIS
+        Lets a SID read a file or folder this deploy does not own, and leaves its
+        other permissions alone.
+    #>
+    param(
+        [Parameter(Mandatory)] [string]$Path,
+        [Parameter(Mandatory)] [string]$Sid
+    )
+    $item     = Get-Item -LiteralPath $Path -Force
+    $acl      = [System.IO.FileSystemAclExtensions]::GetAccessControl($item, 'Access')
+    $identity = [System.Security.Principal.SecurityIdentifier]$Sid
+    # Changing a folder's permissions rewrites those of every file in it, so do it once.
+    $rules = $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
+    if ($rules | Where-Object IdentityReference -eq $identity) { return }
+    $inherit  = if ($item.PSIsContainer) { 'ContainerInherit,ObjectInherit' } else { 'None' }
+    $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
+        $identity, 'ReadAndExecute', $inherit, 'None', 'Allow')))
+    [System.IO.FileSystemAclExtensions]::SetAccessControl($item, $acl)
+}
+
+function Grant-ImporterAccess {
+    <#
+    .SYNOPSIS
+        Lets the importer read its configuration and the local files it names. A
+        credentials file is closed to everyone but SYSTEM, Administrators and
+        -CredentialsReaders. Network paths are listed, not changed.
+    #>
+    param(
+        [Parameter(Mandatory)] [string]$PythonExe,
+        [Parameter(Mandatory)] [string]$InstallDir,
+        [Parameter(Mandatory)] [string]$ImporterConfig,
+        [Parameter(Mandatory)] [string]$Sid,
+        # Both environments may name the same credentials file.
+        [Parameter(Mandatory)] [string[]]$CredentialsReaders
+    )
+    $configFlag = if (Test-Path $ImporterConfig -PathType Container) { '--config-dir' } else { '--config' }
+    $json = & $PythonExe -m table_import paths $configFlag $ImporterConfig
+    if ($LASTEXITCODE -ne 0) { throw "The importer cannot read its configuration $ImporterConfig (exit $LASTEXITCODE)." }
+    $paths = $json | ConvertFrom-Json
+
+    Grant-PathRead -Path $ImporterConfig -Sid $Sid
+    foreach ($kind in 'data', 'credentials') {
+        foreach ($named in $paths.$kind) {
+            # The importer runs in InstallDir, where a relative path starts.
+            $path = [IO.Path]::GetFullPath($named, (Resolve-Path $InstallDir).Path)
+            if ($path.StartsWith('\\') -or ([IO.DriveInfo]::new($path)).DriveType -eq 'Network') {
+                Write-Step "$path is on the network: check that this computer's account ($env:COMPUTERNAME`$) can read it." -Warn
+            } elseif (-not (Test-Path -LiteralPath $path)) {
+                Write-Step "The importer's configuration names $path, which does not exist. Run the deploy again once it does." -Warn
+            } elseif ($kind -eq 'credentials') {
+                Set-PathAccess -Path $path -Read $CredentialsReaders
+            } else {
+                Grant-PathRead -Path $path -Sid $Sid
+            }
+        }
+    }
+}
+
+function New-RandomPassword {
+    <#
+    .SYNOPSIS
+        A 32-character password from the operating system's cryptographic random
+        generator. The suffix satisfies rules that ask for every character class.
+    #>
+    $bytes = [byte[]]::new(21)
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+    return [Convert]::ToBase64String($bytes).Replace('+', '-').Replace('/', '_') + '!aA9'
+}
+
+# ---------------------------------------------------------------------------
 # uv
 # ---------------------------------------------------------------------------
 
-function Find-Uv {
-    param([string]$UvPath = '')
-    $candidates = @(
-        $UvPath,
-        (Get-Command uv -ErrorAction SilentlyContinue)?.Source,
-        "$env:USERPROFILE\.cargo\bin\uv.exe",
-        "$env:LOCALAPPDATA\uv\uv.exe",
-        "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\astral-sh.uv_Microsoft.Winget.Source_*\uv.exe"
-    ) | Where-Object { $_ -and (Test-Path $_) }
-    # @(...) keeps array context so a lone candidate isn't indexed char-wise.
-    if ($candidates) { return @($candidates)[0] }
-    return $null
-}
-
-function Install-Uv {
-    Write-Step 'Installing uv via winget...'
-    $winget = Get-Command winget -ErrorAction SilentlyContinue
-    if ($winget) {
-        # Pipe to Out-Null: winget's console output must not leak into the
-        # function's output stream, or it pollutes the returned path.
-        & winget install astral-sh.uv --silent --accept-package-agreements --accept-source-agreements 2>&1 | Out-Null
-        $uv = Find-Uv
-        if ($uv) { return $uv }
-    }
-    Write-Step 'winget not available or uv not found after winget; trying PowerShell installer...' -Warn
-    # Ensure TLS 1.2 for corporate proxies
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    Invoke-Expression (Invoke-WebRequest -UseBasicParsing https://astral.sh/uv/install.ps1).Content
-    # Refresh PATH from registry
-    $machinePath = [Environment]::GetEnvironmentVariable('PATH', 'Machine')
-    $userPath    = [Environment]::GetEnvironmentVariable('PATH', 'User')
-    $env:PATH    = "$userPath;$machinePath"
-    $uv = Find-Uv
-    if (-not $uv) { throw 'uv installation failed. Install manually from https://docs.astral.sh/uv/' }
-    return $uv
-}
-
-function Assert-PythonVersion {
-    param([string]$UvExe, [string]$InstallDir)
-    Write-Step 'Checking Python 3.13...'
-    Push-Location $InstallDir
-    try {
-        $list = & $UvExe python list 2>&1 | Out-String
-        if ($list -notmatch '3\.13') {
-            Write-Step 'Python 3.13 not found; installing via uv...'
-            & $UvExe python install '3.13'
-        } else {
-            Write-Step 'Python 3.13 available.' -Success
-        }
-    } finally {
-        Pop-Location
-    }
-}
-
 function Invoke-UvSync {
-    param([string]$UvExe, [string]$InstallDir)
+    <#
+    .SYNOPSIS
+        Installs Python and the dependencies in <InstallDir>\.venv, and returns the
+        path of its python.exe.
+
+        Python goes under <InstallDir>\tools and packages are copied, not linked to
+        uv's cache: both would otherwise stay in the profile of the administrator who
+        deploys, which the services cannot read.
+    #>
+    param([string]$UvExe, [string]$InstallDir, [switch]$WithDocs)
     Write-Step 'Running uv sync (api + app extras; importer workspace member)...'
+    $venv      = Join-Path $InstallDir '.venv'
+    $pythonDir = Join-Path $InstallDir 'tools\python'
+
+    # An earlier version's .venv uses a Python from elsewhere. Both environments may
+    # share it, so stop whatever runs from it while it is replaced.
+    $stopped = @()
+    $config  = Join-Path $venv 'pyvenv.cfg'
+    if ((Test-Path $venv) -and -not ((Test-Path $config) -and (Get-Content $config -Raw).Contains("home = $pythonDir\", 'OrdinalIgnoreCase'))) {
+        Write-Step "Replacing $venv, whose Python the services could not read..."
+        $stopped = @(Get-Service 'OpenDateaubase-*-API', 'OpenDateaubase-*-App' | Where-Object Status -eq 'Running')
+        $stopped | ForEach-Object { Stop-ManagedService -ServiceName $_.Name }
+        Get-ScheduledTask 'OpenDateaubase-*-Importer' -ErrorAction SilentlyContinue | Stop-ScheduledTask
+        Invoke-WithRetry { Remove-Item $venv -Recurse -Force }
+    }
+
+    $uvSettings = @{
+        UV_PYTHON_INSTALL_DIR = $pythonDir
+        UV_PYTHON_PREFERENCE  = 'only-managed'
+        UV_LINK_MODE          = 'copy'
+        # The services cannot write the compiled files themselves.
+        UV_COMPILE_BYTECODE   = '1'
+    }
+    $previous = @{}
+    foreach ($name in $uvSettings.Keys) {
+        $previous[$name] = [Environment]::GetEnvironmentVariable($name)
+        [Environment]::SetEnvironmentVariable($name, $uvSettings[$name])
+    }
+    # --frozen installs exactly what uv.lock lists.
+    $syncArgs = @('sync', '--frozen', '--no-dev', '--all-packages', '--extra', 'api', '--extra', 'app')
+    if ($WithDocs) { $syncArgs += @('--group', 'docs') }
     Push-Location $InstallDir
     try {
-        & $UvExe sync --all-packages --extra api --extra app
+        & $UvExe @syncArgs | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "uv sync exited with code $LASTEXITCODE" }
     } finally {
         Pop-Location
+        foreach ($name in $previous.Keys) { [Environment]::SetEnvironmentVariable($name, $previous[$name]) }
     }
+    $stopped | ForEach-Object { Start-ManagedService -ServiceName $_.Name }
     Write-Step 'uv sync complete.' -Success
+    return Join-Path $venv 'Scripts\python.exe'
 }
 
 # ---------------------------------------------------------------------------
-# NSSM
+# Windows services (WinSW)
 # ---------------------------------------------------------------------------
 
-function Find-Nssm {
-    param([string]$NssmPath = '', [string]$InstallDir = '')
-    $candidates = @(
-        $NssmPath,
-        (Get-Command nssm -ErrorAction SilentlyContinue)?.Source,
-        "$InstallDir\tools\nssm\nssm.exe",
-        'C:\nssm\nssm.exe',
-        "$env:ProgramFiles\NSSM\nssm.exe"
-    ) | Where-Object { $_ -and (Test-Path $_) }
-    # @(...) keeps array context so a lone candidate isn't indexed char-wise.
-    if ($candidates) { return @($candidates)[0] }
-    return $null
-}
-
-function Install-Nssm {
-    param([string]$InstallDir)
-    Write-Step 'Installing NSSM via winget...'
-    $winget = Get-Command winget -ErrorAction SilentlyContinue
-    if ($winget) {
-        # Pipe to Out-Null: winget's console output must not leak into the
-        # function's output stream, or it pollutes the returned path.
-        & winget install NSSM.NSSM --silent --accept-package-agreements --accept-source-agreements 2>&1 | Out-Null
-        $nssm = Find-Nssm -InstallDir $InstallDir
-        if ($nssm) { return $nssm }
-    }
-    Write-Step 'winget unavailable or NSSM not found; downloading nssm-2.24...' -Warn
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    $zipUrl  = 'https://nssm.cc/release/nssm-2.24.zip'
-    $zipPath = Join-Path $env:TEMP 'nssm-2.24.zip'
-    $destDir = Join-Path $InstallDir 'tools\nssm'
-    Invoke-WithRetry { Invoke-WebRequest -Uri $zipUrl -OutFile $zipPath -UseBasicParsing }
-    Expand-Archive -Path $zipPath -DestinationPath (Join-Path $env:TEMP 'nssm-extract') -Force
-    New-Item -ItemType Directory -Path $destDir -Force | Out-Null
-    Copy-Item (Join-Path $env:TEMP 'nssm-extract\nssm-2.24\win64\nssm.exe') -Destination $destDir -Force
-    Remove-Item $zipPath, (Join-Path $env:TEMP 'nssm-extract') -Recurse -Force -ErrorAction SilentlyContinue
-    $nssm = Join-Path $destDir 'nssm.exe'
-    if (-not (Test-Path $nssm)) { throw 'NSSM installation failed. Download manually from https://nssm.cc/' }
-    return $nssm
-}
-
-function Test-NssmServiceExists {
-    param([string]$ServiceName)
-    $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
-    return ($null -ne $svc)
-}
-
-function Install-NssmService {
+function Write-ServiceConfig {
     <#
     .SYNOPSIS
-        Installs or fully reconfigures an NSSM-managed Windows service.
+        Writes a service's WinSW configuration file. It holds no secret: pass
+        those in a file, through -EnvironmentFile or the program's own arguments.
     #>
     param(
-        [string]$NssmExe,
-        [string]$ServiceName,
-        [string]$Application,
-        [string]$AppParameters,
-        [string]$AppDirectory,
-        [string]$DisplayName,
-        [string]$Description,
-        [string]$StdoutLog,
-        [string]$StderrLog,
-        [string]$ServiceUser     = 'LocalSystem',
-        [string]$ServicePassword = '',
-        [hashtable]$AppEnvironment = @{}
+        [Parameter(Mandatory)] [string]$Path,
+        [Parameter(Mandatory)] [string]$ServiceName,
+        [Parameter(Mandatory)] [string]$Application,
+        [string]$AppParameters = '',
+        [Parameter(Mandatory)] [string]$AppDirectory,
+        [Parameter(Mandatory)] [string]$DisplayName,
+        [string]$Description = '',
+        [Parameter(Mandatory)] [string]$LogPath,
+        [System.Collections.IDictionary]$AppEnvironment = @{},
+        [string]$EnvironmentFile = ''
     )
+    function Escape([string]$Text) { [Security.SecurityElement]::Escape($Text) }
 
-    $exists = Test-NssmServiceExists -ServiceName $ServiceName
-
-    if ($exists) {
-        Write-Step "Service '$ServiceName' exists — stopping for reconfiguration..."
-        $svcState = (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue)?.Status
-        if ($svcState -eq 'Paused') {
-            Resume-Service -Name $ServiceName -ErrorAction SilentlyContinue
-            Start-Sleep -Seconds 1
-        }
-        & $NssmExe stop $ServiceName confirm 2>&1 | Out-Null
-        Start-Sleep -Seconds 2
-    } else {
-        Write-Step "Installing service '$ServiceName'..."
-        & $NssmExe install $ServiceName $Application $AppParameters
-        if ($LASTEXITCODE -ne 0) { throw "nssm install '$ServiceName' failed." }
+    $optional = @()
+    foreach ($entry in $AppEnvironment.GetEnumerator()) {
+        $optional += "  <env name=`"$(Escape $entry.Key)`" value=`"$(Escape $entry.Value)`" />"
     }
+    if ($EnvironmentFile) { $optional += "  <envFile>$(Escape $EnvironmentFile)</envFile>" }
 
-    # Core config (applied whether new or updated)
-    & $NssmExe set $ServiceName Application   $Application
-    & $NssmExe set $ServiceName AppParameters $AppParameters
-    & $NssmExe set $ServiceName AppDirectory  $AppDirectory
-    & $NssmExe set $ServiceName DisplayName   $DisplayName
-    & $NssmExe set $ServiceName Description   $Description
-    & $NssmExe set $ServiceName Start         SERVICE_AUTO_START
-
-    # Service account
-    if ($ServiceUser -eq 'LocalSystem') {
-        & $NssmExe set $ServiceName ObjectName LocalSystem
-    } else {
-        & $NssmExe set $ServiceName ObjectName $ServiceUser $ServicePassword
-    }
-
-    # Log routing (append mode)
-    & $NssmExe set $ServiceName AppStdout                       $StdoutLog
-    & $NssmExe set $ServiceName AppStderr                       $StderrLog
-    & $NssmExe set $ServiceName AppStdoutCreationDisposition    4
-    & $NssmExe set $ServiceName AppStderrCreationDisposition    4
-
-    # Log rotation at 10 MB, while running
-    & $NssmExe set $ServiceName AppRotateFiles  1
-    & $NssmExe set $ServiceName AppRotateBytes  10485760
-    & $NssmExe set $ServiceName AppRotateOnline 1
-
-    # Restart policy: always restart, 3 s delay, 60 s throttle window
-    & $NssmExe set $ServiceName AppExit         Default Restart
-    & $NssmExe set $ServiceName AppRestartDelay 3000
-    & $NssmExe set $ServiceName AppThrottle     60000
-
-    # Extra environment variables
-    if ($AppEnvironment.Count -gt 0) {
-        $envString = ($AppEnvironment.GetEnumerator() |
-            ForEach-Object { "$($_.Key)=$($_.Value)" }) -join "`n"
-        & $NssmExe set $ServiceName AppEnvironmentExtra $envString
-    }
-
-    Write-Step "Service '$ServiceName' configured." -Success
+    # Output goes to stdout.log and stderr.log (log name + pattern), rolled at 10 MB.
+    $xml = @"
+<?xml version="1.0" encoding="utf-8"?>
+<service>
+  <id>$(Escape $ServiceName)</id>
+  <name>$(Escape $DisplayName)</name>
+  <description>$(Escape $Description)</description>
+  <executable>$(Escape $Application)</executable>
+  <arguments>$(Escape $AppParameters)</arguments>
+  <workingdirectory>$(Escape $AppDirectory)</workingdirectory>
+  <startmode>Automatic</startmode>
+  <onfailure action="restart" delay="10 sec" />
+  <logpath>$(Escape $LogPath)</logpath>
+  <logname>std</logname>
+  <outfilepattern>out.log</outfilepattern>
+  <errfilepattern>err.log</errfilepattern>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>8</keepFiles>
+  </log>
+$($optional -join "`n")
+</service>
+"@
+    Set-Content -Path $Path -Value $xml -Encoding UTF8
 }
 
-function Remove-NssmService {
-    param([string]$NssmExe, [string]$ServiceName)
-    if (Test-NssmServiceExists -ServiceName $ServiceName) {
-        Write-Step "Removing service '$ServiceName'..."
-        & $NssmExe stop   $ServiceName confirm 2>&1 | Out-Null
-        & $NssmExe remove $ServiceName confirm
+function Install-ManagedService {
+    <#
+    .SYNOPSIS
+        Installs a program as an auto-starting Windows service run by WinSW. An
+        existing service of that name, including one an earlier version installed
+        with NSSM, is stopped and replaced. The service runs as its own account,
+        NT SERVICE\<ServiceName>, which has no password.
+    #>
+    param(
+        [Parameter(Mandatory)] [string]$WinSwExe,
+        [Parameter(Mandatory)] [string]$ServiceDir,
+        [Parameter(Mandatory)] [string]$ServiceName,
+        [Parameter(Mandatory)] [string]$Application,
+        [string]$AppParameters = '',
+        [Parameter(Mandatory)] [string]$AppDirectory,
+        [Parameter(Mandatory)] [string]$DisplayName,
+        [string]$Description = '',
+        [Parameter(Mandatory)] [string]$LogPath,
+        [System.Collections.IDictionary]$AppEnvironment = @{},
+        [string]$EnvironmentFile = ''
+    )
+    Remove-ManagedService -ServiceName $ServiceName
+
+    Write-Step "Installing service '$ServiceName'..."
+    New-Item -ItemType Directory -Path $ServiceDir -Force | Out-Null
+    # WinSW reads the .xml file that has its own name.
+    $wrapper = Join-Path $ServiceDir "$ServiceName.exe"
+    Copy-Item $WinSwExe -Destination $wrapper -Force
+    Write-ServiceConfig `
+        -Path            (Join-Path $ServiceDir "$ServiceName.xml") `
+        -ServiceName     $ServiceName `
+        -Application     $Application `
+        -AppParameters   $AppParameters `
+        -AppDirectory    $AppDirectory `
+        -DisplayName     $DisplayName `
+        -Description     $Description `
+        -LogPath         $LogPath `
+        -AppEnvironment  $AppEnvironment `
+        -EnvironmentFile $EnvironmentFile
+
+    $output = & $wrapper install 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "Installing service '$ServiceName' failed (exit $LASTEXITCODE):`n$output" }
+
+    # It is not running yet, so it never runs as SYSTEM.
+    $output = & sc.exe config $ServiceName obj= "NT SERVICE\$ServiceName" | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "Giving service '$ServiceName' its own account failed (exit $LASTEXITCODE):`n$output" }
+    Write-Step "Service '$ServiceName' installed." -Success
+}
+
+function Remove-ManagedService {
+    param([string]$ServiceName, [int]$TimeoutSeconds = 30)
+    if (-not (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue)) { return }
+    Write-Step "Removing service '$ServiceName'..."
+    $id      = (Get-CimInstance Win32_Service -Filter "Name='$ServiceName'").ProcessId
+    $process = if ($id) { Get-Process -Id $id -ErrorAction SilentlyContinue }
+    Stop-ManagedService -ServiceName $ServiceName
+    # A service counts as stopped a little before its process ends, and until then
+    # its files cannot be replaced.
+    if ($process -and -not $process.WaitForExit($TimeoutSeconds * 1000)) {
+        throw "Service '$ServiceName' has stopped, but its process $id is still running after ${TimeoutSeconds}s."
+    }
+    Remove-Service -Name $ServiceName
+    # Windows deletes the service once every program has closed it.
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) {
+        if ((Get-Date) -ge $deadline) {
+            throw "Windows has not deleted service '$ServiceName' after ${TimeoutSeconds}s. Close the Services window and Task Manager, then run this again."
+        }
+        Start-Sleep -Seconds 1
     }
 }
 
 function Start-ManagedService {
-    param([string]$NssmExe, [string]$ServiceName, [int]$TimeoutSeconds = 30)
+    param([string]$ServiceName, [int]$TimeoutSeconds = 30)
     Write-Step "Starting service '$ServiceName'..."
-    & $NssmExe start $ServiceName 2>&1 | Out-Null
-    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
-    while ((Get-Date) -lt $deadline) {
-        $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
-        if ($svc -and $svc.Status -eq 'Running') {
-            Write-Step "Service '$ServiceName' is Running." -Success
-            return
-        }
-        if ($svc -and $svc.Status -eq 'Paused') {
-            Write-Step "Service '$ServiceName' is Paused — resuming..." -Warn
-            Resume-Service -Name $ServiceName -ErrorAction SilentlyContinue
-        }
-        Start-Sleep -Seconds 2
-    }
-    throw "Service '$ServiceName' did not reach Running state within ${TimeoutSeconds}s."
+    Start-Service -Name $ServiceName
+    (Get-Service -Name $ServiceName).WaitForStatus('Running', [TimeSpan]::FromSeconds($TimeoutSeconds))
+    Write-Step "Service '$ServiceName' is Running." -Success
 }
 
 function Stop-ManagedService {
-    param([string]$NssmExe, [string]$ServiceName, [int]$TimeoutSeconds = 20)
-    if (Test-NssmServiceExists -ServiceName $ServiceName) {
-        & $NssmExe stop $ServiceName confirm 2>&1 | Out-Null
-        $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
-        while ((Get-Date) -lt $deadline) {
-            $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
-            if (-not $svc -or $svc.Status -eq 'Stopped') { return }
-            Start-Sleep -Seconds 2
-        }
-    }
+    param([string]$ServiceName, [int]$TimeoutSeconds = 60)
+    $service = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    if (-not $service -or $service.Status -eq 'Stopped') { return }
+    Stop-Service -Name $ServiceName -Force -NoWait
+    $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds($TimeoutSeconds))
 }
 
 # ---------------------------------------------------------------------------
-# nginx
+# Reverse proxy (Caddy)
 # ---------------------------------------------------------------------------
 
-function Find-Nginx {
+function Get-MachineName {
     <#
     .SYNOPSIS
-        Locates nginx.exe inside a per-environment prefix directory.
-    .DESCRIPTION
-        Only an explicit -NginxPath or the env-specific -NginxRoot is consulted;
-        a globally installed nginx on PATH is deliberately ignored so that two
-        environments on one host never share a single nginx.conf / runtime dir.
+        The names and IPv4 addresses other machines may know this one by. The
+        host name comes first.
     #>
-    param([string]$NginxPath = '', [string]$NginxRoot = '')
-    $candidates = @(
-        $NginxPath,
-        $(if ($NginxRoot) { Join-Path $NginxRoot 'nginx.exe' })
-    ) | Where-Object { $_ -and (Test-Path $_) }
-    # @(...) keeps array context so a lone candidate isn't indexed char-wise.
-    if ($candidates) { return @($candidates)[0] }
-    return $null
+    $names = @([Net.Dns]::GetHostName(), [Net.Dns]::GetHostEntry('').HostName)
+    $names += Get-NetIPAddress -AddressFamily IPv4 -AddressState Preferred |
+        Where-Object { $_.IPAddress -notmatch '^(127|169\.254)\.' } |
+        ForEach-Object IPAddress
+    return @($names | ForEach-Object { $_.ToLowerInvariant() } | Select-Object -Unique)
 }
 
-function Install-Nginx {
-    param([string]$DestDir)
-    Write-Step 'Downloading nginx for Windows...'
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    # Fetch the stable download page to discover the latest Windows zip filename
-    $indexUrl  = 'https://nginx.org/en/download.html'
-    $indexHtml = (Invoke-WithRetry { Invoke-WebRequest -Uri $indexUrl -UseBasicParsing }).Content
-    # Match the latest stable Windows zip link, e.g. nginx-1.26.1.zip
-    if ($indexHtml -match 'href="(/download/(nginx-[\d.]+\.zip))"') {
-        $zipName = $matches[2]
-        $zipUrl  = "https://nginx.org/download/$zipName"
-    } else {
-        # Fallback to a known-good version
-        $zipName = 'nginx-1.26.2.zip'
-        $zipUrl  = "https://nginx.org/download/$zipName"
-    }
-    $zipPath  = Join-Path $env:TEMP $zipName
-    Invoke-WithRetry { Invoke-WebRequest -Uri $zipUrl -OutFile $zipPath -UseBasicParsing }
-    $extractBase = Join-Path $env:TEMP 'nginx-extract'
-    Expand-Archive -Path $zipPath -DestinationPath $extractBase -Force
-    # The zip contains a single top-level directory (e.g. nginx-1.26.2)
-    $extracted = Get-ChildItem $extractBase -Directory | Select-Object -First 1
-    New-Item -ItemType Directory -Path $DestDir -Force | Out-Null
-    Copy-Item "$($extracted.FullName)\*" -Destination $DestDir -Recurse -Force
-    Remove-Item $zipPath, $extractBase -Recurse -Force -ErrorAction SilentlyContinue
-    $nginx = Join-Path $DestDir 'nginx.exe'
-    if (-not (Test-Path $nginx)) { throw 'nginx installation failed.' }
-    return $nginx
-}
-
-function New-SelfSignedNginxCert {
+function Get-ProxyEnvironment {
     <#
     .SYNOPSIS
-        Generates a self-signed TLS cert (cert.pem + key.pem) for nginx at
-        $CertDir, if one isn't already there.
-    .DESCRIPTION
-        Uses the Windows PKI cmdlets + built-in .NET PEM export only — no
-        openssl or other external tool required. The cert is created in the
-        machine store just long enough to export it, then removed; the PEM
-        files on disk are the only copy nginx (or anyone else) reads.
-        Browsers will show an untrusted-certificate warning for this cert —
-        that's expected for a self-signed staging/internal deployment.
+        The variables scripts/deploy/caddy/Caddyfile reads.
     #>
     param(
-        [Parameter(Mandatory)]
-        [string]$CertDir,
-        [Parameter(Mandatory)]
-        [string]$CommonName,
-        [int]$ValidityYears = 5
+        [Parameter(Mandatory)] [string[]]$Names,
+        [Parameter(Mandatory)] [string]$HttpsPort,
+        [Parameter(Mandatory)] [string]$HttpPort,
+        [Parameter(Mandatory)] [string]$ApiPort,
+        [Parameter(Mandatory)] [string]$AppPort,
+        [Parameter(Mandatory)] [string]$DataDir,
+        [Parameter(Mandatory)] [string]$DocsDir,
+        # 'internal', a certificate and key file, or an e-mail address (Let's Encrypt)
+        [string]$Tls = 'internal'
     )
-    $certPath = Join-Path $CertDir 'cert.pem'
-    $keyPath  = Join-Path $CertDir 'key.pem'
-
-    if ((Test-Path $certPath) -and (Test-Path $keyPath)) {
-        Write-Step "Self-signed cert already present at $CertDir — reusing." -Success
-        return [pscustomobject]@{ CertPath = $certPath; KeyPath = $keyPath }
+    # The Caddyfile always serves 127.0.0.1, and refuses a name that is there twice.
+    $served = @($Names | Where-Object { $_ -ne '127.0.0.1' } | Select-Object -Unique)
+    if (-not $served) { throw 'The proxy needs at least one name other than 127.0.0.1.' }
+    return [ordered]@{
+        PROXY_NAMES      = $served -join ', '
+        PROXY_TLS        = $Tls.Replace('\', '/')
+        PROXY_HTTPS_PORT = $HttpsPort
+        PROXY_HTTP_PORT  = $HttpPort
+        PROXY_API        = "127.0.0.1:$ApiPort"
+        PROXY_APP        = "127.0.0.1:$AppPort"
+        PROXY_DATA_DIR   = $DataDir.Replace('\', '/')
+        PROXY_DOCS_DIR   = $DocsDir.Replace('\', '/')
     }
-
-    Write-Step "Generating self-signed cert for '$CommonName' (valid $ValidityYears years)..."
-    New-Item -ItemType Directory -Path $CertDir -Force | Out-Null
-
-    $cert = New-SelfSignedCertificate `
-        -DnsName           $CommonName `
-        -CertStoreLocation 'Cert:\LocalMachine\My' `
-        -KeyExportPolicy   Exportable `
-        -KeyAlgorithm      RSA `
-        -KeyLength         2048 `
-        -NotAfter          (Get-Date).AddYears($ValidityYears) `
-        -FriendlyName      'open_datEAUbase self-signed (nginx)'
-
-    try {
-        $certPem = "-----BEGIN CERTIFICATE-----`n" +
-            [Convert]::ToBase64String(
-                $cert.Export([Security.Cryptography.X509Certificates.X509ContentType]::Cert),
-                [Base64FormattingOptions]::InsertLineBreaks
-            ) + "`n-----END CERTIFICATE-----"
-
-        # Called via the extension class explicitly: Windows PowerShell 5.1 does
-        # not resolve GetRSAPrivateKey() as an instance-method call on
-        # X509Certificate2 the way pwsh 7 does.
-        $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
-        $keyPem = "-----BEGIN PRIVATE KEY-----`n" +  # gitleaks:allow
-            [Convert]::ToBase64String(
-                $rsa.ExportPkcs8PrivateKey(),
-                [Base64FormattingOptions]::InsertLineBreaks
-            ) + "`n-----END PRIVATE KEY-----"
-
-        Set-Content -Path $certPath -Value $certPem -Encoding ASCII
-        Set-Content -Path $keyPath  -Value $keyPem  -Encoding ASCII
-    } finally {
-        # Exportable private key shouldn't linger in the machine store once
-        # it's on disk as key.pem.
-        Remove-Item -Path "Cert:\LocalMachine\My\$($cert.Thumbprint)" -Force -ErrorAction SilentlyContinue
-    }
-
-    Write-Step "Self-signed cert written to $CertDir." -Success
-    return [pscustomobject]@{ CertPath = $certPath; KeyPath = $keyPath }
-}
-
-function Write-NginxConf {
-    <#
-    .SYNOPSIS
-        Generates nginx.conf pointing logs to $LogDir\nginx\ and writing
-        WebSocket-aware proxy rules for the Streamlit app and FastAPI, with the
-        public server block terminating TLS via a self-signed cert.
-    #>
-    param(
-        [string]$NginxDir,
-        [string]$ApiPort,
-        [string]$AppPort,
-        [string]$ProxyPort,
-        [string]$LogDir,
-        [Parameter(Mandatory)]
-        [string]$CertPath,
-        [Parameter(Mandatory)]
-        [string]$KeyPath,
-        [string]$LogViewerPort = '',
-        [string]$DocsSiteDir = ''
-    )
-    # nginx requires forward slashes in paths
-    $logDirFwd  = $LogDir.Replace('\', '/')
-    $certPathFwd = $CertPath.Replace('\', '/')
-    $keyPathFwd  = $KeyPath.Replace('\', '/')
-
-    # Static MkDocs site (built once per deploy via 'mkdocs build'), exposed
-    # under /docs/. Served directly by nginx rather than proxied to a live
-    # 'mkdocs serve' process — that process's own doc-generation hook writes
-    # into its watched docs_dir, which retriggers its watcher, which rebuilds,
-    # which writes again: an infinite loop that leaked ~24GB over 8 days
-    # before being caught (2026-08-05). No live process means no watcher.
-    $docsBlock = ''
-    if ($DocsSiteDir) {
-        $docsSiteDirFwd = $DocsSiteDir.Replace('\', '/')
-        $docsBlock = @"
-
-        # MkDocs documentation site (static, built by 'mkdocs build')
-        location = /docs { return 301 /docs/; }
-        location /docs/ {
-            alias $docsSiteDirFwd/;
-            try_files `$uri `$uri/ `$uri/index.html =404;
-        }
-"@
-    }
-
-    # Optional OpenObserve log viewer block, exposed under /logs/ (set via
-    # ZO_BASE_URI=/logs on the service). Uses the same WebSocket-upgrade headers
-    # as the Streamlit block because OpenObserve's UI streams live tail over ws.
-    $logViewerBlock = ''
-    if ($LogViewerPort) {
-        $logViewerBlock = @"
-
-        # OpenObserve log viewer -- WebSocket upgrade for live tail
-        location /logs/ {
-            proxy_pass         http://127.0.0.1:$LogViewerPort;
-            proxy_http_version 1.1;
-            proxy_set_header   Upgrade `$http_upgrade;
-            proxy_set_header   Connection "upgrade";
-            proxy_set_header   Host `$host;
-            proxy_set_header   X-Real-IP `$remote_addr;
-            proxy_read_timeout 86400;
-            proxy_buffering    off;
-        }
-"@
-    }
-
-    $conf = @"
-worker_processes 1;
-
-events {
-    worker_connections 1024;
-}
-
-http {
-    include       mime.types;
-    default_type  application/octet-stream;
-
-    # nginx defaults to 1M, which rejects real phone photos (lab image
-    # uploads) with a bare 413 before Streamlit/FastAPI ever see the request.
-    client_max_body_size 25M;
-
-    # JSON access log with request/upstream timing, ingested by Vector ->
-    # OpenObserve for the performance dashboard. upstream_* fields are quoted
-    # because nginx writes '-' (or comma-joined values) when there's no upstream.
-    log_format perf_json escape=json
-        '{'
-          '"time":"`$time_iso8601",'
-          '"remote_addr":"`$remote_addr",'
-          '"method":"`$request_method",'
-          '"uri":"`$uri",'
-          '"status":`$status,'
-          '"body_bytes":`$body_bytes_sent,'
-          '"request_time":`$request_time,'
-          '"upstream_response_time":"`$upstream_response_time",'
-          '"upstream_addr":"`$upstream_addr"'
-        '}';
-
-    access_log  $logDirFwd/nginx/access.log perf_json;
-    error_log   $logDirFwd/nginx/error.log;
-
-    # Streamlit app -- WebSocket upgrade required for live reactivity.
-    # TLS-terminated with a self-signed cert (see New-SelfSignedNginxCert) —
-    # browsers show an untrusted-certificate warning, which is expected.
-    server {
-        listen $ProxyPort ssl;
-
-        ssl_certificate     $certPathFwd;
-        ssl_certificate_key $keyPathFwd;
-
-        location / {
-            proxy_pass         http://127.0.0.1:$AppPort;
-            proxy_http_version 1.1;
-            proxy_set_header   Upgrade `$http_upgrade;
-            proxy_set_header   Connection "upgrade";
-            proxy_set_header   Host `$host;
-            proxy_set_header   X-Real-IP `$remote_addr;
-            proxy_read_timeout 86400;
-            proxy_buffering    off;
-        }
-
-        # FastAPI REST API
-        location /api/ {
-            proxy_pass       http://127.0.0.1:$ApiPort/api/;
-            proxy_set_header Host `$host;
-            proxy_set_header X-Real-IP `$remote_addr;
-        }
-$docsBlock
-$logViewerBlock
-    }
-}
-"@
-
-    $confPath = Join-Path $NginxDir 'conf\nginx.conf'
-    New-Item -ItemType Directory -Path (Split-Path $confPath) -Force | Out-Null
-    Set-Content -Path $confPath -Value $conf -Encoding UTF8
-    Write-Step "nginx.conf written to $confPath" -Success
 }
 
 # ---------------------------------------------------------------------------
 # OpenObserve (log viewer) + Vector (log shipper)
 # ---------------------------------------------------------------------------
-
-# Pinned fallbacks used only when the dynamic "latest release" lookup fails
-# (e.g. offline GitHub, rate limit). Mirrors Install-Nginx's fallback approach.
-$script:OpenObserveFallbackVersion = 'v0.14.4'
-$script:VectorFallbackVersion      = '0.43.1'
-
-function Find-OpenObserve {
-    <#
-    .SYNOPSIS
-        Locates openobserve.exe inside a per-host tools directory.
-    #>
-    param([string]$OpenObservePath = '', [string]$DestDir = '')
-    $candidates = @(
-        $OpenObservePath,
-        $(if ($DestDir) { Join-Path $DestDir 'openobserve.exe' })
-    ) | Where-Object { $_ -and (Test-Path $_) }
-    # @(...) keeps array context so a lone candidate isn't indexed char-wise.
-    if ($candidates) { return @($candidates)[0] }
-    return $null
-}
-
-function Install-OpenObserve {
-    <#
-    .SYNOPSIS
-        Downloads + extracts the OpenObserve Windows amd64 zip into $DestDir.
-    .DESCRIPTION
-        Tries the GitHub "latest release" API to discover the current
-        windows-amd64 asset, falling back to a pinned known-good version.
-        Mirrors Install-Nginx's TLS-1.2 + Invoke-WebRequest + Expand-Archive flow.
-    #>
-    param([string]$DestDir)
-    Write-Step 'Downloading OpenObserve (log viewer) for Windows...'
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-
-    $zipUrl = $null
-    try {
-        $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/openobserve/openobserve/releases/latest' `
-            -Headers @{ 'User-Agent' = 'open-dateaubase-deploy' } -UseBasicParsing
-        $asset = $rel.assets | Where-Object { $_.name -match 'windows-amd64\.zip$' } | Select-Object -First 1
-        if ($asset) { $zipUrl = $asset.browser_download_url }
-    } catch {
-        Write-Step "OpenObserve latest-release lookup failed ($_); using pinned $($script:OpenObserveFallbackVersion)." -Warn
-    }
-    if (-not $zipUrl) {
-        $v = $script:OpenObserveFallbackVersion
-        $zipUrl = "https://github.com/openobserve/openobserve/releases/download/$v/openobserve-$v-windows-amd64.zip"
-    }
-
-    $zipPath     = Join-Path $env:TEMP 'openobserve-windows.zip'
-    $extractBase = Join-Path $env:TEMP 'openobserve-extract'
-    Invoke-WithRetry { Invoke-WebRequest -Uri $zipUrl -OutFile $zipPath -UseBasicParsing }
-    if (Test-Path $extractBase) { Remove-Item $extractBase -Recurse -Force }
-    Expand-Archive -Path $zipPath -DestinationPath $extractBase -Force
-    $exe = Get-ChildItem $extractBase -Recurse -Filter 'openobserve.exe' | Select-Object -First 1
-    if (-not $exe) { throw 'OpenObserve installation failed: openobserve.exe not found in archive.' }
-    New-Item -ItemType Directory -Path $DestDir -Force | Out-Null
-    Copy-Item $exe.FullName -Destination $DestDir -Force
-    Remove-Item $zipPath, $extractBase -Recurse -Force -ErrorAction SilentlyContinue
-    $dest = Join-Path $DestDir 'openobserve.exe'
-    if (-not (Test-Path $dest)) { throw 'OpenObserve installation failed.' }
-    Write-Step "OpenObserve installed: $dest" -Success
-    return $dest
-}
-
-function Find-Vector {
-    <#
-    .SYNOPSIS
-        Locates vector.exe inside a per-host tools directory.
-    #>
-    param([string]$VectorPath = '', [string]$DestDir = '')
-    $candidates = @(
-        $VectorPath,
-        $(if ($DestDir) { Join-Path $DestDir 'vector.exe' })
-    ) | Where-Object { $_ -and (Test-Path $_) }
-    # @(...) keeps array context so a lone candidate isn't indexed char-wise.
-    if ($candidates) { return @($candidates)[0] }
-    return $null
-}
-
-function Install-Vector {
-    <#
-    .SYNOPSIS
-        Downloads + extracts the Vector Windows (msvc) zip into $DestDir.
-    .DESCRIPTION
-        Tries the GitHub "latest release" API to discover the current
-        x86_64-pc-windows-msvc asset, falling back to a pinned known-good version.
-    #>
-    param([string]$DestDir)
-    Write-Step 'Downloading Vector (log shipper) for Windows...'
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-
-    $zipUrl = $null
-    try {
-        $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/vectordotdev/vector/releases/latest' `
-            -Headers @{ 'User-Agent' = 'open-dateaubase-deploy' } -UseBasicParsing
-        $asset = $rel.assets | Where-Object { $_.name -match 'x86_64-pc-windows-msvc\.zip$' } | Select-Object -First 1
-        if ($asset) { $zipUrl = $asset.browser_download_url }
-    } catch {
-        Write-Step "Vector latest-release lookup failed ($_); using pinned $($script:VectorFallbackVersion)." -Warn
-    }
-    if (-not $zipUrl) {
-        $v = $script:VectorFallbackVersion
-        $zipUrl = "https://github.com/vectordotdev/vector/releases/download/v$v/vector-$v-x86_64-pc-windows-msvc.zip"
-    }
-
-    $zipPath     = Join-Path $env:TEMP 'vector-windows.zip'
-    $extractBase = Join-Path $env:TEMP 'vector-extract'
-    Invoke-WithRetry { Invoke-WebRequest -Uri $zipUrl -OutFile $zipPath -UseBasicParsing }
-    if (Test-Path $extractBase) { Remove-Item $extractBase -Recurse -Force }
-    Expand-Archive -Path $zipPath -DestinationPath $extractBase -Force
-    $exe = Get-ChildItem $extractBase -Recurse -Filter 'vector.exe' | Select-Object -First 1
-    if (-not $exe) { throw 'Vector installation failed: vector.exe not found in archive.' }
-    New-Item -ItemType Directory -Path $DestDir -Force | Out-Null
-    Copy-Item $exe.FullName -Destination $DestDir -Force
-    Remove-Item $zipPath, $extractBase -Recurse -Force -ErrorAction SilentlyContinue
-    $dest = Join-Path $DestDir 'vector.exe'
-    if (-not (Test-Path $dest)) { throw 'Vector installation failed.' }
-    Write-Step "Vector installed: $dest" -Success
-    return $dest
-}
 
 function Write-VectorConfig {
     <#
@@ -702,6 +559,7 @@ function Write-VectorConfig {
         Generates vector.toml: tails the four per-service log sub-dirs, tags each
         record with environment/service, merges multi-line Python tracebacks, and
         ships to OpenObserve's _json HTTP endpoint with basic auth + gzip.
+        Vector reads the user and password from its environment.
     #>
     param(
         [string]$OutPath,
@@ -710,8 +568,6 @@ function Write-VectorConfig {
         [string]$ViewerPort,
         [string]$Org      = 'default',
         [string]$Stream   = 'open_dateaubase',
-        [string]$User,
-        [string]$Password,
         [string]$DataDir  = ''
     )
     # Vector accepts forward slashes on Windows; avoids TOML escaping headaches.
@@ -722,7 +578,7 @@ function Write-VectorConfig {
 
     $toml = @"
 # Generated by Deploy-OpenDateaubase.ps1 -- do not edit by hand.
-# Tails $logDirFwd/{api,app,nginx,importer}/*.log and ships to OpenObserve.
+# Tails $logDirFwd/{api,app,proxy,importer}/*.log and ships to OpenObserve.
 data_dir = "$dataDirFwd"
 
 [sources.open_dateaubase_logs]
@@ -731,13 +587,13 @@ read_from = "beginning"
 include = [
   "$logDirFwd/api/*.log",
   "$logDirFwd/app/*.log",
-  "$logDirFwd/nginx/*.log",
+  "$logDirFwd/proxy/*.log",
   "$logDirFwd/importer/*.log",
 ]
 
 # Merge continuation lines (Python tracebacks, etc.) into the preceding
-# log entry: a new event starts only on a leading timestamp, nginx bracket/IP
-# prefix, '{' (JSON perf records from the API and nginx), or a uvicorn/logging
+# log entry: a new event starts only on a leading timestamp, bracket/IP
+# prefix, '{' (JSON records from the API and the proxy), or a uvicorn/logging
 # level prefix. The level prefixes are essential: without them a uvicorn
 # "INFO: ... GET ... 200 OK" access line gets merged onto the preceding JSON
 # perf line, corrupting it so parse_json fails and duration_ms is never hoisted.
@@ -757,9 +613,9 @@ matched = parse_regex(.file, r'[\\/](?P<svc>[^\\/]+)[\\/][^\\/]+$') ?? {}
 if is_string(matched.svc) {
     .service = matched.svc
 }
-# Hoist structured JSON log lines (API request-timing records and nginx
-# perf_json access logs) to top-level fields so duration_ms / request_time /
-# status / route become queryable columns. Non-JSON lines pass through.
+# Hoist structured JSON log lines (API request-timing records and the proxy's
+# access log) to top-level fields so duration_ms / duration / status / route
+# become queryable columns. Non-JSON lines pass through.
 parsed = parse_json(.message) ?? null
 if is_object(parsed) {
     . = merge(., object!(parsed))
@@ -782,8 +638,8 @@ Content-Type = "application/json"
 
 [sinks.openobserve.auth]
 strategy = "basic"
-user = "$User"
-password = "$Password"
+user = "`${ZO_ROOT_USER_EMAIL}"
+password = "`${ZO_ROOT_USER_PASSWORD}"
 "@
 
     New-Item -ItemType Directory -Path (Split-Path $OutPath) -Force | Out-Null
@@ -853,16 +709,16 @@ function Write-ImporterCmd {
         YAML files (--config-dir); the flag is chosen automatically.
     #>
     param(
-        [string]$UvExe,
+        [string]$PythonExe,
         [string]$InstallDir,
         [string]$ImporterConfig,
         [string]$OutPath,           # full path for the .cmd file
-        [string]$ApiServiceToken = '',  # bearer token for the secured API
+        [string]$ApiServiceTokenFile = '',  # file holding the API's bearer token
         [int]$MaxSeconds = 0          # importer self-timeout; 0 = no limit
     )
-    # The API now requires auth; the importer authenticates with the shared
-    # service token, passed via the environment of the Scheduled Task process.
-    $tokenLine = if ($ApiServiceToken) { "set `"API_SERVICE_TOKEN=$ApiServiceToken`"" } else { '' }
+    # The importer reads its service token from this file, so the token itself
+    # is neither in this script nor in the environment of other programs.
+    $tokenLine = if ($ApiServiceTokenFile) { "set `"API_SERVICE_TOKEN_FILE=$ApiServiceTokenFile`"" } else { '' }
 
     # Wall-clock budget so the importer stops gracefully *before* the Scheduled
     # Task ExecutionTimeLimit force-kills it (which leaves a zombie 'Running'
@@ -877,7 +733,7 @@ function Write-ImporterCmd {
 cd /d "$InstallDir"
 $tokenLine
 $maxLine
-"$UvExe" run --package table-import python -m table_import import $configFlag "$ImporterConfig" >>%LOG_STDOUT% 2>>%LOG_STDERR%
+"$PythonExe" -m table_import import $configFlag "$ImporterConfig" >>%LOG_STDOUT% 2>>%LOG_STDERR%
 "@
     New-Item -ItemType Directory -Path (Split-Path $OutPath) -Force | Out-Null
     Set-Content -Path $OutPath -Value $cmd -Encoding ASCII
@@ -889,48 +745,44 @@ $maxLine
 # ---------------------------------------------------------------------------
 
 function Initialize-LogStructure {
+    <#
+    .SYNOPSIS
+        Creates the log folders, closed to other users: the API logs tracebacks and,
+        before setup is complete, the setup code. The SIDs in -Writers, by folder
+        name, can write to theirs, and -Reader (the log shipper) can read them all.
+    #>
     param(
-        [string]$LogDir,
-        [string]$ServiceUser = 'LocalSystem'
+        [Parameter(Mandatory)] [string]$LogDir,
+        [Parameter(Mandatory)] [System.Collections.IDictionary]$Writers,
+        [Parameter(Mandatory)] [string]$Reader
     )
     Write-Step "Creating log directory structure under $LogDir..."
-    $services = 'api', 'app', 'docs', 'nginx', 'importer', 'logviewer', 'logship'
-    foreach ($svc in $services) {
-        $dir = Join-Path $LogDir $svc
+    Set-PathAccess -Path $LogDir
+    foreach ($name in $Writers.Keys) {
+        $dir = Join-Path $LogDir $name
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
         foreach ($f in 'stdout.log', 'stderr.log') {
             $file = Join-Path $dir $f
             if (-not (Test-Path $file)) { New-Item -ItemType File -Path $file -Force | Out-Null }
         }
-    }
-    # nginx also needs access.log and error.log pre-created
-    foreach ($f in 'access.log', 'error.log') {
-        $file = Join-Path $LogDir "nginx\$f"
-        if (-not (Test-Path $file)) { New-Item -ItemType File -Path $file -Force | Out-Null }
-    }
-
-    # Grant Full Control to the service account
-    $identity = if ($ServiceUser -eq 'LocalSystem') { 'NT AUTHORITY\SYSTEM' } else { $ServiceUser }
-    try {
-        $acl = Get-Acl $LogDir
-        $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
-            $identity,
-            'FullControl',
-            'ContainerInherit,ObjectInherit',
-            'None',
-            'Allow'
-        )
-        $acl.SetAccessRule($rule)
-        Set-Acl -Path $LogDir -AclObject $acl
-        Write-Step "ACL set: $identity has FullControl on $LogDir" -Success
-    } catch {
-        Write-Step "Could not set ACL on $LogDir (non-fatal): $_" -Warn
+        Set-PathAccess -Path $dir -Modify $Writers[$name] -Read $Reader
     }
 }
 
 # ---------------------------------------------------------------------------
 # Task Scheduler: importer
 # ---------------------------------------------------------------------------
+
+function New-TaskPrincipal {
+    <#
+    .SYNOPSIS
+        NETWORK SERVICE, without elevated rights. It reaches other machines as this
+        computer's account, and needs no password. The task's own SID (Get-TaskSid)
+        is added to it, so that files can be opened to this task alone.
+    #>
+    return New-ScheduledTaskPrincipal -UserId 'S-1-5-20' -LogonType ServiceAccount `
+        -RunLevel Limited -ProcessTokenSidType Unrestricted
+}
 
 function Test-ImporterTaskExists {
     param([string]$TaskName)
@@ -947,9 +799,7 @@ function Register-ImporterTask {
         # Max wall-clock time before the task is killed. Defaults to IntervalMinutes - 1
         # so a single-source run can never bleed into the next trigger. When using
         # --config-dir with many sources, pass a larger value (e.g. IntervalMinutes * 3).
-        [int]$ExecutionTimeLimitMinutes = -1,
-        [string]$ServiceUser     = 'LocalSystem',
-        [string]$ServicePassword = ''
+        [int]$ExecutionTimeLimitMinutes = -1
     )
     if ($ExecutionTimeLimitMinutes -lt 0) {
         $ExecutionTimeLimitMinutes = [Math]::Max(1, $IntervalMinutes - 1)
@@ -983,18 +833,12 @@ function Register-ImporterTask {
         -RestartInterval     (New-TimeSpan -Minutes 1) `
         -StartWhenAvailable
 
-    $principal = if ($ServiceUser -eq 'LocalSystem') {
-        New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
-    } else {
-        New-ScheduledTaskPrincipal -UserId $ServiceUser -Password $ServicePassword -LogonType Password -RunLevel Highest
-    }
-
     Register-ScheduledTask `
         -TaskName  $TaskName `
         -Action    $action `
         -Trigger   $trigger `
         -Settings  $settings `
-        -Principal $principal `
+        -Principal (New-TaskPrincipal) `
         -Force -ErrorAction Stop | Out-Null
 
     Write-Step "Scheduled task '$TaskName' registered." -Success
@@ -1015,9 +859,7 @@ function Register-LogRotateTask {
     #>
     param(
         [string]$LogDir,
-        [string]$TaskName        = 'OpenDateaubase-LogRotate',
-        [string]$ServiceUser     = 'LocalSystem',
-        [string]$ServicePassword = ''
+        [string]$TaskName = 'OpenDateaubase-LogRotate'
     )
     $taskName = $TaskName
 
@@ -1054,18 +896,12 @@ foreach (`$log in Get-ChildItem `$dir -Filter '*.log') {
         -ExecutionTimeLimit (New-TimeSpan -Minutes 5) `
         -MultipleInstances  IgnoreNew
 
-    $principal = if ($ServiceUser -eq 'LocalSystem') {
-        New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
-    } else {
-        New-ScheduledTaskPrincipal -UserId $ServiceUser -Password $ServicePassword -LogonType Password -RunLevel Highest
-    }
-
     Register-ScheduledTask `
         -TaskName  $taskName `
         -Action    $action `
         -Trigger   $trigger `
         -Settings  $settings `
-        -Principal $principal `
+        -Principal (New-TaskPrincipal) `
         -Force -ErrorAction Stop | Out-Null
 
     Write-Step "Log-rotation task '$taskName' registered (daily 02:00)." -Success
@@ -1078,21 +914,17 @@ foreach (`$log in Get-ChildItem `$dir -Filter '*.log') {
 function Set-AppFirewallRule {
     <#
     .SYNOPSIS
-        Ensures an inbound-allow firewall rule exists for the given TCP port,
-        so LAN clients (not just localhost) can reach the nginx proxy.
+        Lets other machines reach the given TCP ports, and only those: a rule of
+        that name an earlier deploy made, perhaps for other ports, is replaced.
     #>
     param(
         [string]$DisplayName,
-        [int]$Port
+        [string[]]$Port
     )
-    if (Get-NetFirewallRule -DisplayName $DisplayName -ErrorAction SilentlyContinue) {
-        Set-NetFirewallRule -DisplayName $DisplayName -Enabled True -Action Allow -Profile Any | Out-Null
-        Write-Step "Firewall rule '$DisplayName' already present (TCP $Port) — ensured enabled." -Success
-    } else {
-        New-NetFirewallRule -DisplayName $DisplayName -Direction Inbound -Action Allow `
-            -Protocol TCP -LocalPort $Port -Profile Any | Out-Null
-        Write-Step "Firewall rule '$DisplayName' created (inbound TCP $Port)." -Success
-    }
+    Remove-AppFirewallRule -DisplayName $DisplayName
+    New-NetFirewallRule -DisplayName $DisplayName -Direction Inbound -Action Allow `
+        -Protocol TCP -LocalPort $Port -Profile Any | Out-Null
+    Write-Step "Firewall rule '$DisplayName' created (inbound TCP $($Port -join ', '))." -Success
 }
 
 function Remove-AppFirewallRule {
@@ -1109,21 +941,12 @@ function Remove-AppFirewallRule {
 
 function Test-HttpEndpoint {
     param([string]$Url, [int]$TimeoutSec = 10, [switch]$SkipCertCheck)
-    # Self-signed proxy cert: the deploy script's own health probe needs to
-    # accept it. Scoped to this call only, restored in `finally` either way.
-    $prevCallback = [Net.ServicePointManager]::ServerCertificateValidationCallback
-    if ($SkipCertCheck) {
-        [Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
-    }
     try {
-        $response = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec $TimeoutSec -ErrorAction Stop
+        $response = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec $TimeoutSec `
+            -SkipCertificateCheck:$SkipCertCheck -ErrorAction Stop
         return ($response.StatusCode -eq 200)
     } catch {
         return $false
-    } finally {
-        if ($SkipCertCheck) {
-            [Net.ServicePointManager]::ServerCertificateValidationCallback = $prevCallback
-        }
     }
 }
 

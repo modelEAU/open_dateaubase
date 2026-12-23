@@ -24,13 +24,14 @@
     Name of the existing database to migrate. Optional if -Environment is given.
 
 .PARAMETER DbUser
-    SQL Server login. Defaults to 'SA'. Leave empty when using -WindowsAuth.
+    SQL Server login, if not -WindowsAuth.
 
 .PARAMETER DbPassword
     Password for $DbUser. Required unless -WindowsAuth is set.
 
 .PARAMETER WindowsAuth
-    Use Windows Integrated Authentication instead of SQL login.
+    Connect as the Windows account you are signed in with (recommended). It must be
+    a SQL Server administrator, because the scripts create databases and logins.
 
 .PARAMETER ApiLogin
     Login the API connects with (its DB_USER). Once the database is at the
@@ -60,7 +61,7 @@
     .\Run-Migrations.ps1 `
         -ServerInstance "DBSERVER2025" `
         -Environment    production `
-        -DbPassword     "Str0ngPr0ductionPwd!" `
+        -WindowsAuth `
         -InstallDir     "C:\open_dateaubase"
 
 .EXAMPLE
@@ -68,7 +69,7 @@
     .\Run-Migrations.ps1 `
         -ServerInstance "DBSERVER2025" `
         -Environment    production `
-        -DbPassword     "Str0ngPr0ductionPwd!" `
+        -WindowsAuth `
         -InstallDir     "C:\open_dateaubase" `
         -DryRun
 
@@ -77,7 +78,7 @@
     .\Run-Migrations.ps1 `
         -ServerInstance "DBSERVER2025" `
         -Environment    production `
-        -DbPassword     "Str0ngPr0ductionPwd!" `
+        -WindowsAuth `
         -InstallDir     "C:\open_dateaubase" `
         -TargetVersion  "2.1.0"
 
@@ -86,7 +87,7 @@
     .\Run-Migrations.ps1 `
         -ServerInstance "DBSERVER2025" `
         -Environment    production `
-        -DbPassword     "Str0ngPr0ductionPwd!" `
+        -WindowsAuth `
         -InstallDir     "C:\open_dateaubase" `
         -ApiLogin       "dateaubase_api" `
         -ApiPassword    "An0therStr0ngPwd!"
@@ -114,7 +115,7 @@ param(
 
     [string]$DatabaseName = '',
 
-    [string]$DbUser      = 'SA',
+    [string]$DbUser      = '',
     [string]$DbPassword  = '',
     [switch]$WindowsAuth,
 

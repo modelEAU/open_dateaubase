@@ -62,6 +62,15 @@ docs/reference/api/openapi.json
 data
 tools
 !/tools/
+# What the Windows deploy downloads and writes there
+/tools/caddy/
+# An earlier version's proxy, private key included
+/tools/nginx/
+/tools/openobserve/
+/tools/python/
+/tools/uv/
+/tools/vector/
+/tools/winsw/
 # Local L5X exploration artifacts
 out/
 *.L5X

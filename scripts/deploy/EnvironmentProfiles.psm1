@@ -31,8 +31,9 @@ $script:EnvironmentProfiles = @{
         DatabaseName  = 'open_dateaubase_staging'
         ApiPort       = '8010'
         AppPort       = '8511'
-        ProxyPort     = '8080'
-        LogViewerPort = '5090'                     # OpenObserve UI, exposed via nginx /logs/
+        ProxyPort     = '8443'                     # HTTPS
+        HttpPort      = '8080'                     # redirects to ProxyPort
+        LogViewerPort = '5090'                     # OpenObserve UI, on this machine only
     }
     production = [pscustomobject]@{
         Name          = 'production'
@@ -40,8 +41,9 @@ $script:EnvironmentProfiles = @{
         DatabaseName  = 'open_dateaubase_production'
         ApiPort       = '8000'
         AppPort       = '8501'
-        ProxyPort     = '80'
-        LogViewerPort = '5080'                     # OpenObserve UI, exposed via nginx /logs/
+        ProxyPort     = '443'                      # HTTPS
+        HttpPort      = '80'                       # redirects to ProxyPort
+        LogViewerPort = '5080'                     # OpenObserve UI, on this machine only
     }
 }
 

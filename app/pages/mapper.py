@@ -11,6 +11,7 @@ mapping timestamp/tag/parameter/unit/value columns to /ingest/sensor.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -888,7 +889,8 @@ _CONFIG_VERSION = 1
 
 def _config_dir() -> Path:
     """Return (and create) the directory where named configs are stored."""
-    d = Path.home() / ".dateaubase_mapper_configs"
+    configured = os.getenv("MAPPER_CONFIG_DIR")
+    d = Path(configured) if configured else Path.home() / ".dateaubase_mapper_configs"
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -916,7 +918,7 @@ def _build_config(
 
 
 def _save_config(cfg: dict) -> Path:
-    """Persist *cfg* to ~/.dateaubase_mapper_configs/<name>.json. Returns the path."""
+    """Persist *cfg* to <name>.json in ``_config_dir()``. Returns the path."""
     safe_name = "".join(c if c.isalnum() or c in "._- " else "_" for c in cfg["name"]).strip()
     if not safe_name:
         safe_name = "unnamed"
@@ -1078,7 +1080,7 @@ def mapper_page() -> None:
             "Config name",
             value="My Lab Sheet v1",
             key="mapper_cfg_name",
-            help="A descriptive name — saved as a JSON file in ~/.dateaubase_mapper_configs/",
+            help="A descriptive name — saved as a JSON file on the server",
         )
         if st.button("Save", key="mapper_cfg_save"):
             if not cfg_name.strip():

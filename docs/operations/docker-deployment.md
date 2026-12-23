@@ -13,11 +13,30 @@
 
 ## Serve others
 
-Put a reverse proxy that terminates TLS on the same host, and have it forward to `127.0.0.1:8501`. It must pass WebSocket connections, which Streamlit needs. Then set the address users open, which invitation links start with, in `.env`:
+`docker-compose.proxy.yml` adds Caddy, the reverse proxy the Windows deployment uses, with the same Caddyfile (`scripts/deploy/caddy/Caddyfile`). It serves the app, and the API under `/api/`, on port 443, and redirects port 80 to it. Set in `.env`:
 
 ```
+# Every name and IP address browsers use to reach the server; the proxy does not answer to others
+PROXY_NAMES=data.example.org
+# The address users open, which invitation links start with
 APP_PUBLIC_URL=https://data.example.org
+# The certificate, see below
+PROXY_TLS=/certs/cert.pem /certs/key.pem
 ```
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.proxy.yml up -d
+```
+
+`PROXY_TLS` is one of:
+
+- **Two PEM files from your institution's CA**, as above. Put them in `data/certs/`, which git ignores and the proxy sees as `/certs`. The first holds the certificate followed by the intermediate ones, the second its key without a passphrase. After renewing them, restart the `proxy` service.
+- **An e-mail address**, to get a certificate from Let's Encrypt. The internet must reach the server on ports 80 and 443.
+- **Nothing.** Caddy makes and renews its own. Browsers warn until they trust its root certificate, which you get with `docker compose -f docker-compose.yml -f docker-compose.proxy.yml cp proxy:/data/caddy/pki/authorities/local/root.crt .`
+
+`PROXY_HTTPS_PORT` and `PROXY_HTTP_PORT` change the ports. The documentation and the log viewer stay on this machine only.
+
+To use a reverse proxy of your own instead, have it forward to `127.0.0.1:8501` and pass WebSocket connections, which Streamlit needs. Set `APP_PUBLIC_URL` all the same.
 
 ## The uploads folder
 
@@ -34,7 +53,7 @@ Do the same once when you update a stack whose API ran as root. Docker Desktop o
 | File | Holds | Read by |
 | --- | --- | --- |
 | `.env.docker` | Database logins, `APP_AUTH_SECRET`, the demo administrator | The services, each without the secrets it has no use for |
-| `.env` | Host ports, `APP_PUBLIC_URL`, the importer's `API_SERVICE_TOKEN`, the log viewer's login | Docker Compose |
+| `.env` | Host ports, `APP_PUBLIC_URL`, the proxy's names and certificate, the importer's `API_SERVICE_TOKEN`, the log viewer's login | Docker Compose |
 
 Both are ignored by git and kept out of the images. See `.env.docker.example` and `.env.stack.example`.
 

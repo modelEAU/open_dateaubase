@@ -11,7 +11,7 @@ uv sync
 
 ## Usage
 
-The entry point exposes two subcommands.
+The entry point exposes three subcommands.
 
 ### import — ingest sensor data from a YAML config
 
@@ -27,6 +27,15 @@ each DAS, SignalInterface, Equipment, Channel or binning axis that a real import
 a misspelled name shows up.  It stops with an error on a config the API would refuse: an unknown
 parameter, unit or `signal_port_type`, equipment wired to another interface, or a channel or
 binning axis stored with a different definition.
+
+### paths — list what a config names
+
+```bash
+uv run table-import paths --config /path/to/config.yaml
+```
+
+Prints, as JSON, the data files and folders and the credentials files the config names. The Windows
+deploy uses it to let the importer's account read them.
 
 ### l5x — load a Logix5000 L5X export
 
