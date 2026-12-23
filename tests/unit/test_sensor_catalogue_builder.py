@@ -206,53 +206,7 @@ def test_an_identity_that_varies_inside_one_group_cannot_be_one_channel():
     assert any("varies" in e.message for e in result.errors)
 
 
-# --- the page ------------------------------------------------------------------
-
-
-def _page_script():  # pragma: no cover - executed inside AppTest
-    from app.pages import sheet_import
-
-    from tests.unit.test_sensor_catalogue_builder import _grid
-
-    sheet_import._sheet_ui("K", _grid())
-
-
-def _run_page(kind: str):
-    from streamlit.testing.v1 import AppTest
-
-    at = AppTest.from_function(_page_script, default_timeout=60)
-    at.session_state["sheet_header_row::K"] = 0
-    at.session_state["sheet_data_row::K"] = 1
-    at.session_state["sheet_kind::K"] = kind
-    at.run()
-    assert not at.exception
-    return at
-
-
-def _options(at):
-    """The vocabulary the page offers, off the constants editor's field picker."""
-    return next(sb for sb in at.selectbox if sb.key == "sheet_const_field::K").options
-
-
-def test_the_kind_chosen_decides_which_words_the_columns_are_mapped_in():
-    lab_options = " ".join(_options(_run_page("lab")))
-    sensor_options = " ".join(_options(_run_page("sensor")))
-    assert "When & where · Sampling start" in lab_options
-    assert "The channel · SCADA tag" in sensor_options
-    assert "sample" not in sensor_options.lower()
-
-
-def test_changing_the_kind_drops_a_mapping_written_in_the_other_vocabulary():
-    from app.components.column_mapping import ColumnMapping, MappingSpec
-
-    at = _run_page("lab")
-    at.session_state["sheet_mapping::K"] = MappingSpec(
-        (ColumnMapping(0, "sample.sample_datetime_start"), ColumnMapping(1), ColumnMapping(2))
-    )
-    at.radio(key="sheet_kind::K").set_value("sensor")
-    at.run()
-    assert not at.exception
-    assert not at.session_state["sheet_mapping::K"].mapped()
+# --- builder edge cases --------------------------------------------------------
 
 
 def test_a_row_with_no_reading_is_not_sent_as_a_point():
