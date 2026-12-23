@@ -209,7 +209,7 @@ def render_series_picker(
 
     if st.session_state.get(sk_creating, False):
         with st.container(border=True):
-            st.caption("Create a new AnalysisSeries and add it to the selection.")
+            st.caption("Create a new lab series and add it to the selection.")
             cc1, cc2 = st.columns(2)
             with cc1:
                 nc_camp_ids = {c["name"]: c["campaign_id"] for c in campaigns}

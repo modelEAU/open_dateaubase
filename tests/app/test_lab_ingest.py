@@ -51,7 +51,7 @@ MOD = "app.api_client"
 # Stable fixture data
 # ---------------------------------------------------------------------------
 
-_PARAMETERS = [{"parameter_id": 1, "parameter_name": "COD"}]
+_PARAMETERS = [{"parameter_id": 1, "parameter_name": "COD", "value_kind_id": 1}]
 _UNITS = [{"unit_id": 1, "unit": "mg/L"}]
 _SP = [
     {"sampling_point_id": 1, "label": "Influent"},
@@ -302,8 +302,13 @@ def test_grid_row_creates_sample_and_submits(mock_apis):
     submit_btn.click().run()
 
     assert not _errors(at)
-    mock_apis["create_sample"].assert_called_once()
-    sample_payload = mock_apis["create_sample"].call_args[0][0]
+    # Samples are submitted atomically inline inside LabIngestRequest.samples —
+    # never created out-of-band before ingest_lab (prevents orphaned samples).
+    mock_apis["create_sample"].assert_not_called()
+    mock_apis["ingest_lab"].assert_called_once()
+    ingest_payload = mock_apis["ingest_lab"].call_args[0][0]
+    assert len(ingest_payload["samples"]) == 1
+    sample_payload = ingest_payload["samples"][0]
     assert sample_payload["sampling_point_id"] == 1
     assert sample_payload["campaign_id"] == 1
     assert sample_payload["sample_collection_kind_id"] == 1
@@ -312,13 +317,12 @@ def test_grid_row_creates_sample_and_submits(mock_apis):
     assert sample_payload["sample_equipment_id"] == 1
     assert sample_payload["sample_datetime_start"] == _ROW_START.isoformat()
 
-    mock_apis["ingest_lab"].assert_called_once()
-    ingest_payload = mock_apis["ingest_lab"].call_args[0][0]
     assert len(ingest_payload["measurements"]) == 1
     m = ingest_payload["measurements"][0]
     assert m["parameter_id"] == 1
     assert m["sampling_point_id"] == 1
-    assert m["sample_id"] == 42
+    assert m["sample_index"] == 0
+    assert "sample_id" not in m
     assert m["value"] == 12.3
     assert m["replicate"] == 1
     assert m["quality_code_id"] is None
@@ -326,7 +330,7 @@ def test_grid_row_creates_sample_and_submits(mock_apis):
 
 def test_grid_same_sample_name_is_one_sample_with_replicates(mock_apis):
     """Two rows sharing a sample name are replicates of ONE physical sample:
-    a single create_sample call, and replicate numbers derived from row order
+    a single inline sample entry, and replicate numbers derived from row order
     rather than typed by the user."""
     at = _at(_base_session(series=[dict(_GRID_SERIES_ITEM)]))
     _seed_grid(
@@ -342,15 +346,15 @@ def test_grid_same_sample_name_is_one_sample_with_replicates(mock_apis):
     submit_btn.click().run()
 
     assert not _errors(at)
-    mock_apis["create_sample"].assert_called_once()
+    mock_apis["create_sample"].assert_not_called()
     payload = mock_apis["ingest_lab"].call_args[0][0]
-    assert [m["sample_id"] for m in payload["measurements"]] == [42, 42]
+    assert len(payload["samples"]) == 1
+    assert [m["sample_index"] for m in payload["measurements"]] == [0, 0]
     assert [m["value"] for m in payload["measurements"]] == [12.3, 12.9]
     assert [m["replicate"] for m in payload["measurements"]] == [1, 2]
 
 
 def test_grid_two_samples_create_two_samples(mock_apis):
-    mock_apis["create_sample"].side_effect = [{"sample_id": 42}, {"sample_id": 43}]
     at = _at(_base_session(series=[dict(_GRID_SERIES_ITEM)]))
     _seed_grid(
         at,
@@ -361,16 +365,16 @@ def test_grid_two_samples_create_two_samples(mock_apis):
     submit_btn = next(b for b in at.button if b.label == "Submit Experiment")
     submit_btn.click().run()
 
-    assert mock_apis["create_sample"].call_count == 2
+    mock_apis["create_sample"].assert_not_called()
     payload = mock_apis["ingest_lab"].call_args[0][0]
-    assert [m["sample_id"] for m in payload["measurements"]] == [42, 43]
+    assert len(payload["samples"]) == 2
+    assert [m["sample_index"] for m in payload["measurements"]] == [0, 1]
     assert [m["replicate"] for m in payload["measurements"]] == [1, 1]
 
 
 def test_grid_blank_sample_names_stand_alone(mock_apis):
     """A blank sample name doesn't collapse rows together — each unnamed row is
     its own physical sample, not replicate #2 of the previous one."""
-    mock_apis["create_sample"].side_effect = [{"sample_id": 42}, {"sample_id": 43}]
     at = _at(_base_session(series=[dict(_GRID_SERIES_ITEM)]))
     _seed_grid(
         at,
@@ -381,9 +385,10 @@ def test_grid_blank_sample_names_stand_alone(mock_apis):
     submit_btn = next(b for b in at.button if b.label == "Submit Experiment")
     submit_btn.click().run()
 
-    assert mock_apis["create_sample"].call_count == 2
+    mock_apis["create_sample"].assert_not_called()
     payload = mock_apis["ingest_lab"].call_args[0][0]
-    assert [m["sample_id"] for m in payload["measurements"]] == [42, 43]
+    assert len(payload["samples"]) == 2
+    assert [m["sample_index"] for m in payload["measurements"]] == [0, 1]
     assert [m["replicate"] for m in payload["measurements"]] == [1, 1]
 
 
@@ -452,8 +457,10 @@ def test_grid_submit_append_existing_minimal_payload(mock_apis):
 
     mock_apis["ingest_lab"].assert_called_once()
     payload = mock_apis["ingest_lab"].call_args[0][0]
-    assert set(payload.keys()) == {"experiment_id", "measurements"}
+    assert set(payload.keys()) == {"experiment_id", "samples", "measurements"}
     assert payload["experiment_id"] == 1
+    assert len(payload["samples"]) == 1
+    assert payload["measurements"][0]["sample_index"] == 0
 
 
 # ---------------------------------------------------------------------------
@@ -530,16 +537,24 @@ def test_no_grid_column_withholds_an_unfinished_row(mocked_lookups):
 
 
 def test_clear_form_resets_header_and_grid(mocked_lookups):
-    """Regression for #80: header widgets key into session_state under their
-    own `lab_exp_*` keys, so resetting `lab_session` alone leaves their
-    on-screen values untouched — only purging every `lab_` key actually
-    clears them."""
+    """Regression for #80 & F20: Clear form requires confirmation via dialog,
+    and confirming purges every `lab_` key so header widgets and grids reset."""
     at = _at(_base_session(series=[dict(_GRID_SERIES_ITEM)])).run()
     at.text_area(key="lab_exp_desc").set_value("scratch notes").run()
     assert at.text_area(key="lab_exp_desc").value == "scratch notes"
 
     clear_btn = next(b for b in at.button if b.label == "Clear form")
     clear_btn.click().run()
+    # Not cleared yet — confirmation dialog is open
+    assert at.text_area(key="lab_exp_desc").value == "scratch notes"
+    confirm_btn = next(b for b in at.button if b.key == "lab_confirm_clear_btn")
+    assert confirm_btn.proto.type != "primary"
+
+    # AppTest replays the full script (not fragment-only), so re-click the opener
+    # alongside the dialog button to drive the confirmation branch.
+    next(b for b in at.button if b.label == "Clear form").click()
+    confirm_btn.click()
+    at.run()
 
     assert at.text_area(key="lab_exp_desc").value == ""
     assert at.session_state.lab_session["series"] == []
