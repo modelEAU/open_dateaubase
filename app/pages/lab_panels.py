@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from html import escape
 from pathlib import Path
 
 _project_root = str(Path(__file__).resolve().parent.parent.parent)
@@ -33,13 +34,17 @@ from app.api_client import (
 from app.auth import current_person_id
 from app.components.form_dialog import create_form_dialog, edit_form_dialog
 from app.components.form_specs import get_form_fields
+from app.components.generic_crud import confirm_delete_dialog, display_order, selected_row
 from app.components.id_format import record_frame
+from app.components.problems import explain
+from app.components.schema_registry import describe_table
 from app.components.series_picker import render_series_picker
 
 st.title("Lab Panels")
+st.caption(describe_table("LabPanel"))
 
 try:
-    with st.spinner("Loading..."):
+    with st.spinner("Loading…"):
         _panels = list_lab_panels()
         _all_series = list_analysis_series_lookup()
         _campaigns = list_campaigns_lookup()
@@ -50,8 +55,9 @@ try:
         _sample_kinds = list_sample_kind_lookup()
         _material_kinds = list_sample_material_kind_lookup()
         _equipment = list_sampler_equipment_lookup()
+        _persons = list_persons_lookup()
 except APIError as e:
-    st.error(f"Cannot load data: {e.message}")
+    st.error(explain(e, action="loaded"))
     st.stop()
 
 _ck_options = [
@@ -79,8 +85,8 @@ _mk_options = [
     for m in _material_kinds
 ]
 
-_persons = list_persons_lookup()
 _person_options = [{"id": p["person_id"], "label": p["label"]} for p in _persons]
+
 
 def _series_render_fn(ctx):
     return render_series_picker(
@@ -91,6 +97,7 @@ def _series_render_fn(ctx):
         sampling_points=_sp,
         units=_units,
     )
+
 
 # Names guarded against LabPanelCreateRequest; widgets/options overlaid here.
 _PANEL_OVERLAYS = {
@@ -131,50 +138,53 @@ _fields = [
 def _handle_create(data: dict) -> bool:
     try:
         create_lab_panel(data)
-        st.success("Panel created.")
-        return True
     except APIError as e:
-        st.error(f"Failed to create panel: {e.message}")
+        st.error(explain(e, action="created"))
         return False
+    st.toast("Lab panel created.")
+    return True
 
 
 def _handle_patch(panel_id: int, data: dict) -> bool:
     try:
         patch_lab_panel(panel_id, data)
-        st.success("Panel updated.")
-        return True
     except APIError as e:
-        st.error(f"Failed to update panel: {e.message}")
+        st.error(explain(e, action="updated"))
         return False
+    st.toast("Lab panel updated.")
+    return True
 
 
-def _handle_delete(panel_id: int) -> None:
+def _handle_delete(panel_id: int) -> bool:
     try:
         delete_lab_panel(panel_id)
-        st.success("Panel deleted.")
-        st.rerun()
     except APIError as e:
-        st.error(f"Failed to delete panel: {e.message}")
+        st.error(explain(e, action="deleted"))
+        return False
+    st.toast("Lab panel deleted.")
+    return True
 
 
 # ---------------------------------------------------------------------------
 # Action buttons (New / Edit / Delete)
 # ---------------------------------------------------------------------------
 
-actions = st.container(horizontal=True)
+actions = st.container(horizontal=True, vertical_alignment="center")
 with actions:
     if st.button("New", type="primary"):
         create_form_dialog(
             fields=_fields,
             on_submit=_handle_create,
-            title="Create New Panel",
+            title="New lab panel",
         )
 
 # ---------------------------------------------------------------------------
 # Table
 # ---------------------------------------------------------------------------
 
+selected_item: dict | None = None
 if _panels:
+    shown = display_order(_panels, "lab_panel_id")
     df = pd.DataFrame(
         [
             {
@@ -183,45 +193,55 @@ if _panels:
                 "description": p.get("description") or "",
                 "series": p["series_count"],
             }
-            for p in _panels
+            for p in shown
         ]
     )
     selection = st.dataframe(
         record_frame(df, pk_field="lab_panel_id"),
-        use_container_width=True,
+        width="stretch",
         on_select="rerun",
         selection_mode="single-row",
         hide_index=True,
     )
-    if selection and selection.get("selection", {}).get("rows"):
-        selected_item = _panels[selection["selection"]["rows"][0]]
-    else:
-        selected_item = None
+    rows = (selection or {}).get("selection", {}).get("rows", [])
+    selected_item = selected_row(_panels, "lab_panel_id", rows)
 else:
-    st.info("No panels defined yet. Click 'New' to create one.")
-    selected_item = None
+    st.info("No panels defined yet. Click ‘New’ to create one.")
+
+item_label = str(selected_item["name"]) if selected_item else ""
 
 with actions:
-    if st.button("Edit", disabled=selected_item is None):
-        if selected_item:
-            try:
-                detail = get_lab_panel(selected_item["lab_panel_id"])
-                item_data = {
-                    **selected_item,
-                    "series_ids": [s["analysis_series_id"] for s in detail.get("series", [])],
-                }
-                edit_form_dialog(
-                    item_data=item_data,
-                    fields=_fields,
-                    on_submit=lambda data: _handle_patch(
-                        selected_item["lab_panel_id"], data
-                    ),
-                    title=f"Edit Panel: {selected_item['name']}",
-                )
-            except APIError as e:
-                st.error(f"Cannot load panel detail: {e.message}")
+    btn_edit = st.button("Edit", disabled=selected_item is None)
+    btn_del = st.button("Delete", disabled=selected_item is None, type="secondary")
+    if _panels:
+        note = f"Selected: {item_label or 'none'}"
+        st.markdown(
+            f'<div class="deau-stage-note">{escape(note)}</div>',
+            unsafe_allow_html=True,
+        )
 
-with actions:
-    if st.button("Delete", disabled=selected_item is None, type="secondary"):
-        if selected_item:
-            _handle_delete(selected_item["lab_panel_id"])
+if btn_edit and selected_item:
+    try:
+        detail = get_lab_panel(selected_item["lab_panel_id"])
+        item_data = {
+            **selected_item,
+            "id": selected_item["lab_panel_id"],
+            "series_ids": [s["analysis_series_id"] for s in detail.get("series", [])],
+        }
+        edit_form_dialog(
+            item_data=item_data,
+            fields=_fields,
+            on_submit=lambda data: _handle_patch(
+                selected_item["lab_panel_id"], data
+            ),
+            title=f"Edit lab panel: {item_label}",
+        )
+    except APIError as e:
+        st.error(explain(e, action="loaded"))
+
+if btn_del and selected_item:
+    confirm_delete_dialog(
+        title="Lab Panels",
+        item_label=item_label,
+        on_confirm=lambda: _handle_delete(selected_item["lab_panel_id"]),
+    )
