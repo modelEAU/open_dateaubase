@@ -786,10 +786,12 @@ def _step_equipment_event(
             channels = list_channels(equipment_id=equipment_id, page_size=1000).get("items", [])
         except APIError:
             channels = []
+    _, event_utc_dt, _ = _resolve_utc_dt(prefix)
     render_readings(
         readings_prefix,
         kind_name=et_label if add_event and et_labels else None,
         channels=channels,
+        event_datetime=event_utc_dt,
     )
 
     def on_next() -> list[str]:
