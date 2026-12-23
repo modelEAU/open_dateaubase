@@ -28,6 +28,8 @@ from app.api_client import (
 )
 from app.components import calibration_charts as charts
 from app.components import theme
+from app.components.moments import span
+from app.components.problems import explain
 
 _EQUIPMENT_KEY = "calibration_fouling_equipment"
 _CHANNEL_KEY = "calibration_fouling_channel"
@@ -87,7 +89,7 @@ def _reconstruction_panel(
             end=end_iso,
         ).get("data", [])
     except APIError as exc:
-        st.error(f"Could not load the signal: {exc.message}")
+        st.error(explain(exc, action="loaded"))
         return
     recorded = sorted(
         (r for r in recorded if r.get("value") is not None),
@@ -117,6 +119,18 @@ def _reconstruction_panel(
         help="When checked, reconstruct and save the channel's entire recorded history "
         "rather than only the date range currently shown above.",
     )
+    first_ts = recorded[0]["timestamp"]
+    last_ts = recorded[-1]["timestamp"]
+    if include_full_history:
+        st.caption(
+            f"Save scope: **Full channel history** of {tag_name} "
+            f"(beyond viewed window {span(start_iso, end_iso)})."
+        )
+    else:
+        st.caption(
+            f"Save scope: **{len(rebuilt):,}** reconstructed point(s) in viewed window "
+            f"{span(start_iso, end_iso)} (recorded data span: {span(first_ts, last_ts)})."
+        )
     if st.button(
         "Save as derived series",
         key="calibration_fouling_save_derived",
@@ -144,21 +158,29 @@ def _save_reconstruction(
     if end_iso is not None:
         payload["end"] = end_iso
     try:
-        saved = put_channel_reconstructed(channel_id, payload)
+        with st.spinner("Saving derived series…"):
+            saved = put_channel_reconstructed(channel_id, payload)
     except APIError as exc:
-        st.error(f"Could not save the derived series: {exc.message}")
+        st.error(explain(exc, action="saved"))
         return
     left_out = saved.get("left_out", 0)
     left_note = f" {left_out} values outside a curve's range were left out." if left_out else ""
+    scope_note = (
+        f" ({span(start_iso, end_iso)})"
+        if start_iso is not None and end_iso is not None
+        else " (full channel history)"
+    )
     if saved["status"] == "unchanged":
+        st.toast("Derived series is already up to date.")
         st.success(
             f"The derived series of {tag_name} (channel {saved['channel_id']}) is already up "
-            f"to date; nothing was written.{left_note}"
+            f"to date{scope_note}; nothing was written.{left_note}"
         )
     else:
+        st.toast(f"Saved {saved['rows_written']} values as derived channel {saved['channel_id']}.")
         st.success(
-            f"Saved {saved['rows_written']} values as derived channel {saved['channel_id']} "
-            f"of {tag_name}. Find it in Explore's provenance panel.{left_note}"
+            f"Saved {saved['rows_written']} values{scope_note} as derived channel "
+            f"{saved['channel_id']} of {tag_name}. Find it in Explore's provenance panel.{left_note}"
         )
 
 
@@ -168,7 +190,7 @@ def main() -> None:
     try:
         equipment = list_equipment_lookup()
     except APIError as exc:
-        st.error(f"Could not load equipment: {exc.message}")
+        st.error(explain(exc, action="loaded"))
         return
     equipment_ids = [e["equipment_id"] for e in equipment]
     _preselect(_EQUIPMENT_KEY, equipment_ids)
@@ -184,7 +206,7 @@ def main() -> None:
     try:
         channels = list_channels(equipment_id=equipment_id)["items"]
     except APIError as exc:
-        st.error(f"Could not load channels: {exc.message}")
+        st.error(explain(exc, action="loaded"))
         return
     channel_ids = [c["channel_id"] for c in channels]
     _preselect(_CHANNEL_KEY, channel_ids)
@@ -219,7 +241,7 @@ def main() -> None:
     try:
         whole = get_channel_calibration_history(channel_id)
     except APIError as exc:
-        st.error(f"Could not load calibration history: {exc.message}")
+        st.error(explain(exc, action="loaded"))
         return
     unit_id = whole.get("unit_id")
     unit = whole.get("unit_name") or ""

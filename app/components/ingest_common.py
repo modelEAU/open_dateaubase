@@ -20,7 +20,7 @@ import pandas as pd
 import streamlit as st
 
 from app.api_client import APIError
-from app.components.kind_select import kind_options, select_or_none
+from app.components.kind_select import select_or_none
 from app.components.schema_registry import describe, max_length
 from app.components.sheet_block import decode_text
 
@@ -44,9 +44,15 @@ HELP_CSV_UPLOAD = (
 HELP_DAS = describe("DataAcquisitionSystem", "name")
 HELP_TAG = describe("Channel", "tag_name")
 HELP_CHANNEL_ROLE = describe("Channel", "channel_kind_id")
-HELP_PROCESSING = describe("ChannelTrait", "operation_kind_id")
 HELP_AXIS = describe("ChannelAxis", "value_binning_axis_id")
 HELP_SIGNAL_INTERFACE = describe("SignalInterface", "name")
+
+SCALAR_PREVIEW_MAX_ROWS = 20
+VECTOR_PREVIEW_MAX_OBS = 5
+VECTOR_PREVIEW_MAX_BINS = 10
+MATRIX_PREVIEW_MAX_OBS = 5
+MATRIX_PREVIEW_MAX_ROW_BINS = 4
+MATRIX_PREVIEW_MAX_COL_BINS = 4
 
 VALUE_KIND_LABELS: dict[int, str] = {1: "Scalar", 2: "Vector", 3: "Matrix", 4: "Image"}
 
@@ -218,9 +224,98 @@ def parse_matrix_csv(csv_text: str, n_rows: int, n_cols: int) -> tuple[list[dict
     return observations, errors
 
 
+def _as_utc_datetime(ts: datetime, source_tz: Any) -> datetime:
+    """Interpret a naive datetime in ``source_tz`` (or preserve explicit tzinfo) and convert to UTC."""
+    aware = ts if ts.tzinfo is not None else ts.replace(tzinfo=source_tz)
+    return aware.astimezone(timezone.utc)
+
+
 def to_utc_iso(ts: datetime, source_tz: Any) -> str:
     """Attach ``source_tz`` to a naive datetime and format as UTC ISO 8601."""
-    return ts.replace(tzinfo=source_tz).astimezone(timezone.utc).isoformat()
+    return _as_utc_datetime(ts, source_tz).isoformat()
+
+
+def format_utc_preview(ts: datetime, source_tz: Any) -> str:
+    """Format a timestamp converted via ``source_tz`` for readable UTC preview."""
+    return _as_utc_datetime(ts, source_tz).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def build_scalar_preview_df(
+    rows: list[dict],
+    source_tz: Any,
+    *,
+    max_rows: int = SCALAR_PREVIEW_MAX_ROWS,
+) -> pd.DataFrame:
+    """Build a capped scalar preview DataFrame including a ``UTC timestamp`` column."""
+    preview_rows = [
+        {
+            "timestamp": r["timestamp"],
+            "UTC timestamp": format_utc_preview(r["timestamp"], source_tz),
+            "value": r["value"],
+            "quality_code": r["quality_code"],
+        }
+        for r in rows[:max_rows]
+    ]
+    return pd.DataFrame(preview_rows)
+
+
+def build_vector_preview_df(
+    observations: list[dict],
+    n_bins: int,
+    source_tz: Any,
+    *,
+    max_obs: int = VECTOR_PREVIEW_MAX_OBS,
+    max_bins: int = VECTOR_PREVIEW_MAX_BINS,
+) -> tuple[pd.DataFrame, int]:
+    """Build a capped vector preview DataFrame with ``UTC timestamp``.
+
+    Returns ``(preview_df, displayed_bins)``.
+    """
+    display_bins = min(n_bins, max_bins)
+    preview_data: list[dict[str, Any]] = []
+    for obs in observations[:max_obs]:
+        row: dict[str, Any] = {
+            "timestamp": obs["timestamp"],
+            "UTC timestamp": format_utc_preview(obs["timestamp"], source_tz),
+        }
+        for i in range(display_bins):
+            row[f"bin_{i}"] = obs["bin_values"][i] if i < len(obs["bin_values"]) else None
+        preview_data.append(row)
+    return pd.DataFrame(preview_data), display_bins
+
+
+def build_matrix_preview_df(
+    observations: list[dict],
+    n_rows: int,
+    n_cols: int,
+    source_tz: Any,
+    *,
+    max_obs: int = MATRIX_PREVIEW_MAX_OBS,
+    max_row_bins: int = MATRIX_PREVIEW_MAX_ROW_BINS,
+    max_col_bins: int = MATRIX_PREVIEW_MAX_COL_BINS,
+) -> tuple[pd.DataFrame, int, int]:
+    """Build a capped matrix preview DataFrame with ``UTC timestamp``.
+
+    Caps both the number of observations and the number of displayed row/column
+    bins so large 2D matrices never freeze Streamlit.
+    Returns ``(preview_df, displayed_row_bins, displayed_col_bins)``.
+    """
+    shown_rows = min(n_rows, max_row_bins)
+    shown_cols = min(n_cols, max_col_bins)
+    preview_data: list[dict[str, Any]] = []
+    for obs in observations[:max_obs]:
+        row: dict[str, Any] = {
+            "timestamp": obs["timestamp"],
+            "UTC timestamp": format_utc_preview(obs["timestamp"], source_tz),
+        }
+        matrix = obs.get("matrix") or []
+        for r in range(shown_rows):
+            for c in range(shown_cols):
+                row[f"r{r}c{c}"] = (
+                    matrix[r][c] if r < len(matrix) and c < len(matrix[r]) else None
+                )
+        preview_data.append(row)
+    return pd.DataFrame(preview_data), shown_rows, shown_cols
 
 
 def build_scalar_values_payload(rows: list[dict], source_tz: Any) -> list[dict]:
@@ -435,21 +530,59 @@ def unique_sps_from_series(
     return list(seen.items())
 
 
+def resolve_quick_series_name(
+    current_name: str, last_auto: str, new_auto: str
+) -> tuple[str, str]:
+    """Keep user-typed custom series names intact across reruns.
+
+    Updates the displayed name to ``new_auto`` only when the field is currently
+    empty or still holds the previous auto-generated default.
+    """
+    if current_name in ("", last_auto):
+        return new_auto, new_auto
+    return current_name, new_auto
+
+
+def has_lab_form_content(sess: dict, grid_state: dict[int, pd.DataFrame]) -> bool:
+    """Return True when the lab ingest form holds any user-entered content."""
+    if (sess.get("name") or "").strip():
+        return True
+    if (sess.get("description") or "").strip():
+        return True
+    if sess.get("campaign_id") is not None:
+        return True
+    if sess.get("template_id") is not None or sess.get("experiment_id") is not None:
+        return True
+    if sess.get("series"):
+        return True
+    if any(e.get("sample_id") is not None for e in sess.get("samples", [])):
+        return True
+    if any(bool(rows) for rows in sess.get("measurements", {}).values()):
+        return True
+    if any(df is not None and not df.empty for df in grid_state.values()):
+        return True
+    return False
+
+
 def build_lab_ingest_payload(
     sess: dict,
     measurements: list[dict],
     *,
+    samples: list[dict] | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Build the LabIngestRequest payload for existing vs new/panel mode."""
     if sess["mode"] == "existing":
-        return {
+        payload: dict[str, Any] = {
             "experiment_id": sess["experiment_id"],
             "measurements": measurements,
         }
+        if samples:
+            payload["samples"] = list(samples)
+        return payload
     ts = now or datetime.now(timezone.utc)
     exp_name = sess.get("name", "")
-    return {
+    payload = {
         "name": exp_name or f"Lab-{ts.strftime('%Y%m%d-%H%M%S')}",
         "experiment_datetime": sess.get("datetime", ts).isoformat(),
         "campaign_id": sess.get("campaign_id"),
@@ -458,6 +591,154 @@ def build_lab_ingest_payload(
         "lab_panel_id": sess.get("template_id") if sess["mode"] == "panel" else None,
         "measurements": measurements,
     }
+    if samples:
+        payload["samples"] = list(samples)
+    return payload
+
+
+def resolve_lab_image_experiment_meta(
+    sess: dict,
+    payload: dict[str, Any],
+    experiments: list[dict],
+    *,
+    now: datetime | None = None,
+) -> tuple[str, str]:
+    """Resolve ``(name, experiment_datetime_utc_iso)`` for ``ingest_lab_image``.
+
+    In ``"new"`` / ``"panel"`` mode the values come directly from ``payload``.
+    In ``"existing"`` mode ``payload`` only carries ``experiment_id``, so the
+    metadata is resolved from ``experiments`` (never raising ``KeyError``) and
+    normalized to an explicit UTC ISO-8601 timestamp.
+    """
+    if "name" in payload and "experiment_datetime" in payload:
+        return str(payload["name"]), str(payload["experiment_datetime"])
+
+    exp_id = sess.get("experiment_id")
+    exp_meta = next(
+        (e for e in experiments if e.get("lab_experiment_id") == exp_id),
+        None,
+    )
+    ts = now or datetime.now(timezone.utc)
+    name = (
+        str(exp_meta["name"])
+        if exp_meta and exp_meta.get("name")
+        else (sess.get("name") or f"LabExperiment-{exp_id}")
+    )
+    raw_dt = exp_meta.get("experiment_datetime") if exp_meta else None
+    if raw_dt:
+        try:
+            parsed = (
+                raw_dt
+                if isinstance(raw_dt, datetime)
+                else datetime.fromisoformat(str(raw_dt).replace("Z", "+00:00"))
+            )
+            dt_iso = to_utc_iso(parsed, timezone.utc)
+        except ValueError:
+            dt_iso = str(raw_dt)
+    else:
+        dt_val = sess.get("datetime", ts)
+        dt_iso = to_utc_iso(dt_val, timezone.utc) if isinstance(dt_val, datetime) else ts.isoformat()
+    return name, dt_iso
+
+
+def build_grid_samples_and_measurements(
+    sess: dict,
+    grid_state: dict[int, pd.DataFrame],
+    *,
+    tz_name: str | None,
+    ck_label_to_id: dict[Any, Any],
+    sk_name_to_id: dict[Any, Any],
+    mk_name_to_id: dict[Any, Any],
+    eq_label_to_id: dict[Any, Any],
+    qc_label_to_id: dict[Any, Any],
+) -> tuple[list[dict], list[dict], list[str]]:
+    """Build inline ``SampleCreateRequest`` dicts and ``LabMeasurementItem`` dicts.
+
+    Samples are bundled inline in ``LabIngestRequest.samples`` and referenced
+    by ``sample_index`` so the API persists samples and measurements in one
+    atomic transaction (zero orphaned samples if measurement ingest fails).
+    """
+    samples: list[dict] = []
+    measurements: list[dict] = []
+    errors: list[str] = []
+
+    for sp_id, series_list in grid_groups(sess).items():
+        value_cols = grid_value_columns(series_list)
+        df = grid_state.get(sp_id)
+        if df is None:
+            continue
+
+        sample_indices: dict[object, int] = {}
+        replicates: dict[object, int] = {}
+        blocked: set[object] = set()
+
+        for idx, row in enumerate(df.to_dict("records")):
+            populated = {k: row.get(k) for k in value_cols if has_value(row.get(k))}
+            if not populated:
+                continue
+            key = sample_key(row, idx)
+            if key in blocked:
+                continue
+            label = row.get("sample_label")
+            name = str(label).strip() if has_value(label) else f"row {idx + 1}"
+            if key not in sample_indices:
+                start_iso = localize_to_utc(row.get("start"), tz_name)
+                if not start_iso:
+                    errors.append(
+                        f"Sample '{name}' has no start time (sampling point {sp_id})."
+                    )
+                    blocked.add(key)
+                    continue
+                kind_label = row.get("sample_kind")
+                material_label = row.get("sample_material")
+                sample_indices[key] = len(samples)
+                samples.append(
+                    {
+                        "sampling_point_id": sp_id,
+                        "campaign_id": sess.get("campaign_id"),
+                        "sample_datetime_start": start_iso,
+                        "sample_datetime_end": localize_to_utc(row.get("end"), tz_name),
+                        "sample_collection_kind_id": ck_label_to_id.get(
+                            row.get("collection_kind")
+                        ),
+                        "sample_kind_id": sk_name_to_id.get(kind_label)
+                        if has_value(kind_label)
+                        else None,
+                        "sample_material_kind_id": mk_name_to_id.get(material_label)
+                        if has_value(material_label)
+                        else None,
+                        "sample_equipment_id": eq_label_to_id.get(row.get("equipment")),
+                        "description": str(label).strip() if has_value(label) else None,
+                        "sampled_by_person_id": sess.get("created_by_person_id"),
+                    }
+                )
+            sample_idx = sample_indices[key]
+
+            replicate = replicates[key] = replicates.get(key, 0) + 1
+            qc_label = row.get("quality_code")
+            quality_code_id = (
+                qc_label_to_id.get(str(qc_label))
+                if has_value(qc_label) and qc_label is not None
+                else None
+            )
+            notes = row.get("notes") if has_value(row.get("notes")) else None
+            for col_key, value in populated.items():
+                s = value_cols[col_key]
+                measurements.append(
+                    {
+                        "parameter_id": s["parameter_id"],
+                        "sampling_point_id": sp_id,
+                        "unit_id": s["unit_id"],
+                        "value_kind_id": s.get("value_kind_id", 1),
+                        "series_name": s.get("name", ""),
+                        "sample_index": sample_idx,
+                        "value": value,
+                        "replicate": replicate,
+                        "quality_code_id": quality_code_id,
+                        "notes": notes,
+                    }
+                )
+    return samples, measurements, errors
 
 
 def build_grid_measurements_pure(
@@ -569,16 +850,6 @@ def ensure_state(key_prefix: str, *suffixes: str) -> None:
             st.session_state[key] = [] if s.endswith(("_rows", "_errors", "parsed")) else ""
 
 
-def describe_option(options: list[dict], label: str | None) -> None:
-    """Caption the picked option's definition (options come from ``kind_options``)."""
-    desc = next(
-        (o.get("description") for o in options if o["label"] == label and o.get("description")),
-        "",
-    )
-    if desc:
-        st.caption(desc)
-
-
 def sensor_provenance_name(lookups: dict) -> str:
     provenance_lookup = lookups.get("provenance", [])
     sensor_provenance = next(
@@ -671,7 +942,7 @@ def render_channel_identity_header(
     if image_layout:
         mode = st.radio(
             "Ingest mode",
-            [MODE_TAGGED, MODE_TAGLESS],
+            [MODE_TAGLESS, MODE_TAGGED],
             horizontal=True,
             key=f"{key_prefix}_ingest_mode",
             help=HELP_INGEST_MODE,
@@ -787,26 +1058,6 @@ def render_channel_identity_header(
     }
 
 
-def render_processing_degree_select(
-    key_prefix: str,
-    processing_degrees_lookup: list[dict],
-    *,
-    help_text: str | None = None,
-) -> str:
-    """Render the Processing Degree selectbox + option description caption."""
-    processing_options = kind_options(processing_degrees_lookup, "operation_kind_id")
-    processing_labels = [opt["label"] for opt in processing_options]
-    selected_label = st.selectbox(
-        "Processing Degree",
-        options=processing_labels,
-        index=0,
-        key=f"{key_prefix}_processing",
-        help=help_text if help_text is not None else HELP_PROCESSING,
-    )
-    describe_option(processing_options, selected_label)
-    return selected_label or ""
-
-
 def render_axis_select(
     label: str,
     key: str,
@@ -872,21 +1123,3 @@ def render_csv_input_block(
             if uploaded is not None:
                 raw_csv = decode_text(uploaded.read())
     return raw_csv
-
-
-def browser_timezone_input(key: str) -> zoneinfo.ZoneInfo:
-    """Show the browser's timezone (read-only) and record it under ``key``."""
-    tz_name = st.context.timezone or "UTC"
-    try:
-        tz = zoneinfo.ZoneInfo(tz_name)
-    except Exception:  # unknown/legacy zone name -> safe default
-        tz_name, tz = "UTC", zoneinfo.ZoneInfo("UTC")
-    st.session_state[key] = tz_name
-    st.text_input(
-        "Timezone",
-        value=tz_name,
-        disabled=True,
-        max_chars=64,
-        help="Timezone inferred from your browser. Timestamps are converted to UTC on submit.",
-    )
-    return tz
