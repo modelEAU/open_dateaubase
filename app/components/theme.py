@@ -20,7 +20,9 @@ Design rules carried by this file (do not relax them):
 
 from __future__ import annotations
 
+from copy import deepcopy
 import html as _html
+from typing import Any
 import streamlit as st
 
 # --- Tokens (mirror DESIGN.md and .streamlit/config.toml) -------------------
@@ -262,11 +264,12 @@ def _axis(*, grid: bool) -> dict:
     }
 
 
-# What every chart inherits. A chart draws inside its own iframe, out of the
-# stylesheet's reach, so the inks travel with it: ``st_echarts(option, theme=theme.CHART)``.
-CHART: dict = {
+# What every ECharts chart inherits. Native ``st.echarts_chart`` accepts only
+# ``theme="streamlit"`` or ``theme=None``, so ``apply_echarts_theme(option)``
+# deep-merges these DESIGN.md inks into the option dict before rendering.
+CHART: dict[str, Any] = {
     "color": list(SERIES),
-    "backgroundColor": "transparent",
+    "backgroundColor": CANVAS,
     "textStyle": {"fontFamily": SANS, "color": INK},
     "title": {"textStyle": {"color": INK}, "subtextStyle": {"color": INK_2, "fontSize": 12}},
     "legend": {
@@ -297,6 +300,78 @@ CHART: dict = {
     },
     "visualMap": {"textStyle": {"color": INK_2}},
 }
+
+
+def _deep_merge_defaults(target: dict[str, Any], defaults: dict[str, Any]) -> dict[str, Any]:
+    """Return a new dict combining ``defaults`` with ``target`` (caller values win)."""
+    merged = deepcopy(defaults)
+    for key, value in target.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _deep_merge_defaults(value, merged[key])
+        else:
+            merged[key] = deepcopy(value)
+    return merged
+
+
+def _merge_component(value: Any, defaults: dict[str, Any]) -> Any:
+    if isinstance(value, dict):
+        return _deep_merge_defaults(value, defaults)
+    if isinstance(value, list):
+        return [_deep_merge_defaults(item, defaults) if isinstance(item, dict) else deepcopy(item) for item in value]
+    return deepcopy(value)
+
+
+def _merge_axis(axis: Any, *, default_type: str) -> Any:
+    def _one(item: Any) -> Any:
+        if not isinstance(item, dict):
+            return deepcopy(item)
+        axis_type = item.get("type", default_type)
+        key = {
+            "time": "timeAxis",
+            "category": "categoryAxis",
+            "value": "valueAxis",
+            "log": "valueAxis",
+        }.get(axis_type, "valueAxis")
+        return _deep_merge_defaults(item, CHART[key])
+
+    if isinstance(axis, list):
+        return [_one(a) for a in axis]
+    return _one(axis)
+
+
+def apply_echarts_theme(option: dict[str, Any]) -> dict[str, Any]:
+    """Deep-merge ``DESIGN.md`` chart tokens into a JSON-serializable ECharts option dict.
+
+    Returns a fresh dict without mutating ``option`` so callers can pass it directly to
+    ``st.echarts_chart(..., theme=None)``.
+    """
+    out = deepcopy(option)
+    out.setdefault("color", list(CHART["color"]))
+    out.setdefault("backgroundColor", CHART["backgroundColor"])
+    out["textStyle"] = _deep_merge_defaults(out.get("textStyle") or {}, CHART["textStyle"])
+
+    for section in ("title", "legend", "tooltip", "toolbox", "visualMap"):
+        if section in out and out[section] is not None:
+            out[section] = _merge_component(out[section], CHART[section])
+
+    if "dataZoom" in out and out["dataZoom"] is not None:
+        dz = out["dataZoom"]
+        if isinstance(dz, list):
+            out["dataZoom"] = [
+                _deep_merge_defaults(item, CHART["dataZoom"])
+                if isinstance(item, dict) and item.get("type") != "inside"
+                else deepcopy(item)
+                for item in dz
+            ]
+        elif isinstance(dz, dict) and dz.get("type") != "inside":
+            out["dataZoom"] = _deep_merge_defaults(dz, CHART["dataZoom"])
+
+    if "xAxis" in out and out["xAxis"] is not None:
+        out["xAxis"] = _merge_axis(out["xAxis"], default_type="category")
+    if "yAxis" in out and out["yAxis"] is not None:
+        out["yAxis"] = _merge_axis(out["yAxis"], default_type="value")
+
+    return out
 
 
 def inject_css() -> None:

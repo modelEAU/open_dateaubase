@@ -1,51 +1,46 @@
-"""ECharts option builders: the campaign pages' scalar chart, and Explore's vector, matrix
-and image charts. Pure functions, no Streamlit, so they are tested without a browser.
+"""JSON-serializable ECharts option builders for heatmaps, slices, and image timelines.
 
-``build_scalar_echarts_option`` returns ``(option, series_index_map, overlay_rows)``. The map
-gives the stream and observation behind each ``(seriesIndex, dataIndex)``. Explore's own
-scalar graph is ``app/components/workspace``.
+Pure functions, no Streamlit, no ``JsCode`` — every option dict returned here
+passes straight into ``app.components.echarts_render.render_echarts`` (native
+``st.echarts_chart`` with ``DESIGN.md`` theming baked in). Scalar 2D time-series
+charts use vendored uPlot (``app/components/workspace`` and
+``app/components/timeseries_chart``); 3D surfaces use Plotly ``go.Surface``
+(``app/components/explore_vector.py``).
 """
 
 from __future__ import annotations
 
 import base64
-from collections.abc import Callable
 from datetime import datetime, timezone
 from html import escape
-
-from streamlit_echarts import JsCode
+from typing import Any
 
 from app import api_client
 from app.components import theme
-from app.components.moments import moment
-from app.components.lttb import lttb, lttb_indices  # noqa: F401
 from app.components.explore_data import (
     DEFAULT_QUALITY_COLOR,
     QUALITY_COLORS,
-    VIZ_MAX_POINTS,
-    _load_annotations,
+    VIZ_MAX_POINTS,  # noqa: F401
     _load_context_events,
-    _load_equipment_events,
-    _load_series_annotations,
-    _load_series_timeseries,
-    _load_timeseries,
-    channel_legend_label,
 )
+from app.components.lttb import lttb, lttb_indices  # noqa: F401
+from app.components.moments import moment
 
 SENSOR_PALETTE = theme.SERIES
-# Lab series walk the same order from its far end, so a sensor and a lab series on one
-# plot only meet once more than eight are drawn.
 LAB_PALETTE = theme.SERIES[::-1]
 EVENT_BAND = theme.INK_2
 
-
-def _qc_color(qc) -> str:
-    return QUALITY_COLORS.get(qc, DEFAULT_QUALITY_COLOR)
-
+# 1x1 transparent PNG used when an image timeline has a mix of rows with and
+# without thumbnails so the pure-string HTML tooltip template never shows a
+# broken-image icon.
+_TRANSPARENT_PIXEL = (
+    "data:image/png;base64,"
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+)
 
 # Seeded QualityCode dictionary fallback (schema_dictionary/tables/QualityCode.yaml)
-# so offline unit tests and API outages still render QC names, symbols, and legend.
-_DEFAULT_QUALITY_CODES: dict[int, dict] = {
+# so offline unit tests and API outages still resolve QC names and symbols.
+_DEFAULT_QUALITY_CODES: dict[int, dict[str, Any]] = {
     1: {"quality_code_id": 1, "name": "Accepted", "is_usable": True},
     2: {"quality_code_id": 2, "name": "Suspect", "is_usable": True},
     3: {"quality_code_id": 3, "name": "Rejected", "is_usable": False},
@@ -55,12 +50,16 @@ _DEFAULT_QUALITY_CODES: dict[int, dict] = {
 }
 
 
-def _load_quality_codes() -> dict[int, dict]:
+def _qc_color(qc: Any) -> str:
+    return QUALITY_COLORS.get(qc, DEFAULT_QUALITY_COLOR)
+
+
+def _load_quality_codes() -> dict[int, dict[str, Any]]:
     """Load quality codes from ``/quality-codes``, falling back to seeded defaults."""
     try:
         rows = api_client.list_quality_codes()
         if isinstance(rows, list) and rows:
-            loaded: dict[int, dict] = {}
+            loaded: dict[int, dict[str, Any]] = {}
             for row in rows:
                 qid = row.get("quality_code_id")
                 if qid is not None:
@@ -76,17 +75,8 @@ def _load_quality_codes() -> dict[int, dict]:
     return {k: dict(v) for k, v in _DEFAULT_QUALITY_CODES.items()}
 
 
-def _qc_label(qc, qc_map: dict[int, dict]) -> str:
-    if qc is None:
-        return "Unflagged"
-    info = qc_map.get(qc) or _DEFAULT_QUALITY_CODES.get(qc)
-    if info and info.get("name"):
-        return str(info["name"])
-    return f"QC-{qc}"
-
-
-def _qc_symbol(qc, qc_map: dict[int, dict], *, is_lab: bool = False) -> str:
-    """Return an ECharts marker symbol distinguishing quality & stream kind (WCAG 2.2 SC 1.4.1)."""
+def _qc_symbol(qc: Any, qc_map: dict[int, dict[str, Any]], *, is_lab: bool = False) -> str:
+    """Return a marker symbol distinguishing quality & stream kind (WCAG 2.2 SC 1.4.1)."""
     info = qc_map.get(qc) or _DEFAULT_QUALITY_CODES.get(qc)
     name = (info or {}).get("name", "")
     is_usable = True if info is None else bool(info.get("is_usable", True))
@@ -107,99 +97,6 @@ def _qc_symbol(qc, qc_map: dict[int, dict], *, is_lab: bool = False) -> str:
     if qc != 1:
         return "triangle"
     return "circle"
-
-
-SCALAR_TOOLTIP_JS = (
-    "function(p){"
-    " var esc=function(s){"
-    "  return String(s==null?'':s)"
-    "   .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');"
-    " };"
-    " var v=(p.data&&p.data.value)?p.data.value:p.value;"
-    " var ts=Array.isArray(v)?v[0]:'';"
-    " var val=Array.isArray(v)?v[1]:v;"
-    " var qc=(p.data&&p.data.qc_label)?p.data.qc_label:'';"
-    " var lines=['<b>'+esc(p.seriesName||'')+'</b>'];"
-    " if(ts!==''&&ts!=null){lines.push(esc(ts));}"
-    " lines.push('Value: '+esc(val==null?'—':val));"
-    " if(qc){lines.push('Quality: '+esc(qc));}"
-    " return lines.join('<br/>');"
-    "}"
-)
-
-
-def _qc_legend_swatch(sym: str, color: str) -> dict:
-    """Return an ECharts graphic primitive matching ``sym`` in a 10x10 box."""
-    if sym == "circle":
-        return {"type": "circle", "shape": {"cx": 5, "cy": 6, "r": 4.5}, "style": {"fill": color}}
-    if sym == "triangle":
-        return {
-            "type": "polygon",
-            "shape": {"points": [[5, 1], [10, 11], [0, 11]]},
-            "style": {"fill": color},
-        }
-    if sym == "emptyTriangle":
-        return {
-            "type": "polygon",
-            "shape": {"points": [[5, 2], [9, 10], [1, 10]]},
-            "style": {"fill": "none", "stroke": color, "lineWidth": 2},
-        }
-    if sym == "pin":
-        return {
-            "type": "polygon",
-            "shape": {"points": [[0, 1], [10, 1], [5, 11]]},
-            "style": {"fill": color},
-        }
-    if sym == "roundRect":
-        return {
-            "type": "rect",
-            "shape": {"x": 0.5, "y": 1.5, "width": 9, "height": 9, "r": 3},
-            "style": {"fill": color},
-        }
-    return {
-        "type": "rect",
-        "shape": {"x": 0.5, "y": 1.5, "width": 9, "height": 9},
-        "style": {"fill": color},
-    }
-
-
-def _build_qc_legend_graphic(qc_map: dict[int, dict]) -> dict:
-    """Build a compact quality-code legend in ``option['graphic']`` (id: 'qc-legend')."""
-    children: list[dict] = []
-    x_cursor = 0
-    for qid in sorted(qc_map):
-        label = _qc_label(qid, qc_map)
-        color = _qc_color(qid)
-        sym = _qc_symbol(qid, qc_map, is_lab=False)
-        children.append(
-            {
-                "type": "group",
-                "left": x_cursor,
-                "top": 0,
-                "children": [
-                    _qc_legend_swatch(sym, color),
-                    {
-                        "type": "text",
-                        "left": 14,
-                        "top": 0,
-                        "style": {
-                            "text": label,
-                            "fill": theme.INK_2,
-                            "font": f"12px {theme.SANS}",
-                        },
-                    },
-                ],
-            }
-        )
-        x_cursor += 14 + max(len(label) * 7, 32) + 14
-
-    return {
-        "type": "group",
-        "id": "qc-legend",
-        "left": 5,
-        "top": 28,
-        "children": children,
-    }
 
 
 def annotation_items(annotations: list[dict]) -> list[dict]:
@@ -253,52 +150,20 @@ def _unseen_context_events(stream_id: int, drawn: set[int]) -> list[dict]:
     return fresh
 
 
-def _series_value_label(data: dict | None, meta: dict) -> str:
-    """Y-axis label as 'parameter (unit)'. The loaded time-series payload carries
-    both fields reliably; the picker meta (DeploymentTraceLookupItem) has no
-    unit, so prefer the data and fall back to meta."""
-    data = data or {}
-    param = data.get("parameter") or meta.get("parameter_name") or ""
-    unit = data.get("unit") or meta.get("unit_name") or ""
-    return f"{param} ({unit})" if param and unit else param or unit or "Value"
-
-
-# Horizontal room (px) each additional right-hand y axis takes.
-EXTRA_AXIS_WIDTH = 64
-
-
-def _value_axis(name: str, index: int) -> dict:
-    """The y axis for one unit; the first sits left, further ones stack on the right."""
-    axis = {
-        "type": "value", "name": name, "scale": True,
-        # Render the parameter (unit) as a proper rotated axis title, like the
-        # old Plotly yaxis_title — not the tiny default label at the axis top.
-        "nameLocation": "middle", "nameGap": 44,
-    }
-    if index:
-        axis.update(
-            position="right", offset=(index - 1) * EXTRA_AXIS_WIDTH,
-            splitLine={"show": False},
-        )
-    return axis
-
-
 HOVER_COMMENT_CHARS = 240
 
-# The chart sits in an iframe, so a tooltip cannot spill past it: keep it inside
-# and wrap long comments instead of running them off one edge.
-# The formatter hands the item name (prepared HTML) back as-is: a "{b}" template
-# would escape it.
+# Pure string template tooltip (JSON-serializable, no JsCode) for markArea/markLine.
 _MARK_TOOLTIP = {
-    "formatter": JsCode("function(p){return p.name;}").js_code, "confine": True,
+    "formatter": "{b}",
+    "confine": True,
     "extraCssText": "max-width:320px;white-space:normal;",
 }
 
 
-def _hover_html(row: dict) -> str:
+def _hover_text(row: dict) -> str:
     """Tooltip body for one overlay row: what it is, where it is filed, when, and
     the comment (truncated). Every free-text field is escaped."""
-    head = f"[{row['ref']}] <b>{escape(row['category'] or row['kind'])}</b>"
+    head = f"[{row['ref']}] {escape(row['category'] or row['kind'])}"
     if row["title"]:
         head += f" — {escape(row['title'])}"
     when = moment(row["start"]) + (f" → {moment(row['end'])}" if row["end"] else "")
@@ -308,7 +173,7 @@ def _hover_html(row: dict) -> str:
         if len(comment) > HOVER_COMMENT_CHARS:
             comment = comment[:HOVER_COMMENT_CHARS].rstrip() + "…"
         lines.append(escape(comment))
-    return "<br/>".join(lines)
+    return " · ".join(lines)
 
 
 def _overlay_markers(
@@ -338,226 +203,8 @@ def _overlay_markers(
         overlay_rows.append(row)
         spans.append(
             {"ref": ref, "start": t_start, "end": t_end, "color": color,
-             "tip": _hover_html(row)}
+             "tip": _hover_text(row)}
         )
-
-
-def build_scalar_echarts_option(
-    active_channels: list[int],
-    channel_meta: dict[int, dict],
-    mode: str,
-    active_series: list[int] | None = None,
-    series_meta: dict[int, dict] | None = None,
-    quality_codes: dict[int, dict] | None = None,
-    *,
-    load: Callable[[tuple[str, int]], dict | None] | None = None,
-    overlays: bool = True,
-) -> tuple[dict, list[dict], list[dict]]:
-    """Build the ECharts ``option`` for the scalar view.
-
-    Returns ``(option, series_index_map, overlay_rows)``:
-      * ``series_index_map[i]`` describes the i-th ECharts series — its kind
-        ("sensor"/"lab"), stream id, and a per-dataIndex list of
-        ``{"x","y","obs_id"}`` so a brush dataIndex maps straight to an
-        observation.
-      * ``overlay_rows`` feeds the annotations & equipment-events summary table.
-
-    ``load`` fetches one trace, ``("channel"|"series", id)``; Explore's cached
-    loaders by default. ``overlays=False`` leaves out annotations and events.
-    """
-    active_series = active_series or []
-    series_meta = series_meta or {}
-    qc_map = quality_codes if quality_codes is not None else _load_quality_codes()
-
-    echarts_series: list[dict] = []
-    series_index_map: list[dict] = []
-    overlay_rows: list[dict] = []
-    # One y axis per unit: a 0/1 flag must not share the axis of an NTU signal.
-    axis_of_unit: dict[str, int] = {}
-    axis_labels: list[list[str]] = []
-    drawn_eq: set = set()
-    drawn_ctx: set[int] = set()
-
-    def _axis_for(data: dict | None, meta: dict) -> int:
-        unit = (data or {}).get("unit") or meta.get("unit_name") or ""
-        idx = axis_of_unit.setdefault(unit, len(axis_labels))
-        if idx == len(axis_labels):
-            axis_labels.append([])
-        lbl = _series_value_label(data, meta)
-        if lbl not in axis_labels[idx]:
-            axis_labels[idx].append(lbl)
-        return idx
-
-    # --- Sensor channels: line+markers ---
-    for idx, ch_id in enumerate(active_channels):
-        data = load(("channel", ch_id)) if load else _load_timeseries(ch_id)
-        if not data or not data.get("data"):
-            continue
-        rows = data["data"]
-        ts_all = [r.get("timestamp") for r in rows]
-        v_all = [r.get("value") for r in rows]
-        qc_all = [r.get("quality_code") for r in rows]
-        obs_all = [r.get("observation_id") for r in rows]
-
-        if mode == "viz":
-            idx_sel = lttb_indices(ts_all, v_all, VIZ_MAX_POINTS)
-        else:
-            idx_sel = list(range(len(rows)))
-
-        ts_list = [ts_all[i] for i in idx_sel]
-        v_list = [v_all[i] for i in idx_sel]
-        qc_list = [qc_all[i] for i in idx_sel]
-        obs_list = [obs_all[i] for i in idx_sel]
-
-        meta = channel_meta.get(ch_id, {})
-        y_idx = _axis_for(data, meta)
-        label = channel_legend_label(ch_id, meta)
-        color = SENSOR_PALETTE[idx % len(SENSOR_PALETTE)]
-
-        points = [
-            {"x": x, "y": y, "obs_id": o} for x, y, o in zip(ts_list, v_list, obs_list)
-        ]
-        ec_data: list[dict] = []
-        for x, y, qc in zip(ts_list, v_list, qc_list):
-            sym = _qc_symbol(qc, qc_map, is_lab=False)
-            item: dict = {
-                "value": [x, y],
-                "itemStyle": {"color": _qc_color(qc)},
-                "symbol": sym,
-                "qc_label": _qc_label(qc, qc_map),
-            }
-            if sym != "circle":
-                item["symbolSize"] = 8
-            ec_data.append(item)
-
-        spans: list[dict] = []
-        _overlay_markers(
-            overlay_rows, spans, source=f"CH-{ch_id}", kind="Annotation",
-            items=annotation_items(_load_annotations(ch_id)) if overlays else [],
-            color_of=lambda it: it["color"],
-        )
-        eq_id = meta.get("equipment_id")
-        if overlays and eq_id is not None and eq_id not in drawn_eq:
-            drawn_eq.add(eq_id)
-            eq_label = meta.get("equipment_identifier") or f"EQ-{eq_id}"
-            _overlay_markers(
-                overlay_rows, spans, source=eq_label, kind="Equipment Event",
-                items=event_items(_load_equipment_events(eq_id)),
-                color_of=lambda it: EVENT_BAND, band_color=EVENT_BAND,
-            )
-        _overlay_markers(
-            overlay_rows, spans, source=f"CH-{ch_id}", kind="Context Event",
-            items=context_event_items(_unseen_context_events(ch_id, drawn_ctx)) if overlays else [],
-            color_of=lambda it: EVENT_BAND, band_color=EVENT_BAND,
-        )
-
-        # ECharts line series have no brushSelector — the toolbox brush cannot
-        # point-select them. So the line is a decorative (non-selectable) layer
-        # with its symbols hidden, and a companion scatter draws the markers and
-        # is the brushable layer that carries point identity. The two share a
-        # legend name so they toggle as one. The decorative line keeps a
-        # placeholder map entry so seriesIndex stays 1:1 with series_index_map.
-        line = _line_series(label, color, ec_data, spans)
-        line["showSymbol"] = False
-        line["yAxisIndex"] = y_idx
-        echarts_series.append(line)
-        series_index_map.append({"kind": "decor"})
-
-        marker = _sensor_marker_series(label, color, ec_data)
-        marker["yAxisIndex"] = y_idx
-        echarts_series.append(marker)
-        series_index_map.append({"kind": "sensor", "id": ch_id, "points": points})
-
-    # --- Lab AnalysisSeries: scatter (diamonds) ---
-    for idx, s_id in enumerate(active_series):
-        data = load(("series", s_id)) if load else _load_series_timeseries(s_id)
-        if not data or not data.get("data"):
-            continue
-        rows = data["data"]
-        ts_list = [r.get("timestamp") for r in rows]
-        v_list = [r.get("value") for r in rows]
-        qc_list = [r.get("quality_code") for r in rows]
-        obs_list = [r.get("observation_id") for r in rows]
-
-        smeta = series_meta.get(s_id, {})
-        y_idx = _axis_for(data, smeta)
-        label = (
-            f"LAB-{s_id}: {smeta.get('name') or smeta.get('parameter_name', '?')} "
-            f"@ {smeta.get('sampling_point_label') or 'no location'}"
-        )
-        outline = LAB_PALETTE[idx % len(LAB_PALETTE)]
-
-        points = [
-            {"x": x, "y": y, "obs_id": o} for x, y, o in zip(ts_list, v_list, obs_list)
-        ]
-        ec_data = [
-            {
-                "value": [x, y],
-                "itemStyle": {"color": _qc_color(qc), "borderColor": outline, "borderWidth": 1.5},
-                "symbol": _qc_symbol(qc, qc_map, is_lab=True),
-                "qc_label": _qc_label(qc, qc_map),
-            }
-            for x, y, qc in zip(ts_list, v_list, qc_list)
-        ]
-
-        spans = []
-        _overlay_markers(
-            overlay_rows, spans, source=f"LAB-{s_id}", kind="Annotation",
-            items=annotation_items(_load_series_annotations(s_id)) if overlays else [],
-            color_of=lambda it: it["color"],
-        )
-        _overlay_markers(
-            overlay_rows, spans, source=f"LAB-{s_id}", kind="Context Event",
-            items=context_event_items(_unseen_context_events(s_id, drawn_ctx)) if overlays else [],
-            color_of=lambda it: EVENT_BAND, band_color=EVENT_BAND,
-        )
-
-        lab = _scatter_series(label, outline, ec_data, spans)
-        lab["yAxisIndex"] = y_idx
-        echarts_series.append(lab)
-        series_index_map.append({"kind": "lab", "id": s_id, "points": points})
-
-    y_axes = [_value_axis(" / ".join(lbls), i) for i, lbls in enumerate(axis_labels)]
-    if not y_axes:
-        y_axes = [_value_axis("Value", 0)]
-    extra_axes = len(y_axes) - 1
-
-    option = {
-        "tooltip": {
-            "trigger": "item",
-            "axisPointer": {"type": "cross"},
-            "confine": True,
-            "formatter": JsCode(SCALAR_TOOLTIP_JS).js_code,
-        },
-        # Stops short of the toolbox, which holds the top-right corner.
-        "legend": {"top": 0, "left": 0, "right": 140, "type": "scroll"},
-        "grid": {
-            "left": 40, "right": 24 + EXTRA_AXIS_WIDTH * extra_axes,
-            "top": 64, "bottom": 80, "containLabel": True,
-        },
-        "xAxis": {
-            "type": "time", "name": "Time",
-            "nameLocation": "middle", "nameGap": 28,
-            "axisLabel": {"hideOverlap": True},
-        },
-        "yAxis": y_axes[0] if extra_axes == 0 else y_axes,
-        "dataZoom": [
-            {"type": "inside", "xAxisIndex": 0},
-            {"type": "slider", "xAxisIndex": 0, "bottom": 8},
-        ],
-        "toolbox": {"feature": {"brush": {"type": ["rect", "polygon", "lineX", "clear"]}}},
-        "brush": {
-            "xAxisIndex": 0,
-            "throttleType": "debounce",
-            "throttleDelay": 300,
-            "brushStyle": {"borderColor": theme.ACCENT, "color": "rgba(54,23,199,0.10)"},
-        },
-        "series": echarts_series,
-    }
-    _thin_ref_labels(echarts_series, series_index_map)
-    if qc_map:
-        option["graphic"] = [_build_qc_legend_graphic(qc_map)]
-    return option, series_index_map, overlay_rows
 
 
 # Share of the time axis a [ref] label needs to itself.
@@ -609,12 +256,9 @@ def _markarea_markline(spans: list[dict]) -> dict:
     extra: dict = {}
     if not spans:
         return extra
-    # Not silent: hovering a band or line shows its tooltip ({b} is the item name,
-    # which carries the prepared HTML).
     extra["markArea"] = {
         "silent": False,
         "tooltip": _MARK_TOOLTIP,
-        # The item name is tooltip text; ECharts would otherwise print it on the band.
         "label": {"show": False},
         "data": [
             [
@@ -639,36 +283,6 @@ def _markarea_markline(spans: list[dict]) -> dict:
         ],
     }
     return extra
-
-
-def _line_series(name: str, color: str, data: list[dict], spans: list[dict]) -> dict:
-    s = {
-        "name": name, "type": "line", "showSymbol": True, "symbolSize": 5,
-        "lineStyle": {"color": color, "width": 1.5}, "itemStyle": {"color": color},
-        "emphasis": {"focus": "series"}, "data": data,
-    }
-    s.update(_markarea_markline(spans))
-    return s
-
-
-def _sensor_marker_series(name: str, color: str, data: list[dict]) -> dict:
-    """Brushable point layer sitting on the decorative sensor line. Same legend
-    name as the line so the two toggle together; per-point qc colours ride on
-    each data item's itemStyle (data is shared with the line)."""
-    return {
-        "name": name, "type": "scatter", "symbol": "circle", "symbolSize": 4,
-        "itemStyle": {"color": color}, "emphasis": {"focus": "series"},
-        "data": data,
-    }
-
-
-def _scatter_series(name: str, outline: str, data: list[dict], spans: list[dict]) -> dict:
-    s = {
-        "name": name, "type": "scatter", "symbol": "diamond", "symbolSize": 11,
-        "itemStyle": {"color": outline}, "emphasis": {"focus": "series"}, "data": data,
-    }
-    s.update(_markarea_markline(spans))
-    return s
 
 
 # ---------------------------------------------------------------------------
@@ -762,71 +376,11 @@ def line_option(
     }
 
 
-def surface_option(
-    x_labels: list[str],
-    y_labels: list[str],
-    cells: list[list],
-    zmin: float,
-    zmax: float,
-    value_label: str = "Value",
-    x_name: str = "",
-    y_name: str = "",
-) -> dict:
-    """Generic echarts-gl 3D surface. ``cells`` = ``[x_index, y_index, z_value]``.
+# ---------------------------------------------------------------------------
+# Image timeline (native st.echarts_chart with on_select="rerun", zero JsCode)
+# ---------------------------------------------------------------------------
 
-    Requires the echarts-gl bundle (shipped with streamlit-echarts 0.4.0 — the
-    'surface' series + grid3D are registered there).
-    """
-    return {
-        "tooltip": {},
-        "visualMap": {
-            "show": True,
-            "dimension": 2,
-            "min": zmin,
-            "max": zmax,
-            "calculable": True,
-            "right": "2%",
-            "top": "center",
-            "text": [value_label, ""],
-            "inRange": {"color": VIRIDIS},
-        },
-        "xAxis3D": {"type": "category", "data": x_labels, "name": x_name},
-        "yAxis3D": {"type": "category", "data": y_labels, "name": y_name},
-        "zAxis3D": {"type": "value", "name": value_label},
-        "grid3D": {
-            "boxWidth": 100,
-            "boxDepth": 80,
-            "viewControl": {"autoRotate": False},
-        },
-        "series": [
-            {"type": "surface", "data": cells, "shading": "color", "wireframe": {"show": False}}
-        ],
-    }
-
-
-# --- image timeline ---------------------------------------------------------
-
-IMAGE_TOOLTIP_JS = (
-    "function(p){"
-    " var img = p.data.img ? '<img src=\"' + p.data.img +"
-    " '\" style=\"display:block;max-width:180px;max-height:180px;margin-bottom:4px\">' : '';"
-    " return img + p.data.label;"
-    "}"
-)
-
-
-IMAGE_TIMELINE_HEIGHT = "290px"
-
-# Clicking a tick opens that image's lightbox. The component replays its last
-# return value on every rerun, so the handler stamps each click with a nonce —
-# without it, re-clicking the tick you just closed would look like no event, and
-# the dialog would never reopen.
-IMAGE_CLICK_JS = (
-    "function(p){"
-    " if(p.componentType!=='series'){return null;}"
-    " return {obs: p.data.obs, t: Date.now()};"
-    "}"
-)
+IMAGE_TIMELINE_HEIGHT = 290
 
 
 def build_image_timeline_option(
@@ -840,23 +394,29 @@ def build_image_timeline_option(
 ) -> tuple[dict, list[dict]]:
     """One vertical tick per image on a time axis; hovering shows the thumbnail.
 
-    ``thumbnails`` maps observation id -> data URI (see ``thumbnail_data_uri``).
-    Replicates of one lab sample share a timestamp, so ticks are keyed on the
-    observation id and simply overlap when they were collected together.
-
-    ``annotations``/``events`` are the raw API dicts for this stream (and its
-    equipment); they are drawn as the same [ref]-labelled bands/lines the scalar
-    chart uses, and returned as ``overlay_rows`` for the summary table.
+    Uses a pure JSON string tooltip template (``{@[2]}`` expanded by Streamlit's
+    native ``st.echarts_chart``) and ``selectedMode: "single"`` for click selection
+    — zero ``JsCode`` callbacks.
     """
-    data = [
-        {
-            "value": [str(r.get("timestamp", "")), 0],
-            "img": thumbnails.get(r["observation_id"]) if r.get("observation_id") is not None else None,
-            "label": moment(r.get("timestamp")),
-            "obs": r.get("observation_id"),
-        }
+    has_any_thumb = any(
+        thumbnails.get(r["observation_id"])
         for r in rows
-    ]
+        if r.get("observation_id") is not None
+    )
+    data = []
+    for r in rows:
+        obs = r.get("observation_id")
+        img = thumbnails.get(obs) if obs is not None else None
+        label = moment(r.get("timestamp"))
+        data.append(
+            {
+                "name": label,
+                "value": [str(r.get("timestamp", "")), 0, img or _TRANSPARENT_PIXEL],
+                "img": img,
+                "label": label,
+                "obs": obs,
+            }
+        )
 
     overlay_rows: list[dict] = []
     spans: list[dict] = []
@@ -880,23 +440,28 @@ def build_image_timeline_option(
         "type": "scatter",
         "symbol": "rect",
         "symbolSize": [3, 44],
+        "selectedMode": "single",
         "itemStyle": {"color": SENSOR_PALETTE[0]},
         "cursor": "pointer",
         "emphasis": {"itemStyle": {"color": theme.ACCENT, "borderWidth": 0}},
+        "select": {"itemStyle": {"color": theme.ACCENT, "borderWidth": 0}},
         "data": data,
     }
     ticks.update(_markarea_markline(spans))
 
+    tooltip_fmt = (
+        '<img src="{@[2]}" style="display:block;max-width:180px;max-height:180px;margin-bottom:4px">{b}'
+        if has_any_thumb
+        else "{b}"
+    )
+
     option = {
         "tooltip": {
             "trigger": "item",
-            # The chart lives in a fixed-height iframe, so the tooltip cannot overflow
-            # it: confine keeps the thumbnail inside, and the tall top margin is the
-            # room it needs (see IMAGE_TIMELINE_HEIGHT).
             "confine": True,
-            "formatter": JsCode(IMAGE_TOOLTIP_JS).js_code,
+            "formatter": tooltip_fmt,
         },
-        "grid": {"left": 40, "right": 20, "top": 200, "bottom": 40},
+        "grid": {"left": 40, "right": 20, "top": 200 if has_any_thumb else 40, "bottom": 40},
         "xAxis": {"type": "time", "axisLabel": {"hideOverlap": True}},
         "yAxis": {"type": "value", "min": -1, "max": 1, "show": False},
         "series": [ticks],

@@ -48,9 +48,18 @@ def _page(stack: ExitStack, traces: list[dict], active: list[int], rows: list[di
         (f"{DATA}.get_channel_timeseries", {"unit": "mg/L", "parameter": "P", "data": rows or []}),
     ):
         stack.enter_context(patch(target, return_value=answer))
-    charts: dict[str, dict] = {}
+    charts: dict[str, object] = {}
     stack.enter_context(
-        patch(f"{MOD}.st_echarts", side_effect=lambda option, *, key, **_: charts.update({key: option}))
+        patch(
+            "streamlit.echarts_chart",
+            side_effect=lambda spec, *, key, **_: charts.update({key: spec}),
+        )
+    )
+    stack.enter_context(
+        patch(
+            "streamlit.plotly_chart",
+            side_effect=lambda fig, *, key, **_: charts.update({key: fig}),
+        )
     )
     at = AppTest.from_file(HARNESS)
     at.session_state["explore_start"] = date(2026, 5, 1)
@@ -69,11 +78,15 @@ def _view(stack: ExitStack, kind: int, name: str):
 
 
 def test_a_vector_stream_shows_as_heatmap_surface_and_slices():
+    import plotly.graph_objects as go
+
     with ExitStack() as stack:
         at, charts = _view(stack, 2, "Vector")
         assert charts["vector_chart_2d"]["series"]
         at.toggle(key="vec_3d").set_value(True).run()
-        assert charts["vector_chart_3d"]["series"][0]["type"] == "surface"
+        fig = charts["vector_chart_3d"]
+        assert isinstance(fig, go.Figure)
+        assert isinstance(fig.data[0], go.Surface)
         at.radio(key="vec_slice_type").set_value("Time slice (value vs bin)").run()
         assert charts["vec_slice_time_chart"]["series"]
         at.radio(key="vec_slice_type").set_value("Bin slice (value vs time)").run()

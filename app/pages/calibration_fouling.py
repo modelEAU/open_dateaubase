@@ -15,7 +15,6 @@ if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
 
 import streamlit as st
-from streamlit_echarts import st_echarts
 
 from open_dateaubase.calibration import analysis, reconstruction
 from app.api_client import (
@@ -27,7 +26,8 @@ from app.api_client import (
     put_channel_reconstructed,
 )
 from app.components import calibration_charts as charts
-from app.components import theme
+from app.components.echarts_render import render_echarts
+from app.components.timeseries_chart import render_timeseries_chart
 
 _EQUIPMENT_KEY = "calibration_fouling_equipment"
 _CHANNEL_KEY = "calibration_fouling_channel"
@@ -104,10 +104,9 @@ def _reconstruction_panel(
             f"{len(recorded) - len(rebuilt)} recorded values lie outside the range of the "
             "calibration curve in effect and have no reconstruction."
         )
-    st_echarts(
-        theme=theme.CHART,
-        options=charts.reconstruction_option(recorded, rebuilt, spans, unit),
-        height="440px",
+    render_timeseries_chart(
+        charts.reconstruction_payload(recorded, rebuilt, spans, unit),
+        height=440,
         key="calfoul_reconstruction",
     )
     include_full_history = st.checkbox(
@@ -275,34 +274,31 @@ def main() -> None:
 
     tol = tolerance or None
     st.subheader(mode.heading)
-    st_echarts(
-        theme=theme.CHART,
-        options=charts.error_over_time_option(
+    render_timeseries_chart(
+        charts.error_over_time_payload(
             pairs, adjustments, unit, tol, mode.error_label, mode.total_label
         ),
-        height="520px",
+        height=520,
         key="calfoul_error",
     )
 
     col_a, col_b = st.columns(2)
     with col_a:
         st.subheader("Sensor vs reference")
-        st_echarts(
-            theme=theme.CHART,
-            options=charts.sensor_vs_reference_option(
+        render_echarts(
+            charts.sensor_vs_reference_option(
                 pairs, unit, signal, mode.reference_label
             ),
-            height="360px",
+            height=360,
             key="calfoul_scatter",
         )
     with col_b:
         st.subheader("Difference vs reference (Bland-Altman)")
-        st_echarts(
-            theme=theme.CHART,
-            options=charts.tukey_option(
+        render_echarts(
+            charts.tukey_option(
                 pairs, unit, tol, mode.reference_label, mode.error_label
             ),
-            height="360px",
+            height=360,
             key="calfoul_tukey",
         )
         st.caption(
@@ -312,10 +308,9 @@ def main() -> None:
 
     st.subheader("Fouling bias vs days since previous cleaning")
     fouling = analysis.within(analysis.fouling_points(whole["events"]), *window)
-    st_echarts(
-        theme=theme.CHART,
-        options=charts.fouling_option(fouling, analysis.fit_drift_rate(fouling), unit),
-        height="360px",
+    render_echarts(
+        charts.fouling_option(fouling, analysis.fit_drift_rate(fouling), unit),
+        height=360,
         key="calfoul_fouling",
     )
 
@@ -354,10 +349,9 @@ def main() -> None:
             ),
             *window,
         )
-    st_echarts(
-        theme=theme.CHART,
-        options=charts.parameters_option(histories, unit),
-        height="440px",
+    render_timeseries_chart(
+        charts.parameters_payload(histories, unit),
+        height=440,
         key="calfoul_parameters",
     )
 

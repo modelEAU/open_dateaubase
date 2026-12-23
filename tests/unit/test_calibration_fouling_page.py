@@ -74,8 +74,11 @@ def _windowed(series):
 def _run(session=None, history=HISTORY, saved=None, interact=None, status="created", series=SERIES, left_out=0, ts_calls=None):
     charts = []
 
-    def record(**kwargs):
-        charts.append(kwargs)
+    def record_echarts(spec, **kwargs):
+        charts.append({"kind": "echarts", "spec": spec, **kwargs})
+
+    def record_uplot(payload, **kwargs):
+        charts.append({"kind": "uplot", "payload": payload, **kwargs})
 
     def channels(equipment_id=None, parameter_id=None, **_):
         if equipment_id is not None:
@@ -112,7 +115,10 @@ def _run(session=None, history=HISTORY, saved=None, interact=None, status="creat
                 or {"channel_id": 99, "processing_step_id": 7, "rows_written": 2, "left_out": left_out, "status": status},
             )
         )
-        stack.enter_context(patch("streamlit_echarts.st_echarts", side_effect=record))
+        stack.enter_context(patch("streamlit.echarts_chart", side_effect=record_echarts))
+        stack.enter_context(
+            patch("app.components.timeseries_chart.render_timeseries_chart", side_effect=record_uplot)
+        )
         at = AppTest.from_file(PAGE, default_timeout=15)
         for key, value in (session or {}).items():
             at.session_state[key] = value
@@ -161,7 +167,7 @@ def test_a_preselection_that_no_longer_exists_is_ignored():
 
 def _pairs(charts):
     scatter = [c for c in charts if c["key"] == "calfoul_scatter"][-1]
-    return scatter["options"]["series"][1]["data"]
+    return scatter["spec"]["series"][1]["data"]
 
 
 def _choose_reconstructed(at):
@@ -178,10 +184,10 @@ def test_the_reconstructed_toggle_undoes_the_adjustments_in_effect_on_plot_two()
 
 def test_the_reconstruction_panel_plots_recorded_and_reconstructed_values():
     _, charts = _run()
-    option = next(c for c in charts if c["key"] == "calfoul_reconstruction")["options"]
-    recorded, reconstructed = option["series"]
-    assert [v for _, v in recorded["data"]] == [9.0, 9.5]
-    assert [v for _, v in reconstructed["data"]] == [9.0, 10.0]  # 9.5 = -0.5 + 10.0
+    payload = next(c for c in charts if c["key"] == "calfoul_reconstruction")["payload"]
+    recorded, reconstructed = payload["panels"][0]["series"]
+    assert recorded["v"] == [9.0, 9.5]
+    assert reconstructed["v"] == [9.0, 10.0]  # 9.5 = -0.5 + 10.0
 
 
 def _press_save(at):
@@ -262,7 +268,7 @@ def test_the_plot_undoes_calibrations_made_before_the_selected_range():
         series=series,
     )
     reconstruction = next(c for c in charts if c["key"] == "calfoul_reconstruction")
-    assert [v for _, v in reconstruction["options"]["series"][1]["data"]] == [10.0]
+    assert reconstruction["payload"]["panels"][0]["series"][1]["v"] == [10.0]
 
 
 def test_values_outside_a_curve_range_are_reported_from_server_response():
@@ -271,7 +277,8 @@ def test_values_outside_a_curve_range_are_reported_from_server_response():
 
 
 def _chart(charts, key):
-    return [c for c in charts if c["key"] == key][-1]["options"]
+    entry = [c for c in charts if c["key"] == key][-1]
+    return entry["payload"] if entry["kind"] == "uplot" else entry["spec"]
 
 
 EST_HISTORY = {
@@ -285,9 +292,10 @@ EST_HISTORY = {
 
 
 def _parameter_points(charts):
+    payload = _chart(charts, "calfoul_parameters")
     return [
-        [d["value"][1] for d in series["data"]]
-        for series in _chart(charts, "calfoul_parameters")["series"]
+        payload["panels"][0]["series"][0]["v"],
+        payload["panels"][1]["series"][0]["v"],
     ]
 
 
@@ -310,9 +318,9 @@ def test_fouling_mode_names_what_it_shows_and_hides_the_signal_choice():
     scatter = _chart(charts, "calfoul_scatter")
     assert "after cleaning" in scatter["xAxis"]["name"]
     error = _chart(charts, "calfoul_error")
-    assert "fouling bias (before − after)" in error["yAxis"][0]["name"]
-    assert "estimated from readings" in error["title"]["subtext"]
-    assert "fouling bias" in error["title"]["subtext"]
+    assert "fouling bias (before − after)" in error["panels"][0]["y_axes"][0]["label"]
+    assert "estimated from readings" in error["panels"][1]["title"]
+    assert "fouling bias" in error["panels"][1]["title"]
     assert "estimated" in _chart(charts, "calfoul_tukey")["title"]["subtext"]
     assert "total fouling bias (before − after)" in " ".join(m.value for m in at.markdown)
 
@@ -351,8 +359,8 @@ def test_both_save_outcomes_report_the_values_left_out():
 def test_the_recorded_signal_is_drawn_in_time_order_whatever_order_the_api_answers():
     shuffled = {"data": list(reversed(SERIES["data"]))}
     _, charts = _run(series=shuffled)
-    recorded = _chart(charts, "calfoul_reconstruction")["series"][0]["data"]
-    assert [t for t, _ in recorded] == sorted(t for t, _ in recorded)
+    recorded = _chart(charts, "calfoul_reconstruction")["panels"][0]["series"][0]
+    assert recorded["t"] == sorted(recorded["t"])
 
 
 def test_both_signal_lines_run_forward_in_time_on_a_ranged_view():
@@ -361,13 +369,13 @@ def test_both_signal_lines_run_forward_in_time_on_a_ranged_view():
     _, charts = _run(
         {"calibration_fouling_range": (date(2026, 2, 15), date(2026, 3, 10))}, series=series
     )
-    lines = _chart(charts, "calfoul_reconstruction")["series"]
+    lines = _chart(charts, "calfoul_reconstruction")["panels"][0]["series"]
     assert [s["name"] for s in lines] == ["Recorded", "Reconstructed"]
     for line in lines:
-        times = [t for t, _ in line["data"]]
-        assert len(times) == len(stamps)
-        assert times == sorted(times)
-        assert "sampling" not in line
+        assert line["t"] == sorted(line["t"])
+        drawn_times = [t for t, v in zip(line["t"], line["v"]) if v is not None]
+        assert len(drawn_times) == len(stamps)
+        assert drawn_times == sorted(drawn_times)
 
 
 def test_fouling_mode_summary_says_fouling_bias_not_error():

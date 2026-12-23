@@ -1,20 +1,20 @@
-"""Vector value-type ECharts option builders for the Explore page.
+"""Vector value-type chart builders for the Explore and Campaign Data pages.
 
-Pure data→option helpers: a 2D heatmap and a 3D surface over (time × bin), plus
-the two orthogonal slice line charts. No Streamlit state or API access — callers
-load the data and pass it in. Re-exported from explore.py so existing references
-resolve unchanged.
+Pure data -> spec/figure helpers: a 2D ECharts heatmap, a 3D Plotly WebGL
+surface over (time × bin × value), and the two orthogonal slice line charts.
+No Streamlit state or API access — callers load the data and pass it in.
 """
 
 from __future__ import annotations
 
 import pandas as pd
+import plotly.graph_objects as go
 
+from app.components import theme
 from app.components.explore_echarts import (
     heatmap_option,
     line_option,
     pivot_cells,
-    surface_option,
 )
 
 
@@ -79,18 +79,76 @@ def build_vector_heatmap_option(data: dict) -> dict:
     return heatmap_option(x, y, pivot_cells(pivot), _vector_value_label(data), "Time", _bin_axis_label(data))
 
 
-def build_vector_surface_option(data: dict) -> dict:
-    """echarts-gl 3D surface (time × bin × value) for vector data."""
+def build_vector_surface_figure(data: dict) -> go.Figure:
+    """Plotly 3D WebGL surface (time × bin × value) styled with ``DESIGN.md`` tokens."""
     pivot = _vector_pivot(data)
     if pivot is None:
-        return {}
+        fig = go.Figure()
+        fig.update_layout(
+            paper_bgcolor=theme.CANVAS,
+            plot_bgcolor=theme.CANVAS,
+            font={"family": theme.SANS, "color": theme.INK, "size": 12},
+            margin={"l": 0, "r": 0, "t": 12, "b": 0},
+        )
+        return fig
+
     x = [str(c) for c in pivot.columns.tolist()]
-    y = [str(v) for v in pivot.index.tolist()]
-    cells = pivot_cells(pivot)
-    zvals = [c[2] for c in cells]
-    zmin = min(zvals) if zvals else 0
-    zmax = max(zvals) if zvals else 1
-    return surface_option(x, y, cells, zmin, zmax, _vector_value_label(data), "Time", _bin_axis_label(data))
+    y = [float(v) if isinstance(v, (int, float)) else str(v) for v in pivot.index.tolist()]
+    z = [
+        [None if pd.isna(val) else round(float(val), 6) for val in row]
+        for row in pivot.values
+    ]
+    value_label = _vector_value_label(data)
+    bin_label = _bin_axis_label(data)
+
+    axis_style = {
+        "backgroundcolor": theme.CANVAS,
+        "gridcolor": theme.SEAM,
+        "linecolor": theme.BORDER,
+        "zerolinecolor": theme.BORDER,
+        "showbackground": True,
+        "title": {"font": {"family": theme.SANS, "color": theme.INK_2, "size": 12}},
+        "tickfont": {"family": theme.SANS, "color": theme.INK_2, "size": 11},
+    }
+
+    fig = go.Figure(
+        data=[
+            go.Surface(
+                x=x,
+                y=y,
+                z=z,
+                colorscale="Viridis",
+                colorbar={
+                    "title": {
+                        "text": value_label,
+                        "font": {"family": theme.SANS, "color": theme.INK_2, "size": 12},
+                    },
+                    "tickfont": {"family": theme.SANS, "color": theme.INK_2, "size": 11},
+                    "outlinecolor": theme.SEAM,
+                    "outlinewidth": 1,
+                },
+                hovertemplate=(
+                    "Time: %{x}<br>"
+                    f"{bin_label}: %{{y}}<br>"
+                    f"{value_label}: %{{z}}<extra></extra>"
+                ),
+            )
+        ]
+    )
+    fig.update_layout(
+        height=520,
+        paper_bgcolor=theme.CANVAS,
+        plot_bgcolor=theme.CANVAS,
+        font={"family": theme.SANS, "color": theme.INK, "size": 12},
+        margin={"l": 0, "r": 0, "t": 12, "b": 0},
+        scene={
+            "bgcolor": theme.CANVAS,
+            "xaxis": {**axis_style, "title": {**axis_style["title"], "text": "Time"}},
+            "yaxis": {**axis_style, "title": {**axis_style["title"], "text": bin_label}},
+            "zaxis": {**axis_style, "title": {**axis_style["title"], "text": value_label}},
+        },
+    )
+    return fig
 
 
 def build_vector_slice_time_option(data: dict, timestamp: str) -> dict:
