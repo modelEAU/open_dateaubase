@@ -24,7 +24,7 @@ import math
 from collections import Counter
 from collections.abc import Callable, Mapping
 from difflib import get_close_matches
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 from pydantic import BaseModel, Field, ValidationError
@@ -42,14 +42,17 @@ from open_dateaubase.ingestion_schemas import (
     TaglessSensorIngestRequest,
 )
 
-try:
+if TYPE_CHECKING:
     from api.v1.schemas.calibration import EventRecordIn
-except ImportError:  # pragma: no cover - slim app image without api/
+else:
+    try:
+        from api.v1.schemas.calibration import EventRecordIn
+    except ImportError:  # pragma: no cover - slim app image without api/
 
-    class EventRecordIn(BaseModel):  # type: ignore[no-redef]
-        event: EventIn
-        readings: list[CalibrationReadingIn] = []
-        curves: list[dict[str, Any]] = []
+        class EventRecordIn(BaseModel):
+            event: EventIn
+            readings: list[CalibrationReadingIn] = []
+            curves: list[dict[str, Any]] = []
 
 
 TAGGED_ENDPOINT = "/ingest/sensor"
@@ -343,10 +346,14 @@ def _resolve_id_value(
     if not _is_present(raw_val):
         return None, None
     # Direct integer ID (or numeric string matching an ID? Only raw int/np.integer, never string names)
-    if isinstance(raw_val, (int,)) and not isinstance(raw_val, bool):
-        return int(raw_val), None
-    if hasattr(raw_val, "item") and isinstance(raw_val.item(), int) and not isinstance(raw_val.item(), bool):
-        return int(raw_val.item()), None
+    if not isinstance(raw_val, bool):
+        if isinstance(raw_val, int):
+            return int(raw_val), None
+        item_fn = getattr(raw_val, "item", None)
+        if callable(item_fn):
+            item_val = item_fn()
+            if isinstance(item_val, int) and not isinstance(item_val, bool):
+                return int(item_val), None
 
     text = str(raw_val).strip()
     if not text:

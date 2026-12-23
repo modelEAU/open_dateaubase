@@ -21,9 +21,10 @@ from __future__ import annotations
 import ast
 import math
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
+from numpy.typing import NDArray
 import pandas as pd
 
 MAX_FORMULA_LENGTH = 2000
@@ -50,9 +51,14 @@ _CONSTANTS: dict[str, Any] = {
 }
 
 
+def _series_to_float64(ser: pd.Series) -> NDArray[np.float64]:
+    num = cast(pd.Series, pd.to_numeric(ser, errors="coerce"))
+    return np.asarray(num.to_numpy(dtype=np.dtype(np.float64), copy=False), dtype=np.float64)
+
+
 def _to_numeric_array(val: Any, length: int) -> np.ndarray:
     if isinstance(val, pd.Series):
-        return pd.to_numeric(val, errors="coerce").to_numpy(dtype=np.float64, copy=False)
+        return _series_to_float64(val)
     if isinstance(val, np.ndarray):
         return val.astype(np.float64, copy=False)
     if val is None or (isinstance(val, float) and math.isnan(val)):
@@ -319,7 +325,7 @@ def _fn_to_float(x: Any, index: pd.Index) -> Any:
     if pd.api.types.is_numeric_dtype(ser):
         return ser.to_numpy(dtype=np.float64, copy=False)
     cleaned = ser.astype("string").str.replace("\u00a0", "", regex=False).str.replace(" ", "", regex=False).str.replace(",", ".", regex=False)
-    return pd.to_numeric(cleaned, errors="coerce").to_numpy(dtype=np.float64, copy=False)
+    return _series_to_float64(cleaned)
 
 
 def _fn_lower(x: Any, index: pd.Index) -> Any:
@@ -540,8 +546,8 @@ def _eval_compare_pair(op: ast.cmpop, left: Any, right: Any, index: pd.Index) ->
             return (l_ser == r_ser).fillna(False).to_numpy(dtype=bool)
         if isinstance(op, ast.NotEq):
             return (l_ser != r_ser).fillna(False).to_numpy(dtype=bool)
-        l_num = pd.to_numeric(l_ser, errors="coerce").to_numpy(dtype=np.float64)
-        r_num = pd.to_numeric(r_ser, errors="coerce").to_numpy(dtype=np.float64)
+        l_num = _series_to_float64(l_ser)
+        r_num = _series_to_float64(r_ser)
         with np.errstate(invalid="ignore"):
             if isinstance(op, ast.Lt):
                 return l_num < r_num
@@ -608,7 +614,7 @@ def evaluate_formula(expr: str, df: pd.DataFrame) -> pd.Series:
                 ):
                     return _to_series(left, index).astype("string") + _to_series(right, index).astype("string")
                 if _is_scalar(left) and _is_scalar(right):
-                    return float(left) + float(right)
+                    return float(cast(Any, left)) + float(cast(Any, right))
                 return _to_numeric_array(left, length) + _to_numeric_array(right, length)
             if isinstance(node.op, ast.Sub):
                 if _is_scalar(left) and _is_scalar(right):

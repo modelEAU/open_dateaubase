@@ -43,45 +43,49 @@ from open_dateaubase.ingestion_schemas import (
 )
 from app.components.schema_registry import load_table
 
-try:
+if typing.TYPE_CHECKING:
     from api.v1.schemas.calibration import CalibrationReadingIn, ReferenceIn
     from api.v1.schemas.events import EventIn
-except ImportError:  # pragma: no cover - slim app image without api/ copied
+else:
+    try:
+        from api.v1.schemas.calibration import CalibrationReadingIn, ReferenceIn
+        from api.v1.schemas.events import EventIn
+    except ImportError:  # pragma: no cover - slim app image without api/ copied
 
-    class EventIn(BaseModel):  # type: ignore[no-redef]
-        event_kind_id: int
-        is_instantaneous: bool = False
-        start_datetime: UtcDatetime
-        end_datetime: UtcDatetime | None = None
-        performed_by_person_id: int | None = None
-        notes: str | None = None
-        channel_id: int | None = None
-        equipment_id: int | None = None
-        signal_interface_id: int | None = None
-        data_acquisition_system_id: int | None = None
-        sampling_point_id: int | None = None
-        process_unit_id: int | None = None
-        site_id: int | None = None
-        campaign_id: int | None = None
+        class EventIn(BaseModel):
+            event_kind_id: int
+            is_instantaneous: bool = False
+            start_datetime: UtcDatetime
+            end_datetime: UtcDatetime | None = None
+            performed_by_person_id: int | None = None
+            notes: str | None = None
+            channel_id: int | None = None
+            equipment_id: int | None = None
+            signal_interface_id: int | None = None
+            data_acquisition_system_id: int | None = None
+            sampling_point_id: int | None = None
+            process_unit_id: int | None = None
+            site_id: int | None = None
+            campaign_id: int | None = None
 
-    class ReferenceIn(BaseModel):  # type: ignore[no-redef]
-        parameter_id: int
-        unit_id: int
-        value: float
-        lot: str | None = None
-        certificate_date: UtcDatetime | None = None
-        sampling_point_id: int | None = None
-        equipment_id: int | None = None
-        laboratory_id: int | None = None
+        class ReferenceIn(BaseModel):
+            parameter_id: int
+            unit_id: int
+            value: float
+            lot: str | None = None
+            certificate_date: UtcDatetime | None = None
+            sampling_point_id: int | None = None
+            equipment_id: int | None = None
+            laboratory_id: int | None = None
 
-    class CalibrationReadingIn(BaseModel):  # type: ignore[no-redef]
-        channel_id: int
-        reference_observation_id: int | None = None
-        reference: ReferenceIn | None = None
-        as_found_value: float
-        as_left_value: float | None = None
-        raw_signal: float | None = None
-        raw_signal_unit_id: int | None = None
+        class CalibrationReadingIn(BaseModel):
+            channel_id: int
+            reference_observation_id: int | None = None
+            reference: ReferenceIn | None = None
+            as_found_value: float
+            as_left_value: float | None = None
+            raw_signal: float | None = None
+            raw_signal_unit_id: int | None = None
 
 
 class CalibrationQaFields(BaseModel):

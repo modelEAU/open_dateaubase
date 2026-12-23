@@ -102,7 +102,7 @@ def test_determinism_repeated_runs_and_live_sheet_byte_identity():
 def test_fuzz_row_accounting_conservation_invariant(seed: int):
     rng = random.Random(seed)
     n_rows = rng.randint(5, 60)
-    raw_rows = [["Date", "Code", "V1", "V2"]]
+    raw_rows: list[list[str | None]] = [["Date", "Code", "V1", "V2"]]
     for i in range(n_rows):
         choice = rng.random()
         if choice < 0.15:

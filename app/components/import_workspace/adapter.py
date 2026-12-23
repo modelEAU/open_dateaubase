@@ -16,7 +16,7 @@ import io
 import math
 import uuid
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 import pandas as pd
 
@@ -837,10 +837,11 @@ def evaluate_workspace(
             if origin and origin not in ("source", "_select_block")
             else ("virtual" if origin == "add_virtual" or col_str == "sheet_name" else "source")
         )
-        ser = df_out[col]
+        raw_col = df_out[col]
+        ser: pd.Series = raw_col.iloc[:, 0] if isinstance(raw_col, pd.DataFrame) else cast(pd.Series, raw_col)
         non_null = ser.dropna()
         samples = [_clean_cell_str(v) for v in non_null.head(3).tolist()]
-        null_pct = round(float(ser.isna().mean() * 100.0), 1) if len(ser) else 0.0
+        null_pct = round(float(ser.isna().to_numpy(dtype=bool).mean() * 100.0), 1) if len(ser) else 0.0
         source_columns.append(
             {
                 "id": col_str,

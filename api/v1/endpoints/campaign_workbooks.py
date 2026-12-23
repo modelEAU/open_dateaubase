@@ -11,6 +11,7 @@ workbooks with proper role enforcement:
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 
@@ -20,6 +21,7 @@ from open_dateaubase.import_recipes import (
     PortableRecipePayload,
     WorkbookConfigPayload,
     validate_and_sanitize_portable_recipe,
+    validate_workbook_config,
 )
 
 from ..dependencies import campaign_role
@@ -112,8 +114,11 @@ def create_campaign_workbook(
         if recipe_json is None:
             recipe_json = PortableRecipePayload(target_kind=target_kind).model_dump(mode="json")
 
-    if body.config_json is not None:
-        config_json = dict(body.config_json)
+    if isinstance(body.config_json, dict):
+        config_json: dict[str, Any] = dict(body.config_json)
+        config_json.setdefault("default_campaign_id", campaign_id)
+    elif body.config_json is not None:
+        config_json = validate_workbook_config(body.config_json)
         config_json.setdefault("default_campaign_id", campaign_id)
     else:
         config_json = WorkbookConfigPayload(

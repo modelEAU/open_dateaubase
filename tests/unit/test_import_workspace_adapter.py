@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pandas as pd
 
+from app.components.import_engine import PayloadBuildResult, SyncDiffResult
 from app.components.import_workspace.adapter import (
     apply_ui_action,
     create_inline_entity,
@@ -126,12 +127,12 @@ def test_submit_and_inline_entity_creation():
     assert create_inline_entity("Unit", "ug/L", api=fake_api) == 88
     assert created_units == [{"unit": "ug/L"}]
 
-    build = SimpleNamespace(payloads=[{"samples": [], "measurements": []}])
-    diff_new = SimpleNamespace(counts={"New": 1, "Changed": 0, "Unchanged": 0})
+    build = PayloadBuildResult(target_kind="lab", payloads=[{"samples": [], "measurements": []}])
+    diff_new = SyncDiffResult(counts={"New": 1, "Changed": 0, "Unchanged": 0})
     assert submit_built_payloads("lab", build, diff_new, api=fake_api) == {"submitted": 1, "skipped": 0}
     assert len(sent) == 1
 
-    diff_unchanged = SimpleNamespace(counts={"New": 0, "Changed": 0, "Unchanged": 1})
+    diff_unchanged = SyncDiffResult(counts={"New": 0, "Changed": 0, "Unchanged": 1})
     assert submit_built_payloads("lab", build, diff_unchanged, api=fake_api) == {"submitted": 0, "skipped": 1}
     assert len(sent) == 1
 

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+from typing import Any, cast
 
 import pandas as pd
 import pytest
@@ -240,8 +241,8 @@ def test_real_centreau_mcgill_daily_samples_regex_midpoint_and_diff():
     assert set(dag_res.df["city"].dropna().unique()) == {"QC"}
     assert set(dag_res.df["matrix"].dropna().unique()).issubset({"rawWW", "effWW", "sludge"})
     # 24h composite samples have 24.0 h duration (or 23/25 across DST)
-    assert dag_res.df["composite_h"].dropna().median() == pytest.approx(24.0)
-    assert dag_res.df["mid_utc"].notna().all()
+    assert float(cast(Any, dag_res.df["composite_h"].dropna().median())) == pytest.approx(24.0)
+    assert bool(dag_res.df["mid_utc"].notna().all())
 
     lookups = {
         "SamplingPoint": [
@@ -309,10 +310,10 @@ def test_real_centreau_std_curves_triplicate_stats_and_cv_flag():
     for acc in dag_res.accounting:
         acc.assert_invariant()
     assert len(dag_res.df) >= 3
-    assert dag_res.df["d1_mean"].notna().all()
-    assert dag_res.df["d1_cv_pct"].notna().all()
+    assert bool(dag_res.df["d1_mean"].notna().all())
+    assert bool(dag_res.df["d1_cv_pct"].notna().all())
     # At least one curve row exceeds tight 0.5% CV threshold, proving quality-code fan-out
-    assert (dag_res.df["cv_flag"] == "High Replicate CV").any()
+    assert bool((dag_res.df["cv_flag"] == "High Replicate CV").any())
 
     lookups = {
         "SamplingPoint": [{"sampling_point_id": 99, "label": "Standard Curve Dilution 1"}],
@@ -495,7 +496,7 @@ def test_real_rodtox_do_csv_to_sensor_payloads():
         acc.assert_invariant()
     assert len(dag_res.df) == 500
     assert dag_res.df["do_val"].iloc[0] == pytest.approx(9.970125)
-    assert dag_res.df["dt_sec"].dropna().median() == pytest.approx(5.0)
+    assert float(cast(Any, dag_res.df["dt_sec"].dropna().median())) == pytest.approx(5.0)
 
     lookups = {
         "DataAcquisitionSystem": [{"data_acquisition_system_id": 1, "name": "RODTOX"}],

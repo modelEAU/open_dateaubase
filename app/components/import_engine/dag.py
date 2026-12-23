@@ -32,9 +32,10 @@ import zoneinfo
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
+from numpy.typing import NDArray
 import pandas as pd
 from pydantic import BaseModel, Field
 
@@ -289,6 +290,30 @@ def apply_cell_edits(
 # ---------------------------------------------------------------------------
 
 
+def _col(df: pd.DataFrame, name: Any) -> pd.Series:
+    """Extract a single column as a ``pd.Series``."""
+    col = df[name]
+    if isinstance(col, pd.DataFrame):
+        return col.iloc[:, 0]
+    return cast(pd.Series, col)
+
+
+def _subframe(df: pd.DataFrame, cols: list[str]) -> pd.DataFrame:
+    """Return a copy of the selected column subset as a ``pd.DataFrame``."""
+    return cast(pd.DataFrame, df[cols].copy())
+
+
+def _to_numeric_series(ser: pd.Series) -> pd.Series:
+    """Coerce a Series to numeric, returning a typed ``pd.Series``."""
+    return cast(pd.Series, pd.to_numeric(ser, errors="coerce"))
+
+
+def _to_float64_array(ser: pd.Series, *, copy: bool = False) -> NDArray[np.float64]:
+    """Convert a Series to a 1-D ``float64`` numpy array."""
+    num = _to_numeric_series(ser)
+    return np.asarray(num.to_numpy(dtype=np.dtype(np.float64), copy=copy), dtype=np.float64)
+
+
 def _is_blank_series(ser: pd.Series) -> np.ndarray:
     """Vectorized check for NaN, None, empty string, whitespace, or NBSP."""
     na_mask = ser.isna().to_numpy(dtype=bool)
@@ -426,15 +451,16 @@ def _localize_to_utc(
     problem_positions = np.flatnonzero(dst_problem_mask)
 
     for pos in problem_positions:
-        idx_label = wall_clock.index[pos]
-        ts = wall_clock.iloc[pos]
+        pos_i = int(pos)
+        idx_label = wall_clock.index[pos_i]
+        ts = wall_clock.iloc[pos_i]
         kind = _classify_dst_issue(ts, zi)
         if kind == "nonexistent":
             if ne_pol == "shift_forward":
                 shifted = pd.Series([ts]).dt.tz_localize(zi, nonexistent="shift_forward").dt.tz_convert(dt.timezone.utc).iloc[0]
-                utc_values.iloc[pos] = shifted
+                utc_values.iloc[pos_i] = shifted
             else:
-                error_mask[pos] = True
+                error_mask[pos_i] = True
                 row_errors.append(
                     RowError(
                         step_id=step_id,
@@ -450,9 +476,9 @@ def _localize_to_utc(
             if amb_pol in ("fold_0", "fold_1"):
                 fold_flag = amb_pol == "fold_0"
                 resolved = pd.Series([ts]).dt.tz_localize(zi, ambiguous=fold_flag).dt.tz_convert(dt.timezone.utc).iloc[0]
-                utc_values.iloc[pos] = resolved
+                utc_values.iloc[pos_i] = resolved
             else:
-                error_mask[pos] = True
+                error_mask[pos_i] = True
                 row_errors.append(
                     RowError(
                         step_id=step_id,
@@ -563,7 +589,7 @@ def _op_filter_rows(
         all_blank = np.ones(len(df), dtype=bool)
         for col in cols_to_check:
             if col in df.columns:
-                all_blank &= _is_blank_series(df[col])
+                all_blank &= _is_blank_series(_col(df, col))
         keep &= ~all_blank
 
     # 2. Require non-null columns
@@ -571,7 +597,7 @@ def _op_filter_rows(
     for col in require_non_null:
         if col not in df.columns:
             raise KeyError(f"filter_rows: column {col!r} not found.")
-        keep &= ~_is_blank_series(df[col])
+        keep &= ~_is_blank_series(_col(df, col))
 
     # 3. Drop error tokens
     if params.get("drop_error_tokens", False):
@@ -618,26 +644,31 @@ def _op_filter_rows(
             raise KeyError(f"filter_rows: watermark_column {wm_col!r} not found.")
         wm_val = params.get("watermark_value")
         wm_op = params.get("watermark_op", ">")
-        col_ser = df[wm_col]
+        col_ser = _col(df, wm_col)
+        lhs: Any
+        rhs: Any
         if isinstance(wm_val, (dt.datetime, dt.date, pd.Timestamp)) or pd.api.types.is_datetime64_any_dtype(col_ser):
-            lhs = pd.to_datetime(col_ser, errors="coerce")
-            rhs = pd.Timestamp(wm_val)
-            if lhs.dt.tz is not None and rhs.tzinfo is None:
-                rhs = rhs.tz_localize(dt.timezone.utc)
-            elif lhs.dt.tz is None and rhs.tzinfo is not None:
-                rhs = rhs.tz_convert(dt.timezone.utc).tz_localize(None)
+            lhs_dt = cast(pd.Series, pd.to_datetime(col_ser, errors="coerce"))
+            rhs_dt = pd.Timestamp(wm_val)
+            if lhs_dt.dt.tz is not None and rhs_dt.tzinfo is None:
+                rhs_dt = rhs_dt.tz_localize(dt.timezone.utc)
+            elif lhs_dt.dt.tz is None and rhs_dt.tzinfo is not None:
+                rhs_dt = rhs_dt.tz_convert(dt.timezone.utc).tz_localize(None)
+            lhs, rhs = lhs_dt, rhs_dt
         else:
-            lhs = pd.to_numeric(col_ser, errors="coerce")
+            if wm_val is None:
+                raise ValueError("filter_rows: watermark_value must not be None.")
+            lhs = _to_numeric_series(col_ser)
             rhs = float(wm_val)
 
         if wm_op == ">":
-            cond = (lhs > rhs).fillna(False).to_numpy(dtype=bool)
+            cond = cast(pd.Series, lhs > rhs).fillna(False).to_numpy(dtype=bool)
         elif wm_op == ">=":
-            cond = (lhs >= rhs).fillna(False).to_numpy(dtype=bool)
+            cond = cast(pd.Series, lhs >= rhs).fillna(False).to_numpy(dtype=bool)
         elif wm_op == "<":
-            cond = (lhs < rhs).fillna(False).to_numpy(dtype=bool)
+            cond = cast(pd.Series, lhs < rhs).fillna(False).to_numpy(dtype=bool)
         elif wm_op == "<=":
-            cond = (lhs <= rhs).fillna(False).to_numpy(dtype=bool)
+            cond = cast(pd.Series, lhs <= rhs).fillna(False).to_numpy(dtype=bool)
         else:
             raise ValueError(f"Unsupported watermark_op {wm_op!r}; use '>', '>=', '<', or '<='.")
         keep &= cond
@@ -659,7 +690,7 @@ def _op_fill_down(
     for col in columns:
         if col not in out.columns:
             raise KeyError(f"fill_down: column {col!r} not found.")
-        ser = out[col]
+        ser = _col(out, col)
         if treat_blank and not (pd.api.types.is_numeric_dtype(ser) or pd.api.types.is_datetime64_any_dtype(ser)):
             blank_mask = _is_blank_series(ser)
             if blank_mask.any():
@@ -705,7 +736,7 @@ def _op_unpivot_groups(
             for c in col_map:
                 if c not in df.columns:
                     raise KeyError(f"unpivot_groups: source column {c!r} not found.")
-            sub = df[selected].copy()
+            sub = _subframe(df, selected)
             sub = sub.rename(columns=col_map)
             for mk, mv in meta.items():
                 sub[mk] = mv
@@ -729,7 +760,7 @@ def _op_unpivot_groups(
         for vcol in value_vars:
             if vcol not in df.columns:
                 raise KeyError(f"unpivot_groups: value_var {vcol!r} not found.")
-            sub = df[id_vars].copy()
+            sub = _subframe(df, id_vars)
             sub[var_name] = vcol
             sub[value_name] = df[vcol].to_numpy()
             for mk, mv in (var_metadata.get(vcol) or {}).items():
@@ -746,7 +777,7 @@ def _op_unpivot_groups(
     if drop_null and value_cols_to_check and not combined.empty:
         all_blank = np.ones(len(combined), dtype=bool)
         for vc in value_cols_to_check:
-            all_blank &= _is_blank_series(combined[vc])
+            all_blank &= _is_blank_series(_col(combined, vc))
         filtered = int(all_blank.sum())
         combined = combined.loc[~all_blank].reset_index(drop=True)
 
@@ -856,7 +887,7 @@ def _op_regex_extract(
         out[gname] = extracted[gname]
         _record_lineage(lineage, gname, [col], step_id, "regex_extract")
 
-    non_blank = ~_is_blank_series(out[col])
+    non_blank = ~_is_blank_series(_col(out, col))
     no_match = non_blank & extracted.isna().all(axis=1).to_numpy(dtype=bool)
 
     row_errors: list[RowError] = []
@@ -970,7 +1001,7 @@ def _op_conditional_map(
     keys = s.str.lower() if case_insensitive else s
     mapped = keys.map(norm_map)
 
-    non_blank = ~_is_blank_series(out[col])
+    non_blank = ~_is_blank_series(_col(out, col))
     unmapped_mask = non_blank & mapped.isna().to_numpy(dtype=bool)
 
     row_errors: list[RowError] = []
@@ -1021,15 +1052,16 @@ def _op_parse_sentinel(
         )
 
     out = df.copy()
-    ser = out[col]
+    ser = _col(out, col)
     n = len(out)
 
     # Fast path when the column is already purely numeric
     if pd.api.types.is_numeric_dtype(ser):
-        vals = ser.to_numpy(dtype=np.float64, copy=True)
-        qcodes = np.where(np.isnan(vals), "Missing", None)
+        vals = _to_float64_array(ser, copy=True)
         out[value_col] = vals
-        out[quality_code_col] = pd.Series(qcodes, index=out.index, dtype=object)
+        out[quality_code_col] = pd.Series([None] * n, index=out.index, dtype=object).mask(
+            np.isnan(vals), "Missing"
+        )
         out[raw_flag_col] = pd.Series([None] * n, index=out.index, dtype=object)
         for t in (value_col, quality_code_col, raw_flag_col):
             _record_lineage(lineage, t, [col], step_id, "parse_sentinel")
@@ -1040,9 +1072,7 @@ def _op_parse_sentinel(
     cleaned_num = str_ser.str.replace("\u00a0", "", regex=False).str.replace(" ", "", regex=False)
     if decimal_comma:
         cleaned_num = cleaned_num.str.replace(",", ".", regex=False)
-    num_attempt = pd.to_numeric(cleaned_num, errors="coerce")
-
-    vals_arr = num_attempt.to_numpy(dtype=np.float64, copy=True)
+    vals_arr = _to_float64_array(cleaned_num, copy=True)
     qcodes_list: list[str | None] = [None] * n
     raw_flags_list: list[str | None] = [None] * n
 
@@ -1245,7 +1275,7 @@ def _op_parse_datetime(
         )
 
     out = df.copy()
-    ser = out[col]
+    ser = _col(out, col)
     non_blank = ~_is_blank_series(ser)
 
     if pd.api.types.is_datetime64_any_dtype(ser):
@@ -1256,12 +1286,12 @@ def _op_parse_datetime(
             # Only run French month normalization when non-native strings exist
             work = _normalize_french_months(ser)
         if fmt:
-            wall_clock = pd.to_datetime(work, format=fmt, errors="coerce")
+            wall_clock = cast(pd.Series, pd.to_datetime(work, format=fmt, errors="coerce"))
         else:
             kwargs: dict[str, Any] = {"errors": "coerce", "format": "mixed"}
             if dayfirst is not None:
                 kwargs["dayfirst"] = bool(dayfirst)
-            wall_clock = pd.to_datetime(work, **kwargs)
+            wall_clock = cast(pd.Series, pd.to_datetime(work, **kwargs))
 
     # Check parse failures on non-blank cells
     parse_fail_mask = non_blank & wall_clock.isna().to_numpy(dtype=bool)
@@ -1412,7 +1442,7 @@ def _op_parse_number(
         raise KeyError(f"parse_number: column {col!r} not found.")
 
     out = df.copy()
-    ser = out[col]
+    ser = _col(out, col)
 
     # Vectorized fast path when already numeric and no embedded unit extraction is needed
     if pd.api.types.is_numeric_dtype(ser) and not unit_col:
@@ -1426,7 +1456,7 @@ def _op_parse_number(
     num_part = extracted[0].str.replace("\u00a0", "", regex=False).str.replace(" ", "", regex=False)
     if decimal_comma:
         num_part = num_part.str.replace(",", ".", regex=False)
-    nums = pd.to_numeric(num_part, errors="coerce")
+    nums = _to_numeric_series(num_part)
 
     row_errors: list[RowError] = []
     error_mask = np.zeros(len(out), dtype=bool)
@@ -1478,8 +1508,8 @@ def _op_aggregate_columns(
             raise KeyError(f"aggregate_columns: column {col!r} not found.")
 
     out = df.copy()
-    mat = np.column_stack(
-        [pd.to_numeric(out[c], errors="coerce").to_numpy(dtype=np.float64) for c in columns]
+    mat: NDArray[np.float64] = np.column_stack(
+        [_to_float64_array(_col(out, c)) for c in columns]
     )
     counts = np.sum(~np.isnan(mat), axis=1)
 
@@ -1531,10 +1561,10 @@ def _op_aggregate_columns(
         q_col = str(quality_flag_col or f"{prefix}quality_flag")
         exceeded = (~np.isnan(cv_arr)) & (cv_arr > thresh)
         out[q_col] = pd.Series(
-            np.where(exceeded, quality_flag_value, ok_flag_value),
+            [ok_flag_value] * len(out),
             index=out.index,
             dtype=object,
-        )
+        ).mask(exceeded, quality_flag_value)
         _record_lineage(lineage, q_col, columns, step_id, "aggregate_columns")
 
     return out, 0, [], [], 0, 1
@@ -1558,7 +1588,7 @@ def _op_window_row(
         raise KeyError(f"window_row: column {col!r} not found.")
 
     out = df.copy()
-    num = pd.to_numeric(out[col], errors="coerce")
+    num = _to_numeric_series(_col(out, col))
 
     if group_by:
         for gcol in group_by:
