@@ -1,4 +1,4 @@
-"""Playwright browser E2E suite for the 3-lane Column-to-Field Flow Import surface.
+"""Playwright browser E2E suite for the progressive 4-step Import Data workbench.
 
 Spawns ``tests/e2e/import_synthetic_app.py`` on a free localhost port so it runs
 without MSSQL or the FastAPI server. Uses exclusively web-first Playwright
@@ -63,7 +63,7 @@ def import_server():
 
 
 class ImportSurfaceHarness:
-    """Thin Playwright helper around the synthetic Flow Import app."""
+    """Thin Playwright helper around the synthetic Import Data workbench."""
 
     def __init__(self, page, server: str) -> None:
         self.page = page
@@ -79,7 +79,6 @@ class ImportSurfaceHarness:
         self.requests.clear()
         self.page.goto(f"{self.server}/?{urlencode(query)}")
         expect(self.page.get_by_test_id("import-flow-root")).to_be_visible(timeout=30_000)
-        expect(self.page.get_by_test_id("accounting-pill")).to_be_visible(timeout=30_000)
         return self
 
     def python_state(self) -> dict:
@@ -116,6 +115,7 @@ def flow(page, import_server):
 @pytest.mark.parametrize("size", [(1440, 900), (1280, 720)])
 def test_zero_outer_page_scroll_at_desktop_viewports(flow: ImportSurfaceHarness, size: tuple[int, int]) -> None:
     flow.open(width=size[0], height=size[1])
+    expect(flow.page.get_by_test_id("step-panel-1")).to_be_visible()
     metrics = flow.page.evaluate(
         """() => {
             const doc = document.documentElement;
@@ -137,11 +137,9 @@ def test_zero_outer_page_scroll_at_desktop_viewports(flow: ImportSurfaceHarness,
 
 def test_zero_external_network_requests(flow: ImportSurfaceHarness) -> None:
     flow.open(mode="drop_sync")
-    # Also switch across modes so every code path renders cleanly without external fetches.
+    expect(flow.page.get_by_test_id("sheets-strip")).to_be_visible()
     flow.page.get_by_test_id("mode-tab-live_sheet").click()
     expect(flow.page.get_by_test_id("live-sheet-table")).to_be_visible()
-    flow.page.get_by_test_id("mode-tab-multitab").click()
-    expect(flow.page.get_by_test_id("sheets-strip")).to_be_visible()
 
     external = []
     for url in flow.requests:
@@ -153,46 +151,47 @@ def test_zero_external_network_requests(flow: ImportSurfaceHarness) -> None:
     assert external == [], f"Unexpected external network requests: {external}"
 
 
-# --- 3. Interactive column-to-field SVG Bezier wiring ------------------------
+# --- 3. Progressive 4-step mapping & zero SVG wire overlay -------------------
 
 
-def test_interactive_port_wiring_draws_svg_bezier_and_updates_python_state(flow: ImportSurfaceHarness) -> None:
+def test_progressive_field_mapping_updates_python_state_without_svg_wires(flow: ImportSurfaceHarness) -> None:
     flow.open(mode="drop_sync")
-    # Initial mapped wires exist for timestamp and sampling_point; value is unmapped.
-    expect(flow.page.get_by_test_id("wire-col_date-timestamp")).to_be_visible()
-    expect(flow.page.get_by_test_id("wire-col_tss-value")).to_have_count(0)
+    expect(flow.page.locator("svg path")).to_have_count(0)
 
     rev = flow.python_state()["state_rev"]
-    flow.page.get_by_test_id("port-out-col_tss").click()
-    expect(flow.page.get_by_test_id("wiring-hint")).to_be_visible()
-    flow.page.get_by_test_id("port-in-value").click()
-
+    flow.page.get_by_test_id("step-tab-3").click()
     state = flow.wait_state_rev_gt(rev)
-    assert state["mappings"]["value"] == "col_tss"
+    assert state["active_step"] == 3
+    expect(flow.page.get_by_test_id("step-panel-3")).to_be_visible()
+    expect(flow.page.locator("svg path")).to_have_count(0)
 
-    wire = flow.page.get_by_test_id("wire-col_tss-value")
-    expect(wire).to_be_visible()
-    d_attr = wire.get_attribute("d")
-    assert d_attr is not None and d_attr.startswith("M ") and " C " in d_attr
-    expect(flow.page.get_by_test_id("mapped-chip-value")).to_contain_text("TSS_mgL")
-
-    # Disconnect removes wire and clears Python mapping.
+    # Map Measured value via clean dropdown (zero wires)
     rev2 = state["state_rev"]
-    flow.page.get_by_test_id("disconnect-value").click()
+    flow.page.get_by_test_id("map-select-value").select_option("col_tss")
     state2 = flow.wait_state_rev_gt(rev2)
-    assert state2["mappings"]["value"] is None
-    expect(flow.page.get_by_test_id("wire-col_tss-value")).to_have_count(0)
+    assert state2["mappings"]["value"] == "col_tss"
+    expect(flow.page.get_by_test_id("col-mapped-badge-col_tss")).to_contain_text("Measured value")
+
+    # Clear mapping
+    rev3 = state2["state_rev"]
+    flow.page.get_by_test_id("map-select-value").select_option("")
+    state3 = flow.wait_state_rev_gt(rev3)
+    assert state3["mappings"]["value"] is None
 
 
-# --- 4. Adding Transform steps updates pipeline card and accounting pill -----
+# --- 4. Step 2: Adding Transform steps updates pipeline & accounting ---------
 
 
 def test_add_transform_steps_updates_pipeline_and_accounting(flow: ImportSurfaceHarness) -> None:
     flow.open(mode="drop_sync")
+    rev0 = flow.python_state()["state_rev"]
+    flow.page.get_by_test_id("step-tab-2").click()
+    flow.wait_state_rev_gt(rev0)
+
     expect(flow.page.get_by_test_id("accounting-pill")).to_contain_text("5 in")
     expect(flow.page.get_by_test_id("accounting-pill")).to_contain_text("1 err")
 
-    # Add <LOD Sentinel transform: resolves Row 4 "<0.5" error -> 0 err, 5 emitted.
+    # Add <LOD Sentinel transform: resolves Row 4 "<0.5" error -> 0 err, 5 ready.
     rev = flow.python_state()["state_rev"]
     flow.page.get_by_test_id("add-transform-btn").click()
     expect(flow.page.get_by_test_id("transform-popover")).to_be_visible()
@@ -201,11 +200,11 @@ def test_add_transform_steps_updates_pipeline_and_accounting(flow: ImportSurface
     state = flow.wait_state_rev_gt(rev)
     assert [s["op"] for s in state["steps"]] == ["parse_sentinel"]
     assert state["accounting"]["errored_rows"] == 0
-    expect(flow.page.get_by_test_id("accounting-pill")).to_contain_text("5 emitted")
+    expect(flow.page.get_by_test_id("accounting-pill")).to_contain_text("5 ready")
     expect(flow.page.get_by_test_id("accounting-pill")).to_contain_text("0 err")
     expect(flow.page.get_by_test_id("step-card-step_1_parse_sentinel")).to_be_visible()
 
-    # Add Formula transform: adds step card and computed column in Lane 1.
+    # Add Formula transform
     rev2 = state["state_rev"]
     flow.page.get_by_test_id("add-transform-btn").click()
     flow.page.get_by_test_id("transform-opt-formula").click()
@@ -213,15 +212,16 @@ def test_add_transform_steps_updates_pipeline_and_accounting(flow: ImportSurface
     state2 = flow.wait_state_rev_gt(rev2)
     assert [s["op"] for s in state2["steps"]] == ["parse_sentinel", "formula"]
     expect(flow.page.get_by_test_id("step-card-step_2_formula")).to_be_visible()
-    expect(flow.page.get_by_test_id("source-col-comp_TSS_calc")).to_be_visible()
 
 
-# --- 5. Preview cell edit propagates verbatim into Python state (F47) --------
+# --- 5. Step 4: Preview cell edit propagates verbatim to Python (F47) --------
 
 
 def test_preview_cell_edit_propagates_verbatim_to_python(flow: ImportSurfaceHarness) -> None:
     flow.open(mode="drop_sync")
-    rev = flow.python_state()["state_rev"]
+    rev0 = flow.python_state()["state_rev"]
+    flow.page.get_by_test_id("step-tab-4").click()
+    state0 = flow.wait_state_rev_gt(rev0)
 
     verbatim_value = "  18.750  "
     cell = flow.page.get_by_test_id("cell-4-TSS_mgL")
@@ -233,7 +233,7 @@ def test_preview_cell_edit_propagates_verbatim_to_python(flow: ImportSurfaceHarn
     editor.fill(verbatim_value)
     editor.press("Enter")
 
-    state = flow.wait_state_rev_gt(rev)
+    state = flow.wait_state_rev_gt(state0["state_rev"])
     assert state["cell_edits"][-1] == {"row_idx": 4, "col": "TSS_mgL", "value": verbatim_value}
     assert state["preview_row_4_tss"] == verbatim_value
     expect(flow.page.get_by_test_id("cell-4-TSS_mgL")).to_have_text(verbatim_value)

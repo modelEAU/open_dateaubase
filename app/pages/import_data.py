@@ -331,6 +331,7 @@ def import_data_page() -> None:
             if picked_target != state["target_kind"]:
                 state["target_kind"] = picked_target
                 state["mapping"] = {}
+                state["constants"] = {}
                 state["state_rev"] = int(state.get("state_rev", 0)) + 1
 
             with st.popover("Upload file"):
@@ -339,7 +340,7 @@ def import_data_page() -> None:
                     type=["csv", "xlsx", "xls"],
                     key="imp_file_upload",
                     label_visibility="collapsed",
-                    help="Drop a CSV or Excel workbook (.xlsx/.xls) to preview, transform, diff, and append rows.",
+                    help="Drop a CSV or Excel workbook (.xlsx/.xls) to preview, clean, map, and import rows.",
                 )
                 if up is not None:
                     sig = f"{up.name}:{up.size}"
@@ -351,8 +352,13 @@ def import_data_page() -> None:
                             state["file_name"] = up.name
                             if not active_wb:
                                 state["workbook_name"] = Path(up.name).stem
-                            state["active_sheet"] = next(iter(grids.keys()), "")
+                            if not state.get("active_sheet") or state["active_sheet"] not in grids:
+                                state["active_sheet"] = next(iter(grids.keys()), "")
                             state["cell_edits"] = {}
+                            if active_wb and (state.get("mapping") or state.get("constants")):
+                                state["active_step"] = 4
+                            else:
+                                state["active_step"] = 1
                             state["state_rev"] = int(state.get("state_rev", 0)) + 1
                             st.toast(f"Loaded '{up.name}' ({len(grids)} sheet{'s' if len(grids) != 1 else ''}).")
                             st.rerun()

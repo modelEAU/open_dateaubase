@@ -1,1723 +1,1671 @@
-// Column-to-Field Flow Import Work Surface (Streamlit v2 component).
-// Pure vanilla JS, zero external dependencies, zero eval, safe DOM construction
-// via textContent / createElement (never innerHTML with untrusted data).
+// Import Data — Progressive 4-Step Import Workbench (vendored st.components.v2).
+// Zero CDN requests, zero SVG wires, DESIGN.md light quiet work surface.
 
-const SVG_NS = "http://www.w3.org/2000/svg";
-const PAGE_SIZE = 100;
-
-const MODE_TABS = [
-  { id: "live_sheet", label: "Live Sheet" },
-  { id: "drop_sync", label: "Drop-to-Sync" },
-  { id: "multitab", label: "Multi-Tab" },
-];
-
-const DOMAIN_LABELS = {
-  lab: "Lab",
-  sensor: "Sensor",
-  event: "Event",
-  calibration: "Calibration",
+const TARGET_NOUNS = {
+  lab: "lab measurements",
+  sensor: "sensor readings",
+  event: "events",
+  calibration: "calibration readings",
 };
 
 const TRANSFORM_GROUPS = [
   {
-    title: "Table Shaping",
+    group: "Dates & timezones",
     items: [
-      { op: "filter", label: "Filter Rows", defaults: { col: "", operator: "not_null", value: "" } },
-      { op: "fill_down", label: "Fill Down", defaults: { col: "" } },
-      { op: "unpivot", label: "Unpivot", defaults: { id_cols: "", value_cols: "", var_name: "parameter", value_name: "value" } },
-      { op: "virtual_column", label: "Virtual Column", defaults: { name: "virtual_col", value: "" } },
+      { op: "parse_datetime", label: "Parse date & timezone", desc: "Convert local dates to UTC" },
+      { op: "combine_datetime", label: "Combine date + time", desc: "Join separate Date and Time columns" },
+      { op: "midpoint", label: "Composite midpoint", desc: "Midpoint between start and end time" },
+      { op: "date_diff", label: "Date difference", desc: "Duration between two timestamps" },
+      { op: "row_delta_t", label: "Row time interval", desc: "Elapsed time between consecutive rows" },
     ],
   },
   {
-    title: "String",
+    group: "Numbers & sentinels",
     items: [
-      { op: "split", label: "Split Column", defaults: { col: "", delimiter: "_", into: "part_1,part_2" } },
-      { op: "regex_extract", label: "Regex Extract", defaults: { col: "", pattern: "([0-9.]+)", output: "extracted" } },
-      { op: "clean_text", label: "Clean Text", defaults: { col: "", trim: true, normalize_case: "none" } },
-      { op: "find_replace", label: "Find & Replace", defaults: { col: "", find: "", replace: "" } },
-      { op: "conditional_map", label: "Conditional Map", defaults: { col: "", match: "", output: "" } },
-      { op: "parse_sentinel", label: "<LOD Sentinel", defaults: { col: "", multiplier: "0.5", flag_code: "BelowLOD" } },
+      { op: "parse_sentinel", label: "Handle <LOD / ND sentinels", desc: "Convert <0.5 or ND to value + flag" },
+      { op: "parse_number", label: "Parse number (decimal comma)", desc: "Convert 12,4 or text numbers to float" },
+      { op: "replicate_agg", label: "Aggregate replicates", desc: "Compute mean, SD, and CV% across columns" },
+      { op: "window_lag", label: "Row lag / diff", desc: "Difference from previous row" },
+      { op: "formula", label: "Formula", desc: "Compute a new column safely" },
     ],
   },
   {
-    title: "Datetime",
+    group: "Rows & reshaping",
     items: [
-      { op: "combine_datetime", label: "Combine Date+Time", defaults: { date_col: "", time_col: "", output: "timestamp" } },
-      { op: "parse_datetime", label: "Parse Date & TZ", defaults: { col: "", timezone: "America/Toronto", format: "auto" } },
-      { op: "date_diff", label: "Date Diff", defaults: { start_col: "", end_col: "", unit: "minutes", output: "duration_min" } },
-      { op: "midpoint", label: "Midpoint", defaults: { start_col: "", end_col: "", output: "midpoint_ts" } },
-      { op: "row_delta_t", label: "Row \u0394t", defaults: { col: "", unit: "seconds", output: "delta_t" } },
+      { op: "filter", label: "Filter rows", desc: "Remove blank, summary, or unmatched rows" },
+      { op: "unpivot", label: "Unpivot wide columns", desc: "Turn many analyte columns into long rows" },
+      { op: "fill_down", label: "Fill down merged cells", desc: "Carry values down blank merged cells" },
+      { op: "virtual_column", label: "Add constant / virtual column", desc: "Stamp a fixed value, sheet name, or file name" },
     ],
   },
   {
-    title: "Numeric & Formula",
+    group: "Text cleanup",
     items: [
-      { op: "parse_number", label: "Parse Number", defaults: { col: "", decimal: "." } },
-      { op: "replicate_agg", label: "Replicate Aggregate", defaults: { group_col: "", value_col: "", metrics: "mean,sd,cv_pct" } },
-      { op: "window_lag", label: "Window Lag/Diff", defaults: { col: "", lag: "1", mode: "diff", output: "delta_val" } },
-      { op: "formula", label: "Formula", defaults: { output: "TSS_calc", expression: "(m1 - m0) * 1e6 / V" } },
+      { op: "clean_text", label: "Clean text", desc: "Trim whitespace, normalize case, strip accents" },
+      { op: "find_replace", label: "Find & replace", desc: "Substitute text or regex patterns" },
+      { op: "split", label: "Split column", desc: "Divide one column by a delimiter" },
+      { op: "regex_extract", label: "Extract with regex", desc: "Pull a capture group into a new column" },
+      { op: "conditional_map", label: "Map values", desc: "Translate raw codes to clean labels" },
     ],
   },
 ];
 
-const FORMULA_PRESETS = [
-  { name: "TSS", output: "TSS_mgL", expr: "(m1 - m0) * 1e6 / V" },
-  { name: "VSS", output: "VSS_mgL", expr: "(m1 - m2) * 1e6 / V" },
-  { name: "% diff", output: "pct_diff", expr: "(after - before) / before * 100" },
-  { name: "Load", output: "load_kg_d", expr: "flow * conc / 1000" },
+const COL_QUICK_OPS = [
+  "parse_datetime",
+  "parse_sentinel",
+  "filter",
+  "parse_number",
+  "clean_text",
+  "find_replace",
+  "split",
+  "fill_down",
+  "unpivot",
 ];
 
-function el(tag, attrs = {}, ...children) {
-  const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v === undefined || v === null || v === false) continue;
-    if (k === "class") node.className = v;
-    else if (k === "text") node.textContent = String(v);
-    else if (k.startsWith("on") && typeof v === "function") node.addEventListener(k.slice(2), v);
-    else if (k === "dataset" && typeof v === "object") {
-      for (const [dk, dv] of Object.entries(v)) {
-        if (dv !== undefined && dv !== null) node.dataset[dk] = String(dv);
-      }
-    } else if (v === true) node.setAttribute(k, "");
-    else node.setAttribute(k, String(v));
+const OP_FIELDS = {
+  filter: [
+    { key: "col", label: "Column", type: "col" },
+    {
+      key: "operator",
+      label: "Keep rows where",
+      type: "select",
+      options: [
+        ["not_null", "Column is not blank"],
+        ["not_error", "No spreadsheet error (#N/A, #DIV/0!)"],
+        ["summary", "Drop summary / total rows"],
+        ["gt", "Greater than value"],
+        ["gte", "Greater than or equal"],
+        ["lt", "Less than value"],
+        ["lte", "Less than or equal"],
+      ],
+    },
+    { key: "value", label: "Comparison value (optional)", type: "text", placeholder: "e.g. 0 or 2022-01-01" },
+  ],
+  parse_sentinel: [
+    { key: "col", label: "Column", type: "col" },
+    {
+      key: "multiplier",
+      label: "Below-LOD substitution",
+      type: "select",
+      options: [
+        ["0.5", "Half detection limit (0.5 × LOD)"],
+        ["0", "Zero (0)"],
+        ["1", "Detection limit (1 × LOD)"],
+      ],
+    },
+    { key: "flag_code", label: "Quality flag label", type: "text", placeholder: "BelowLOD" },
+  ],
+  parse_datetime: [
+    { key: "col", label: "Date column", type: "col" },
+    { key: "timezone", label: "Source timezone", type: "text", placeholder: "America/Toronto" },
+    { key: "format", label: "Format (blank = auto)", type: "text", placeholder: "auto" },
+  ],
+  combine_datetime: [
+    { key: "date_col", label: "Date column", type: "col" },
+    { key: "time_col", label: "Time column", type: "col" },
+    { key: "output", label: "New column name", type: "text", placeholder: "timestamp" },
+  ],
+  midpoint: [
+    { key: "start_col", label: "Start datetime column", type: "col" },
+    { key: "end_col", label: "End datetime column", type: "col" },
+    { key: "output", label: "New column name", type: "text", placeholder: "midpoint_ts" },
+  ],
+  date_diff: [
+    { key: "start_col", label: "Start column", type: "col" },
+    { key: "end_col", label: "End column", type: "col" },
+    { key: "unit", label: "Unit", type: "select", options: [["minutes", "Minutes"], ["hours", "Hours"], ["seconds", "Seconds"], ["days", "Days"]] },
+    { key: "output", label: "New column name", type: "text", placeholder: "duration_min" },
+  ],
+  row_delta_t: [
+    { key: "col", label: "Datetime column", type: "col" },
+    { key: "unit", label: "Unit", type: "select", options: [["seconds", "Seconds"], ["minutes", "Minutes"], ["hours", "Hours"]] },
+    { key: "output", label: "New column name", type: "text", placeholder: "delta_t" },
+  ],
+  parse_number: [
+    { key: "col", label: "Column", type: "col" },
+    { key: "decimal", label: "Decimal separator", type: "select", options: [[",", "Comma (12,5)"], [".", "Dot (12.5)"]] },
+  ],
+  fill_down: [{ key: "col", label: "Columns (comma-separated)", type: "text", placeholder: "Date, Station" }],
+  unpivot: [
+    { key: "id_cols", label: "Keep columns (comma-separated)", type: "text", placeholder: "Date, Station" },
+    { key: "value_cols", label: "Wide analyte columns (comma-separated)", type: "text", placeholder: "TSS, COD, NH4" },
+    { key: "var_name", label: "Parameter column name", type: "text", placeholder: "parameter" },
+    { key: "value_name", label: "Value column name", type: "text", placeholder: "value" },
+  ],
+  virtual_column: [
+    { key: "name", label: "New column name", type: "text", placeholder: "station" },
+    { key: "value", label: "Value (or {{sheet_name}} / {{file_name}})", type: "text", placeholder: "Influent" },
+  ],
+  clean_text: [
+    { key: "col", label: "Column", type: "col" },
+    { key: "case", label: "Case", type: "select", options: [["none", "Keep case"], ["lower", "lowercase"], ["upper", "UPPERCASE"], ["title", "Title Case"]] },
+  ],
+  find_replace: [
+    { key: "col", label: "Column", type: "col" },
+    { key: "find", label: "Find", type: "text", placeholder: "old text" },
+    { key: "replace", label: "Replace with", type: "text", placeholder: "new text" },
+  ],
+  split: [
+    { key: "col", label: "Column", type: "col" },
+    { key: "delimiter", label: "Delimiter", type: "text", placeholder: "_" },
+    { key: "into", label: "Output columns (comma-separated)", type: "text", placeholder: "part_1, part_2" },
+  ],
+  regex_extract: [
+    { key: "col", label: "Column", type: "col" },
+    { key: "pattern", label: "Regex with capture group", type: "text", placeholder: "([A-Z0-9]+)" },
+    { key: "output", label: "Output column name", type: "text", placeholder: "extracted" },
+  ],
+  conditional_map: [
+    { key: "col", label: "Column", type: "col" },
+    { key: "match", label: "Raw value", type: "text", placeholder: "Effl-Weir" },
+    { key: "output", label: "Mapped label", type: "text", placeholder: "Effluent" },
+  ],
+  replicate_agg: [
+    { key: "value_col", label: "Replicate columns (comma-separated)", type: "text", placeholder: "TSS_1, TSS_2" },
+    { key: "metrics", label: "Metrics", type: "text", placeholder: "mean,std,cv_pct" },
+    { key: "prefix", label: "Output prefix", type: "text", placeholder: "rep" },
+  ],
+  window_lag: [
+    { key: "col", label: "Column", type: "col" },
+    { key: "mode", label: "Operation", type: "select", options: [["diff", "Difference from previous"], ["lag", "Previous value"], ["pct_change", "Percent change"]] },
+    { key: "lag", label: "Periods", type: "text", placeholder: "1" },
+  ],
+  formula: [
+    { key: "output", label: "New column name", type: "text", placeholder: "TSS_calc" },
+    { key: "expression", label: "Expression (column names + math)", type: "text", placeholder: "TSS_mgL * 1.0" },
+  ],
+};
+
+function defaultParamsFor(op, col, allCols) {
+  const c = col || (allCols && allCols[0]) || "";
+  switch (op) {
+    case "filter":
+      return { col: c, operator: "not_null", value: "" };
+    case "parse_sentinel":
+      return { col: c, multiplier: "0.5", flag_code: "BelowLOD" };
+    case "parse_datetime":
+      return { col: c, timezone: "America/Toronto", format: "" };
+    case "combine_datetime":
+      return { date_col: c, time_col: (allCols && allCols[1]) || c, output: "timestamp" };
+    case "midpoint":
+      return { start_col: c, end_col: (allCols && allCols[1]) || c, output: "midpoint_ts" };
+    case "date_diff":
+      return { start_col: c, end_col: (allCols && allCols[1]) || c, unit: "minutes", output: "duration_min" };
+    case "row_delta_t":
+      return { col: c, unit: "seconds", output: "delta_t" };
+    case "parse_number":
+      return { col: c, decimal: "," };
+    case "fill_down":
+      return { col: c };
+    case "unpivot":
+      return { id_cols: (allCols && allCols[0]) || "", value_cols: c, var_name: "parameter", value_name: "value" };
+    case "virtual_column":
+      return { name: "virtual_col", value: "{{sheet_name}}" };
+    case "clean_text":
+      return { col: c, case: "none" };
+    case "find_replace":
+      return { col: c, find: "", replace: "" };
+    case "split":
+      return { col: c, delimiter: "_", into: `${c || "col"}_1, ${c || "col"}_2` };
+    case "regex_extract":
+      return { col: c, pattern: "(.+)", output: `${c || "col"}_match` };
+    case "conditional_map":
+      return { col: c, match: "", output: "" };
+    case "replicate_agg":
+      return { value_col: c, metrics: "mean,std,cv_pct", prefix: "rep" };
+    case "window_lag":
+      return { col: c, mode: "diff", lag: "1" };
+    case "formula":
+      return { output: "TSS_calc", expression: c ? `${c} * 1` : "0" };
+    default:
+      return { col: c };
   }
-  for (const child of children) {
-    if (child === undefined || child === null || child === false) continue;
-    if (typeof child === "string" || typeof child === "number") {
-      node.appendChild(document.createTextNode(String(child)));
-    } else {
-      node.appendChild(child);
+}
+
+function el(tag, attrs, children) {
+  const node = document.createElement(tag);
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === null || v === undefined || v === false) continue;
+      if (k === "class") node.className = v;
+      else if (k === "text") node.textContent = String(v);
+      else if (k === "value") node.value = String(v);
+      else if (k === "checked") node.checked = Boolean(v);
+      else if (k === "disabled") node.disabled = Boolean(v);
+      else if (k === "open") node.open = Boolean(v);
+      else if (k.startsWith("on") && typeof v === "function") node.addEventListener(k.slice(2).toLowerCase(), v);
+      else node.setAttribute(k, String(v));
+    }
+  }
+  if (children) {
+    for (const ch of Array.isArray(children) ? children : [children]) {
+      if (ch === null || ch === undefined || ch === false) continue;
+      node.appendChild(typeof ch === "string" ? document.createTextNode(ch) : ch);
     }
   }
   return node;
 }
 
-function svgIcon(pathD, size = 14) {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("width", String(size));
-  svg.setAttribute("height", String(size));
-  svg.setAttribute("viewBox", "0 0 16 16");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "1.5");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
-  const p = document.createElementNS(SVG_NS, "path");
-  p.setAttribute("d", pathD);
-  svg.appendChild(p);
-  return svg;
+function stateBox(kind) {
+  return el("i", { class: `iw-box ${kind}`, "aria-hidden": "true" });
 }
 
-function safeId(value) {
-  return String(value ?? "").replace(/[^A-Za-z0-9_.-]/g, "_");
+function colLetter(idx) {
+  let s = "";
+  let n = idx + 1;
+  while (n > 0) {
+    const r = (n - 1) % 26;
+    s = String.fromCharCode(65 + r) + s;
+    n = Math.floor((n - 1) / 26);
+  }
+  return s;
 }
 
-function fmtCount(n) {
-  return Number(n || 0).toLocaleString("en-US");
-}
-
-class FlowSurface {
-  constructor(mount) {
-    this.mount = mount;
-    this.component = null;
-    this.data = null;
-    this.seq = 0;
-
-    // Client-side UI interaction state preserved across reruns
-    this.rowPickMode = "header"; // "header" | "data"
-    this.wiringSource = null; // source column id currently armed
-    this.dragPos = null; // {x, y} relative to .iflow-main when dragging a wire
-    this.dragging = false;
-    this.hoverWire = null; // {from, to}
-    this.popoverOpen = false;
-    this.selectedStepId = null;
-    this.addingVirtual = false;
-    this.statusFilter = "all"; // "all" | "new" | "changed" | "error"
-    this.page = 0;
-    this.editingCell = null; // {rowIdx, col}
-    this.liveDraft = null; // array of row dicts for Live Sheet
-    this.liveDraftRev = -1;
-    this.showHistory = true;
-    this.showHistoryInit = false;
-
-    this.root = el("div", { class: "iflow", role: "region", "aria-label": "Import Flow Work Surface" });
-    this.headEl = el("header", { class: "iflow-head" });
-    this.mainEl = el("div", { class: "iflow-main" });
-    this.wiresSvg = document.createElementNS(SVG_NS, "svg");
-    this.wiresSvg.setAttribute("class", "iflow-wires");
-    this.wiresSvg.setAttribute("aria-hidden", "true");
-    this.wiresSvg.setAttribute("data-testid", "wire-overlay");
-
-    this.leftLane = el("section", { class: "iflow-lane iflow-lane-left", "aria-label": "Source and shaping" });
-    this.centerLane = el("section", { class: "iflow-lane iflow-lane-center", "aria-label": "Transform pipeline and preview" });
-    this.rightLane = el("section", { class: "iflow-lane iflow-lane-right", "aria-label": "Target schema and entity resolution" });
-
-    this.liveRegion = el("div", { class: "sr-only", "aria-live": "polite" });
-
-    this.mainEl.append(this.leftLane, this.centerLane, this.rightLane, this.wiresSvg);
-    this.root.append(this.headEl, this.mainEl, this.liveRegion);
-    this.mount.replaceChildren(this.root);
-
-    this._wireRaf = 0;
-    this._onPointerMove = this._handlePointerMove.bind(this);
-    this._onPointerUp = this._handlePointerUp.bind(this);
-    this._onKeyDown = this._handleKeyDown.bind(this);
-    this._onOutsideClick = this._handleOutsideClick.bind(this);
-
-    window.addEventListener("pointermove", this._onPointerMove);
-    window.addEventListener("pointerup", this._onPointerUp);
-    this.root.addEventListener("keydown", this._onKeyDown);
-    this.root.addEventListener("click", this._onOutsideClick);
-
-    this.resizeObserver = new ResizeObserver(() => this.scheduleWires());
-    this.resizeObserver.observe(this.mainEl);
-  }
-
-  destroy() {
-    if (this._wireRaf) cancelAnimationFrame(this._wireRaf);
-    this.resizeObserver.disconnect();
-    window.removeEventListener("pointermove", this._onPointerMove);
-    window.removeEventListener("pointerup", this._onPointerUp);
-    this.root.removeEventListener("keydown", this._onKeyDown);
-    this.root.removeEventListener("click", this._onOutsideClick);
-  }
-
-  announce(text) {
-    this.liveRegion.textContent = text;
-  }
-
-  emit(type, payload = {}) {
-    if (!this.component) return;
-    this.seq += 1;
-    const action = { type, ...payload, seq: this.seq };
-    this.component.setTriggerValue("action", action);
-  }
-
-  update(component) {
-    this.component = component;
-    const d = component.data || {};
-    const prevRev = this.data?.state_rev ?? -1;
-    this.data = d;
-    this.root.dataset.mode = d.mode || "drop_sync";
-    this.root.dataset.stateRev = String(d.state_rev ?? 0);
-
-    if (!this.showHistoryInit || d.state_rev !== prevRev) {
-      this.showHistory = d.show_history !== false;
-      this.showHistoryInit = true;
-    }
-
-    // Initialize or sync Live Sheet draft rows when revision changes or first load
-    if (this.liveDraft === null || d.state_rev !== this.liveDraftRev) {
-      const cols = d.live_columns || [];
-      const incoming = Array.isArray(d.live_rows) && d.live_rows.length ? d.live_rows : [this._blankLiveRow(cols)];
-      this.liveDraft = incoming.map((r) => ({ ...r }));
-      this.liveDraftRev = d.state_rev ?? 0;
-    }
-
-    // Keep selectedStepId valid if step still exists
-    const steps = d.steps || [];
-    if (this.selectedStepId && !steps.some((s) => s.id === this.selectedStepId)) {
-      this.selectedStepId = null;
-    }
-
-    // Keep wiringSource valid
-    const cols = d.source_columns || [];
-    if (this.wiringSource && !cols.some((c) => c.id === this.wiringSource)) {
-      this.wiringSource = null;
-    }
-
-    this.render();
-  }
-
-  _blankLiveRow(cols) {
-    const row = {};
-    for (const c of cols) row[c.key] = "";
-    return row;
-  }
-
-  _saveScrolls() {
-    return {
-      left: this.leftLane.querySelector(".lane-body")?.scrollTop ?? 0,
-      right: this.rightLane.querySelector(".lane-body")?.scrollTop ?? 0,
-      gridTop: this.centerLane.querySelector(".grid-wrap")?.scrollTop ?? 0,
-      gridLeft: this.centerLane.querySelector(".grid-wrap")?.scrollLeft ?? 0,
-    };
-  }
-
-  _restoreScrolls(s) {
-    const lb = this.leftLane.querySelector(".lane-body");
-    const rb = this.rightLane.querySelector(".lane-body");
-    const gw = this.centerLane.querySelector(".grid-wrap");
-    if (lb) lb.scrollTop = s.left;
-    if (rb) rb.scrollTop = s.right;
-    if (gw) {
-      gw.scrollTop = s.gridTop;
-      gw.scrollLeft = s.gridLeft;
-    }
-  }
-
-  render() {
-    if (!this.data) return;
-    const scrolls = this._saveScrolls();
-    this.renderHeader();
-    this.renderLeftLane();
-    this.renderCenterLane();
-    this.renderRightLane();
-    this._restoreScrolls(scrolls);
-    this.scheduleWires();
-  }
-
-  // ==================== HEADER STRIP ====================
-
-  renderHeader() {
-    const d = this.data;
-    const acc = d.accounting || {};
-
-    const tabs = el("div", { class: "iflow-tabs", role: "tablist", "aria-label": "Import mode" });
-    for (const tab of MODE_TABS) {
-      const selected = d.mode === tab.id;
-      tabs.appendChild(
-        el("button", {
-          class: "iflow-tab",
-          type: "button",
-          role: "tab",
-          "aria-selected": String(selected),
-          "data-mode": tab.id,
-          "data-testid": `mode-tab-${tab.id}`,
-          text: tab.label,
-          onclick: () => {
-            if (d.mode !== tab.id) {
-              this.wiringSource = null;
-              this.popoverOpen = false;
-              this.emit("set_mode", { mode: tab.id });
-            }
-          },
-        })
-      );
-    }
-
-    const domainText = DOMAIN_LABELS[d.target_kind] || String(d.target_kind || "Lab");
-    const domainBadge = el("span", {
-      class: "iflow-domain-badge",
-      "data-testid": "target-kind-badge",
-      text: domainText,
-    });
-
-    const left = el("div", { class: "iflow-head-left" }, tabs, el("span", { class: "iflow-sep" }), domainBadge);
-    if (d.workbook_name && d.mode !== "live_sheet") {
-      left.appendChild(
-        el("span", { class: "iflow-workbook", title: d.workbook_name, text: d.workbook_name })
-      );
-    }
-
-    // Accounting pill
-    const accPill = el(
-      "div",
-      { class: "iflow-accounting", "data-testid": "accounting-pill", title: "Row accounting invariant" },
-      el("span", { text: `${fmtCount(acc.input_rows)} in` }),
-      el("span", { class: "acc-muted", text: "=" }),
-      el("span", { text: `${fmtCount(acc.emitted_rows)} emitted` }),
-      el("span", { class: "acc-muted", text: "\u00b7" }),
-      el("span", { class: "acc-muted", text: `${fmtCount(acc.filtered_rows)} filtered` }),
-      el("span", { class: "acc-muted", text: "\u00b7" }),
-      el("span", {
-        class: acc.errored_rows > 0 ? "acc-err" : "acc-muted",
-        text: `${fmtCount(acc.errored_rows)} err`,
-      })
-    );
-
-    // Sync diff pills
-    const diffPills = el(
-      "div",
-      { class: "iflow-diff-pills", "data-testid": "diff-pills" },
-      el("span", { class: "diff-pill new", title: "New rows to insert" }, el("span", { class: "mark mark-new" }), `+${fmtCount(acc.new_rows)} new`),
-      el("span", { class: "diff-pill unchanged", title: "Unchanged rows" }, el("span", { class: "mark mark-unchanged" }), `${fmtCount(acc.unchanged_rows)} unchanged`),
-      el("span", { class: "diff-pill changed", title: "Changed rows" }, el("span", { class: "mark mark-changed" }), `~${fmtCount(acc.changed_rows)} changed`)
-    );
-
-    const liveFilledCount =
-      d.mode === "live_sheet"
-        ? (this.liveDraft || []).filter((r) => Object.values(r).some((v) => String(v ?? "").trim() !== "")).length
-        : 0;
-    const commitCount = d.mode === "live_sheet" ? liveFilledCount : (acc.new_rows || 0) + (acc.changed_rows || 0);
-    const commitLabel = d.commit_label || (d.mode === "live_sheet" ? `Append ${commitCount} rows` : `Append ${commitCount} rows`);
-    const canCommit = commitCount > 0 && (d.mode === "live_sheet" || (acc.errored_rows || 0) === 0);
-
-    const commitBtn = el(
-      "button",
-      {
-        class: "btn-primary",
-        type: "button",
-        "data-testid": "commit-btn",
-        disabled: !canCommit,
-        onclick: () => {
-          if (d.mode === "live_sheet") {
-            this.emit("commit", { mode: d.mode, rows: this._cleanLiveRows() });
-          } else {
-            this.emit("commit", { mode: d.mode });
-          }
-        },
-      },
-      svgIcon("M3 8.5 6.5 12 13 4.5", 13),
-      commitLabel
-    );
-
-    const right = el("div", { class: "iflow-head-right" }, accPill, diffPills, commitBtn);
-    this.headEl.replaceChildren(left, right);
-  }
-
-  // ==================== LANE 1: LEFT ====================
-
-  renderLeftLane() {
-    const d = this.data;
-    const isLive = d.mode === "live_sheet";
-
-    const headAction = isLive
-      ? el(
-          "button",
-          {
-            class: "btn-secondary",
-            type: "button",
-            "data-testid": "toggle-history",
-            "aria-pressed": String(this.showHistory),
-            onclick: () => {
-              this.showHistory = !this.showHistory;
-              this.emit("toggle_history", { show: this.showHistory });
-              this.render();
-            },
-          },
-          this.showHistory ? "Hide committed history" : "Show committed history"
-        )
-      : el(
-          "button",
-          {
-            class: "btn-secondary",
-            type: "button",
-            "data-testid": "add-virtual-btn",
-            onclick: () => {
-              this.addingVirtual = !this.addingVirtual;
-              this.renderLeftLane();
-              this.scheduleWires();
-            },
-          },
-          svgIcon("M8 3v10M3 8h10", 12),
-          "Virtual"
-        );
-
-    const head = el(
-      "div",
-      { class: "lane-head" },
-      el("span", { class: "lane-title", text: isLive ? "Sheet Columns" : "Source & Shaping" }),
-      headAction
-    );
-
-    const body = el("div", {
-      class: "lane-body",
-      onscroll: () => this.scheduleWires(),
-    });
-
-    // Multi-Tab sheets selector
-    if (d.mode === "multitab" && (d.sheets || []).length > 0) {
-      const strip = el(
-        "div",
-        { class: "sheets-strip", "data-testid": "sheets-strip" },
-        el("div", { class: "section-sub" }, el("span", { text: "Workbook Sheets" }), el("span", { class: "mono", text: `${d.sheets.length} tabs` }))
-      );
-      for (const sh of d.sheets) {
-        strip.appendChild(
-          el(
-            "button",
-            {
-              class: "sheet-item",
-              type: "button",
-              "aria-selected": String(Boolean(sh.active)),
-              "data-testid": `sheet-tab-${safeId(sh.name)}`,
-              onclick: () => this.emit("select_sheet", { sheet: sh.name }),
-            },
-            el("span", { class: "status-badge" }, el("span", { class: `mark ${sh.matched ? "mark-new" : "mark-unchanged"}` }), sh.name),
-            el("span", { class: "sheet-meta", text: `${sh.rows_count}r \u00d7 ${sh.cols_count}c` })
-          )
-        );
-      }
-      body.appendChild(strip);
-    }
-
-    // Visual Header & Data-Row mini-selector (Drop-to-Sync / Multi-Tab)
-    if (!isLive && (d.raw_preview_rows || []).length > 0) {
-      const picker = el("div", { class: "row-picker", "data-testid": "row-picker" });
-      picker.appendChild(
-        el(
-          "div",
-          { class: "row-picker-head" },
-          el("span", { class: "section-sub", text: "Rows" }),
-          el(
-            "div",
-            { class: "row-picker-btns" },
-            el("button", {
-              class: "row-mode-btn",
-              type: "button",
-              "aria-pressed": String(this.rowPickMode === "header"),
-              "data-testid": "pick-header-mode",
-              text: `Hdr R${d.header_row}`,
-              onclick: () => {
-                this.rowPickMode = "header";
-                this.renderLeftLane();
-                this.scheduleWires();
-              },
-            }),
-            el("button", {
-              class: "row-mode-btn",
-              type: "button",
-              "aria-pressed": String(this.rowPickMode === "data"),
-              "data-testid": "pick-data-mode",
-              text: `Data R${d.data_start_row}`,
-              onclick: () => {
-                this.rowPickMode = "data";
-                this.renderLeftLane();
-                this.scheduleWires();
-              },
-            })
-          )
-        )
-      );
-
-      const grid = el("div", { class: "row-picker-grid" });
-      d.raw_preview_rows.slice(0, 12).forEach((cells, idx) => {
-        const rowNum = idx + 1;
-        const isHeader = rowNum === d.header_row;
-        const isData = rowNum === d.data_start_row;
-        const cls = `raw-row${isHeader ? " is-header" : ""}${isData ? " is-data" : ""}`;
-        const rowEl = el(
-          "div",
-          {
-            class: cls,
-            role: "button",
-            tabindex: "0",
-            "data-testid": `raw-row-${rowNum}`,
-            onclick: () => this._pickRawRow(rowNum),
-            onkeydown: (e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                this._pickRawRow(rowNum);
-              }
-            },
-          },
-          el("span", { class: "raw-row-num", text: `R${rowNum}` }),
-          isHeader ? el("span", { class: "raw-row-tag", text: "HDR" }) : null,
-          isData ? el("span", { class: "raw-row-tag", text: "DATA" }) : null,
-          el("span", { class: "raw-row-cells", text: (cells || []).map((c) => String(c ?? "")).join(" | ") })
-        );
-        grid.appendChild(rowEl);
-      });
-      picker.appendChild(grid);
-      body.appendChild(picker);
-    }
-
-    // Inline + Virtual Column creator
-    if (!isLive && this.addingVirtual) {
-      const nameInput = el("input", { type: "text", placeholder: "Column name (e.g. campaign)", "data-testid": "virtual-name-input" });
-      const valInput = el("input", { type: "text", placeholder: "Constant value (e.g. Winter 2026)", "data-testid": "virtual-value-input" });
-      const form = el(
-        "div",
-        { class: "virtual-inline", "data-testid": "virtual-form" },
-        el("div", { class: "section-sub", text: "New virtual column" }),
-        nameInput,
-        valInput,
-        el(
-          "div",
-          { class: "virtual-inline-actions" },
-          el("button", {
-            class: "btn-secondary",
-            type: "button",
-            text: "Cancel",
-            onclick: () => {
-              this.addingVirtual = false;
-              this.renderLeftLane();
-              this.scheduleWires();
-            },
-          }),
-          el("button", {
-            class: "btn-primary",
-            type: "button",
-            "data-testid": "virtual-submit-btn",
-            text: "Add",
-            onclick: () => {
-              const name = nameInput.value.trim();
-              if (!name) return;
-              this.addingVirtual = false;
-              this.emit("add_step", { op: "virtual_column", params: { name, value: valInput.value } });
-              this.renderLeftLane();
-            },
-          })
-        )
-      );
-      body.appendChild(form);
-    }
-
-    // Source columns (or Live Sheet columns)
-    const mappedSources = new Set((d.target_fields || []).map((f) => f.mapped_from).filter(Boolean));
-    const list = el("div", { class: "source-list", "data-testid": "source-columns" });
-
-    if (isLive) {
-      const liveCols = d.live_columns || [];
-      for (const lc of liveCols) {
-        const isMapped = mappedSources.has(lc.key);
-        const card = el(
-          "div",
-          {
-            class: `col-card${isMapped ? " mapped" : ""}${this.wiringSource === lc.key ? " wiring-source" : ""}`,
-            "data-testid": `source-col-${safeId(lc.key)}`,
-          },
-          el(
-            "div",
-            { class: "col-card-top" },
-            el("span", { class: "col-name", text: lc.label }),
-            el(
-              "span",
-              { class: "col-badges" },
-              lc.required ? el("span", { class: "req-star", text: "*" }) : null,
-              el("span", { class: "mini-tag", text: lc.value_type || "text" })
-            )
-          ),
-          lc.options && lc.options.length
-            ? el("div", { class: "col-samples" }, ...lc.options.slice(0, 2).map((o) => el("span", { class: "sample-chip", text: o })))
-            : null,
-          this._makeOutPort(lc.key, lc.label, isMapped)
-        );
-        list.appendChild(card);
-      }
-    } else {
-      for (const col of d.source_columns || []) {
-        const isMapped = mappedSources.has(col.id);
-        const isWiring = this.wiringSource === col.id;
-        const nullPct = Number(col.null_pct || 0);
-        const card = el(
-          "div",
-          {
-            class: `col-card${isMapped ? " mapped" : ""}${isWiring ? " wiring-source" : ""}`,
-            "data-testid": `source-col-${safeId(col.id)}`,
-            onmouseenter: () => {
-              if (isMapped) {
-                this.hoverWire = { from: col.id, to: null };
-                this.drawWires();
-              }
-            },
-            onmouseleave: () => {
-              if (this.hoverWire?.from === col.id) {
-                this.hoverWire = null;
-                this.drawWires();
-              }
-            },
-          },
-          el(
-            "div",
-            { class: "col-card-top" },
-            el("span", { class: "col-name", title: col.name, text: col.name }),
-            el(
-              "span",
-              { class: "col-badges" },
-              col.kind && col.kind !== "source"
-                ? el("span", { class: `mini-tag kind-${col.kind}`, text: col.kind })
-                : null,
-              el("span", { class: "mini-tag", text: col.dtype || "text" }),
-              nullPct > 0
-                ? el("span", { class: `mini-tag${nullPct >= 10 ? " null-warn" : ""}`, text: `${Math.round(nullPct)}% null` })
-                : null
-            )
-          ),
-          col.banner ? el("div", { class: "col-banner", title: col.banner, text: col.banner }) : null,
-          col.samples && col.samples.length
-            ? el(
-                "div",
-                { class: "col-samples" },
-                ...col.samples.slice(0, 2).map((s) => el("span", { class: "sample-chip", title: String(s), text: String(s) }))
-              )
-            : null,
-          this._makeOutPort(col.id, col.name, isMapped)
-        );
-        list.appendChild(card);
-      }
-    }
-
-    body.appendChild(list);
-    this.leftLane.replaceChildren(head, body);
-  }
-
-  _pickRawRow(rowNum) {
-    const d = this.data;
-    let headerRow = d.header_row;
-    let dataStartRow = d.data_start_row;
-    if (this.rowPickMode === "header") {
-      headerRow = rowNum;
-      if (dataStartRow <= headerRow) dataStartRow = headerRow + 1;
-    } else {
-      dataStartRow = Math.max(rowNum, headerRow + 1);
-    }
-    this.emit("set_rows", { header_row: headerRow, data_start_row: dataStartRow });
-  }
-
-  _makeOutPort(colId, label, isMapped) {
-    const isArmed = this.wiringSource === colId;
-    return el("button", {
-      class: `port port-out${isMapped ? " connected" : ""}${isArmed ? " armed" : ""}`,
-      type: "button",
-      "data-port-out": colId,
-      "data-testid": `port-out-${safeId(colId)}`,
-      "aria-label": `Connect column ${label}`,
-      "aria-pressed": String(isArmed),
-      title: `Wire ${label} to a target field`,
-      onpointerdown: (e) => {
-        if (e.button !== 0) return;
-        this.wiringSource = colId;
-        this.dragging = true;
-        this.dragPos = this._relPoint(e.clientX, e.clientY);
-        this.render();
-      },
-      onclick: (e) => {
-        e.stopPropagation();
-        if (this.dragging) return;
-        this.wiringSource = this.wiringSource === colId ? null : colId;
-        this.announce(this.wiringSource ? `Selected source ${label}. Choose a target field port to connect.` : "Wiring cancelled.");
-        this.render();
-      },
-      onkeydown: (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          this.wiringSource = this.wiringSource === colId ? null : colId;
-          this.announce(this.wiringSource ? `Selected source ${label}. Focus a target port and press Enter.` : "Wiring cancelled.");
-          this.render();
-        }
-      },
-    });
-  }
-
-  // ==================== LANE 2: CENTER (PIPELINE + GRID) ====================
-
-  renderCenterLane() {
-    const d = this.data;
-    const pipeline = this._buildPipelineSection(d);
-    const gridPane = d.mode === "live_sheet" ? this._buildLiveSheetPane(d) : this._buildPreviewPane(d);
-    this.centerLane.replaceChildren(pipeline, gridPane);
-  }
-
-  _buildPipelineSection(d) {
-    const steps = d.steps || [];
-    const wrap = el("div", { class: "iflow-pipeline", "data-testid": "transform-pipeline" });
-
-    const leftBar = el(
-      "div",
-      { class: "pipeline-bar-left" },
-      el("span", { class: "lane-title", text: "Transform Pipeline" }),
-      el("span", { class: "lane-meta", text: `${steps.length} ${steps.length === 1 ? "step" : "steps"}` }),
-      this.wiringSource
-        ? el("span", { class: "wiring-hint", "data-testid": "wiring-hint", text: `Wiring "${this.wiringSource}" \u2192 click target port (Esc cancels)` })
-        : null
-    );
-
-    const addBtn = el(
-      "button",
-      {
-        class: "btn-secondary",
-        type: "button",
-        "data-testid": "add-transform-btn",
-        "aria-expanded": String(this.popoverOpen),
-        onclick: (e) => {
-          e.stopPropagation();
-          this.popoverOpen = !this.popoverOpen;
-          this.renderCenterLane();
-          this.scheduleWires();
-        },
-      },
-      svgIcon("M8 3v10M3 8h10", 12),
-      "Add transform"
-    );
-
-    wrap.appendChild(el("div", { class: "pipeline-bar" }, leftBar, addBtn));
-
-    // Categorized transform popover
-    if (this.popoverOpen) {
-      const pop = el("div", {
-        class: "transform-popover",
-        role: "menu",
-        "data-testid": "transform-popover",
-        onclick: (e) => e.stopPropagation(),
-      });
-      const firstCol = (d.source_columns || [])[0]?.name || "";
-      for (const grp of TRANSFORM_GROUPS) {
-        const gEl = el("div", { class: "tpop-group" }, el("div", { class: "tpop-title", text: grp.title }));
-        for (const item of grp.items) {
-          gEl.appendChild(
-            el(
-              "button",
-              {
-                class: "tpop-item",
-                type: "button",
-                role: "menuitem",
-                "data-testid": `transform-opt-${item.op}`,
-                onclick: () => {
-                  const params = { ...item.defaults };
-                  if ("col" in params && !params.col && firstCol) params.col = firstCol;
-                  this.popoverOpen = false;
-                  this.emit("add_step", { op: item.op, params });
-                  this.renderCenterLane();
-                  this.scheduleWires();
-                },
-              },
-              el("span", { text: item.label }),
-              el("span", { class: "tpop-op", text: item.op })
-            )
-          );
-        }
-        pop.appendChild(gEl);
-      }
-      wrap.appendChild(pop);
-    }
-
-    // Pipeline step cards
-    const strip = el("div", { class: "pipeline-steps", "data-testid": "pipeline-steps" });
-    if (steps.length === 0) {
-      strip.appendChild(
-        el("span", {
-          class: "pipeline-empty",
-          text: d.mode === "live_sheet"
-            ? "Optional transforms apply before validation."
-            : "No transforms yet. Add a step or wire source columns directly to target fields.",
-        })
-      );
-    } else {
-      steps.forEach((step, idx) => {
-        const selected = this.selectedStepId === step.id;
-        const card = el(
-          "div",
-          {
-            class: "step-card",
-            role: "button",
-            tabindex: "0",
-            "aria-selected": String(selected),
-            "data-testid": `step-card-${safeId(step.id)}`,
-            "data-step-op": step.op,
-            onclick: () => {
-              this.selectedStepId = selected ? null : step.id;
-              this.renderCenterLane();
-              this.scheduleWires();
-            },
-            onkeydown: (e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                this.selectedStepId = selected ? null : step.id;
-                this.renderCenterLane();
-                this.scheduleWires();
-              }
-            },
-          },
-          el("span", { class: "step-idx", text: String(idx + 1) }),
-          el("span", { class: "step-label", text: step.label || step.op }),
-          el(
-            "span",
-            { class: "step-stats" },
-            `${fmtCount(step.input_rows)}\u2192${fmtCount(step.emitted_rows)}`,
-            step.filtered_rows ? ` \u00b7 ${fmtCount(step.filtered_rows)}f` : "",
-            step.errored_rows ? el("span", { class: "err-count", text: ` \u00b7 ${fmtCount(step.errored_rows)}e` }) : "",
-            step.duration_ms !== undefined ? ` \u00b7 ${Number(step.duration_ms).toFixed(1)}ms` : ""
-          ),
-          el(
-            "span",
-            { class: "step-controls" },
-            el("button", {
-              class: "btn-ghost",
-              type: "button",
-              disabled: idx === 0,
-              "aria-label": `Move ${step.label || step.op} up`,
-              "data-testid": `step-up-${safeId(step.id)}`,
-              onclick: (e) => {
-                e.stopPropagation();
-                this.emit("reorder_step", { step_id: step.id, direction: "up" });
-              },
-            }, svgIcon("M4 10l4-4 4 4", 12)),
-            el("button", {
-              class: "btn-ghost",
-              type: "button",
-              disabled: idx === steps.length - 1,
-              "aria-label": `Move ${step.label || step.op} down`,
-              "data-testid": `step-down-${safeId(step.id)}`,
-              onclick: (e) => {
-                e.stopPropagation();
-                this.emit("reorder_step", { step_id: step.id, direction: "down" });
-              },
-            }, svgIcon("M4 6l4 4 4-4", 12)),
-            el("button", {
-              class: "btn-ghost",
-              type: "button",
-              "aria-label": `Remove ${step.label || step.op}`,
-              "data-testid": `step-remove-${safeId(step.id)}`,
-              onclick: (e) => {
-                e.stopPropagation();
-                if (this.selectedStepId === step.id) this.selectedStepId = null;
-                this.emit("remove_step", { step_id: step.id });
-              },
-            }, svgIcon("M4 4l8 8M12 4l-8 8", 12))
-          )
-        );
-        strip.appendChild(card);
-      });
-    }
-    wrap.appendChild(strip);
-
-    // Inline step parameter editor
-    const activeStep = steps.find((s) => s.id === this.selectedStepId);
-    if (activeStep) {
-      wrap.appendChild(this._buildStepEditor(activeStep));
-    }
-
-    return wrap;
-  }
-
-  _buildStepEditor(step) {
-    const params = { ...(step.params || {}) };
-    const editor = el("div", { class: "step-editor", "data-testid": "step-editor" });
-    const inputs = {};
-
-    const row = el("div", { class: "step-editor-row" });
-    if (step.op === "formula") {
-      const outIn = el("input", {
-        type: "text",
-        value: params.output || "calc_col",
-        "data-testid": "formula-output-input",
-      });
-      const exprIn = el("input", {
-        type: "text",
-        class: "expr-input",
-        value: params.expression || "",
-        placeholder: "(m1 - m0) * 1e6 / V",
-        "data-testid": "formula-expr-input",
-      });
-      inputs.output = outIn;
-      inputs.expression = exprIn;
-      row.append(
-        el("label", {}, "Output", outIn),
-        el("label", {}, "Formula", exprIn)
-      );
-      const presets = el("div", { class: "formula-presets" }, el("span", { class: "lane-meta", text: "WRRF:" }));
-      for (const p of FORMULA_PRESETS) {
-        presets.appendChild(
-          el("button", {
-            class: "preset-chip",
-            type: "button",
-            "data-testid": `formula-preset-${safeId(p.name)}`,
-            text: `${p.name} = ${p.expr}`,
-            onclick: () => {
-              outIn.value = p.output;
-              exprIn.value = p.expr;
-            },
-          })
-        );
-      }
-      editor.appendChild(presets);
-    } else {
-      const keys = Object.keys(params);
-      if (keys.length === 0) {
-        params.col = (this.data.source_columns || [])[0]?.name || "";
-        keys.push("col");
-      }
-      for (const k of keys) {
-        const inp = el("input", {
-          type: "text",
-          value: String(params[k] ?? ""),
-          "data-testid": `step-param-${safeId(k)}`,
-        });
-        inputs[k] = inp;
-        row.appendChild(el("label", {}, k, inp));
-      }
-    }
-
-    const applyBtn = el("button", {
-      class: "btn-primary",
-      type: "button",
-      "data-testid": "step-apply-btn",
-      text: "Apply",
-      onclick: () => {
-        const updated = {};
-        for (const [k, inp] of Object.entries(inputs)) updated[k] = inp.value;
-        this.emit("update_step", { step_id: step.id, params: updated });
-      },
-    });
-    row.appendChild(applyBtn);
-    editor.appendChild(row);
-    return editor;
-  }
-
-  _buildPreviewPane(d) {
-    const pane = el("div", { class: "iflow-grid-pane", "data-testid": "preview-pane" });
-    const allRows = d.preview_rows || [];
-    const cols = d.preview_columns || [];
-    const errCount = allRows.filter((r) => r.status === "error" || (r.errors && Object.keys(r.errors).length > 0)).length;
-
-    const filtered = allRows.filter((r) => {
-      if (this.statusFilter === "all") return true;
-      if (this.statusFilter === "error") return r.status === "error" || (r.errors && Object.keys(r.errors).length > 0);
-      return r.status === this.statusFilter;
-    });
-
-    const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-    if (this.page >= totalPages) this.page = totalPages - 1;
-    const start = this.page * PAGE_SIZE;
-    const slice = filtered.slice(start, start + PAGE_SIZE);
-
-    const makeFilter = (id, label, extraCls = "") =>
-      el("button", {
-        class: `filter-pill${extraCls}`,
-        type: "button",
-        "aria-pressed": String(this.statusFilter === id),
-        "data-testid": `filter-${id}-btn`,
-        text: label,
-        onclick: () => {
-          this.statusFilter = id;
-          this.page = 0;
-          this.renderCenterLane();
-        },
-      });
-
-    const barLeft = el(
-      "div",
-      { class: "grid-bar-left" },
-      el("span", { class: "lane-title", text: "Transformed Preview" }),
-      el("span", { class: "lane-meta", text: `${filtered.length} rows` })
-    );
-
-    const barRight = el(
-      "div",
-      { class: "grid-bar-right" },
-      makeFilter("all", "All"),
-      makeFilter("new", "New"),
-      makeFilter("changed", "Changed"),
-      makeFilter("error", `Errors (${errCount})`, errCount > 0 ? " has-errors" : "")
-    );
-
-    if (totalPages > 1) {
-      barRight.append(
-        el("button", {
-          class: "btn-secondary",
-          type: "button",
-          disabled: this.page === 0,
-          text: "Prev",
-          onclick: () => {
-            this.page = Math.max(0, this.page - 1);
-            this.renderCenterLane();
-          },
-        }),
-        el("span", { class: "lane-meta", text: `${this.page + 1}/${totalPages}` }),
-        el("button", {
-          class: "btn-secondary",
-          type: "button",
-          disabled: this.page >= totalPages - 1,
-          text: "Next",
-          onclick: () => {
-            this.page = Math.min(totalPages - 1, this.page + 1);
-            this.renderCenterLane();
-          },
-        })
-      );
-    }
-
-    pane.appendChild(el("div", { class: "grid-bar" }, barLeft, barRight));
-
-    const wrap = el("div", { class: "grid-wrap" });
-    const table = el("table", { class: "data-grid", "data-testid": "preview-table" });
-    const thead = el("thead");
-    const hrow = el(
-      "tr",
-      {},
-      el("th", { text: "#" }),
-      el("th", { text: "Status" }),
-      ...cols.map((c) => el("th", { text: c }))
-    );
-    thead.appendChild(hrow);
-
-    const tbody = el("tbody");
-    const statusLabels = { new: "New", unchanged: "Same", changed: "Mod", error: "Err", committed: "Saved" };
-
-    for (const row of slice) {
-      const tr = el("tr", {
-        "data-testid": `preview-row-${row.row_idx}`,
-        "data-status": row.status || "new",
-      });
-      tr.appendChild(el("td", { class: "cell-num", text: String(row.row_idx) }));
-      const stKey = row.status || "new";
-      tr.appendChild(
-        el(
-          "td",
-          {},
-          el(
-            "span",
-            { class: `status-badge st-${stKey}` },
-            el("span", { class: `mark mark-${stKey}` }),
-            statusLabels[stKey] || stKey
-          )
-        )
-      );
-
-      for (const col of cols) {
-        const rawVal = row.values?.[col];
-        const displayVal = rawVal === undefined || rawVal === null ? "" : String(rawVal);
-        const errMsg = row.errors?.[col];
-        const isEditing = this.editingCell && this.editingCell.rowIdx === row.row_idx && this.editingCell.col === col;
-
-        const td = el("td", {
-          class: `cell-editable${errMsg ? " cell-error" : ""}`,
-          title: errMsg || "Click to edit cell",
-          "data-testid": `cell-${row.row_idx}-${safeId(col)}`,
-          tabindex: "0",
-        });
-
-        if (isEditing) {
-          const inp = el("input", {
-            class: "cell-input",
-            type: "text",
-            value: displayVal,
-            "data-testid": "cell-editor-input",
-            "aria-label": `Edit row ${row.row_idx} ${col}`,
-          });
-          let settled = false;
-          const finish = (commit) => {
-            if (settled) return;
-            settled = true;
-            const nextVal = inp.value;
-            this.editingCell = null;
-            if (commit && nextVal !== displayVal) {
-              // Immediate local DOM feedback + verbatim propagation to Python (F47)
-              row.values = { ...(row.values || {}), [col]: nextVal };
-              this.emit("cell_edit", { row_idx: row.row_idx, col, value: nextVal });
-            }
-            this.renderCenterLane();
-          };
-          inp.addEventListener("keydown", (e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              finish(true);
-            } else if (e.key === "Escape") {
-              e.preventDefault();
-              finish(false);
-            } else if (e.key === "Tab") {
-              finish(true);
-            }
-          });
-          inp.addEventListener("blur", () => finish(true));
-          td.appendChild(inp);
-          queueMicrotask(() => {
-            inp.focus();
-            inp.select();
-          });
-        } else {
-          td.textContent = displayVal;
-          const startEdit = () => {
-            this.editingCell = { rowIdx: row.row_idx, col };
-            this.renderCenterLane();
-          };
-          td.addEventListener("click", startEdit);
-          td.addEventListener("keydown", (e) => {
-            if (e.key === "Enter" || e.key === "F2") {
-              e.preventDefault();
-              startEdit();
-            }
-          });
-        }
-        tr.appendChild(td);
-      }
-      tbody.appendChild(tr);
-    }
-
-    table.append(thead, tbody);
-    wrap.appendChild(table);
-    pane.appendChild(wrap);
-    return pane;
-  }
-
-  _cleanLiveRows() {
-    return (this.liveDraft || []).map((r) => ({ ...r }));
-  }
-
-  _buildLiveSheetPane(d) {
-    const pane = el("div", { class: "iflow-grid-pane", "data-testid": "live-sheet-pane" });
-    const cols = d.live_columns || [];
-    const committed = d.committed_rows || [];
-    const rows = this.liveDraft || [];
-
-    const bar = el(
-      "div",
-      { class: "grid-bar" },
-      el(
-        "div",
-        { class: "grid-bar-left" },
-        el("span", { class: "lane-title", text: "Live Entry Sheet" }),
-        el("span", {
-          class: "lane-meta",
-          text: `${rows.length} editable${this.showHistory ? ` \u00b7 ${committed.length} committed` : ""}`,
-        })
-      ),
-      el(
-        "div",
-        { class: "grid-bar-right" },
-        el("span", { class: "lane-meta", text: "Tab / Enter to navigate" }),
-        el(
-          "button",
-          {
-            class: "btn-secondary",
-            type: "button",
-            "data-testid": "live-add-row-btn",
-            onclick: () => {
-              this.liveDraft.push(this._blankLiveRow(cols));
-              this.emit("live_rows_change", { rows: this._cleanLiveRows() });
-              this.render();
-            },
-          },
-          svgIcon("M8 3v10M3 8h10", 12),
-          "Add row"
-        )
-      )
-    );
-    pane.appendChild(bar);
-
-    const wrap = el("div", { class: "grid-wrap" });
-    const table = el("table", { class: "data-grid", "data-testid": "live-sheet-table" });
-    const thead = el(
-      "thead",
-      {},
-      el(
-        "tr",
-        {},
-        el("th", { text: "#" }),
-        el("th", { text: "State" }),
-        ...cols.map((c) =>
-          el("th", {}, c.label, c.required ? el("span", { class: "req-star", text: " *" }) : null)
-        )
-      )
-    );
-
-    const tbody = el("tbody");
-
-    // Optional read-only committed history above editable rows
-    if (this.showHistory && committed.length > 0) {
-      tbody.appendChild(
-        el(
-          "tr",
-          { class: "row-divider", "data-testid": "committed-history-divider" },
-          el("td", { colspan: String(cols.length + 2), text: `Committed history (${committed.length} read-only)` })
-        )
-      );
-      for (const crow of committed) {
-        tbody.appendChild(
-          el(
-            "tr",
-            { class: "row-committed", "data-testid": `committed-row-${crow.row_idx}` },
-            el("td", { class: "cell-num", text: String(crow.row_idx) }),
-            el("td", {}, el("span", { class: "status-badge st-committed" }, el("span", { class: "mark mark-committed" }), "Saved")),
-            ...cols.map((c) => el("td", { class: "mono", text: String(crow.values?.[c.key] ?? "") }))
-          )
-        );
-      }
-      tbody.appendChild(
-        el(
-          "tr",
-          { class: "row-divider" },
-          el("td", { colspan: String(cols.length + 2), text: "New rows (editable)" })
-        )
-      );
-    }
-
-    rows.forEach((row, rIdx) => {
-      const hasAnyValue = Object.values(row).some((v) => String(v ?? "").trim() !== "");
-      const tr = el("tr", { "data-testid": `live-row-${rIdx}` });
-      tr.appendChild(el("td", { class: "cell-num", text: String(rIdx + 1) }));
-      tr.appendChild(
-        el(
-          "td",
-          {},
-          el(
-            "span",
-            { class: `status-badge ${hasAnyValue ? "st-new" : "st-unchanged"}` },
-            el("span", { class: `mark ${hasAnyValue ? "mark-new" : "mark-unchanged"}` }),
-            hasAnyValue ? "New" : "Blank"
-          )
-        )
-      );
-
-      cols.forEach((col, cIdx) => {
-        const val = String(row[col.key] ?? "");
-        const missingReq = hasAnyValue && col.required && val.trim() === "";
-        let ctrl;
-        if (Array.isArray(col.options) && col.options.length > 0) {
-          ctrl = el(
-            "select",
-            {
-              class: "live-select",
-              "data-testid": `live-cell-${rIdx}-${safeId(col.key)}`,
-              "data-live-r": String(rIdx),
-              "data-live-c": String(cIdx),
-              "aria-label": `${col.label} row ${rIdx + 1}`,
-              "aria-invalid": missingReq ? "true" : undefined,
-            },
-            el("option", { value: "", text: "" }),
-            ...col.options.map((opt) => el("option", { value: opt, text: opt, selected: opt === val }))
-          );
-        } else {
-          ctrl = el("input", {
-            class: "live-input",
-            type: "text",
-            value: val,
-            placeholder: col.required ? "Required" : "",
-            "data-testid": `live-cell-${rIdx}-${safeId(col.key)}`,
-            "data-live-r": String(rIdx),
-            "data-live-c": String(cIdx),
-            "aria-label": `${col.label} row ${rIdx + 1}`,
-            "aria-invalid": missingReq ? "true" : undefined,
-          });
-        }
-
-        const syncRow = () => {
-          row[col.key] = ctrl.value;
-          this.emit("live_rows_change", { rows: this._cleanLiveRows() });
-          this.renderHeader();
-        };
-
-        ctrl.addEventListener("change", syncRow);
-        ctrl.addEventListener("keydown", (e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            row[col.key] = ctrl.value;
-            if (rIdx === rows.length - 1) {
-              this.liveDraft.push(this._blankLiveRow(cols));
-            }
-            this.emit("live_rows_change", { rows: this._cleanLiveRows() });
-            this.render();
-            queueMicrotask(() => {
-              const next = this.centerLane.querySelector(`[data-live-r="${rIdx + 1}"][data-live-c="${cIdx}"]`);
-              next?.focus();
-            });
-          }
-        });
-        tr.appendChild(el("td", {}, ctrl));
-      });
-      tbody.appendChild(tr);
-    });
-
-    table.append(thead, tbody);
-    wrap.appendChild(table);
-    pane.appendChild(wrap);
-    return pane;
-  }
-
-  // ==================== LANE 3: RIGHT (TARGET SCHEMA & ENTITIES) ====================
-
-  renderRightLane() {
-    const d = this.data;
-    const fields = d.target_fields || [];
-    const reqFields = fields.filter((f) => f.required);
-    const reqSatisfied = reqFields.filter((f) => f.mapped_from || (f.constant_value && String(f.constant_value).trim() !== "")).length;
-
-    const head = el(
-      "div",
-      { class: "lane-head" },
-      el("span", { class: "lane-title", text: "Target Schema" }),
-      el("span", { class: "lane-meta", "data-testid": "req-progress", text: `${reqSatisfied}/${reqFields.length} req` })
-    );
-
-    const body = el("div", {
-      class: "lane-body",
-      onscroll: () => this.scheduleWires(),
-    });
-
-    // Preserve group ordering
-    const groupOrder = [];
-    const byGroup = new Map();
-    for (const f of fields) {
-      const g = f.group || "Fields";
-      if (!byGroup.has(g)) {
-        groupOrder.push(g);
-        byGroup.set(g, []);
-      }
-      byGroup.get(g).push(f);
-    }
-
-    const colNameById = new Map((d.source_columns || []).map((c) => [c.id, c.name]));
-
-    for (const gName of groupOrder) {
-      const grpEl = el("div", { class: "target-group" }, el("div", { class: "target-group-title", text: gName }));
-      for (const f of byGroup.get(gName)) {
-        const isMapped = Boolean(f.mapped_from);
-        const hasConst = f.constant_value !== undefined && f.constant_value !== null && String(f.constant_value).trim() !== "";
-        const satisfied = isMapped || hasConst;
-        const missingReq = f.required && !satisfied;
-
-        const inPort = el("button", {
-          class: `port port-in${isMapped ? " connected" : ""}${this.wiringSource ? " target-ready" : ""}`,
-          type: "button",
-          "data-port-in": f.key,
-          "data-testid": `port-in-${safeId(f.key)}`,
-          "aria-label": `Connect to ${f.label}`,
-          title: this.wiringSource ? `Connect "${this.wiringSource}" to ${f.label}` : `Target port for ${f.label}`,
-          onclick: (e) => {
-            e.stopPropagation();
-            this._connectToTarget(f.key, f.label);
-          },
-          onkeydown: (e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              this._connectToTarget(f.key, f.label);
-            }
-          },
-        });
-
-        const helpBtn = f.help
-          ? el(
-              "button",
-              {
-                class: "help-btn",
-                type: "button",
-                "data-testid": `help-${safeId(f.key)}`,
-                "aria-label": `Help for ${f.label}`,
-              },
-              "?",
-              el("span", { class: "help-tip", role: "tooltip" }, f.help, f.ref ? el("span", { class: "help-ref", text: f.ref }) : null)
-            )
-          : null;
-
-        let mappingBody;
-        if (isMapped) {
-          const srcName = colNameById.get(f.mapped_from) || f.mapped_from;
-          mappingBody = el(
-            "div",
-            { class: "mapped-chip", "data-testid": `mapped-chip-${safeId(f.key)}` },
-            el("span", { class: "mapped-chip-name", title: srcName, text: srcName }),
-            el("button", {
-              class: "chip-x",
-              type: "button",
-              "data-testid": `disconnect-${safeId(f.key)}`,
-              "aria-label": `Disconnect ${f.label}`,
-              onclick: () => this.emit("disconnect", { target_key: f.key }),
-            }, svgIcon("M4 4l8 8M12 4l-8 8", 11))
-          );
-        } else {
-          const constInput = el("input", {
-            class: "const-input",
-            type: "text",
-            value: f.constant_value ?? "",
-            placeholder: "Wire a column or enter constant",
-            "data-testid": `constant-${safeId(f.key)}`,
-            "aria-label": `Constant value for ${f.label}`,
-          });
-          const commitConst = () => {
-            if (constInput.value !== String(f.constant_value ?? "")) {
-              this.emit("set_constant", { target_key: f.key, value: constInput.value });
-            }
-          };
-          constInput.addEventListener("change", commitConst);
-          constInput.addEventListener("keydown", (e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              commitConst();
-            }
-          });
-          mappingBody = constInput;
-        }
-
-        const card = el(
-          "div",
-          {
-            class: `target-card${isMapped ? " mapped" : ""}${missingReq ? " missing-req" : ""}`,
-            "data-testid": `target-field-${safeId(f.key)}`,
-            onmouseenter: () => {
-              if (isMapped) {
-                this.hoverWire = { from: f.mapped_from, to: f.key };
-                this.drawWires();
-              }
-            },
-            onmouseleave: () => {
-              if (this.hoverWire?.to === f.key) {
-                this.hoverWire = null;
-                this.drawWires();
-              }
-            },
-          },
-          inPort,
-          el(
-            "div",
-            { class: "target-top" },
-            el(
-              "span",
-              { class: "target-label-wrap" },
-              el("span", { class: "target-label", title: f.label, text: f.label }),
-              f.required ? el("span", { class: `req-star${satisfied ? " satisfied" : ""}`, text: "*" }) : null
-            ),
-            el(
-              "span",
-              { class: "target-meta" },
-              el("span", { class: "mini-tag", text: f.fk_table ? "fk" : f.value_type || "text" }),
-              helpBtn
-            )
-          ),
-          mappingBody
-        );
-        grpEl.appendChild(card);
-      }
-      body.appendChild(grpEl);
-    }
-
-    // Missing Entity Resolution Panel (#65)
-    const unresolved = d.unresolved_entities || [];
-    if (unresolved.length > 0) {
-      const panel = el(
-        "div",
-        { class: "entity-panel", "data-testid": "entity-resolution-panel" },
-        el(
-          "div",
-          { class: "entity-panel-head" },
-          el("span", { text: "Unresolved Entities" }),
-          el("span", { class: "mono", text: String(unresolved.length) })
-        )
-      );
-      for (const ent of unresolved) {
-        panel.appendChild(
-          el(
-            "div",
-            { class: "entity-row", "data-testid": `entity-row-${safeId(ent.table)}-${safeId(ent.raw_value)}` },
-            el(
-              "div",
-              { class: "entity-row-top" },
-              el("span", { class: "entity-raw", text: ent.raw_value }),
-              el("span", { class: "mini-tag", text: `${ent.table} \u00b7 ${ent.count}r` })
-            ),
-            ent.suggestion
-              ? el("div", { class: "entity-suggest", text: `Suggested: ${ent.suggestion}` })
-              : null,
-            el(
-              "div",
-              { class: "entity-actions" },
-              el("button", {
-                class: "btn-secondary",
-                type: "button",
-                "data-testid": `resolve-map-${safeId(ent.table)}-${safeId(ent.raw_value)}`,
-                text: ent.suggestion ? `Map \u2192 ${ent.suggestion}` : "Map",
-                onclick: () =>
-                  this.emit("resolve_entity", {
-                    table: ent.table,
-                    raw_value: ent.raw_value,
-                    action: "map",
-                    target_id: ent.suggestion_id ?? null,
-                  }),
-              }),
-              el("button", {
-                class: "btn-secondary",
-                type: "button",
-                "data-testid": `resolve-create-${safeId(ent.table)}-${safeId(ent.raw_value)}`,
-                text: "+ Create",
-                onclick: () =>
-                  this.emit("resolve_entity", {
-                    table: ent.table,
-                    raw_value: ent.raw_value,
-                    action: "create",
-                    target_id: null,
-                  }),
-              })
-            )
-          )
-        );
-      }
-      body.appendChild(panel);
-    } else {
-      body.appendChild(
-        el(
-          "div",
-          { class: "entity-panel all-ok", "data-testid": "entity-resolution-panel" },
-          el("span", { class: "mark mark-new" }),
-          "All referenced entities resolved"
-        )
-      );
-    }
-
-    this.rightLane.replaceChildren(head, body);
-  }
-
-  _connectToTarget(targetKey, targetLabel) {
-    if (!this.wiringSource) return;
-    const src = this.wiringSource;
-    this.wiringSource = null;
-    this.dragging = false;
-    this.dragPos = null;
-    this.announce(`Connected ${src} to ${targetLabel}.`);
-    this.emit("connect", { source_col: src, target_key: targetKey });
-    this.render();
-  }
-
-  // ==================== POINTER DRAG & KEYBOARD ====================
-
-  _relPoint(clientX, clientY) {
-    const r = this.mainEl.getBoundingClientRect();
-    return { x: clientX - r.left, y: clientY - r.top };
-  }
-
-  _handlePointerMove(e) {
-    if (!this.dragging || !this.wiringSource) return;
-    this.dragPos = this._relPoint(e.clientX, e.clientY);
-    this.scheduleWires();
-  }
-
-  _handlePointerUp(e) {
-    if (!this.dragging) return;
-    const src = this.wiringSource;
-    const hit = this.root.getRootNode().elementFromPoint?.(e.clientX, e.clientY);
-    const inPort = hit?.closest?.("[data-port-in]");
-    const targetCard = hit?.closest?.(".target-card");
-    const targetPort = inPort || targetCard?.querySelector?.("[data-port-in]");
-    const startPort = hit?.closest?.("[data-port-out]");
-
-    this.dragging = false;
-    this.dragPos = null;
-
-    if (targetPort && src) {
-      const key = targetPort.dataset.portIn;
-      this.wiringSource = null;
-      this.emit("connect", { source_col: src, target_key: key });
-      this.render();
-      return;
-    }
-
-    // If user simply clicked the out port (released on the same out port), keep armed for click-to-wire
-    if (startPort && startPort.dataset.portOut === src) {
-      this.scheduleWires();
-      return;
-    }
-
-    // Released on empty space after dragging
-    this.scheduleWires();
-  }
-
-  _handleKeyDown(e) {
-    if (e.key === "Escape") {
-      let changed = false;
-      if (this.wiringSource) {
-        this.wiringSource = null;
-        this.dragging = false;
-        this.dragPos = null;
-        this.announce("Wiring cancelled.");
-        changed = true;
-      }
-      if (this.popoverOpen) {
-        this.popoverOpen = false;
-        changed = true;
-      }
-      if (changed) this.render();
-    }
-  }
-
-  _handleOutsideClick() {
-    if (this.popoverOpen) {
-      this.popoverOpen = false;
-      this.renderCenterLane();
-    }
-  }
-
-  // ==================== SVG BEZIER WIRES ====================
-
-  scheduleWires() {
-    if (this._wireRaf) cancelAnimationFrame(this._wireRaf);
-    this._wireRaf = requestAnimationFrame(() => {
-      this._wireRaf = 0;
-      this.drawWires();
-    });
-  }
-
-  drawWires() {
-    const svg = this.wiresSvg;
-    svg.replaceChildren();
-    if (!this.data) return;
-
-    const mainRect = this.mainEl.getBoundingClientRect();
-    if (mainRect.width <= 0 || mainRect.height <= 0) return;
-    svg.setAttribute("viewBox", `0 0 ${mainRect.width} ${mainRect.height}`);
-
-    const leftBody = this.leftLane.querySelector(".lane-body");
-    const rightBody = this.rightLane.querySelector(".lane-body");
-    const leftClip = leftBody ? leftBody.getBoundingClientRect() : mainRect;
-    const rightClip = rightBody ? rightBody.getBoundingClientRect() : mainRect;
-
-    const clampY = (y, clip) => {
-      const lo = clip.top - mainRect.top + 4;
-      const hi = clip.bottom - mainRect.top - 4;
-      return Math.max(lo, Math.min(hi, y));
-    };
-
-    const portCenter = (node, clip) => {
-      const r = node.getBoundingClientRect();
-      return {
-        x: r.left + r.width / 2 - mainRect.left,
-        y: clampY(r.top + r.height / 2 - mainRect.top, clip),
-      };
-    };
-
-    const fields = this.data.target_fields || [];
-    for (const f of fields) {
-      if (!f.mapped_from) continue;
-      const outEl = this.leftLane.querySelector(`[data-port-out="${CSS.escape(f.mapped_from)}"]`);
-      const inEl = this.rightLane.querySelector(`[data-port-in="${CSS.escape(f.key)}"]`);
-      if (!outEl || !inEl) continue;
-
-      const p1 = portCenter(outEl, leftClip);
-      const p2 = portCenter(inEl, rightClip);
-      const dx = Math.max(60, Math.abs(p2.x - p1.x) * 0.42);
-      const dStr = `M ${p1.x.toFixed(1)} ${p1.y.toFixed(1)} C ${(p1.x + dx).toFixed(1)} ${p1.y.toFixed(1)}, ${(p2.x - dx).toFixed(1)} ${p2.y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
-
-      const isHi =
-        (this.hoverWire && (this.hoverWire.from === f.mapped_from || this.hoverWire.to === f.key)) ||
-        this.wiringSource === f.mapped_from;
-
-      const path = document.createElementNS(SVG_NS, "path");
-      path.setAttribute("d", dStr);
-      path.setAttribute("class", `iflow-wire${isHi ? " highlighted" : ""}`);
-      path.setAttribute("data-wire-from", f.mapped_from);
-      path.setAttribute("data-wire-to", f.key);
-      path.setAttribute("data-testid", `wire-${safeId(f.mapped_from)}-${safeId(f.key)}`);
-      svg.appendChild(path);
-
-      for (const pt of [p1, p2]) {
-        const dot = document.createElementNS(SVG_NS, "circle");
-        dot.setAttribute("cx", pt.x.toFixed(1));
-        dot.setAttribute("cy", pt.y.toFixed(1));
-        dot.setAttribute("r", "3");
-        dot.setAttribute("class", "iflow-wire-dot");
-        svg.appendChild(dot);
-      }
-    }
-
-    // Live drag wire preview
-    if (this.dragging && this.wiringSource && this.dragPos) {
-      const outEl = this.leftLane.querySelector(`[data-port-out="${CSS.escape(this.wiringSource)}"]`);
-      if (outEl) {
-        const p1 = portCenter(outEl, leftClip);
-        const p2 = this.dragPos;
-        const dx = Math.max(48, Math.abs(p2.x - p1.x) * 0.42);
-        const draft = document.createElementNS(SVG_NS, "path");
-        draft.setAttribute(
-          "d",
-          `M ${p1.x.toFixed(1)} ${p1.y.toFixed(1)} C ${(p1.x + dx).toFixed(1)} ${p1.y.toFixed(1)}, ${(p2.x - dx).toFixed(1)} ${p2.y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`
-        );
-        draft.setAttribute("class", "iflow-wire-draft");
-        draft.setAttribute("data-testid", "wire-draft");
-        svg.appendChild(draft);
-      }
-    }
-  }
+function stepSummaryText(s) {
+  const filtered = Number(s.filtered_rows || 0);
+  const errored = Number(s.errored_rows || 0);
+  const parts = [];
+  if (filtered > 0) parts.push(`Removed ${filtered} row${filtered === 1 ? "" : "s"}`);
+  else parts.push(`${s.emitted_rows ?? 0} rows`);
+  if (errored > 0) parts.push(`${errored} error${errored === 1 ? "" : "s"}`);
+  return parts.join(" · ");
 }
 
 export default function (component) {
-  const mount = component.parentElement.querySelector(".iflow-mount");
-  const surface = (mount.__importFlow ??= new FlowSurface(mount));
-  window.__importFlow = surface;
-  surface.update(component);
-  return () =>
-    setTimeout(() => {
-      if (mount.isConnected) return;
-      surface.destroy();
-      if (window.__importFlow === surface) window.__importFlow = null;
-    }, 0);
+  const root = component.parentElement.querySelector(".iflow-mount") || component.parentElement;
+  const ui = {
+    stepOverride: null,
+    lastRev: -1,
+    lastStepCount: 0,
+    pickRowTarget: "header", // "header" | "data"
+    colFilter: "",
+    mapColSearch: "",
+    selectedStepId: null,
+    stepDraftParams: {},
+    popover: null, // { type: "add_step" | "col_menu", col?: string, x: number, y: number }
+    previewFilter: "all", // "all" | "new" | "changed" | "error"
+    previewPage: 0,
+    editingCell: null, // { rowIdx: number, col: string, value: string }
+    optionalOpen: false,
+    liveRowsDraft: null,
+    unresolvedChoices: {},
+    lastData: null,
+  };
+
+  function emit(action) {
+    ui.popover = null;
+    component.setTriggerValue("action", action);
+  }
+
+  function currentStep(d) {
+    if (ui.stepOverride !== null) return ui.stepOverride;
+    return Math.min(4, Math.max(1, Number(d.active_step || 1)));
+  }
+
+  function goStep(step) {
+    const s = Math.min(4, Math.max(1, step));
+    ui.stepOverride = s;
+    ui.popover = null;
+    ui.previewPage = 0;
+    emit({ type: "set_step", step: s });
+    if (ui.lastData) render(ui.lastData);
+  }
+
+  function closePopoverOnOutside(ev) {
+    if (!ui.popover) return;
+    if (ev.target && ev.target.closest && ev.target.closest(".iw-popover, [data-pop-trigger]")) return;
+    ui.popover = null;
+    if (ui.lastData) render(ui.lastData);
+  }
+  root.addEventListener("pointerdown", closePopoverOnOutside);
+
+  function renderStepper(d) {
+    const isLive = d.mode === "live_sheet";
+    const active = currentStep(d);
+    const hasFile = (d.raw_preview_rows && d.raw_preview_rows.length > 0) || (d.sheets && d.sheets.length > 0);
+    const activeSheet = (d.sheets || []).find((s) => s.active) || (d.sheets || [])[0];
+    const reqFields = (d.target_fields || []).filter((f) => f.required);
+    const reqReady = reqFields.filter((f) => Boolean(f.mapped_from || (f.constant_value && String(f.constant_value).trim()))).length;
+    const acc = d.accounting || {};
+
+    const stepDefs = [
+      {
+        num: 1,
+        label: "1. Sheet & rows",
+        meta: hasFile ? `${activeSheet ? activeSheet.name.slice(0, 18) : "Sheet"} · R${d.header_row}` : "No file",
+        state: active === 1 ? "focus" : hasFile ? "done" : "todo",
+      },
+      {
+        num: 2,
+        label: "2. Clean & reshape",
+        meta: (d.steps || []).length ? `${d.steps.length} step${d.steps.length === 1 ? "" : "s"}` : "Optional",
+        state: active === 2 ? "focus" : (d.steps || []).length > 0 ? "done" : "todo",
+      },
+      {
+        num: 3,
+        label: "3. Map fields",
+        meta: `${reqReady}/${reqFields.length} required`,
+        state:
+          active === 3
+            ? "focus"
+            : reqFields.length > 0 && reqReady === reqFields.length && !(d.unresolved_entities || []).length
+            ? "done"
+            : (d.unresolved_entities || []).length > 0
+            ? "flag"
+            : "todo",
+      },
+      {
+        num: 4,
+        label: "4. Review & import",
+        meta: `+${acc.new_rows || 0} new`,
+        state:
+          active === 4
+            ? "focus"
+            : (acc.errored_rows || 0) > 0
+            ? "critical"
+            : (acc.unchanged_rows || 0) > 0 && (acc.new_rows || 0) === 0
+            ? "done"
+            : "todo",
+      },
+    ];
+
+    const nav = el("div", { class: "iw-steps-nav", role: "tablist", "aria-label": "Import steps" });
+    if (isLive) {
+      nav.appendChild(
+        el("span", { class: "iw-mark" }, [
+          stateBox("focus"),
+          el("span", { text: "Live Sheet — enter rows directly" }),
+        ])
+      );
+    } else {
+      stepDefs.forEach((sd, i) => {
+        if (i > 0) nav.appendChild(el("span", { class: "iw-step-sep", "aria-hidden": "true", text: "›" }));
+        nav.appendChild(
+          el(
+            "button",
+            {
+              type: "button",
+              role: "tab",
+              "aria-selected": active === sd.num ? "true" : "false",
+              class: `iw-step-btn${active === sd.num ? " active" : ""}`,
+              "data-testid": `step-tab-${sd.num}`,
+              onClick: () => goStep(sd.num),
+            },
+            [stateBox(sd.state), el("span", { text: sd.label }), el("span", { class: "iw-step-meta", text: sd.meta })]
+          )
+        );
+      });
+    }
+
+    const modeBtn = el("button", {
+      type: "button",
+      class: "iw-mode-link",
+      "data-testid": isLive ? "mode-tab-drop_sync" : "mode-tab-live_sheet",
+      text: isLive ? "← Import from file" : "Enter rows manually",
+      onClick: () => emit({ type: "set_mode", mode: isLive ? "drop_sync" : "live_sheet" }),
+    });
+
+    return el("header", { class: "iw-stepper" }, [nav, modeBtn]);
+  }
+
+  // --- Step 1: Pick sheet & rows ------------------------------------------
+  function renderStep1(d) {
+    const rawRows = d.raw_preview_rows || [];
+    const sheets = d.sheets || [];
+    if (!rawRows.length && !sheets.length) {
+      return el("div", { class: "iw-step-panel", "data-testid": "step-panel-1" }, [
+        el("div", { class: "iw-empty" }, [
+          el("div", { class: "iw-empty-card" }, [
+            el("h2", { text: "Start by uploading a spreadsheet" }),
+            el("p", {
+              text:
+                "Click Upload file in the bar above to load a CSV or Excel workbook (.xlsx / .xls). " +
+                "You can pick the worksheet, clean columns, map fields, and preview every row before anything is written to the database.",
+            }),
+            el("div", { class: "iw-empty-actions" }, [
+              el("button", {
+                type: "button",
+                class: "iw-btn",
+                "data-testid": "empty-live-sheet-btn",
+                text: "Or enter rows directly in a Live Sheet",
+                onClick: () => emit({ type: "set_mode", mode: "live_sheet" }),
+              }),
+            ]),
+          ]),
+        ]),
+      ]);
+    }
+
+    const parts = [];
+
+    if (sheets.length > 1) {
+      const tabs = el("div", { class: "iw-sheets-tabs", "data-testid": "sheets-strip" });
+      for (const sh of sheets) {
+        tabs.appendChild(
+          el(
+            "button",
+            {
+              type: "button",
+              class: `iw-sheet-tab${sh.active ? " active" : ""}`,
+              "data-testid": `sheet-tab-${sh.name}`,
+              onClick: () => emit({ type: "select_sheet", sheet: sh.name }),
+            },
+            [el("span", { text: sh.name }), el("span", { class: "cnt", text: `${sh.rows_count}r` })]
+          )
+        );
+      }
+      const multiToggle = el("label", { class: "iw-check-label" }, [
+        el("input", {
+          type: "checkbox",
+          checked: d.mode === "multitab",
+          "data-testid": "mode-tab-multitab",
+          onChange: (ev) => emit({ type: "set_mode", mode: ev.target.checked ? "multitab" : "drop_sync" }),
+        }),
+        el("span", { text: "Apply recipe to all matching sheets" }),
+      ]);
+      parts.push(el("div", { class: "iw-sheets-bar" }, [tabs, multiToggle]));
+    }
+
+    const hRow = Number(d.header_row || 1);
+    const hEnd = d.header_end_row ? Number(d.header_end_row) : "";
+    const dRow = Number(d.data_start_row || hRow + 1);
+    const colCount = (d.source_columns || []).length;
+    const acc = d.accounting || {};
+
+    const emitRows = (nh, nhe, nd) => {
+      const hr = Math.max(1, Number(nh) || 1);
+      const he = nhe !== "" && nhe !== null && Number(nhe) > hr ? Number(nhe) : null;
+      const minD = (he || hr) + 1;
+      const dr = Math.max(minD, Number(nd) || minD);
+      emit({ type: "set_rows", header_row: hr, header_end_row: he, data_start_row: dr });
+    };
+
+    const rowControls = el("div", { class: "iw-subbar" }, [
+      el("div", { class: "iw-subbar-group" }, [
+        el("label", { class: "iw-field-inline" }, [
+          el("span", { text: "Header row" }),
+          el("input", {
+            type: "number",
+            min: "1",
+            class: "iw-input sm num",
+            "data-testid": "input-header-row",
+            value: hRow,
+            onChange: (ev) => emitRows(ev.target.value, hEnd, Math.max(Number(ev.target.value) + 1, dRow)),
+          }),
+        ]),
+        el("label", { class: "iw-field-inline" }, [
+          el("span", { text: "Header ends (optional)" }),
+          el("input", {
+            type: "number",
+            min: String(hRow),
+            placeholder: "—",
+            class: "iw-input sm num",
+            "data-testid": "input-header-end-row",
+            value: hEnd,
+            onChange: (ev) => emitRows(hRow, ev.target.value, dRow),
+          }),
+        ]),
+        el("label", { class: "iw-field-inline" }, [
+          el("span", { text: "First data row" }),
+          el("input", {
+            type: "number",
+            min: String((hEnd || hRow) + 1),
+            class: "iw-input sm num",
+            "data-testid": "input-data-start-row",
+            value: dRow,
+            onChange: (ev) => emitRows(hRow, hEnd, ev.target.value),
+          }),
+        ]),
+      ]),
+      el("div", { class: "iw-subbar-group" }, [
+        el("button", {
+          type: "button",
+          class: `iw-btn sm${ui.pickRowTarget === "header" ? " active-toggle" : ""}`,
+          "data-testid": "pick-mode-header",
+          text: "Click row → Header",
+          onClick: () => {
+            ui.pickRowTarget = "header";
+            render(d);
+          },
+        }),
+        el("button", {
+          type: "button",
+          class: `iw-btn sm${ui.pickRowTarget === "data" ? " active-toggle" : ""}`,
+          "data-testid": "pick-mode-data",
+          text: "Click row → Data start",
+          onClick: () => {
+            ui.pickRowTarget = "data";
+            render(d);
+          },
+        }),
+        el("span", {
+          class: "iw-tag",
+          "data-testid": "step1-summary",
+          text: `${acc.input_rows || 0} rows × ${colCount} columns`,
+        }),
+      ]),
+    ]);
+    parts.push(rowControls);
+
+    // Raw sheet preview table
+    const maxCols = Math.min(
+      60,
+      rawRows.reduce((m, r) => Math.max(m, (r || []).length), 0)
+    );
+    const theadRow = el("tr", null, [
+      el("th", { class: "row-num", text: "Row" }),
+      ...Array.from({ length: maxCols }, (_, c) => el("th", { text: colLetter(c) })),
+    ]);
+    const tbody = el("tbody");
+    rawRows.forEach((rowVals, idx) => {
+      const r1 = idx + 1;
+      const isHdr = r1 >= hRow && r1 <= (hEnd || hRow);
+      const isData = r1 === dRow;
+      const isSkipped = r1 < dRow && !isHdr;
+      const cls = `iw-raw-row${isHdr ? " is-header" : isData ? " is-data-start" : isSkipped ? " is-skipped" : ""}`;
+      const badge = isHdr ? " Hdr" : isData ? " Data" : "";
+      const tr = el(
+        "tr",
+        {
+          class: cls,
+          "data-testid": `raw-row-${r1}`,
+          onClick: () => {
+            if (ui.pickRowTarget === "header") emitRows(r1, "", r1 + 1);
+            else emitRows(hRow, hEnd, Math.max((hEnd || hRow) + 1, r1));
+          },
+        },
+        [
+          el("td", { class: "row-num", text: `R${r1}${badge}` }),
+          ...Array.from({ length: maxCols }, (_, c) => {
+            const val = rowVals && rowVals[c] !== undefined ? String(rowVals[c]) : "";
+            return el("td", { text: val, title: val });
+          }),
+        ]
+      );
+      tbody.appendChild(tr);
+    });
+
+    parts.push(
+      el("div", { class: "iw-table-wrap", "data-testid": "raw-preview-table" }, [
+        el("table", { class: "iw-grid" }, [el("thead", null, theadRow), tbody]),
+      ])
+    );
+
+    return el("div", { class: "iw-step-panel", "data-testid": "step-panel-1" }, parts);
+  }
+
+  // --- Shared Preview Table (used in Step 2 and Step 4) --------------------
+  function renderPreviewTable(d, { clickableHeaders, showStatusCol, filterMode }) {
+    const allCols = d.preview_columns || [];
+    const colQuery = ui.colFilter.trim().toLowerCase();
+    const visibleCols =
+      clickableHeaders && colQuery
+        ? allCols.filter((c) => c.toLowerCase().includes(colQuery))
+        : allCols;
+
+    const allRows = d.preview_rows || [];
+    const filteredRows = allRows.filter((r) => {
+      if (filterMode === "new") return r.status === "new";
+      if (filterMode === "changed") return r.status === "changed";
+      if (filterMode === "error") return r.status === "error" || Object.keys(r.errors || {}).length > 0;
+      return true;
+    });
+
+    const pageSize = 50;
+    const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize));
+    if (ui.previewPage >= totalPages) ui.previewPage = 0;
+    const slice = filteredRows.slice(ui.previewPage * pageSize, (ui.previewPage + 1) * pageSize);
+
+    const headCells = [el("th", { class: "row-num", text: "#" })];
+    if (showStatusCol) headCells.push(el("th", { text: "Status" }));
+    for (const col of visibleCols) {
+      headCells.push(
+        el("th", {
+          class: clickableHeaders ? "col-actionable" : "",
+          "data-pop-trigger": clickableHeaders ? "1" : null,
+          "data-testid": `preview-col-hdr-${col}`,
+          title: clickableHeaders ? `Click to clean or transform "${col}"` : col,
+          text: clickableHeaders ? `${col} ▾` : col,
+          onClick: clickableHeaders
+            ? (ev) => {
+                const rect = ev.currentTarget.getBoundingClientRect();
+                ui.popover = {
+                  type: "col_menu",
+                  col,
+                  x: Math.min(window.innerWidth - 316, Math.max(8, rect.left)),
+                  y: Math.min(window.innerHeight - 360, rect.bottom + 4),
+                };
+                render(d);
+              }
+            : null,
+        })
+      );
+    }
+
+    const tbody = el("tbody");
+    if (!slice.length) {
+      tbody.appendChild(
+        el("tr", null, [
+          el("td", {
+            colspan: String(headCells.length),
+            text: "No rows match this view.",
+          }),
+        ])
+      );
+    } else {
+      for (const row of slice) {
+        const tds = [el("td", { class: "row-num", text: String(row.row_idx) })];
+        if (showStatusCol) {
+          const stMap = {
+            new: ["done", "New"],
+            unchanged: ["todo", "Same"],
+            changed: ["flag", "Changed"],
+            error: ["critical", "Error"],
+          };
+          const [boxKind, lbl] = stMap[row.status] || ["todo", row.status || "New"];
+          tds.push(el("td", null, [el("span", { class: "iw-mark" }, [stateBox(boxKind), el("span", { text: lbl })])]));
+        }
+        for (const col of visibleCols) {
+          const rawVal = row.values && row.values[col] !== undefined ? String(row.values[col]) : "";
+          const errMsg = row.errors && row.errors[col];
+          const isEditing = ui.editingCell && ui.editingCell.rowIdx === row.row_idx && ui.editingCell.col === col;
+          if (isEditing) {
+            const commitEdit = (newVal) => {
+              ui.editingCell = null;
+              emit({ type: "cell_edit", row_idx: row.row_idx, col, value: newVal });
+            };
+            const inp = el("input", {
+              type: "text",
+              class: "iw-cell-input",
+              "data-testid": "cell-editor-input",
+              value: ui.editingCell.value,
+              onInput: (ev) => {
+                ui.editingCell.value = ev.target.value;
+              },
+              onKeydown: (ev) => {
+                if (ev.key === "Enter") {
+                  ev.preventDefault();
+                  commitEdit(ev.target.value);
+                } else if (ev.key === "Escape") {
+                  ui.editingCell = null;
+                  render(d);
+                }
+              },
+              onBlur: (ev) => {
+                if (ui.editingCell) commitEdit(ev.target.value);
+              },
+            });
+            tds.push(el("td", { "data-testid": `cell-${row.row_idx}-${col}` }, [inp]));
+            setTimeout(() => inp.focus(), 0);
+          } else {
+            tds.push(
+              el("td", {
+                class: `iw-cell-editable${errMsg ? " iw-cell-error" : ""}`,
+                "data-testid": `cell-${row.row_idx}-${col}`,
+                title: errMsg || "Click to edit cell value verbatim",
+                text: rawVal,
+                onClick: () => {
+                  ui.editingCell = { rowIdx: row.row_idx, col, value: rawVal };
+                  render(d);
+                },
+              })
+            );
+          }
+        }
+        tbody.appendChild(el("tr", null, tds));
+      }
+    }
+
+    const pager = el("div", { class: "iw-subbar-group" }, [
+      el("button", {
+        type: "button",
+        class: "iw-btn sm",
+        disabled: ui.previewPage === 0,
+        text: "Prev",
+        onClick: () => {
+          ui.previewPage = Math.max(0, ui.previewPage - 1);
+          render(d);
+        },
+      }),
+      el("span", { class: "iw-tag", text: `${ui.previewPage + 1} / ${totalPages}` }),
+      el("button", {
+        type: "button",
+        class: "iw-btn sm",
+        disabled: ui.previewPage >= totalPages - 1,
+        text: "Next",
+        onClick: () => {
+          ui.previewPage = Math.min(totalPages - 1, ui.previewPage + 1);
+          render(d);
+        },
+      }),
+    ]);
+
+    return {
+      table: el("div", { class: "iw-table-wrap" }, [
+        el("table", { class: "iw-grid" }, [el("thead", null, el("tr", null, headCells)), tbody]),
+      ]),
+      pager,
+      filteredCount: filteredRows.length,
+    };
+  }
+
+  // --- Step 2: Clean & reshape --------------------------------------------
+  function renderStepEditor(d, step) {
+    const fields = OP_FIELDS[step.op] || [{ key: "col", label: "Column", type: "col" }];
+    const allCols = d.preview_columns || [];
+    const draft = ui.stepDraftParams[step.id] || { ...(step.params || {}) };
+    ui.stepDraftParams[step.id] = draft;
+
+    const rows = fields.map((f) => {
+      let ctrl;
+      if (f.type === "col") {
+        const sel = el(
+          "select",
+          {
+            class: "iw-select sm",
+            "data-testid": `step-param-${f.key}`,
+            onChange: (ev) => {
+              draft[f.key] = ev.target.value;
+            },
+          },
+          [
+            el("option", { value: "", text: "— Pick column —" }),
+            ...allCols.map((c) => el("option", { value: c, text: c })),
+          ]
+        );
+        sel.value = draft[f.key] || "";
+        ctrl = sel;
+      } else if (f.type === "select") {
+        const sel = el(
+          "select",
+          {
+            class: "iw-select sm",
+            "data-testid": `step-param-${f.key}`,
+            onChange: (ev) => {
+              draft[f.key] = ev.target.value;
+            },
+          },
+          f.options.map(([val, lbl]) => el("option", { value: val, text: lbl }))
+        );
+        sel.value = draft[f.key] !== undefined ? String(draft[f.key]) : f.options[0][0];
+        ctrl = sel;
+      } else {
+        ctrl = el("input", {
+          type: "text",
+          class: "iw-input sm",
+          "data-testid": `step-param-${f.key}`,
+          placeholder: f.placeholder || "",
+          value: draft[f.key] !== undefined ? String(draft[f.key]) : "",
+          onInput: (ev) => {
+            draft[f.key] = ev.target.value;
+          },
+        });
+      }
+      return el("div", { class: "iw-form-row" }, [el("label", { text: f.label }), ctrl]);
+    });
+
+    rows.push(
+      el("div", { class: "iw-subbar-group" }, [
+        el("button", {
+          type: "button",
+          class: "iw-btn sm primary",
+          "data-testid": "step-apply-btn",
+          text: "Apply",
+          onClick: () => emit({ type: "update_step", step_id: step.id, params: { ...draft } }),
+        }),
+        el("button", {
+          type: "button",
+          class: "iw-btn sm",
+          text: "Close",
+          onClick: () => {
+            ui.selectedStepId = null;
+            render(d);
+          },
+        }),
+      ])
+    );
+
+    return el("div", { class: "iw-step-editor", "data-testid": `step-editor-${step.id}` }, rows);
+  }
+
+  function renderStep2(d) {
+    const allCols = d.preview_columns || [];
+    const steps = d.steps || [];
+    const acc = d.accounting || {};
+
+    const preview = renderPreviewTable(d, {
+      clickableHeaders: true,
+      showStatusCol: false,
+      filterMode: "all",
+    });
+
+    const leftToolbar = el("div", { class: "iw-subbar" }, [
+      el("div", { class: "iw-subbar-group" }, [
+        el("strong", { text: `Data preview (${preview.filteredCount} rows)` }),
+        allCols.length > 8
+          ? el("input", {
+              type: "search",
+              class: "iw-input sm",
+              "data-testid": "preview-col-filter",
+              placeholder: `Filter ${allCols.length} columns…`,
+              value: ui.colFilter,
+              onInput: (ev) => {
+                ui.colFilter = ev.target.value;
+                render(d);
+              },
+            })
+          : null,
+        el("span", { style: "font-size:12px;color:#555;", text: "Click any column header to transform it" }),
+      ]),
+      preview.pager,
+    ]);
+
+    const leftPane = el("div", { class: "iw-main-pane" }, [leftToolbar, preview.table]);
+
+    const stepCards = [];
+    if (!steps.length) {
+      stepCards.push(
+        el("div", {
+          style: "font-size:13px;color:#555;padding:8px 2px;",
+          text:
+            "No cleaning steps yet. If your spreadsheet is already tidy, click Continue to map fields. " +
+            "Otherwise click + Add step or click any column header on the left.",
+        })
+      );
+    } else {
+      steps.forEach((s, idx) => {
+        const isSel = ui.selectedStepId === s.id;
+        const head = el(
+          "div",
+          {
+            class: "iw-step-card-head",
+            onClick: () => {
+              ui.selectedStepId = isSel ? null : s.id;
+              render(d);
+            },
+          },
+          [
+            el("div", { style: "min-width:0;flex:1;" }, [
+              el("div", { class: "iw-step-card-title", text: `${idx + 1}. ${s.label || s.op}` }),
+              el("div", { class: "iw-step-card-sub", text: stepSummaryText(s) }),
+            ]),
+            el("div", { class: "iw-step-card-actions" }, [
+              el("button", {
+                type: "button",
+                class: "iw-icon-btn",
+                title: "Move up",
+                disabled: idx === 0,
+                text: "↑",
+                onClick: (ev) => {
+                  ev.stopPropagation();
+                  emit({ type: "reorder_step", step_id: s.id, direction: "up" });
+                },
+              }),
+              el("button", {
+                type: "button",
+                class: "iw-icon-btn",
+                title: "Move down",
+                disabled: idx === steps.length - 1,
+                text: "↓",
+                onClick: (ev) => {
+                  ev.stopPropagation();
+                  emit({ type: "reorder_step", step_id: s.id, direction: "down" });
+                },
+              }),
+              el("button", {
+                type: "button",
+                class: "iw-icon-btn",
+                title: "Remove step",
+                "data-testid": `remove-step-${s.id}`,
+                text: "×",
+                onClick: (ev) => {
+                  ev.stopPropagation();
+                  if (ui.selectedStepId === s.id) ui.selectedStepId = null;
+                  emit({ type: "remove_step", step_id: s.id });
+                },
+              }),
+            ]),
+          ]
+        );
+        const card = el("div", {
+          class: `iw-step-card${isSel ? " selected" : ""}`,
+          "data-testid": `step-card-${s.id}`,
+        }, [head, isSel ? renderStepEditor(d, s) : null]);
+        stepCards.push(card);
+      });
+    }
+
+    const rightPane = el("aside", { class: "iw-side-pane" }, [
+      el("div", { class: "iw-pane-head" }, [
+        el("h3", { class: "iw-pane-title", text: `Cleaning steps (${steps.length})` }),
+        el("div", { class: "iw-subbar-group" }, [
+          el("button", {
+            type: "button",
+            class: "iw-btn sm primary",
+            "data-testid": "add-transform-btn",
+            "data-pop-trigger": "1",
+            text: "+ Add step",
+            onClick: (ev) => {
+              const rect = ev.currentTarget.getBoundingClientRect();
+              ui.popover = {
+                type: "add_step",
+                x: Math.min(window.innerWidth - 316, Math.max(8, rect.right - 300)),
+                y: Math.min(window.innerHeight - 410, rect.bottom + 4),
+              };
+              render(d);
+            },
+          }),
+        ]),
+      ]),
+      el("div", { class: "iw-pane-scroll" }, stepCards),
+      el("div", {
+        class: "iw-pane-foot",
+        "data-testid": "accounting-pill",
+        text: `${acc.input_rows || 0} in → ${acc.emitted_rows || 0} ready · ${acc.filtered_rows || 0} filtered · ${acc.errored_rows || 0} err`,
+      }),
+    ]);
+
+    return el("div", { class: "iw-step-panel", "data-testid": "step-panel-2" }, [
+      el("div", { class: "iw-split" }, [leftPane, rightPane]),
+    ]);
+  }
+
+  // --- Step 3: Map fields (zero wires; required fields pinned at top) ------
+  function renderFieldRow(d, field, allCols) {
+    const isMapped = Boolean(field.mapped_from);
+    const hasConst = Boolean(field.constant_value && String(field.constant_value).trim());
+    const ready = isMapped || hasConst;
+
+    const colSelect = el(
+      "select",
+      {
+        class: "iw-select sm",
+        "data-testid": `map-select-${field.key}`,
+        "aria-label": `Column for ${field.label}`,
+        onChange: (ev) => {
+          const val = ev.target.value;
+          if (val) emit({ type: "connect", source_col: val, target_key: field.key });
+          else emit({ type: "disconnect", target_key: field.key });
+        },
+      },
+      [
+        el("option", { value: "", text: "— Pick column —" }),
+        ...allCols.map((c) => el("option", { value: c.id, text: c.name })),
+      ]
+    );
+    colSelect.value = field.mapped_from || "";
+
+    const listId = field.options && field.options.length ? `dl-${field.key.replace(/[^a-zA-Z0-9_-]/g, "_")}` : null;
+    const constInput = el("input", {
+      type: "text",
+      class: "iw-input sm",
+      "data-testid": `const-input-${field.key}`,
+      "aria-label": `Fixed value for ${field.label}`,
+      list: listId,
+      placeholder: field.options && field.options.length ? "Or pick/type fixed value…" : "Or fixed value…",
+      value: field.constant_value || "",
+      onChange: (ev) => emit({ type: "set_constant", target_key: field.key, value: ev.target.value.trim() }),
+    });
+
+    const dl = listId
+      ? el(
+          "datalist",
+          { id: listId },
+          field.options.map((o) => el("option", { value: o }))
+        )
+      : null;
+
+    return el(
+      "div",
+      {
+        class: `iw-field-row${ready ? " is-ready" : ""}`,
+        "data-testid": `target-field-${field.key}`,
+      },
+      [
+        el("div", { class: "iw-field-label-col" }, [
+          stateBox(ready ? "done" : "todo"),
+          el("span", {
+            class: "iw-field-label",
+            text: `${field.label}${field.required ? " *" : ""}`,
+            title: field.label,
+          }),
+          field.help ? el("span", { class: "iw-help-q", title: field.help, text: "?" }) : null,
+        ]),
+        colSelect,
+        el("span", { class: "iw-or", text: "or" }),
+        el("div", { style: "min-width:0;" }, [constInput, dl]),
+      ]
+    );
+  }
+
+  function renderStep3(d) {
+    const srcCols = d.source_columns || [];
+    const fields = d.target_fields || [];
+    const reqFields = fields.filter((f) => f.required);
+    const optFields = fields.filter((f) => !f.required);
+    const reqReady = reqFields.filter((f) => Boolean(f.mapped_from || (f.constant_value && String(f.constant_value).trim()))).length;
+    const optMapped = optFields.filter((f) => Boolean(f.mapped_from || (f.constant_value && String(f.constant_value).trim()))).length;
+
+    // Reverse lookup: col id -> mapped target label(s)
+    const mappedByCol = {};
+    for (const f of fields) {
+      if (f.mapped_from) {
+        mappedByCol[f.mapped_from] = mappedByCol[f.mapped_from] || [];
+        mappedByCol[f.mapped_from].push(f.label);
+      }
+    }
+
+    const q = ui.mapColSearch.trim().toLowerCase();
+    const shownCols = q ? srcCols.filter((c) => c.name.toLowerCase().includes(q)) : srcCols;
+
+    const leftPane = el("div", { class: "iw-map-left" }, [
+      el("div", { class: "iw-pane-head" }, [
+        el("h3", { class: "iw-pane-title", text: `Sheet columns (${srcCols.length})` }),
+        el("button", {
+          type: "button",
+          class: "iw-btn sm",
+          "data-testid": "auto-match-btn",
+          text: "Auto-match",
+          onClick: () => emit({ type: "auto_map", columns: srcCols.map((c) => c.id) }),
+        }),
+      ]),
+      srcCols.length > 6
+        ? el("div", { style: "padding:8px 14px;border-bottom:1px solid #dedede;background:#fff;" }, [
+            el("input", {
+              type: "search",
+              class: "iw-input sm",
+              style: "width:100%;",
+              "data-testid": "map-col-search",
+              placeholder: `Search ${srcCols.length} columns…`,
+              value: ui.mapColSearch,
+              onInput: (ev) => {
+                ui.mapColSearch = ev.target.value;
+                render(d);
+              },
+            }),
+          ])
+        : null,
+      el(
+        "div",
+        { class: "iw-pane-scroll" },
+        shownCols.map((c) => {
+          const targets = mappedByCol[c.id] || [];
+          return el(
+            "div",
+            {
+              class: `iw-col-row${targets.length ? " is-mapped" : ""}`,
+              "data-testid": `source-col-${c.id}`,
+            },
+            [
+              el("div", { class: "iw-col-row-top" }, [
+                el("span", { class: "iw-col-name", text: c.name, title: c.name }),
+                targets.length
+                  ? el("span", {
+                      class: "iw-tag accent",
+                      "data-testid": `col-mapped-badge-${c.id}`,
+                      text: `→ ${targets.join(", ")}`,
+                    })
+                  : el("span", { class: "iw-tag", text: `${c.null_pct || 0}% blank` }),
+              ]),
+              el(
+                "div",
+                { class: "iw-col-samples" },
+                (c.samples || []).slice(0, 2).map((s) => el("span", { class: "iw-tag", text: String(s).slice(0, 28) }))
+              ),
+            ]
+          );
+        })
+      ),
+    ]);
+
+    const rightItems = [
+      el("div", { class: "iw-section-head" }, [
+        el("h3", { text: "Required fields" }),
+        el("span", { class: "iw-mark" }, [
+          stateBox(reqReady === reqFields.length ? "done" : "todo"),
+          el("span", { text: `${reqReady} of ${reqFields.length} ready` }),
+        ]),
+      ]),
+      ...reqFields.map((f) => renderFieldRow(d, f, srcCols)),
+    ];
+
+    // Unresolved entities inline resolver (#65)
+    const unresolved = d.unresolved_entities || [];
+    if (unresolved.length > 0) {
+      const box = el("div", { class: "iw-unresolved", "data-testid": "unresolved-panel" }, [
+        el("span", { class: "iw-mark" }, [
+          stateBox("flag"),
+          el("span", { text: `${unresolved.length} unrecognized value${unresolved.length === 1 ? "" : "s"} — match or create` }),
+        ]),
+        ...unresolved.map((u) => {
+          const key = `${u.field_key || u.table}::${u.raw_value}`;
+          const opts = u.options || [];
+          const defaultId = ui.unresolvedChoices[key] ?? u.suggestion_id ?? (opts[0] && opts[0].id) ?? "";
+          ui.unresolvedChoices[key] = defaultId;
+
+          const sel = el(
+            "select",
+            {
+              class: "iw-select sm",
+              "data-testid": `unresolved-select-${u.raw_value}`,
+              onChange: (ev) => {
+                ui.unresolvedChoices[key] = ev.target.value ? Number(ev.target.value) : "";
+              },
+            },
+            [
+              el("option", { value: "", text: "— Match existing —" }),
+              ...opts.map((o) => el("option", { value: String(o.id), text: o.label })),
+              !opts.length && u.suggestion
+                ? el("option", { value: String(u.suggestion_id || 1), text: u.suggestion })
+                : null,
+            ]
+          );
+          sel.value = String(defaultId);
+
+          return el("div", { class: "iw-unresolved-item", "data-testid": `unresolved-item-${u.raw_value}` }, [
+            el("div", null, [
+              el("strong", { text: `"${u.raw_value}"` }),
+              el("span", {
+                style: "font-size:12px;color:#555;margin-left:8px;",
+                text: `${u.table} · ${u.count} row${u.count === 1 ? "" : "s"}`,
+              }),
+            ]),
+            el("div", { class: "iw-subbar-group" }, [
+              sel,
+              el("button", {
+                type: "button",
+                class: "iw-btn sm",
+                "data-testid": `unresolved-map-${u.raw_value}`,
+                text: "Match",
+                onClick: () => {
+                  const chosen = ui.unresolvedChoices[key];
+                  if (chosen) {
+                    emit({
+                      type: "resolve_entity",
+                      table: u.table,
+                      field_key: u.field_key || "",
+                      raw_value: u.raw_value,
+                      action: "map",
+                      target_id: Number(chosen),
+                    });
+                  }
+                },
+              }),
+              u.can_create !== false
+                ? el("button", {
+                    type: "button",
+                    class: "iw-btn sm",
+                    "data-testid": `unresolved-create-${u.raw_value}`,
+                    text: "Create new",
+                    onClick: () =>
+                      emit({
+                        type: "resolve_entity",
+                        table: u.table,
+                        field_key: u.field_key || "",
+                        raw_value: u.raw_value,
+                        action: "create",
+                        target_id: null,
+                      }),
+                  })
+                : null,
+            ]),
+          ]);
+        }),
+      ]);
+      rightItems.push(box);
+    }
+
+    // Optional fields collapsed cleanly
+    if (optFields.length > 0) {
+      const det = el(
+        "details",
+        {
+          class: "iw-optional-details",
+          open: ui.optionalOpen,
+          "data-testid": "optional-fields-toggle",
+          onToggle: (ev) => {
+            ui.optionalOpen = ev.target.open;
+          },
+        },
+        [
+          el("summary", null, [
+            el("span", { text: `Optional details (${optFields.length} fields)` }),
+            el("span", { class: "iw-tag", text: `${optMapped} mapped` }),
+          ]),
+          el(
+            "div",
+            { class: "iw-optional-body" },
+            optFields.map((f) => renderFieldRow(d, f, srcCols))
+          ),
+        ]
+      );
+      rightItems.push(det);
+    }
+
+    const rightPane = el("div", { class: "iw-map-right" }, [
+      el("div", { class: "iw-pane-scroll" }, rightItems),
+    ]);
+
+    return el("div", { class: "iw-step-panel", "data-testid": "step-panel-3" }, [
+      el("div", { class: "iw-split" }, [leftPane, rightPane]),
+    ]);
+  }
+
+  // --- Step 4: Review & import --------------------------------------------
+  function renderStep4(d) {
+    const acc = d.accounting || {};
+    const reqFields = (d.target_fields || []).filter((f) => f.required);
+    const missingReq = reqFields.filter((f) => !(f.mapped_from || (f.constant_value && String(f.constant_value).trim())));
+    const unresolved = d.unresolved_entities || [];
+    const buildErrors = d.build_errors || [];
+    const noun = TARGET_NOUNS[d.target_kind] || "rows";
+
+    const kpis = el("div", { class: "iw-kpis" }, [
+      el("div", { class: "iw-kpi" }, [
+        el("span", { class: "iw-kpi-val", "data-testid": "kpi-new", text: String(acc.new_rows || 0) }),
+        el("span", { class: "iw-mark" }, [stateBox("done"), el("span", { text: "New to import" })]),
+      ]),
+      el("div", { class: "iw-kpi" }, [
+        el("span", { class: "iw-kpi-val", "data-testid": "kpi-unchanged", text: String(acc.unchanged_rows || 0) }),
+        el("span", { class: "iw-mark" }, [stateBox("todo"), el("span", { text: "Already imported" })]),
+      ]),
+      el("div", { class: "iw-kpi" }, [
+        el("span", { class: "iw-kpi-val", "data-testid": "kpi-changed", text: String(acc.changed_rows || 0) }),
+        el("span", { class: "iw-mark" }, [stateBox("flag"), el("span", { text: "Updated" })]),
+      ]),
+      el("div", { class: "iw-kpi" }, [
+        el("span", { class: "iw-kpi-val", "data-testid": "kpi-errors", text: String(acc.errored_rows || 0) }),
+        el("span", { class: "iw-mark" }, [stateBox((acc.errored_rows || 0) > 0 ? "critical" : "todo"), el("span", { text: "Errors" })]),
+      ]),
+    ]);
+
+    let summarySentence = `Ready to import ${(acc.new_rows || 0) + (acc.changed_rows || 0)} ${noun}.`;
+    if (missingReq.length) {
+      summarySentence = `Map the remaining ${missingReq.length} required field${missingReq.length === 1 ? "" : "s"} before importing.`;
+    } else if (unresolved.length) {
+      summarySentence = `Resolve ${unresolved.length} unrecognized value${unresolved.length === 1 ? "" : "s"} in Step 3 before importing.`;
+    } else if ((acc.new_rows || 0) === 0 && (acc.changed_rows || 0) === 0 && (acc.unchanged_rows || 0) > 0) {
+      summarySentence = `Everything in this file is already imported (${acc.unchanged_rows} unchanged rows skipped).`;
+    }
+
+    const parts = [
+      el("div", { class: "iw-review-summary" }, [
+        kpis,
+        el("div", { style: "font-size:13px;color:#111;max-width:46ch;" }, [
+          el("div", { text: summarySentence }),
+          el("div", {
+            style: "font-size:12px;color:#555;margin-top:2px;",
+            "data-testid": "accounting-pill",
+            text: `${acc.input_rows || 0} rows in · ${acc.emitted_rows || 0} emitted · ${acc.filtered_rows || 0} filtered · ${acc.errored_rows || 0} err`,
+          }),
+        ]),
+      ]),
+    ];
+
+    if (missingReq.length || unresolved.length || buildErrors.length) {
+      const msg = missingReq.length
+        ? `Missing required fields: ${missingReq.map((f) => f.label).join(", ")}`
+        : unresolved.length
+        ? `Unrecognized values: ${unresolved.map((u) => `"${u.raw_value}"`).join(", ")}`
+        : buildErrors[0];
+      parts.push(
+        el("div", { class: `iw-alert${buildErrors.length ? " critical" : ""}` }, [
+          el("span", { text: msg }),
+          el("button", {
+            type: "button",
+            class: "iw-btn sm",
+            text: "Fix in Step 3",
+            onClick: () => goStep(3),
+          }),
+        ])
+      );
+    }
+
+    const preview = renderPreviewTable(d, {
+      clickableHeaders: false,
+      showStatusCol: true,
+      filterMode: ui.previewFilter,
+    });
+
+    const filters = [
+      ["all", "All"],
+      ["new", `New (${acc.new_rows || 0})`],
+      ["changed", `Changed (${acc.changed_rows || 0})`],
+      ["error", `Errors (${acc.errored_rows || 0})`],
+    ];
+    parts.push(
+      el("div", { class: "iw-subbar" }, [
+        el(
+          "div",
+          { class: "iw-subbar-group" },
+          filters.map(([k, lbl]) =>
+            el("button", {
+              type: "button",
+              class: `iw-btn sm${ui.previewFilter === k ? " active-toggle" : ""}`,
+              "data-testid": `filter-pill-${k}`,
+              text: lbl,
+              onClick: () => {
+                ui.previewFilter = k;
+                ui.previewPage = 0;
+                render(d);
+              },
+            })
+          )
+        ),
+        el("div", { class: "iw-subbar-group" }, [
+          el("span", { style: "font-size:12px;color:#555;", text: "Click any cell to edit before importing" }),
+          preview.pager,
+        ]),
+      ])
+    );
+    parts.push(preview.table);
+
+    return el("div", { class: "iw-step-panel", "data-testid": "step-panel-4" }, parts);
+  }
+
+  // --- Live Sheet Mode (direct manual entry) ------------------------------
+  function renderLiveSheet(d) {
+    const cols = d.live_columns || [];
+    const committed = d.committed_rows || [];
+    const showHist = d.show_history !== false;
+    const rows =
+      ui.liveRowsDraft && ui.liveRowsDraft.length
+        ? ui.liveRowsDraft
+        : (d.live_rows && d.live_rows.length
+            ? d.live_rows.map((r) => ({ ...r }))
+            : [Object.fromEntries(cols.map((c) => [c.key, ""]))]);
+    ui.liveRowsDraft = rows;
+
+    const pushLiveRows = () => emit({ type: "live_rows_change", rows: rows.map((r) => ({ ...r })) });
+
+    const bar = el("div", { class: "iw-live-bar" }, [
+      el("div", { class: "iw-subbar-group" }, [
+        el("label", { class: "iw-check-label" }, [
+          el("input", {
+            type: "checkbox",
+            checked: showHist,
+            "data-testid": "toggle-history",
+            onChange: (ev) => emit({ type: "toggle_history", show: ev.target.checked }),
+          }),
+          el("span", { text: `Show committed history (${committed.length})` }),
+        ]),
+      ]),
+      el("div", { class: "iw-subbar-group" }, [
+        el("span", {
+          class: "iw-tag",
+          "data-testid": "accounting-pill",
+          text: `${rows.filter((r) => Object.values(r).some((v) => String(v || "").trim())).length} draft row(s)`,
+        }),
+        el("button", {
+          type: "button",
+          class: "iw-btn sm",
+          "data-testid": "live-add-row-btn",
+          text: "+ Add row",
+          onClick: () => {
+            rows.push(Object.fromEntries(cols.map((c) => [c.key, ""])));
+            render(d);
+          },
+        }),
+      ]),
+    ]);
+
+    const headRow = el("tr", null, [
+      el("th", { class: "row-num", text: "#" }),
+      ...cols.map((c) => el("th", { text: `${c.label}${c.required ? " *" : ""}` })),
+    ]);
+
+    const tbody = el("tbody");
+    if (showHist && committed.length) {
+      for (const cr of committed) {
+        tbody.appendChild(
+          el("tr", { class: "iw-committed-row", "data-testid": `committed-row-${cr.row_idx}` }, [
+            el("td", { class: "row-num", text: `✓ ${cr.row_idx}` }),
+            ...cols.map((c) => el("td", { text: String((cr.values || {})[c.key] || "") })),
+          ])
+        );
+      }
+      tbody.appendChild(
+        el("tr", { class: "iw-committed-divider", "data-testid": "committed-history-divider" }, [
+          el("td", { colspan: String(cols.length + 1), text: "New rows to append" }),
+        ])
+      );
+    }
+
+    rows.forEach((r, rIdx) => {
+      const tds = [el("td", { class: "row-num", text: `New ${rIdx + 1}` })];
+      for (const c of cols) {
+        const val = r[c.key] || "";
+        if (c.options && c.options.length) {
+          const sel = el(
+            "select",
+            {
+              class: "iw-live-select",
+              "data-testid": `live-cell-${rIdx}-${c.key}`,
+              onChange: (ev) => {
+                r[c.key] = ev.target.value;
+                pushLiveRows();
+              },
+            },
+            [el("option", { value: "", text: "—" }), ...c.options.map((o) => el("option", { value: o, text: o }))]
+          );
+          sel.value = val;
+          tds.push(el("td", null, [sel]));
+        } else {
+          let dirty = false;
+          tds.push(
+            el("td", null, [
+              el("input", {
+                type: "text",
+                class: "iw-live-input",
+                "data-testid": `live-cell-${rIdx}-${c.key}`,
+                value: val,
+                onInput: (ev) => {
+                  r[c.key] = ev.target.value;
+                  dirty = true;
+                },
+                onBlur: () => {
+                  if (dirty) {
+                    dirty = false;
+                    pushLiveRows();
+                  }
+                },
+              }),
+            ])
+          );
+        }
+      }
+      tbody.appendChild(el("tr", null, tds));
+    });
+
+    return el("div", { class: "iw-step-panel" }, [
+      bar,
+      el("div", { class: "iw-table-wrap" }, [
+        el("table", { class: "iw-grid", "data-testid": "live-sheet-table" }, [
+          el("thead", null, headRow),
+          tbody,
+        ]),
+      ]),
+    ]);
+  }
+
+  // --- Contextual popover (Add step / Column header quick-transform) -------
+  function renderPopover(d) {
+    if (!ui.popover) return null;
+    const allCols = d.preview_columns || [];
+    const pop = el("div", {
+      class: "iw-popover",
+      "data-testid": "transform-popover",
+      style: `left:${ui.popover.x}px;top:${ui.popover.y}px;`,
+    });
+
+    const addOp = (op) => {
+      const params = defaultParamsFor(op, ui.popover.col, allCols);
+      ui.popover = null;
+      emit({ type: "add_step", op, params });
+    };
+
+    if (ui.popover.type === "col_menu") {
+      pop.appendChild(el("div", { class: "iw-pop-group", text: `Transform "${ui.popover.col}"` }));
+      for (const grp of TRANSFORM_GROUPS) {
+        for (const item of grp.items) {
+          if (!COL_QUICK_OPS.includes(item.op)) continue;
+          pop.appendChild(
+            el(
+              "button",
+              {
+                type: "button",
+                class: "iw-pop-item",
+                "data-testid": `transform-opt-${item.op}`,
+                onClick: () => addOp(item.op),
+              },
+              [el("span", { text: item.label }), el("small", { text: item.desc })]
+            )
+          );
+        }
+      }
+    } else {
+      for (const grp of TRANSFORM_GROUPS) {
+        pop.appendChild(el("div", { class: "iw-pop-group", text: grp.group }));
+        for (const item of grp.items) {
+          pop.appendChild(
+            el(
+              "button",
+              {
+                type: "button",
+                class: "iw-pop-item",
+                "data-testid": `transform-opt-${item.op}`,
+                onClick: () => addOp(item.op),
+              },
+              [el("span", { text: item.label }), el("small", { text: item.desc })]
+            )
+          );
+        }
+      }
+    }
+    return pop;
+  }
+
+  // --- Persistent Footer Bar ----------------------------------------------
+  function renderFooter(d) {
+    const isLive = d.mode === "live_sheet";
+    const active = currentStep(d);
+    const acc = d.accounting || {};
+    const noun = TARGET_NOUNS[d.target_kind] || "rows";
+    const reqFields = (d.target_fields || []).filter((f) => f.required);
+    const reqReady = reqFields.filter((f) => Boolean(f.mapped_from || (f.constant_value && String(f.constant_value).trim()))).length;
+    const hasFile = (d.raw_preview_rows && d.raw_preview_rows.length > 0) || (d.sheets && d.sheets.length > 0);
+    const unresolvedCount = (d.unresolved_entities || []).length;
+
+    const leftSlot = el("div");
+    if (!isLive && active > 1) {
+      leftSlot.appendChild(
+        el("button", {
+          type: "button",
+          class: "iw-btn",
+          "data-testid": "step-back-btn",
+          text: "← Back",
+          onClick: () => goStep(active - 1),
+        })
+      );
+    }
+
+    const statusText = isLive
+      ? "Enter rows above, then import to append to the campaign."
+      : !hasFile
+      ? "Upload a CSV or Excel file to begin."
+      : `${acc.emitted_rows || 0} rows ready · ${reqReady} of ${reqFields.length} required fields`;
+
+    const rightSlot = el("div", { class: "iw-subbar-group" });
+    if (isLive) {
+      const filled = (ui.liveRowsDraft || d.live_rows || []).filter((r) =>
+        Object.values(r || {}).some((v) => String(v || "").trim() !== "")
+      );
+      rightSlot.appendChild(
+        el("button", {
+          type: "button",
+          class: "iw-btn primary",
+          "data-testid": "commit-btn",
+          disabled: filled.length === 0,
+          text: d.commit_label || `Import ${filled.length} row${filled.length === 1 ? "" : "s"}`,
+          onClick: () => emit({ type: "commit", mode: "live_sheet", rows: ui.liveRowsDraft || d.live_rows || [] }),
+        })
+      );
+    } else if (active < 4) {
+      rightSlot.appendChild(
+        el("button", {
+          type: "button",
+          class: "iw-btn primary",
+          "data-testid": "step-next-btn",
+          disabled: active === 1 && !hasFile,
+          text: active === 3 ? "Review & import →" : "Continue →",
+          onClick: () => goStep(active + 1),
+        })
+      );
+    } else {
+      const toCommit = (acc.new_rows || 0) + (acc.changed_rows || 0);
+      const blocked = reqReady < reqFields.length || unresolvedCount > 0 || (acc.errored_rows || 0) > 0 || toCommit === 0;
+      rightSlot.appendChild(
+        el("button", {
+          type: "button",
+          class: "iw-btn primary",
+          "data-testid": "commit-btn",
+          disabled: blocked,
+          text: d.commit_label || (toCommit > 0 ? `Import ${toCommit} ${noun}` : `0 new ${noun}`),
+          onClick: () => emit({ type: "commit", mode: d.mode }),
+        })
+      );
+    }
+
+    return el("footer", { class: "iw-footer" }, [
+      leftSlot,
+      el("div", { class: "iw-footer-status", text: statusText }),
+      rightSlot,
+    ]);
+  }
+
+  function render(d) {
+    ui.lastData = d;
+    if (d.state_rev !== ui.lastRev) {
+      ui.lastRev = d.state_rev;
+      ui.stepOverride = null;
+      ui.liveRowsDraft = null;
+      const steps = d.steps || [];
+      if (steps.length > ui.lastStepCount && currentStep(d) === 2) {
+        ui.selectedStepId = steps[steps.length - 1].id;
+      } else if (ui.selectedStepId && !steps.some((s) => s.id === ui.selectedStepId)) {
+        ui.selectedStepId = null;
+      }
+      ui.lastStepCount = steps.length;
+    }
+
+    let bodyContent;
+    if (d.mode === "live_sheet") {
+      bodyContent = renderLiveSheet(d);
+    } else {
+      const step = currentStep(d);
+      if (step === 1) bodyContent = renderStep1(d);
+      else if (step === 2) bodyContent = renderStep2(d);
+      else if (step === 3) bodyContent = renderStep3(d);
+      else bodyContent = renderStep4(d);
+    }
+
+    const shell = el("div", { class: "iw-shell" }, [
+      renderStepper(d),
+      el("main", { class: "iw-body" }, [bodyContent]),
+      renderFooter(d),
+      renderPopover(d),
+    ]);
+
+    root.replaceChildren(shell);
+  }
+
+  render(component.data || {});
+  return {
+    update(newData) {
+      render(newData || {});
+    },
+    destroy() {
+      root.removeEventListener("pointerdown", closePopoverOnOutside);
+    },
+  };
 }

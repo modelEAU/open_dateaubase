@@ -352,7 +352,7 @@ def _resolve_id_value(
     if not text:
         return None, None
 
-    field_bindings = bindings.get(field_key, {})
+    field_bindings = {**dict(bindings.get(fk_table, {})), **dict(bindings.get(field_key, {}))}
     if text in field_bindings:
         bound = field_bindings[text]
         if isinstance(bound, int):
@@ -386,7 +386,7 @@ def _resolve_name_value(
     if not text:
         return None, True
 
-    field_bindings = bindings.get(field_key, {})
+    field_bindings = {**dict(bindings.get(fk_table, {})), **dict(bindings.get(field_key, {}))}
     if text in field_bindings:
         bound = field_bindings[text]
         if isinstance(bound, int):

@@ -1,8 +1,9 @@
 """Pure-Python adapter bridging ``import_workspace.flow_surface`` with ``import_engine`` and API payloads.
 
-Translates UI action events and step descriptors from the 3-lane browser component
-into deterministic ``import_engine`` DAG steps, 4-domain payloads, Drop-to-Sync
-diffs, portable recipe JSON, campaign workbook configs, and API submission calls.
+Translates UI action events and step descriptors from the 4-step progressive
+disclosure Import Workbench into deterministic ``import_engine`` DAG steps,
+4-domain payloads, Drop-to-Sync diffs, portable recipe JSON, campaign workbook
+configs, and API submission calls.
 
 Zero Streamlit imports — fully unit-testable in isolation.
 """
@@ -41,36 +42,84 @@ from open_dateaubase.import_recipes import (
 
 # Maximum preview rows sent to the browser DOM per render (keeps <50ms UI round-trip)
 MAX_BROWSER_PREVIEW_ROWS = 250
-MAX_RAW_PREVIEW_ROWS = 12
+MAX_RAW_PREVIEW_ROWS = 20
 DAG_PREVIEW_LIMIT = 2000
 
 _UI_OP_LABELS: dict[str, str] = {
-    "filter": "Filter Rows",
-    "filter_rows": "Filter Rows",
-    "fill_down": "Fill Down",
-    "unpivot": "Unpivot",
-    "unpivot_groups": "Unpivot",
-    "virtual_column": "Virtual Column",
-    "add_virtual": "Virtual Column",
-    "split": "Split Column",
-    "regex_extract": "Regex Extract",
-    "clean_text": "Clean Text",
-    "find_replace": "Find & Replace",
-    "conditional_map": "Conditional Map",
-    "parse_sentinel": "<LOD Sentinel",
-    "concat": "Concatenate",
-    "combine_datetime": "Combine Date+Time",
-    "parse_datetime": "Parse Date & TZ",
-    "date_diff": "Date Diff",
-    "midpoint": "Midpoint",
-    "composite_midpoint": "Midpoint",
-    "row_delta_t": "Row Delta t",
-    "parse_number": "Parse Number",
-    "replicate_agg": "Replicate Aggregate",
-    "aggregate_columns": "Replicate Aggregate",
-    "window_lag": "Window Lag/Diff",
-    "window_row": "Window Lag/Diff",
+    "filter": "Filter rows",
+    "filter_rows": "Filter rows",
+    "fill_down": "Fill down merged cells",
+    "unpivot": "Unpivot wide columns",
+    "unpivot_groups": "Unpivot wide columns",
+    "virtual_column": "Add constant / virtual column",
+    "add_virtual": "Add constant / virtual column",
+    "split": "Split column",
+    "regex_extract": "Extract with regex",
+    "clean_text": "Clean text",
+    "find_replace": "Find & replace",
+    "conditional_map": "Map values",
+    "parse_sentinel": "Handle <LOD / ND sentinels",
+    "concat": "Combine columns",
+    "combine_datetime": "Combine date + time",
+    "parse_datetime": "Parse date & timezone",
+    "date_diff": "Date difference",
+    "midpoint": "Composite midpoint",
+    "composite_midpoint": "Composite midpoint",
+    "row_delta_t": "Row time interval",
+    "parse_number": "Parse number",
+    "replicate_agg": "Aggregate replicates",
+    "aggregate_columns": "Aggregate replicates",
+    "window_lag": "Row lag / diff",
+    "window_row": "Row lag / diff",
     "formula": "Formula",
+}
+
+_UI_TO_API_SYNC_MODE: dict[str, str] = {
+    "drop_sync": "drop_to_sync",
+    "drop_to_sync": "drop_to_sync",
+    "multitab": "drop_to_sync",
+    "live_sheet": "live_sheet",
+    "manual": "manual",
+}
+
+_API_TO_UI_SYNC_MODE: dict[str, str] = {
+    "drop_to_sync": "drop_sync",
+    "drop_sync": "drop_sync",
+    "multitab": "multitab",
+    "live_sheet": "live_sheet",
+    "manual": "drop_sync",
+}
+
+_LOOKUP_ID_KEYS: dict[str, tuple[str, ...]] = {
+    "SamplingPoint": ("sampling_point_id", "id"),
+    "Parameter": ("parameter_id", "id"),
+    "Unit": ("unit_id", "id"),
+    "Laboratory": ("laboratory_id", "id"),
+    "SampleKind": ("sample_kind_id", "id"),
+    "SampleMaterialKind": ("sample_material_kind_id", "id"),
+    "SampleCollectionKind": ("sample_collection_kind_id", "id"),
+    "Equipment": ("equipment_id", "id"),
+    "Channel": ("channel_id", "stream_id", "id"),
+    "Person": ("person_id", "id"),
+    "QualityCode": ("quality_code_id", "id"),
+    "EventKind": ("event_kind_id", "id"),
+    "Site": ("site_id", "id"),
+}
+
+_LOOKUP_LABEL_KEYS: dict[str, tuple[str, ...]] = {
+    "SamplingPoint": ("name", "sampling_point", "label"),
+    "Parameter": ("parameter_name", "name", "parameter", "short_name"),
+    "Unit": ("unit_name", "symbol", "name", "unit"),
+    "Laboratory": ("name", "laboratory"),
+    "SampleKind": ("name", "label"),
+    "SampleMaterialKind": ("name", "label"),
+    "SampleCollectionKind": ("name", "label"),
+    "Equipment": ("identifier", "name"),
+    "Channel": ("tag_name", "tag", "name", "display_name"),
+    "Person": ("full_name", "name", "email"),
+    "QualityCode": ("name", "code", "label"),
+    "EventKind": ("name", "label"),
+    "Site": ("name", "label"),
 }
 
 
@@ -88,12 +137,14 @@ def initial_workspace_state(
         "file_name": "",
         "active_sheet": "",
         "sheet_pattern": "*",
+        "active_step": 1,  # 1: Sheet & rows, 2: Clean & reshape, 3: Map fields, 4: Review & import
         "header_row": 1,
+        "header_end_row": None,
         "data_start_row": 2,
         "steps": [],
         "mapping": {},  # target_key -> source/computed col name
         "constants": {},  # target_key -> literal string default
-        "bindings": {},  # table -> {raw_label: entity_id}
+        "bindings": {},  # field_key or table -> {raw_label: entity_id}
         "cell_edits": {},  # "{row_idx}::{col}" -> edited value (JSON-safe)
         "live_rows": [],
         "committed_rows": [],
@@ -132,7 +183,14 @@ def ui_step_to_dag_spec(step: Mapping[str, Any]) -> StepSpec:
             dag_p["watermark_column"] = col
             dag_p["watermark_value"] = p["value"]
             dag_p["watermark_op"] = wm_ops[operator]
-        for k in ("drop_blank", "drop_error_tokens", "drop_summary_rows", "subset", "require_non_null", "watermark_column"):
+        for k in (
+            "drop_blank",
+            "drop_error_tokens",
+            "drop_summary_rows",
+            "subset",
+            "require_non_null",
+            "watermark_column",
+        ):
             if k in p:
                 dag_p[k] = p[k]
         return StepSpec(id=step_id, op="filter_rows", params=dag_p)
@@ -383,6 +441,50 @@ def parse_cell_edits(raw_edits: Mapping[str, Any]) -> dict[tuple[int, str], Any]
     return out
 
 
+def _auto_match_columns(columns: list[str], cat: Catalogue, existing: dict[str, str]) -> dict[str, str]:
+    """Conservatively auto-match obvious column names to unmapped target fields."""
+    out = dict(existing)
+    used_cols = set(out.values())
+    norm_cols = {c: c.strip().lower().replace("_", " ").replace("-", " ") for c in columns}
+
+    hints: dict[str, tuple[str, ...]] = {
+        "sample.sample_datetime_start": ("date_utc", "data_utc", "timestamp", "sample date", "sampling date", "datetime", "date"),
+        "observation.timestamp": ("timestamp", "date_utc", "datetime", "date"),
+        "event.start_datetime": ("date_utc", "start_datetime", "event date", "date", "timestamp"),
+        "sample.sampling_point_id": ("sampling point", "sampling location", "station", "location", "site"),
+        "measurement.parameter_id": ("parameter", "analyte", "variable"),
+        "measurement.unit_id": ("unit", "units"),
+        "measurement.value": ("value", "concentration", "result"),
+        "observation.value": ("value", "reading", "measurement"),
+        "reading.as_found_value": ("before", "as found", "as_found"),
+        "reading.as_left_value": ("after", "as left", "as_left"),
+        "event.notes": ("notes", "comment", "remarks", "description"),
+        "event.event_kind_id": ("event kind", "event type", "activity", "action"),
+    }
+
+    for field in cat.fields:
+        if field.key in out:
+            continue
+        candidates = hints.get(field.key, ()) + (field.label.lower(),)
+        # Prefer computed *_utc / *_num columns when available
+        ordered_cols = sorted(
+            columns,
+            key=lambda c: (0 if c.endswith(("_utc", "_num")) else 1, columns.index(c)),
+        )
+        matched: str | None = None
+        for col in ordered_cols:
+            if col in used_cols:
+                continue
+            nc = norm_cols[col]
+            if any(h == nc or (len(h) >= 4 and h in nc) for h in candidates):
+                matched = col
+                break
+        if matched is not None:
+            out[field.key] = matched
+            used_cols.add(matched)
+    return out
+
+
 def apply_ui_action(state: dict[str, Any], action: Mapping[str, Any]) -> dict[str, Any]:
     """Pure state reducer applying one ``flow_surface`` action dict to ``state``."""
     nxt = copy.deepcopy(state)
@@ -392,20 +494,28 @@ def apply_ui_action(state: dict[str, Any], action: Mapping[str, Any]) -> dict[st
         mode = str(action.get("mode") or "drop_sync")
         if mode in ("live_sheet", "drop_sync", "multitab"):
             nxt["mode"] = mode
+    elif kind == "set_step":
+        step = int(action.get("step") or 1)
+        nxt["active_step"] = min(4, max(1, step))
     elif kind == "select_sheet":
         sheet = str(action.get("sheet") or "")
         if sheet:
             nxt["active_sheet"] = sheet
     elif kind == "set_rows":
         hr = max(1, int(action.get("header_row") or 1))
-        dr = max(hr + 1, int(action.get("data_start_row") or hr + 1))
+        raw_end = action.get("header_end_row")
+        he = max(hr, int(raw_end)) if raw_end not in (None, "", 0) else None
+        min_data = (he or hr) + 1
+        dr = max(min_data, int(action.get("data_start_row") or min_data))
         nxt["header_row"] = hr
+        nxt["header_end_row"] = he if he and he > hr else None
         nxt["data_start_row"] = dr
     elif kind == "connect":
         src = str(action.get("source_col") or "")
         tgt = str(action.get("target_key") or "")
         if src and tgt:
             nxt["mapping"][tgt] = src
+            nxt["constants"].pop(tgt, None)
     elif kind == "disconnect":
         tgt = str(action.get("target_key") or "")
         nxt["mapping"].pop(tgt, None)
@@ -415,8 +525,13 @@ def apply_ui_action(state: dict[str, Any], action: Mapping[str, Any]) -> dict[st
         if tgt:
             if val:
                 nxt["constants"][tgt] = val
+                nxt["mapping"].pop(tgt, None)
             else:
                 nxt["constants"].pop(tgt, None)
+    elif kind == "auto_map":
+        cols = [str(c) for c in (action.get("columns") or [])]
+        cat = catalogue_for(str(nxt.get("target_kind") or "lab"))
+        nxt["mapping"] = _auto_match_columns(cols, cat, dict(nxt.get("mapping") or {}))
     elif kind == "add_step":
         op = str(action.get("op") or "").strip()
         if op:
@@ -460,10 +575,15 @@ def apply_ui_action(state: dict[str, Any], action: Mapping[str, Any]) -> dict[st
         nxt["show_history"] = bool(action.get("show", True))
     elif kind == "resolve_entity":
         table = str(action.get("table") or "")
+        field_key = str(action.get("field_key") or "")
         raw_val = str(action.get("raw_value") or "")
         target_id = action.get("target_id")
-        if table and raw_val and target_id is not None:
-            nxt["bindings"].setdefault(table, {})[raw_val] = int(target_id)
+        if raw_val and target_id is not None:
+            bind_key = field_key or table
+            if bind_key:
+                nxt["bindings"].setdefault(bind_key, {})[raw_val] = int(target_id)
+            if table and table != bind_key:
+                nxt["bindings"].setdefault(table, {})[raw_val] = int(target_id)
 
     nxt["state_rev"] = int(nxt.get("state_rev", 0)) + 1
     return nxt
@@ -499,18 +619,50 @@ def _field_type_badge(value_type: str, fk_table: str | None) -> str:
     return "text"
 
 
-def _build_live_columns(cat: Catalogue) -> list[dict[str, Any]]:
+def _lookup_options(table: str, lookups: Mapping[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Return clean ``[{id, label}]`` options for a lookup table."""
+    pool = lookups.get(table) or []
+    id_keys = _LOOKUP_ID_KEYS.get(table, ("id",))
+    label_keys = _LOOKUP_LABEL_KEYS.get(table, ("name", "label"))
+    seen: set[int] = set()
+    opts: list[dict[str, Any]] = []
+    for row in pool:
+        rid = None
+        for k in id_keys:
+            if row.get(k) is not None:
+                rid = int(row[k])
+                break
+        label = ""
+        for k in label_keys:
+            val = row.get(k)
+            if val is not None and str(val).strip():
+                label = str(val).strip()
+                break
+        if rid is not None and label and rid not in seen:
+            seen.add(rid)
+            opts.append({"id": rid, "label": label})
+    opts.sort(key=lambda o: o["label"].casefold())
+    return opts
+
+
+def _build_live_columns(
+    cat: Catalogue, lookups: Mapping[str, list[dict[str, Any]]] | None = None
+) -> list[dict[str, Any]]:
     cols: list[dict[str, Any]] = []
+    lkp = lookups or {}
     for f in cat.fields:
         if f.scope in ("row", "measurement") or f.required:
-            cols.append(
-                {
-                    "key": f.key,
-                    "label": f.label,
-                    "value_type": _field_type_badge(f.value_type, f.fk_table),
-                    "required": f.required,
-                }
-            )
+            col_spec: dict[str, Any] = {
+                "key": f.key,
+                "label": f.label,
+                "value_type": _field_type_badge(f.value_type, f.fk_table),
+                "required": f.required,
+            }
+            if f.fk_table:
+                opts = [o["label"] for o in _lookup_options(f.fk_table, lkp)]
+                if opts:
+                    col_spec["options"] = opts
+            cols.append(col_spec)
     return cols[:10]
 
 
@@ -533,7 +685,10 @@ def evaluate_workspace(
         active_sheet = sheet_names[0]
 
     header_row = max(1, int(state.get("header_row") or 1))
-    data_start_row = max(header_row + 1, int(state.get("data_start_row") or header_row + 1))
+    raw_end = state.get("header_end_row")
+    header_end_row = max(header_row, int(raw_end)) if raw_end not in (None, "", 0) else None
+    min_data = (header_end_row or header_row) + 1
+    data_start_row = max(min_data, int(state.get("data_start_row") or min_data))
     user_steps = [ui_step_to_dag_spec(s) for s in state.get("steps") or []]
     cell_edits = parse_cell_edits(state.get("cell_edits") or {})
     mapping = dict(state.get("mapping") or {})
@@ -562,8 +717,7 @@ def evaluate_workspace(
     row_error_map: dict[int, dict[str, str]] = {}
 
     if mode == "live_sheet":
-        live_cols = _build_live_columns(cat)
-        # Auto-map live sheet columns 1-to-1 when user hasn't wired custom mappings
+        live_cols = _build_live_columns(cat, lookups)
         eff_mapping = {c["key"]: c["key"] for c in live_cols}
         eff_mapping.update(mapping)
         filled_rows = [
@@ -596,11 +750,13 @@ def evaluate_workspace(
         for i in range(min(MAX_RAW_PREVIEW_ROWS, len(raw_grid))):
             raw_preview_rows.append([_clean_cell_str(v) for v in raw_grid.iloc[i].tolist()])
 
-        select_step = StepSpec(
-            id="_select_block",
-            op="select_block",
-            params={"header_row": header_row, "data_start_row": data_start_row},
-        )
+        select_params: dict[str, Any] = {
+            "header_row": header_row,
+            "data_start_row": data_start_row,
+        }
+        if header_end_row is not None and header_end_row > header_row:
+            select_params["header_end_row"] = header_end_row
+        select_step = StepSpec(id="_select_block", op="select_block", params=select_params)
         all_steps = [select_step, *user_steps]
         ctx = {"sheet_name": active_sheet, "file_name": str(state.get("file_name") or "")}
 
@@ -670,14 +826,16 @@ def evaluate_workspace(
         for rerr in dag_res.errors:
             row_error_map.setdefault(int(rerr.row_index), {})[rerr.column or "_row"] = rerr.message
 
-    # Build Lane 1 source/virtual/computed column descriptors
+    # Build source/virtual/computed column descriptors
     source_columns: list[dict[str, Any]] = []
     lineage = dag_res.column_lineage if dag_res is not None else {}
     for col in df_out.columns:
         col_str = str(col)
         origin = lineage.get(col_str, "")
-        kind = "computed" if origin and origin not in ("source", "_select_block") else (
-            "virtual" if origin == "add_virtual" or col_str == "sheet_name" else "source"
+        kind = (
+            "computed"
+            if origin and origin not in ("source", "_select_block")
+            else ("virtual" if origin == "add_virtual" or col_str == "sheet_name" else "source")
         )
         ser = df_out[col]
         non_null = ser.dropna()
@@ -694,13 +852,19 @@ def evaluate_workspace(
             }
         )
 
-    # Build Lane 2 steps with live per-step accounting
+    # Build steps with live per-step accounting
     ui_steps_out: list[dict[str, Any]] = []
     for s in state.get("steps") or []:
         sid = str(s.get("id") or "")
         acc_info = step_accounting_by_id.get(
             sid,
-            {"input_rows": len(df_out), "emitted_rows": len(df_out), "filtered_rows": 0, "errored_rows": 0, "duration_ms": 0.0},
+            {
+                "input_rows": len(df_out),
+                "emitted_rows": len(df_out),
+                "filtered_rows": 0,
+                "errored_rows": 0,
+                "duration_ms": 0.0,
+            },
         )
         ui_steps_out.append(
             {
@@ -712,9 +876,15 @@ def evaluate_workspace(
             }
         )
 
-    # Build Lane 3 target fields from field_catalogue.py
+    # Build target fields from field_catalogue.py + org lookup suggestions
+    lookup_options_cache: dict[str, list[dict[str, Any]]] = {}
     target_fields: list[dict[str, Any]] = []
     for f in cat.fields:
+        opts: list[str] = []
+        if f.fk_table:
+            if f.fk_table not in lookup_options_cache:
+                lookup_options_cache[f.fk_table] = _lookup_options(f.fk_table, lookups)
+            opts = [o["label"] for o in lookup_options_cache[f.fk_table]]
         target_fields.append(
             {
                 "key": f.key,
@@ -728,27 +898,37 @@ def evaluate_workspace(
                 "fk_table": f.fk_table,
                 "mapped_from": effective_mapping.get(f.key),
                 "constant_value": constants.get(f.key, ""),
+                "options": opts,
             }
         )
 
     # Collect unresolved entities for inline map/create (#65)
     unresolved_out: list[dict[str, Any]] = []
-    if len(df_out) and effective_mapping:
+    if len(df_out) and (effective_mapping or constants):
         unresolved = collect_unresolved_entities(
             df_out,
             effective_mapping,
             lookups=lookups,
             bindings=bindings,
             target_kind=target_kind,
+            defaults=constants,
         )
         for item in unresolved:
+            top = item.suggestions[0] if item.suggestions else None
+            tbl_opts = lookup_options_cache.get(item.fk_table)
+            if tbl_opts is None:
+                tbl_opts = _lookup_options(item.fk_table, lookups)
+                lookup_options_cache[item.fk_table] = tbl_opts
             unresolved_out.append(
                 {
-                    "table": item.table,
+                    "field_key": item.field_key,
+                    "table": item.fk_table,
                     "raw_value": item.raw_value,
-                    "suggestion": item.suggestion,
-                    "suggestion_id": item.suggestion_id,
-                    "count": item.count,
+                    "suggestion": top.get("label") if isinstance(top, Mapping) else None,
+                    "suggestion_id": top.get("id") if isinstance(top, Mapping) else None,
+                    "count": item.row_count,
+                    "options": tbl_opts,
+                    "can_create": item.fk_table not in ("Parameter", "Unit"),
                 }
             )
 
@@ -767,7 +947,9 @@ def evaluate_workspace(
         vals = {col: _clean_cell_str(df_out.iloc[pos][col]) for col in preview_columns}
         preview_rows.append({"row_idx": orig_idx, "status": status, "values": vals, "errors": errs})
 
-    total_filtered = sum(a.filtered_rows for a in (dag_res.accounting if dag_res else []))
+    # Count only user-step filtered rows (never header rows skipped by select_block)
+    user_accounting = [a for a in (dag_res.accounting if dag_res else []) if a.op != "select_block"]
+    total_filtered = sum(a.filtered_rows for a in user_accounting)
     total_errored = len(row_error_map) + (len(build_res.errors) if build_res else 0)
     input_rows = (
         dag_res.accounting[0].emitted_rows
@@ -788,8 +970,11 @@ def evaluate_workspace(
         "mode": mode,
         "target_kind": target_kind,
         "workbook_name": str(state.get("workbook_name") or "Untitled Workbook"),
+        "file_name": str(state.get("file_name") or ""),
+        "active_step": int(state.get("active_step") or 1),
         "sheets": sheets_meta,
         "header_row": header_row,
+        "header_end_row": header_end_row,
         "data_start_row": data_start_row,
         "raw_preview_rows": raw_preview_rows,
         "source_columns": source_columns,
@@ -798,10 +983,11 @@ def evaluate_workspace(
         "preview_columns": preview_columns,
         "preview_rows": preview_rows,
         "committed_rows": list(state.get("committed_rows") or []),
-        "live_columns": _build_live_columns(cat),
+        "live_columns": _build_live_columns(cat, lookups),
         "live_rows": list(state.get("live_rows") or []),
         "show_history": bool(state.get("show_history", True)),
         "unresolved_entities": unresolved_out,
+        "build_errors": list(build_res.errors) if build_res else [],
         "accounting": accounting,
         "state_rev": int(state.get("state_rev", 0)),
     }
@@ -832,8 +1018,10 @@ def state_to_workbook_config(
     state: Mapping[str, Any], *, campaign_id: int
 ) -> dict[str, Any]:
     """Serialize campaign-local entity bindings & sync mode into ``WorkbookConfigPayload``."""
+    raw_mode = str(state.get("mode") or "drop_sync")
+    api_sync_mode = _UI_TO_API_SYNC_MODE.get(raw_mode, "drop_to_sync")
     payload = WorkbookConfigPayload(
-        sync_mode=str(state.get("mode") or "drop_sync"),  # type: ignore[arg-type]
+        sync_mode=api_sync_mode,  # type: ignore[arg-type]
         default_campaign_id=campaign_id,
         entity_bindings={
             str(tbl): {str(k): int(v) for k, v in m.items()}
@@ -848,13 +1036,15 @@ def load_workbook_into_state(
     workbook: Mapping[str, Any], current_state: Mapping[str, Any] | None = None
 ) -> dict[str, Any]:
     """Hydrate workspace state from an API ``CampaignWorkbookOut`` response."""
+    cfg = workbook.get("config_json") or {}
+    raw_sync_mode = str(cfg.get("sync_mode") or "drop_to_sync")
+    ui_mode = _API_TO_UI_SYNC_MODE.get(raw_sync_mode, "drop_sync")
     base = initial_workspace_state(
-        mode=str((workbook.get("config_json") or {}).get("sync_mode") or "drop_sync"),
+        mode=ui_mode,
         target_kind=str(workbook.get("target_kind") or "lab"),
         workbook_name=str(workbook.get("name") or "Workbook"),
     )
     recipe = workbook.get("recipe_json") or {}
-    cfg = workbook.get("config_json") or {}
     base["header_row"] = max(1, int(recipe.get("header_row") or 1))
     base["data_start_row"] = max(base["header_row"] + 1, int(recipe.get("data_start_row") or 2))
     base["sheet_pattern"] = recipe.get("sheet_pattern") or "*"
@@ -872,7 +1062,12 @@ def load_workbook_into_state(
     base["bindings"] = dict(cfg.get("entity_bindings") or {})
     base["committed_ledger"] = dict(workbook.get("committed_hashes") or {})
     if current_state:
+        base["active_sheet"] = str(current_state.get("active_sheet") or "")
+        base["file_name"] = str(current_state.get("file_name") or "")
         base["state_rev"] = int(current_state.get("state_rev", 0)) + 1
+        # Returning user with a loaded file + saved mappings: jump straight to Review & import
+        if base["file_name"] and (base["mapping"] or base["constants"]):
+            base["active_step"] = 4
     return base
 
 
@@ -924,16 +1119,17 @@ def create_inline_entity(
     creators: dict[str, tuple[str, dict[str, Any], str]] = {
         "Laboratory": ("create_laboratory", {"name": raw_value}, "laboratory_id"),
         "Person": ("create_person", {"first_name": raw_value, "last_name": ""}, "person_id"),
-        "Parameter": ("create_parameter", {"name": raw_value, "short_name": raw_value[:24]}, "parameter_id"),
-        "Unit": ("create_unit", {"name": raw_value, "symbol": raw_value[:16]}, "unit_id"),
+        "Parameter": ("create_parameter", {"parameter": raw_value}, "parameter_id"),
+        "Unit": ("create_unit", {"unit": raw_value}, "unit_id"),
         "QualityCode": ("create_quality_code", {"name": raw_value}, "quality_code_id"),
         "EventKind": ("create_event_kind", {"name": raw_value}, "event_kind_id"),
         "Site": ("create_site", {"name": raw_value}, "site_id"),
         "Equipment": ("create_equipment", {"identifier": raw_value}, "equipment_id"),
     }
     if table == "SamplingPoint" and site_id is not None and hasattr(api, "create_sampling_location"):
-        created = api.create_sampling_location({"name": raw_value, "site_id": site_id})
-        return int(created.get("sampling_point_id") or created.get("id"))
+        created = api.create_sampling_location(int(site_id), {"name": raw_value})
+        val = created.get("sampling_point_id") or created.get("id")
+        return int(val) if val is not None else None
     spec = creators.get(table)
     if spec is None:
         return None

@@ -34,6 +34,7 @@ def _initial_state(mode: str, target_kind: str) -> dict[str, Any]:
     return {
         "mode": mode,
         "target_kind": target_kind,
+        "active_step": 1,
         "workbook_name": "WRRF_Lab_Bench_2026Q1.xlsx",
         "sheets": [
             {"name": "Lab_TSS_COD", "rows_count": 5, "cols_count": 5, "matched": True, "active": True},
@@ -318,6 +319,9 @@ def _apply_action(state: dict[str, Any], action: dict[str, Any]) -> None:
     if kind == "set_mode":
         state["mode"] = action["mode"]
 
+    elif kind == "set_step":
+        state["active_step"] = min(4, max(1, int(action.get("step", 1))))
+
     elif kind == "select_sheet":
         target = action["sheet"]
         for sh in state["sheets"]:
@@ -551,6 +555,7 @@ def main() -> None:
     payload = {
         "mode": state["mode"],
         "target_kind": state["target_kind"],
+        "active_step": state["active_step"],
         "workbook_name": state["workbook_name"],
         "sheets": state["sheets"],
         "header_row": state["header_row"],
@@ -580,6 +585,7 @@ def main() -> None:
     # Zero-footprint state mirror for browser E2E assertions against Python session_state.
     snapshot = {
         "mode": state["mode"],
+        "active_step": state["active_step"],
         "state_rev": state["state_rev"],
         "mappings": {f["key"]: f["mapped_from"] for f in state["target_fields"]},
         "constants": {f["key"]: f.get("constant_value", "") for f in state["target_fields"]},
