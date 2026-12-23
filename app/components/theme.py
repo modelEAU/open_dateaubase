@@ -29,6 +29,7 @@ SURFACE = "#FAFAF9"      # sidebar, panels, fields: one step off the canvas
 INK = "#111111"          # body ink
 INK_2 = "#555555"        # secondary text (7.5:1 on canvas)
 ACCENT = "#3617C7"       # the one accent: active, primary, selection
+ACCENT_STRONG = "#2A10A5"  # the accent one step darker: Explore's active and hovered controls
 ACCENT_TINT = "#E8E0FF"  # ground of the chosen item; carries ACCENT or INK text
 SEAM = "#DEDEDE"         # decorative hairlines
 BORDER = "#8A8A8A"       # control outlines (3.4:1 on canvas)

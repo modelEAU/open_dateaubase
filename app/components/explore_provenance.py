@@ -154,13 +154,13 @@ def _render_prov_node_card(
             "Plotted" if in_plot else "Add to plot",
             key=f"prov_plot_{key_ctx}_{sid}",
             disabled=in_plot,
-            use_container_width=True,
+            width="stretch",
         ):
             add_node_to_plot(node)
         if c2.button(
             "Inspect",
             key=f"prov_insp_{key_ctx}_{sid}",
-            use_container_width=True,
+            width="stretch",
         ):
             inspect_stream(node.get("kind", "channel"), sid)
 
@@ -337,14 +337,14 @@ def _render_provenance_panel(
         if c1.button(
             f"Overlay all {len(anc_ids)} ancestors",
             key="prov_add_all",
-            use_container_width=True,
+            width="stretch",
         ):
             for i in anc_ids:
                 if i in nodes:
                     add_node_to_plot(nodes[i], rerun=False)
             st.rerun()
         if raw_ids and c2.button(
-            "Raw source only", key="prov_add_raw", use_container_width=True
+            "Raw source only", key="prov_add_raw", width="stretch"
         ):
             for i in raw_ids:
                 if i in nodes:

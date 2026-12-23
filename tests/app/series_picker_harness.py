@@ -44,8 +44,13 @@ SERIES = [
 
 @st.dialog("Picker")
 def _show() -> None:
-    render_series_picker(
-        {"field_name": "series", "label": "Series", "value": [], "required": False},
+    st.session_state["_picked"] = render_series_picker(
+        {
+            "field_name": "series",
+            "label": "Series",
+            "required": False,
+            **st.session_state.get("_picker_ctx", {"value": []}),
+        },
         series_list=SERIES,
         campaigns=CAMPAIGNS,
         parameters=PARAMETERS,

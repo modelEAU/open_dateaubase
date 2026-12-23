@@ -11,6 +11,7 @@ if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
 
 import folium
+import pandas as pd
 import streamlit as st
 from streamlit_folium import st_folium
 
@@ -24,9 +25,12 @@ from app.api_client import (
     upsert_land_use,
 )
 from app.auth import is_platform_admin, require_auth
+from app.components.generic_crud import confirm_delete_dialog, display_order, selected_row
 from app.components.geo_utils import maybe_prefill_area, normalize_geojson_for_folium, validate_geojson
+from app.components.id_format import record_frame
 from app.components.labels import NONE_LABEL
-from app.components.schema_registry import describe
+from app.components.problems import explain
+from app.components.schema_registry import describe, describe_table, max_length
 from app.components.sheet_block import decode_text
 
 require_auth()
@@ -41,33 +45,43 @@ _LAND_USE_FIELDS = [
     ("recreational", "Recreational"),
 ]
 
+# Shown once on the run after a create, which empties the form.
+_FLASH_KEY = "ws_create_problem"
+# Part of every Create widget's key: bumping it empties the form.
+_GENERATION_KEY = "ws_create_generation"
+
 st.title("Watersheds")
 _read_only = not is_platform_admin()
+_intro = [describe_table("Watershed")]
 if _read_only:
-    st.caption("Shared by every organization; only a platform admin can change it.")
+    _intro.append("Shared by every organization; only a platform admin can change it.")
+st.caption("\n\n".join(_intro))
 
 
-def _render_map(geojson_data: dict | None, center: tuple[float, float] = (45.5, -73.6)) -> None:
+def _render_map(
+    geojson_data: dict | None, *, key: str, center: tuple[float, float] = (45.5, -73.6)
+) -> None:
     m = folium.Map(location=center, zoom_start=10, tiles="OpenStreetMap")
     if geojson_data:
         gj = folium.GeoJson(normalize_geojson_for_folium(geojson_data), name="Watershed boundary")
         gj.add_to(m)
-    st_folium(m, height=350, use_container_width=True)
+    # Keyed, or the Create and Edit maps collide when both show the same boundary.
+    st_folium(m, height=350, use_container_width=True, key=key)
 
 
 def _geojson_uploader(
     key: str,
     existing_geojson: str | None,
     *,
-    area_target_key: str | None = None,
+    area_target_key: str,
 ) -> tuple[str | None, dict | None]:
     """Render upload widget + current GeoJSON string display.
 
     Returns (geojson_str, parsed_dict) where both are None if no valid GeoJSON.
 
-    When ``area_target_key`` is provided, the first time a given file is
-    uploaded its geodesic surface area (ha) is written to that session-state
-    key so the surface_area number_input picks it up on the next rerun.
+    The first time a given file is uploaded its geodesic surface area (ha) is
+    written to ``area_target_key``, so call this *above* that number_input:
+    Streamlit refuses to set the state of a widget already drawn.
     """
     uploaded = st.file_uploader(
         "Upload GeoJSON boundary",
@@ -76,20 +90,19 @@ def _geojson_uploader(
         help="Must contain only Polygon or MultiPolygon geometries.",
     )
     if uploaded is not None:
-        raw = decode_text(uploaded.read())
+        raw = decode_text(uploaded.getvalue())
         parsed, err = validate_geojson(raw)
         if err:
             st.error(f"Invalid GeoJSON: {err}")
             return existing_geojson, None
         st.success("GeoJSON validated — Polygon/MultiPolygon geometry detected.")
-        if area_target_key and parsed:
-            if maybe_prefill_area(
+        if parsed:
+            maybe_prefill_area(
                 uploaded,
                 parsed,
                 target_key=area_target_key,
                 sentinel_key=f"{key}_area_sentinel",
-            ):
-                st.rerun()
+            )
         return raw, parsed
 
     if existing_geojson:
@@ -99,6 +112,56 @@ def _geojson_uploader(
     return None, None
 
 
+def _land_use_inputs(key_prefix: str, existing: dict | None) -> tuple[dict[str, float | None], bool]:
+    """The seven land-use percentages with their running total.
+
+    Returns the values and whether they can be saved (total at most 100%).
+    """
+    values: dict[str, float | None] = {}
+    columns = st.columns(3)
+    for i, (field, label) in enumerate(_LAND_USE_FIELDS):
+        stored = existing.get(field) if existing else None
+        values[field] = columns[i % 3].number_input(
+            label,
+            min_value=0.0,
+            max_value=100.0,
+            value=float(stored) if stored is not None else None,
+            key=f"{key_prefix}_{field}",
+            help=describe("LandUse", field),
+        )
+    total = round(sum(v for v in values.values() if v is not None), 6)
+    st.caption(f"Total land use: {total:g}%")
+    if total > 100:
+        st.error(
+            f"Land use adds up to {total:g}%, more than 100%. Lower a value before saving."
+        )
+    return values, total <= 100
+
+
+def _parent_select(names: dict[int, str], current: int | None, key: str) -> int | None:
+    labels = {f"{name} (#{pk})": pk for pk, name in names.items()}
+    options = [NONE_LABEL, *labels]
+    index = next((i for i, text in enumerate(options) if labels.get(text) == current), 0)
+    picked = st.selectbox(
+        "Parent watershed",
+        options,
+        index=index,
+        key=key,
+        help=describe("Watershed", "parent_watershed_id"),
+    )
+    return labels.get(picked)
+
+
+def _delete(watershed_id: int) -> bool:
+    try:
+        delete_watershed(watershed_id)
+    except APIError as e:
+        st.error(explain(e, action="deleted"))
+        return False
+    st.toast("Watershed deleted.")
+    return True
+
+
 # ---------------------------------------------------------------------------
 # Load data
 # ---------------------------------------------------------------------------
@@ -106,98 +169,101 @@ def _geojson_uploader(
 try:
     items: list[dict] = list_watersheds()
 except APIError as e:
-    st.error(f"Cannot load watersheds: {e.message}")
+    st.error(explain(e, action="loaded"))
     st.stop()
 
 id_to_name = {w["watershed_id"]: w["name"] or f"#{w['watershed_id']}" for w in items}
+
+if _FLASH_KEY in st.session_state:
+    st.error(st.session_state.pop(_FLASH_KEY))
 
 # ---------------------------------------------------------------------------
 # Create form
 # ---------------------------------------------------------------------------
 
 with st.expander("Create new watershed", expanded=False):
-    with st.form("ws_create_form", clear_on_submit=True):
-        c_name = st.text_input("Name", help=describe("Watershed", "name"))
-        c_desc = st.text_area("Description", help=describe("Watershed", "description"))
-        c_surface = st.number_input(
-            "Surface area (ha)",
-            min_value=0.0,
-            value=None,
-            key="ws_create_surface",
-            help=f'{describe("Watershed", "surface_area")} Auto-filled from uploaded GeoJSON; edit to override.',
-        )
-        c_conc = st.number_input(
-            "Concentration time (min)",
-            min_value=0,
-            step=1,
-            value=None,
-            help=describe("Watershed", "concentration_time"),
-        )
-        c_imp = st.number_input(
-            "Impervious surface (%)",
-            min_value=0.0,
-            max_value=100.0,
-            value=None,
-            help=describe("Watershed", "impervious_surface"),
-        )
+    generation = st.session_state.get(_GENERATION_KEY, 0)
+    surface_key = f"ws_create_surface_{generation}"
 
-        parent_labels = [NONE_LABEL] + [f"{v} (#{k})" for k, v in id_to_name.items()]
-        c_parent_label = st.selectbox(
-            "Parent watershed",
-            parent_labels,
-            help=describe("Watershed", "parent_watershed_id"),
-        )
-
-        st.subheader("Land Use (%)", divider=False)
-        st.caption("Leave blank if unknown. Values represent percentage of watershed area.")
-        c_land_use: dict[str, float | None] = {}
-        lu_cols = st.columns(3)
-        for i, (field, label) in enumerate(_LAND_USE_FIELDS):
-            c_land_use[field] = lu_cols[i % 3].number_input(
-                label,
-                min_value=0.0,
-                max_value=100.0,
-                value=None,
-                key=f"c_lu_{field}",
-                help=describe("LandUse", field),
-            )
-
-        submitted = st.form_submit_button("Create", disabled=_read_only)
-
-    # GeoJSON upload lives outside the form (file_uploader + form = limitation)
+    # The boundary comes first: it fills in the surface area below it.
     st.caption("Boundary (optional)")
     c_geojson_str, c_geojson_parsed = _geojson_uploader(
-        "ws_create", None, area_target_key="ws_create_surface"
+        f"ws_create_{generation}", None, area_target_key=surface_key
     )
     if c_geojson_parsed:
-        _render_map(c_geojson_parsed)
+        _render_map(c_geojson_parsed, key="ws_create_map")
 
-    if submitted:
-        parent_id: int | None = None
-        if c_parent_label and c_parent_label != NONE_LABEL:
-            pid_str = c_parent_label.rsplit("(#", 1)[-1].rstrip(")")
+    c_name = st.text_input(
+        "Name",
+        key=f"ws_create_name_{generation}",
+        max_chars=max_length("Watershed", "name"),
+        help=describe("Watershed", "name"),
+    )
+    c_desc = st.text_area(
+        "Description",
+        key=f"ws_create_description_{generation}",
+        max_chars=max_length("Watershed", "description"),
+        help=describe("Watershed", "description"),
+    )
+    c_surface = st.number_input(
+        "Surface area (ha)",
+        min_value=0.0,
+        value=None,
+        key=surface_key,
+        help=f'{describe("Watershed", "surface_area")} Auto-filled from uploaded GeoJSON; edit to override.',
+    )
+    c_conc = st.number_input(
+        "Concentration time (min)",
+        min_value=0,
+        step=1,
+        value=None,
+        key=f"ws_create_concentration_{generation}",
+        help=describe("Watershed", "concentration_time"),
+    )
+    c_imp = st.number_input(
+        "Impervious surface (%)",
+        min_value=0.0,
+        max_value=100.0,
+        value=None,
+        key=f"ws_create_impervious_{generation}",
+        help=describe("Watershed", "impervious_surface"),
+    )
+    c_parent_id = _parent_select(id_to_name, None, f"ws_create_parent_{generation}")
+
+    st.subheader("Land Use (%)", divider=False)
+    st.caption("Leave blank if unknown. Values represent percentage of watershed area.")
+    c_land_use, c_land_use_ok = _land_use_inputs(f"c_lu_{generation}", None)
+
+    if st.button("Create", disabled=_read_only or not c_land_use_ok):
+        if not c_name.strip():
+            st.error("Name is required.")
+        else:
             try:
-                parent_id = int(pid_str)
-            except ValueError:
-                parent_id = None
-        try:
-            new_ws = create_watershed(
-                {
-                    "name": c_name.strip() or None,
-                    "description": c_desc.strip() or None,
-                    "surface_area": c_surface,
-                    "concentration_time": int(c_conc) if c_conc is not None else None,
-                    "impervious_surface": c_imp,
-                    "parent_watershed_id": parent_id,
-                    "geometry_geojson": c_geojson_str,
-                }
-            )
-            if any(v is not None for v in c_land_use.values()):
-                upsert_land_use(new_ws["watershed_id"], c_land_use)
-            st.success("Watershed created.")
-            st.rerun()
-        except APIError as e:
-            st.error(f"Create failed: {e.message}")
+                new_ws = create_watershed(
+                    {
+                        "name": c_name.strip(),
+                        "description": c_desc.strip() or None,
+                        "surface_area": c_surface,
+                        "concentration_time": int(c_conc) if c_conc is not None else None,
+                        "impervious_surface": c_imp,
+                        "parent_watershed_id": c_parent_id,
+                        "geometry_geojson": c_geojson_str,
+                    }
+                )
+            except APIError as e:
+                st.error(explain(e, action="created"))
+            else:
+                if any(v is not None for v in c_land_use.values()):
+                    try:
+                        upsert_land_use(new_ws["watershed_id"], c_land_use)
+                    except APIError as e:
+                        st.session_state[_FLASH_KEY] = (
+                            "The watershed was created without its land use. "
+                            f"{explain(e, action='saved')}"
+                        )
+                st.session_state[_GENERATION_KEY] = generation + 1
+                st.toast("Watershed created.")
+                st.rerun()
 
 # ---------------------------------------------------------------------------
 # List + select for edit/delete
@@ -207,11 +273,6 @@ if not items:
     st.info("No watersheds yet.")
     st.stop()
 
-import pandas as pd
-
-from app.components.id_format import record_frame
-
-id_to_name = {w["watershed_id"]: w["name"] for w in items}
 df = pd.DataFrame(
     [
         {
@@ -223,33 +284,37 @@ df = pd.DataFrame(
             "parent_watershed_id": w["parent_watershed_id"],
             "Has boundary": w["geometry_geojson"] is not None,
         }
-        for w in items
+        for w in display_order(items, "watershed_id")
     ]
-).sort_values("ID").reset_index(drop=True)
+)
 
 sel = st.dataframe(
     record_frame(df, resolvers={"parent_watershed_id": id_to_name}),
-    use_container_width=True,
+    width="stretch",
     hide_index=True,
     on_select="rerun",
     selection_mode="single-row",
 )
 rows = (sel or {}).get("selection", {}).get("rows", [])
-selected: dict | None = items[rows[0]] if rows else None
+selected = selected_row(items, "watershed_id", rows)
 
 if selected is None:
     st.caption("Select a row to edit or view its boundary.")
     st.stop()
 
 st.divider()
-_ws_label = selected["name"] or f"Watershed #{selected['watershed_id']}"
+ws_id = selected["watershed_id"]
+_ws_label = selected["name"] or f"Watershed #{ws_id}"
 st.subheader(f"Edit: {_ws_label}")
 
 # Load existing land use (None if not yet set)
+land_use_loaded = True
 try:
-    existing_land_use: dict | None = get_land_use(selected["watershed_id"])
-except APIError:
+    existing_land_use: dict | None = get_land_use(ws_id)
+except APIError as e:
+    st.error(explain(e, action="loaded"))
     existing_land_use = None
+    land_use_loaded = False
 
 # Map for currently stored geometry
 existing_geojson_str: str | None = selected.get("geometry_geojson")
@@ -260,121 +325,106 @@ if existing_geojson_str:
 col_form, col_map = st.columns([1, 1])
 
 with col_form:
-    with st.form("ws_edit_form"):
-        e_name = st.text_input(
-            "Name", value=selected.get("name") or "", help=describe("Watershed", "name")
-        )
-        e_desc = st.text_area(
-            "Description",
-            value=selected.get("description") or "",
-            help=describe("Watershed", "description"),
-        )
-        e_surface_key = f"ws_edit_{selected['watershed_id']}_surface"
-        e_surface = st.number_input(
-            "Surface area (ha)",
-            min_value=0.0,
-            value=float(selected["surface_area"]) if selected["surface_area"] is not None else None,
-            key=e_surface_key,
-            help=f'{describe("Watershed", "surface_area")} Auto-filled when you upload a new GeoJSON; edit to override.',
-        )
-        e_conc = st.number_input(
-            "Concentration time (min)",
-            min_value=0,
-            step=1,
-            value=int(selected["concentration_time"]) if selected["concentration_time"] is not None else None,
-            help=describe("Watershed", "concentration_time"),
-        )
-        e_imp = st.number_input(
-            "Impervious surface (%)",
-            min_value=0.0,
-            max_value=100.0,
-            value=float(selected["impervious_surface"]) if selected["impervious_surface"] is not None else None,
-            help=describe("Watershed", "impervious_surface"),
-        )
+    e_surface_key = f"ws_edit_{ws_id}_surface"
+    # Seeded through session state, not ``value=``, so the uploader can overwrite it.
+    st.session_state.setdefault(
+        e_surface_key,
+        float(selected["surface_area"]) if selected["surface_area"] is not None else None,
+    )
 
-        # Parent watershed dropdown (exclude self)
-        other_ws = {k: v for k, v in id_to_name.items() if k != selected["watershed_id"]}
-        parent_opts = [NONE_LABEL] + [f"{v} (#{k})" for k, v in other_ws.items()]
-        current_parent = selected.get("parent_watershed_id")
-        default_parent_idx = 0
-        if current_parent and current_parent in other_ws:
-            label = f"{other_ws[current_parent]} (#{current_parent})"
-            if label in parent_opts:
-                default_parent_idx = parent_opts.index(label)
-        e_parent_label = st.selectbox(
-            "Parent watershed",
-            parent_opts,
-            index=default_parent_idx,
-            help=describe("Watershed", "parent_watershed_id"),
-        )
-
-        st.subheader("Land Use (%)", divider=False)
-        st.caption("Leave blank if unknown.")
-        e_land_use: dict[str, float | None] = {}
-        lu_edit_cols = st.columns(3)
-        for i, (field, label) in enumerate(_LAND_USE_FIELDS):
-            existing_val = existing_land_use.get(field) if existing_land_use else None
-            e_land_use[field] = lu_edit_cols[i % 3].number_input(
-                label,
-                min_value=0.0,
-                max_value=100.0,
-                value=float(existing_val) if existing_val is not None else None,
-                key=f"e_lu_{field}",
-                help=describe("LandUse", field),
-            )
-
-        save_btn = st.form_submit_button("Save changes", disabled=_read_only)
-        del_btn = st.form_submit_button("Delete", type="secondary", disabled=_read_only)
-
-    # GeoJSON uploader (outside form)
     st.caption("Replace boundary (upload new GeoJSON, or leave blank to keep existing)")
     e_geojson_str, e_geojson_parsed = _geojson_uploader(
-        f"ws_edit_{selected['watershed_id']}",
+        f"ws_edit_{ws_id}",
         existing_geojson_str,
         area_target_key=e_surface_key,
     )
 
+    e_name = st.text_input(
+        "Name",
+        value=selected.get("name") or "",
+        key=f"ws_edit_{ws_id}_name",
+        max_chars=max_length("Watershed", "name"),
+        help=describe("Watershed", "name"),
+    )
+    e_desc = st.text_area(
+        "Description",
+        value=selected.get("description") or "",
+        key=f"ws_edit_{ws_id}_description",
+        max_chars=max_length("Watershed", "description"),
+        help=describe("Watershed", "description"),
+    )
+    e_surface = st.number_input(
+        "Surface area (ha)",
+        min_value=0.0,
+        value=None,
+        key=e_surface_key,
+        help=f'{describe("Watershed", "surface_area")} Auto-filled when you upload a new GeoJSON; edit to override.',
+    )
+    e_conc = st.number_input(
+        "Concentration time (min)",
+        min_value=0,
+        step=1,
+        value=int(selected["concentration_time"]) if selected["concentration_time"] is not None else None,
+        key=f"ws_edit_{ws_id}_concentration",
+        help=describe("Watershed", "concentration_time"),
+    )
+    e_imp = st.number_input(
+        "Impervious surface (%)",
+        min_value=0.0,
+        max_value=100.0,
+        value=float(selected["impervious_surface"]) if selected["impervious_surface"] is not None else None,
+        key=f"ws_edit_{ws_id}_impervious",
+        help=describe("Watershed", "impervious_surface"),
+    )
+    other_ws = {k: v for k, v in id_to_name.items() if k != ws_id}
+    e_parent_id = _parent_select(other_ws, selected.get("parent_watershed_id"), f"ws_edit_{ws_id}_parent")
+
+    st.subheader("Land Use (%)", divider=False)
+    st.caption("Leave blank if unknown.")
+    e_land_use, e_land_use_ok = _land_use_inputs(f"e_lu_{ws_id}", existing_land_use)
+
+    actions = st.container(horizontal=True)
+    with actions:
+        save_btn = st.button(
+            "Save changes", disabled=_read_only or not e_land_use_ok or not land_use_loaded
+        )
+        del_btn = st.button("Delete", type="secondary", disabled=_read_only)
+
 with col_map:
     st.caption("Watershed boundary")
     display_geojson = e_geojson_parsed if e_geojson_parsed else existing_parsed
-    _render_map(display_geojson)
+    _render_map(display_geojson, key=f"ws_edit_map_{ws_id}")
 
 # Handle save
 if save_btn:
-    e_parent_id: int | None = None
-    if e_parent_label and e_parent_label != NONE_LABEL:
-        pid_str = e_parent_label.rsplit("(#", 1)[-1].rstrip(")")
+    if not e_name.strip():
+        st.error("Name is required.")
+    else:
+        # Keep existing GeoJSON if no new file was uploaded
+        final_geojson = e_geojson_str if e_geojson_str is not None else existing_geojson_str
         try:
-            e_parent_id = int(pid_str)
-        except ValueError:
-            e_parent_id = None
-
-    # Keep existing GeoJSON if no new file was uploaded
-    final_geojson = e_geojson_str if e_geojson_str is not None else existing_geojson_str
-
-    try:
-        update_watershed(
-            selected["watershed_id"],
-            {
-                "name": e_name.strip() or None,
-                "description": e_desc.strip() or None,
-                "surface_area": e_surface,
-                "concentration_time": int(e_conc) if e_conc is not None else None,
-                "impervious_surface": e_imp,
-                "parent_watershed_id": e_parent_id,
-                "geometry_geojson": final_geojson,
-            },
-        )
-        upsert_land_use(selected["watershed_id"], e_land_use)
-        st.success("Saved.")
-        st.rerun()
-    except APIError as e:
-        st.error(f"Save failed: {e.message}")
+            update_watershed(
+                ws_id,
+                {
+                    "name": e_name.strip(),
+                    "description": e_desc.strip() or None,
+                    "surface_area": e_surface,
+                    "concentration_time": int(e_conc) if e_conc is not None else None,
+                    "impervious_surface": e_imp,
+                    "parent_watershed_id": e_parent_id,
+                    "geometry_geojson": final_geojson,
+                },
+            )
+            upsert_land_use(ws_id, e_land_use)
+        except APIError as e:
+            st.error(explain(e, action="saved"))
+        else:
+            st.toast("Watershed updated.")
+            st.rerun()
 
 if del_btn:
-    try:
-        delete_watershed(selected["watershed_id"])
-        st.success("Deleted.")
-        st.rerun()
-    except APIError as e:
-        st.error(f"Delete failed: {e.message}")
+    confirm_delete_dialog(
+        title="Watersheds",
+        item_label=_ws_label,
+        on_confirm=lambda: _delete(ws_id),
+    )

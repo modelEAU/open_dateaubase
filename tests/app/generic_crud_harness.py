@@ -50,4 +50,7 @@ render_crud_page(
     embedded=cfg.get("embedded", False),
     caption=cfg.get("caption"),
     shared=cfg.get("shared", False),
+    table=cfg.get("table"),
+    row_read_only_fn=(lambda row: row["widget_id"] in cfg["read_only"]) if "read_only" in cfg else None,
+    detail_panel=(lambda row: st.markdown(f"Details of {row['name']}")) if cfg.get("detail") else None,
 )

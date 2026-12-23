@@ -24,7 +24,7 @@ from app.api_client import (
 from app.components.kind_select import kind_options
 from app.components.labels import NONE_LABEL
 from app.components.param_unit import unit_select
-from app.components.schema_registry import describe
+from app.components.schema_registry import describe, max_length
 from app.components.wizard_helpers import (
     clear_wizard,
     nav,
@@ -120,6 +120,7 @@ def _step_das(lookups: dict) -> None:
     st.text_input(
         "Data Acquisition System name *",
         key=f"{_WIZ}_s0_name",
+        max_chars=max_length("DataAcquisitionSystem", "Name"),
         help=describe("DataAcquisitionSystem", "Name"),
     )
 
@@ -141,6 +142,7 @@ def _step_das(lookups: dict) -> None:
     st.text_area(
         "Description (optional)",
         key=f"{_WIZ}_s0_description",
+        max_chars=max_length("DataAcquisitionSystem", "Description") or 2000,
         help=describe("DataAcquisitionSystem", "Description"),
     )
 
@@ -188,6 +190,7 @@ def _step_signal_interfaces(lookups: dict) -> None:  # lookups unused; consisten
             st.text_input(
                 "Name *",
                 key=f"{_WIZ}_si_{si_id}_name",
+                max_chars=max_length("SignalInterface", "Name"),
                 help=describe("SignalInterface", "Name"),
             )
             show_advanced = st.checkbox(
@@ -204,18 +207,21 @@ def _step_signal_interfaces(lookups: dict) -> None:  # lookups unused; consisten
                     st.text_input(
                         "Manufacturer",
                         key=f"{_WIZ}_si_{si_id}_manufacturer",
+                        max_chars=max_length("SignalInterface", "Manufacturer"),
                         help=describe("SignalInterface", "Manufacturer"),
                     )
                 with col_model:
                     st.text_input(
                         "Model",
                         key=f"{_WIZ}_si_{si_id}_model_name",
+                        max_chars=max_length("SignalInterface", "Model"),
                         help=describe("SignalInterface", "Model"),
                     )
                 with col_serial:
                     st.text_input(
                         "Serial number",
                         key=f"{_WIZ}_si_{si_id}_serial",
+                        max_chars=max_length("SignalInterface", "SerialNumber"),
                         help=describe("SignalInterface", "SerialNumber"),
                     )
             if st.button("Remove", key=f"{_WIZ}_si_{si_id}_remove_btn"):
@@ -329,11 +335,13 @@ def _step_equipment(lookups: dict) -> None:
                     st.text_input(
                         "Identifier",
                         key=f"{_WIZ}_eq_{si_id}_{eq_id}_identifier",
+                        max_chars=max_length("Equipment", "Identifier"),
                         help=describe("Equipment", "Identifier"),
                     )
                     st.text_input(
                         "Serial number",
                         key=f"{_WIZ}_eq_{si_id}_{eq_id}_serial",
+                        max_chars=max_length("Equipment", "SerialNumber"),
                         help=describe("Equipment", "SerialNumber"),
                     )
                     st.selectbox(
@@ -348,12 +356,14 @@ def _step_equipment(lookups: dict) -> None:
                             st.text_input(
                                 "Manufacturer",
                                 key=f"{_WIZ}_eq_{si_id}_{eq_id}_model_manufacturer",
+                                max_chars=max_length("EquipmentModel", "Manufacturer"),
                                 help=describe("EquipmentModel", "Manufacturer"),
                             )
                         with col_mname:
                             st.text_input(
                                 "Model name",
                                 key=f"{_WIZ}_eq_{si_id}_{eq_id}_model_name",
+                                max_chars=max_length("EquipmentModel", "EquipmentModel"),
                                 help=describe("EquipmentModel", "EquipmentModel"),
                             )
 
@@ -414,6 +424,7 @@ def _step_channels(lookups: dict) -> None:
                     st.text_input(
                         "Tag name *",
                         key=f"{_WIZ}_ch_{si_id}_{ch_id}_tag",
+                        max_chars=max_length("Channel", "TagName"),
                         help=describe("Channel", "TagName"),
                     )
                 with col_param:

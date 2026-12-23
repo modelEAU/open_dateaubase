@@ -23,8 +23,7 @@ from app.api_client import (
 from app.components.form_specs import get_form_fields
 from app.components.generic_crud import render_crud_page
 from app.components.labels import ALL_LABEL
-
-st.set_page_config(page_title="Sampling Locations", layout="wide")
+from app.components.problems import explain
 
 # ---------------------------------------------------------------------------
 # Load reference data for filters and form dropdowns
@@ -33,7 +32,7 @@ st.set_page_config(page_title="Sampling Locations", layout="wide")
 try:
     sites_list = list_sites_lookup()
 except APIError as e:
-    st.error(f"Cannot load sites: {e.message}")
+    st.error(explain(e, action="loaded"))
     st.stop()
 
 site_options = {s["name"]: s["site_id"] for s in sites_list}
@@ -124,4 +123,5 @@ render_crud_page(
     update_fn=update_sampling_location,
     delete_fn=delete_sampling_location,
     label_field="name",
+    table="SamplingPoint",
 )

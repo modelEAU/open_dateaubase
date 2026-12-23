@@ -21,6 +21,7 @@ from app.components.generic_crud import render_crud_page
 render_crud_page(
     shared=True,
     title="Site Kinds",
+    table="SiteKind",
     pk_field="id",
     form_fields=get_form_fields("site_kind"),
     list_fn=list_site_kinds,

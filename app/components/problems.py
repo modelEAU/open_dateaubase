@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import re
 
+from app.components.wording import words
+
 # Field names that are safe to show, mapped to the words a researcher uses.
 _FIELD_WORDS = {
     "site_id": "site",
@@ -32,7 +34,7 @@ def _field_phrase(loc: list) -> str:
     if not loc:
         return "a required field"
     last = str(loc[-1])
-    return _FIELD_WORDS.get(last, last.replace("_", " "))
+    return _FIELD_WORDS.get(last) or words(last.removesuffix("_id"))
 
 
 def _from_validation(message: str) -> str | None:

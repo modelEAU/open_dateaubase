@@ -19,9 +19,14 @@ def _run(platform_admin: bool) -> AppTest:
         return at.run()
 
 
-@pytest.mark.parametrize("platform_admin, disabled", [(False, True), (True, False)])
-def test_new_parameter_needs_a_platform_admin(platform_admin, disabled):
+@pytest.mark.parametrize("platform_admin", [False, True])
+def test_new_parameter_needs_a_platform_admin(platform_admin):
     at = _run(platform_admin)
     assert not at.exception
-    new = next(b for b in at.button if "New" in b.label)
-    assert new.disabled is disabled
+    new_buttons = [b for b in at.button if "New" in b.label]
+    if platform_admin:
+        assert len(new_buttons) == 1
+        assert not new_buttons[0].disabled
+    else:
+        assert not new_buttons
+        assert any("platform admin" in c.value.lower() for c in at.caption)

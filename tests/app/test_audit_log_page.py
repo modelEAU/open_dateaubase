@@ -20,7 +20,7 @@ def test_author_is_searched_by_the_api_from_the_first_page():
         at = AppTest.from_file(PAGE).run(timeout=15)
         next(b for b in at.button if b.label == "Next →").click().run(timeout=15)
         assert get.call_args.kwargs["offset"] == 25
-        at.text_input[1].set_value(" alice ").run(timeout=15)
+        at.text_input(key="audit_author_filter").set_value(" alice ").run(timeout=15)
     assert not at.exception
     assert get.call_args.kwargs["author"] == "alice"
     assert get.call_args.kwargs["offset"] == 0

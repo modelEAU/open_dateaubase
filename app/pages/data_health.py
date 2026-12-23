@@ -52,7 +52,7 @@ if unlinked:
         "equipment wiring — their data resolves to no equipment and no sampling "
         "point. Wire them via **Move a sensor** / the field-system wizard."
     )
-    st.dataframe(in_words(pd.DataFrame(unlinked)), use_container_width=True)
+    st.dataframe(in_words(pd.DataFrame(unlinked)), width="stretch")
 else:
     st.success("All channels with data are wired to equipment.")
 
@@ -64,7 +64,7 @@ if inactive_refs:
         "deactivated SignalInterface/SignalInterfacePort. They keep resolving "
         "as if active — rewire the equipment or reactivate the parent."
     )
-    st.dataframe(in_words(pd.DataFrame(inactive_refs)), use_container_width=True)
+    st.dataframe(in_words(pd.DataFrame(inactive_refs)), width="stretch")
 else:
     st.success("No active wiring points at a deactivated interface or port.")
 
@@ -77,6 +77,6 @@ if unclassified:
         "missing from the laboratory forms shows up here. Fix it on "
         "**Equipment** (attach a model) or **Equipment Models** (set the kind)."
     )
-    st.dataframe(in_words(pd.DataFrame(unclassified)), use_container_width=True)
+    st.dataframe(in_words(pd.DataFrame(unclassified)), width="stretch")
 else:
     st.success("Every piece of equipment is classified.")

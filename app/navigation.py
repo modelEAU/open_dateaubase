@@ -111,7 +111,6 @@ CATALOGUE_GROUPS: dict[str, tuple[PageDef, ...]] = {
         PageDef("annotations.py", "Annotations", ":material/label:", "Annotation"),
         PageDef("annotation_kinds.py", "Annotation Kinds", None, "AnnotationKind"),
         PageDef("event_kinds.py", "Event Kinds", None, "EventKind"),
-        PageDef("equipment_event_kinds.py", "Equipment Event Kinds", None, "EventKind"),
         PageDef("campaign_kinds.py", "Campaign Kinds", None, "CampaignKind"),
     ),
 }

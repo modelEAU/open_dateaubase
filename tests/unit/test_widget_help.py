@@ -147,3 +147,16 @@ def test_generated_form_fields_carry_the_column_width():
 
     name_field = next(f for f in get_form_fields("site_kind") if f["name"] == "name")
     assert name_field.get("max_length"), "form field lost the column's max_length"
+
+
+def test_hand_written_specs_carry_what_the_dictionary_says():
+    from app.components.form_specs import get_form_fields
+
+    specs = ("campaign", "sampling_location", "annotation", "control_loop", "lab_panel")
+    fields = {(e, f["name"]): f for e in specs for f in get_form_fields(e)}
+    unexplained = [key for key, f in fields.items() if not f.get("help")]
+    assert unexplained == [("lab_panel", "series_ids")]  # a list, not a column
+    assert fields["sampling_location", "name"]["max_length"] == 100
+    assert fields["sampling_location", "latitude"]["number_kind"] == "float"
+    assert fields["control_loop", "fallback_control_loop_id"]["number_kind"] == "int"
+    assert "max_length" not in fields["annotation", "comment"]  # ``max``: no limit

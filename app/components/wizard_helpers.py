@@ -145,7 +145,7 @@ def render_wizard_result(
             "Create another",
             key=f"{wiz_id}_summary_restart",
             type="primary",
-            use_container_width=True,
+            width="stretch",
         ):
             on_restart()
             st.rerun()
@@ -153,7 +153,7 @@ def render_wizard_result(
         if st.button(
             "Done",
             key=f"{wiz_id}_summary_done",
-            use_container_width=True,
+            width="stretch",
         ):
             on_restart()
             st.rerun()

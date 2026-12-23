@@ -283,7 +283,7 @@ with right:
                     }
                     for loc in s["location_history"]
                 ]),
-                hide_index=True, use_container_width=True,
+                hide_index=True, width="stretch",
             )
         else:
             st.caption("No location history.")
@@ -300,7 +300,7 @@ with right:
                     }
                     for st_ in s["streams"]
                 ]),
-                hide_index=True, use_container_width=True,
+                hide_index=True, width="stretch",
             )
         else:
             st.caption("No streams produced.")

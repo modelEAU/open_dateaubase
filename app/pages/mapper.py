@@ -28,7 +28,7 @@ import streamlit as st
 
 import app.api_client as api
 from app.components.labels import NONE_LABEL
-from app.components.schema_registry import describe
+from app.components.schema_registry import describe, max_length
 from app.components.resolver import (
     TARGET_LEVELS,
     EntityResolver,
@@ -1080,6 +1080,7 @@ def mapper_page() -> None:
             "Config name",
             value="My Lab Sheet v1",
             key="mapper_cfg_name",
+            max_chars=120,
             help="A descriptive name — saved as a JSON file on the server",
         )
         if st.button("Save", key="mapper_cfg_save"):
@@ -1148,7 +1149,7 @@ def mapper_page() -> None:
 
     preview_df = df_data[list(active_cols.keys())].head(5).copy()
     preview_df.columns = [f"{col} [{role}]" for col, role in active_cols.items()]
-    st.dataframe(preview_df, use_container_width=True)
+    st.dataframe(preview_df, width="stretch")
     st.caption("Preview shows the first 5 data rows with role labels as column headers.")
 
     # ------------------------------------------------------------------
@@ -1251,7 +1252,7 @@ def mapper_page() -> None:
         })
     col_df = pd.DataFrame(col_rows)
     st.markdown("**Column resolution**")
-    st.dataframe(col_df, use_container_width=True)
+    st.dataframe(col_df, width="stretch")
 
     unresolved_cols = [c for c, cr in col_resolutions.items() if not cr["resolved"]]
     if unresolved_cols:
@@ -1293,7 +1294,7 @@ def mapper_page() -> None:
         preview_rows.append(row_dict)
 
     preview_ingest_df = pd.DataFrame(preview_rows)
-    st.dataframe(preview_ingest_df, use_container_width=True)
+    st.dataframe(preview_ingest_df, width="stretch")
 
     if n_unresolved > 0:
         st.warning(
@@ -1314,12 +1315,14 @@ def mapper_page() -> None:
         "Experiment name",
         value=f"Mapper import {datetime.now(tz=timezone.utc).strftime('%Y-%m-%d %H:%M')}",
         key="mapper_exp_name",
+        max_chars=max_length("LabExperiment", "name"),
         help=describe("LabExperiment", "name"),
     )
     exp_datetime = st.text_input(
         "Experiment datetime (ISO, UTC)",
         value=datetime.now(tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00"),
         key="mapper_exp_datetime",
+        max_chars=64,
         help=describe("LabExperiment", "experiment_date_time"),
     )
 
@@ -1424,7 +1427,7 @@ def _do_submit(
     else:
         st.warning(f"{n_ok} row(s) submitted; {n_err} row(s) failed.")
 
-    st.dataframe(pd.DataFrame(results), use_container_width=True)
+    st.dataframe(pd.DataFrame(results), width="stretch")
 
 
 # ---------------------------------------------------------------------------
@@ -1505,7 +1508,7 @@ def _sensor_resolve_and_submit(
             "value": rr["value"] if rr["value"] is not None else "—",
             "status": "ok" if rr["ok"] else ("error: " + "; ".join(rr["errors"])),
         })
-    st.dataframe(pd.DataFrame(preview_rows), use_container_width=True)
+    st.dataframe(pd.DataFrame(preview_rows), width="stretch")
 
     if n_unresolved > 0:
         st.warning(
@@ -1519,6 +1522,7 @@ def _sensor_resolve_and_submit(
     das_name = st.text_input(
         "Data-acquisition system (DAS)",
         key="mapper_sensor_das",
+        max_chars=max_length("DataAcquisitionSystem", "name"),
         help="The source system the tags belong to; auto-created if it doesn't exist.",
     ).strip()
     payloads = _build_sensor_payloads(row_resolutions, das_name)
@@ -1574,7 +1578,7 @@ def _do_sensor_submit(payloads: list[dict]) -> None:
         st.success(f"All {n_ok} channel(s) submitted successfully.")
     else:
         st.warning(f"{n_ok} channel(s) submitted; {n_err} failed.")
-    st.dataframe(pd.DataFrame(results), use_container_width=True)
+    st.dataframe(pd.DataFrame(results), width="stretch")
 
 
 # ---------------------------------------------------------------------------
@@ -1736,7 +1740,7 @@ def _logbook_resolve_and_submit(
             "conductor": (rr["person"]["label"] if rr["person"] else (rr["person_text"] or "—")),
             "status": "ok" if rr["ok"] else ("error: " + "; ".join(rr["errors"])),
         })
-    st.dataframe(pd.DataFrame(preview_rows), use_container_width=True)
+    st.dataframe(pd.DataFrame(preview_rows), width="stretch")
 
     if n_unresolved > 0:
         st.warning(
@@ -1789,7 +1793,7 @@ def _do_event_submit(payloads: list[dict], row_resolutions: list[dict]) -> None:
         st.success(f"All {n_ok} event(s) created successfully.")
     else:
         st.warning(f"{n_ok} event(s) created; {n_err} failed.")
-    st.dataframe(pd.DataFrame(results), use_container_width=True)
+    st.dataframe(pd.DataFrame(results), width="stretch")
 
 
 # ---------------------------------------------------------------------------
@@ -1900,7 +1904,7 @@ def _maintenance_resolve_and_submit(
             "notes": rr["title"] or "—",
             "status": "ok" if rr["ok"] else ("error: " + "; ".join(rr["errors"])),
         })
-    st.dataframe(pd.DataFrame(preview), use_container_width=True)
+    st.dataframe(pd.DataFrame(preview), width="stretch")
     if n_resolved == 0:
         st.error("No rows can be submitted — check the date/time columns.")
         return

@@ -21,7 +21,7 @@ import streamlit as st
 
 from app.api_client import APIError
 from app.components.kind_select import kind_options, select_or_none
-from app.components.schema_registry import describe
+from app.components.schema_registry import describe, max_length
 from app.components.sheet_block import decode_text
 
 # Mode labels shared across ingest blocks
@@ -605,6 +605,7 @@ def signal_interface_field(
         value="",
         placeholder="e.g. pileaute_plc",
         key=f"{key_prefix}_signal_interface_{suffix}",
+        max_chars=max_length("SignalInterface", "name"),
         help=HELP_SIGNAL_INTERFACE,
     )
 
@@ -621,7 +622,12 @@ def das_field(
         das_names = [d["name"] for d in das_lookup]
         selected = select_or_none("DAS", das_names, key=key, help=HELP_DAS)
         return selected or ""
-    kwargs: dict[str, Any] = {"value": default_value, "key": key, "help": HELP_DAS}
+    kwargs: dict[str, Any] = {
+        "value": default_value,
+        "key": key,
+        "max_chars": max_length("DataAcquisitionSystem", "name"),
+        "help": HELP_DAS,
+    }
     if placeholder:
         kwargs["placeholder"] = placeholder
     return st.text_input("DAS name", **kwargs) or ""
@@ -686,6 +692,7 @@ def render_channel_identity_header(
                     value="",
                     placeholder=tag_placeholder,
                     key=f"{key_prefix}_tag",
+                    max_chars=max_length("Channel", "tag_name"),
                     help=HELP_TAG,
                 )
                 equipment_name = None
@@ -751,6 +758,7 @@ def render_channel_identity_header(
                 value="",
                 placeholder=tag_placeholder,
                 key=f"{key_prefix}_tag",
+                max_chars=max_length("Channel", "tag_name"),
                 help=HELP_TAG,
             )
         with col_spt:
@@ -848,6 +856,7 @@ def render_csv_input_block(
                 "Paste CSV data",
                 placeholder=placeholder,
                 height=200,
+                max_chars=1_000_000,
                 key=f"{key_prefix}_text_area",
                 help=text_help,
             )
@@ -877,6 +886,7 @@ def browser_timezone_input(key: str) -> zoneinfo.ZoneInfo:
         "Timezone",
         value=tz_name,
         disabled=True,
+        max_chars=64,
         help="Timezone inferred from your browser. Timestamps are converted to UTC on submit.",
     )
     return tz

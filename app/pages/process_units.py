@@ -26,9 +26,8 @@ from app.api_client import (
 from app.components.form_specs import get_form_fields
 from app.components.generic_crud import render_crud_page
 from app.components.labels import ALL_LABEL
+from app.components.problems import explain
 from app.components.wording import in_words
-
-st.set_page_config(page_title="Process Units", layout="wide")
 
 
 # ---------------------------------------------------------------------------
@@ -39,7 +38,7 @@ try:
     sites = list_sites()
     sites_list: list[dict] = sites.get("items", sites) if isinstance(sites, dict) else sites
 except APIError as e:
-    st.error(f"Cannot load sites: {e.message}")
+    st.error(explain(e, action="loaded"))
     st.stop()
 
 site_options = {s["name"]: s["id"] for s in sites_list}
@@ -121,6 +120,7 @@ render_crud_page(
     update_fn=lambda pk, data: update_process_unit(pk, data),
     delete_fn=delete_process_unit,
     label_field="name",
+    table="ProcessUnit",
 )
 
 # ---------------------------------------------------------------------------
@@ -136,7 +136,7 @@ else:
     try:
         flat_units = list_process_units(site_id=selected_site_id)
     except APIError as e:
-        st.error(f"Cannot load units: {e.message}")
+        st.error(explain(e, action="loaded"))
         flat_units = []
 
     if flat_units:
@@ -164,6 +164,6 @@ else:
                     "Description": u.get("description") or "",
                 }
             )
-        st.dataframe(in_words(pd.DataFrame(rows)), use_container_width=True, hide_index=True)
+        st.dataframe(in_words(pd.DataFrame(rows)), width="stretch", hide_index=True)
     else:
         st.info("No process units defined for this site yet.")

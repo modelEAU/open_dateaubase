@@ -66,13 +66,13 @@ except APIError as e:
     st.stop()
 
 st.subheader("Sampling points")
-st.dataframe(in_words(pd.DataFrame(sampling_points)), use_container_width=True, hide_index=True)
+st.dataframe(in_words(pd.DataFrame(sampling_points)), width="stretch", hide_index=True)
 st.subheader("Channels")
 st.caption(
     "The campaign's collaborators read these channels on Campaign Data, inside the campaign's dates. "
     "They also read the lab results of its samples, which need no list."
 )
-st.dataframe(in_words(pd.DataFrame(channels)), use_container_width=True, hide_index=True)
+st.dataframe(in_words(pd.DataFrame(channels)), width="stretch", hide_index=True)
 
 # Collaborators are listed to campaign admins only; anyone else gets a refusal.
 try:
@@ -81,7 +81,7 @@ except APIError:
     st.stop()
 
 st.subheader("Collaborators")
-st.dataframe(in_words(pd.DataFrame(collaborators)), use_container_width=True, hide_index=True)
+st.dataframe(in_words(pd.DataFrame(collaborators)), width="stretch", hide_index=True)
 
 if org_role() == "admin":
     people = {m["user_id"]: f"{m['full_name']} <{m['email']}> ({m['role']})" for m in list_org_members()}

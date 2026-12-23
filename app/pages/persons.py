@@ -20,6 +20,7 @@ from app.components.generic_crud import render_crud_page
 
 render_crud_page(
     title="Persons",
+    table="Person",
     pk_field="person_id",
     form_fields=get_form_fields("person"),
     list_fn=list_persons,

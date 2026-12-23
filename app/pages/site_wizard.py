@@ -23,7 +23,7 @@ from app.components.geo_utils import geojson_area_ha, geojson_bounds, normalize_
 from app.components.location_picker import render_location_picker
 from app.components.kind_select import kind_caption, kind_options
 from app.components.labels import NONE_LABEL
-from app.components.schema_registry import describe
+from app.components.schema_registry import describe, max_length
 from app.components.sheet_block import decode_text
 from app.components.wizard_helpers import (
     clear_wizard,
@@ -139,7 +139,12 @@ def _step_site(lookups: dict) -> None:
     kind_opts = kind_options(lookups["site_kinds"], "id")
     kind_labels = [NONE_LABEL] + [o["label"] for o in kind_opts]
 
-    st.text_input("Site name *", key=f"{_WIZ}_s0_name", help=describe("Site", "Name"))
+    st.text_input(
+        "Site name *",
+        key=f"{_WIZ}_s0_name",
+        max_chars=max_length("Site", "Name"),
+        help=describe("Site", "Name"),
+    )
     st.selectbox(
         "Site type",
         kind_labels,
@@ -150,6 +155,7 @@ def _step_site(lookups: dict) -> None:
     st.text_area(
         "Description",
         key=f"{_WIZ}_s0_description",
+        max_chars=max_length("Site", "Description") or 2000,
         help=describe("Site", "Description"),
     )
     st.markdown("#### Location")
@@ -182,11 +188,13 @@ def _step_site(lookups: dict) -> None:
         st.text_input(
             "Watershed name *",
             key=f"{_WIZ}_ws_new_name",
+            max_chars=max_length("Watershed", "Name"),
             help=describe("Watershed", "Name"),
         )
         st.text_area(
             "Description",
             key=f"{_WIZ}_ws_new_description",
+            max_chars=max_length("Watershed", "Description") or 2000,
             help=describe("Watershed", "Description"),
         )
         st.caption("Boundary (optional)")
@@ -260,7 +268,7 @@ def _step_process_units(lookups: dict) -> None:
     edited = st.data_editor(
         base_df,
         num_rows="dynamic",
-        use_container_width=True,
+        width="stretch",
         key=f"{_WIZ}_pu_editor",
         column_config={
             "Name": st.column_config.TextColumn("Name *", help=describe("ProcessUnit", "name")),
@@ -307,7 +315,7 @@ def _step_sampling_locations(_lookups: dict) -> None:
     edited = st.data_editor(
         base_df,
         num_rows="dynamic",
-        use_container_width=True,
+        width="stretch",
         key=f"{_WIZ}_sl_editor",
         column_config={
             "Name": st.column_config.TextColumn("Name *", help=describe("SamplingPoint", "sampling_point")),

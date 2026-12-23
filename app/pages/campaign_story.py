@@ -272,7 +272,7 @@ with lcol:
                     for s in ov["lab_series"]
                 ]),
                 hide_index=True,
-                use_container_width=True,
+                width="stretch",
             )
         else:
             st.caption("No lab series in this campaign.")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from html import escape
 from pathlib import Path
 
 _project_root = str(Path(__file__).resolve().parent.parent.parent)
@@ -21,30 +22,31 @@ from app.api_client import (
     list_units_lookup,
     update_binning_axis,
 )
-from app.components.schema_registry import describe
 from app.auth import is_platform_admin
-
-
+from app.components.generic_crud import confirm_delete_dialog, display_order, selected_row
+from app.components.problems import explain
+from app.components.schema_registry import describe, describe_table, max_length
+from app.components.wording import in_words
 
 st.title("Binning Axes")
 _read_only = not is_platform_admin()
+_intro = [describe_table("ValueBinningAxis")]
 if _read_only:
-    st.caption("Shared by every organization; only a platform admin can change it.")
+    _intro.append("Shared by every organization; only a platform admin can change it.")
+st.caption("\n\n".join(text for text in _intro if text))
 st.markdown(
-    """
-    Define the bin structure for spectral or distribution channels.
-    Each axis describes the measurement scale (e.g., wavelength 200–700 nm or particle size 0.5–500 µm).
-    Vector channels use one axis; matrix channels use two.
-    """
+    "Define the bin structure for spectral or distribution channels "
+    "(e.g., wavelength 200–700 nm or particle size 0.5–500 µm). "
+    "Vector channels use one axis; matrix channels use two."
 )
 
 # Load data
 try:
-    with st.spinner("Loading..."):
+    with st.spinner("Loading…"):
         axes = list_binning_axes()
         units = list_units_lookup()
 except APIError as e:
-    st.error(f"Cannot load data: {e.message}")
+    st.error(explain(e, action="loaded"))
     st.stop()
 
 unit_options = {u["unit_id"]: u["unit"] for u in units}
@@ -98,7 +100,11 @@ def _bins_from_editor(df: pd.DataFrame, mode: str) -> list[dict]:
         entry: dict = {"bin_index": i}
         for c in cols:
             v = vals[c]
-            entry[c] = float(v) if v is not None and not (isinstance(v, float) and pd.isna(v)) else None
+            entry[c] = (
+                float(v)
+                if v is not None and not (isinstance(v, float) and pd.isna(v))
+                else None
+            )
         bins.append(entry)
     return bins
 
@@ -112,67 +118,61 @@ def _bins_to_df(bins: list[dict], mode: str) -> pd.DataFrame:
     return pd.DataFrame(rows) if rows else _empty_bins_df(mode, 5)
 
 
-# Show axes table
-if axes:
-    df = pd.DataFrame(axes)
-    df_display = df[["name", "bin_kind", "unit_name", "number_of_bins", "description"]].copy()
-    df_display.columns = ["Name", "Bin Mode", "Unit", "Bins", "Description"]
-
-    event = st.dataframe(
-        df_display,
-        use_container_width=True,
-        hide_index=True,
-        on_select="rerun",
-        selection_mode="single-row",
-        key="axes_table",
-    )
-
-    selected_rows = event.selection.get("rows", [])
-    selected_axis_id = None
-    if selected_rows:
-        selected_idx = selected_rows[0]
-        if 0 <= selected_idx < len(df):
-            selected_axis_id = df.iloc[selected_idx]["value_binning_axis_id"]
-else:
-    selected_axis_id = None
-    st.info("No axes defined yet.")
-
-# Action buttons
-actions = st.container(horizontal=True)
-with actions:
-    if st.button("New Axis", type="primary", disabled=_read_only):
-        st.session_state["show_new_axis_dialog"] = True
-with actions:
-    edit_disabled = selected_axis_id is None
-    if st.button("Edit Axis", disabled=_read_only or edit_disabled):
-        st.session_state["show_edit_axis_dialog"] = True
-        st.session_state["axis_to_edit"] = selected_axis_id
-with actions:
-    delete_disabled = selected_axis_id is None
-    if st.button("Delete Axis", disabled=_read_only or delete_disabled, type="secondary"):
-        st.session_state["show_delete_confirm"] = True
-        st.session_state["axis_to_delete"] = selected_axis_id
+def _selection_rows(selection: object) -> list[int]:
+    if isinstance(selection, dict):
+        return list(selection.get("selection", {}).get("rows", []))
+    sel = getattr(selection, "selection", None)
+    if isinstance(sel, dict):
+        return list(sel.get("rows", []))
+    return list(getattr(sel, "rows", []) or [])
 
 
-@st.dialog("Define New Axis")
-def new_axis_dialog():
+def _clear_new_axis_bins() -> None:
+    for key in list(st.session_state.keys()):
+        if isinstance(key, str) and key.startswith("new_axis_bins_"):
+            del st.session_state[key]
+
+
+def _clear_edit_axis_bins() -> None:
+    for key in list(st.session_state.keys()):
+        if isinstance(key, str) and key.startswith("edit_axis_bins_"):
+            del st.session_state[key]
+
+
+def _handle_delete_axis(axis_id: int) -> bool:
+    try:
+        delete_binning_axis(axis_id)
+    except APIError as e:
+        st.error(explain(e, action="deleted"))
+        return False
+    st.toast("Binning axis deleted.")
+    return True
+
+
+@st.dialog("Define New Axis", width="large", on_dismiss=_clear_new_axis_bins)
+def new_axis_dialog() -> None:
     """Dialog for creating a new measurement axis."""
     name = st.text_input(
         "Name *",
         placeholder="e.g., UV-Vis 200-700nm 2nm",
-        help="Human-readable name identifying this axis configuration (e.g. 'S::CAN spectro::lyser UV-Vis')",
+        max_chars=max_length("ValueBinningAxis", "name"),
+        help=describe("ValueBinningAxis", "name")
+        or "Human-readable name identifying this axis configuration (e.g. 'S::CAN spectro::lyser UV-Vis')",
     )
     description = st.text_area(
         "Description",
         placeholder="Optional description",
-        help="Optional description of this axis",
+        max_chars=max_length("ValueBinningAxis", "description"),
+        help=describe("ValueBinningAxis", "description")
+        or "Optional description of this axis",
     )
 
     unit_id = st.selectbox(
         "Unit *",
         options=list(unit_options.keys()),
         format_func=lambda x: unit_options.get(x, "Unknown"),
-        help="Physical unit of the axis coordinates (e.g. nm, µm, m/s) — distinct from the measured value unit stored in Channel",
+        help=describe("ValueBinningAxis", "unit_id")
+        or "Physical unit of the axis coordinates (e.g. nm, µm, m/s) — distinct from the measured value unit stored in Channel",
     )
 
     st.markdown("### Bin Mode")
@@ -202,7 +202,7 @@ def new_axis_dialog():
         st.session_state[init_key],
         column_config=_editor_column_config(bin_kind),
         num_rows="dynamic",
-        use_container_width=True,
+        width="stretch",
         key=f"new_axis_editor_{bin_kind}",
     )
 
@@ -210,77 +210,72 @@ def new_axis_dialog():
     if bins:
         st.caption(f"{len(bins)} valid bin(s) ready to submit.")
 
-    st.markdown("---")
-    submit_col1, submit_col2 = st.columns([1, 1])
-    with submit_col1:
-        if st.button("Cancel"):
-            # Clear dialog state
-            for key in list(st.session_state.keys()):
-                if isinstance(key, str) and key.startswith("new_axis_bins_"):
-                    del st.session_state[key]
-            st.session_state["show_new_axis_dialog"] = False
-            st.rerun()
-    with submit_col2:
-        if st.button(
+    feedback = st.container()
+    col_submit, col_cancel = st.columns([1, 4])
+    with col_submit:
+        submitted = st.button(
             "Create Axis", type="primary", disabled=not (name and unit_id and bins)
-        ):
-            data = {
-                "name": name,
-                "description": description if description else None,
-                "unit_id": unit_id,
-                "bin_kind": bin_kind,
-                "bins": bins,
-            }
+        )
+    with col_cancel:
+        cancelled = st.button("Cancel")
+
+    if cancelled:
+        _clear_new_axis_bins()
+        st.rerun()
+    if submitted:
+        data = {
+            "name": name,
+            "description": description if description else None,
+            "unit_id": unit_id,
+            "bin_kind": bin_kind,
+            "bins": bins,
+        }
+        with feedback:
             try:
                 create_binning_axis(data)
-                st.success(f"Axis created with {len(bins)} bins!")
-                for key in list(st.session_state.keys()):
-                    if isinstance(key, str) and key.startswith("new_axis_bins_"):
-                        del st.session_state[key]
-                st.session_state["show_new_axis_dialog"] = False
-                st.rerun()
             except APIError as e:
-                st.error(f"Failed to create axis: {e.message}")
+                st.error(explain(e, action="created"))
+                return
+        st.toast(f"Binning axis created with {len(bins)} bins.")
+        _clear_new_axis_bins()
+        st.rerun()
 
 
-@st.dialog("Edit Axis")
-def edit_axis_dialog():
+@st.dialog("Edit Axis", width="large", on_dismiss=_clear_edit_axis_bins)
+def edit_axis_dialog(current: dict) -> None:
     """Dialog for editing an existing measurement axis."""
-    axis_id = st.session_state.get("axis_to_edit")
-    if axis_id is None:
-        st.error("No axis selected")
-        return
-
-    current = next((a for a in axes if a["value_binning_axis_id"] == axis_id), None)
-    if current is None:
-        st.error("Axis not found")
-        return
-
+    axis_id = current["value_binning_axis_id"]
     current_mode = current.get("bin_kind", "interval")
 
     name = st.text_input(
         "Name *",
         value=current["name"],
-        help="Human-readable name identifying this axis configuration (e.g. 'S::CAN spectro::lyser UV-Vis')",
+        max_chars=max_length("ValueBinningAxis", "name"),
+        help=describe("ValueBinningAxis", "name")
+        or "Human-readable name identifying this axis configuration (e.g. 'S::CAN spectro::lyser UV-Vis')",
     )
     description = st.text_area(
         "Description",
         value=current.get("description") or "",
-        help="Optional description of this axis",
+        max_chars=max_length("ValueBinningAxis", "description"),
+        help=describe("ValueBinningAxis", "description")
+        or "Optional description of this axis",
     )
 
+    unit_keys = list(unit_options.keys())
     unit_id = st.selectbox(
         "Unit *",
-        options=list(unit_options.keys()),
-        index=list(unit_options.keys()).index(current["unit_id"])
-        if current["unit_id"] in unit_options
-        else 0,
+        options=unit_keys,
+        index=unit_keys.index(current["unit_id"]) if current["unit_id"] in unit_options else 0,
         format_func=lambda x: unit_options.get(x, "Unknown"),
-        help="Physical unit of the axis coordinates (e.g. nm, µm, m/s) — distinct from the measured value unit stored in Channel",
+        help=describe("ValueBinningAxis", "unit_id")
+        or "Physical unit of the axis coordinates (e.g. nm, µm, m/s) — distinct from the measured value unit stored in Channel",
     )
 
     st.markdown("### Bins")
-    st.caption(f"Current bin mode: **{BIN_MODE_LABELS.get(current_mode, current_mode)}** — {current['number_of_bins']} bins")
+    st.caption(
+        f"Current bin mode: **{BIN_MODE_LABELS.get(current_mode, current_mode)}** — {current['number_of_bins']} bins"
+    )
     replace_bins = st.checkbox(
         "Replace bin definitions",
         help="Discard every bin on this axis and define the set again from scratch.",
@@ -297,7 +292,7 @@ def edit_axis_dialog():
             format_func=lambda x: BIN_MODE_LABELS[x],
             index=BIN_MODE_OPTIONS.index(current_mode),
             horizontal=True,
-            key="edit_bin_kind",
+            key=f"edit_bin_kind_{axis_id}",
         )
 
         # Load current bins to pre-populate the editor
@@ -309,7 +304,9 @@ def edit_axis_dialog():
                 if existing_bins and new_mode == current_mode:
                     st.session_state[edit_init_key] = _bins_to_df(existing_bins, new_mode)
                 else:
-                    st.session_state[edit_init_key] = _empty_bins_df(new_mode, current["number_of_bins"])
+                    st.session_state[edit_init_key] = _empty_bins_df(
+                        new_mode, current["number_of_bins"]
+                    )
             except APIError:
                 st.session_state[edit_init_key] = _empty_bins_df(new_mode, 10)
 
@@ -317,7 +314,7 @@ def edit_axis_dialog():
             st.session_state[edit_init_key],
             column_config=_editor_column_config(new_mode),
             num_rows="dynamic",
-            use_container_width=True,
+            width="stretch",
             key=f"edit_axis_editor_{axis_id}_{new_mode}",
         )
 
@@ -325,107 +322,116 @@ def edit_axis_dialog():
         if new_bins:
             st.caption(f"{len(new_bins)} valid bin(s) ready to submit.")
 
-    st.markdown("---")
-    submit_col1, submit_col2 = st.columns([1, 1])
-    with submit_col1:
-        if st.button("Cancel"):
-            for key in list(st.session_state.keys()):
-                if isinstance(key, str) and key.startswith(f"edit_axis_bins_{axis_id}"):
-                    del st.session_state[key]
-            st.session_state["show_edit_axis_dialog"] = False
-            st.session_state["axis_to_edit"] = None
-            st.rerun()
-    with submit_col2:
-        save_disabled = not name or (replace_bins and not new_bins)
-        if st.button("Save Changes", type="primary", disabled=save_disabled):
-            payload: dict = {}
-            if name != current["name"]:
-                payload["name"] = name
-            new_desc = description if description else None
-            if new_desc != current.get("description"):
-                payload["description"] = new_desc
-            if unit_id != current["unit_id"]:
-                payload["unit_id"] = unit_id
-            if replace_bins and new_bins is not None:
-                payload["bins"] = new_bins
-                payload["bin_kind"] = new_mode
+    feedback = st.container()
+    save_disabled = not name or (replace_bins and not new_bins)
+    col_submit, col_cancel = st.columns([1, 4])
+    with col_submit:
+        submitted = st.button("Save Changes", type="primary", disabled=save_disabled)
+    with col_cancel:
+        cancelled = st.button("Cancel")
 
+    if cancelled:
+        _clear_edit_axis_bins()
+        st.rerun()
+    if submitted:
+        payload: dict = {}
+        if name != current["name"]:
+            payload["name"] = name
+        new_desc = description if description else None
+        if new_desc != current.get("description"):
+            payload["description"] = new_desc
+        if unit_id != current["unit_id"]:
+            payload["unit_id"] = unit_id
+        if replace_bins and new_bins is not None:
+            payload["bins"] = new_bins
+            payload["bin_kind"] = new_mode
+
+        with feedback:
             if not payload:
                 st.info("No changes to save.")
                 return
-
             try:
                 update_binning_axis(axis_id, payload)
-                st.success("Axis updated successfully!")
-                for key in list(st.session_state.keys()):
-                    if isinstance(key, str) and key.startswith(f"edit_axis_bins_{axis_id}"):
-                        del st.session_state[key]
-                st.session_state["show_edit_axis_dialog"] = False
-                st.session_state["axis_to_edit"] = None
-                st.rerun()
             except APIError as e:
-                st.error(f"Failed to update axis: {e.message}")
+                st.error(explain(e, action="updated"))
+                return
+        st.toast("Binning axis updated.")
+        _clear_edit_axis_bins()
+        st.rerun()
 
 
-@st.dialog("Confirm Delete")
-def delete_confirm_dialog():
-    """Dialog for confirming axis deletion."""
-    axis_id = st.session_state.get("axis_to_delete")
-    if axis_id is None:
-        st.error("No axis selected")
-        return
+# Action toolbar
+actions = st.container(horizontal=True, vertical_alignment="center")
+with actions:
+    if not _read_only and st.button("New Axis", type="primary"):
+        new_axis_dialog()
 
-    axis = next((a for a in axes if a["value_binning_axis_id"] == axis_id), None)
-    axis_name = axis["name"] if axis else f"ID {axis_id}"
+# Show axes table
+selected_axis: dict | None = None
+if axes:
+    shown = display_order(axes, "value_binning_axis_id")
+    df = pd.DataFrame(shown)
+    df_display = df[["name", "bin_kind", "unit_name", "number_of_bins", "description"]].copy()
+    df_display.columns = ["Name", "Bin Mode", "Unit", "Bins", "Description"]
 
-    st.warning(
-        f"This will delete the axis '{axis_name}' and all its bins. "
-        "Channels using this axis will no longer work. Continue?"
+    event = st.dataframe(
+        df_display,
+        width="stretch",
+        hide_index=True,
+        on_select="rerun",
+        selection_mode="single-row",
+        key="axes_table",
     )
 
-    col1, col2 = st.columns([1, 1])
-    with col1:
-        if st.button("Cancel"):
-            st.session_state["show_delete_confirm"] = False
-            st.session_state["axis_to_delete"] = None
-            st.rerun()
-    with col2:
-        if st.button("Yes, Delete", type="primary"):
-            try:
-                delete_binning_axis(axis_id)
-                st.success(f"Axis '{axis_name}' deleted.")
-                st.session_state["show_delete_confirm"] = False
-                st.session_state["axis_to_delete"] = None
-                st.rerun()
-            except APIError as e:
-                if e.status_code == 400:
-                    st.error(f"Cannot delete: {e.message}")
-                else:
-                    st.error(f"Failed to delete: {e.message}")
+    selected_axis = selected_row(axes, "value_binning_axis_id", _selection_rows(event))
+else:
+    st.info("No axes defined yet.")
 
+item_label = str(selected_axis["name"]) if selected_axis else ""
+
+with actions:
+    btn_edit = (
+        not _read_only
+        and st.button("Edit Axis", disabled=selected_axis is None)
+    )
+    btn_del = (
+        not _read_only
+        and st.button("Delete Axis", disabled=selected_axis is None, type="secondary")
+    )
+    if axes:
+        note = f"Selected: {item_label or 'none'}"
+        st.markdown(
+            f'<div class="deau-stage-note">{escape(note)}</div>',
+            unsafe_allow_html=True,
+        )
+
+if btn_edit and selected_axis:
+    edit_axis_dialog(selected_axis)
+
+if btn_del and selected_axis:
+    confirm_delete_dialog(
+        title="Binning Axes",
+        item_label=item_label,
+        on_confirm=lambda: _handle_delete_axis(selected_axis["value_binning_axis_id"]),
+        singular="binning axis",
+        note="All bins on this axis will also be removed.",
+    )
 
 # Show detail panel when an axis is selected
-if selected_axis_id:
+if selected_axis:
+    selected_axis_id = selected_axis["value_binning_axis_id"]
     with st.expander("Bin Details", expanded=True):
         try:
             axis_detail = get_binning_axis(selected_axis_id)
             if axis_detail and axis_detail.get("bins"):
                 mode = axis_detail.get("bin_kind", "interval")
                 cols = ["bin_index"] + _bin_kind_columns(mode)
-                bins_df = pd.DataFrame(axis_detail["bins"])[cols]
-                st.dataframe(bins_df, use_container_width=True, hide_index=True)
-                st.caption(f"Total bins: {len(axis_detail['bins'])} — mode: {BIN_MODE_LABELS.get(mode, mode)}")
+                bins_df = pd.DataFrame(axis_detail["bins"]).reindex(columns=cols)
+                st.dataframe(in_words(bins_df), width="stretch", hide_index=True)
+                st.caption(
+                    f"Total bins: {len(axis_detail['bins'])} — mode: {BIN_MODE_LABELS.get(mode, mode)}"
+                )
             else:
                 st.info("No bin details available.")
         except APIError as e:
-            st.error(f"Failed to load axis details: {e.message}")
-
-# Render dialogs
-if st.session_state.get("show_new_axis_dialog"):
-    new_axis_dialog()
-
-if st.session_state.get("show_edit_axis_dialog"):
-    edit_axis_dialog()
-
-if st.session_state.get("show_delete_confirm"):
-    delete_confirm_dialog()
+            st.error(explain(e, action="loaded"))

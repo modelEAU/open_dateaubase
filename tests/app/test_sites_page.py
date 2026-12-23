@@ -59,6 +59,7 @@ def test_blank_name_never_reaches_the_api():
     with ExitStack() as stack:
         stack.enter_context(patch("app.api_client.list_site_kinds", return_value=[]))
         stack.enter_context(patch("app.api_client.list_sites", return_value=[]))
+        stack.enter_context(patch("app.api_client.list_watershed_lookup", return_value=[]))
         stack.enter_context(patch("app.api_client.create_site", create))
         at = AppTest.from_file(str(PAGE))
         at.session_state["sites_mode"] = "create"
