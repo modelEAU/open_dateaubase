@@ -40,7 +40,7 @@ INVITE = {
     "invite_id": 9,
     "org_id": 1,
     "role": "member",
-    "token": "tok-persist-123",
+    "token": "tok-111",
     "expires_at": "2026-10-21T00:00:00Z",
 }
 OWN_DATASET = {
@@ -218,21 +218,21 @@ def test_org_new_service_token_persists_in_dialog_across_reruns_until_dismissed(
             "service_token_id": 4,
             "label": "scada-sync",
             "created_at": "2026-01-01T00:00:00Z",
-            "token": "tok-once-xyz",
+            "token": "tok-222",
         },
     )
     at.run()
     at.text_input(key="org_token_label").input("scada-sync").run()
     at.button(key="org_token_create").click().run()
-    assert any(c.value == "tok-once-xyz" for c in at.code)
+    assert any(c.value == "tok-222" for c in at.code)
 
     # An incidental rerun must NOT make the one-time token disappear.
     at.run()
-    assert any(c.value == "tok-once-xyz" for c in at.code)
+    assert any(c.value == "tok-222" for c in at.code)
 
     # Clicking Done dismisses the dialog and clears the secret.
     at.button(key="org_secret_dialog_done").click().run()
-    assert not any(c.value == "tok-once-xyz" for c in at.code)
+    assert not any(c.value == "tok-222" for c in at.code)
 
 
 def test_org_new_invite_persists_in_dialog_across_reruns_until_dismissed():
@@ -244,13 +244,13 @@ def test_org_new_invite_persists_in_dialog_across_reruns_until_dismissed():
     )
     at.run()
     at.button(key="org_invite_create").click().run()
-    assert any("?invite=tok-persist-123" in c.value for c in at.code)
+    assert any("?invite=tok-111" in c.value for c in at.code)
 
     at.run()
-    assert any("?invite=tok-persist-123" in c.value for c in at.code)
+    assert any("?invite=tok-111" in c.value for c in at.code)
 
     at.button(key="org_secret_dialog_done").click().run()
-    assert not any("?invite=tok-persist-123" in c.value for c in at.code)
+    assert not any("?invite=tok-111" in c.value for c in at.code)
 
 
 # ---------------------------------------------------------------------------
