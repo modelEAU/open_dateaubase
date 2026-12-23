@@ -324,7 +324,7 @@ def _render_table() -> None:
             if selected_site:
                 confirm_delete_dialog(
                     title="Site",
-                    item_label=selected_site.get("name", str(selected_site["id"])),
+                    item_label=selected_site.get("name") or str(selected_site["id"]),
                     on_confirm=lambda: _delete(selected_site["id"]),
                 )
 

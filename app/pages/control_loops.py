@@ -113,7 +113,7 @@ def _params_df_from_json(raw: str | None) -> pd.DataFrame:
             parsed = None
         if isinstance(parsed, dict):
             for k, v in parsed.items():
-                val = json.dumps(v) if isinstance(v, (dict, list)) else str(v)
+                val = v if isinstance(v, str) else json.dumps(v)
                 rows.append({"Parameter": str(k), "Value": val})
     if not rows:
         return pd.DataFrame(
@@ -128,8 +128,8 @@ def _params_json_from_df(df: pd.DataFrame) -> str | None:
     for row in df.itertuples(index=False):
         key_raw = getattr(row, "Parameter", None)
         val_raw = getattr(row, "Value", None)
-        key = "" if key_raw is None or (isinstance(key_raw, float) and pd.isna(key_raw)) else str(key_raw).strip()
-        val_empty = val_raw is None or (isinstance(val_raw, float) and pd.isna(val_raw)) or str(val_raw).strip() == ""
+        key = "" if key_raw is None or bool(pd.isna(key_raw)) else str(key_raw).strip()
+        val_empty = val_raw is None or bool(pd.isna(val_raw)) or str(val_raw).strip() == ""
         if not key and val_empty:
             continue
         if not key:

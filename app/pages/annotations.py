@@ -156,7 +156,10 @@ def _annotation_fields() -> list[dict]:
             "required": False,
             "label": "Event",
             "options": event_options,
+            "create_only": True,
         },
+        "campaign_id": {"create_only": True},
+        "author_person_id": {"create_only": True},
     }
     fields: list[dict] = [
         {

@@ -46,8 +46,25 @@ def _contains_button_call(node: ast.AST) -> bool:
     return False
 
 
+def _assigned_button_vars(tree: ast.AST) -> set[str]:
+    """Variable names bound to st.button(...) / st.form_submit_button(...) results."""
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and _contains_button_call(node.value):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    names.add(target.id)
+    return names
+
+
+def _tests_button(test: ast.AST, button_vars: set[str]) -> bool:
+    if _contains_button_call(test):
+        return True
+    return any(isinstance(sub, ast.Name) and sub.id in button_vars for sub in ast.walk(test))
+
+
 def _find_direct_deletes(stmts: list[ast.stmt]) -> list[tuple[int, str]]:
-    """Find delete_* / handle_delete_* calls NOT nested inside confirm_delete_dialog."""
+    """Find delete_* / _delete / handle_delete_* calls NOT inside confirm_delete_dialog."""
     found: list[tuple[int, str]] = []
 
     def walk(node: ast.AST) -> None:
@@ -55,7 +72,7 @@ def _find_direct_deletes(stmts: list[ast.stmt]) -> list[tuple[int, str]]:
             name = _call_name(node)
             if name == "confirm_delete_dialog":
                 return  # delete callback passed into confirmation dialog is safe
-            if name.startswith(("delete_", "handle_delete_")):
+            if name == "_delete" or name.startswith(("delete_", "handle_delete_", "_handle_delete")):
                 found.append((node.lineno, name))
         for child in ast.iter_child_nodes(node):
             walk(child)
@@ -86,6 +103,7 @@ def test_no_unconfirmed_delete_in_page_button_handler() -> None:
     offenders: list[str] = []
     for path in sorted(PAGES_DIR.glob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        button_vars = _assigned_button_vars(tree)
         dialog_funcs = {
             node
             for node in ast.walk(tree)
@@ -99,7 +117,7 @@ def test_no_unconfirmed_delete_in_page_button_handler() -> None:
             node = stack.pop()
             if node in dialog_funcs:
                 continue
-            if isinstance(node, ast.If) and _contains_button_call(node.test):
+            if isinstance(node, ast.If) and _tests_button(node.test, button_vars):
                 for lineno, name in _find_direct_deletes(node.body):
                     offenders.append(f"{rel}:{lineno} calls {name}() directly inside button branch")
             stack.extend(ast.iter_child_nodes(node))

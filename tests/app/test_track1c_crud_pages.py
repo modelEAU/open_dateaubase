@@ -570,3 +570,30 @@ def test_no_track1c_page_uses_deprecated_use_container_width():
     for page_file in track1c_pages:
         src = (PAGES / page_file).read_text(encoding="utf-8")
         assert "use_container_width" not in src, f"{page_file} still uses use_container_width"
+
+
+def test_control_loop_tuning_json_preserves_booleans_and_nulls():
+    """Review fix: bool/null values round-trip as JSON types, not 'True'/'None' strings."""
+    import json
+
+    from app.pages.control_loops import _params_df_from_json, _params_json_from_df
+
+    original = {"Kp": 1.2, "anti_windup": True, "enabled": False, "Kd": None, "mode": "auto"}
+    df = _params_df_from_json(json.dumps(original))
+    round_tripped = _params_json_from_df(df)
+    assert round_tripped is not None
+    assert json.loads(round_tripped) == original
+
+
+@pytest.mark.usefixtures("select_first_row")
+def test_annotation_edit_hides_create_only_fields(api):
+    """Review fix: Campaign, Event, and Author person are create_only (not silently dropped on Edit)."""
+    _annotations(api)
+    at = _page("annotations").run()
+    assert not at.exception
+    _click(at, "Edit")
+    assert not at.exception
+    labels = {sb.label for sb in at.selectbox}
+    assert "Annotation type *" in labels
+    for forbidden in ("Channel *", "Channel", "Campaign", "Event", "Author person"):
+        assert forbidden not in labels, f"Edit Annotation should not expose immutable {forbidden!r}"

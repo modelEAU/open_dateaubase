@@ -10,7 +10,7 @@ import streamlit as st
 from streamlit_folium import st_folium
 from streamlit_searchbox import st_searchbox
 
-from app.components.schema_registry import describe
+from app.components.schema_registry import describe, max_length
 
 _NOMINATIM_BASE = "https://nominatim.openstreetmap.org"
 _HEADERS = {"User-Agent": "open_datEAUbase/2.1.0 (water quality database)"}
@@ -243,13 +243,26 @@ def render_location_picker(
     # --- Address text fields ---
     col_c, col_p, col_co = st.columns(3)
     with col_c:
-        st.text_input("City", key=k_city, help=describe("Site", "city"))
+        st.text_input(
+            "City",
+            key=k_city,
+            help=describe("Site", "city"),
+            max_chars=max_length("Site", "city"),
+        )
     with col_p:
         st.text_input(
-            "Province / State", key=k_province, help=describe("Site", "province")
+            "Province / State",
+            key=k_province,
+            help=describe("Site", "province"),
+            max_chars=max_length("Site", "province"),
         )
     with col_co:
-        st.text_input("Country", key=k_country, help=describe("Site", "country"))
+        st.text_input(
+            "Country",
+            key=k_country,
+            help=describe("Site", "country"),
+            max_chars=max_length("Site", "country"),
+        )
 
     return {
         "lat_wgs84": st.session_state[k_lat],

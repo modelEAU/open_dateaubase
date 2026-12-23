@@ -186,7 +186,7 @@ def render_form_field(
             label,
             value=float(value) if value is not None else None,
             step=None,
-            format="%g",
+            format="%.10g",
             help=help_text,
         )
     elif field_type == "date":
