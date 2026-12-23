@@ -25,18 +25,22 @@ from app.api_client import (
 )
 from app.components.form_dialog import create_form_dialog, edit_form_dialog
 from app.components.form_specs import get_form_fields
+from app.components.generic_crud import confirm_delete_dialog, display_order, selected_row
 from app.components.id_format import record_frame
 from app.components.labels import ALL_LABEL
+from app.components.problems import explain
+from app.components.schema_registry import describe_table, max_length
 
 
 st.title("Signal Interfaces")
+st.caption(describe_table("SignalInterface"))
 
 # Load lookup data for dropdowns
 try:
     with st.spinner("Loading..."):
         das_lookup = list_das_lookup()
 except APIError as e:
-    st.error(f"Cannot load lookup data: {e.message}")
+    st.error(explain(e, action="loaded"))
     st.stop()
 
 # Prepare dropdown options
@@ -60,9 +64,9 @@ def _interface_fields() -> list[dict]:
 
 # Filter section
 st.markdown("### Filters")
-filter_col1, filter_col2 = st.columns([3, 9])
+filter_col, _ = st.columns([3, 9])
 
-with filter_col1:
+with filter_col:
     das_filter_options = [{"id": None, "label": ALL_LABEL}] + das_options
     selected_das_label = st.selectbox(
         "Data Acquisition System",
@@ -76,57 +80,59 @@ with filter_col1:
         None,
     )
 
-with filter_col2:
-    st.markdown("<br>", unsafe_allow_html=True)
-    apply_filters = st.button("Apply Filters", type="primary")
-
-# Load interfaces with filters
-if apply_filters or "signal_interfaces_loaded" not in st.session_state:
-    try:
-        with st.spinner("Loading signal interfaces..."):
-            interfaces_data = list_signal_interfaces(das_id=das_id_filter)
-            interfaces = (
-                interfaces_data.get("items", [])
-                if isinstance(interfaces_data, dict)
-                else interfaces_data
-            )
-            st.session_state.signal_interfaces_loaded = True
-            st.session_state.signal_interfaces = interfaces
-    except APIError as e:
-        st.error(f"Cannot load signal interfaces: {e.message}")
-        interfaces = []
-else:
-    interfaces = st.session_state.get("signal_interfaces", [])
+# Loaded on every run, so a write shows at once.
+try:
+    with st.spinner("Loading signal interfaces..."):
+        interfaces_data = list_signal_interfaces(das_id=das_id_filter)
+        interfaces = (
+            interfaces_data.get("items", [])
+            if isinstance(interfaces_data, dict)
+            else interfaces_data
+        )
+except APIError as e:
+    st.error(explain(e, action="loaded"))
+    st.stop()
 
 
 # Handler functions
 def handle_create(data: dict) -> bool:
     try:
         create_signal_interface(data)
-        st.success("Signal interface created successfully!")
-        return True
     except APIError as e:
-        st.error(f"Failed to create signal interface: {e.message}")
+        st.error(explain(e, action="created"))
         return False
+    st.toast("Signal interface created.")
+    return True
 
 
 def handle_update(si_id: int, data: dict) -> bool:
     try:
         update_signal_interface(si_id, data)
-        st.success("Signal interface updated successfully!")
-        return True
     except APIError as e:
-        st.error(f"Failed to update signal interface: {e.message}")
+        st.error(explain(e, action="updated"))
         return False
+    st.toast("Signal interface updated.")
+    return True
 
 
-def handle_delete(si_id: int) -> None:
+def handle_delete(si_id: int) -> bool:
     try:
         delete_signal_interface(si_id)
-        st.success("Signal interface deleted successfully!")
-        st.rerun()
     except APIError as e:
-        st.error(f"Failed to delete signal interface: {e.message}")
+        st.error(explain(e, action="deleted"))
+        return False
+    st.toast("Signal interface deleted.")
+    return True
+
+
+def _handle_create_port(si_id: int, data: dict) -> bool:
+    try:
+        create_signal_interface_port(si_id, data)
+    except APIError as e:
+        st.error(explain(e, action="created"))
+        return False
+    st.toast("Port created.")
+    return True
 
 
 # Action buttons
@@ -147,26 +153,21 @@ if "selected_signal_interface_id" not in st.session_state:
 # Display table
 selected_interface = None
 if interfaces:
-    df = pd.DataFrame(interfaces)
-    selected_indices = st.dataframe(
+    df = pd.DataFrame(display_order(interfaces, "signal_interface_id"))
+    selection = st.dataframe(
         record_frame(df, pk_field="signal_interface_id"),
-        use_container_width=True,
+        width="stretch",
         hide_index=True,
         on_select="rerun",
         selection_mode="single-row",
     )
-    if selected_indices and selected_indices.get("selection", {}).get("rows"):
-        row_idx = selected_indices["selection"]["rows"][0]
-        st.session_state.selected_signal_interface_id = df.iloc[row_idx][
-            "signal_interface_id"
-        ]
-        selected_interface = interfaces[row_idx]
-    else:
-        selected_interface = None
-        st.session_state.selected_signal_interface_id = None
+    rows = (selection or {}).get("selection", {}).get("rows", [])
+    selected_interface = selected_row(interfaces, "signal_interface_id", rows)
+    st.session_state.selected_signal_interface_id = (
+        selected_interface["signal_interface_id"] if selected_interface else None
+    )
 else:
     st.info("No signal interfaces found. Click 'New' to create one or adjust filters.")
-    selected_interface = None
 
 with actions:
     if st.button("Edit", disabled=selected_interface is None):
@@ -183,28 +184,31 @@ with actions:
 with actions:
     if st.button("Delete", disabled=selected_interface is None, type="secondary"):
         if selected_interface:
-            handle_delete(selected_interface["signal_interface_id"])
+            confirm_delete_dialog(
+                title="Signal Interfaces",
+                item_label=selected_interface.get("name")
+                or str(selected_interface["signal_interface_id"]),
+                on_confirm=lambda: handle_delete(selected_interface["signal_interface_id"]),
+            )
 
 # Detail panel when interface is selected
 if selected_interface:
-    st.markdown("---")
+    st.divider()
     st.subheader(f"Interface: {selected_interface.get('name', '')}")
 
     si_id = selected_interface["signal_interface_id"]
 
-    tab_ports, tab_channels, tab_wiring = st.tabs(
-        ["Ports", "Channels", "Wiring History"]
-    )
+    tab_ports, tab_channels = st.tabs(["Ports", "Channels"])
 
     with tab_ports:
         try:
             ports = list_signal_interface_ports(si_id)
         except APIError as e:
-            st.error(f"Failed to load ports: {e.message}")
+            st.error(explain(e, action="loaded"))
             ports = []
 
         if ports:
-            st.dataframe(record_frame(pd.DataFrame(ports)), use_container_width=True)
+            st.dataframe(record_frame(pd.DataFrame(ports)), width="stretch")
         else:
             st.info("No ports configured for this interface.")
 
@@ -216,6 +220,7 @@ if selected_interface:
                         "label": "Port Identifier",
                         "type": "text",
                         "required": True,
+                        "max_length": max_length("SignalInterfacePort", "port_identifier"),
                         "help": "Identifier used by the interface (e.g. 'slot6/Ch0', 'COM2', 'ProbeA')",
                     },
                     {
@@ -223,6 +228,7 @@ if selected_interface:
                         "label": "Description",
                         "type": "text",
                         "required": False,
+                        "max_length": max_length("SignalInterfacePort", "description"),
                         "help": "Free-text notes about this port",
                     },
                 ],
@@ -234,21 +240,8 @@ if selected_interface:
         try:
             channels = list_channels_for_interface(si_id)
             if channels:
-                st.dataframe(record_frame(pd.DataFrame(channels)), use_container_width=True)
+                st.dataframe(record_frame(pd.DataFrame(channels)), width="stretch")
             else:
                 st.info("No channels configured for this interface.")
         except APIError as e:
-            st.error(f"Failed to load channels: {e.message}")
-
-    with tab_wiring:
-        st.info("Wiring history view is not yet available.")
-
-
-def _handle_create_port(si_id: int, data: dict) -> bool:
-    try:
-        create_signal_interface_port(si_id, data)
-        st.success("Port created successfully!")
-        return True
-    except APIError as e:
-        st.error(f"Failed to create port: {e.message}")
-        return False
+            st.error(explain(e, action="loaded"))
