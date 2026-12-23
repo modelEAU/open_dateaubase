@@ -32,6 +32,7 @@ from functools import lru_cache
 
 from pydantic import BaseModel
 
+from open_dateaubase.datetime_utils import UtcDatetime
 from open_dateaubase.ingestion_schemas import (
     LabIngestRequest,
     LabMeasurementItem,
@@ -41,6 +42,55 @@ from open_dateaubase.ingestion_schemas import (
     ValueItem,
 )
 from app.components.schema_registry import load_table
+
+try:
+    from api.v1.schemas.calibration import CalibrationReadingIn, ReferenceIn
+    from api.v1.schemas.events import EventIn
+except ImportError:  # pragma: no cover - slim app image without api/ copied
+
+    class EventIn(BaseModel):  # type: ignore[no-redef]
+        event_kind_id: int
+        is_instantaneous: bool = False
+        start_datetime: UtcDatetime
+        end_datetime: UtcDatetime | None = None
+        performed_by_person_id: int | None = None
+        notes: str | None = None
+        channel_id: int | None = None
+        equipment_id: int | None = None
+        signal_interface_id: int | None = None
+        data_acquisition_system_id: int | None = None
+        sampling_point_id: int | None = None
+        process_unit_id: int | None = None
+        site_id: int | None = None
+        campaign_id: int | None = None
+
+    class ReferenceIn(BaseModel):  # type: ignore[no-redef]
+        parameter_id: int
+        unit_id: int
+        value: float
+        lot: str | None = None
+        certificate_date: UtcDatetime | None = None
+        sampling_point_id: int | None = None
+        equipment_id: int | None = None
+        laboratory_id: int | None = None
+
+    class CalibrationReadingIn(BaseModel):  # type: ignore[no-redef]
+        channel_id: int
+        reference_observation_id: int | None = None
+        reference: ReferenceIn | None = None
+        as_found_value: float
+        as_left_value: float | None = None
+        raw_signal: float | None = None
+        raw_signal_unit_id: int | None = None
+
+
+class CalibrationQaFields(BaseModel):
+    """Optional worksheet QA fields computed or recorded on calibration sheets."""
+
+    drift_pct: float | None = None
+    upper_limit: float | None = None
+    lower_limit: float | None = None
+
 
 #: The lab vocabulary's five activity groups, in render order.
 GROUPS = (
@@ -53,6 +103,12 @@ GROUPS = (
 
 #: The sensor vocabulary's groups: a channel, and the points on it.
 SENSOR_GROUPS = ("The channel", "The point")
+
+#: The event / logbook vocabulary's groups.
+EVENT_GROUPS = ("When & what", "The target", "Who & notes")
+
+#: The sensor calibration worksheet vocabulary's groups.
+CALIBRATION_GROUPS = ("The event", "The reading", "The reference", "Worksheet QA")
 
 #: The measurement-scoped fields composing a group's identity, settable per
 #: group independently of every other group.
@@ -74,12 +130,37 @@ SENSOR_IDENTITY_KEYS = (
     "channel.signal_interface_name",
 )
 
+#: Exclusive-arc target keys + event kind identifying a logbook/maintenance event.
+EVENT_TARGET_ARC_KEYS = (
+    "event.equipment_id",
+    "event.channel_id",
+    "event.sampling_point_id",
+    "event.process_unit_id",
+    "event.site_id",
+    "event.campaign_id",
+    "event.signal_interface_id",
+    "event.data_acquisition_system_id",
+)
+
+EVENT_IDENTITY_KEYS = ("event.event_kind_id", *EVENT_TARGET_ARC_KEYS)
+
+#: Sensor calibration identity keys: channel / equipment and event kind.
+CALIBRATION_IDENTITY_KEYS = (
+    "reading.channel_id",
+    "event.equipment_id",
+    "event.event_kind_id",
+)
+
 _FALLBACK_GROUP = {
     "batch": "The batch",
     "sample": "The sample",
     "measurement": "The measurement",
     "channel": "The channel",
     "point": "The point",
+    "event": "When & what",
+    "reading": "The reading",
+    "reference": "The reference",
+    "qa": "Worksheet QA",
 }
 
 
@@ -141,9 +222,13 @@ class CatalogueSource:
 
     ``table`` is the YAML dictionary table the model's fields bind to by name;
     ``field_tables`` overrides it per field for models whose fields span
-    several tables; ``exclude`` lists page-managed fields the user never maps.
+    several tables; ``field_columns`` maps payload field names to YAML column
+    names when they differ (e.g. ``start_datetime`` -> ``EventDateTimeStart``);
+    ``exclude`` lists page-managed fields the user never maps.
     ``name_lookups`` marks fields the *server* resolves by name: they pick from
     a table like any foreign key, but the payload carries the name.
+    ``default_group`` overrides the activity group when a model is reused across
+    vocabularies with different group layouts (e.g. ``EventIn`` in calibration).
     """
 
     model: type[BaseModel]
@@ -151,8 +236,10 @@ class CatalogueSource:
     scope: str
     table: str | None
     field_tables: dict[str, str] = dataclass_field(default_factory=dict)
+    field_columns: dict[str, str] = dataclass_field(default_factory=dict)
     exclude: frozenset[str] = frozenset()
     name_lookups: dict[str, str] = dataclass_field(default_factory=dict)
+    default_group: str | None = None
 
 
 _MEASUREMENT_TABLES = {
@@ -168,6 +255,20 @@ _MEASUREMENT_TABLES = {
     "replicate": "LabAnalysis",
     "quality_code_id": "LabAnalysis",
     "notes": "LabAnalysis",
+}
+
+_EVENT_COLUMNS = {
+    "start_datetime": "EventDateTimeStart",
+    "end_datetime": "EventDateTimeEnd",
+}
+
+_REFERENCE_TABLES = {
+    "parameter_id": "AnalysisSeries",
+    "unit_id": "AnalysisSeries",
+    "value": "Value",
+    "sampling_point_id": "Sample",
+    "equipment_id": "LabAnalysis",
+    "laboratory_id": "LabAnalysis",
 }
 
 _SOURCES = (
@@ -252,6 +353,64 @@ _SENSOR_SOURCES = (
     ),
 )
 
+#: Logbook / Maintenance Events: one row per discrete operational Event.
+_EVENT_SOURCES = (
+    CatalogueSource(
+        model=EventIn,
+        namespace="event",
+        scope="row",
+        table="Event",
+        field_columns=_EVENT_COLUMNS,
+    ),
+)
+
+#: Sensor Calibration Worksheets: Event timing + CalibrationReading + optional
+#: Reference + optional worksheet QA fields (drift %, upper/lower limits).
+_CALIBRATION_SOURCES = (
+    CatalogueSource(
+        model=EventIn,
+        namespace="event",
+        scope="row",
+        table="Event",
+        field_columns=_EVENT_COLUMNS,
+        exclude=frozenset(
+            {
+                "is_instantaneous",
+                "signal_interface_id",
+                "data_acquisition_system_id",
+                "sampling_point_id",
+                "process_unit_id",
+                "site_id",
+                "campaign_id",
+            }
+        ),
+        default_group="The event",
+    ),
+    CatalogueSource(
+        model=CalibrationReadingIn,
+        namespace="reading",
+        scope="measurement",
+        table="CalibrationReading",
+        exclude=frozenset({"reference"}),
+        default_group="The reading",
+    ),
+    CatalogueSource(
+        model=ReferenceIn,
+        namespace="reference",
+        scope="measurement",
+        table=None,
+        field_tables=_REFERENCE_TABLES,
+        default_group="The reference",
+    ),
+    CatalogueSource(
+        model=CalibrationQaFields,
+        namespace="qa",
+        scope="measurement",
+        table=None,
+        default_group="Worksheet QA",
+    ),
+)
+
 #: The only presentation the schemas cannot provide: plain-language label and
 #: activity group, per catalogue key. A field absent from this map still
 #: appears, with a humanized label and its namespace's fallback group.
@@ -296,18 +455,57 @@ _PRESENTATION: dict[str, tuple[str, str]] = {
     "point.timestamp": ("Timestamp", "The point"),
     "point.value": ("Reading", "The point"),
     "point.quality_code": ("Quality flag", "The point"),
+    # Event / Logbook fields
+    "event.event_kind_id": ("Event kind", "When & what"),
+    "event.start_datetime": ("Start date/time", "When & what"),
+    "event.end_datetime": ("End date/time", "When & what"),
+    "event.is_instantaneous": ("Instantaneous event", "When & what"),
+    "event.equipment_id": ("Equipment", "The target"),
+    "event.channel_id": ("Channel", "The target"),
+    "event.sampling_point_id": ("Sampling location", "The target"),
+    "event.process_unit_id": ("Process unit", "The target"),
+    "event.site_id": ("Site", "The target"),
+    "event.campaign_id": ("Campaign", "The target"),
+    "event.signal_interface_id": ("Signal interface", "The target"),
+    "event.data_acquisition_system_id": ("Data acquisition system", "The target"),
+    "event.performed_by_person_id": ("Performed by", "Who & notes"),
+    "event.notes": ("Event notes", "Who & notes"),
+    # Calibration Reading fields
+    "reading.channel_id": ("Channel", "The reading"),
+    "reading.as_found_value": ("As-found value (Before)", "The reading"),
+    "reading.as_left_value": ("As-left value (After)", "The reading"),
+    "reading.raw_signal": ("Raw signal", "The reading"),
+    "reading.raw_signal_unit_id": ("Raw signal unit", "The reading"),
+    "reading.reference_observation_id": ("Reference observation", "The reading"),
+    # Optional Reference fields
+    "reference.value": ("Reference value", "The reference"),
+    "reference.lot": ("Standard lot", "The reference"),
+    "reference.certificate_date": ("Certificate date", "The reference"),
+    "reference.parameter_id": ("Reference parameter", "The reference"),
+    "reference.unit_id": ("Reference unit", "The reference"),
+    "reference.sampling_point_id": ("Reference sampling location", "The reference"),
+    "reference.equipment_id": ("Reference instrument", "The reference"),
+    "reference.laboratory_id": ("Reference laboratory", "The reference"),
+    # Optional Worksheet QA fields
+    "qa.drift_pct": ("Drift (% diff)", "Worksheet QA"),
+    "qa.upper_limit": ("Upper QA limit", "Worksheet QA"),
+    "qa.lower_limit": ("Lower QA limit", "Worksheet QA"),
 }
 
 #: Required only conditionally in the payload (a new experiment needs them),
 #: but unconditionally required from the user's point of view.
 _REQUIRED_OVERRIDES = {"batch.name", "batch.experiment_datetime"}
 
-#: Required in their own request shape, but the two sensor shapes are mutually
-#: exclusive: which set a group needs is a per-group rule the builder applies.
+#: Required in their own request shape, but mutually exclusive or optional as a
+#: group: the domain builder enforces conditional presence.
 _OPTIONAL_OVERRIDES = {
     "channel.tag",
     "channel.equipment_name",
     "channel.signal_interface_name",
+    # A calibration reading may omit its reference altogether (e.g. cleaning before/after)
+    "reference.parameter_id",
+    "reference.unit_id",
+    "reference.value",
 }
 
 
@@ -319,6 +517,8 @@ def _value_type(annotation) -> str:
         annotation = typing.get_args(annotation)[0]
     if annotation is dt.datetime:
         return "datetime"
+    if annotation is bool:
+        return "boolean"
     if annotation is int:
         return "integer"
     if annotation is float:
@@ -342,8 +542,16 @@ def _column(table: str, field_name: str):
         meta = load_table(table)
     except (FileNotFoundError, KeyError):
         return None
-    want = field_name.replace("_", "")
-    return next((c for c in meta.columns if c.field.replace("_", "") == want), None)
+    want = field_name.replace("_", "").lower()
+    return next(
+        (
+            c
+            for c in meta.columns
+            if c.field.replace("_", "").lower() == want
+            or c.name.replace("_", "").lower() == want
+        ),
+        None,
+    )
 
 
 #: What each kind of import is made of, beyond the payload models themselves.
@@ -362,6 +570,20 @@ _KINDS = {
         identity_keys=SENSOR_IDENTITY_KEYS,
         satisfied_by={},
     ),
+    "event": dict(
+        sources=_EVENT_SOURCES,
+        groups=EVENT_GROUPS,
+        value_key="event.event_kind_id",
+        identity_keys=EVENT_IDENTITY_KEYS,
+        satisfied_by={},
+    ),
+    "calibration": dict(
+        sources=_CALIBRATION_SOURCES,
+        groups=CALIBRATION_GROUPS,
+        value_key="reading.as_found_value",
+        identity_keys=CALIBRATION_IDENTITY_KEYS,
+        satisfied_by={},
+    ),
 }
 
 
@@ -370,6 +592,8 @@ def build_catalogue(sources=_SOURCES, **kind) -> Catalogue:
 
     Fields come out grouped by activity, in the kind's group order.
     """
+    groups = tuple(kind.pop("groups", GROUPS))
+    order = {group: i for i, group in enumerate(groups)}
     fields: list[FieldMeta] = []
     for src in sources:
         for name, model_field in src.model.model_fields.items():
@@ -377,10 +601,13 @@ def build_catalogue(sources=_SOURCES, **kind) -> Catalogue:
                 continue
             key = f"{src.namespace}.{name}"
             table = src.field_tables.get(name, src.table)
-            col = _column(table, name) if table else None
+            col_name = src.field_columns.get(name, name)
+            col = _column(table, col_name) if table else None
             label, group = _PRESENTATION.get(
-                key, (_humanize(name), _FALLBACK_GROUP[src.namespace])
+                key, (_humanize(name), src.default_group or _FALLBACK_GROUP[src.namespace])
             )
+            if src.default_group and group not in order:
+                group = src.default_group
             by_name = src.name_lookups.get(name)
             required = model_field.is_required() or key in _REQUIRED_OVERRIDES
             fields.append(
@@ -397,14 +624,16 @@ def build_catalogue(sources=_SOURCES, **kind) -> Catalogue:
                     emits="name" if by_name else "id",
                 )
             )
-    groups = tuple(kind.pop("groups", GROUPS))
-    order = {group: i for i, group in enumerate(groups)}
     fields.sort(key=lambda f: order[f.group])  # stable: declaration order within a group
     return Catalogue(tuple(fields), groups=groups, **kind)
 
 
 @lru_cache(maxsize=len(_KINDS))
 def _catalogue(kind: str) -> Catalogue:
+    if kind not in _KINDS:
+        raise ValueError(
+            f"Unknown target kind {kind!r}; expected one of: {', '.join(sorted(_KINDS))}."
+        )
     return build_catalogue(**_KINDS[kind])
 
 
@@ -416,3 +645,28 @@ def catalogue(kind: str = "lab") -> Catalogue:
     defaulted argument would not.
     """
     return _catalogue(kind)
+
+
+def lab_catalogue() -> Catalogue:
+    """Catalogue for laboratory sample + measurement sheets."""
+    return _catalogue("lab")
+
+
+def sensor_catalogue() -> Catalogue:
+    """Catalogue for continuous sensor time-series sheets."""
+    return _catalogue("sensor")
+
+
+def event_catalogue() -> Catalogue:
+    """Catalogue for logbook / maintenance event sheets."""
+    return _catalogue("event")
+
+
+def calibration_catalogue() -> Catalogue:
+    """Catalogue for sensor calibration / cleaning / validation worksheets."""
+    return _catalogue("calibration")
+
+
+def catalogue_for(target_kind: str) -> Catalogue:
+    """Unified accessor returning the catalogue for ``lab``, ``sensor``, ``event``, or ``calibration``."""
+    return _catalogue(target_kind)
