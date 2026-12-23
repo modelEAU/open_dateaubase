@@ -1,5 +1,5 @@
-"""AppTest coverage for the campaign wizard page (Batch 6 multi-site UX + the
-deployment-step rerun bug).
+"""AppTest coverage for the campaign wizard page (multi-site UX, multi-equipment
+deployments, deduplicated site blocks, and the deployment-step rerun bug).
 
 The page does `from app.api_client import …`, and AppTest.from_file re-execs the
 script per run, so the lookups are patched on `app.api_client.*`.
@@ -21,7 +21,10 @@ _SITES = [{"site_id": 1, "name": "Site A"}, {"site_id": 2, "name": "Site B"}]
 _KINDS = [{"campaign_kind_id": 1, "name": "Experiment"}]
 _PERSONS = [{"person_id": 1, "id": 1, "label": "Alice Smith"}]
 _PERSON_ROLES = [{"person_role_id": 1, "name": "MSc", "description": "Master of Science student"}]
-_EQUIP = [{"equipment_id": 5, "identifier": "EQ5"}]
+_EQUIP = [
+    {"equipment_id": 5, "identifier": "EQ5"},
+    {"equipment_id": 6, "identifier": "EQ6"},
+]
 _SLS = {
     1: [{"id": 10, "name": "Inlet"}, {"id": 11, "name": "Outlet"}],
     2: [{"id": 20, "name": "Lab tap"}],
@@ -39,20 +42,26 @@ def _patches(stack: ExitStack) -> None:
     )
 
 
-def test_add_another_site_renders_a_second_block():
+def test_add_another_site_renders_a_second_block_with_distinct_site():
     with ExitStack() as stack:
         _patches(stack)
         at = AppTest.from_file(PAGE)
         at.session_state["cmp_wiz_step"] = 1
         at.run()
         assert len(at.selectbox) == 1  # one site picker
+        assert at.selectbox[0].value == "Site A"
         at.button(key="cmp_wiz_s1_add_site").click().run()
         assert len(at.selectbox) == 2  # second site block added
+        # Deduplicated: second block automatically gets Site B, not a duplicate Site A
+        assert {sb.value for sb in at.selectbox} == {"Site A", "Site B"}
+        # All sites are now added, so "Add another site" is no longer offered
+        assert not any(b.key == "cmp_wiz_s1_add_site" for b in at.button)
 
 
 def test_equipment_selection_keeps_sampling_locations():
-    """The reported bug: selecting an equipment reran the page and blanked the
-    sampling-location list ('No sampling locations selected')."""
+    """The reported bug: selecting equipment reran the page and blanked the
+    sampling-location list ('No sampling locations selected'). Also verifies
+    multi-equipment selection and exclusion from other sampling points."""
     with ExitStack() as stack:
         _patches(stack)
         at = AppTest.from_file(PAGE)
@@ -63,19 +72,22 @@ def test_equipment_selection_keeps_sampling_locations():
             "cmp_wiz_s1_sls_0": ["Inlet", "Outlet"],
         }
         at.run()
-        eq_selects = [s for s in at.selectbox if "Equipment at" in s.label]
-        assert len(eq_selects) == 2
+        eq_picks = [m for m in at.multiselect if "Equipment at" in m.label]
+        assert len(eq_picks) == 2
 
-        # Select an equipment → triggers the rerun that used to blank the step.
-        eq_selects[0].select("EQ5").run()
+        # Select EQ5 at Inlet → triggers the rerun that used to blank the step.
+        eq_picks[0].select("EQ5").run()
 
-        eq_after = [s for s in at.selectbox if "Equipment at" in s.label]
+        eq_after = [m for m in at.multiselect if "Equipment at" in m.label]
         assert len(eq_after) == 2
         assert not any("No sampling locations selected" in i.value for i in at.info)
+        # EQ5 is now excluded from Outlet's options while EQ6 remains available
+        assert "EQ5" not in eq_after[1].options
+        assert "EQ6" in eq_after[1].options
 
 
 def test_multi_site_deployment_lists_both_sites():
-    """Two site blocks → equipment dropdowns for SLs from both sites."""
+    """Two site blocks → equipment multiselects for SLs from both sites."""
     with ExitStack() as stack:
         _patches(stack)
         at = AppTest.from_file(PAGE)
@@ -88,6 +100,6 @@ def test_multi_site_deployment_lists_both_sites():
             "cmp_wiz_s1_sls_1": ["Lab tap"],
         }
         at.run()
-        labels = [s.label for s in at.selectbox if "Equipment at" in s.label]
+        labels = [m.label for m in at.multiselect if "Equipment at" in m.label]
         assert any("Site A" in lab for lab in labels)
         assert any("Site B" in lab for lab in labels)

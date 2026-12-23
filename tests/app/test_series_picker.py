@@ -116,5 +116,13 @@ def test_one_panels_series_never_show_up_in_another(scopes):
     assert _step(at).session_state["_picked"] == []
 
 
+def test_create_form_uses_lab_series_copy():
+    """F43 — user-facing copy says 'lab series', not internal 'AnalysisSeries'."""
+    at = _open_create_form(_run())
+    captions = [c.value for c in at.caption]
+    assert any("lab series" in c.lower() for c in captions)
+    assert all("AnalysisSeries" not in c for c in captions)
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))

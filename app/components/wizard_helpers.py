@@ -5,13 +5,86 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import streamlit as st
+from streamlit.errors import StreamlitPageNotFoundError
+
+from app.components import theme
+from app.components.labels import NONE_LABEL
+
+_SUBMIT_KEYWORDS = ("confirm", "create", "submit", "move", "rewire")
+_DEFAULT_SENTINELS = {NONE_LABEL, "None", "Select existing", "Existing"}
+
+
+def render_page_link(path: str, label: str) -> None:
+    """Render a clickable ``st.page_link``; degrades gracefully in standalone AppTest."""
+    try:
+        st.page_link(path, label=label)
+    except StreamlitPageNotFoundError:
+        st.caption(f"{label} ({path})")
 
 
 def render_wizard_header(step: int, steps: list[str]) -> None:
-    fraction = step / max(len(steps) - 1, 1)
+    """Render step progress bar, visual step breadcrumbs, and active step heading."""
+    total = max(len(steps), 1)
+    clamped = min(max(step, 0), total - 1)
+    fraction = (clamped + 1) / total
     st.progress(fraction)
-    st.caption(f"Step {step + 1} / {len(steps)}: **{steps[step]}**")
-    st.markdown(f"## {steps[step]}")
+
+    crumbs = []
+    for idx, label in enumerate(steps):
+        kind = "done" if idx < clamped else ("focus" if idx == clamped else "todo")
+        crumbs.append(theme.mark(kind, f"{idx + 1}. {label}"))
+    st.markdown(" &nbsp;·&nbsp; ".join(crumbs), unsafe_allow_html=True)
+    st.caption(f"Step {clamped + 1} / {total}: **{steps[clamped]}**")
+    st.markdown(f"## {steps[clamped]}")
+
+
+def _is_nonempty_user_value(val: object) -> bool:
+    if val is None or val is False or val == 0 or val == 0.0:
+        return False
+    if isinstance(val, str):
+        stripped = val.strip()
+        return bool(stripped) and stripped not in _DEFAULT_SENTINELS
+    if isinstance(val, (list, tuple, set)):
+        return any(_is_nonempty_user_value(item) for item in val)
+    if isinstance(val, dict):
+        return any(_is_nonempty_user_value(v) for v in val.values())
+    return True
+
+
+def _wizard_is_dirty(
+    wiz_id: str,
+    step: int,
+    step_prefixes: dict[int, list[str]],
+) -> bool:
+    """Return True when the user has progressed past step 0 or entered data."""
+    if step > 0:
+        return True
+    snap_prefix = f"_{wiz_id}_snap_"
+    if any(
+        isinstance(k, str) and k.startswith(snap_prefix) and bool(v)
+        for k, v in st.session_state.items()
+    ):
+        return True
+    prefixes = step_prefixes.get(step, [])
+    for key, val in st.session_state.items():
+        if not isinstance(key, str) or not any(key.startswith(p) for p in prefixes):
+            continue
+        if key.endswith(("_kind", "_kind_idx", "_person_label", "_select", "_mode")):
+            continue
+        if _is_nonempty_user_value(val):
+            return True
+    return False
+
+
+@st.dialog("Cancel wizard?")
+def _confirm_cancel_dialog(wiz_id: str, on_cancel: Callable[[], None]) -> None:
+    st.write("Any unsaved entries in this wizard will be discarded.")
+    with st.container(horizontal=True):
+        if st.button("Keep editing", key=f"{wiz_id}_cancel_keep", type="secondary"):
+            st.rerun()
+        if st.button("Discard & cancel", key=f"{wiz_id}_cancel_confirm", type="secondary"):
+            on_cancel()
+            st.rerun()
 
 
 def nav(
@@ -23,20 +96,33 @@ def nav(
     on_next: Callable[[], list[str]],
     on_cancel: Callable[[], None],
     next_label: str | None = None,
+    is_dirty: bool | None = None,
+    show_spinner: bool | None = None,
+    spinner_text: str | None = None,
 ) -> None:
     """Render Cancel / Back / Next row and handle step transitions.
 
     Pass ``next_label`` to override the default ("Next" or "Confirm & Create")
     — useful when the wizard has a terminal Summary step that follows the
     review step, so the review step still reads "Confirm & Create".
+
+    When ``is_dirty`` is True (or auto-detected from step > 0 / entered state),
+    clicking Cancel opens a confirmation dialog instead of silently wiping
+    progress. Submit steps wrap ``on_next()`` in ``st.spinner(...)``, and any
+    returned validation errors render full-width above the action buttons.
     """
+    error_box = st.container()
     st.divider()
     col_cancel, col_back, _, col_next = st.columns([1, 1, 5, 2])
 
+    dirty = _wizard_is_dirty(wiz_id, step, step_prefixes) if is_dirty is None else is_dirty
     with col_cancel:
         if st.button("Cancel", key=f"{wiz_id}_cancel_{step}"):
-            on_cancel()
-            st.rerun()
+            if dirty:
+                _confirm_cancel_dialog(wiz_id, on_cancel)
+            else:
+                on_cancel()
+                st.rerun()
 
     with col_back:
         if st.button("Back", key=f"{wiz_id}_back_{step}", disabled=step == 0):
@@ -47,16 +133,29 @@ def nav(
     with col_next:
         is_last = step == len(steps) - 1
         label = next_label or ("Confirm & Create" if is_last else "Next")
-        if st.button(label, key=f"{wiz_id}_next_{step}", type="primary"):
+        use_spinner = (
+            show_spinner
+            if show_spinner is not None
+            else (is_last or any(kw in label.lower() for kw in _SUBMIT_KEYWORDS))
+        )
+        clicked = st.button(label, key=f"{wiz_id}_next_{step}", type="primary")
+
+    if clicked:
+        if use_spinner:
+            with st.spinner(spinner_text or f"{label}…"):
+                errors = on_next()
+        else:
             errors = on_next()
-            if errors:
+
+        if errors:
+            with error_box:
                 for err in errors:
                     st.error(err)
-            elif not is_last:
-                _save_snapshot(wiz_id, step, step_prefixes)
-                st.session_state[f"{wiz_id}_step"] += 1
-                st.rerun()
-            # Last step: on_next handles toast + clear + rerun on success
+        elif not is_last:
+            _save_snapshot(wiz_id, step, step_prefixes)
+            st.session_state[f"{wiz_id}_step"] += 1
+            st.rerun()
+        # Last step: on_next handles toast + clear + rerun on success
 
 
 def restore_snapshot(wiz_id: str, step: int) -> None:
@@ -103,11 +202,14 @@ def render_wizard_result(
     created: list[dict],
     errors: list[str],
     on_restart: Callable[[], None],
+    next_links: list[tuple[str, str]] | None = None,
+    restart_label: str = "Create another",
 ) -> None:
     """Render the terminal "Summary" step of a wizard.
 
     Shows a success/partial/failure banner, lists everything that was created
-    (with optional details), lists any errors, and offers a "Create another"
+    (with optional details), lists any errors, renders clickable ``next_links``
+    to related pages / next workflow stages, and offers a "Create another"
     button that calls ``on_restart`` (typically ``clear_wizard``) and reruns.
 
     ``created`` items should be ``{"label": str, "detail": str | None}`` dicts;
@@ -139,24 +241,22 @@ def render_wizard_result(
             st.error(err)
 
     st.divider()
-    col_restart, col_done = st.columns(2)
-    with col_restart:
-        if st.button(
-            "Create another",
-            key=f"{wiz_id}_summary_restart",
-            type="primary",
-            width="stretch",
-        ):
-            on_restart()
-            st.rerun()
-    with col_done:
-        if st.button(
-            "Done",
-            key=f"{wiz_id}_summary_done",
-            width="stretch",
-        ):
-            on_restart()
-            st.rerun()
+
+    if next_links:
+        st.markdown("### Where to go next")
+        with st.container(gap=None):
+            for path, label in next_links:
+                render_page_link(path, label=label)
+        st.write("")
+
+    if st.button(
+        restart_label,
+        key=f"{wiz_id}_summary_restart",
+        type="secondary" if next_links else "primary",
+        width="content",
+    ):
+        on_restart()
+        st.rerun()
 
 
 def resolve_id(label: str | None, opts: list[dict]) -> int | None:

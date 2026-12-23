@@ -23,6 +23,7 @@ from app.components.geo_utils import geojson_area_ha, geojson_bounds, normalize_
 from app.components.location_picker import render_location_picker
 from app.components.kind_select import kind_caption, kind_options
 from app.components.labels import NONE_LABEL
+from app.components.problems import explain
 from app.components.schema_registry import describe, max_length
 from app.components.sheet_block import decode_text
 from app.components.wizard_helpers import (
@@ -33,6 +34,7 @@ from app.components.wizard_helpers import (
     resolve_id,
     restore_snapshot,
 )
+from app.navigation import page
 
 def _validate_ws_geojson(raw: str) -> tuple[dict | None, str | None]:
     """Validate a watershed GeoJSON string. Returns (parsed, error)."""
@@ -124,7 +126,7 @@ def _load_lookups() -> dict | None:
             "watersheds": list_watersheds(),
         }
     except APIError as e:
-        st.error(f"Failed to load lookup data: {e.message}")
+        st.error(explain(e, action="loaded"))
         return None
 
 
@@ -242,6 +244,15 @@ def _step_site(lookups: dict) -> None:
                 errors.append("Watershed name is required when creating a new watershed.")
         return errors
 
+    is_dirty = bool(
+        (st.session_state.get(f"{_WIZ}_s0_name") or "").strip()
+        or (st.session_state.get(f"{_WIZ}_s0_description") or "").strip()
+        or st.session_state.get(f"{_WIZ}_s0_kind", NONE_LABEL) != NONE_LABEL
+        or st.session_state.get(f"{_WIZ}_ws_mode", "None") != "None"
+        or st.session_state.get(f"{_WIZ}_loc_lat_input")
+        or st.session_state.get(f"{_WIZ}_loc_lng_input")
+    )
+
     nav(
         wiz_id=_WIZ,
         step=0,
@@ -249,6 +260,7 @@ def _step_site(lookups: dict) -> None:
         step_prefixes=_STEP_PREFIXES,
         on_next=on_next,
         on_cancel=_cancel,
+        is_dirty=is_dirty,
     )
 
 
@@ -403,6 +415,8 @@ def _step_review(lookups: dict) -> None:
         on_next=on_next,
         on_cancel=_cancel,
         next_label="Confirm & Create",
+        show_spinner=True,
+        spinner_text="Creating site and locations…",
     )
 
 
@@ -413,6 +427,11 @@ def _step_summary(_lookups: dict) -> None:
         created=st.session_state.get(f"_{_WIZ}_created", []),
         errors=st.session_state.get(f"_{_WIZ}_errors", []),
         on_restart=lambda: clear_wizard(_WIZ),
+        next_links=[
+            (page("sites.py").path, "View Sites"),
+            (page("sampling_locations.py").path, "View Sampling Locations"),
+            (page("field_system_wizard.py").path, "Next: New Field System Wizard"),
+        ],
     )
 
 
@@ -453,7 +472,7 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
             watershed_id = ws["watershed_id"]
             created.append({"label": f"Watershed: {ws['name']}", "detail": f"id={watershed_id}"})
         except APIError as e:
-            errors.append(f"Watershed creation failed: {e.message}")
+            errors.append(f"Watershed: {explain(e, action='created')}")
             return created, errors
     elif ws_mode == "Select existing":
         ws_label = st.session_state.get(f"{_WIZ}_ws_select") or None
@@ -484,7 +503,7 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
         site_id: int = site["id"]
         created.append({"label": f"Site: {site['name']}", "detail": f"id={site_id}"})
     except APIError as e:
-        errors.append(f"Site creation failed: {e.message}")
+        errors.append(f"Site: {explain(e, action='created')}")
         return created, errors
 
     # 3. Create process units
@@ -508,7 +527,7 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
             pu_id_map[name] = pu["id"]
             created.append({"label": f"Process unit: {name}", "detail": f"id={pu['id']}"})
         except APIError as e:
-            errors.append(f"Process unit '{name}': {e.message}")
+            errors.append(f"Process unit '{name}': {explain(e, action='created')}")
 
     if errors:
         return created, errors
@@ -533,7 +552,7 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
             sl_id = sl.get("id") if isinstance(sl, dict) else None
             created.append({"label": f"Sampling location: {name}", "detail": f"id={sl_id}" if sl_id else None})
         except APIError as e:
-            errors.append(f"Sampling location '{name}': {e.message}")
+            errors.append(f"Sampling location '{name}': {explain(e, action='created')}")
 
     return created, errors
 

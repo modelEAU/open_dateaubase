@@ -28,13 +28,19 @@ import streamlit as st
 
 from app.api_client import APIError, list_model_parameters
 from app.components.ingest_common import (
-    HELP_PROCESSING,
+    MATRIX_PREVIEW_MAX_OBS,
     MODE_TAGGED,
+    SCALAR_PREVIEW_MAX_ROWS,
+    VECTOR_PREVIEW_MAX_OBS,
     build_matrix_observations_payload,
+    build_matrix_preview_df,
+    build_scalar_preview_df,
     build_scalar_values_payload,
     build_sensor_ingest_payload,
     build_vector_observations_payload,
+    build_vector_preview_df,
     ensure_state,
+    format_utc_preview,
     missing_hint as _missing_hint,
     parse_matrix_csv,
     parse_scalar_csv,
@@ -42,11 +48,11 @@ from app.components.ingest_common import (
     render_axis_select,
     render_channel_identity_header,
     render_csv_input_block,
-    render_processing_degree_select,
     sensor_provenance_name,
 )
 from app.components.kind_select import select_or_none
 from app.components.param_unit import units_for_parameter
+from app.components.problems import explain
 from app.components.schema_registry import describe
 from app.components.timezone_select import timezone_selector
 
@@ -196,7 +202,7 @@ def _submit_tabular_block(
             st.session_state[errors_key] = []
             st.session_state[last_raw_key] = ""
         except APIError as e:
-            st.error(f"Ingest failed: {e.message}")
+            st.error(explain(e, action="recorded"))
 
 
 # ---------------------------------------------------------------------------
@@ -217,7 +223,6 @@ def scalar_ingest_block(
 
     parameters_lookup = lookups["parameters"]
     units_lookup = lookups["units"]
-    processing_degrees_lookup = lookups["operation_kinds"]
     provenance_name = sensor_provenance_name(lookups)
 
     with st.container(border=True):
@@ -230,15 +235,7 @@ def scalar_ingest_block(
         parameter_name, unit_name = _parameter_unit_selects(
             key_prefix, parameters_lookup, units_lookup, identity["model_id"]
         )
-        col4, col5 = st.columns(2)
-        with col4:
-            st.markdown(f"**Data Provenance:** {provenance_name}")
-        with col5:
-            render_processing_degree_select(
-                key_prefix,
-                processing_degrees_lookup,
-                help_text=HELP_PROCESSING or "Auto-created if new channel",
-            )
+        st.markdown(f"**Data Provenance:** {provenance_name}")
 
     raw_csv = render_csv_input_block(
         key_prefix=key_prefix,
@@ -273,9 +270,12 @@ def scalar_ingest_block(
                 for err in st.session_state[errors_key]:
                     st.text(f"Row {err['row']}: {err['error']}")
         if st.session_state.get(parsed_key):
-            preview_df = pd.DataFrame(st.session_state[parsed_key][:20])
-            st.dataframe(preview_df, width="stretch")
-            st.caption(f"{len(st.session_state[parsed_key])} valid rows total. Showing first 20.")
+            rows = st.session_state[parsed_key]
+            preview_df = build_scalar_preview_df(rows, source_tz)
+            st.dataframe(preview_df, width="stretch", hide_index=True)
+            st.caption(
+                f"{len(rows)} valid rows total. Showing first {min(len(rows), SCALAR_PREVIEW_MAX_ROWS)}."
+            )
 
     st.markdown("---")
 
@@ -318,7 +318,6 @@ def vector_ingest_block(
     parameters_lookup = lookups["parameters"]
     units_lookup = lookups["units"]
     axes_lookup = lookups["binning_axes"]
-    processing_degrees_lookup = lookups["operation_kinds"]
     provenance_name = sensor_provenance_name(lookups)
 
     with st.container(border=True):
@@ -331,12 +330,10 @@ def vector_ingest_block(
         parameter_name, unit_name = _parameter_unit_selects(
             key_prefix, parameters_lookup, units_lookup, identity["model_id"]
         )
-        col4, col5, col6 = st.columns(3)
+        col4, col5 = st.columns(2)
         with col4:
             st.markdown(f"**Data Provenance:** {provenance_name}")
         with col5:
-            render_processing_degree_select(key_prefix, processing_degrees_lookup)
-        with col6:
             vector_axis_id, vector_n_bins = render_axis_select(
                 "Spectral / Distribution Axis",
                 f"{key_prefix}_axis",
@@ -371,6 +368,8 @@ def vector_ingest_block(
             st.session_state[errors_key] = parse_errors
             st.session_state[last_raw_key] = raw_csv
 
+    source_tz = timezone_selector(key=f"{key_prefix}_csv_timezone", label="CSV timezone")
+
     if st.session_state.get(parsed_key) or st.session_state.get(errors_key):
         if st.session_state.get(errors_key):
             st.warning(f"{len(st.session_state[errors_key])} parsing issues found.")
@@ -378,22 +377,17 @@ def vector_ingest_block(
                 for err in st.session_state[errors_key]:
                     st.text(err)
         if st.session_state.get(parsed_key):
-            preview_data = []
-            display_bins = min(vector_n_bins, 10)
-            for obs in st.session_state[parsed_key][:5]:
-                row: dict[str, Any] = {"timestamp": obs["timestamp"]}
-                for i in range(display_bins):
-                    row[f"bin_{i}"] = obs["bin_values"][i] if i < len(obs["bin_values"]) else None
-                preview_data.append(row)
-            preview_df = pd.DataFrame(preview_data)
-            st.dataframe(preview_df, width="stretch")
+            observations = st.session_state[parsed_key]
+            preview_df, display_bins = build_vector_preview_df(
+                observations, vector_n_bins, source_tz
+            )
+            st.dataframe(preview_df, width="stretch", hide_index=True)
             st.caption(
-                f"Showing first {min(len(st.session_state[parsed_key]), 5)} observations "
-                f"and first {display_bins} bins of {vector_n_bins}"
+                f"Showing first {min(len(observations), VECTOR_PREVIEW_MAX_OBS)} of {len(observations)} "
+                f"observations and first {display_bins} of {vector_n_bins} bins."
             )
 
     st.markdown("---")
-    source_tz = timezone_selector(key=f"{key_prefix}_csv_timezone", label="CSV timezone")
 
     valid_obs = st.session_state.get(parsed_key, [])
     required = _required_fields_for_identity(
@@ -436,7 +430,6 @@ def matrix_ingest_block(
     parameters_lookup = lookups["parameters"]
     units_lookup = lookups["units"]
     axes_lookup = lookups["binning_axes"]
-    processing_degrees_lookup = lookups["operation_kinds"]
     provenance_name = sensor_provenance_name(lookups)
 
     with st.container(border=True):
@@ -449,13 +442,7 @@ def matrix_ingest_block(
         parameter_name, unit_name = _parameter_unit_selects(
             key_prefix, parameters_lookup, units_lookup, identity["model_id"]
         )
-        col4, col5, col6 = st.columns(3)
-        with col4:
-            st.markdown(f"**Data Provenance:** {provenance_name}")
-        with col5:
-            render_processing_degree_select(key_prefix, processing_degrees_lookup)
-        with col6:
-            st.markdown("&nbsp;")
+        st.markdown(f"**Data Provenance:** {provenance_name}")
 
     axis_col1, axis_col2 = st.columns(2)
     with axis_col1:
@@ -498,6 +485,8 @@ def matrix_ingest_block(
             st.session_state[errors_key] = parse_errors
             st.session_state[last_raw_key] = raw_csv
 
+    source_tz = timezone_selector(key=f"{key_prefix}_csv_timezone", label="CSV timezone")
+
     if st.session_state.get(parsed_key) or st.session_state.get(errors_key):
         if st.session_state.get(errors_key):
             st.warning(f"{len(st.session_state[errors_key])} parsing issues found.")
@@ -505,26 +494,32 @@ def matrix_ingest_block(
                 for err in st.session_state[errors_key]:
                     st.text(err)
         if st.session_state.get(parsed_key):
-            preview_data = []
-            for obs in st.session_state[parsed_key]:
-                row: dict[str, Any] = {"timestamp": obs["timestamp"]}
-                for r in range(matrix_n_row_bins):
-                    for c in range(matrix_n_col_bins):
-                        row[f"r{r}c{c}"] = (
-                            obs["matrix"][r][c]
-                            if r < len(obs["matrix"]) and c < len(obs["matrix"][r])
-                            else None
-                        )
-                preview_data.append(row)
-            preview_df = pd.DataFrame(preview_data)
-            st.dataframe(preview_df, width="stretch")
-            st.caption(
-                f"Showing all {len(st.session_state[parsed_key])} observations "
-                f"with full {matrix_n_row_bins}×{matrix_n_col_bins} matrix"
+            observations = st.session_state[parsed_key]
+            preview_df, shown_r, shown_c = build_matrix_preview_df(
+                observations, matrix_n_row_bins, matrix_n_col_bins, source_tz
             )
+            st.dataframe(preview_df, width="stretch", hide_index=True)
+            total_obs = len(observations)
+            shown_obs = min(total_obs, MATRIX_PREVIEW_MAX_OBS)
+            is_capped = (
+                total_obs > shown_obs
+                or matrix_n_row_bins > shown_r
+                or matrix_n_col_bins > shown_c
+            )
+            if is_capped:
+                st.caption(
+                    f"Showing first {shown_obs} of {total_obs} observations and "
+                    f"first {shown_r}×{shown_c} cells of full "
+                    f"{matrix_n_row_bins}×{matrix_n_col_bins} matrix "
+                    f"({matrix_n_row_bins * matrix_n_col_bins} values/observation)."
+                )
+            else:
+                st.caption(
+                    f"Showing all {total_obs} observations "
+                    f"with full {matrix_n_row_bins}×{matrix_n_col_bins} matrix."
+                )
 
     st.markdown("---")
-    source_tz = timezone_selector(key=f"{key_prefix}_csv_timezone", label="CSV timezone")
 
     valid_obs = st.session_state.get(parsed_key, [])
     required = _required_fields_for_identity(
@@ -597,18 +592,19 @@ def image_ingest_block(
                 key=f"{key_prefix}_time",
                 help=describe("Observation", "timestamp"),
             )
-        col_tz1, col_tz2 = st.columns([1, 3])
+        col_tz1, col_tz2 = st.columns([2, 2])
         with col_tz1:
             img_source_tz = timezone_selector(
                 key=f"{key_prefix}_timezone",
                 label="Timezone",
                 help="Timezone of the measurement time above. It will be converted to UTC on submit.",
             )
-            img_timestamp = (
-                datetime.combine(img_date, img_time).replace(tzinfo=img_source_tz).astimezone(timezone.utc)
-            )
+            img_local_dt = datetime.combine(img_date, img_time)
+            img_timestamp = img_local_dt.replace(tzinfo=img_source_tz).astimezone(timezone.utc)
+            img_utc_preview = format_utc_preview(img_local_dt, img_source_tz)
         with col_tz2:
-            st.caption(" ")
+            st.markdown("**UTC timestamp**")
+            st.caption(img_utc_preview)
 
     with st.container(border=True):
         st.subheader("Image File")
@@ -620,13 +616,27 @@ def image_ingest_block(
         )
 
         if uploaded_image is not None:
-            image_bytes = uploaded_image.read()
+            image_bytes = (
+                uploaded_image.getvalue()
+                if hasattr(uploaded_image, "getvalue")
+                else uploaded_image.read()
+            )
             st.image(
                 uploaded_image,
                 caption=uploaded_image.name,
                 width=300,
             )
-            st.caption(f"File: {uploaded_image.name} | Size: {len(image_bytes) / 1024:.1f} KB")
+            img_preview_df = pd.DataFrame(
+                [
+                    {
+                        "file": uploaded_image.name,
+                        "size_kb": round(len(image_bytes) / 1024, 1),
+                        "timestamp": img_local_dt.isoformat(timespec="seconds"),
+                        "UTC timestamp": img_utc_preview,
+                    }
+                ]
+            )
+            st.dataframe(img_preview_df, width="stretch", hide_index=True)
 
             img_quality_code = st.number_input(
                 "Quality code (optional)",
@@ -677,6 +687,6 @@ def image_ingest_block(
                         f"Channel ID: {result['channel_id']} | ValueImage ID: {result['value_image_id']}"
                     )
                 except APIError as e:
-                    st.error(f"Upload failed: {e.message}")
+                    st.error(explain(e, action="uploaded"))
         else:
             st.info("Select an image file to upload.")
