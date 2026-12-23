@@ -859,7 +859,7 @@
 
 .iw-field-row {
   display: grid;
-  grid-template-columns: minmax(170px, 0.9fr) minmax(150px, 1fr) auto minmax(140px, 0.95fr);
+  grid-template-columns: minmax(160px, 0.85fr) minmax(150px, 1fr) auto minmax(180px, 1.15fr);
   align-items: center;
   gap: 8px;
   padding: 8px 10px;
@@ -867,6 +867,11 @@
   border-radius: 2px;
   background: #ffffff;
   flex-shrink: 0;
+}
+
+.iw-field-row .iw-input,
+.iw-field-row .iw-select {
+  width: 100%;
 }
 
 .iw-field-row.is-ready {

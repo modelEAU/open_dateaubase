@@ -839,9 +839,14 @@ export default function (component) {
       filterMode: "all",
     });
 
+    const totalEmitted = Number(acc.emitted_rows || preview.filteredCount);
+    const previewLabel =
+      totalEmitted > preview.filteredCount
+        ? `Data preview (first ${preview.filteredCount} of ${totalEmitted} rows)`
+        : `Data preview (${preview.filteredCount} rows)`;
     const leftToolbar = el("div", { class: "iw-subbar" }, [
       el("div", { class: "iw-subbar-group" }, [
-        el("strong", { text: `Data preview (${preview.filteredCount} rows)` }),
+        el("strong", { text: previewLabel }),
         allCols.length > 8
           ? el("input", {
               type: "search",
@@ -1657,6 +1662,10 @@ export default function (component) {
     ]);
 
     root.replaceChildren(shell);
+    const activeTab = root.querySelector(".iw-sheet-tab.active");
+    if (activeTab && typeof activeTab.scrollIntoView === "function") {
+      activeTab.scrollIntoView({ inline: "nearest", block: "nearest" });
+    }
   }
 
   render(component.data || {});

@@ -152,6 +152,10 @@ def _render_workbooks_popover(
                 try:
                     created = api_client.create_campaign_workbook(campaign_id, body)
                     st.session_state["import_ws_workbook_id"] = created["campaign_workbook_id"]
+                    st.session_state["import_ws_loaded_wb_id"] = created["campaign_workbook_id"]
+                    st.session_state["imp_bar_workbook"] = (
+                        f"{created['name']} · {TARGET_LABELS.get(created['target_kind'], created['target_kind'])}"
+                    )
                     st.session_state["import_ws_state"] = load_workbook_into_state(created, state)
                     st.toast(f"Workbook '{created['name']}' created on campaign.")
                     st.rerun()
@@ -406,11 +410,16 @@ def import_data_page() -> None:
                         if sync_diff is not None and sync_diff.ledger_updates:
                             state["committed_ledger"].update(sync_diff.ledger_updates)
                             if campaign_id is not None and active_wb is not None:
-                                api_client.record_workbook_commits(
-                                    campaign_id,
-                                    int(active_wb["campaign_workbook_id"]),
-                                    {"hashes": sync_diff.ledger_updates},
-                                )
+                                row_hashes = [
+                                    f"{id_h}:{content_h}"
+                                    for id_h, content_h in sync_diff.ledger_updates.items()
+                                ]
+                                if row_hashes:
+                                    api_client.record_workbook_commits(
+                                        campaign_id,
+                                        int(active_wb["campaign_workbook_id"]),
+                                        {"row_hashes": row_hashes},
+                                    )
                         if state["mode"] == "live_sheet" and state.get("live_rows"):
                             start_idx = len(state["committed_rows"]) + 1
                             for offset, r in enumerate(state["live_rows"]):

@@ -1008,7 +1008,9 @@ def state_to_portable_recipe(state: Mapping[str, Any]) -> dict[str, Any]:
         ],
         "target_mappings": dict(state.get("mapping") or {}),
         "default_values_by_name": {
-            k: str(v) for k, v in (state.get("constants") or {}).items() if v is not None
+            (k[:-3] if k.endswith("_id") else k): str(v)
+            for k, v in (state.get("constants") or {}).items()
+            if v is not None
         },
     }
     return validate_and_sanitize_portable_recipe(raw, strip_forbidden=True)
@@ -1058,9 +1060,27 @@ def load_workbook_into_state(
         for i, s in enumerate(recipe.get("steps") or [])
     ]
     base["mapping"] = dict(recipe.get("target_mappings") or {})
-    base["constants"] = dict(recipe.get("default_values_by_name") or {})
+    field_keys = {f.key for f in catalogue_for(base["target_kind"]).fields}
+    raw_defaults = recipe.get("default_values_by_name") or {}
+    base["constants"] = {
+        (k if k in field_keys else (f"{k}_id" if f"{k}_id" in field_keys else k)): str(v)
+        for k, v in raw_defaults.items()
+        if v is not None
+    }
     base["bindings"] = dict(cfg.get("entity_bindings") or {})
-    base["committed_ledger"] = dict(workbook.get("committed_hashes") or {})
+    raw_hashes = workbook.get("committed_hashes")
+    ledger: dict[str, str] = {}
+    if isinstance(raw_hashes, Mapping):
+        ledger = {str(k): str(v) for k, v in raw_hashes.items()}
+    elif isinstance(raw_hashes, (list, tuple)):
+        for item in raw_hashes:
+            s = str(item)
+            if ":" in s:
+                id_h, content_h = s.split(":", 1)
+                ledger[id_h] = content_h
+            elif s:
+                ledger[s] = s
+    base["committed_ledger"] = ledger
     if current_state:
         base["active_sheet"] = str(current_state.get("active_sheet") or "")
         base["file_name"] = str(current_state.get("file_name") or "")
