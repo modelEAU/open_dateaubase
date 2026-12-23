@@ -18,7 +18,7 @@ input {
   border-bottom: 1px solid rgba(17, 17, 17, .28);
 }
 input:hover { border-color: #111; }
-input[aria-invalid="true"] { border-bottom: 2px solid #9a3412; }
+input[aria-invalid="true"] { border-bottom: 2px solid #B0122B; }
 input::-webkit-calendar-picker-indicator { opacity: .55; margin-left: 2px; }
 @media (max-width: 1180px) {
   .period { gap: 6px; }

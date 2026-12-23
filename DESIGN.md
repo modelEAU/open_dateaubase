@@ -7,6 +7,7 @@ colors:
   ink: "#111111"
   ink-2: "#555555"
   accent: "#3617C7"
+  accent-strong: "#2A10A5"
   accent-tint: "#E8E0FF"
   seam: "#DEDEDE"
   border: "#8A8A8A"
@@ -60,6 +61,7 @@ Light theme only. The reference page is Home (`app/Home.py`).
 | Ink | `#111111` | body text |
 | Secondary ink | `#555555` | labels, captions, supporting text |
 | Accent | `#3617C7` | primary action, active or focused control, selection |
+| Strong accent | `#2A10A5` | active and hovered controls in Explore, on the tint or the canvas |
 | Accent tint | `#E8E0FF` | ground of the chosen item, under accent or ink text |
 | Seam | `#DEDEDE` | hairlines that only divide |
 | Control outline | `#8A8A8A` | the edge of anything you can operate (3:1 on both grounds) |

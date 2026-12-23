@@ -31,7 +31,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 st.markdown(
-    '<p style="color:#5E5E5F;max-width:70ch;margin:10px 0 14px">'
+    '<p style="color:var(--ink2);max-width:70ch;margin:10px 0 14px">'
     "Raw database contents, including the columns the edit pages deliberately hide. "
     "Nothing here can be changed; use the entity pages to correct data.</p>",
     unsafe_allow_html=True,
