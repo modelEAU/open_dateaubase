@@ -18,6 +18,7 @@ require_auth()
 render_crud_page(
     shared=True,
     title="Bin Kinds",
+    table="BinKind",
     pk_field="bin_kind_id",
     form_fields=[
         {"name": "name", "type": "text", "required": True, "label": "Name", "help": "Bin mode name"},

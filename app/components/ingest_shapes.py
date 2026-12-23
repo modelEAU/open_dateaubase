@@ -274,7 +274,7 @@ def scalar_ingest_block(
                     st.text(f"Row {err['row']}: {err['error']}")
         if st.session_state.get(parsed_key):
             preview_df = pd.DataFrame(st.session_state[parsed_key][:20])
-            st.dataframe(preview_df, use_container_width=True)
+            st.dataframe(preview_df, width="stretch")
             st.caption(f"{len(st.session_state[parsed_key])} valid rows total. Showing first 20.")
 
     st.markdown("---")
@@ -386,7 +386,7 @@ def vector_ingest_block(
                     row[f"bin_{i}"] = obs["bin_values"][i] if i < len(obs["bin_values"]) else None
                 preview_data.append(row)
             preview_df = pd.DataFrame(preview_data)
-            st.dataframe(preview_df, use_container_width=True)
+            st.dataframe(preview_df, width="stretch")
             st.caption(
                 f"Showing first {min(len(st.session_state[parsed_key]), 5)} observations "
                 f"and first {display_bins} bins of {vector_n_bins}"
@@ -517,7 +517,7 @@ def matrix_ingest_block(
                         )
                 preview_data.append(row)
             preview_df = pd.DataFrame(preview_data)
-            st.dataframe(preview_df, use_container_width=True)
+            st.dataframe(preview_df, width="stretch")
             st.caption(
                 f"Showing all {len(st.session_state[parsed_key])} observations "
                 f"with full {matrix_n_row_bins}×{matrix_n_col_bins} matrix"
@@ -624,7 +624,6 @@ def image_ingest_block(
             st.image(
                 uploaded_image,
                 caption=uploaded_image.name,
-                use_container_width=False,
                 width=300,
             )
             st.caption(f"File: {uploaded_image.name} | Size: {len(image_bytes) / 1024:.1f} KB")

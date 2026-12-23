@@ -1402,7 +1402,7 @@ def _render_overlay_table(overlay_rows: list[dict]) -> None:
     ]
     for bound in ("Start", "End"):
         df_ov[bound] = [moment(v) if v else "" for v in df_ov[bound]]
-    st.dataframe(df_ov, use_container_width=True, hide_index=True)
+    st.dataframe(df_ov, width="stretch", hide_index=True)
 
 
 def _choose(shape: int, streams: list[Stream], key: str, what: str) -> tuple[Stream | None, dict, list[dict]]:

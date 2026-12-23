@@ -42,7 +42,7 @@ from app.components.ingest_common import (
 from app.components.labels import NONE_LABEL
 from app.components.kind_select import kind_options, kind_select, select_or_none
 from app.components.param_unit import unit_select
-from app.components.schema_registry import describe, describe_table
+from app.components.schema_registry import describe, describe_table, max_length
 from app.api_client import (
     APIError,
     create_analysis_series,
@@ -331,6 +331,7 @@ def _render_header() -> None:
         sess["name"] = st.text_input(
             "Experiment name *",
             key="lab_exp_name",
+            max_chars=max_length("LabExperiment", "name"),
             help=describe("LabExperiment", "name"),
         )
 
@@ -387,17 +388,19 @@ def _render_header() -> None:
     _render_add_series_row(sess)
 
     if sess.get("series"):
-        with st.popover("Save as panel", use_container_width=False):
+        with st.popover("Save as panel", width="content"):
             st.caption("Save the current series list as a reusable panel.")
             panel_name = st.text_input(
                 "Panel name *",
                 value=sess.get("name", ""),
                 key="lab_save_panel_name",
+                max_chars=max_length("LabPanel", "name"),
                 help=describe("LabPanel", "name"),
             )
             panel_desc = st.text_area(
                 "Description (optional)",
                 key="lab_save_panel_desc",
+                max_chars=max_length("LabPanel", "description") or 2000,
                 help=describe("LabPanel", "description"),
             )
             if st.button("Save", type="primary", key="lab_save_panel_btn"):
@@ -423,7 +426,7 @@ def _render_header() -> None:
                     except APIError as e:
                         st.error(f"Failed to save panel: {e.message}")
 
-    with st.popover("Add Lab Series", use_container_width=False):
+    with st.popover("Add Lab Series", width="content"):
         st.caption("Create a new AnalysisSeries and add it immediately.")
         col_p, col_sp = st.columns(2)
         with col_p:
@@ -466,6 +469,7 @@ def _render_header() -> None:
         series_name = st.text_input(
             "Series name",
             key="lab_quick_series_name",
+            max_chars=max_length("AnalysisSeries", "name"),
             help=describe("AnalysisSeries", "name"),
         )
 
@@ -708,7 +712,7 @@ def _render_sp_grid(sess: dict, sp_id: int, series_list: list[dict]) -> pd.DataF
     grid = st.data_editor(
         st.session_state[seed_key],
         column_config=grid_config,
-        use_container_width=True,
+        width="stretch",
         num_rows="dynamic",
         key=editor_key,
     )
@@ -881,7 +885,7 @@ def _render_sp_sample_section(sess: dict, sample_entry: dict, sp_idx: int) -> No
 
     description = st.text_area(
         "Description (optional)",
-        max_chars=500,
+        max_chars=max_length("Sample", "description"),
         key=f"lab_sp_desc_{sp_idx}",
         help=describe("Sample", "description"),
     )
@@ -1024,10 +1028,10 @@ def _render_submit(grid_state: dict[int, pd.DataFrame]) -> None:
     col_a, col_b = st.columns([1, 1])
     with col_a:
         submitted = st.button(
-            "Submit Experiment", type="primary", use_container_width=True
+            "Submit Experiment", type="primary", width="stretch"
         )
     with col_b:
-        st.button("Clear form", on_click=_reset_form, use_container_width=True)
+        st.button("Clear form", on_click=_reset_form, width="stretch")
 
     if submitted:
         _do_submit(sess, grid_state)

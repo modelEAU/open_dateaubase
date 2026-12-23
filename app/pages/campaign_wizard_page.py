@@ -18,7 +18,7 @@ from app.api_client import (
 )
 from app.components.kind_select import kind_caption, kind_options
 from app.components.labels import NONE_LABEL
-from app.components.schema_registry import describe, describe_table
+from app.components.schema_registry import describe, describe_table, max_length
 from app.components.wizard_helpers import (
     clear_wizard,
     nav,
@@ -119,6 +119,7 @@ def _step_details(lookups: dict) -> None:
     st.text_input(
         "Campaign name *",
         key=f"{_WIZ}_s0_name",
+        max_chars=max_length("Campaign", "name"),
         help=describe("Campaign", "name"),
     )
     if kind_labels:
@@ -149,6 +150,7 @@ def _step_details(lookups: dict) -> None:
     st.text_area(
         "Description",
         key=f"{_WIZ}_s0_description",
+        max_chars=max_length("Campaign", "description"),
         help=describe("Campaign", "description"),
     )
 
@@ -175,16 +177,21 @@ def _step_details(lookups: dict) -> None:
             st.text_input(
                 "First name",
                 key=f"{_WIZ}_s0_person_first_name",
+                max_chars=max_length("Person", "first_name"),
                 help=describe("Person", "first_name"),
             )
         with col_ln:
             st.text_input(
                 "Last name",
                 key=f"{_WIZ}_s0_person_last_name",
+                max_chars=max_length("Person", "last_name"),
                 help=describe("Person", "last_name"),
             )
         st.text_input(
-            "Email", key=f"{_WIZ}_s0_person_email", help=describe("Person", "email")
+            "Email",
+            key=f"{_WIZ}_s0_person_email",
+            max_chars=max_length("Person", "email"),
+            help=describe("Person", "email"),
         )
         col_role, col_org = st.columns(2)
         role_opts = kind_options(lookups.get("person_roles", []), "person_role_id")
@@ -200,10 +207,14 @@ def _step_details(lookups: dict) -> None:
             st.text_input(
                 "Organization",
                 key=f"{_WIZ}_s0_person_org",
+                max_chars=max_length("Person", "company") or 200,
                 help=describe("Person", "company"),
             )
         st.text_input(
-            "Phone", key=f"{_WIZ}_s0_person_phone", help=describe("Person", "phone")
+            "Phone",
+            key=f"{_WIZ}_s0_person_phone",
+            max_chars=max_length("Person", "phone"),
+            help=describe("Person", "phone"),
         )
 
     def on_next() -> list[str]:

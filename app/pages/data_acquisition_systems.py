@@ -20,6 +20,7 @@ from app.components.generic_crud import render_crud_page
 
 render_crud_page(
     title="Data Acquisition Systems",
+    table="DataAcquisitionSystem",
     pk_field="das_id",
     form_fields=get_form_fields("das"),
     list_fn=list_das_lookup,

@@ -21,6 +21,7 @@ from app.api_client import (
 from app.api_client import logout as api_logout
 from app.api_client import switch_org as api_switch_org
 from app.components.moments import moment
+from app.components.schema_registry import max_length
 
 # Session keys that outlive an organization switch; everything else belongs to
 # the organization being left.
@@ -211,12 +212,14 @@ def _auth_forms() -> None:
             email = st.text_input(
                 "Email",
                 key="login_email",
+                max_chars=max_length("UserAccount", "email"),
                 help="The email address your account was created with.",
             )
             password = st.text_input(
                 "Password",
                 type="password",
                 key="login_password",
+                max_chars=128,
                 help="Signing in stores an access token for this browser session.",
             )
             submitted = st.form_submit_button("Sign in", type="primary")
@@ -238,25 +241,32 @@ def _auth_forms() -> None:
                 "Invite code",
                 value=st.query_params.get("invite", ""),
                 key="invite_token",
+                max_chars=128,
                 help="The one-time code from the invite link an organization admin sent you.",
             )
             first_name = st.text_input(
                 "First name",
                 key="invite_first_name",
+                max_chars=max_length("UserAccount", "first_name"),
                 help="Leave first and last name empty if you already have an account; then give its email and password.",
             )
             last_name = st.text_input(
-                "Last name", key="invite_last_name", help="Needed only for a new account."
+                "Last name",
+                key="invite_last_name",
+                max_chars=max_length("UserAccount", "last_name"),
+                help="Needed only for a new account.",
             )
             email = st.text_input(
                 "Email",
                 key="invite_email",
+                max_chars=max_length("UserAccount", "email"),
                 help="Identifies your account; you sign in with it.",
             )
             password = st.text_input(
                 "Password",
                 type="password",
                 key="invite_password",
+                max_chars=128,
                 help="For a new account: at least 8 characters. Otherwise your current password.",
             )
             submitted = st.form_submit_button("Join", type="primary")
@@ -291,19 +301,40 @@ def _show_setup_wizard() -> None:
         code = st.text_input(
             "Setup code",
             key="setup_code",
+            max_chars=128,
             help="Written to the server's .setup_code file (path logged by the API) while the install has no organization; it works once.",
         )
         st.subheader("2. Your platform admin account")
-        first_name = st.text_input("First name", key="setup_first_name", help="Shown on the records you author.")
-        last_name = st.text_input("Last name", key="setup_last_name", help="Shown on the records you author.")
-        email = st.text_input("Email", key="setup_email", help="You sign in with it.")
+        first_name = st.text_input(
+            "First name",
+            key="setup_first_name",
+            max_chars=max_length("UserAccount", "first_name"),
+            help="Shown on the records you author.",
+        )
+        last_name = st.text_input(
+            "Last name",
+            key="setup_last_name",
+            max_chars=max_length("UserAccount", "last_name"),
+            help="Shown on the records you author.",
+        )
+        email = st.text_input(
+            "Email",
+            key="setup_email",
+            max_chars=max_length("UserAccount", "email"),
+            help="You sign in with it.",
+        )
         password = st.text_input(
-            "Password", type="password", key="setup_password", help="At least 8 characters."
+            "Password",
+            type="password",
+            key="setup_password",
+            max_chars=128,
+            help="At least 8 characters.",
         )
         st.subheader("3. First organization")
         org_name = st.text_input(
             "Organization name",
             key="setup_org_name",
+            max_chars=max_length("Organization", "name"),
             help="You become its admin. Further organizations can be created later.",
         )
         st.subheader("4. Demo data")

@@ -131,9 +131,13 @@ def test_only_own_datasets_can_be_shared_and_revoked():
     at.selectbox(key="ds_share_pick").select("Influent Q1").run()
     at.number_input(key="ds_share_org").set_value(2).run()
     at.button(key="ds_share").click().run()
+    mocks["share_dataset"].assert_not_called()
+    at.button(key="ds_share_confirm").click().run()
     mocks["share_dataset"].assert_called_once_with(5, 2)
     at.selectbox(key="ds_revoke_pick").select("Organization 2").run()
     at.button(key="ds_revoke").click().run()
+    mocks["unshare_dataset"].assert_not_called()
+    next(b for b in at.button if b.label == "Delete").click().run()
     mocks["unshare_dataset"].assert_called_once_with(5, 2)
 
 

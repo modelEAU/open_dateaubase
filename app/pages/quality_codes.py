@@ -21,6 +21,7 @@ from app.components.generic_crud import render_crud_page
 render_crud_page(
     shared=True,
     title="Quality Codes",
+    table="QualityCode",
     pk_field="quality_code_id",
     form_fields=get_form_fields("quality_code"),
     list_fn=list_quality_codes,

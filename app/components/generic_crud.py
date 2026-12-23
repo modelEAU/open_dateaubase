@@ -259,33 +259,46 @@ def _handle_create(fn: Callable, data: dict, title: str) -> bool:
         return False
 
 
-@st.dialog("Confirm deletion")
 def confirm_delete_dialog(
     title: str,
     item_label: str,
     on_confirm: Callable[[], bool | None],
     *,
     singular: str | None = None,
+    note: str | None = None,
+    on_dismiss: Callable[[], None] | None = None,
 ) -> None:
     """Ask before deleting. ``on_confirm`` returns False to keep the dialog open.
 
     Whatever it prints then stays on screen, at full width above the buttons.
     """
-    st.warning(f"Delete {singular or singular_of(title)} **{item_label}**? This cannot be undone.")
-    feedback = st.container()
-    col_yes, col_no, _ = st.columns([1, 1, 3])
-    with col_yes:
-        confirmed = st.button("Delete", type="secondary", width="stretch")
-    with col_no:
-        cancelled = st.button("Cancel", width="stretch")
 
-    if cancelled:
-        st.rerun()
-    if confirmed:
-        with feedback:
-            ok = on_confirm()
-        if ok is not False:
+    @st.dialog("Confirm deletion", on_dismiss=on_dismiss or "ignore")
+    def _body() -> None:
+        prompt = f"Delete {singular or singular_of(title)} **{item_label}**? This cannot be undone."
+        if note:
+            prompt = f"{prompt} {note}"
+        st.warning(prompt)
+        feedback = st.container()
+        col_yes, col_no, _ = st.columns([1, 1, 3])
+        with col_yes:
+            confirmed = st.button("Delete", type="secondary", width="stretch")
+        with col_no:
+            cancelled = st.button("Cancel", width="stretch")
+
+        if cancelled:
+            if on_dismiss:
+                on_dismiss()
             st.rerun()
+        if confirmed:
+            with feedback:
+                ok = on_confirm()
+            if ok is not False:
+                if on_dismiss:
+                    on_dismiss()
+                st.rerun()
+
+    _body()
 
 
 def _handle_delete(fn: Callable, pk: int, title: str, done_key: str) -> bool:

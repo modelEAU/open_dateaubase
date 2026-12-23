@@ -378,6 +378,7 @@ def _constant_input(sheet: str, field) -> object | None:
             text = st.text_input(
                 f"{field.label} — name in {field.fk_table}",
                 key=key,
+                max_chars=200,
                 help="The exact name as the database knows it (e.g. Field, VdQ). "
                 "Unmatched names fail loudly at submit and name themselves.",
             )
@@ -400,7 +401,7 @@ def _constant_input(sheet: str, field) -> object | None:
         day = left.date_input(f"{field.label} — date", key=f"{key}::date")
         moment = right.time_input(f"{field.label} — time", key=f"{key}::time")
         return dt.datetime.combine(day, moment)
-    text = st.text_input(field.label, key=key, help=field.help or None)
+    text = st.text_input(field.label, key=key, max_chars=500, help=field.help or None)
     return text.strip() or None
 
 
@@ -515,6 +516,7 @@ def _groups_panel(sheet: str, block: SheetBlock, cat, spec) -> None:
                     cell.text_input(
                         f"{field.label} (group {group})",
                         key=wkey,
+                        max_chars=200,
                         placeholder=(
                             f"all groups: {global_value}" if global_value is not None else "—"
                         ),
@@ -645,6 +647,7 @@ def _datetime_panel(sheet, block: SheetBlock, column: int, values, tz, field, la
                 st.text_input(
                     "Custom format (strptime)",
                     key=f"sheet_dt_custom::{sheet}::{column}",
+                    max_chars=64,
                     placeholder="%d/%m/%Y %H:%M",
                     help="A Python strptime string, e.g. %d.%m.%Y %H:%M reads "
                     "03.04.2026 14:30.",

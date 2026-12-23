@@ -16,6 +16,7 @@ from app.components.generic_crud import render_crud_page
 render_crud_page(
     shared=True,
     title="Units",
+    table="Unit",
     pk_field="unit_id",
     form_fields=get_form_fields("unit"),
     list_fn=list_units_lookup,

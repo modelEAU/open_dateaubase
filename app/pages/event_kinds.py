@@ -24,6 +24,7 @@ require_auth()
 render_crud_page(
     shared=True,
     title="Event Kinds",
+    table="EventKind",
     pk_field="event_kind_id",
     form_fields=get_form_fields("event_kind"),
     list_fn=list_event_kinds,

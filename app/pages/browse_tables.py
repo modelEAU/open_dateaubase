@@ -78,7 +78,7 @@ if meta is not None:
                     for c in meta.columns
                 ]
             ),
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
         )
 else:
@@ -114,4 +114,4 @@ try:
 except Exception:  # noqa: BLE001 — humanizing is a nicety, never a blocker
     pass
 
-st.dataframe(frame, use_container_width=True, hide_index=True)
+st.dataframe(frame, width="stretch", hide_index=True)

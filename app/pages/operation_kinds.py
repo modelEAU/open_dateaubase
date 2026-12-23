@@ -24,6 +24,7 @@ require_auth()
 
 render_crud_page(
     title="Operation Kinds",
+    table="OperationKind",
     pk_field="operation_kind_id",
     form_fields=[
         {"name": "name", "type": "text", "required": True, "label": "Name", "help": "Operation kind name"},
