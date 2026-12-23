@@ -45,7 +45,7 @@ def _at(script, *, platform_admin: bool = True) -> AppTest:
 
 
 def _open_and_name(at: AppTest, name: str) -> AppTest:
-    toggle = next(b for b in at.button if "Add new SampleCollectionKind" in b.label)
+    toggle = next(b for b in at.button if "Add new sample collection kind" in b.label)
     at = toggle.click().run()
     at.text_input(key="_offer_add_new::default_sample_collection_kind_id::name").set_value(name).run()
     return next(b for b in at.button if b.label == "Create").click().run()
@@ -67,7 +67,7 @@ def test_add_new_button_offered_for_a_name_only_vocabulary():
         return_value=[{"sample_collection_kind_id": 1, "name": "Grab"}],
     ):
         at = _at(_script).run()
-    assert any("Add new SampleCollectionKind" in b.label for b in at.button)
+    assert any("Add new sample collection kind" in b.label for b in at.button)
 
 
 def test_creating_a_new_value_selects_it_without_leaving_the_form():

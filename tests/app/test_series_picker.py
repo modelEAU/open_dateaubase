@@ -100,5 +100,21 @@ def test_created_series_is_visible_immediately():
     assert carried[0]["value_kind_id"] == 1
 
 
+@pytest.mark.parametrize("scopes", [("a", "b", "c"), (None, None, None)])
+def test_one_panels_series_never_show_up_in_another(scopes):
+    """Edit panel A, cancel, edit panel B, then create one: each starts from its own."""
+    at = AppTest.from_file(HARNESS, default_timeout=30)
+    at.session_state["_picker_ctx"] = {"value": [7], "_scope_key": scopes[0]}
+    _step(at)
+    next(b for b in at.button if b.label == "+ Add").click()
+    _step(at)
+    assert at.session_state["_picked"] == [7, 1]
+
+    at.session_state["_picker_ctx"] = {"value": [8], "_scope_key": scopes[1]}
+    assert _step(at).session_state["_picked"] == [8]
+    at.session_state["_picker_ctx"] = {"value": None, "_scope_key": scopes[2]}
+    assert _step(at).session_state["_picked"] == []
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))

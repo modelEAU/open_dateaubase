@@ -40,7 +40,7 @@ def test_add_new_affordance_reaches_the_lab_panels_create_dialog():
     ):
         at = _at().run()
     assert not at.exception
-    assert any("Add new SampleCollectionKind" in b.label for b in at.button)
+    assert any("Add new sample collection kind" in b.label for b in at.button)
 
 
 def test_creating_a_value_from_the_dialog_does_not_error():
@@ -60,7 +60,7 @@ def test_creating_a_value_from_the_dialog_does_not_error():
         patch("app.api_client.clear_lookup_caches"),
     ):
         at = _at().run()
-        toggle = next(b for b in at.button if "Add new SampleCollectionKind" in b.label)
+        toggle = next(b for b in at.button if "Add new sample collection kind" in b.label)
         at = toggle.click().run()
         at.text_input(
             key="_offer_add_new::default_sample_collection_kind_id::name"

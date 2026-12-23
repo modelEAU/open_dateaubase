@@ -34,6 +34,16 @@ _LOGICAL_TO_FORM: dict[str, str] = {
     "binary_large": "text",
 }
 
+_NUMBER_KIND: dict[str, str] = {
+    "integer": "int",
+    "biginteger": "int",
+    "smallinteger": "int",
+    "decimal": "float",
+    "float": "float",
+    "float32": "float",
+    "float64": "float",
+}
+
 
 def _to_snake(name: str) -> str:
     """'QualityCode_ID' → 'quality_code_id', 'IsUsable' → 'is_usable', 'LatitudeWGS84' → 'latitude_wgs84'."""
@@ -71,6 +81,11 @@ class ColumnMeta:
         if self.fk_table:
             return "select"
         return _LOGICAL_TO_FORM.get(self.logical_type, "text")
+
+    @property
+    def number_kind(self) -> str | None:
+        """``"int"`` or ``"float"`` for a column that stores a number, else None."""
+        return _NUMBER_KIND.get(self.logical_type)
 
     @property
     def fk_lookup_fn(self) -> str | None:
@@ -133,6 +148,8 @@ class TableMeta:
                 entry["fk_table"] = col.fk_table
             if col.field in overrides:
                 entry.update(overrides[col.field])
+            if entry["type"] == "number" and col.number_kind:
+                entry.setdefault("number_kind", col.number_kind)
             fields.append(entry)
         return fields
 
@@ -210,6 +227,7 @@ def load_table(table_name: str) -> TableMeta:
     for col in raw.get("columns", []):
         col_name: str = col["name"]
         fk = col.get("foreign_key")
+        max_length = col.get("max_length")
         columns.append(
             ColumnMeta(
                 name=col_name,
@@ -219,7 +237,8 @@ def load_table(table_name: str) -> TableMeta:
                 is_pk=col_name in pk_cols,
                 is_identity=col.get("identity", False),
                 description=col.get("description", ""),
-                max_length=col.get("max_length"),
+                # ``max`` in the dictionary means the column has no limit
+                max_length=max_length if isinstance(max_length, int) else None,
                 fk_table=fk["table"] if fk else None,
                 is_computed="computed" in col,
             )

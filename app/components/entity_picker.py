@@ -29,6 +29,8 @@ from app.components.fk_options import (
 )
 from app.components.form_specs import get_form_fields
 from app.components.measurement_builder import label_key, suggest
+from app.components.problems import explain
+from app.components.wording import words
 
 CHOOSE = "— choose —"
 
@@ -48,12 +50,13 @@ def entity_picker(
 ) -> tuple[int, str] | None:
     """Pick the entity for one source text. ``(id, name)`` once decided, else None."""
     pool = lookup(fk_table)
+    entity = words(fk_table).lower()
     name_key = label_key(fk_table)
     names = sorted(str(c[name_key]) for c in pool if c.get(name_key))
     hint = suggest(pool, name_key, text) if text else None
 
     picked = st.selectbox(
-        label or f"Which {fk_table}?",
+        label or f"Which {entity}?",
         options=[CHOOSE, *names],
         key=f"{key}::pick",
         help="Names must match exactly, so say which row this value means."
@@ -70,7 +73,7 @@ def entity_picker(
         if st.button(
             "Close the create form"
             if creating
-            else (f'Create "{text}"' if text else f"Create a {fk_table}"),
+            else (f'Create "{text}"' if text else f"Create new {entity}"),
             key=f"{key}::toggle",
         ):
             st.session_state[_OPEN] = None if creating else key
@@ -104,9 +107,10 @@ def _create_form(
 ) -> tuple[int, str] | None:
     """The entity's own CRUD form, inline, with its name prefilled from the sheet."""
     slug, create_fn, name_field = _FORM_ENTITY[fk_table]
+    entity = words(fk_table).lower()
     fields = _resolve_fk_options(get_form_fields(slug))
     with st.container(border=True):
-        st.caption(f"New {fk_table}, on the same form its own page uses.")
+        st.caption(f"New {entity}, on the same form its own page uses.")
         parent_id = _parent_input(key, fk_table)
         data = {
             f["name"]: render_form_field(
@@ -116,6 +120,9 @@ def _create_form(
                 required=bool(f.get("required")),
                 options=f.get("options"),
                 help_text=f.get("help"),
+                label=f.get("label"),
+                max_length=f.get("max_length"),
+                number_kind=f.get("number_kind"),
             )
             for f in fields
         }
@@ -126,7 +133,7 @@ def _create_form(
         )
         problems = validate_required_fields(data, required)
         if fk_table in _NEEDS_PARENT and parent_id is None:
-            problems.append(f"a {fk_table} needs a parent — create one first")
+            problems.append(f"A new {entity} needs a parent — create one first")
         if problems:
             st.error(" · ".join(problems))
             return None
@@ -135,7 +142,7 @@ def _create_form(
             args = (parent_id, payload) if fk_table in _NEEDS_PARENT else (payload,)
             getattr(api, create_fn)(*args)
         except Exception as exc:
-            st.error(f"Could not create it: {exc}")
+            st.error(explain(exc, action="created"))
             return None
         api.clear_lookup_caches()  # the lookups are cached; a new row is invisible otherwise
         name = str(data[name_field])

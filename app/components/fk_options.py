@@ -13,6 +13,7 @@ from app.auth import is_platform_admin
 from app.components.form_specs import get_form_fields
 from app.components.measurement_builder import label_key
 from app.components.schema_registry import is_shared, load_table
+from app.components.wording import words
 
 LookupFn = Callable[[str], list[dict]]
 
@@ -52,7 +53,7 @@ def may_create(fk_table: str) -> bool:
 def ask_platform_admin(fk_table: str) -> str:
     """What to tell an account that may not add the row it is missing."""
     return (
-        f"{fk_table} is shared by every organization; "
+        f"{words(fk_table)} is shared by every organization; "
         "ask a platform admin to add a missing value."
     )
 
@@ -79,7 +80,7 @@ def id_of(lookup: LookupFn, fk_table: str, name: str) -> int:
     for row in lookup(fk_table):
         if str(row.get(key)) == name:
             return row[pk]
-    raise KeyError(f"{name!r} is not in the {fk_table} lookup")
+    raise KeyError(f"{name!r} is not in the {words(fk_table).lower()} lookup")
 
 
 def create_from_name(fk_table: str, name: str, lookup: LookupFn) -> int:
