@@ -1027,8 +1027,8 @@ def get_campaign_equipment_report(
     ]
 
     # --- Annotations on those campaign-visible channels in [start, end] ---
-    ann_where = ["ewh.[Equipment_ID] = ?"]
-    ann_params: list = [campaign_id, equipment_id]
+    ann_where = ["ewh.[Equipment_ID] = ?", "(a.[Campaign_ID] IS NULL OR a.[Campaign_ID] = ?)"]
+    ann_params: list = [campaign_id, equipment_id, campaign_id]
     if start_dt is not None:
         ann_where.append("COALESCE(a.[EndTime], a.[StartTime]) >= ?")
         ann_params.append(start_dt)

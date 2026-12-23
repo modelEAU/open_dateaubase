@@ -88,8 +88,10 @@ def test_guest_campaign_overview_sql_scoping_and_dialect():
     assert "COALESCE(smp.[Campaign_ID], lex.[Campaign_ID], ser.[Campaign_ID]) = ?" in lab_sql
 
     # Annotations restricted to CampaignChannel / campaign lab series / Campaign_ID + window overlap
+    # and never pulling annotations explicitly tagged to another campaign on a shared stream.
     ann_sql = next(s for s in sqls if "FROM [dbo].[Annotation] a" in s)
     assert "FROM [dbo].[CampaignChannel] cc" in ann_sql
+    assert "a.[Campaign_ID] IS NULL" in ann_sql
     assert "COALESCE(a.[EndTime], a.[StartTime]) >= ?" in ann_sql
     assert "a.[StartTime] <= ?" in ann_sql
     assert "EquipmentWiringHistory" not in ann_sql
@@ -132,8 +134,9 @@ def test_campaign_equipment_report_sql_scoping_and_dialect():
     # Streams scoped to CampaignChannel and observation window
     assert "JOIN [dbo].[CampaignChannel] cc" in sqls[4]
     assert "o.[Timestamp] >= ?" in sqls[4] and "o.[Timestamp] <= ?" in sqls[4]
-    # Annotations scoped to CampaignChannel and window
+    # Annotations scoped to CampaignChannel, campaign tag, and window
     assert "JOIN [dbo].[CampaignChannel] cc" in sqls[5]
+    assert "(a.[Campaign_ID] IS NULL OR a.[Campaign_ID] = ?)" in sqls[5]
     assert "COALESCE(a.[EndTime], a.[StartTime]) >= ?" in sqls[5]
     assert "a.[StartTime] <= ?" in sqls[5]
 

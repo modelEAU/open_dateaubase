@@ -1049,15 +1049,18 @@ def get_campaign_overview(
         ann_where = [
             f"""(
                 a.[Campaign_ID] = ?
-                OR a.[Stream_ID] IN (
-                    SELECT cc.[Channel_ID]
-                    FROM [dbo].[CampaignChannel] cc
-                    WHERE cc.[Campaign_ID] = ?
-                    UNION
-                    SELECT la.[AnalysisSeries_ID]
-                    FROM [dbo].[LabAnalysis] la
-                    {value_repository.LAB_CAMPAIGN_JOIN}
-                    WHERE {value_repository.LAB_CAMPAIGN} = ?
+                OR (
+                    a.[Campaign_ID] IS NULL
+                    AND a.[Stream_ID] IN (
+                        SELECT cc.[Channel_ID]
+                        FROM [dbo].[CampaignChannel] cc
+                        WHERE cc.[Campaign_ID] = ?
+                        UNION
+                        SELECT la.[AnalysisSeries_ID]
+                        FROM [dbo].[LabAnalysis] la
+                        {value_repository.LAB_CAMPAIGN_JOIN}
+                        WHERE {value_repository.LAB_CAMPAIGN} = ?
+                    )
                 )
             )"""
         ]
