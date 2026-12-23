@@ -1283,9 +1283,23 @@ def _render_quality_form(s: Stream, streams: list[Stream], sel: dict) -> None:
     sure = st.checkbox(
         "Rewrite these stored codes", key="qc_confirm", help="The codes they replace are not kept.",
     )
+    qc_disabled_reasons: list[str] = []
+    if not chosen:
+        qc_disabled_reasons.append("select an editable sensor stream")
+    if code is None:
+        qc_disabled_reasons.append("choose a new quality code")
+    if sel["b"] < sel["a"]:
+        qc_disabled_reasons.append("select a valid time period where To is at or after From")
+    if not sure:
+        qc_disabled_reasons.append("tick 'Rewrite these stored codes' to confirm")
+    qc_help = (
+        "Disabled — " + "; ".join(qc_disabled_reasons) + "."
+        if qc_disabled_reasons
+        else "Rewrites the stored quality codes on the selected readings for this period."
+    )
     st.button(
         "Rewrite quality codes", type="primary", key="btn_apply_qc", on_click=_rewrite,
-        disabled=not (sure and code is not None and sel["b"] >= sel["a"]), args=(chosen, codes.get(code)),
+        disabled=bool(qc_disabled_reasons), args=(chosen, codes.get(code)), help=qc_help,
     )
     if ss.explore_problem:
         st.error(ss.explore_problem)
