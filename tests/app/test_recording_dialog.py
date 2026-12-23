@@ -1,17 +1,24 @@
-"""The Recording dialog routes by rung (wayfinder 004/006/007/008).
+"""A recording is routed by what it is about (wayfinder 004/006/007/008).
 
-The interesting assertion is the routing, so assert it directly: the stream rung
-writes one Annotation per selected stream and no Event; any other rung writes one
-Event with exactly that arc FK set. Driven via AppTest.from_function so the
-@st.dialog body is re-opened on every rerun (the standard dialog-test pattern).
+The interesting assertion is the routing, so assert it directly: about the data, one
+Annotation per stream and no Event; about anything else, one Event with exactly that
+arc FK set. Driven through the page's Record panel.
 """
 from __future__ import annotations
 
+from contextlib import ExitStack
+from datetime import date
+from pathlib import Path
 from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
 
+from app.api_client import APIError
+from tests.app.explore_context import patch_empty_context, select
+
+HARNESS = str(Path(__file__).parent / "explore_harness.py")
 MOD = "app.pages.explore"
+DATA = "app.components.explore_data"
 
 _VERDICTS = [
     {"id": 7, "name": "Data Quality", "description": "Suspect data"},
@@ -52,113 +59,141 @@ def _ped(
     }
 
 
-def _run_dialog(streams, observation_id=None) -> None:
-    import sys
-    from pathlib import Path
-
-    root = str(Path(__file__).parent.parent.parent)
-    if root not in sys.path:
-        sys.path.insert(0, root)
-    from app.pages import explore as ex
-
-    ex._recording_dialog(
-        streams=streams,
-        start_time="2026-05-01T00:00:00",
-        end_time="2026-05-08T00:00:00",
-        observation_id=observation_id,
-    )
+_ARC_FKS = {
+    "channel_id", "equipment_id", "signal_interface_id", "data_acquisition_system_id",
+    "sampling_point_id", "process_unit_id", "site_id", "campaign_id",
+}
 
 
-def test_stream_rung_verdict_writes_one_annotation_per_stream_no_event():
-    ann_calls: list = []
-    with ExitStack_patches(
-        peds={5: _ped(5), 6: _ped(6)},
-    ), patch(f"{MOD}.create_annotation", side_effect=lambda **kw: ann_calls.append(kw)) \
-            as _ca, patch(f"{MOD}.create_event") as ce:
-        at = AppTest.from_function(
-            _run_dialog, kwargs={"streams": [("channel", 5), ("channel", 6)]}
-        ).run()
-        at.selectbox(key="rec_target").select("__stream__").run()
-        at.selectbox(key="rec_kind").select("Data Quality").run()
+def _panel(stack: ExitStack, peds: dict[int, dict], end: str | None = "2026-05-03T00:00:00"):
+    """The Record panel, with every stream in one plot and a period (or a point) on CH-5."""
+    patch_empty_context(stack)
+    rows = [{"timestamp": "2026-05-02T00:00:00", "value": 1.0, "quality_code": 1, "observation_id": 501}]
+    for target, answer in (
+        (f"{MOD}.list_analysis_series_lookup", []),
+        (f"{MOD}.list_deployment_traces_lookup", []),
+        (f"{MOD}.list_annotation_kinds", _VERDICTS),
+        (f"{MOD}.list_event_kinds", _CAUSES),
+        (f"{MOD}.get_channel_stats", {}),
+        (f"{DATA}.get_channel_timeseries", {"unit": "mg/L", "data": rows}),
+    ):
+        stack.enter_context(patch(target, return_value=answer))
+    stack.enter_context(patch(f"{MOD}.get_stream_pedigree", side_effect=lambda sid, **_: peds[sid]))
+    at = AppTest.from_file(HARNESS)
+    at.session_state["explore_active_channels"] = list(peds)
+    at.session_state["explore_channel_meta"] = {
+        i: {"channel_id": i, "parameter_name": f"P{i}", "value_kind_id": 1} for i in peds
+    }
+    at.session_state["explore_plot_of"] = {f"ch:{i}": 1 for i in peds}
+    at.session_state["explore_start"] = date(2026, 5, 1)
+    at.session_state["explore_end"] = date(2026, 5, 8)
+    select(at, "ch:5", "2026-05-02T00:00:00", end, i=0 if end is None else None)
+    return at.run()
+
+
+def _about(at, words: str):
+    """Choose what the recording is about, by a part of its label."""
+    box = at.selectbox(key="rec_target")
+    return box.select(next(o for o in box.options if words in o)).run()
+
+
+def test_a_verdict_writes_one_annotation_per_stream_and_no_event():
+    with ExitStack() as stack:
+        annotate = stack.enter_context(patch(f"{MOD}.create_annotation", return_value={}))
+        event = stack.enter_context(patch(f"{MOD}.create_event"))
+        at = _panel(stack, {5: _ped(5), 6: _ped(6)})
+        _about(at, "All 2 streams in this plot")
+        at.pills(key="rec_kind").set_value("Data Quality").run()
         at.button(key="rec_save").click().run()
 
     assert not at.exception
-    assert len(ann_calls) == 2, f"one verdict per selected stream; got {ann_calls}"
-    assert {c["stream_id"] for c in ann_calls} == {5, 6}
-    assert all(c["data"]["annotation_type"] == 7 for c in ann_calls)
-    ce.assert_not_called()
+    assert [c.kwargs["stream_id"] for c in annotate.call_args_list] == [5, 6]
+    assert all(c.kwargs["data"]["annotation_type"] == 7 for c in annotate.call_args_list)
+    event.assert_not_called()
 
 
-def test_equipment_rung_cause_writes_one_event_with_one_arc_fk():
-    ev_calls: list = []
-    with ExitStack_patches(peds={5: _ped(5)}), \
-            patch(f"{MOD}.create_event", side_effect=lambda d: ev_calls.append(d)), \
-            patch(f"{MOD}.create_annotation") as ca:
-        at = AppTest.from_function(_run_dialog, kwargs={"streams": [("channel", 5)]}).run()
-        at.selectbox(key="rec_target").select("equipment_id").run()
-        at.selectbox(key="rec_kind").select("Cleaning").run()
+def test_a_cause_writes_one_event_on_exactly_one_thing():
+    with ExitStack() as stack:
+        event = stack.enter_context(patch(f"{MOD}.create_event", return_value={}))
+        annotate = stack.enter_context(patch(f"{MOD}.create_annotation"))
+        at = _panel(stack, {5: _ped(5)})
+        _about(at, "EQ5")
+        kinds = at.selectbox(key="rec_kind")
+        assert kinds.value is None, "no kind is chosen for the user"
+        kinds.select("Cleaning — Physically cleaned").run()
         at.button(key="rec_save").click().run()
 
     assert not at.exception
-    assert len(ev_calls) == 1, f"one event; got {ev_calls}"
-    payload = ev_calls[0]
+    event.assert_called_once()
+    [payload] = event.call_args.args
     assert payload["equipment_id"] == 5
     assert payload["event_kind_id"] == 2
-    arc_fks = [
-        "channel_id", "equipment_id", "signal_interface_id",
-        "data_acquisition_system_id", "sampling_point_id", "process_unit_id",
-        "site_id", "campaign_id",
-    ]
-    assert [k for k in arc_fks if k in payload] == ["equipment_id"], (
-        f"exactly one arc FK must be set; got {payload}"
-    )
-    ca.assert_not_called()
+    assert _ARC_FKS & set(payload) == {"equipment_id"}, "exactly one arc FK"
+    annotate.assert_not_called()
 
 
-def test_heterogeneous_selection_offers_only_shared_rungs():
-    """Two streams on different equipment but the same sampling point: the
-    equipment rung disappears, the sampling-point rung survives."""
-    with ExitStack_patches(
-        peds={
-            5: _ped(5, equipment=(5, "EQ5"), si=None, das=None),
-            6: _ped(6, equipment=(6, "EQ6"), si=None, das=None),
-        }
-    ):
-        at = AppTest.from_function(
-            _run_dialog, kwargs={"streams": [("channel", 5), ("channel", 6)]}
-        ).run()
+def test_something_still_going_has_no_end_and_is_not_a_moment():
+    with ExitStack() as stack:
+        event = stack.enter_context(patch(f"{MOD}.create_event", return_value={}))
+        at = _panel(stack, {5: _ped(5)})
+        _about(at, "EQ5")
+        at.selectbox(key="rec_kind").select("Cleaning — Physically cleaned").run()
+        at.segmented_control(key="rec_when").set_value("Still going").run()
+        at.button(key="rec_save").click().run()
+
+    [payload] = event.call_args.args
+    assert payload["end_datetime"] is None
+    assert payload["is_instantaneous"] is False
+
+
+def test_a_stream_moved_during_the_period_offers_only_what_did_not_change():
+    """Two deployments on different equipment at one sampling point: neither piece of
+    equipment can be blamed for the whole period, the sampling point can."""
+    before, after = _ped(5), _ped(5, equipment=(6, "EQ6"))
+    ped = {**before, "deployments": before["deployments"] + after["deployments"]}
+    with ExitStack() as stack:
+        at = _panel(stack, {5: ped})
 
     assert not at.exception
-    # .options exposes the formatted rung labels, not the arc-FK keys.
     labels = " || ".join(at.selectbox(key="rec_target").options)
-    assert "EQ5" not in labels and "EQ6" not in labels, (
-        f"unshared equipment rung must not be offered; got {labels}"
-    )
-    assert "where it sits" in labels, "shared sampling-point rung must remain"
-    assert "the series you're looking at" in labels, "the stream rung is always offered"
+    assert "EQ5" not in labels and "EQ6" not in labels
+    assert "where it sits" in labels
 
 
-def test_observation_pin_checkbox_only_for_stream_rung():
-    with ExitStack_patches(peds={5: _ped(5)}):
-        at = AppTest.from_function(
-            _run_dialog,
-            kwargs={"streams": [("channel", 5)], "observation_id": 501},
-        ).run()
-        # Default rung is the equipment (a cause) — no pin.
+def test_the_pin_is_offered_only_for_the_stream_and_a_clicked_point():
+    with ExitStack() as stack:
+        at = _panel(stack, {5: _ped(5)}, end=None)
+        assert "rec_pin" in [c.key for c in at.checkbox]
+        _about(at, "EQ5")
         assert "rec_pin" not in [c.key for c in at.checkbox]
-        at.selectbox(key="rec_target").select("__stream__").run()
-        assert "rec_pin" in [c.key for c in at.checkbox], (
-            "the observation pin appears only on the stream rung with a clicked point"
-        )
 
 
-# --- helper: patch the three vocab/pedigree loads the dialog performs ---------
-from contextlib import contextmanager  # noqa: E402
+def test_a_partial_failure_says_what_was_saved_and_retries_only_the_rest():
+    def refuse_6(stream_id, **_):
+        if stream_id == 6 and annotate.call_count == 2:
+            raise APIError(500, "boom")
+        return {}
+
+    with ExitStack() as stack:
+        annotate = stack.enter_context(patch(f"{MOD}.create_annotation", side_effect=refuse_6))
+        at = _panel(stack, {5: _ped(5), 6: _ped(6)})
+        _about(at, "All 2 streams in this plot")
+        at.pills(key="rec_kind").set_value("Note").run()
+        at.button(key="rec_save").click().run()
+        [problem] = at.error
+        saved, failed = problem.value.split("Not on:")
+        assert "P5" in saved and "P6" in failed
+        at.button(key="rec_save").click().run()
+
+    assert not at.exception
+    assert [c.kwargs["stream_id"] for c in annotate.call_args_list] == [5, 6, 6]
 
 
-@contextmanager
-def ExitStack_patches(peds: dict[int, dict]):
-    with patch(f"{MOD}.get_stream_pedigree", side_effect=lambda sid, **_: peds[sid]), \
-            patch(f"{MOD}.list_annotation_kinds", return_value=_VERDICTS), \
-            patch(f"{MOD}.list_event_kinds", return_value=_CAUSES):
-        yield
+def test_no_kind_is_chosen_for_you_and_the_chosen_one_is_explained():
+    with ExitStack() as stack:
+        at = _panel(stack, {5: _ped(5)})
+        assert at.session_state["rec_kind"] is None
+        assert at.button(key="rec_save").disabled
+        at.pills(key="rec_kind").set_value("Data Quality").run()
+        assert any("Suspect data" in c.value for c in at.caption)
+        assert not at.button(key="rec_save").disabled

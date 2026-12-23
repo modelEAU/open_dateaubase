@@ -1,5 +1,5 @@
-"""The Explore shell: error-not-empty (F1), the picker's apply/clear contract
-(F3/F18/F19), and the single range control (F40).
+"""The Explore page around the graph: an outage is not an empty page (F1), the picker's
+apply/clear contract (F3/F18/F19), the period control (F40), and each stream's own actions.
 
 These exercise the page's *arrangement*, not its chart builders. The AppTest
 harness runs ``explore.main()`` with the API patched, so a failing lookup can be
@@ -10,13 +10,16 @@ staged deliberately. The patched harness is a context manager because every
 from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
-from datetime import date
+from datetime import date, datetime, time, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
 
 from app.api_client import APIError
+from app.pages import explore
+from tests.app.explore_context import patch_empty_context
 
 HARNESS = str(Path(__file__).parent / "explore_harness.py")
 MOD = "app.pages.explore"
@@ -47,6 +50,7 @@ _DT6 = _trace(6, "EQ6", "COD")
 def _explore(*, traces=None, traces_error: APIError | None = None,
              series=None, campaigns=None, seed: dict | None = None):
     with ExitStack() as stack:
+        patch_empty_context(stack)
         stack.enter_context(patch(f"{MOD}.list_analysis_series_lookup",
                                   return_value=series or []))
         stack.enter_context(patch(f"{MOD}.list_campaigns_lookup",
@@ -75,13 +79,18 @@ def _explore(*, traces=None, traces_error: APIError | None = None,
         yield at
 
 
+def _streams(at) -> list[str]:
+    """What the picker offers, without its prompt."""
+    return at.selectbox(key="upicker_trace_select").options[1:]
+
+
 def _apply_button(at):
     return next(b for b in at.button if b.label == "Apply filters")
 
 
-# --- F1: an outage is never an empty folio -----------------------------------
+# --- F1: an outage is never an empty page ------------------------------------
 
-def test_a_failed_stream_lookup_shows_an_error_not_an_empty_folio():
+def test_a_failed_stream_lookup_shows_an_error_not_an_empty_page():
     with _explore(traces_error=APIError(503, "Cannot reach API")) as at:
         assert not at.exception
         assert any("Nothing was loaded" in e.value for e in at.error), (
@@ -99,19 +108,19 @@ def test_a_failed_stream_lookup_shows_an_error_not_an_empty_folio():
 def test_picker_filters_do_not_apply_until_the_form_is_submitted():
     with _explore(traces=[_DT5, _DT6]) as at:
         assert not at.exception
-        assert len(at.selectbox(key="upicker_trace_select").options) == 2
+        assert len(_streams(at)) == 2
 
         # A draft search that would exclude EQ5 — running the form without
         # submitting must not filter the results (F19).
         at.text_input(key="upicker_search").set_value("EQ6").run()
-        assert len(at.selectbox(key="upicker_trace_select").options) == 2, (
+        assert len(_streams(at)) == 2, (
             "typing must not rerun-and-filter the page (F19)"
         )
 
         # Submit the form: now the draft takes effect.
         at.text_input(key="upicker_search").set_value("EQ6")
         _apply_button(at).click().run()
-        options = at.selectbox(key="upicker_trace_select").options
+        options = _streams(at)
         assert len(options) == 1 and "EQ6" in options[0]
 
 
@@ -119,10 +128,10 @@ def test_clear_filters_restores_every_stream():
     with _explore(traces=[_DT5, _DT6]) as at:
         at.text_input(key="upicker_search").set_value("EQ6")
         _apply_button(at).click().run()
-        assert len(at.selectbox(key="upicker_trace_select").options) == 1
+        assert len(_streams(at)) == 1
 
         at.button(key="picker_clear").click().run()
-        assert len(at.selectbox(key="upicker_trace_select").options) == 2, (
+        assert len(_streams(at)) == 2, (
             "Clear filters must reset the whole picker (F18)"
         )
 
@@ -134,39 +143,66 @@ def test_the_picker_shows_the_apply_and_clear_actions():
         assert "Clear filters" in labels
 
 
-# --- F40: one range control, and the presets actually move the window ---------
+# --- One time control, and what it asks for actually loads -------------------
 
-def test_range_is_a_single_preset_control():
-    with _explore(traces=[_DT5]) as at:
-        preset = at.segmented_control(key="explore_range_preset")
-        assert set(preset.options) >= {"Last 7 days", "Last 30 days", "All data", "Custom"}
-
-
-def test_all_data_preset_spans_the_loaded_streams():
+def test_the_period_control_knows_what_the_streams_hold():
+    """"All" can only mean the whole record if the control is told how long that is."""
     with _explore(traces=[_DT5], seed={
         "explore_active_channels": [5],
         "explore_channel_meta": {5: _DT5},
-    }) as at:
-        at.session_state["explore_start"] = date(2026, 6, 1)
-        at.session_state["explore_end"] = date(2026, 6, 2)
-        at.segmented_control(key="explore_range_preset").set_value("All data").run()
-
-        assert at.session_state["explore_start"] == date(2026, 5, 1)
-        assert at.session_state["explore_end"] == date(2026, 5, 8)
-        assert not at.exception
+    }) as at, patch("app.components.workspace.period") as control:
+        at.run()
+        span, window, _on_change = control.call_args.args
+        utc = [datetime(2026, 5, d, tzinfo=timezone.utc).timestamp() for d in (1, 8)]
+        assert span == utc
+        assert window == explore_window(at)
 
 
-def test_inspecting_a_stream_keeps_the_picker_and_chart_widths():
-    def shares(at):
-        return [round(col.weight, 3) for col in at.main.columns]
+def explore_window(at) -> list[float]:
+    first, last = at.session_state["explore_start"], at.session_state["explore_end"]
+    return [
+        datetime.combine(first, time.min, explore._LOCAL_TZ).timestamp(),
+        datetime.combine(last, time.max, explore._LOCAL_TZ).timestamp(),
+    ]
 
-    graph = {"nodes": [], "ancestors": [], "descendants": []}
-    with _explore() as at, patch(
-        "app.components.explore_provenance.get_stream_provenance", return_value=graph
+
+def test_a_period_outside_what_is_loaded_is_loaded():
+    asked = {"a": datetime(2026, 5, 1, 12).timestamp(), "b": datetime(2026, 5, 8, 12).timestamp()}
+    state = SimpleNamespace(period=SimpleNamespace(window=asked), explore_window_rev=0)
+    with patch.object(explore, "st", SimpleNamespace(session_state=state)):
+        explore._on_period()
+    assert (state.explore_start, state.explore_end) == (date(2026, 5, 1), date(2026, 5, 8))
+    assert state.explore_window_rev == 0, "the graph asked, so it is already on its way there"
+
+
+def test_a_failed_campaign_list_costs_only_the_campaign_control():
+    with _explore(traces=[_DT5]) as at, patch(
+        f"{MOD}.list_campaigns_lookup", side_effect=APIError(503, "down")
     ):
-        before = shares(at)
-        at.session_state["explore_inspect_trail"] = [("channel", 5)]
         at.run()
         assert not at.exception
+        assert at.selectbox(key="explore_campaign_filter_sel").disabled
+        assert not at.selectbox(key="upicker_trace_select").disabled
+
+
+def test_inspecting_a_stream_shows_its_provenance_beside_the_graph():
+    graph = {"nodes": [], "ancestors": [], "descendants": []}
+    with _explore(traces=[_DT5], seed={
+        "explore_active_channels": [5], "explore_channel_meta": {5: _DT5},
+    }) as at, patch("app.components.explore_provenance.get_stream_provenance", return_value=graph):
+        at.button(key="look_ch_5").click().run()
+        assert not at.exception
+        assert at.session_state["explore_panel"] == "Inspect"
         assert "Provenance" in [h.value for h in at.subheader]
-        assert shares(at)[: len(before)] == before
+
+
+def test_a_stream_can_be_hidden_and_removed():
+    with _explore(traces=[_DT5], seed={
+        "explore_active_channels": [5], "explore_channel_meta": {5: _DT5},
+    }) as at:
+        at.button(key="hide_ch_5").click().run()
+        assert at.session_state["explore_hidden"] == {"ch:5"}
+        assert at.session_state["explore_active_channels"] == [5]
+        at.button(key="rm_ch_5").click().run()
+        assert at.session_state["explore_active_channels"] == []
+        assert not at.exception

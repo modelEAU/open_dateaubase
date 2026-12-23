@@ -1,13 +1,17 @@
-"""App-level regression tests for Explore viz mode (>1000 rows, LTTB + QC alignment)."""
+"""Quality codes stay with their readings: in the thinned charts of the campaign pages, and
+on the way to the Explore graph, which is sent everything."""
 
 from __future__ import annotations
 
+import zlib
 from contextlib import ExitStack
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import numpy as np
+import pytest
 from streamlit.testing.v1 import AppTest
 
 from tests.app.explore_context import patch_empty_context
@@ -110,53 +114,37 @@ def test_viz_builder_non_mocked_preserves_late_rejected_styling_and_iso_spike():
     assert any(g.get("id") == "qc-legend" for g in option.get("graphic", []))
 
 
-def test_explore_page_viz_mode_with_1200_rows_runs_cleanly():
+def test_the_page_sends_every_reading_with_its_quality_code():
+    """Nothing is thinned on the way to the graph: a flagged run or a spike that Python
+    dropped is one the graph could never show."""
     rows = _make_1200_rows()
     payload = {"channel_id": 5, "parameter": "TSS", "unit": "mg/L", "row_count": len(rows), "data": rows}
 
     with ExitStack() as stack:
         patch_empty_context(stack)
-        stack.enter_context(patch(f"{MOD}.list_analysis_series_lookup", return_value=[]))
-        stack.enter_context(patch(f"{MOD}.list_deployment_traces_lookup", return_value=[]))
-        stack.enter_context(patch(f"{DATA}.get_channel_timeseries", return_value=payload))
-        stack.enter_context(
-            patch(
-                f"{MOD}.get_channel_stats",
-                return_value={
-                    "channel_id": 5,
-                    "min_timestamp": rows[0]["timestamp"],
-                    "max_timestamp": rows[-1]["timestamp"],
-                    "row_count": len(rows),
-                },
-            )
-        )
-        stack.enter_context(patch(f"{DATA}._api_list_annotations_for_channel", return_value=[]))
-        stack.enter_context(patch(f"{DATA}.get_equipment_events", return_value=[]))
-        stack.enter_context(
-            patch(
-                "app.api_client.list_quality_codes",
-                return_value=[
-                    {"quality_code_id": 1, "name": "Accepted", "is_usable": True},
-                    {"quality_code_id": 3, "name": "Rejected", "is_usable": False},
-                ],
-            )
-        )
-
+        for target, answer in (
+            (f"{MOD}.list_analysis_series_lookup", []),
+            (f"{MOD}.list_deployment_traces_lookup", []),
+            (f"{MOD}.get_channel_stats", {}),
+            (f"{DATA}.get_channel_timeseries", payload),
+        ):
+            stack.enter_context(patch(target, return_value=answer))
+        feed = stack.enter_context(patch("app.components.workspace.feed"))
         at = AppTest.from_file(HARNESS)
         at.session_state["explore_active_channels"] = [5]
         at.session_state["explore_channel_meta"] = _CH_META
         at.session_state["explore_start"] = date(2026, 5, 1)
         at.session_state["explore_end"] = date(2026, 5, 10)
-        at.session_state["explore_mode"] = "viz"
-        # Select the final downsampled point (index 999 -> obs_id 51199)
-        at.session_state["scalar_chart_p1"] = [{"seriesIndex": 1, "dataIndex": [999]}]
         at.run()
 
     assert not at.exception
-    sel_tables = [
-        df.value for df in at.dataframe
-        if "Observation" in getattr(df.value, "columns", [])
-    ]
-    assert sel_tables
-    recs = sel_tables[0].to_dict("records")
-    assert [r["Observation"] for r in recs] == [51_199]
+    header, body = next(c.args[1:] for c in feed.call_args_list if c.args[0] == "ch:5")
+    raw, n = zlib.decompress(body), header["n"]
+    assert n == len(rows)
+    t = np.cumsum(np.frombuffer(raw, "<f8", n))
+    v = np.frombuffer(raw, "<f4", n, 8 * n)
+    q = np.frombuffer(raw, "<u2", n, 12 * n)
+    assert t[0] == datetime(2026, 5, 1, tzinfo=timezone.utc).timestamp()
+    assert set(np.diff(t)) == {300.0}
+    assert v.tolist() == pytest.approx([r["value"] for r in rows])
+    assert q.tolist() == [r["quality_code"] for r in rows]

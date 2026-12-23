@@ -96,13 +96,6 @@ def test_yaxis_labelled_with_parameter_and_unit_from_data():
     assert option["yAxis"]["nameLocation"] == "middle"
 
 
-def test_click_handler_returns_brush_shape():
-    # Click handler must emit the same {seriesIndex, dataIndex[]} shape the
-    # resolver consumes, so one resolver handles click + brush.
-    assert "seriesIndex" in ee.CLICK_SELECTED_JS
-    assert "dataIndex" in ee.CLICK_SELECTED_JS
-
-
 def test_quality_code_drives_per_point_color():
     option, _, _ = _build()
     line = option["series"][0]
@@ -123,27 +116,6 @@ def test_annotation_and_event_overlays_become_markareas_and_rows():
     assert {r["kind"] for r in rows} == {"Annotation", "Equipment Event"}
     assert any(r["category"] == "Fault" for r in rows)
     assert any(r["category"] == "Calibration" for r in rows)
-
-
-def test_resolve_brush_selection_maps_indices_to_observations():
-    _, smap, _ = _build()
-    payload = [
-        {"seriesIndex": 0, "dataIndex": [0, 1]},   # decor line — must be ignored
-        {"seriesIndex": 1, "dataIndex": [1]},      # sensor 2nd point -> obs 902
-        {"seriesIndex": 2, "dataIndex": [0, 1]},   # both lab points
-    ]
-    sel = ee.resolve_brush_selection(payload, smap)
-    assert [p["obs_id"] for p in sel["sensor_pts"]] == [902]
-    assert sel["sensor_pts"][0]["id"] == 5 and sel["sensor_pts"][0]["y"] == 12.0
-    assert [p["obs_id"] for p in sel["lab_pts"]] == [701, 702]
-
-
-def test_resolve_brush_selection_handles_none_and_bad_indices():
-    _, smap, _ = _build()
-    assert ee.resolve_brush_selection(None, smap) == {"sensor_pts": [], "lab_pts": []}
-    # out-of-range seriesIndex / dataIndex are ignored, not raised
-    bad = [{"seriesIndex": 99, "dataIndex": [0]}, {"seriesIndex": 0, "dataIndex": [50]}]
-    assert ee.resolve_brush_selection(bad, smap) == {"sensor_pts": [], "lab_pts": []}
 
 
 class TestImageTimeline:

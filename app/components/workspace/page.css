@@ -1,0 +1,144 @@
+/* The Explore page: a bar, the graph, and a panel beside it, filling the window without
+   scrolling. Loaded by explore.py only, on top of theme.py's stylesheet. */
+[data-testid="stHeader"] { background: none; height: 44px; pointer-events: none; }
+[data-testid="stHeader"] * { pointer-events: none; }
+[data-testid="stHeader"] :is(button, button *) { pointer-events: auto !important; }
+.stApp [data-testid="stMainBlockContainer"] { padding: 0 !important; max-width: none; }
+[data-testid="stMain"] { overflow: hidden; }
+[data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] { gap: 0; }
+
+:has(> .st-key-ws) { height: 100dvh !important; flex: 0 0 100dvh !important; }
+.st-key-ws {
+  height: 100dvh !important; max-height: 100dvh; overflow: hidden; position: relative; gap: 0 !important;
+  display: grid !important; grid-template: 44px minmax(0, 1fr) / minmax(0, 1fr) auto;
+  grid-template-areas: "bar bar" "cv dock";
+}
+.st-key-ws > :has(> .st-key-bar) { grid-area: bar; height: 44px; }
+.st-key-ws > :has(> .st-key-cv) { grid-area: cv; min-height: 0; height: 100%; }
+.st-key-ws > :has(> .st-key-dock) {
+  grid-area: dock; width: 300px !important; min-height: 0; height: 100%; overflow: hidden;
+}
+/* what carries data to the graph has nothing to show */
+.st-key-ws > :has(> .st-key-feeds) {
+  position: absolute !important; width: 1px !important; height: 1px !important; overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* --- bar --- */
+.st-key-bar {
+  height: 44px !important; padding: 0 10px 0 52px; gap: 14px !important; align-items: center;
+  flex-wrap: nowrap !important; border-bottom: 1px solid rgba(17, 17, 17, .22);
+}
+.stApp:has([data-testid="stSidebar"][aria-expanded="true"]) .st-key-bar { padding-left: 16px; }
+.st-key-bar h1 { font-size: 15px; font-weight: 600; padding: 0; margin: 0; }
+.st-key-bar button { white-space: nowrap; padding: 0 8px; }
+.st-key-bar [data-testid="stSelectbox"] { width: 170px; }
+.st-key-bar [data-baseweb="select"] > div {
+  height: 30px; min-height: 30px; font-size: 13px; border-color: transparent; background: none;
+}
+.st-key-bar [data-baseweb="select"] > div:hover { background: #f4f4f3; }
+.st-key-bar [data-testid="stSelectbox"] * { max-height: 30px; }
+
+/* --- graph --- */
+.st-key-cv { height: 100% !important; overflow: hidden; position: relative; gap: 0 !important; }
+.st-key-canvas, .st-key-canvas > div, .st-key-cv [data-testid^="stBidi"],
+.st-key-cv [data-testid^="stBidi"] > div { height: 100% !important; width: 100%; }
+.st-key-cv > :has(.void) { position: absolute !important; inset: 0; height: 100%; pointer-events: none; }
+.void { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
+.stApp .void h2 { font-size: 17px; padding: 0; margin: 0; }
+.void p { margin: 2px 0 0; color: var(--ink2); }
+.st-key-cv > :has(> .st-key-notices) {
+  position: absolute !important; left: 60px; bottom: 84px; width: min(460px, calc(100% - 80px)) !important; z-index: 4;
+}
+/* with nothing plotted, the notice is the page's one message */
+.st-key-cv:has(.st-key-explore_retry) > :has(> .st-key-notices) {
+  left: 50%; bottom: auto; top: 50%; transform: translate(-50%, -50%);
+}
+.st-key-cv > :has(> .st-key-notices:empty) { display: none; }
+.st-key-notices { gap: 6px !important; }
+.st-key-notices [data-testid="stAlertContainer"] { background: #fff; padding: 8px 10px; }
+/* vector, matrix and image views cover the graph, which stays alive underneath */
+.st-key-cv > :has(> .st-key-alt) {
+  position: absolute !important; inset: 0; height: 100% !important; width: 100% !important; z-index: 5;
+}
+.st-key-alt { height: 100%; overflow-y: auto; background: #fff; padding: 14px 24px 32px; }
+.st-key-alt > * { flex-shrink: 0; }
+.st-key-alt [data-testid="stSlider"] { padding: 0 72px; } /* the value above an end thumb is centred on it */
+
+/* --- panel --- */
+.st-key-dock {
+  width: 300px !important; height: 100%; overflow-y: auto !important; padding: 10px 14px 20px;
+  gap: 10px !important; background: #fff; border-left: 1px solid rgba(17, 17, 17, .22);
+}
+.st-key-dock > * { flex-shrink: 0; }
+.st-key-ws button { min-height: 30px; font-size: 13px; }
+.st-key-ws button p, .st-key-dock label p { font-size: 13px; }
+.st-key-dock [data-testid="stMarkdownContainer"] { margin-bottom: 0; }
+.st-key-dock :is(h2, h3, h4) { font-size: 14px; padding: 0; margin: 4px 0 0; overflow-wrap: anywhere; }
+.st-key-dock [data-testid="stCaptionContainer"] :is(p, li) { font-size: 12px; }
+.st-key-dock [data-testid^="stBaseButton"] { min-width: 0; }
+.st-key-explore_panel { width: 100%; }
+.st-key-explore_panel [role="radiogroup"] { width: 100%; gap: 0; border-bottom: 1px solid rgba(17, 17, 17, .22); }
+.stApp .st-key-explore_panel button {
+  flex: 1; color: var(--ink2); background: none; border: 0; border-radius: 0; border-bottom: 2px solid transparent;
+}
+.stApp .st-key-explore_panel button[aria-checked="true"] { color: #2a10a5; background: none; border-bottom-color: var(--accent); }
+
+/* one row per stream: swatch, name, options */
+.st-key-streams, .st-key-notes { gap: 0 !important; }
+[class*="st-key-row_"] {
+  flex-wrap: nowrap !important; gap: 8px !important; align-items: center; min-height: 42px; padding: 3px 0;
+  border-bottom: 1px solid rgba(17, 17, 17, .10);
+}
+[class*="st-key-row_"] > :has([class*="st-key-look"]), [class*="st-key-row_"] > [class*="st-key-look"] {
+  flex: 1; min-width: 0; width: auto !important;
+}
+[class*="st-key-look"] button { width: 100%; justify-content: flex-start; text-align: left; padding: 2px 4px; }
+[class*="st-key-look"] button > div { justify-content: flex-start; min-width: 0; }
+[class*="st-key-look"] p { line-height: 1.35; overflow: hidden; text-overflow: ellipsis; }
+.swatch { display: block; width: 14px; height: 3px; background: var(--c); border-radius: 1px; }
+.swatch.dash { background: linear-gradient(90deg, var(--c) 5px, transparent 5px 9px, var(--c) 9px); }
+.swatch.lab {
+  width: 9px; height: 9px; margin: 0 2.5px; background: #fff; border: 2px solid var(--c); transform: rotate(45deg);
+}
+/* the options button shows its icon; its words stay for screen readers */
+.stApp [class*="st-key-row_"] [data-testid="stPopover"] button { width: 30px; min-width: 0; padding: 0; overflow: hidden; border: 0; }
+[class*="st-key-row_"] [data-testid="stPopover"] button [data-testid="stMarkdownContainer"] {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+}
+[class*="st-key-row_"] [data-testid="stPopover"] button [data-testid="stIconMaterial"] ~ *,
+[class*="st-key-row_"] [data-testid="stPopover"] button > div > :last-child:not(:first-child) { display: none; }
+
+/* notes, newest first */
+[class*="st-key-note_"], [class*="st-key-note_"] > div { width: 100% !important; }
+.stApp [class*="st-key-note_"] button {
+  width: 100%; min-width: 0; text-align: left; white-space: normal; padding: 7px 4px; background: none; color: var(--ink);
+  border: 0; border-bottom: 1px solid rgba(17, 17, 17, .10); border-radius: 0;
+}
+[class*="st-key-note_"] button > div { justify-content: flex-start; }
+[class*="st-key-note_"] button p { white-space: normal; line-height: 1.35; font-weight: 400; overflow-wrap: anywhere; }
+.stApp [class*="st-key-note_"] button:hover { background: #fafaf9; }
+.stApp [class*="st-key-note_"] button[kind="primary"] { background: #e8e0ff; color: #2a10a5; }
+
+.stApp table.facts { width: 100%; font-size: 12px; }
+.stApp .facts :is(td, th) {
+  border: 0 !important; border-bottom: 1px solid rgba(17, 17, 17, .12) !important; padding: 4px 0 4px 8px;
+  font-size: 12px; font-weight: 400; text-align: right; overflow-wrap: anywhere;
+}
+.stApp .facts :is(td, th):first-child { text-align: left; padding-left: 0; color: var(--ink2); overflow-wrap: normal; }
+.stApp .facts th { color: var(--ink2); }
+[data-testid="stToastContainer"] { top: auto !important; bottom: 14px !important; }
+
+/* --- narrow windows: bar, graph and panel stack, and the page scrolls --- */
+@media (max-width: 900px) {
+  [data-testid="stMain"] { overflow: auto; }
+  :has(> .st-key-ws) { height: auto !important; flex: none !important; }
+  .st-key-ws {
+    height: auto !important; max-height: none; overflow: visible;
+    grid-template: auto 78dvh auto / minmax(0, 1fr); grid-template-areas: "bar" "cv" "dock";
+  }
+  .st-key-ws > :has(> .st-key-bar) { height: auto !important; }
+  .st-key-ws > :has(> .st-key-dock) { width: auto !important; height: auto; }
+  .st-key-bar { flex-wrap: wrap !important; height: auto !important; padding: 6px 12px 6px 52px; }
+  .st-key-dock { width: 100% !important; height: auto; border-left: 0; border-top: 1px solid rgba(17, 17, 17, .22); }
+}

@@ -9,10 +9,15 @@ explore.py so callers and tests reach them as ``explore.<name>``.
 
 from __future__ import annotations
 
+import zlib
 from collections.abc import Callable
-from datetime import date, datetime, timedelta, timezone
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone, tzinfo
+from functools import cached_property
 from typing import TypeVar
 
+import numpy as np
+import pandas as pd
 import streamlit as st
 
 from app.api_client import (
@@ -26,7 +31,7 @@ from app.api_client import (
 )
 from app.components import theme
 
-_LOCAL_TZ = datetime.now().astimezone().tzinfo  # type: ignore[attr-defined]
+_LOCAL_TZ: tzinfo = datetime.now().astimezone().tzinfo or timezone.utc
 
 
 def _local_to_utc_iso(d: date, end_of_day: bool = False) -> str:
@@ -177,6 +182,64 @@ def _load_trace_data(trace: tuple[str, int]) -> dict | None:
     """Load a single trace's data by ('channel'|'series', id)."""
     kind, _id = trace
     return _load_series_timeseries(_id) if kind == "series" else _load_timeseries(_id)
+
+
+@dataclass(frozen=True)
+class Points:
+    """One scalar stream's readings, in time order. Nothing is dropped: a missing value
+    stays as NaN, and lab replicates that share a timestamp keep their order."""
+
+    t: np.ndarray  # epoch seconds
+    v: np.ndarray
+    q: np.ndarray  # quality code, 0 when unflagged
+    obs: list  # Observation id, or None
+    unit: str
+
+    @cached_property
+    def packed(self) -> tuple[int, bytes]:
+        """``(version, bytes)`` for the graph; the layout is read back in ``workspace/feed.js``."""
+        raw = (
+            np.diff(self.t, prepend=0).astype("<f8").tobytes()
+            + self.v.astype("<f4").tobytes()
+            + self.q.astype("<u2").tobytes()
+        )
+        return zlib.crc32(raw), zlib.compress(raw, 1)
+
+    def between(self, a: float, b: float) -> slice:
+        """The readings from ``a`` to ``b``, both ends included."""
+        return slice(
+            int(np.searchsorted(self.t, a, "left")), int(np.searchsorted(self.t, b, "right"))
+        )
+
+
+def load_points(trace: tuple[str, int]) -> Points:
+    """Every reading of a scalar stream over the loaded window, cached beside the other
+    time series. Raises ``APIError``: an outage must not look like an empty stream."""
+    start = _state_value("explore_start", _default_start)
+    end = _state_value("explore_end", date.today)
+    cache = _state_value("explore_data", dict)
+    key = ("points", *trace, str(start), str(end))
+    if key not in cache:
+        fetch = get_analysis_series_timeseries if trace[0] == "series" else get_channel_timeseries
+        data = fetch(
+            trace[1],
+            start=_local_to_utc_iso(start),
+            end=_local_to_utc_iso(end, end_of_day=True),
+        ) or {}
+        rows = data.get("data") or []
+        stamps = pd.to_datetime([r.get("timestamp") for r in rows], utc=True, format="ISO8601")
+        t = stamps.as_unit("ns").asi8 / 1e9
+        order = np.argsort(t, kind="stable")
+        value = [r.get("value") for r in rows]
+        unit = data.get("unit") or ""
+        cache[key] = Points(
+            t=t[order],
+            v=np.array([np.nan if x is None else x for x in value], dtype="f8")[order],
+            q=np.array([r.get("quality_code") or 0 for r in rows], dtype="i8")[order],
+            obs=[rows[i].get("observation_id") for i in order],
+            unit="" if unit == "-" else unit,
+        )
+    return cache[key]
 
 
 def channel_legend_label(ch_id: int, meta: dict) -> str:
@@ -371,9 +434,9 @@ def _load_context_events(stream_id: int) -> list[dict]:
             )
             if found else []
         )
-    except APIError:
-        cache[stream_id] = []
-        return cache[stream_id]
+    except APIError as e:
+        st.warning(f"Could not load events around stream {stream_id}: {e.message}")
+        return []
     events = []
     for ev in raw:
         arc = next((a for a in _CONTEXT_ARCS if ev.get(a) is not None), None)

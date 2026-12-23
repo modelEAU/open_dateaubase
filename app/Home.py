@@ -1,7 +1,7 @@
 """Home — the recording sheet.
 
-This is the reference surface for the "Reference Edition" world: a folio whose
-first job is to say where the current campaign stands, what to record next, and
+This is the reference page for the app's look (see DESIGN.md). Its first job is to
+say where the current campaign stands, what to record next, and
 how fresh and trustworthy its data is — never to lead with server plumbing.
 
 Run with: uv run streamlit run app/Home.py
@@ -101,7 +101,7 @@ def _next_action(heading: str, body: str, cta: str, file: str) -> None:
         st.switch_page(page(file).path)
 
 
-def _folio(camp: dict, ov: dict) -> None:
+def _sheet(camp: dict, ov: dict) -> None:
     stage_rows = stages(camp, ov)
     done = sum(1 for s, _l, _n in stage_rows if s == "done")
     ongoing = camp.get("end_date") is None
@@ -124,7 +124,7 @@ def _folio(camp: dict, ov: dict) -> None:
     _streams_panel(ov)
 
 
-def _folio_empty() -> None:
+def _sheet_empty() -> None:
     st.markdown(
         '<div class="deau-hd"><h1>Nothing recorded yet</h1>'
         '<span class="deau-stage-note">start here</span></div>',
@@ -174,11 +174,11 @@ def _home() -> None:
     overview: dict | None = None
     with left:
         if not campaigns:
-            _folio_empty()
+            _sheet_empty()
         else:
             overview = _campaign_in_view(campaigns)
             if overview is not None:
-                _folio(overview.get("campaign") or {}, overview)
+                _sheet(overview.get("campaign") or {}, overview)
         _infrastructure_footer()
 
     with right:

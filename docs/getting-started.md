@@ -198,10 +198,10 @@ This step is only required if you are importing data via the YAML-based importer
 ### 5e. Explore data in the Data Explorer
 
 1. Open **Explore > Visualize Data**.
-2. Select a site and a date range. Available channels for that site appear as a list.
-3. Select one or more channels and click **Plot** to render the time series.
+2. Open **Add a stream** in the panel, type part of a parameter or location, and choose a stream to plot it.
+3. Choose a period at the top of the page.
 
-If you have not yet imported data, the explorer will show no channels. Follow the importer section below to load your first dataset.
+If you have not yet imported data, there are no streams to add. Follow the importer section below to load your first dataset.
 
 ---
 

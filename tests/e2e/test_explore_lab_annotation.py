@@ -1,9 +1,8 @@
 """Browser test — a lab AnalysisSeries annotation renders on the Explore chart.
 
-Real Chromium drives the Data Explorer: add the lab series "TEST_ COD at Final
-effluent", snap the window to its data, and assert an annotation created against
-the live API surfaces in the overlay summary table below the chart. This exercises
-the read-back overlay (independent of the Recording *write* dialog).
+Real Chromium drives Visualize Data: add the lab series "TEST_ COD at Final
+effluent", show all its data, and assert an annotation created against the live API
+is on the graph and in the panel's list. This exercises reading back, not recording.
 
 Preconditions (see scripts/dev_stack.sh + verify-app-in-browser skill):
   - stack up at :8501 / :8000 (or HOST_APP_PORT / HOST_API_PORT), APP_DEV_AUTO_LOGIN=1
@@ -87,37 +86,20 @@ def test_lab_series_annotation_renders_on_explore(page: Page, app_url: str) -> N
     _ensure_seed_annotation()
 
     # Auth lives in Home.py — land on the root, then navigate via st.navigation.
-    page.set_viewport_size({"width": 1400, "height": 2200})
+    page.set_viewport_size({"width": 1440, "height": 900})
     page.goto(app_url, wait_until="networkidle")
     expect(page).to_have_title(re.compile("datEAUbase"), timeout=30_000)
     page.get_by_role("link", name="Visualize Data").first.click()
-    expect(page.get_by_text("Visualize Data").first).to_be_visible(timeout=30_000)
-    page.wait_for_timeout(1500)
 
-    # Unified picker: narrow to the Final effluent streams, then pick the COD
-    # series. Lab series are listed whatever the time window.
-    picker = page.locator("[data-testid='stExpander']").filter(has_text="Add streams").first
-    picker.get_by_placeholder(re.compile("location, parameter, equip")).fill("Final effluent")
-    picker.get_by_role("button", name="Apply filters").click()
-    page.wait_for_timeout(1500)
+    # Typing in the picker is the search; choosing plots it.
+    page.get_by_role("combobox", name="Add a stream").click(timeout=30_000)
+    page.keyboard.type("COD concentration, TEST_ Final")
+    page.get_by_role("option", name=re.compile(r"^COD concentration, TEST_ Final effluent \(lab\)")).first.click()
+    page.wait_for_function("window.__explore?.ws?.all[0]?.state === 'ok'", timeout=30_000)
 
-    # The matching streams are the picker's last selectbox, below its filters.
-    picker.locator("[data-testid='stSelectbox']").last.click()
-    # "/ COD concentration (Lab)" uniquely picks it (vs "COD filtered concentration").
-    page.get_by_role("option").filter(
-        has_text="Final effluent / COD concentration (Lab)"
-    ).click()
-    page.wait_for_timeout(800)
-    page.get_by_role("button", name="+ Add to plot").click()
-    page.wait_for_timeout(2500)
-
-    # Snap the window to the series' data so its annotations load onto the chart.
-    # The range is a segmented control (a "radio" group), not a button row.
-    page.get_by_role("radio", name="All data").click()
-    page.wait_for_timeout(3000)
-
-    # The annotation surfaces in the overlay summary table below the chart. The
-    # st.dataframe glide-grid mirrors cells into hidden a11y DOM nodes, so assert
-    # attachment, not visibility.
-    expect(page.get_by_text(RANGE_TITLE).first).to_be_attached(timeout=30_000)
+    page.get_by_role("button", name="All", exact=True).click()
+    page.wait_for_function(
+        "(title) => __explore.notes.some((n) => n.title === title)", arg=RANGE_TITLE, timeout=30_000
+    )
+    expect(page.locator(".st-key-notes").get_by_text(RANGE_TITLE)).to_be_visible()
     assert page.locator("[data-testid='stException']").count() == 0

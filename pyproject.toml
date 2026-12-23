@@ -41,7 +41,9 @@ api = [
     "starlette>=0.40",
 ]
 app = [
-    "streamlit>=1.67",
+    # The Explore page is laid out by CSS on Streamlit's own markup; move this with
+    # tests/e2e/test_explore_workspace.py green.
+    "streamlit~=1.67.0",
     "pandas>=2.0",
     "python-dotenv>=1.0.0",
     # Pinned to the classic components.v1 release: 0.7.x switched to the

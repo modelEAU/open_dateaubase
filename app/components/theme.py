@@ -1,23 +1,20 @@
-"""Shared visual world for the datEAUbase app — "Reference Edition".
+"""The look of the datEAUbase app: white ground, dark ink, one violet accent.
 
-The world is a recording sheet: bone ground, iron-black ink, one rubric vermilion,
-hairline seams one device pixel wide, square corners and no shadows. State is a printed
-mark — filled done, hollow to do, struck void — always with its label. See `DESIGN.md`
-for the full system.
+Data is the only thing on a page with colour of its own; everything around it stays
+quiet: hairline rules, no shadows, 2px corners. State is a drawn mark (filled done,
+hollow to do, struck void) and always has its label. See `DESIGN.md` for the full system.
 
 Native Streamlit theming (ground, ink, primary, type scale, corners, control outlines)
 lives in `.streamlit/config.toml` and applies to every page automatically. This module
-adds what the native theme cannot express — the generated marks, the folio header,
-seam-divided panels, the story timeline, the chart inks — as one CSS injection plus
-small HTML helpers.
+adds what the native theme cannot express: the marks, the page header, the panels, the
+story timeline and the chart inks, as one CSS injection plus small HTML helpers.
 
 Design rules carried by this file (do not relax them):
-  * three values only — bone / iron-black / rubric vermilion — plus a minimal
-    state layer applied to data alone and a series palette used in charts alone;
+  * one accent, for the primary action, the active or focused control and the selection;
+    a minimal state layer for data; a series palette for charts alone;
   * state is never conveyed by colour alone: each mark has its own shape, and its
     label always ships;
-  * three voices: serif for headings and prose, sans for controls, labels and tables,
-    monospace for ids, timestamps and values;
+  * two voices: Inter for everything people read, Deau Mono for ids, timestamps and values;
   * tabular figures on every number.
 """
 
@@ -27,29 +24,29 @@ import html as _html
 import streamlit as st
 
 # --- Tokens (mirror DESIGN.md and .streamlit/config.toml) -------------------
-BONE = "#EFEDE8"        # canvas
-SURFACE = "#F6F4EF"     # panels, one step up from the canvas
-INK = "#1A1A1C"         # body ink
-INK_2 = "#5E5E5F"       # secondary text (5.5:1 on bone)
-RUBRIC = "#B23A2E"      # the one accent (5.1:1 on bone) — active, primary, annotation
-SEAM = "#DAD6CE"        # decorative hairlines
-BORDER = "#807E7A"      # control outlines (3.4:1 on bone)
+CANVAS = "#FFFFFF"       # page and chart ground
+SURFACE = "#FAFAF9"      # sidebar, panels, fields: one step off the canvas
+INK = "#111111"          # body ink
+INK_2 = "#555555"        # secondary text (7.5:1 on canvas)
+ACCENT = "#3617C7"       # the one accent: active, primary, selection
+ACCENT_TINT = "#E8E0FF"  # ground of the chosen item; carries ACCENT or INK text
+SEAM = "#DEDEDE"         # decorative hairlines
+BORDER = "#8A8A8A"       # control outlines (3.4:1 on canvas)
 
-# State layer — applied to data only, always beside a mark and a label.
+# State layer: applied to data only, always beside a mark and a label.
 CONFIRM = "#2E6B4F"
-FLAG = "#8A5D12"
-CRITICAL = "#A3322C"
+FLAG = "#8F4E00"
+CRITICAL = "#B0122B"
 
-# Series identity in charts, assigned in this order. Neighbours stay apart under
-# colour-vision deficiency and every entry keeps 3:1 on bone.
+# Series identity in charts, assigned in this order. Every pair stays apart under
+# simulated red-green colour blindness and every entry keeps 3:1 on the canvas.
 SERIES = (
-    "#2A6FB0", "#C9651B", "#1B8A72", "#8A4FA3",
-    "#A07E0E", "#C2477F", "#4D8A2E", "#5B63C4",
+    "#0099E0", "#C21955", "#34601A", "#870488",
+    "#62A33E", "#B974A9", "#1442BE", "#7C60EB",
 )
 
-SANS = 'ui-sans-serif,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif'
-_SERIF = '"Source Serif",ui-serif,Georgia,"Iowan Old Style","Times New Roman",serif'
-_MONO = 'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace'
+SANS = 'Inter,ui-sans-serif,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif'
+_MONO = '"Deau Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace'
 
 # mark kind -> human label used when the caller passes none
 _MARKS = {
@@ -64,23 +61,24 @@ _MARKS = {
 _CSS = """
 <style>
 :root{
-  --bone:#EFEDE8; --surface:#F6F4EF; --ink:#1A1A1C; --ink2:#5E5E5F;
-  --rubric:#B23A2E; --seam:#DAD6CE; --border:#807E7A;
-  --confirm:#2E6B4F; --flag:#8A5D12; --critical:#A3322C;
-  --sans:%(SANS)s; --serif:%(SERIF)s; --mono:%(MONO)s;
+  --canvas:#FFFFFF; --surface:#FAFAF9; --ink:#111111; --ink2:#555555;
+  --accent:#3617C7; --tint:#E8E0FF; --seam:#DEDEDE; --border:#8A8A8A;
+  --confirm:#2E6B4F; --flag:#8F4E00; --critical:#B0122B;
+  --sans:%(SANS)s; --mono:%(MONO)s;
 }
 .stApp{ font-variant-numeric:lining-nums tabular-nums; }
-::selection{ background:rgba(178,58,46,.18); }
-:focus-visible{ outline:2px solid var(--rubric); outline-offset:2px; }
+::selection{ background:var(--tint); }
+:focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
 .stApp hr{ border-color:var(--seam); margin:18px 0; }
-[data-testid="stHeader"]{ background:var(--bone); }
+[data-testid="stHeader"]{ background:var(--canvas); }
 [data-testid="stMainBlockContainer"]{ padding-top:3.25rem; padding-bottom:4rem; }
 
 /* --- voices --------------------------------------------------------------- */
 .stApp :is(h2,h3,h4){ padding:4px 0 6px; }
 .stApp :is(h1,h2,h3,h4){ letter-spacing:-.01em; text-wrap:balance; }
-[role="dialog"] h2, [data-testid="stDialog"] h2{ font-family:var(--serif); font-size:21px; font-weight:600; }
-[data-testid="stMarkdown"] :is(p,li){ font-family:var(--serif); }
+[role="dialog"] h2, [data-testid="stDialog"] h2{ font-family:var(--sans); font-size:21px; font-weight:500; }
+[data-testid="stDialog"]{ background:rgba(17,17,17,.28); }
+[data-testid="stDialog"] > div{ border:1px solid var(--border); border-radius:2px; box-shadow:none; }
 [data-testid="stMarkdown"] p{ max-width:75ch; }
 [data-testid="stCaptionContainer"]{ opacity:1; color:var(--ink2); }
 [data-testid="stCaptionContainer"] :is(p,li){ font-family:var(--sans) !important; font-size:13px; color:var(--ink2); max-width:80ch; }
@@ -106,7 +104,7 @@ _CSS = """
 [data-testid="stPopoverButton"]:is(:hover,:active,:focus):not(:disabled){
   background:var(--surface); color:var(--ink); border-color:var(--ink);
 }
-[data-testid^="stBaseButton-primary"]{ background:var(--rubric); color:#FFFFFF; border:1px solid var(--rubric); }
+[data-testid^="stBaseButton-primary"]{ background:var(--accent); color:#FFFFFF; border:1px solid var(--accent); }
 [data-testid^="stBaseButton-primary"]:is(:hover,:active,:focus):not(:disabled){
   background:var(--ink); color:#FFFFFF; border-color:var(--ink);
 }
@@ -115,18 +113,23 @@ _CSS = """
   background:transparent; color:var(--border); border:1px dashed var(--border);
 }
 :is([data-testid^="stBaseButton-"], [data-testid="stPopoverButton"]):focus-visible{
-  outline:2px solid var(--rubric); outline-offset:2px; box-shadow:none;
+  outline:2px solid var(--accent); outline-offset:2px; box-shadow:none;
 }
-[data-testid="stButtonGroup"] button[aria-checked="true"]{ color:var(--ink); font-weight:600; border-color:var(--rubric); }
+[data-testid="stButtonGroup"] button[aria-checked="true"]{
+  color:var(--accent); background:var(--tint); border-color:var(--accent); }
 [data-testid="stSidebar"]{ border-right:1px solid var(--seam); }
+/* Streamlit draws the resize line in the control-outline grey; at rest the seam is enough */
+[data-testid="stSidebarResizeHandle"]:not(:hover,:active){ background-image:none; }
+[data-testid="stSidebarNavLink"][aria-current="page"]{ background:var(--tint); }
+[data-testid="stSidebarNavLink"][aria-current="page"] span{ color:var(--accent); }
 
 /* a link out of the page reads as one; the sidebar's own nav does not need it */
 [data-testid="stPageLink-NavLink"]{ padding:3px 0; min-height:24px; background:none; }
 [data-testid="stPageLink-NavLink"] p{ font-size:14px; color:var(--ink);
   text-decoration:underline; text-decoration-color:var(--border); text-underline-offset:3px; }
-[data-testid="stPageLink-NavLink"]:hover p{ color:var(--rubric); text-decoration-color:currentColor; }
+[data-testid="stPageLink-NavLink"]:hover p{ color:var(--accent); text-decoration-color:currentColor; }
 
-/* --- panels: seam-divided, never cards ------------------------------------ */
+/* --- panels: divided by hairlines ------------------------------------ */
 [data-testid="stVerticalBlock"], [data-testid="stSidebar"] hr{ border-color:var(--seam); }
 [data-testid="stExpander"] details{ background:var(--surface); border-color:var(--seam); }
 [data-testid="stExpander"] summary p{ font-size:14px; font-weight:500; }
@@ -148,8 +151,8 @@ _CSS = """
   border-bottom:1px solid var(--seam) !important; padding:7px 14px 7px 0; vertical-align:baseline; }
 .deau-num{ font-family:var(--mono); font-size:13px; white-space:nowrap; }
 
-/* --- messages: a ruled block; the glyph's shape and the words name the kind - */
-[data-testid="stAlertContainer"]{ border:1px solid var(--border); color:var(--ink);
+/* --- messages: an outlined block; the glyph's shape and the words name the kind - */
+[data-testid="stAlertContainer"]{ border:1px solid var(--border); border-radius:2px; color:var(--ink);
   display:grid; grid-template-columns:18px 1fr; column-gap:10px; padding:12px 14px; }
 [data-testid="stAlertContainer"]:before{ display:grid; place-items:center; width:18px; height:18px;
   margin-top:2px; font:700 12px/1 var(--sans); content:"i"; color:var(--ink); border:1.5px solid currentColor; }
@@ -165,7 +168,7 @@ _CSS = """
 
 /* ===================== world components ================================= */
 
-/* printed mark: a ruled square with its label; every kind has its own shape */
+/* state mark: a small square with its label; every kind has its own shape */
 .deau-mark{ display:inline-flex; align-items:center; gap:7px; font-family:var(--sans);
   font-size:13px; color:var(--ink); white-space:nowrap; }
 .deau-mark .box{ width:11px; height:11px; border:1.5px solid currentColor; position:relative; flex:none; }
@@ -179,10 +182,10 @@ _CSS = """
 .deau-mark.critical .box{ background:
   linear-gradient(45deg,transparent 42%%,currentColor 42%% 58%%,transparent 58%%),
   linear-gradient(-45deg,transparent 42%%,currentColor 42%% 58%%,transparent 58%%); }
-.deau-mark.focus{ color:var(--rubric); }
+.deau-mark.focus{ color:var(--accent); }
 .deau-mark.focus .box:after{ content:""; position:absolute; inset:2px; background:currentColor; }
 .deau-tag{ display:inline-block; font-family:var(--sans); font-size:12px; line-height:1.4;
-  color:var(--ink); border:1px solid var(--border); padding:1px 7px; margin-right:4px; white-space:nowrap; }
+  color:var(--ink); border:1px solid var(--border); border-radius:2px; padding:1px 7px; margin-right:4px; white-space:nowrap; }
 
 /* page header: the record's name, its marks, its identifying facts */
 .deau-hd{ display:flex; align-items:baseline; gap:6px 16px; flex-wrap:wrap;
@@ -195,35 +198,35 @@ _CSS = """
 .deau-meta .v{ font-family:var(--sans); font-size:14px; }
 
 /* section panel */
-.deau-card{ background:var(--surface); border:1px solid var(--seam); }
+.deau-card{ background:var(--surface); border:1px solid var(--seam); border-radius:2px; }
 .deau-card .deau-cb{ padding:14px; }
 
-/* the next action owns the blank centre */
+/* the next action has the open centre to itself */
 .deau-next{ padding:22px 0 4px; max-width:660px; }
 .stApp .deau-next h2{ margin:0 0 6px; padding:0; }
 [data-testid="stMarkdown"] .deau-next p{ color:var(--ink2); margin:0 0 8px; max-width:60ch; }
 
-/* story timeline — square nodes on a hairline rail */
+/* story timeline: square nodes on a hairline */
 .deau-tl{ position:relative; padding-left:22px; }
 .deau-tl:before{ content:""; position:absolute; left:5px; top:5px; bottom:5px; width:1px; background:var(--border); }
 .deau-ev{ position:relative; padding:0 0 14px; }
 .deau-ev:last-child{ padding-bottom:0; }
 .deau-ev .deau-node{ position:absolute; left:-22px; top:4px; width:11px; height:11px;
-  background:var(--bone); border:1.5px solid var(--ink); }
+  background:var(--canvas); border:1.5px solid var(--ink); }
 .deau-ev.warn .deau-node{ border-color:var(--flag); }
 .deau-ev.bad .deau-node{ border-color:var(--critical); background:var(--critical); }
-.deau-ev.note .deau-node{ border-color:var(--rubric); }
+.deau-ev.note .deau-node{ border-color:var(--accent); }
 .deau-ev .when{ font-family:var(--mono); font-size:12px; color:var(--ink2); }
-.deau-ev .ttl{ font-family:var(--serif); font-weight:600; font-size:15px; margin:1px 0; }
+.deau-ev .ttl{ font-family:var(--sans); font-weight:500; font-size:15px; margin:1px 0; }
 .deau-ev .deau-tag{ font-weight:400; margin-left:8px; }
-.deau-ev .desc{ font-family:var(--serif); font-size:14px; color:var(--ink2); }
+.deau-ev .desc{ font-family:var(--sans); font-size:14px; color:var(--ink2); }
 
 /* annotation feed */
 .deau-annot{ padding:9px 0; border-bottom:1px solid var(--seam); }
 .deau-annot:last-child{ border:none; }
 .deau-annot .at{ font-family:var(--sans); font-size:12px; color:var(--ink2); }
-.deau-annot .ah{ font-family:var(--serif); font-weight:600; font-size:15px; margin:3px 0 1px; }
-.deau-annot .ac{ font-family:var(--serif); font-size:14px; color:var(--ink2); }
+.deau-annot .ah{ font-family:var(--sans); font-weight:500; font-size:15px; margin:3px 0 1px; }
+.deau-annot .ac{ font-family:var(--sans); font-size:14px; color:var(--ink2); }
 .deau-stale{ font-family:var(--sans); font-size:13px; color:var(--ink2); }
 .deau-seam{ height:1px; background:var(--seam); border:0; margin:14px 0; }
 
@@ -245,7 +248,7 @@ _CSS = """
 .deau-fact b{ font-weight:500; text-align:right; min-width:0; overflow-wrap:anywhere; }
 .deau-foot{ margin-top:22px; font-family:var(--sans); font-size:12px; color:var(--ink2); }
 </style>
-""" % {"SANS": SANS, "SERIF": _SERIF, "MONO": _MONO}
+""" % {"SANS": SANS, "MONO": _MONO}
 
 
 def _axis(*, grid: bool) -> dict:
@@ -270,25 +273,25 @@ CHART: dict = {
         "pageTextStyle": {"color": INK_2}, "pageIconColor": INK, "pageIconInactiveColor": BORDER,
     },
     "tooltip": {
-        "backgroundColor": SURFACE, "borderColor": INK, "borderWidth": 1, "borderRadius": 0,
+        "backgroundColor": CANVAS, "borderColor": BORDER, "borderWidth": 1, "borderRadius": 2,
         "textStyle": {"color": INK, "fontSize": 13},
         "axisPointer": {"lineStyle": {"color": INK_2}, "crossStyle": {"color": INK_2}},
         "extraCssText": "box-shadow:none;",
     },
     "toolbox": {
         "iconStyle": {"borderColor": INK_2},
-        "emphasis": {"iconStyle": {"borderColor": RUBRIC}},
+        "emphasis": {"iconStyle": {"borderColor": ACCENT}},
     },
     "timeAxis": _axis(grid=False),
     "categoryAxis": _axis(grid=False),
     "valueAxis": _axis(grid=True),
     "dataZoom": {
-        "borderColor": SEAM, "backgroundColor": "transparent", "fillerColor": "rgba(26,26,28,.06)",
+        "borderColor": SEAM, "backgroundColor": "transparent", "fillerColor": "rgba(17,17,17,.06)",
         "dataBackground": {"lineStyle": {"color": BORDER, "width": 1}, "areaStyle": {"color": SEAM}},
         "selectedDataBackground": {"lineStyle": {"color": INK_2, "width": 1}, "areaStyle": {"color": SEAM}},
         "handleStyle": {"color": SURFACE, "borderColor": INK_2},
         "moveHandleStyle": {"color": BORDER},
-        "emphasis": {"handleStyle": {"color": SURFACE, "borderColor": RUBRIC}, "moveHandleStyle": {"color": INK_2}},
+        "emphasis": {"handleStyle": {"color": SURFACE, "borderColor": ACCENT}, "moveHandleStyle": {"color": INK_2}},
         "textStyle": {"color": INK_2},
     },
     "visualMap": {"textStyle": {"color": INK_2}},
@@ -301,7 +304,7 @@ def inject_css() -> None:
 
 
 def mark(kind: str, label: str | None = None) -> str:
-    """Return a printed state mark: a ruled square plus its label.
+    """Return a state mark: a small square plus its label.
 
     ``kind`` is one of done / todo / void / flag / critical / focus. The label is
     always rendered — status is never carried by shape or colour alone.
@@ -311,24 +314,24 @@ def mark(kind: str, label: str | None = None) -> str:
 
 
 def badge(label: str, tone: str = "grey") -> str:
-    """A state in words, as a printed mark; ``tone`` is one of ok / warn / bad / grey."""
+    """A state in words, as a mark; ``tone`` is one of ok / warn / bad / grey."""
     return mark({"ok": "done", "warn": "flag", "bad": "critical"}.get(tone, "todo"), label)
 
 
 def detent(state: str, label: str, note: str | int | None = None) -> str:
-    """One recording stage as a printed detent (filled / hollow / struck) + note."""
+    """One recording stage as a mark (filled / hollow / struck) + note."""
     text = _html.escape(label)
     tail = f'<span class="n">{_html.escape(str(note))}</span>' if note is not None else ""
     return f'<div class="deau-stage {state}"><i class="box"></i>{text}{tail}</div>'
 
 
 def tag(label: str) -> str:
-    """A classification (kind, provenance, operation): a ruled label, never a colour code."""
+    """A classification (kind, provenance, operation): an outlined label, never a colour code."""
     return f'<span class="deau-tag">{_html.escape(label)}</span>'
 
 
 def next_action(heading: str, body: str) -> str:
-    """The single next recording action, owning the blank centre of the folio.
+    """The single next recording action, with the open centre of the page to itself.
 
     The caller draws the control that performs it right below.
     """

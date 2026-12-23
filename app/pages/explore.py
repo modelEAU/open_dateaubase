@@ -1,195 +1,322 @@
-"""Data Explorer page — the folio where a researcher reads what was recorded.
+"""Explore: a graph to work on, with a panel beside it.
 
-Supports multi-series visualization and extraction for all four value types:
-  Scalar  — overlaid line charts with annotation overlays and point selection
-  Vector  — 2D heatmap (time × bin, color = value) with optional 3D toggle
-  Matrix  — time-slice heatmap OR row/col slice line chart
-  Image   — thumbnail gallery with fullscreen dialog and multi-select actions
+The graph fills the window. Pan, zoom, crosshair and selection run in the browser
+(``app.components.workspace``), so they never wait for Python. This page decides what is
+plotted, loads it, and does what the panel asks:
 
-Arrangement (Reference Edition, "chart-first"):
-  - Runhead: the page's name and the Viz/Extract toggle.
-  - One control panel: the campaign scope and a single range control.
-  - Two panels: the left holds the picker and the streams already in the folio;
-    the right holds the charts and the export. The chart is visible on arrival,
-    not buried under six stacked blocks.
+- Streams: add, group, hide or remove streams, and read the notes on them;
+- Record: annotate the selected period, or rewrite its quality codes;
+- Inspect: one note, or one stream with its provenance.
 
-The picker is search-first: a stream is found by name (or narrowed by campaign
-and parameter), with the remaining facets behind one disclosure, and its edits
-land on "Apply filters" — never on a keystroke.
+Vector, matrix and image streams have their own views, drawn over the graph.
 """
 
 from __future__ import annotations
 
+import html
 import importlib.metadata
-import html as _html
+import re
 import sys
-from datetime import date, datetime, timedelta, timezone
+from collections import Counter
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+from datetime import date, datetime, time, timedelta, timezone, tzinfo
 from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
 
 _project_root = str(Path(__file__).resolve().parent.parent.parent)
 if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
 
-
+import numpy as np
 import pandas as pd
 import streamlit as st
+from streamlit_echarts import st_echarts
 
 from app.api_client import (
     APIError,
     bulk_set_quality_code,
     create_annotation,
-    get_channel_stats,
-    get_health,
-    get_image_thumbnail,
-    get_image_file,
-    list_annotation_kinds,
-    list_event_kinds,
-    list_quality_codes,
     create_event,
-    list_analysis_series_lookup,
-    list_deployment_traces_lookup,
-    get_stream_story,
+    get_analysis_series_timeseries,
+    get_campaign,
+    get_channel_stats,
+    get_channel_timeseries,
+    get_equipment_events,
+    get_health,
+    get_image_file,
+    get_image_thumbnail,
     get_stream_pedigree,
     get_stream_provenance,
-    get_channel_timeseries,
-    get_analysis_series_timeseries,
-    get_equipment_events,
-    get_campaign,
+    get_stream_story,
+    list_analysis_series_lookup,
+    list_annotation_kinds,
     list_campaigns_lookup,
+    list_deployment_traces_lookup,
+    list_event_kinds,
+    list_quality_codes,
 )
 from app.components import entity_story as story
 from app.components import explore_export as export
-from app.components import theme
+from app.components import theme, workspace
+from app.components.explore_data import (  # noqa: F401  (tests reach the loaders here)
+    _LOCAL_TZ,
+    _RUNG_HINTS,
+    _VALUE_TYPE_OPTIONS,
+    VALUE_TYPE_IMAGE,
+    VALUE_TYPE_MATRIX,
+    VALUE_TYPE_NAMES,
+    VALUE_TYPE_SCALAR,
+    VALUE_TYPE_VECTOR,
+    Points,
+    _fetch_series_stats,
+    _kind_options,
+    _load_annotations,
+    _load_context_events,
+    _load_equipment_events,
+    _load_series_annotations,
+    _load_trace_data,
+    _local_to_utc_iso,
+    load_points,
+)
+from app.components.explore_echarts import (
+    IMAGE_CLICK_JS,
+    IMAGE_TIMELINE_HEIGHT,
+    _epoch,
+    _load_quality_codes,
+    build_image_timeline_option,
+    thumbnail_data_uri,
+)
+from app.components.explore_matrix import (
+    _matrix_axis_label_map,
+    build_matrix_slice_line_option,
+    build_matrix_timeslice_option,
+)
+
+# The provenance panel gets this page's callbacks as arguments, so it never imports it.
+from app.components.explore_provenance import (  # noqa: F401  (tests reach these here)
+    _ancestor_stream_ids,
+    _build_dag_dot,
+    _descendant_stream_ids,
+    _load_provenance,
+    _ordered_ancestor_steps,
+    _render_provenance_panel,
+    _trait_pills_html,
+)
+from app.components.explore_vector import (
+    _bin_label,
+    build_vector_heatmap_option,
+    build_vector_slice_bin_option,
+    build_vector_slice_time_option,
+    build_vector_surface_option,
+)
 from app.components.labels import NONE_LABEL
 from app.components.moments import moment
 from app.components.problems import explain
 from app.components.recording import age_state
 from app.components.schema_registry import describe
 
-# Provenance inspector lives in its own module (Phase 5 split). Re-exported here
-# so the panel is callable as before and tests can reach the helpers via
-# ``explore.<name>``. The panel receives ``_add_node_to_plot`` and
-# ``_inspect_stream`` as callbacks so it never needs to import this page.
-from app.components.explore_provenance import (  # noqa: E402,F401
-    _ancestor_stream_ids,
-    _descendant_stream_ids,
-    _ordered_ancestor_steps,
-    _build_dag_dot,
-    _trait_pills_html,
-    _load_provenance,
-    _render_provenance_panel,
-)
-from app.components.explore_vector import (  # noqa: F401
-    _bin_label,
-    _vector_value_label,
-    build_vector_heatmap_option,
-    build_vector_surface_option,
-    build_vector_slice_time_option,
-    build_vector_slice_bin_option,
-)
-from app.components.explore_matrix import (  # noqa: F401
-    _matrix_axis_label_map,
-    build_matrix_timeslice_option,
-    build_matrix_slice_line_option,
-)
-from app.components.explore_echarts import (  # noqa: F401
-    BRUSH_SELECTED_JS,
-    CLICK_SELECTED_JS,
-    IMAGE_CLICK_JS,
-    IMAGE_TIMELINE_HEIGHT,
-    build_image_timeline_option,
-    build_scalar_echarts_option,
-    resolve_brush_selection,
-    thumbnail_data_uri,
-)
-from app.components.explore_image import _image_viewer_dialog  # noqa: F401
-from streamlit_echarts import st_echarts
+NOTES_SHOWN = 40
+READINGS_SHOWN = 1000
 
 
 # ---------------------------------------------------------------------------
-# Constants & data loaders live in app.components.explore_data (re-exported
-# below). Provenance colour maps live in explore_provenance (re-exported above).
+# Streams and page state
 # ---------------------------------------------------------------------------
 
-from app.components.explore_data import (  # noqa: E402,F401
-    VALUE_TYPE_SCALAR,
-    VALUE_TYPE_VECTOR,
-    VALUE_TYPE_MATRIX,
-    VALUE_TYPE_IMAGE,
-    VALUE_TYPE_NAMES,
-    QUALITY_COLORS,
-    DEFAULT_QUALITY_COLOR,
-    VIZ_MAX_POINTS,
-    _VALUE_TYPE_OPTIONS,
-    _local_to_utc_iso,
-    _load_timeseries,
-    _load_series_timeseries,
-    _fetch_series_stats,
-    _load_trace_data,
-    _kind_options,
-    _load_annotations,
-    _api_list_annotations_for_channel,
-    _load_series_annotations,
-    _api_list_annotations_for_series,
-    _load_equipment_events,
-    _load_context_events,
-    _RUNG_HINTS,
-)
+
+@dataclass(frozen=True)
+class _Kind:
+    active: str  # session-state key of the plotted ids
+    meta: str
+    stats: str
+    id_field: str
+    anchor: str  # what the API calls it
+    prefix: str
 
 
-# ---------------------------------------------------------------------------
-# Session state helpers
-# ---------------------------------------------------------------------------
+_KINDS = {
+    "ch": _Kind("explore_active_channels", "explore_channel_meta", "explore_channel_stats",
+                "channel_id", "channel", "CH"),
+    "s": _Kind("explore_active_series", "explore_series_meta", "explore_series_stats",
+               "analysis_series_id", "series", "LAB"),
+}
+
+
+@dataclass(frozen=True)
+class Stream:
+    """One sensor channel (``ch``) or lab series (``s``), with its lookup row."""
+
+    kind: str
+    sid: int
+    meta: dict = field(compare=False, default_factory=dict)
+
+    @property
+    def key(self) -> str:
+        return f"{self.kind}:{self.sid}"
+
+    @property
+    def slug(self) -> str:
+        return f"{self.kind}_{self.sid}"
+
+    @property
+    def tag(self) -> str:
+        return f"{_KINDS[self.kind].prefix}-{self.sid}"
+
+    @property
+    def trace(self) -> tuple[str, int]:
+        return _KINDS[self.kind].anchor, self.sid
+
+    @property
+    def shape(self) -> int:
+        return self.meta.get("value_kind_id") or VALUE_TYPE_SCALAR
+
+    @property
+    def name(self) -> str:
+        return self.meta.get("parameter_name") or self.tag
+
+    @property
+    def place(self) -> str:
+        if not self.meta.get("is_deployed", True):
+            return "not deployed"
+        return self.meta.get("sampling_point_label") or "no location"
+
+    @property
+    def source(self) -> str:
+        """What tells it from another stream of the same parameter and place. A channel
+        outlives the equipment wired to it, so its tag comes first."""
+        if self.kind == "s":
+            return "lab"
+        return self.meta.get("tag_name") or self.meta.get("equipment_identifier") or self.tag
+
+
+def _streams(kind: str, rows: Iterable[dict]) -> list[Stream]:
+    """Lookup rows as streams, once each. A moved channel has one row per deployment: the
+    latest says where it is, and all are kept, for what was on it at another time."""
+    found: dict[int, list[dict]] = {}
+    for row in rows:
+        found.setdefault(row[_KINDS[kind].id_field], []).append(row)
+    return [
+        Stream(kind, sid, {**max(rows, key=lambda r: r.get("valid_from") or ""), "deployments": rows})
+        for sid, rows in found.items()
+    ]
+
+
+def _equipment(s: Stream) -> dict[int, str]:
+    """``id -> name`` of the equipment on a channel at any time in the loaded window."""
+    if s.kind != "ch":
+        return {}
+    start, end = _window()
+    return {
+        i: row.get("equipment_identifier") or f"EQ-{i}"
+        for row in s.meta.get("deployments") or [s.meta]
+        if (i := row.get("equipment_id")) is not None
+        and (_epoch(row.get("valid_from")) or start) <= end
+        and (_epoch(row.get("valid_to")) or end) >= start
+    }
+
+
+def _active() -> list[Stream]:
+    ss = st.session_state
+    return [
+        Stream(kind, sid, ss[k.meta].get(sid, {})) for kind, k in _KINDS.items() for sid in ss[k.active]
+    ]
+
+
+def _names(streams: list[Stream]) -> dict[str, tuple[str, str]]:
+    """``key -> (parameter, place)``; the source is added only where two would read the same."""
+    seen = [(s.name, s.place) for s in streams]
+    out = {
+        s.key: (s.name, s.place if seen.count((s.name, s.place)) == 1 else f"{s.place}, {s.source}")
+        for s in streams
+    }
+    labels = list(out.values())
+    for s in streams:
+        if labels.count(out[s.key]) > 1:
+            out[s.key] = (s.name, f"{s.place}, {s.source}, {s.tag}")
+    return out
+
+
+def _picker_label(s: Stream) -> str:
+    campaign = s.meta.get("campaign_name")
+    return f"{s.name}, {s.place} ({s.source})" + (f", {campaign}" if campaign else "")
+
+
+def _told_apart(labels: dict, longer: dict) -> dict:
+    """``labels``, with the longer wording where two are the same. A dropdown hands back
+    the text that was chosen, so equal labels would all mean the first of them."""
+    seen = Counter(labels.values())
+    return {k: longer[k] if seen[label] > 1 else label for k, label in labels.items()}
 
 
 def _init_state() -> None:
-    defaults: dict = {
-        "explore_active_channels": [],  # list[int]
-        "explore_channel_meta": {},     # channel_id -> channel dict (cached lookup)
-        "explore_active_series": [],    # list[int] analysis_series_id (lab Traces)
-        "explore_series_meta": {},      # series_id -> AnalysisSeries dict
-        "explore_series_stats": {},     # series_id -> stats dict (cached)
-        # Multi-plot workspace: streams stay in the canonical active_* lists; this
-        # layer just groups them across one or more scalar plots.
-        "explore_plots": [1],           # ordered list of plot ids
-        "explore_next_plot_id": 2,      # next id handed out by "+ Add plot"
-        "explore_plot_of": {},          # "ch:<id>" / "s:<id>" -> plot id
-        "explore_target_plot": 1,       # plot new streams are added to
-        "explore_campaign_filter_id": None,  # page-level campaign scope (None=off)
+    defaults: dict[str, Any] = {
+        "explore_active_channels": [],
+        "explore_channel_meta": {},
+        "explore_channel_stats": {},
+        "explore_active_series": [],
+        "explore_series_meta": {},
+        "explore_series_stats": {},
+        "explore_plot_of": {},  # stream key -> plot
+        "explore_color_of": {},  # stream key -> place in the palette
+        "explore_hidden": set(),
+        "explore_campaign_filter_id": None,
         "explore_start": date.today() - timedelta(days=30),
         "explore_end": date.today(),
-        "explore_mode": "viz",
-        "explore_data": {},  # (channel_id, start, end) → timeseries dict
-        "explore_annotations": {},  # channel_id → list[dict]
-        "explore_series_annotations": {},  # analysis_series_id → list[dict]
-        "explore_eq_events": {},  # equipment_id → list[dict]
-        "explore_ctx_events": {},  # stream_id → events on the levels it sat in
-        "explore_channel_stats": {},     # channel_id -> stats dict (cached)
-        "explore_selected_images": [],  # list[int] observation ids
-        "explore_image_detail_ch": None,
-        "explore_image_detail_obs": None,
-        "explore_image_detail_ts": None,
-        "_img_click_t": None,  # nonce of the last handled timeline-tick click
-        "_show_annotation_dialog": False,
-        "_ann_trace": None,  # (kind, id) of the stream the lightbox asked to annotate
-        "_ann_obs_id": None,
-        "_ann_start": None,
-        "_ann_end": None,
-        # Unified picker filter state
+        # Loaded over the window above; see _invalidate_data_cache.
+        "explore_data": {},
+        "explore_annotations": {},
+        "explore_series_annotations": {},
+        "explore_eq_events": {},
+        "explore_ctx_events": {},
+        "explore_load_errors": {},  # stream key -> what went wrong
+        # The graph keeps the view and selection. A *_rev tells it that Python changed one.
+        "explore_sel": None,  # {a, b, key, point, i}, plus obs for an image
+        "explore_sel_rev": 0,
+        "explore_window_rev": 0,
+        "explore_focus_rev": 0,
+        "explore_note": None,  # id of the open note
+        "explore_shown": "stream",  # what Inspect is about: "stream" or "note"
+        "explore_dock": True,
+        "explore_panel": "Streams",
+        "explore_back": None,  # (dock, panel) to return to after recording
+        "explore_failed": [],  # stream keys a recording did not reach
+        "explore_problem": None,
+        "explore_toast": None,
+        "explore_lookups": {},  # kinds, quality codes and pedigrees, once per session
+        "explore_notes_shown": NOTES_SHOWN,
+        "explore_thumbs": {},
+        "explore_selected_images": [],
+        "explore_image_open": None,
+        "_img_click_t": None,
         "picker_campaign_id": None,
         "picker_location_id": None,
         "picker_parameter_id": None,
         "picker_equipment_id": None,
         "picker_vtype_id": None,
         "picker_search_text": "",
-        # Provenance panel
-        "explore_inspect_trail": [],       # list[tuple[str, int]] — current = trail[-1]
-        "explore_provenance_cache": {},    # stream_id -> resolved provenance graph
-        "explore_prov_tab": "Lineage",     # active sub-tab in the panel
+        "explore_inspect_trail": [],  # (anchor, stream id); the last one is shown
+        "explore_provenance_cache": {},
+        "explore_prov_tab": "Lineage",
     }
     for k, v in defaults.items():
         if k not in st.session_state:
             st.session_state[k] = v
+
+
+# A half-written recording survives closing the panel: Streamlit drops the value of a
+# widget it did not draw, unless it is assigned again.
+_KEPT = (
+    "explore_panel", "explore_prov_tab", "explore_view", "rec_act", "rec_target", "rec_kind",
+    "rec_when", "rec_start", "rec_end", "rec_pin", "rec_details", "qc_sel", "qc_scope",
+)
+
+
+def _keep_drafts() -> None:
+    for key in _KEPT:
+        if key in st.session_state:
+            st.session_state[key] = st.session_state[key]
 
 
 def _invalidate_export_cache() -> None:
@@ -210,148 +337,613 @@ def _invalidate_export_cache() -> None:
 
 
 def _invalidate_data_cache() -> None:
-    st.session_state.explore_data = {}
-    st.session_state.explore_annotations = {}
-    st.session_state.explore_series_annotations = {}
-    st.session_state.explore_eq_events = {}
-    st.session_state.explore_ctx_events = {}
+    for name in ("data", "annotations", "series_annotations", "eq_events", "ctx_events", "load_errors"):
+        setattr(st.session_state, f"explore_{name}", {})
     _invalidate_export_cache()
 
 
-def _channel_label(ch: dict) -> str:
-    eq = ch.get("equipment_identifier") or ch.get("display_name") or f"EQ-{ch.get('equipment_id') or '?'}"
-    param = ch.get("parameter_name") or f"P-{ch.get('parameter_id', '?')}"
-    vk = ch.get("value_kind_id")
-    vtype = ch.get("value_type_name") or (VALUE_TYPE_NAMES.get(vk, "?") if isinstance(vk, int) else "?")
-    return f"CH-{ch['channel_id']}: {eq} / {param} [{vtype}]"
+def _bump(name: str) -> None:
+    st.session_state[f"explore_{name}_rev"] += 1
+
+
+def _lookup(key: Any, fetch) -> Any:
+    """Vocabulary and pedigrees, asked for once per session. A failure is not kept."""
+    cache = st.session_state.explore_lookups
+    if key not in cache:
+        cache[key] = fetch()
+    return cache[key]
 
 
 # ---------------------------------------------------------------------------
-# Multi-plot workspace helpers (scalar plots only)
+# Time
 # ---------------------------------------------------------------------------
 
 
-def _stream_key(kind: str, sid: int) -> str:
-    """Assignment-map key for a stream. kind is "ch" (sensor) or "s" (lab)."""
-    return f"{kind}:{sid}"
+def _tz() -> tzinfo:
+    """The browser's zone: what the graph shows, so what the panel must say."""
+    try:
+        name = st.context.timezone
+        return ZoneInfo(name) if name else _LOCAL_TZ
+    except Exception:  # noqa: BLE001 - no browser (tests), or a zone this machine lacks
+        return _LOCAL_TZ
 
 
-def _plot_of(kind: str, sid: int) -> int:
-    """Plot a stream is assigned to (defaults to the first plot)."""
-    plots = st.session_state.explore_plots
-    default = plots[0] if plots else 1
-    return st.session_state.explore_plot_of.get(_stream_key(kind, sid), default)
+def _when(t: float) -> str:
+    return f"{datetime.fromtimestamp(t, _tz()):%Y-%m-%d %H:%M}"
 
 
-def _assign_stream_to_plot(kind: str, sid: int, plot_id: int) -> None:
-    st.session_state.explore_plot_of[_stream_key(kind, sid)] = plot_id
+def _iso(t: float) -> str:
+    return datetime.fromtimestamp(t, timezone.utc).isoformat()
 
 
-def _add_plot() -> int:
-    """Append a new empty plot and make it the target for new streams."""
-    pid = st.session_state.explore_next_plot_id
-    st.session_state.explore_plots.append(pid)
-    st.session_state.explore_next_plot_id = pid + 1
-    st.session_state.explore_target_plot = pid
-    return pid
+def _day(t: float) -> date:
+    return datetime.fromtimestamp(t, _LOCAL_TZ).date()
 
 
-def _delete_plot(plot_id: int) -> None:
-    """Delete a plot. Its streams are not removed — they fall back to the first
-    remaining plot (each stream keeps its own Remove for actual removal). Never
-    deletes the last plot."""
-    plots = st.session_state.explore_plots
-    if plot_id not in plots or len(plots) <= 1:
-        return
-    plots.remove(plot_id)
-    fallback = plots[0]
-    for k, v in list(st.session_state.explore_plot_of.items()):
-        if v == plot_id:
-            st.session_state.explore_plot_of[k] = fallback
-    if st.session_state.explore_target_plot == plot_id:
-        st.session_state.explore_target_plot = fallback
+def _window() -> list[float]:
+    """What is loaded, in epoch seconds: whole days, both included."""
+    ss = st.session_state
+    return [
+        datetime.combine(ss.explore_start, time.min, _LOCAL_TZ).timestamp(),
+        datetime.combine(ss.explore_end, time.max, _LOCAL_TZ).timestamp(),
+    ]
 
 
-def _render_plot_badges() -> None:
-    """Plot-management zone: one cell per plot (the target takes new streams;
-    "Delete" removes it) plus an Add-plot control.
+def _set_window(start: date, end: date, *, move: bool) -> None:
+    """Load another window. ``move`` also takes the graph there; when the graph itself
+    asked, it is already on its way."""
+    st.session_state.explore_start, st.session_state.explore_end = start, end
+    _invalidate_data_cache()
+    if move:
+        _bump("window")
 
-    The target is named in words — "Plot 2 · target" — so the state is not
-    carried by the button's colour alone.
+
+def _on_period() -> None:
+    if ask := st.session_state.period.window:
+        _set_window(_day(ask["a"]), _day(ask["b"]), move=False)
+
+
+def _stats(s: Stream) -> dict:
+    return (_fetch_series_stats(s.sid) if s.kind == "s" else _fetch_channel_stats(s.sid, s.meta)) or {}
+
+
+def _extent(s: Stream) -> tuple[float, float] | None:
+    """First and last stored reading, or None when there is none (or it is unknown)."""
+    stats = _stats(s)
+    a, b = (_epoch(stats.get(k)) for k in ("min_timestamp", "max_timestamp"))
+    return None if a is None or b is None else (a, b)
+
+
+def _span(streams: list[Stream]) -> list[float] | None:
+    ends = [e for s in streams if (e := _extent(s))]
+    return [min(a for a, _ in ends), max(b for _, b in ends)] if ends else None
+
+
+def _fetch_channel_stats(ch_id: int, meta: dict) -> dict | None:
+    """Lazily fetch and cache stats for a channel. Returns None on failure."""
+    cache = st.session_state.explore_channel_stats
+    if ch_id not in cache:
+        try:
+            cache[ch_id] = get_channel_stats(ch_id)
+        except APIError:
+            cache[ch_id] = None
+    return cache[ch_id]
+
+
+def _stream_stats_span(stats: dict | None) -> tuple[str, str, tuple[str, str]]:
+    """``(first, last, freshness mark)`` for a stream's cached stats.
+
+    Freshness is the recording sheet's own fact, not a second colour code: the
+    mark says what the last point is, and the label says it in words.
     """
-    plots = st.session_state.explore_plots
-    target = st.session_state.explore_target_plot
-    st.markdown(
-        '<div class="deau-apparatus">Plots — new streams go to the target</div>',
-        unsafe_allow_html=True,
-    )
-    row = st.container(horizontal=True)
-    for pid in plots:
-        is_target = pid == target
-        cell = row.container(horizontal=True, width="content", gap=None)
-        if cell.button(
-            f"Plot {pid} · target" if is_target else f"Plot {pid}",
-            key=f"seltgt_{pid}",
-            help="Send newly added streams to this plot",
-        ):
-            st.session_state.explore_target_plot = pid
-            st.rerun()
-        if cell.button(
-            "Delete", key=f"delplot_{pid}", disabled=len(plots) <= 1,
-            help=f"Delete Plot {pid} (its streams move to the first remaining plot)",
-        ):
-            _delete_plot(pid)
-            st.rerun()
-    if row.button("Add plot", key="btn_add_plot"):
-        _add_plot()
+    stats = stats or {}
+    min_ts = stats.get("min_timestamp")
+    max_ts = stats.get("max_timestamp")
+    min_str = str(min_ts)[:10] if min_ts else "—"
+    max_str = str(max_ts)[:10] if max_ts else "—"
+    return min_str, max_str, age_state(max_ts)
+
+
+# ---------------------------------------------------------------------------
+# What is plotted
+# ---------------------------------------------------------------------------
+
+
+def _add(kind: str, node: dict, rerun: bool) -> bool:
+    ss, k = st.session_state, _KINDS[kind]
+    sid = node[k.id_field]
+    if sid in ss[k.active]:
+        return False
+    first = not _active()
+    ss[k.active].append(sid)
+    ss[k.meta][sid] = node
+    # The first stream may have nothing recent: show its last 30 days, not an empty graph.
+    ends = _extent(Stream(kind, sid, node))
+    if first and ends and ss.explore_campaign_filter_id is None:
+        a, b = _window()
+        if ends[1] < a or ends[0] > b:
+            last = _day(ends[1])
+            _set_window(last - timedelta(days=30), last, move=True)
+    _invalidate_export_cache()
+    if rerun:
         st.rerun()
+    return True
 
 
-def _streams_in_plot(
-    plot_id: int, active_channels: list[int], active_series: list[int]
-) -> tuple[list[int], list[int]]:
-    chans = [c for c in active_channels if _plot_of("ch", c) == plot_id]
-    sers = [s for s in active_series if _plot_of("s", s) == plot_id]
-    return chans, sers
+def _add_channel_to_plot(node: dict, *, rerun: bool = True) -> bool:
+    """Plot a sensor channel from its lookup row or provenance node. True if it was new."""
+    return _add("ch", node, rerun)
 
 
-def _plot_move_control(col, kind: str, sid: int) -> None:
-    """Per-chip selectbox to move a stream to another plot (only when >1 plot)."""
-    plots = st.session_state.explore_plots
-    if len(plots) <= 1:
+def _add_series_to_plot(node: dict, *, rerun: bool = True) -> bool:
+    """Plot a lab series from its lookup row or provenance node. True if it was new."""
+    return _add("s", node, rerun)
+
+
+def _add_node_to_plot(node: dict, *, rerun: bool = True) -> bool:
+    """Plot a provenance node, whichever kind it is."""
+    if node.get("kind") == "series":
+        return _add_series_to_plot(node, rerun=rerun)
+    return _add_channel_to_plot(node, rerun=rerun)
+
+
+def _settle(pool: list[Stream]) -> list[Stream]:
+    """Give every plotted stream its lookup row, a plot and a colour. A stream joins the
+    plot of an earlier one with the same parameter and place, else it gets its own."""
+    ss = st.session_state
+    known = {s.key: s.meta for s in pool}
+    plots, colors = ss.explore_plot_of, ss.explore_color_of
+    for s in _active():
+        if s.key in known:
+            ss[_KINDS[s.kind].meta][s.sid] = known[s.key]
+    streams = _active()
+    for s in streams:
+        if s.key not in plots:
+            alike = [
+                plots[o.key] for o in streams
+                if o.key in plots and s.meta and (o.name, o.place) == (s.name, s.place)
+            ]
+            plots[s.key] = alike[0] if alike else max(plots.values(), default=0) + 1
+        if s.key not in colors:
+            colors[s.key] = next(i for i in range(len(streams) + 1) if i not in colors.values())
+    return streams
+
+
+def _remove(s: Stream) -> None:
+    ss, k = st.session_state, _KINDS[s.kind]
+    ss[k.active].remove(s.sid)
+    for store, key in (
+        (ss[k.meta], s.sid), (ss[k.stats], s.sid), (ss.explore_plot_of, s.key),
+        (ss.explore_color_of, s.key), (ss.explore_load_errors, s.key),
+    ):
+        store.pop(key, None)
+    ss.explore_hidden.discard(s.key)
+    if ss.explore_sel and ss.explore_sel["key"] == s.key:
+        _select(None)
+    _invalidate_export_cache()
+
+
+def _move(s: Stream) -> None:
+    plots = st.session_state.explore_plot_of
+    to = st.session_state[f"move_{s.slug}"]
+    plots[s.key] = max(plots.values()) + 1 if to == "own" else to
+
+
+def _hide(s: Stream) -> None:
+    st.session_state.explore_hidden ^= {s.key}
+
+
+def _points(s: Stream) -> Points | None:
+    """The stream's readings, or None with the reason in ``explore_load_errors``."""
+    errors = st.session_state.explore_load_errors
+    if s.key in errors:
+        return None
+    try:
+        return load_points(s.trace)
+    except APIError as exc:
+        errors[s.key] = explain(exc, action="loaded")
+        return None
+
+
+# ---------------------------------------------------------------------------
+# What the graph and the panel ask for
+# ---------------------------------------------------------------------------
+
+
+def _take(sel: dict | None) -> None:
+    """Hold a selection, and set the form to it. Another stream means another question, so
+    only then are the target and the kind asked again."""
+    ss = st.session_state
+    old, ss.explore_sel = ss.explore_sel, dict(sel) if sel else None
+    ss.explore_failed, ss.explore_problem = [], None
+    ss.pop("qc_confirm", None)
+    if not sel:
         return
-    current = _plot_of(kind, sid)
-    labels = {f"Plot {p}": p for p in plots}
-    cur_label = next((lbl for lbl, v in labels.items() if v == current), list(labels)[0])
-    sel = col.selectbox(
-        "Plot", list(labels), index=list(labels).index(cur_label),
-        key=f"move_{kind}_{sid}", label_visibility="collapsed",
-        help="Moves this stream to another plot in the workspace.",
+    if not old or old["key"] != sel["key"]:
+        for key in ("rec_target", "rec_kind"):
+            ss.pop(key, None)
+    if not old or old["point"] != sel["point"] or "rec_when" not in ss:
+        ss.rec_when = "Moment" if sel["point"] else "Range"
+    for key, t in (("rec_start", sel["a"]), ("rec_end", sel["b"])):
+        ss[key] = datetime.fromtimestamp(t, _tz()).replace(tzinfo=None, second=0, microsecond=0)
+
+
+def _select(sel: dict | None) -> None:
+    """Change the selection from Python; the graph follows."""
+    _take(sel)
+    _bump("sel")
+
+
+def _on_time(end: str, key: str) -> None:
+    """A date was typed: the graph shows the period the form now holds."""
+    ss = st.session_state
+    if ss[key] is None:
+        return
+    ss.explore_sel[end] = ss[key].replace(tzinfo=_tz()).timestamp()
+    ss.explore_sel.update(point=False, i=None, obs=None)
+    ss.pop("qc_confirm", None)
+    _bump("sel")
+
+
+def _on_selection() -> None:
+    _take(st.session_state.canvas.selection)
+
+
+def _open_record(sel: dict, *, from_graph: bool = False) -> None:
+    ss = st.session_state
+    if not ss.explore_dock or ss.explore_panel != "Record":
+        ss.explore_back = (ss.explore_dock, ss.explore_panel)
+    ss.explore_dock, ss.explore_panel, ss.rec_act = True, "Record", "Annotate"
+    _take(sel) if from_graph else _select(sel)
+
+
+def _on_annotate() -> None:
+    if sel := st.session_state.canvas.annotate:
+        _open_record(sel, from_graph=True)
+
+
+def _on_active() -> None:
+    ss = st.session_state
+    ss.explore_note = (ss.canvas.active or {}).get("id")
+    if ss.explore_note:
+        ss.explore_shown = "note"
+
+
+def _on_details() -> None:
+    ss = st.session_state
+    if note := ss.canvas.details:
+        ss.explore_note, ss.explore_shown = note, "note"
+        ss.explore_dock, ss.explore_panel = True, "Inspect"
+
+
+def _open_note(note: str | None) -> None:
+    ss = st.session_state
+    ss.explore_note, ss.explore_shown = note, "note"
+    _bump("focus")
+
+
+def _on_panel() -> None:
+    st.session_state.explore_back = None
+
+
+def _toggle_dock() -> None:
+    st.session_state.explore_dock = not st.session_state.explore_dock
+
+
+def _after_saving(done: str) -> None:
+    """Clear the form and put the panel back the way it was before Annotate."""
+    ss = st.session_state
+    ss.explore_toast = done
+    _select(None)
+    for key in ("rec_target", "rec_kind", "rec_when", "rec_details", "rec_pin", "qc_sel", "qc_scope"):
+        ss.pop(key, None)
+    if ss.explore_back:
+        ss.explore_dock, ss.explore_panel = ss.explore_back
+        ss.explore_back = None
+    _invalidate_export_cache()
+
+
+def _inspect_stream(kind: str, stream_id: int) -> None:
+    """Show a stream's provenance. The trail is independent of what is plotted, so
+    removing a stream never breaks it."""
+    trail = st.session_state.explore_inspect_trail
+    if not trail or trail[-1] != (kind, stream_id):
+        trail.append((kind, stream_id))
+    st.rerun()
+
+
+def _look(s: Stream) -> None:
+    ss = st.session_state
+    ss.explore_inspect_trail = [s.trace]
+    ss.explore_shown, ss.explore_panel = "stream", "Inspect"
+
+
+# ---------------------------------------------------------------------------
+# Small pieces of the panel
+# ---------------------------------------------------------------------------
+
+
+def _md(text: object) -> str:
+    """Text from the database, safe inside a Markdown label."""
+    return re.sub(r"([\\`*_{}\[\]()<>#+\-.!|:$~])", r"\\\1", str(text))
+
+
+def _short(text: str, n: int = 34) -> str:
+    return text if len(text) <= n else text[: n - 1].rstrip() + "…"
+
+
+def _facts(rows: list[tuple], head: tuple | None = None) -> None:
+    def line(cells, cell="td"):
+        return "<tr>" + "".join(f"<{cell}>{html.escape(str(c))}</{cell}>" for c in cells) + "</tr>"
+
+    st.html(
+        '<table class="facts">' + (line(head, "th") if head else "") + "".join(map(line, rows)) + "</table>"
     )
-    if labels[sel] != current:
-        _assign_stream_to_plot(kind, sid, labels[sel])
-        st.rerun()
+
+
+def _color(s: Stream) -> tuple[str, bool]:
+    """Its colour, and whether its line is dashed because the palette has come round."""
+    i = st.session_state.explore_color_of[s.key]
+    return theme.SERIES[i % len(theme.SERIES)], i >= len(theme.SERIES)
 
 
 # ---------------------------------------------------------------------------
-# Chart builders
+# Panel: streams
 # ---------------------------------------------------------------------------
 
+_SEARCHED = ("campaign_name", "sampling_point_label", "parameter_name", "equipment_identifier", "tag_name")
+_FACETS = {  # widget key -> (label, applied filter, id column, name column)
+    "upicker_campaign": ("Campaign", "picker_campaign_id", "campaign_id", "campaign_name"),
+    "upicker_parameter": ("Parameter", "picker_parameter_id", "parameter_id", "parameter_name"),
+    "upicker_location": ("Location", "picker_location_id", "sampling_point_id", "sampling_point_label"),
+    "upicker_equipment": ("Equipment", "picker_equipment_id", "equipment_id", "equipment_identifier"),
+}
+
+
+def _build_picker_opts(
+    deployment_traces: list[dict], series_list: list[dict]
+) -> tuple[dict[str, int | None], ...]:
+    """The campaign, location, parameter and equipment choices these streams offer."""
+
+    def options(every: str, id_field: str, name_field: str) -> dict[str, int | None]:
+        found: dict[str, int | None] = {every: None}
+        for item in [*deployment_traces, *series_list]:
+            value = item.get(id_field)
+            if value and value not in found.values():
+                found[item.get(name_field) or str(value)] = value
+        return found
+
+    return (
+        options("(all campaigns)", "campaign_id", "campaign_name"),
+        options("(all locations)", "sampling_point_id", "sampling_point_label"),
+        options("(all parameters)", "parameter_id", "parameter_name"),
+        options("(all equipment)", "equipment_id", "equipment_identifier"),
+    )
+
+
+def _apply_picker_filters(
+    deployment_traces: list[dict],
+    series_list: list[dict],
+    campaign_id: int | None,
+    location_id: int | None,
+    parameter_id: int | None,
+    equipment_id: int | None,
+    vtype_id: int | None,
+    search_text: str,
+) -> tuple[list[dict], list[dict]]:
+    """Filter both lists by the chosen facets and the text search."""
+    needle = search_text.strip().lower()
+    wanted = {
+        "campaign_id": campaign_id, "sampling_point_id": location_id,
+        "parameter_id": parameter_id, "value_kind_id": vtype_id,
+    }
+
+    def keep(item: dict, **more: int | None) -> bool:
+        if any(v is not None and item.get(k) != v for k, v in {**wanted, **more}.items()):
+            return False
+        return needle in " ".join(str(item.get(k) or "") for k in _SEARCHED).lower()
+
+    return (
+        [d for d in deployment_traces if keep(d, equipment_id=equipment_id)],
+        [s for s in series_list if keep(s)],
+    )
+
+
+def _scope_to_campaign(
+    deployment_traces: list[dict],
+    series_list: list[dict],
+    campaign_id: int | None,
+) -> tuple[list[dict], list[dict]]:
+    """Restrict the pickable sensor traces + lab series to one campaign. With the
+    source lists scoped, the picker can only add that campaign's streams, so the
+    plot and the export stay within the campaign (its time window is snapped
+    separately)."""
+    if campaign_id is None:
+        return deployment_traces, series_list
+    return (
+        [d for d in deployment_traces if d.get("campaign_id") == campaign_id],
+        [s for s in series_list if s.get("campaign_id") == campaign_id],
+    )
+
+
+def _picker_apply(options: dict[str, dict[str, int | None]]) -> None:
+    ss = st.session_state
+    ss.picker_search_text = ss.upicker_search or ""
+    ss.picker_vtype_id = _VALUE_TYPE_OPTIONS[ss.upicker_vtype]
+    for key, (_label, applied, _id, _name) in _FACETS.items():
+        ss[applied] = options[key][ss[key]]
+
+
+def _picker_clear() -> None:
+    ss = st.session_state
+    ss.picker_search_text, ss.picker_vtype_id = "", None
+    for key in ("upicker_search", "upicker_vtype", *_FACETS):
+        ss.pop(key, None)
+    for _label, applied, _id, _name in _FACETS.values():
+        ss[applied] = None
+
+
+def _on_pick(matches: dict[str, Stream]) -> None:
+    ss = st.session_state
+    if s := matches.get(ss.upicker_trace_select):
+        add = _add_channel_to_plot if s.kind == "ch" else _add_series_to_plot
+        add(s.meta, rerun=False)
+    ss.upicker_trace_select = None
+
+
+def _render_picker(traces: list[dict], series: list[dict]) -> None:
+    """One box to find and add a stream by typing, and its filters behind a button."""
+    ss = st.session_state
+    applied = [ss[a] for _l, a, _i, _n in _FACETS.values()]
+    campaign, parameter, location, equipment = applied
+    n_filters = sum(v is not None for v in [*applied, ss.picker_vtype_id]) + bool(ss.picker_search_text)
+    kept = _apply_picker_filters(
+        traces, series, campaign, location, parameter, equipment,
+        ss.picker_vtype_id, ss.picker_search_text,
+    )
+    plotted = {s.key for s in _active()}
+    found = [*_streams("ch", kept[0]), *_streams("s", kept[1])]
+    matches = {s.key: s for s in sorted(found, key=_picker_label) if s.key not in plotted}
+    labels = {k: _picker_label(s) for k, s in matches.items()}
+    labels = _told_apart(labels, {k: f"{labels[k]}, {s.tag}" for k, s in matches.items()})
+
+    with st.container(key="picker", horizontal=True):
+        st.selectbox(
+            "Add a stream", [None, *matches], key="upicker_trace_select", label_visibility="collapsed", placeholder="Add a stream",
+            on_change=_on_pick, args=(matches,), disabled=not matches,
+            format_func=lambda k: labels[k] if k else "Add a stream",
+            help="Type part of a place, parameter, tag or campaign.",
+        )
+        with st.popover(f"Filter ({n_filters})" if n_filters else "Filter", width="content"):
+            opts: dict[str, dict[str, int | None]] = dict(zip(
+                ("upicker_campaign", "upicker_location", "upicker_parameter", "upicker_equipment"),
+                _build_picker_opts(traces, series),
+            ))
+            with st.form("picker_filters", border=False):
+                st.text_input(
+                    "Search", value=ss.picker_search_text, key="upicker_search",
+                    placeholder="location, parameter, equipment or campaign…",
+                    help="Keeps a stream when the text is in its campaign, location, parameter, "
+                         "equipment or tag.",
+                )
+                for key, (label, current, _id, _name) in _FACETS.items():
+                    values = list(opts[key].values())
+                    st.selectbox(
+                        label, list(opts[key]), key=key,
+                        index=values.index(ss[current]) if ss[current] in values else 0,
+                        help="Lab series have no equipment and stay listed." if label == "Equipment" else None,
+                    )
+                st.selectbox(
+                    "Type", list(_VALUE_TYPE_OPTIONS), key="upicker_vtype",
+                    index=list(_VALUE_TYPE_OPTIONS.values()).index(ss.picker_vtype_id),
+                    help=describe("Channel", "value_kind_id"),
+                )
+                st.form_submit_button("Apply filters", on_click=_picker_apply, args=(opts,))
+            st.button("Clear filters", key="picker_clear", on_click=_picker_clear)
+    if not found:
+        st.caption(
+            "No streams match these filters. Widen them, or clear them, and try again."
+            if n_filters else "There are no streams to add here."
+        )
+    elif n_filters:
+        st.caption(f"{len(found)} stream(s) match the filters")
+
+
+def _render_row(s: Stream, streams: list[Stream], names: dict[str, tuple[str, str]]) -> None:
+    """One plotted stream: its colour, name, state, and what can be done to it."""
+    ss = st.session_state
+    name, place = names[s.key]
+    ends, window = _extent(s), _window()
+    hidden = s.key in ss.explore_hidden
+    failed = s.key in ss.explore_load_errors
+    if failed:
+        state = "couldn't be loaded"
+    elif hidden:
+        state = "hidden"
+    elif not ends:
+        state = "no data"
+    elif ends[1] < window[0] or ends[0] > window[1]:
+        state = f"none in this period, last {_when(ends[1])[:10]}"
+    else:
+        state = f"last {_when(ends[1])[:10]}"
+    with st.container(key=f"row_{s.slug}", horizontal=True):
+        color, dash = _color(s)
+        look = "lab" if s.kind == "s" else "dash" if dash else ""
+        st.html(f'<i class="swatch {look}" style="--c:{color}"></i>', width="content")
+        st.button(
+            f"{_md(_short(name))}  \n:gray[{_md(_short(place, 40))}, {_md(state)}]",
+            key=f"look_{s.slug}", type="tertiary", on_click=_look, args=(s,),
+            help=f"Inspect {_md(name)}, {_md(place)}",
+        )
+        if failed:
+            st.button(
+                "Try again", key=f"retry_{s.slug}", width="content",
+                on_click=ss.explore_load_errors.pop, args=(s.key, None),
+                help=ss.explore_load_errors[s.key],
+            )
+        with st.popover(
+            f"Options for {_md(_short(f'{name}, {place}'))}", icon=":material/more_horiz:",
+            type="tertiary", width="content",
+        ):
+            if s.shape == VALUE_TYPE_SCALAR:
+                _render_move(s, streams, names)
+                st.button("Show" if hidden else "Hide", key=f"hide_{s.slug}", on_click=_hide, args=(s,))
+            st.button("Remove", key=f"rm_{s.slug}", on_click=_remove, args=(s,))
+
+
+def _render_move(s: Stream, streams: list[Stream], names: dict[str, tuple[str, str]]) -> None:
+    plots = st.session_state.explore_plot_of
+    others: dict[int, list[Stream]] = {}
+    for o in streams:
+        if o.key != s.key and o.shape == VALUE_TYPE_SCALAR:
+            others.setdefault(plots[o.key], []).append(o)
+    shared = plots[s.key] in others
+    choices: list = (["own"] if shared else []) + [p for p in others if p != plots[s.key]]
+    if not choices:
+        return
+    labels = _told_apart(
+        {p: "With " + _short(" and ".join(o.name for o in group)) for p, group in others.items()},
+        {p: "With " + " and ".join(", ".join(names[o.key]) for o in group) for p, group in others.items()},
+    )
+    labels |= {None: "Another plot", "own": "Its own plot"}
+    key = f"move_{s.slug}"
+    st.session_state[key] = None
+    st.selectbox(
+        "Move to", [None, *choices], key=key, on_change=_move, args=(s,),
+        format_func=lambda p: labels[p],
+        help="Streams in one plot share its height, with an axis for each unit.",
+    )
+
+
+def _render_notes(notes: list[dict]) -> None:
+    ss = st.session_state
+    if not notes and not _active():
+        return
+    st.markdown(f"#### Annotations and events :gray[{len(notes)}]")
+    if not notes:
+        st.caption("None in this period. Drag across the graph, then choose Annotate.")
+    for n in notes[::-1][: ss.explore_notes_shown]:
+        body = f"  \n{_md(_short(n['title'], 120))}" if n["title"] else ""
+        chosen = ss.explore_note == n["id"]
+        st.button(
+            f"**{_md(n['kind'])}**  :gray[{_md(_when(n['a']))}]{body}", key=f"note_{n['id']}",
+            type="primary" if chosen else "secondary",
+            on_click=_open_note, args=(None if chosen else n["id"],),
+        )
+    if (more := len(notes) - ss.explore_notes_shown) > 0:
+        st.button(
+            f"Show {min(NOTES_SHOWN, more)} more", type="tertiary",
+            on_click=ss.update, args=({"explore_notes_shown": ss.explore_notes_shown + NOTES_SHOWN},),
+        )
+
 
 # ---------------------------------------------------------------------------
-# Dialogs
-# ---------------------------------------------------------------------------
-
-
-# --- Recording (ADR-0006 / ADR-0007, wayfinder tickets 004 + 007) -----------
+# Panel: record
 #
-# One gesture, one row. The user picks a *named pedigree rung* and a kind; the
-# rung alone routes the write — the series takes the 5 verdicts and writes an
-# Annotation, every other rung takes the 15 causes and writes an Event on that
-# rung's arc FK. The Event/Annotation split never reaches the user's face.
-
-_STREAM_RUNG = "__stream__"
-_DEFAULT_RUNG = "equipment_id"
+# The target chooses the vocabulary and the table. A verdict on the data is an annotation,
+# one row per stream; something that happened in the plant is an event, one row on exactly
+# one thing (ADR-0006, ADR-0007).
+# ---------------------------------------------------------------------------
 
 
 def _stream_label(ped: dict) -> str:
@@ -411,1007 +1003,297 @@ def _pedigree_rungs(ped: dict) -> dict[str, tuple[int, str]]:
     return rungs
 
 
-@st.dialog("Record what happened", width="large")
-def _recording_dialog(
-    streams: list[tuple[str, int]],
-    start_time: str | None,
-    end_time: str | None,
-    observation_id: int | None = None,
-) -> None:
-    """``streams`` is what the user selected on the chart: (anchor kind, Stream_ID)
-    pairs, where the kind is "channel" (sensor) or "series" (lab)."""
-    if not streams:
-        st.warning("Nothing selected.")
-        return
-
+def _targets(s: Stream, streams: list[Stream], sel: dict) -> dict[str, tuple[str, list[Stream] | None, int | None]]:
+    """What the recording can be about: ``choice -> (label, streams, id of the thing)``."""
+    ss = st.session_state
+    names = _names(_active())
+    drawn = [o for o in streams if o.shape == VALUE_TYPE_SCALAR and o.key not in ss.explore_hidden]
+    pane = [o for o in drawn if ss.explore_plot_of[o.key] == ss.explore_plot_of[s.key]]
+    out: dict[str, tuple[str, list[Stream] | None, int | None]] = {
+        "stream": (", ".join(names[s.key]), [s], None)
+    }
+    if s in drawn and len(pane) > 1:
+        out["plot"] = (f"All {len(pane)} streams in this plot", pane, None)
+    if s in drawn and len(drawn) > len(pane):
+        out["graph"] = (f"All {len(drawn)} streams on the graph", drawn, None)
+    if failed := [o for o in streams if o.key in ss.explore_failed]:
+        out["failed"] = (f"The {len(failed)} that failed", failed, None)
+    a, b = _iso(sel["a"]), _iso(sel["b"])
     try:
-        peds = [
-            get_stream_pedigree(sid, start=start_time, end=end_time)
-            for _kind, sid in streams
-        ]
-        verdicts = list_annotation_kinds()
-        causes = list_event_kinds()
-    except APIError as e:
-        st.error(explain(e, action="recorded"))
-        st.caption("Recording opens from the series' own lineage; that lookup failed.")
-        return
+        ped = _lookup(("pedigree", s.sid, a, b), lambda: get_stream_pedigree(s.sid, start=a, end=b))
+    except APIError as exc:
+        st.caption(f"Only the data can be annotated for now. {explain(exc, action='loaded')}")
+        return out
+    rungs = _pedigree_rungs(ped)
+    for arc, hint in _RUNG_HINTS.items():
+        if arc in rungs:
+            out[arc] = (f"{rungs[arc][1]} · {hint}", None, rungs[arc][0])
+    return out
 
-    rungs = _shared_rungs([_pedigree_rungs(p) for p in peds])
-    rung_keys = [_STREAM_RUNG] + [k for k in _RUNG_HINTS if k in rungs]
-    stream_label = (
-        _stream_label(peds[0]) if len(peds) == 1
-        else f"The {len(peds)} selected series"
-    )
 
-    def _rung_label(key: str) -> str:
-        if key == _STREAM_RUNG:
-            return f"{stream_label}  ·  the series you're looking at"
-        return f"{rungs[key][1]}  ·  {_RUNG_HINTS[key]}"
+def _observation(s: Stream, sel: dict) -> int | None:
+    """The one observation a single-point selection is about."""
+    if not sel.get("point"):
+        return None
+    if sel.get("obs") is not None:
+        return sel["obs"]
+    i, points = sel.get("i"), _points(s)
+    return points.obs[i] if points and i is not None and i < len(points.obs) else None
 
-    target = st.selectbox(
-        "What did this happen to?",
-        rung_keys,
-        index=rung_keys.index(_DEFAULT_RUNG) if _DEFAULT_RUNG in rung_keys else 0,
-        format_func=_rung_label,
-        key="rec_target",
-        help=(
-            "Everything these series passed through. Pick the rung it happened to — "
-            "the series itself if the *data* is what's wrong."
-        ),
-    )
-    on_stream = target == _STREAM_RUNG
 
-    # The rung chose the vocabulary: verdicts about data, causes in the plant.
-    kinds = verdicts if on_stream else causes
-    id_key = "id" if on_stream else "event_kind_id"
-    kind_ids = {k["name"]: k[id_key] for k in kinds}
-    kind_help = {k["name"]: k.get("description") or "" for k in kinds}
-    # NONE_LABEL first so nothing is silently preselected (house sentinel style);
-    # Record stays disabled until a real kind is chosen.
-    sel_kind = st.selectbox(
-        "What's wrong with the data?" if on_stream else "What happened to it?",
-        [NONE_LABEL] + list(kind_ids),
-        index=0,
-        format_func=lambda n: f"{n} — {kind_help[n]}" if kind_help.get(n) else n,
-        key="rec_kind",
-        help=(
-            "A verdict about the data (drift, fouling, exclusion, …)." if on_stream
-            else "Something that happened in the plant (cleaning, calibration, …)."
-        ),
-    )
-    kind_name = None if sel_kind == NONE_LABEL else sel_kind
-
-    when = st.segmented_control(
-        "When", ["Moment", "Range", "Still going"], default="Range", key="rec_when"
-    ) or "Range"
-    col1, col2 = st.columns(2)
-    t_start = col1.text_input(
-        "Started",
-        value=start_time or datetime.now(timezone.utc).isoformat(),
-        key="rec_start",
-    )
-    t_end: str | None = None
-    if when == "Range":
-        t_end = col2.text_input("Ended", value=end_time or "", key="rec_end")
-    else:
-        col2.text_input(
-            "Ended",
-            value="not yet" if when == "Still going" else "—",
-            disabled=True,
-            key="rec_end_disabled",
-        )
-
-    pin = False
-    if on_stream and observation_id is not None:
-        pin = st.checkbox(
-            f"Only the point I clicked (#{observation_id})",
-            value=True,
-            key="rec_pin",
-            help=(
-                "Pin this recording to the exact observation you clicked, instead "
-                "of the whole selected range."
-            ),
-        )
-
-    details = st.text_area(
-        "Details",
-        placeholder="Membrane fouled; cleaned with 5% HCl.",
-        key="rec_details",
-        help="Free-text note stored with the recording.",
-    )
-
-    if not st.button("Record", type="primary", disabled=not kind_name, key="rec_save"):
-        return
-
-    if on_stream:
-        payload: dict = {
-            "annotation_type": kind_ids[kind_name],
-            "start_time": t_start,
-            "end_time": t_end or None,
-            "comment": details or None,
-        }
-        if pin:
-            payload["observation_id"] = observation_id
-        # One verdict per selected stream: N rows in one table, not a dual write.
-        errors = []
-        for anchor_kind, stream_id in streams:
-            label = f"{'CH' if anchor_kind == 'channel' else 'LAB'}-{stream_id}"
-            try:
-                create_annotation(
-                    stream_id=stream_id, data=payload, anchor_kind=anchor_kind
-                )
-            except APIError as e:
-                if e.status_code == 422 and pin:
-                    errors.append(
-                        f"{label}: the point you clicked (#{observation_id}) is not "
-                        "part of this series. Try refreshing the chart."
-                    )
-                else:
-                    errors.append(f"{label}: {explain(e, action='recorded')}")
-            except Exception as e:  # noqa: BLE001 - surface whatever the client raised
-                errors.append(f"{label}: {e}")
-        if errors:
-            st.error("Some recordings failed:\n" + "\n".join(errors))
-            return
-        st.success(f"Recorded on {len(streams)} series.")
-    else:
+def _save(where: str, streams: list[Stream] | None, arc: tuple[str, int] | None, kind_id: int, obs: int | None) -> None:
+    ss = st.session_state
+    sel, when, kind = ss.explore_sel, ss.rec_when, ss.rec_kind
+    start, end = _iso(sel["a"]), _iso(sel["b"]) if when == "Range" else None
+    details = (ss.get("rec_details") or "").strip() or None
+    if arc:
         try:
-            create_event({
-                "event_kind_id": kind_ids[kind_name],
-                "start_datetime": t_start,
-                "end_datetime": t_end or None,
-                "is_instantaneous": when == "Moment",
-                "notes": details or None,
-                target: rungs[target][0],  # exactly one arc FK
+            made = create_event({
+                "event_kind_id": kind_id, "start_datetime": start, "end_datetime": end,
+                "is_instantaneous": when == "Moment", "notes": details, arc[0]: arc[1],
             })
-        except APIError as e:
-            st.error(explain(e, action="recorded"))
+        except APIError as exc:
+            ss.explore_problem = explain(exc, action="recorded")
             return
-        st.success(f"Recorded on {rungs[target][1]}.")
+        ss.explore_ctx_events, ss.explore_eq_events = {}, {}
+        if made and made.get("event_id"):
+            _open_note(f"e{made['event_id']}")
+        _after_saving(f"{kind} recorded on {where}")
+        return
 
-    _invalidate_data_cache()
-    st.rerun()
-
-
-def _quality_preview_count(
-    channel_ids: list[int], start_iso: str | None, end_iso: str | None
-) -> int:
-    """How many *already-loaded* points a rewrite would touch.
-
-    An honest estimate, not a promise: the folio only knows the points it has
-    loaded, so the dialog states plainly that stored points outside the loaded
-    window are rewritten too.
-    """
-
-    def _parse(value):
-        if not value:
-            return None
+    payload = {"annotation_type": kind_id, "start_time": start, "end_time": end, "comment": details}
+    if obs is not None:
+        payload["observation_id"] = obs
+    saved: list[str] = []
+    failed: dict[str, str] = {}
+    names = _names(_active())
+    for s in streams or []:
         try:
-            ts = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        except ValueError:
-            return None
-        return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
-
-    lo, hi = _parse(start_iso), _parse(end_iso)
-    if lo is None or hi is None or hi < lo:
-        return 0
-    wanted = set(channel_ids)
-    count = 0
-    for key, payload in (st.session_state.get("explore_data") or {}).items():
-        ch_id = key[0] if isinstance(key, tuple) and key else None
-        if ch_id not in wanted:
+            made = create_annotation(stream_id=s.sid, data=payload, anchor_kind=s.trace[0])
+        except APIError as exc:
+            failed[s.key] = (
+                f"the point you clicked (#{obs}) is not part of this series. Try refreshing the graph."
+                if exc.status_code == 422 and obs is not None else explain(exc, action="recorded")
+            )
             continue
-        for row in (payload or {}).get("data", []):
-            ts = _parse(row.get("timestamp"))
-            if ts is not None and lo <= ts <= hi:
-                count += 1
-    return count
+        saved.append(", ".join(names[s.key]))
+        cache = ss.explore_series_annotations if s.kind == "s" else ss.explore_annotations
+        cache.pop(s.sid, None)
+        if made and made.get("annotation_id"):
+            _open_note(f"a{made['annotation_id']}")
+    if failed:
+        lines = [f"- {_md(', '.join(names[k]))}: {why}" for k, why in failed.items()]
+        head = f"Recorded on {_md('; '.join(saved))}. Not on:" if saved else "Some recordings failed:"
+        ss.explore_problem = "\n".join([head, *lines])
+        ss.explore_failed = list(failed)
+        if saved:
+            ss.rec_target = "failed"
+            _invalidate_export_cache()
+        return
+    _after_saving(f"{kind} recorded on {saved[0] if len(saved) == 1 else f'{len(saved)} streams'}")
 
 
-@st.dialog("Rewrite quality codes", width="large")
-def _quality_flag_dialog(
-    channel_ids: list[int],
-    start_time: str | None,
-    end_time: str | None,
-) -> None:
-    """Not a recording: this **rewrites** the stored quality flag on every point in
-    the range. Sensor-only, and deliberately not a tab on the Recording dialog —
-    a recording is a claim you can retract, this is an edit to the data.
+def _render_times(ranged: bool) -> None:
+    limits = {"min_value": datetime(1970, 1, 2), "max_value": datetime(2100, 1, 1), "step": 60}
+    st.datetime_input("From" if ranged else "At", key="rec_start", on_change=_on_time, args=("a", "rec_start"), **limits)
+    if ranged:
+        st.datetime_input("To", key="rec_end", on_change=_on_time, args=("b", "rec_end"), **limits)
 
-    Finding F14: the scope is shown *before* it is carried out — which channels,
-    which window, which code, and how many loaded points — and the write is gated
-    by an explicit acknowledgement. It is an edit, so it is isolated from the
-    recording gesture."""
-    st.warning(
-        "This rewrites the stored quality code on every data point in the window, "
-        "on every selected channel. It is an edit to the data, not a note."
+
+def _render_record_panel(streams: list[Stream]) -> None:
+    ss = st.session_state
+    sel = ss.explore_sel
+    s = next((o for o in streams if sel and o.key == sel["key"]), None)
+    if not s:
+        st.markdown("#### Choose a period")
+        st.caption(
+            "Drag across the graph, or click a single reading." if streams else "Plot a stream first."
+        )
+        if ss.get("rec_details"):
+            st.caption("Your unsaved text is kept.")
+        return
+    act = st.segmented_control(
+        "What to do", ["Annotate", "Change quality code"], key="rec_act", required=True,
+        default=None if "rec_act" in ss else "Annotate", label_visibility="collapsed",
     )
+    (_render_quality_form if act == "Change quality code" else _render_annotate_form)(s, streams, sel)
 
+
+def _render_annotate_form(s: Stream, streams: list[Stream], sel: dict) -> None:
+    ss = st.session_state
     try:
-        qc_list = list_quality_codes()
+        verdicts = _lookup("verdicts", list_annotation_kinds)
+        causes = _lookup("causes", list_event_kinds)
     except APIError as exc:
         st.error(explain(exc, action="loaded"))
         return
-    if not qc_list:
-        st.warning("No quality codes available.")
-        return
-
-    qc_options = {
-        f"{qc['name']} ({'usable' if qc.get('is_usable') else 'non-usable'})":
-            qc["quality_code_id"]
-        for qc in qc_list
-    }
-    sel_qc_label = st.selectbox(
-        "Quality code *",
-        list(qc_options),
-        key="qc_sel",
-        help=describe("Value", "QualityCode"),
+    targets = _targets(s, streams, sel)
+    if ss.get("rec_target") not in targets:
+        ss.pop("rec_target", None)
+    choice = st.selectbox(
+        "What did this happen to?", list(targets), format_func=lambda t: targets[t][0],
+        key="rec_target",
+        help="The stream if the data is what's wrong. Otherwise the thing in the plant it happened to.",
     )
-
-    col1, col2 = st.columns(2)
-    qc_start = col1.text_input(
-        "Start time (ISO)",
-        value=start_time or datetime.now(timezone.utc).isoformat(),
-        key="qc_start",
-        help="First timestamp re-flagged.",
-    )
-    qc_end = col2.text_input(
-        "End time (ISO)",
-        value=end_time or datetime.now(timezone.utc).isoformat(),
-        key="qc_end",
-        help="Last timestamp re-flagged.",
-    )
-
-    # --- Preview: what will change, stated before it changes (F14) ---
-    preview = _quality_preview_count(channel_ids, qc_start, qc_end)
-    chans = ", ".join(f"CH-{c}" for c in channel_ids)
-    st.markdown(
-        '<div class="deau-card"><div class="deau-cb">'
-        '<div class="deau-apparatus">This will rewrite</div>'
-        f'<div class="deau-fact"><span>channels</span><b>{_html.escape(chans)}</b></div>'
-        f'<div class="deau-fact"><span>window</span>'
-        f'<b>{_html.escape(str(qc_start))} → {_html.escape(str(qc_end))}</b></div>'
-        f'<div class="deau-fact"><span>new code</span>'
-        f'<b>{_html.escape(sel_qc_label)}</b></div>'
-        f'<div class="deau-fact"><span>≈ loaded points</span><b>{preview}</b></div>'
-        "</div></div>",
-        unsafe_allow_html=True,
-    )
-    st.caption(
-        "Points stored outside the loaded window are rewritten too; the count above "
-        "is only what this folio has loaded."
-    )
-
-    confirmed = st.checkbox(
-        "I understand this rewrites stored quality codes",
-        key="qc_confirm",
-        help="Gates the rewrite; nothing changes until this is ticked.",
-    )
-    st.markdown('<div class="deau-seam"></div>', unsafe_allow_html=True)
-    if not st.button(
-        "Rewrite quality codes",
-        key="btn_apply_qc",
-        disabled=not confirmed,
+    label, chosen, arc_id = targets[choice]
+    on_data = chosen is not None
+    ids = {k["name"]: k["id" if on_data else "event_kind_id"] for k in (verdicts if on_data else causes)}
+    about = {k["name"]: k.get("description") for k in (verdicts if on_data else causes)}
+    if ss.get("rec_kind") not in ids:
+        ss.pop("rec_kind", None)
+    with st.container(key="kindbox"):
+        if on_data:
+            kind = st.pills("What's wrong with the data?", list(ids), key="rec_kind")
+            if about.get(kind):
+                st.caption(about[kind])
+        else:
+            kind = st.selectbox(
+                "What happened to it?", [None, *ids], key="rec_kind", help="Recorded as an event on that thing.",
+                format_func=lambda n: f"{n} — {about[n]}" if about.get(n) else n or NONE_LABEL,
+            )
+    # An annotation with no end is stored the same whether it is a moment or still going.
+    whens = ["Range", "Moment"] if on_data else ["Range", "Moment", "Still going"]
+    if ss.get("rec_when") not in whens:
+        ss.rec_when = "Moment" if sel["point"] else "Range"
+    when = st.segmented_control("When", whens, key="rec_when", required=True)
+    _render_times(when == "Range")
+    obs = _observation(s, sel) if choice == "stream" and when == "Moment" else None
+    if obs is not None and not st.checkbox(
+        f"Only the point I clicked (#{obs})", value=True, key="rec_pin",
+        help="Ties the annotation to this exact observation, not to everything at that time.",
     ):
-        return
+        obs = None
+    st.text_area("Details", key="rec_details", height=72, placeholder="Membrane fouled, cleaned with 5% HCl",
+                 help="Optional. Anyone reading this stream sees it.")
+    backwards = when == "Range" and sel["b"] < sel["a"]
+    if backwards:
+        st.caption("The end is before the start.")
+    st.button(
+        "Record", type="primary", key="rec_save", disabled=not kind or backwards, on_click=_save,
+        args=(label.split(" · ")[0], chosen, None if on_data else (choice, arc_id), ids.get(kind), obs),
+        help=None if kind else "Choose a kind first",
+    )
+    if ss.explore_problem:
+        st.error(ss.explore_problem)
+    _render_readings(chosen or [s], sel)
 
-    errors = []
-    total_updated = 0
-    for ch_id in channel_ids:
+
+def _render_readings(streams: list[Stream], sel: dict) -> None:
+    """What the selected period holds, before anything is written about it."""
+    names = _names(_active())
+    rows, tables, left = [], [], READINGS_SHOWN
+    for s in streams:
+        points = _points(s) if s.shape == VALUE_TYPE_SCALAR else None
+        if points is None:
+            continue
+        cut = points.between(sel["a"], sel["b"])
+        if sel["point"] and sel.get("i") is not None and s.key == sel["key"]:
+            cut = slice(sel["i"], sel["i"] + 1)
+        n = cut.stop - cut.start
+        v = points.v[cut]
+        v = v[~np.isnan(v)]
+        if len(v):
+            rows.append((_short(names[s.key][0], 14), *(f"{x:.3g}" for x in (v.min(), v.mean(), v.max())), f"{n:,}"))
+        cut = slice(cut.start, min(cut.stop, cut.start + left))
+        left -= max(0, cut.stop - cut.start)
+        if cut.stop > cut.start:
+            tables.append(pd.DataFrame({
+                "Stream": s.tag, "Time": [_when(t) for t in points.t[cut]], "Value": points.v[cut],
+                "Quality": points.q[cut], "Observation": points.obs[cut],
+            }))
+    if rows:
+        _facts(rows, ("In this period", "Min", "Mean", "Max", "Points"))
+    if tables:
+        with st.expander("Readings"):
+            if left <= 0:
+                st.caption(f"The first {READINGS_SHOWN:,}. Export has them all.")
+            st.dataframe(pd.concat(tables), hide_index=True, height=240)
+
+
+def _rewrite(streams: list[Stream], code: dict) -> None:
+    ss = st.session_state
+    sel, updated, failed = ss.explore_sel, 0, []
+    for s in streams:
         try:
             result = bulk_set_quality_code(
-                channel_id=ch_id,
-                start_time=qc_start,
-                end_time=qc_end,
-                quality_code_id=qc_options[sel_qc_label],
+                channel_id=s.sid, start_time=_iso(sel["a"]), end_time=_iso(sel["b"]),
+                quality_code_id=code["quality_code_id"],
             )
-            total_updated += result.get("updated_count", 0)
-        except APIError as e:
-            errors.append(f"CH-{ch_id}: {explain(e, action='rewritten')}")
-
-    if errors:
-        st.error("Some channels failed:\n" + "\n".join(errors))
-    else:
-        st.success(
-            f"Quality code rewritten on {total_updated} row(s) across "
-            f"{len(channel_ids)} channel(s)."
-        )
-        _invalidate_data_cache()
-        st.rerun()
-
-
-# ---------------------------------------------------------------------------
-# Runhead — the folio's name + the Viz/Extract mode
-# ---------------------------------------------------------------------------
-
-_MODE_OPTIONS = ["Viz", "Extract"]
-
-
-def _render_top_bar() -> None:
-    """The runhead: the folio's name, and the Viz/Extract mode as one control.
-
-    Viz draws at most :data:`VIZ_MAX_POINTS` points per sensor series (LTTB
-    downsampling, display only); Extract plots every raw point. Exports always
-    contain full-resolution data, so the choice never changes what is saved.
-    """
-    st.markdown(
-        '<div class="deau-hd"><h1>Visualize Data</h1>'
-        '<span class="deau-stage-note">read what was recorded</span></div>',
-        unsafe_allow_html=True,
-    )
-
-    if "explore_mode_pick" not in st.session_state:
-        st.session_state["explore_mode_pick"] = (
-            "Viz" if st.session_state.explore_mode == "viz" else "Extract"
-        )
-    mode_val = st.segmented_control(
-        "Mode",
-        _MODE_OPTIONS,
-        key="explore_mode_pick",
-        help=(
-            f"Viz draws at most {VIZ_MAX_POINTS} points per sensor series (LTTB "
-            "downsampling, for display only); Extract plots every raw point in the "
-            "range. Exports always contain the full-resolution data."
-        ),
-    )
-    if mode_val is not None:
-        st.session_state.explore_mode = "viz" if mode_val == "Viz" else "extract"
-
-
-_RANGE_PRESETS = ["Last 7 days", "Last 30 days", "All data", "Custom"]
-
-
-def _range_preset_changed() -> None:
-    """A range preset was picked: queue the new window for the next run.
-
-    The date-input widgets are drawn after the segmented control, so a new value
-    is queued in ``_tstrip_pending`` and applied at the top of the next run —
-    Streamlit forbids writing a widget key after that widget has been drawn.
-    """
-    preset = st.session_state.get("explore_range_preset")
-    gmin = st.session_state.get("_tstrip_min")
-    gmax = st.session_state.get("_tstrip_max")
-    end = gmax or date.today()
-    if preset == "Last 7 days":
-        st.session_state._tstrip_pending = (end - timedelta(days=7), end)
-    elif preset == "Last 30 days":
-        st.session_state._tstrip_pending = (end - timedelta(days=30), end)
-    elif preset == "All data" and gmin and gmax:
-        st.session_state._tstrip_pending = (gmin, gmax)
-    else:
-        # Custom keeps the window as it stands; the dates below are the control.
+        except APIError as exc:
+            failed.append(f"- {s.tag}: {explain(exc, action='rewritten')}")
+            continue
+        updated += result.get("updated_count", 0)
+        for key in [k for k in ss.explore_data if k[:3] == ("points", *s.trace)]:
+            del ss.explore_data[key]
+        _invalidate_export_cache()
+    if failed:
+        ss.pop("qc_confirm", None)
+        head = f"{updated:,} readings rewritten, but some streams failed:" if updated else "Some streams failed:"
+        ss.explore_problem = "\n".join([head, *failed])
         return
-    _invalidate_data_cache()
-
-
-def _range_custom_changed() -> None:
-    """A date was edited by hand: the window is a custom one, not a preset."""
-    st.session_state.explore_range_preset = "Custom"
-    _invalidate_data_cache()
-
-
-def _render_time_strip(
-    channel_meta: dict[int, dict],
-    channel_stats: dict[int, dict | None],
-    series_stats: dict[int, dict | None],
-) -> None:
-    """One time window for the whole folio: a preset control, then the dates.
-
-    The window every chart, overlay and export reads. It is one control group —
-    a preset (7 days / 30 days / all / custom) that drives the two dates, and the
-    dates themselves for a custom span. Editing a date moves the preset to
-    "Custom"; the populated span is printed so the window is never implied.
-    """
-
-    def _to_date(ts) -> date | None:
-        if ts is None:
-            return None
-        return ts.date() if hasattr(ts, "date") else date.fromisoformat(str(ts)[:10])
-
-    # Collect min/max across all active traces (eager stats already fetched at add time)
-    all_min: list[date] = []
-    all_max: list[date] = []
-    for stats in channel_stats.values():
-        if stats:
-            d = _to_date(stats.get("min_timestamp"))
-            if d:
-                all_min.append(d)
-            d = _to_date(stats.get("max_timestamp"))
-            if d:
-                all_max.append(d)
-    for stats in series_stats.values():
-        if stats:
-            d = _to_date(stats.get("min_timestamp"))
-            if d:
-                all_min.append(d)
-            d = _to_date(stats.get("max_timestamp"))
-            if d:
-                all_max.append(d)
-
-    global_min = min(all_min) if all_min else None
-    global_max = max(all_max) if all_max else None
-
-    # Cache the span so the preset callback can compute the new window before the
-    # script body runs again.
-    st.session_state["_tstrip_min"] = global_min
-    st.session_state["_tstrip_max"] = global_max
-
-    # Apply any queued window *before* the date widgets are drawn so they pick it up.
-    pending = st.session_state.get("_tstrip_pending")
-    if pending is not None:
-        st.session_state.explore_start, st.session_state.explore_end = pending
-        del st.session_state["_tstrip_pending"]
-
-    if "explore_range_preset" not in st.session_state:
-        st.session_state["explore_range_preset"] = "Last 30 days"
-
-    st.markdown('<div class="deau-apparatus">Time window</div>', unsafe_allow_html=True)
-    st.segmented_control(
-        "Range",
-        _RANGE_PRESETS,
-        key="explore_range_preset",
-        on_change=_range_preset_changed,
-        label_visibility="collapsed",
-        help=(
-            "One window for every chart, overlay and export. Pick a preset, or "
-            "set a custom span with the two dates below."
-        ),
-    )
-    from_col, to_col = st.columns(2)
-    # A range change must drop the id-keyed annotation/event caches; the
-    # timeseries cache is range-keyed and refreshes itself.
-    from_col.date_input(
-        "From",
-        key="explore_start",
-        on_change=_range_custom_changed,
-        help="Start of the window — charts, overlays and exports all read it.",
-    )
-    to_col.date_input(
-        "To",
-        key="explore_end",
-        on_change=_range_custom_changed,
-        help="End of the window (inclusive, to end of day).",
-    )
-    start = st.session_state.explore_start
-    end = st.session_state.explore_end
-    days = (end - start).days + 1 if start and end else 0
-    st.markdown(
-        f'<div class="deau-stage-note">{start} → {end}, {days} day(s)</div>',
-        unsafe_allow_html=True,
-    )
-
-
-# ---------------------------------------------------------------------------
-# Unified picker (sensor Deployment Traces + lab AnalysisSeries)
-# ---------------------------------------------------------------------------
-
-
-def _deployment_trace_label(item: dict) -> str:
-    """URI-style label for a sensor channel.
-
-    Deployed:   Campaign › Location / Parameter (stream)
-    Undeployed: [undeployed] Parameter (stream)
-
-    The stream is named by its tag: one channel outlives the equipment wired to
-    it, so equipment is only the fallback for a channel without a tag.
-    """
-    stream = item.get("tag_name") or item.get("equipment_identifier") or "?"
-    parameter = item.get("parameter_name") or "?"
-    if not item.get("is_deployed", True):
-        return f"[undeployed] {parameter} ({stream})"
-    campaign = item.get("campaign_name") or "—"
-    location = item.get("sampling_point_label") or "?"
-    return f"{campaign} › {location} / {parameter} ({stream})"
-
-
-def _series_label(item: dict) -> str:
-    """URI-style label: Campaign › Location / Parameter (Lab)."""
-    campaign = item.get("campaign_name") or "—"
-    location = item.get("sampling_point_label") or "?"
-    parameter = item.get("parameter_name") or "?"
-    return f"{campaign} › {location} / {parameter} (Lab)"
-
-
-def _build_picker_opts(
-    deployment_traces: list[dict],
-    series_list: list[dict],
-) -> tuple[
-    dict[str, int | None],
-    dict[str, int | None],
-    dict[str, int | None],
-    dict[str, int | None],
-]:
-    """Build campaign / location / parameter / equipment option dicts from the combined lists."""
-    campaign_opts: dict[str, int | None] = {"(all campaigns)": None}
-    location_opts: dict[str, int | None] = {"(all locations)": None}
-    parameter_opts: dict[str, int | None] = {"(all parameters)": None}
-    equipment_opts: dict[str, int | None] = {"(all equipment)": None}
-
-    seen_campaigns: set = set()
-    seen_locations: set = set()
-    seen_parameters: set = set()
-    seen_equipment: set = set()
-
-    for item in deployment_traces:
-        cid = item.get("campaign_id")
-        if cid and cid not in seen_campaigns:
-            seen_campaigns.add(cid)
-            campaign_opts[item.get("campaign_name") or str(cid)] = cid
-        lid = item.get("sampling_point_id")
-        if lid and lid not in seen_locations:
-            seen_locations.add(lid)
-            location_opts[item.get("sampling_point_label") or str(lid)] = lid
-        pid = item.get("parameter_id")
-        if pid and pid not in seen_parameters:
-            seen_parameters.add(pid)
-            parameter_opts[item.get("parameter_name") or str(pid)] = pid
-        eid = item.get("equipment_id")
-        if eid and eid not in seen_equipment:
-            seen_equipment.add(eid)
-            equipment_opts[item.get("equipment_identifier") or str(eid)] = eid
-
-    for item in series_list:
-        cid = item.get("campaign_id")
-        if cid and cid not in seen_campaigns:
-            seen_campaigns.add(cid)
-            campaign_opts[item.get("campaign_name") or str(cid)] = cid
-        lid = item.get("sampling_point_id")
-        if lid and lid not in seen_locations:
-            seen_locations.add(lid)
-            location_opts[item.get("sampling_point_label") or str(lid)] = lid
-        pid = item.get("parameter_id")
-        if pid and pid not in seen_parameters:
-            seen_parameters.add(pid)
-            parameter_opts[item.get("parameter_name") or str(pid)] = pid
-
-    return campaign_opts, location_opts, parameter_opts, equipment_opts
-
-
-def _apply_picker_filters(
-    deployment_traces: list[dict],
-    series_list: list[dict],
-    campaign_id: int | None,
-    location_id: int | None,
-    parameter_id: int | None,
-    equipment_id: int | None,
-    vtype_id: int | None,
-    search_text: str,
-) -> tuple[list[dict], list[dict]]:
-    """Filter both lists by active dropdown values and text search."""
-    needle = search_text.strip().lower()
-
-    def dt_matches(item: dict) -> bool:
-        if campaign_id is not None and item.get("campaign_id") != campaign_id:
-            return False
-        if location_id is not None and item.get("sampling_point_id") != location_id:
-            return False
-        if parameter_id is not None and item.get("parameter_id") != parameter_id:
-            return False
-        if equipment_id is not None and item.get("equipment_id") != equipment_id:
-            return False
-        if vtype_id is not None and item.get("value_kind_id") != vtype_id:
-            return False
-        if needle:
-            haystack = " ".join([
-                item.get("campaign_name") or "",
-                item.get("sampling_point_label") or "",
-                item.get("parameter_name") or "",
-                item.get("equipment_identifier") or "",
-            ]).lower()
-            if needle not in haystack:
-                return False
-        return True
-
-    def series_matches(item: dict) -> bool:
-        if campaign_id is not None and item.get("campaign_id") != campaign_id:
-            return False
-        if location_id is not None and item.get("sampling_point_id") != location_id:
-            return False
-        if parameter_id is not None and item.get("parameter_id") != parameter_id:
-            return False
-        if vtype_id is not None and item.get("value_kind_id") != vtype_id:
-            return False
-        if needle:
-            haystack = " ".join([
-                item.get("campaign_name") or "",
-                item.get("sampling_point_label") or "",
-                item.get("parameter_name") or "",
-            ]).lower()
-            if needle not in haystack:
-                return False
-        return True
-
-    return (
-        [dt for dt in deployment_traces if dt_matches(dt)],
-        [s for s in series_list if series_matches(s)],
-    )
-
-
-def _add_channel_to_plot(node: dict, *, rerun: bool = True) -> bool:
-    """Add a sensor channel to the active plot from a deployment-trace-shaped meta
-    dict (``channel_id`` + label fields). Returns True if newly added.
-
-    Shared by the picker and the Provenance panel so both add paths stay in sync.
-    """
-    ch_id = node["channel_id"]
-    active = st.session_state.explore_active_channels
-    if ch_id in active:
-        return False
-    active.append(ch_id)
-    st.session_state.explore_channel_meta[ch_id] = node
-    _assign_stream_to_plot("ch", ch_id, st.session_state.explore_target_plot)
-    _fetch_channel_stats(ch_id, node)
-    # Only drop any previously-generated export zip so the user cannot download
-    # a stale archive; keep explore_data intact so already-plotted streams stay cached.
-    _invalidate_export_cache()
-    if rerun:
-        st.rerun()
-    return True
-
-
-def _add_series_to_plot(node: dict, *, rerun: bool = True) -> bool:
-    """Add a lab AnalysisSeries to the active plot from a meta dict
-    (``analysis_series_id`` + label fields). Returns True if newly added."""
-    s_id = node["analysis_series_id"]
-    active = st.session_state.explore_active_series
-    if s_id in active:
-        return False
-    active.append(s_id)
-    st.session_state.explore_series_meta[s_id] = node
-    _assign_stream_to_plot("s", s_id, st.session_state.explore_target_plot)
-    _fetch_series_stats(s_id)
-    # Only drop any previously-generated export zip; keep explore_data cached.
-    _invalidate_export_cache()
-    if rerun:
-        st.rerun()
-    return True
-
-
-def _add_node_to_plot(node: dict, *, rerun: bool = True) -> bool:
-    """Dispatch a resolved provenance node to the right add-to-plot path."""
-    if node.get("kind") == "series":
-        return _add_series_to_plot(node, rerun=rerun)
-    return _add_channel_to_plot(node, rerun=rerun)
-
-
-_PICKER_WIDGET_KEYS = (
-    "upicker_search",
-    "upicker_campaign",
-    "upicker_location",
-    "upicker_parameter",
-    "upicker_equipment",
-    "upicker_vtype",
-)
-
-_PICKER_APPLIED_KEYS = (
-    "picker_search_text",
-    "picker_campaign_id",
-    "picker_location_id",
-    "picker_parameter_id",
-    "picker_equipment_id",
-    "picker_vtype_id",
-)
-
-
-def _picker_clear() -> None:
-    """Reset every picker filter. Deferred one run: the Clear button is drawn
-    *after* the form's widgets, so their keys cannot be written now."""
-    st.session_state["_picker_clear_pending"] = True
-
-
-def _render_unified_picker(
-    deployment_traces: list[dict],
-    series_list: list[dict],
-) -> None:
-    """Unified sensor + lab picker — search-first, with the rest disclosed.
-
-    Sensor side: Deployment Traces (Channel × EquipmentLocationHistory, already
-    filtered by the active time window by the caller). Lab side: AnalysisSeries,
-    filtered in-memory. Both appear in one merged results list, distinguished by
-    (Equipment) vs (Lab).
-
-    Finding F3: the visible controls are a search box and two facets; Location,
-    Equipment and Type sit behind one disclosure. Finding F19: the filters live
-    in a form, so they land on "Apply filters" and never rerun the page per
-    keystroke. Finding F18: one "Clear filters" resets the lot.
-    """
-    with st.expander("Add streams", expanded=True):
-        # Honour a queued "Clear filters" before any widget is drawn so the
-        # selectboxes re-initialise at their default option.
-        if st.session_state.pop("_picker_clear_pending", False):
-            st.session_state.picker_campaign_id = None
-            st.session_state.picker_location_id = None
-            st.session_state.picker_parameter_id = None
-            st.session_state.picker_equipment_id = None
-            st.session_state.picker_vtype_id = None
-            st.session_state.picker_search_text = ""
-            for wk in _PICKER_WIDGET_KEYS:
-                st.session_state.pop(wk, None)
-
-        applied_campaign = st.session_state.picker_campaign_id
-        applied_location = st.session_state.picker_location_id
-        applied_parameter = st.session_state.picker_parameter_id
-        applied_equipment = st.session_state.picker_equipment_id
-        applied_vtype = st.session_state.picker_vtype_id
-        applied_search = st.session_state.picker_search_text
-
-        campaign_opts, location_opts, parameter_opts, equipment_opts = (
-            _build_picker_opts(deployment_traces, series_list)
-        )
-
-        def _selectbox_id(
-            label: str,
-            opts: dict[str, int | None],
-            current: int | None,
-            key: str,
-            help: str | None = None,
-        ) -> int | None:
-            labels = list(opts.keys())
-            cur_label = next((lbl for lbl, v in opts.items() if v == current), labels[0])
-            sel = st.selectbox(
-                label, labels, index=labels.index(cur_label), key=key, help=help
-            )
-            return opts[sel]
-
-        st.markdown(
-            '<div class="deau-apparatus">Find a stream</div>',
-            unsafe_allow_html=True,
-        )
-        with st.form("picker_filters", clear_on_submit=False):
-            new_search = st.text_input(
-                "Search",
-                value=applied_search,
-                placeholder="location, parameter, equipment or campaign…",
-                key="upicker_search",
-                label_visibility="collapsed",
-                help=(
-                    "Free-text filter on the stream list below: a stream is kept when "
-                    "the text appears in its campaign, location, parameter or equipment "
-                    "name. Applies on top of the facets, when you press Apply."
-                ),
-            )
-            new_campaign = _selectbox_id(
-                "Campaign", campaign_opts, applied_campaign, "upicker_campaign",
-                help="Only streams measured under this campaign.",
-            )
-            new_parameter = _selectbox_id(
-                "Parameter", parameter_opts, applied_parameter, "upicker_parameter",
-                help="Only streams measuring this parameter.",
-            )
-
-            with st.expander("More filters", expanded=any(
-                v is not None
-                for v in (applied_location, applied_equipment, applied_vtype)
-            )):
-                new_location = _selectbox_id(
-                    "Location", location_opts, applied_location, "upicker_location",
-                    help="Only streams sampled at this sampling location.",
-                )
-                new_equipment = _selectbox_id(
-                    "Equipment", equipment_opts, applied_equipment, "upicker_equipment",
-                    help=(
-                        "Only sensor channels on this equipment. Lab series have no "
-                        "equipment, so picking one hides them."
-                    ),
-                )
-                vtype_labels = list(_VALUE_TYPE_OPTIONS.keys())
-                cur_vtype_label = next(
-                    (lbl for lbl, v in _VALUE_TYPE_OPTIONS.items() if v == applied_vtype),
-                    vtype_labels[0],
-                )
-                new_vtype = _VALUE_TYPE_OPTIONS[
-                    st.selectbox(
-                        "Type", vtype_labels, index=vtype_labels.index(cur_vtype_label),
-                        key="upicker_vtype",
-                        help=(
-                            "Only streams of this value shape. "
-                            + describe("Channel", "value_kind_id")
-                        ),
-                    )
-                ]
-
-            submitted = st.form_submit_button("Apply filters")
-
-        if submitted:
-            st.session_state.picker_search_text = new_search
-            st.session_state.picker_campaign_id = new_campaign
-            st.session_state.picker_location_id = new_location
-            st.session_state.picker_parameter_id = new_parameter
-            st.session_state.picker_equipment_id = new_equipment
-            st.session_state.picker_vtype_id = new_vtype
-            applied_campaign = new_campaign
-            applied_location = new_location
-            applied_parameter = new_parameter
-            applied_equipment = new_equipment
-            applied_vtype = new_vtype
-            applied_search = new_search
-            _invalidate_export_cache()
-
-        st.button(
-            "Clear filters",
-            key="picker_clear",
-            on_click=_picker_clear,
-            help="Reset every filter above.",
-        )
-        st.divider()
-
-        # --- Filter both lists on the *applied* values ---
-        filtered_traces, filtered_series = _apply_picker_filters(
-            deployment_traces, series_list,
-            applied_campaign, applied_location, applied_parameter,
-            applied_equipment, applied_vtype, applied_search or "",
-        )
-
-        # Build merged option dict: label -> ("channel"|"series", item)
-        options: dict[str, tuple[str, dict]] = {}
-        for dt in filtered_traces:
-            lbl = _deployment_trace_label(dt)
-            if lbl not in options:
-                options[lbl] = ("channel", dt)
-        for s in filtered_series:
-            lbl = _series_label(s)
-            if lbl not in options:
-                options[lbl] = ("series", s)
-
-        sel_kind: str | None = None
-        sel_item: dict | None = None
-
-        if not options:
-            st.caption("No streams match these filters.")
-            st.caption("Nothing was hidden by a load failure — widen the filters and apply again.")
-        else:
-            st.markdown(
-                f'<div class="deau-stage-note">{len(options)} stream(s) match</div>',
-                unsafe_allow_html=True,
-            )
-            sel_label = st.selectbox(
-                "Matching streams",
-                list(options.keys()),
-                key="upicker_trace_select",
-                label_visibility="collapsed",
-                help=(
-                    "The streams left by the filters above. The one picked here is what "
-                    "'+ Add to plot' adds to the target plot; (Lab) entries are analysis "
-                    "series, the others are sensor channels."
-                ),
-            )
-            sel_kind, sel_item = options[sel_label]
-
-        if st.button(
-            "+ Add to plot",
-            type="primary",
-            disabled=sel_item is None,
-            key="upicker_add_btn",
-        ):
-            if sel_kind == "channel" and sel_item is not None:
-                if not _add_channel_to_plot(sel_item):
-                    st.info("Channel already in plot.")
-            elif sel_kind == "series" and sel_item is not None:
-                if not _add_series_to_plot(sel_item):
-                    st.info("Series already in plot.")
-
-
-# ---------------------------------------------------------------------------
-# Active series chips row
-# ---------------------------------------------------------------------------
-
-
-def _fetch_channel_stats(ch_id: int, meta: dict) -> dict | None:
-    """Lazily fetch and cache stats for a channel. Returns None on failure."""
-    cache = st.session_state.explore_channel_stats
-    if ch_id not in cache:
-        try:
-            cache[ch_id] = get_channel_stats(ch_id)
-        except APIError:
-            cache[ch_id] = None
-    return cache[ch_id]
-
-
-def _stream_stats_span(stats: dict | None) -> tuple[str, str, tuple[str, str]]:
-    """``(first, last, freshness mark)`` for a stream's cached stats.
-
-    Freshness is the recording sheet's own fact, not a second colour code: the
-    mark says what the last point is, and the label says it in words.
-    """
-    stats = stats or {}
-    min_ts = stats.get("min_timestamp")
-    max_ts = stats.get("max_timestamp")
-    min_str = str(min_ts)[:10] if min_ts else "—"
-    max_str = str(max_ts)[:10] if max_ts else "—"
-    return min_str, max_str, age_state(max_ts)
-
-
-def _render_stream_row(kind: str, sid: int, label: str, stats: dict | None) -> bool:
-    """One stream in the folio: label, span, freshness, and its own gestures.
-
-    Returns True when the user asked to remove it. ``kind`` is "ch" or "s".
-    """
-    min_str, max_str, (fresh_kind, fresh_label) = _stream_stats_span(stats)
-    multi = len(st.session_state.explore_plots) > 1
-    with st.container(border=True):
-        st.markdown(label)
-        st.markdown(
-            theme.mark(fresh_kind, fresh_label)
-            + f' <span class="deau-stage-note">{min_str} → {max_str}</span>',
-            unsafe_allow_html=True,
-        )
-        if multi:
-            _plot_move_control(st.container(), kind, sid)
-        gestures = st.container(horizontal=True)
-        if gestures.button(
-            "Inspect", key=f"{'insp' if kind == 'ch' else 's_insp'}_{sid}",
-            help="Open this stream's provenance: its lineage, processing steps and story",
-        ):
-            _inspect_stream("channel" if kind == "ch" else "series", sid)
-        if gestures.button(
-            "Remove", key=f"{'rm' if kind == 'ch' else 's_rm'}_{sid}",
-            help="Take this stream out of the folio — the readings stay stored",
-        ):
-            return True
-    return False
-
-
-def _render_active_chips(channel_meta: dict[int, dict]) -> None:
-    """The sensor streams in the folio, each with its span and freshness mark."""
-    active = st.session_state.explore_active_channels
-
-    if not active and not st.session_state.explore_active_series:
-        st.caption("No streams in the folio yet — find one above.")
+    ss.pop("qc_confirm", None)
+    _after_saving(f"{updated:,} readings are now {code['name']}")
+
+
+def _render_quality_form(s: Stream, streams: list[Stream], sel: dict) -> None:
+    """Rewrites the stored code of every reading in the period. An edit to the data, not a
+    note about it, so what will change is stated first and has to be confirmed."""
+    ss = st.session_state
+    if s.kind != "ch" or s.shape != VALUE_TYPE_SCALAR:
+        st.caption("Only the readings of a sensor stream carry a quality code that can be rewritten.")
         return
-
-    to_remove: list[int] = []
-    for ch_id in active:
-        meta = channel_meta.get(ch_id, {})
-        label = _deployment_trace_label(meta) if meta else f"CH-{ch_id}"
-        stats = _fetch_channel_stats(ch_id, meta)
-        if _render_stream_row("ch", ch_id, label, stats):
-            to_remove.append(ch_id)
-
-    for ch_id in to_remove:
-        st.session_state.explore_active_channels.remove(ch_id)
-        st.session_state.explore_channel_meta.pop(ch_id, None)
-        st.session_state.explore_channel_stats.pop(ch_id, None)
-        st.session_state.explore_plot_of.pop(_stream_key("ch", ch_id), None)
-        _invalidate_data_cache()
-        st.rerun()
-
-
-def _render_series_chips(series_meta: dict[int, dict]) -> None:
-    """The lab series in the folio, each with its span and freshness mark."""
-    active = st.session_state.explore_active_series
-    if not active:
+    try:
+        codes = {q["quality_code_id"]: q for q in list_quality_codes()}
+    except APIError as exc:
+        st.error(explain(exc, action="loaded"))
         return
-
-    to_remove: list[int] = []
-    for s_id in active:
-        meta = series_meta.get(s_id, {})
-        label = _series_label(meta) if meta else f"LAB-{s_id}"
-        stats = _fetch_series_stats(s_id)
-        if _render_stream_row("s", s_id, label, stats):
-            to_remove.append(s_id)
-
-    for s_id in to_remove:
-        st.session_state.explore_active_series.remove(s_id)
-        st.session_state.explore_series_meta.pop(s_id, None)
-        st.session_state.explore_series_stats.pop(s_id, None)
-        st.session_state.explore_plot_of.pop(_stream_key("s", s_id), None)
-        _invalidate_data_cache()
-        st.rerun()
+    unsure = {"on_change": ss.pop, "args": ("qc_confirm", None)}
+    pane = [
+        o for o in streams
+        if o.kind == "ch" and o.shape == VALUE_TYPE_SCALAR and o.key not in ss.explore_hidden
+        and ss.explore_plot_of[o.key] == ss.explore_plot_of[s.key]
+    ]
+    chosen = [s]
+    if len(pane) > 1:
+        scopes = ["This stream", f"All {len(pane)} sensors in this plot"]
+        if ss.get("qc_scope") not in scopes:
+            ss.pop("qc_scope", None)
+        chosen = pane if st.selectbox("Which readings?", scopes, key="qc_scope", **unsure) == scopes[1] else [s]
+    code = st.selectbox(
+        "New quality code", [None, *codes], key="qc_sel",
+        format_func=lambda c: f"{codes[c]['name']} ({'usable' if codes[c].get('is_usable') else 'not usable'})"
+        if c is not None else NONE_LABEL,
+        help=describe("Value", "QualityCode"), **unsure,
+    )
+    _render_times(ranged=True)
+    names = _names(_active())
+    count = 0
+    for o in chosen:
+        if points := _points(o):
+            cut = points.between(sel["a"], sel["b"])
+            count += max(0, cut.stop - cut.start)
+    _facts([
+        *(("Stream", ", ".join(names[o.key])) for o in chosen),
+        ("From", _when(sel["a"])), ("To", _when(sel["b"])), ("Readings loaded here", f"{count:,}"),
+    ])
+    loaded = _window()
+    if sel["a"] < loaded[0] or sel["b"] > loaded[1]:
+        st.warning("This period goes past what is loaded. Stored readings out there are rewritten too.")
+    st.caption("This edits the stored data. It is not a note.")
+    sure = st.checkbox(
+        "Rewrite these stored codes", key="qc_confirm", help="The codes they replace are not kept.",
+    )
+    st.button(
+        "Rewrite quality codes", type="primary", key="btn_apply_qc", on_click=_rewrite,
+        disabled=not (sure and code is not None and sel["b"] >= sel["a"]), args=(chosen, codes.get(code)),
+    )
+    if ss.explore_problem:
+        st.error(ss.explore_problem)
 
 
 # ---------------------------------------------------------------------------
-# Provenance panel
+# Panel: inspect
 # ---------------------------------------------------------------------------
-
-
-def _inspect_stream(kind: str, stream_id: int) -> None:
-    """Push a stream onto the breadcrumb trail and rerun. The trail is independent
-    of the active-plot lists (inspecting never requires a stream to be plotted),
-    so removing a plotted stream can never desync it."""
-    trail = st.session_state.explore_inspect_trail
-    if not trail or trail[-1] != (kind, stream_id):
-        trail.append((kind, stream_id))
-    st.rerun()
 
 
 def _render_stream_story(stream_id: int) -> None:
@@ -1451,8 +1333,50 @@ def _render_stream_story(stream_id: int) -> None:
     story.annotation_feed(s["annotations"])
 
 
+def _render_note(notes: list[dict]) -> None:
+    i = next((i for i, n in enumerate(notes) if n["id"] == st.session_state.explore_note), None)
+    if i is None:
+        st.caption("Choose a stream or an annotation to see its details.")
+        return
+    n = notes[i]
+    end = "still going" if n["open"] else _when(n["b"]) if n["b"] and n["b"] > n["a"] else "same moment"
+    st.markdown(f"#### {_md(n['title'] or n['kind'])}")
+    if n["text"]:
+        st.markdown(_md(n["text"]))
+    _facts([
+        ("Kind", n["kind"]), ("Applies to", n["on"]), ("Started", _when(n["a"])), ("Ended", end),
+        ("Recorded by", n["by"] or "not recorded"),
+    ])
+    with st.container(horizontal=True):
+        for label, step in (("Previous", -1), ("Next", 1)):
+            st.button(label, key=f"step_{label}", on_click=_open_note, args=(notes[(i + step) % len(notes)]["id"],))
+
+
+def _render_stream_panel(streams: list[Stream]) -> None:
+    trail = st.session_state.explore_inspect_trail
+    if not trail:
+        st.caption("Choose a stream or an annotation to see its details.")
+        return
+    s = next((o for o in streams if o.trace == trail[-1]), None)
+    if s:
+        st.markdown(f"#### {_md(', '.join(_names(streams)[s.key]))}")
+        first, last, (_, freshness) = _stream_stats_span(_stats(s))
+        rows = [("First to last reading", f"{first} to {last}"), ("State", freshness)]
+        points = _points(s) if s.shape == VALUE_TYPE_SCALAR else None
+        if points and len(points.t):
+            v = points.v[~np.isnan(points.v)]
+            rows += [("Unit", points.unit or "none"), ("Readings in this period", f"{len(points.t):,}")]
+            if len(v):
+                rows.append(("Min, mean, max", f"{v.min():.3g}, {v.mean():.3g}, {v.max():.3g}"))
+            names = _codes()
+            for code, n in zip(*np.unique(points.q[points.q > 1], return_counts=True)):
+                rows.append((names.get(int(code), f"Code {code}"), f"{n:,}"))
+        _facts(rows)
+    _render_provenance_panel(_add_node_to_plot, _inspect_stream, _render_stream_story)
+
+
 # ---------------------------------------------------------------------------
-# Visualization renderers (unchanged logic, reorganized into functions)
+# Vector, matrix and image streams
 # ---------------------------------------------------------------------------
 
 
@@ -1481,563 +1405,182 @@ def _render_overlay_table(overlay_rows: list[dict]) -> None:
     st.dataframe(df_ov, use_container_width=True, hide_index=True)
 
 
-def _render_scalar_view(
-    active_channels: list[int],
-    channel_meta: dict[int, dict],
-    active_series: list[int] | None = None,
-    series_meta: dict[int, dict] | None = None,
-    suffix: str = "",
-) -> None:
-    # ``suffix`` namespaces every widget key so this view can be rendered once
-    # per plot (multi-plot workspace) without colliding Streamlit keys.
-    active_series = active_series or []
-    series_meta = series_meta or {}
-    scalar_channels = [
-        ch
-        for ch in active_channels
-        if channel_meta.get(ch, {}).get("value_kind_id") in (None, VALUE_TYPE_SCALAR)
-    ]
-    scalar_series = [
-        s
-        for s in active_series
-        if series_meta.get(s, {}).get("value_kind_id") in (None, VALUE_TYPE_SCALAR)
-    ]
-    if not scalar_channels and not scalar_series:
-        st.info("No scalar streams in the active selection.")
-        return
-
-    mode = st.session_state.explore_mode
-    if mode == "viz":
-        st.caption(
-            f"Visualization mode — up to {VIZ_MAX_POINTS} points per sensor series "
-            "(LTTB downsampled). Lab points (diamonds) are shown in full."
-        )
-    else:
-        st.caption("Extraction mode — full raw data displayed.")
-
-    option, series_index_map, overlay_rows = build_scalar_echarts_option(
-        scalar_channels, channel_meta, mode, scalar_series, series_meta
-    )
-    # ECharts canvas chart: native dataZoom (slider + scroll/pinch) for zoom.
-    # Selection has two paths that both return the same (seriesIndex, dataIndex)
-    # shape: click a marker (single point — reliable + discoverable) or use the
-    # toolbox brush (rect / polygon / lineX) for multi-select. resolve_brush_selection
-    # maps either back to stream/observation identity.
-    brush_payload = st_echarts(
-        theme=theme.CHART,
-        options=option,
-        events={"click": CLICK_SELECTED_JS, "brushSelected": BRUSH_SELECTED_JS},
-        height="480px",
-        key=f"scalar_chart{suffix}",
-    )
-    sel = resolve_brush_selection(brush_payload, series_index_map)
-    sensor_pts = sel["sensor_pts"]
-    lab_pts = sel["lab_pts"]
-    selected_pts = sensor_pts + lab_pts
-
-    # The selection *is* the target: (anchor kind, Stream_ID) is what Recording
-    # writes on, whether the rung it lands on is the series or something upstream.
-    streams: list[tuple[str, int]] = [
-        ("channel", ch) for ch in sorted({p["id"] for p in sensor_pts})
-    ] + [("series", s) for s in dict.fromkeys(p["id"] for p in lab_pts)]
-    sensor_sel_ids = [sid for kind, sid in streams if kind == "channel"]
-    sel_times = [p["x"] for p in selected_pts if p.get("x")]
-    t_start_sel = str(min(sel_times)) if sel_times else None
-    t_end_sel = str(max(sel_times)) if sel_times else None
-    # One clicked point pins the recording to that exact replicate.
-    single_obs_id = selected_pts[0].get("obs_id") if len(selected_pts) == 1 else None
-
-    st.markdown(
-        '<div class="deau-seam"></div>'
-        '<div class="deau-apparatus">Record from the selection</div>',
-        unsafe_allow_html=True,
-    )
-    if not selected_pts:
-        st.caption(
-            "Click a point — or use the brush tool (top-right of the chart) to "
-            "box / lasso-select several — to choose what a recording is about. "
-            "Recordings apply to the selected points, not the view range. "
-            "Scroll or drag the bottom slider to zoom."
-        )
-
-    st.caption(f"**Selected observations** · {len(selected_pts)}")
-    if selected_pts:
-        sel_rows = [
-            {"Stream": f"CH-{p['id']}", "Kind": "sensor",
-             "Timestamp": moment(p["x"]), "Value": p["y"], "Observation": p.get("obs_id")}
-            for p in sensor_pts
-        ] + [
-            {"Stream": f"LAB-{p['id']}", "Kind": "lab",
-             "Timestamp": moment(p["x"]), "Value": p["y"], "Observation": p.get("obs_id")}
-            for p in lab_pts
-        ]
-        st.dataframe(
-            pd.DataFrame(sel_rows), use_container_width=True, hide_index=True
-        )
-
-        rec_col, qc_col = st.columns(2)
-        if rec_col.button(
-            "Record what happened", type="primary", key=f"btn_record{suffix}"
-        ):
-            _recording_dialog(
-                streams=streams,
-                start_time=t_start_sel,
-                end_time=t_end_sel if not single_obs_id else None,
-                observation_id=single_obs_id,
-            )
-        # Rewriting quality codes is an edit, not a claim — its own gesture, and
-        # sensor-only (lab values carry no quality flag).
-        if sensor_sel_ids and qc_col.button(
-            "Rewrite quality codes…", key=f"btn_qc{suffix}"
-        ):
-            _quality_flag_dialog(
-                channel_ids=sensor_sel_ids,
-                start_time=t_start_sel,
-                end_time=t_end_sel,
-            )
-    else:
-        st.caption("— none —")
-
-    _render_overlay_table(overlay_rows)
-
-    # Bulk export of all active streams lives at the page level (see
-    # _render_export_section), not per value-type view.
-
-
-def _render_vector_view(
-    active_channels: list[int],
-    channel_meta: dict[int, dict],
-    active_series: list[int] | None = None,
-    series_meta: dict[int, dict] | None = None,
-) -> None:
+def _choose(shape: int, streams: list[Stream], key: str, what: str) -> tuple[Stream | None, dict, list[dict]]:
+    """The stream to show in a view, with its data. No stream when there is nothing to draw."""
+    ss = st.session_state
     options = _kind_options(
-        VALUE_TYPE_VECTOR, active_channels, channel_meta,
-        active_series or [], series_meta or {},
+        shape, ss.explore_active_channels, ss.explore_channel_meta,
+        ss.explore_active_series, ss.explore_series_meta,
     )
-    if not options:
-        st.info("No vector streams in the active selection.")
-        return
-
-    sel_label = st.selectbox(
-        "Select stream to display",
-        list(options.keys()),
-        key="vec_chan_sel",
-        help="Which of the selected vector streams to plot. Vector streams store one array of values per timestamp (e.g. a particle-size distribution).",
-    )
-    trace = options[sel_label]
-
-    as_3d = st.toggle(
-        "Show as 3D surface",
-        value=False,
-        key="vec_3d",
-        help="Plot bin × time × value as a surface instead of a stack of 2D lines.",
-    )
-
+    trace = options[st.selectbox(f"{VALUE_TYPE_NAMES[shape]} stream", list(options), key=key, help=what)]
     data = _load_trace_data(trace)
     if data is None:
-        return
+        return None, {}, []
+    if not data.get("data"):
+        st.info("No data in this period.")
+        return None, {}, []
+    return next(s for s in streams if s.trace == trace), data, data["data"]
 
-    rows = data.get("data", [])
-    if not rows:
-        st.info("No data in the selected time range.")
-        return
 
-    if as_3d:
-        st_echarts(
-            theme=theme.CHART,
-            options=build_vector_surface_option(data),
-            height="520px",
-            key="vector_chart_3d",
-        )
+def _record_button(s: Stream, stamps: Sequence[float | None], obs: int | None, key: str) -> None:
+    known = [t for t in stamps if t is not None]
+    if not known:
+        return
+    sel = {"a": min(known), "b": max(known), "key": s.key, "point": obs is not None, "i": None, "obs": obs}
+    st.button("Record what happened", key=key, on_click=_open_record, args=(sel,))
+
+
+def _chart(option: dict, height: str, key: str, **events: str) -> Any:
+    return st_echarts(option, theme=theme.CHART, height=height, key=key, events=events)
+
+
+def _render_vector_view(streams: list[Stream]) -> None:
+    s, data, rows = _choose(
+        VALUE_TYPE_VECTOR, streams, "vec_chan_sel",
+        "Vector streams store one array of values per timestamp, such as a particle size distribution.",
+    )
+    if not s:
+        return
+    if st.toggle("Show as 3D surface", key="vec_3d", help="Time, bin and value as a surface you can turn."):
+        _chart(build_vector_surface_option(data), "520px", "vector_chart_3d")
     else:
-        st_echarts(
-            theme=theme.CHART,
-            options=build_vector_heatmap_option(data),
-            height="440px",
-            key="vector_chart_2d",
-        )
-
-    st.subheader("Slice view")
-    slice_type = st.radio(
-        "Slice type",
-        ["None", "Time slice (value vs bin)", "Bin slice (value vs time)"],
-        horizontal=True,
-        key="vec_slice_type",
-        help="Cut the vector series along one axis: a time slice shows every bin at one timestamp; a bin slice shows one bin over time.",
+        _chart(build_vector_heatmap_option(data), "440px", "vector_chart_2d")
+    cut = st.radio(
+        "Slice", ["None", "Time slice (value vs bin)", "Bin slice (value vs time)"],
+        horizontal=True, key="vec_slice_type",
+        help="A time slice shows every bin at one timestamp. A bin slice follows one bin over time.",
     )
-    if slice_type == "Time slice (value vs bin)":
-        timestamps = sorted({str(r.get("timestamp", "")) for r in rows})
-        sel_ts = st.select_slider("Timestamp", options=timestamps, key="vec_slice_ts")
-        st_echarts(
-            theme=theme.CHART,
-            options=build_vector_slice_time_option(data, sel_ts),
-            height="320px",
-            key="vec_slice_time_chart",
-        )
-    elif slice_type == "Bin slice (value vs time)":
-        df_rows = pd.DataFrame(rows)
-        bin_label_map = (
-            df_rows.drop_duplicates("bin_index")
-            .set_index("bin_index")
-            .apply(_bin_label, axis=1)
-        )
-        bin_options = {str(lbl): int(str(idx)) for idx, lbl in sorted(bin_label_map.items())}
-        sel_bin_label = st.select_slider("Bin", options=list(bin_options.keys()), key="vec_slice_bin")
-        sel_bin_idx = bin_options[sel_bin_label]
-        st_echarts(
-            theme=theme.CHART,
-            options=build_vector_slice_bin_option(data, sel_bin_idx),
-            height="320px",
-            key="vec_slice_bin_chart",
-        )
-
-    if trace[0] == "channel":
-        if st.button("Record what happened", key="vec_ann_btn"):
-            _recording_dialog(
-                streams=[("channel", trace[1])],
-                start_time=_local_to_utc_iso(st.session_state.explore_start),
-                end_time=_local_to_utc_iso(st.session_state.explore_end, end_of_day=True),
-            )
+    if cut.startswith("Time"):
+        at = st.select_slider("Timestamp", sorted({str(r.get("timestamp", "")) for r in rows}), key="vec_slice_ts")
+        _chart(build_vector_slice_time_option(data, at), "320px", "vec_slice_time_chart")
+    elif cut.startswith("Bin"):
+        bins = pd.DataFrame(rows).drop_duplicates("bin_index").set_index("bin_index").apply(_bin_label, axis=1)
+        choices = {str(label): int(str(i)) for i, label in sorted(bins.items())}
+        at = st.select_slider("Bin", list(choices), key="vec_slice_bin")
+        _chart(build_vector_slice_bin_option(data, choices[at]), "320px", "vec_slice_bin_chart")
+    _record_button(s, _window(), None, "vec_ann_btn")
 
 
-
-def _render_matrix_view(
-    active_channels: list[int],
-    channel_meta: dict[int, dict],
-    active_series: list[int] | None = None,
-    series_meta: dict[int, dict] | None = None,
-) -> None:
-    options = _kind_options(
-        VALUE_TYPE_MATRIX, active_channels, channel_meta,
-        active_series or [], series_meta or {},
+def _render_matrix_view(streams: list[Stream]) -> None:
+    s, data, rows = _choose(
+        VALUE_TYPE_MATRIX, streams, "mat_chan_sel",
+        "Matrix streams store a grid of values per timestamp, such as a fluorescence EEM.",
     )
-    if not options:
-        st.info("No matrix streams in the active selection.")
+    if not s:
         return
-
-    sel_label = st.selectbox(
-        "Select stream",
-        list(options.keys()),
-        key="mat_chan_sel",
-        help="Which of the selected matrix streams to plot. Matrix streams store a 2D grid of values per timestamp (e.g. a fluorescence EEM).",
-    )
-    trace = options[sel_label]
-
-    data = _load_trace_data(trace)
-    if data is None:
-        return
-    rows = data.get("data", [])
-    if not rows:
-        st.info("No data in the selected time range.")
-        return
-
-    view_mode = st.radio(
+    cut = st.radio(
         "View mode",
-        [
-            "Time slice (heatmap at timestamp)",
-            "Row slice (time series)",
-            "Column slice (time series)",
-        ],
-        key="mat_view_mode",
-        help="Cut the matrix along one axis: a time slice shows the whole grid at one timestamp; a row or column slice follows a single bin over time.",
-        horizontal=True,
+        ["Time slice (heatmap at timestamp)", "Row slice (time series)", "Column slice (time series)"],
+        horizontal=True, key="mat_view_mode",
+        help="A time slice shows the whole grid at one timestamp. A row or column slice follows one bin over time.",
     )
-
-    df = pd.DataFrame(rows)
-    timestamps = sorted(df["timestamp"].astype(str).unique().tolist())
-
-    if view_mode == "Time slice (heatmap at timestamp)":
-        sel_ts = st.select_slider("Timestamp", options=timestamps, key="mat_ts_slider")
-        st_echarts(
-            theme=theme.CHART,
-            options=build_matrix_timeslice_option(data, sel_ts),
-            height="440px",
-            key="matrix_chart",
-        )
-
-    elif view_mode == "Row slice (time series)":
-        row_label_map = _matrix_axis_label_map(df, "row")
-        row_options = {str(label): idx for idx, label in sorted(row_label_map.items())}
-        sel_row_label = st.selectbox(
-            "Row bin",
-            list(row_options.keys()),
-            key="mat_row_sel",
-            help="Which row of the matrix to follow over time.",
-        )
-        sel_row = row_options[sel_row_label]
-        st_echarts(
-            theme=theme.CHART,
-            options=build_matrix_slice_line_option(data, "row", sel_row),
-            height="380px",
-            key="matrix_row_chart",
-        )
-
+    frame = pd.DataFrame(rows)
+    if cut.startswith("Time"):
+        stamps = sorted(frame["timestamp"].astype(str).unique().tolist())
+        at = st.select_slider("Timestamp", stamps, key="mat_ts_slider")
+        _chart(build_matrix_timeslice_option(data, at), "440px", "matrix_chart")
     else:
-        col_label_map = _matrix_axis_label_map(df, "col")
-        col_options = {str(label): idx for idx, label in sorted(col_label_map.items())}
-        sel_col_label = st.selectbox(
-            "Column bin",
-            list(col_options.keys()),
-            key="mat_col_sel",
-            help="Which column of the matrix to follow over time.",
-        )
-        sel_col = col_options[sel_col_label]
-        st_echarts(
-            theme=theme.CHART,
-            options=build_matrix_slice_line_option(data, "col", sel_col),
-            height="380px",
-            key="matrix_col_chart",
-        )
+        axis, name = ("row", "Row") if cut.startswith("Row") else ("col", "Column")
+        choices = {str(label): i for i, label in sorted(_matrix_axis_label_map(frame, axis).items())}
+        at = st.selectbox(f"{name} bin", list(choices), key=f"mat_{axis}_sel", help=f"The {name.lower()} to follow over time.")
+        _chart(build_matrix_slice_line_option(data, axis, choices[at]), "380px", f"matrix_{axis}_chart")
+    _record_button(s, _window(), None, "mat_ann_btn")
 
 
-
-def _render_image_view(
-    active_channels: list[int],
-    channel_meta: dict[int, dict],
-    active_series: list[int] | None = None,
-    series_meta: dict[int, dict] | None = None,
-) -> None:
-    options = _kind_options(
-        VALUE_TYPE_IMAGE, active_channels, channel_meta,
-        active_series or [], series_meta or {},
-    )
-    if not options:
-        st.info("No image streams in the active selection.")
-        return
-
-    sel_label = st.selectbox(
-        "Select image stream",
-        list(options.keys()),
-        key="img_chan_sel",
-        help="Which of the selected image streams to browse. Image streams store one picture per timestamp.",
-    )
-    trace = options[sel_label]
-    is_channel = trace[0] == "channel"
-    t_id = trace[1]
-
-    data = _load_trace_data(trace)
-    if data is None:
-        return
-    rows = data.get("data", [])
-    if not rows:
-        st.info("No images in the selected time range.")
-        return
-
-    st.markdown(f"**{len(rows)} image(s)** in range. Click to view full size.")
-
-    # Fetched once and reused by both the timeline (as data URIs, hovered) and the
-    # gallery below (raw bytes).
-    thumbs: dict[int, bytes] = {}
-    for r in rows:
+def _thumbnail(obs: int) -> bytes | None:
+    cache = st.session_state.explore_thumbs
+    if obs not in cache:
         try:
-            thumbs[r["observation_id"]] = get_image_thumbnail(r["observation_id"])
+            cache[obs] = get_image_thumbnail(obs)
         except APIError:
-            pass
+            return None
+    return cache[obs]
 
-    # Same overlay the scalar chart draws: this stream's annotations, its
-    # equipment's lifecycle events (sensor channels) and the events filed on the
-    # levels it sat in.
-    eq_id = channel_meta.get(t_id, {}).get("equipment_id") if is_channel else None
-    eq_label = channel_meta.get(t_id, {}).get("equipment_identifier") or f"EQ-{eq_id}"
-    option, overlay_rows = build_image_timeline_option(
+
+def _open_image(obs: int | None) -> None:
+    st.session_state.explore_image_open = obs
+
+
+def _tick_image(obs: int, key: str) -> None:
+    chosen = st.session_state.explore_selected_images
+    (chosen.append if st.session_state[key] else chosen.remove)(obs)
+
+
+def _render_image_view(streams: list[Stream]) -> None:
+    ss = st.session_state
+    s, _data, rows = _choose(
+        VALUE_TYPE_IMAGE, streams, "img_chan_sel", "Image streams store one picture per timestamp."
+    )
+    if not s:
+        return
+    # An image is its Observation: lab replicates of one sample share a timestamp.
+    stamp = {r["observation_id"]: str(r.get("timestamp", "")) for r in rows}
+    thumbs = {obs: image for obs in stamp if (image := _thumbnail(obs))}
+
+    if ss.explore_image_open in stamp:
+        obs = ss.explore_image_open
+        with st.container(key="image_open"):
+            try:
+                st.image(get_image_file(obs), caption=moment(stamp[obs]))
+            except APIError as exc:
+                st.warning(explain(exc, action="loaded"))
+            with st.container(horizontal=True):
+                _record_button(s, [_epoch(stamp[obs])], obs, "img_open_record")
+                st.button("Close image", key="img_close", on_click=_open_image, args=(None,))
+
+    equipment = _equipment(s)
+    option, overlays = build_image_timeline_option(
         rows,
-        {obs: thumbnail_data_uri(b) for obs, b in thumbs.items()},
-        annotations=(
-            _load_annotations(t_id) if is_channel else _load_series_annotations(t_id)
-        ),
-        events=_load_equipment_events(eq_id) if eq_id is not None else [],
-        context_events=_load_context_events(t_id),
-        source=f"CH-{t_id}" if is_channel else f"LAB-{t_id}",
-        equipment_label=eq_label,
+        {obs: thumbnail_data_uri(image) for obs, image in thumbs.items()},
+        annotations=(_load_annotations if s.kind == "ch" else _load_series_annotations)(s.sid),
+        events=[e for i in equipment for e in _load_equipment_events(i)],
+        context_events=_load_context_events(s.sid),
+        source=s.tag,
+        equipment_label=", ".join(equipment.values()),
     )
-    clicked = st_echarts(
-        option,
-        theme=theme.CHART,
-        events={"click": IMAGE_CLICK_JS},
-        height=IMAGE_TIMELINE_HEIGHT,
-        key=f"img_timeline_{trace[0]}_{t_id}",
-    )
-    st.caption(
-        "Each tick is one image — hover to preview, click to open it. Dashed lines "
-        "and shaded bands are annotations and equipment events."
-    )
-
-    # The component replays its last value on every rerun; the click's nonce is what
-    # distinguishes a fresh click from that replay (see IMAGE_CLICK_JS).
-    if clicked and clicked.get("t") != st.session_state._img_click_t:
-        st.session_state._img_click_t = clicked["t"]
-        ts_of = {r.get("observation_id"): str(r.get("timestamp", "")) for r in rows}
-        st.session_state.explore_image_detail_ch = trace
-        st.session_state.explore_image_detail_obs = clicked["obs"]
-        st.session_state.explore_image_detail_ts = ts_of.get(clicked["obs"], "")
+    clicked = _chart(option, IMAGE_TIMELINE_HEIGHT, f"img_timeline_{s.trace[0]}_{s.sid}", click=IMAGE_CLICK_JS)
+    st.caption(f"{len(rows)} image(s). Hover over a tick to preview it, click to open it.")
+    # The chart replays its last click on every run; the click's nonce tells a new one apart.
+    if clicked and clicked.get("t") != ss._img_click_t:
+        ss._img_click_t = clicked["t"]
+        _open_image(clicked["obs"])
         st.rerun()
 
-    _render_overlay_table(overlay_rows)
-
-    selected_obs = st.session_state.explore_selected_images
-
-    cols_per_row = 4
-    for idx, img_meta in enumerate(rows):
-        if idx % cols_per_row == 0:
-            cols = st.columns(cols_per_row)
-        col_obj = cols[idx % cols_per_row]
-        ts_str = str(img_meta.get("timestamp", ""))
-        # An image is its Observation: lab replicates of one sample all share the
-        # sample-collection timestamp, so a ts key would show one picture N times.
-        obs_id = img_meta.get("observation_id")
-        wkey = f"{trace[0]}_{t_id}_{obs_id}"
-        with col_obj:
-            is_checked = st.checkbox(
-                "Select",
-                value=obs_id in selected_obs,
-                key=f"img_sel_{wkey}",
-                label_visibility="collapsed",
-                help="Tick to include this image in the download.",
-            )
-            if is_checked and obs_id not in selected_obs:
-                selected_obs.append(obs_id)
-            elif not is_checked and obs_id in selected_obs:
-                selected_obs.remove(obs_id)
-
-            if obs_id in thumbs:
-                st.image(thumbs[obs_id], caption=ts_str[:16], use_container_width=True)
-            else:
-                st.caption(
-                    f"[{img_meta.get('image_width', '?')}x{img_meta.get('image_height', '?')}]"
-                )
-                st.caption(ts_str[:16])
-
-            if st.button("View", key=f"view_{wkey}"):
-                st.session_state.explore_image_detail_ch = trace
-                st.session_state.explore_image_detail_obs = obs_id
-                st.session_state.explore_image_detail_ts = ts_str
-                st.rerun()
-
-    if st.session_state.explore_image_detail_ch is not None:
-        _image_viewer_dialog(
-            trace=st.session_state.explore_image_detail_ch,
-            observation_id=st.session_state.explore_image_detail_obs,
-            timestamp=st.session_state.explore_image_detail_ts,
-        )
-        st.session_state.explore_image_detail_ch = None
-        st.session_state.explore_image_detail_obs = None
-        st.session_state.explore_image_detail_ts = None
-
-    st.divider()
-    # Annotations span a time range, so map the selected images back to their times.
-    selected_ts = [
-        str(r.get("timestamp", "")) for r in rows if r.get("observation_id") in selected_obs
-    ]
-    if selected_obs:
-        st.markdown(f"**{len(selected_obs)} image(s) selected.**")
-        if st.button("Record what happened", type="primary"):
-            # An image *is* its observation, so a single selected image pins the
-            # recording to that exact replicate — co-timed lab replicates would
-            # otherwise all be tagged by a shared timestamp.
-            single_obs = selected_obs[0] if len(selected_obs) == 1 else None
-            _recording_dialog(
-                streams=[("channel" if is_channel else "series", t_id)],
-                start_time=min(selected_ts) if selected_ts else None,
-                end_time=(
-                    max(selected_ts) if selected_ts and not single_obs else None
-                ),
-                observation_id=single_obs,
+    chosen = [obs for obs in ss.explore_selected_images if obs in stamp]
+    if chosen:
+        with st.container(horizontal=True, vertical_alignment="center"):
+            st.markdown(f"**{len(chosen)} image(s) selected**", width="content")
+            _record_button(
+                s, [_epoch(stamp[obs]) for obs in chosen], chosen[0] if len(chosen) == 1 else None, "img_record"
             )
     else:
-        st.caption("Check image thumbnails above to select them for bulk actions.")
-
-
-
-# ---------------------------------------------------------------------------
-# Dynamic visualization area
-# ---------------------------------------------------------------------------
-
-
-def _render_visualization_area(
-    active_channels: list[int],
-    channel_meta: dict[int, dict],
-    active_series: list[int] | None = None,
-    series_meta: dict[int, dict] | None = None,
-) -> None:
-    """Render the visualization area.
-
-    Scalar streams render in a multi-plot workspace — one ECharts chart per plot,
-    grouped by each stream's plot assignment (see _streams_in_plot). Vector /
-    matrix / image are single-stream pickers, so they render once over all active
-    streams (multi-plot adds nothing there)."""
-    active_series = active_series or []
-    series_meta = series_meta or {}
-
-    if not active_channels and not active_series:
-        st.markdown(
-            theme.next_action(
-                "Add a stream and its readings appear here.",
-                "Search for a location, parameter or campaign in the picker on the "
-                "left, choose a stream, and add it to the folio. The readings never "
-                "leave the database — this only changes what the folio shows.",
-            ),
-            unsafe_allow_html=True,
-        )
-        return
-
-    def _is_scalar(vt) -> bool:
-        return vt in (None, VALUE_TYPE_SCALAR)
-
-    scalar_present = any(
-        _is_scalar(channel_meta.get(c, {}).get("value_kind_id")) for c in active_channels
-    ) or any(
-        _is_scalar(series_meta.get(s, {}).get("value_kind_id")) for s in active_series
-    )
-
-    plots = st.session_state.explore_plots
-
-    # --- Scalar multi-plot workspace ---
-    if scalar_present or len(plots) > 1:
-        _render_plot_badges()
-        for plot_id in plots:
-            p_chans, p_sers = _streams_in_plot(plot_id, active_channels, active_series)
-            with st.container(border=True):
-                st.markdown(f"**Plot {plot_id}**")
-                _render_scalar_view(
-                    p_chans, channel_meta, p_sers, series_meta,
-                    suffix=f"_p{plot_id}",
+        st.caption("Tick images to record something about several at once.")
+    for at in range(0, len(rows), 4):
+        for column, row in zip(st.columns(4), rows[at : at + 4]):
+            obs = row["observation_id"]
+            key = f"{s.trace[0]}_{s.sid}_{obs}"
+            with column:
+                st.checkbox(
+                    moment(stamp[obs]), value=obs in ss.explore_selected_images, key=f"img_sel_{key}",
+                    on_change=_tick_image, args=(obs, f"img_sel_{key}"), help="Include this image in what you record.",
                 )
+                if obs in thumbs:
+                    st.image(thumbs[obs], width="stretch")
+                else:
+                    st.caption(f"No preview ({row.get('image_width', '?')}x{row.get('image_height', '?')})")
+                st.button("View", key=f"view_{key}", on_click=_open_image, args=(obs,))
+    _render_overlay_table(overlays)
 
-    # --- Non-scalar views (vector / matrix / image), once over all streams ---
-    non_scalar = [VALUE_TYPE_VECTOR, VALUE_TYPE_MATRIX, VALUE_TYPE_IMAGE]
-    types_present = [
-        vt for vt in non_scalar
-        if any(channel_meta.get(c, {}).get("value_kind_id") == vt for c in active_channels)
-        or any(series_meta.get(s, {}).get("value_kind_id") == vt for s in active_series)
-    ]
-    if not types_present:
-        return
 
-    render_map = {
-        VALUE_TYPE_VECTOR: lambda: _render_vector_view(
-            active_channels, channel_meta, active_series, series_meta
-        ),
-        VALUE_TYPE_MATRIX: lambda: _render_matrix_view(
-            active_channels, channel_meta, active_series, series_meta
-        ),
-        VALUE_TYPE_IMAGE: lambda: _render_image_view(
-            active_channels, channel_meta, active_series, series_meta,
-        ),
-    }
-
-    if len(types_present) == 1:
-        render_map[types_present[0]]()
-        return
-
-    tab_names = [VALUE_TYPE_NAMES[vt] for vt in types_present]
-    tabs = st.tabs(tab_names)
-    for tab, vt in zip(tabs, types_present):
-        with tab:
-            render_map[vt]()
+_VIEWS = {
+    VALUE_TYPE_VECTOR: _render_vector_view,
+    VALUE_TYPE_MATRIX: _render_matrix_view,
+    VALUE_TYPE_IMAGE: _render_image_view,
+}
 
 
 # ---------------------------------------------------------------------------
-# Bulk export: zip of per-stream CSV (UTC) + pedigree YAML
+# Export: a zip of per-stream CSV (UTC) and pedigree YAML
 # ---------------------------------------------------------------------------
 
 
@@ -2094,119 +1637,47 @@ def _build_export_entries(
     active_series: list[int],
     series_meta: dict[int, dict],
 ) -> tuple[list[dict], list[str]]:
-    """Assemble export-entry dicts per active stream (raw UTC data + overlay
-    annotations/events + pedigree + full provenance + images) and collect any
-    per-stream fetch warnings rather than silently dropping errors."""
-    start_iso = _local_to_utc_iso(st.session_state.explore_start)
-    end_iso = _local_to_utc_iso(st.session_state.explore_end, end_of_day=True)
+    """One entry per stream (raw UTC data, annotations, events, pedigree, provenance,
+    images), and a warning for everything that could not be fetched."""
+    start = _local_to_utc_iso(st.session_state.explore_start)
+    end = _local_to_utc_iso(st.session_state.explore_end, end_of_day=True)
     entries: list[dict] = []
     warnings: list[str] = []
+    streams = [Stream("ch", i, channel_meta.get(i, {})) for i in active_channels]
+    streams += [Stream("s", i, series_meta.get(i, {})) for i in active_series]
 
-    for ch_id in active_channels:
-        meta = channel_meta.get(ch_id, {})
-        stream_label = f"CH-{ch_id}"
+    def fetch(tag: str, what: str, default, call, *args, **query):
         try:
-            data = get_channel_timeseries(ch_id, start=start_iso, end=end_iso)
+            return call(*args, **query)
         except APIError as exc:
-            warnings.append(f"{stream_label}: failed to fetch timeseries ({exc.message})")
+            warnings.append(f"{tag}: failed to fetch {what} ({exc.message})")
+            return default
+
+    for s in streams:
+        sensor = s.kind == "ch"
+        read = get_channel_timeseries if sensor else get_analysis_series_timeseries
+        data = fetch(s.tag, "timeseries", False, read, s.sid, start=start, end=end)
+        if data is False:
             continue
-        try:
-            anns = [
-                export.overlay_from_annotation(a)
-                for a in _raw_annotations(
-                    f"/timeseries/{ch_id}/annotations", start_iso, end_iso
-                )
-            ]
-        except APIError as exc:
-            warnings.append(f"{stream_label}: failed to fetch annotations ({exc.message})")
-            anns = []
-        events = []
-        eq_id = meta.get("equipment_id")
-        if eq_id:
-            try:
-                events = [
-                    export.overlay_from_event(e)
-                    for e in get_equipment_events(eq_id, from_dt=start_iso, to_dt=end_iso)
-                ]
-            except APIError as exc:
-                warnings.append(
-                    f"{stream_label}: failed to fetch equipment events ({exc.message})"
-                )
-                events = []
-        images = (
-            _stream_images(data, warnings=warnings, stream_label=stream_label)
-            if meta.get("value_kind_id") == VALUE_TYPE_IMAGE
-            else {}
-        )
-        try:
-            pedigree = get_stream_pedigree(ch_id, start=start_iso, end=end_iso)
-        except APIError as exc:
-            warnings.append(f"{stream_label}: failed to fetch pedigree ({exc.message})")
-            pedigree = {}
-        try:
-            provenance = get_stream_provenance(ch_id)
-        except APIError as exc:
-            warnings.append(f"{stream_label}: failed to fetch provenance ({exc.message})")
-            provenance = {}
+        path = f"/{'timeseries' if sensor else 'analysis-series'}/{s.sid}/annotations"
+        annotations = fetch(s.tag, "annotations", [], _raw_annotations, path, start, end)
+        events = [
+            e for i in _equipment(s)
+            for e in fetch(s.tag, "equipment events", [], get_equipment_events, i, from_dt=start, to_dt=end)
+        ]
         entries.append({
-            "filename": _stream_export_filename("CH", ch_id, meta),
-            "stream_id": ch_id,
-            "stream_kind": "sensor",
-            "value_kind": meta.get("value_kind_id"),
+            "filename": _stream_export_filename(_KINDS[s.kind].prefix, s.sid, s.meta),
+            "stream_id": s.sid,
+            "stream_kind": "sensor" if sensor else "lab",
+            "value_kind": s.meta.get("value_kind_id"),
             "data": data or {},
-            "annotations": anns,
-            "events": events,
-            "pedigree": pedigree,
-            "provenance": provenance,
-            "images": images,
+            "annotations": [export.overlay_from_annotation(a) for a in annotations],
+            "events": [export.overlay_from_event(e) for e in events],
+            "images": _stream_images(data, warnings=warnings, stream_label=s.tag)
+            if s.shape == VALUE_TYPE_IMAGE else {},
+            "pedigree": fetch(s.tag, "pedigree", {}, get_stream_pedigree, s.sid, start=start, end=end),
+            "provenance": fetch(s.tag, "provenance", {}, get_stream_provenance, s.sid),
         })
-
-    for s_id in active_series:
-        meta = series_meta.get(s_id, {})
-        stream_label = f"LAB-{s_id}"
-        try:
-            data = get_analysis_series_timeseries(s_id, start=start_iso, end=end_iso)
-        except APIError as exc:
-            warnings.append(f"{stream_label}: failed to fetch timeseries ({exc.message})")
-            continue
-        try:
-            anns = [
-                export.overlay_from_annotation(a)
-                for a in _raw_annotations(
-                    f"/analysis-series/{s_id}/annotations", start_iso, end_iso
-                )
-            ]
-        except APIError as exc:
-            warnings.append(f"{stream_label}: failed to fetch annotations ({exc.message})")
-            anns = []
-        images = (
-            _stream_images(data, warnings=warnings, stream_label=stream_label)
-            if meta.get("value_kind_id") == VALUE_TYPE_IMAGE
-            else {}
-        )
-        try:
-            pedigree = get_stream_pedigree(s_id, start=start_iso, end=end_iso)
-        except APIError as exc:
-            warnings.append(f"{stream_label}: failed to fetch pedigree ({exc.message})")
-            pedigree = {}
-        try:
-            provenance = get_stream_provenance(s_id)
-        except APIError as exc:
-            warnings.append(f"{stream_label}: failed to fetch provenance ({exc.message})")
-            provenance = {}
-        entries.append({
-            "filename": _stream_export_filename("LAB", s_id, meta),
-            "stream_id": s_id,
-            "stream_kind": "lab",
-            "value_kind": meta.get("value_kind_id"),
-            "data": data or {},
-            "annotations": anns,
-            "events": [],  # lab series have no equipment events
-            "pedigree": pedigree,
-            "provenance": provenance,
-            "images": images,
-        })
-
     return entries, warnings
 
 
@@ -2269,327 +1740,264 @@ def _build_export_context(campaigns: list[dict] | None = None) -> tuple[dict, li
     return ctx, warnings
 
 
-def _render_export_section(
-    active_channels: list[int],
-    channel_meta: dict[int, dict],
-    active_series: list[int],
-    series_meta: dict[int, dict],
-    campaigns: list[dict] | None = None,
-) -> None:
-    """Two-step export: 'Generate export' builds the zip once into session_state,
-    then 'Download zip' serves it (avoids rebuilding on every rerun)."""
-    if not active_channels and not active_series:
-        _invalidate_export_cache()
-        return
+def _generate_export(campaigns: list[dict]) -> None:
+    ss = st.session_state
+    problems: list[str] = []
+    try:
+        labels = {q["quality_code_id"]: q.get("name") for q in list_quality_codes()}
+    except APIError as exc:
+        labels = {}
+        problems.append(f"Quality code labels unavailable ({exc.message}); raw codes exported.")
+    entries, warnings = _build_export_entries(
+        ss.explore_active_channels, ss.explore_channel_meta, ss.explore_active_series, ss.explore_series_meta
+    )
+    problems += warnings
+    _invalidate_export_cache()
+    if entries:
+        context, warnings = _build_export_context(campaigns)
+        problems += warnings
+        ss.explore_export_zip = export.build_export_zip(entries, labels, export_context=context)
+        ss.explore_export_count = len(entries)
+        ss.explore_export_signature = _export_signature(ss.explore_active_channels, ss.explore_active_series)
+    ss.explore_export_warnings = problems if entries else problems or ["No streams could be exported."]
 
-    sig = _export_signature(active_channels, active_series)
-    if (
-        st.session_state.get("explore_export_zip") is not None
-        and st.session_state.get("explore_export_signature") != sig
-    ):
-        _invalidate_export_cache()
 
-    st.markdown('<div class="deau-seam"></div>', unsafe_allow_html=True)
-    st.markdown('<div class="deau-apparatus">Export</div>', unsafe_allow_html=True)
-    n = len(active_channels) + len(active_series)
+def _render_export(campaigns: list[dict]) -> None:
+    """Building the zip takes a while, so it is made once and kept until what it covers changes."""
+    ss = st.session_state
+    active = ss.explore_active_channels, ss.explore_active_series
+    if ss.get("explore_export_zip") and ss.get("explore_export_signature") != _export_signature(*active):
+        _invalidate_export_cache()
     st.caption(
-        f"Bundle all {n} active stream(s) as a zip: one CSV per stream "
-        "(UTC timestamps, plus annotation & equipment-event columns), a "
-        "pedigree + provenance YAML for each, and a manifest.yaml."
+        f"All {len(active[0]) + len(active[1])} stream(s) from {ss.explore_start} to {ss.explore_end}, every "
+        "reading, in one zip: a CSV per stream (UTC, with its annotations and equipment events), its "
+        "pedigree and provenance, and a manifest."
     )
     if st.button("Generate export", key="btn_generate_export"):
         with st.spinner("Building export…"):
-            extra_warnings: list[str] = []
-            try:
-                quality_labels = {
-                    q["quality_code_id"]: q.get("name") for q in list_quality_codes()
-                }
-            except APIError as exc:
-                quality_labels = {}
-                extra_warnings.append(
-                    f"Quality code labels unavailable ({exc.message}); raw codes exported."
-                )
-            entries, warnings = _build_export_entries(
-                active_channels, channel_meta, active_series, series_meta
-            )
-            all_warnings = [*extra_warnings, *warnings]
-            if entries:
-                export_context, context_warnings = _build_export_context(campaigns)
-                all_warnings.extend(context_warnings)
-                st.session_state.explore_export_zip = export.build_export_zip(
-                    entries, quality_labels, export_context=export_context
-                )
-                st.session_state.explore_export_count = len(entries)
-                st.session_state.explore_export_signature = sig
-                st.session_state.explore_export_warnings = all_warnings
-            else:
-                _invalidate_export_cache()
-                st.session_state.explore_export_warnings = all_warnings or [
-                    "No streams could be exported."
-                ]
-
-    export_warnings = st.session_state.get("explore_export_warnings") or []
-    if export_warnings:
-        st.warning(
-            "Some export data or metadata could not be fetched:\n"
-            + "\n".join(f"- {w}" for w in export_warnings)
-        )
-
-    blob = st.session_state.get("explore_export_zip")
-    if blob:
+            _generate_export(campaigns)
+    if problems := ss.get("explore_export_warnings"):
+        st.warning("\n".join(["Some export data or metadata could not be fetched:", *(f"- {p}" for p in problems)]))
+    if blob := ss.get("explore_export_zip"):
         st.download_button(
-            f"Download zip ({len(blob) // 1024} KB · "
-            f"{st.session_state.get('explore_export_count', 0)} stream(s))",
-            data=blob,
-            file_name="dateaubase_export.zip",
-            mime="application/zip",
-            key="btn_download_export",
+            f"Download zip ({len(blob) // 1024} KB, {ss.get('explore_export_count', 0)} stream(s))",
+            data=blob, file_name="dateaubase_export.zip", mime="application/zip", key="btn_download_export",
         )
 
 
 # ---------------------------------------------------------------------------
-# Campaign filter: scope the whole explorer (plot + export) to one campaign
+# The page
 # ---------------------------------------------------------------------------
 
 
-def _apply_campaign_window(campaign_id: int) -> None:
-    """Snap the active time range to a campaign's date span. Uses the pending-range
-    flag so the date-input widgets pick it up on the next run (they can't be set
-    after being drawn)."""
+def _codes() -> dict[int, str]:
+    return {i: q["name"] for i, q in _lookup("codes", _load_quality_codes).items()}
+
+
+def _notes(streams: list[Stream]) -> list[dict]:
+    """Every annotation and event around the plotted streams, once each, oldest first."""
+    names, window = _names(streams), _window()
+    found: dict[str, dict] = {}
+
+    def put(note_id: str, start, end, instant: bool, kind, title, text, on, by=None, color=None) -> None:
+        a, b, going = _epoch(start), _epoch(end) if end else None, not end and not instant
+        # The API takes a missing end for "still going", so it also returns every past moment.
+        if a is not None and (going or max(a, b or a) >= window[0]):
+            found.setdefault(note_id, {
+                "id": note_id, "a": a, "b": b, "open": going,
+                "kind": kind or "Event", "title": title or "", "text": text or "", "on": on, "by": by or "",
+                "color": color,
+            })
+
+    def put_event(e: dict, kind, on: str) -> None:
+        put(f"e{e['event_id']}", e.get("start_datetime"), e.get("end_datetime"),
+            bool(e.get("is_instantaneous")), kind, e.get("notes"), None, on, e.get("recorded_by_name"))
+
+    for s in streams:
+        for a in (_load_series_annotations if s.kind == "s" else _load_annotations)(s.sid):
+            kind = a.get("type") or {}
+            title, comment = a.get("title"), a.get("comment")
+            put(f"a{a['annotation_id']}", a.get("start_time"), a.get("end_time"), True,
+                kind.get("name") or "Annotation", title or comment, comment if title else None,
+                ", ".join(names[s.key]), (a.get("author") or {}).get("name"), kind.get("color"))
+        for equipment, name in _equipment(s).items():
+            for e in _load_equipment_events(equipment):
+                put_event(e, e.get("event_type_name") or e.get("event_kind_name"), name)
+        for e in _load_context_events(s.sid):
+            put_event(e, e.get("event_kind_name"), f"{e['context']['name']} ({e['context']['level']})")
+    return sorted(found.values(), key=lambda n: n["a"])
+
+
+def _on_campaign(ids: dict[str, int | None]) -> None:
+    """Scope the page to a campaign: its dates, its streams in the picker, and the export."""
+    ss = st.session_state
+    ss.explore_campaign_filter_id = campaign_id = ids[ss.explore_campaign_filter_sel]
+    _invalidate_export_cache()
+    if campaign_id is None:
+        return
     try:
         campaign = get_campaign(campaign_id)
-    except APIError:
+        start = date.fromisoformat(str(campaign.get("start_date"))[:10])
+    except (APIError, ValueError):
         return
-
-    def _to_date(value) -> date | None:
-        if not value:
-            return None
-        try:
-            return date.fromisoformat(str(value)[:10])
-        except ValueError:
-            return None
-
-    start = _to_date(campaign.get("start_date"))
-    end = _to_date(campaign.get("end_date")) or date.today()
-    if start:
-        st.session_state._tstrip_pending = (start, end)
+    end = campaign.get("end_date")
+    _set_window(start, date.fromisoformat(str(end)[:10]) if end else date.today(), move=True)
 
 
-def _scope_to_campaign(
-    deployment_traces: list[dict],
-    series_list: list[dict],
-    campaign_id: int | None,
-) -> tuple[list[dict], list[dict]]:
-    """Restrict the pickable sensor traces + lab series to one campaign. With the
-    source lists scoped, the picker can only add that campaign's streams, so the
-    plot and the export stay within the campaign (its time window is snapped
-    separately)."""
-    if campaign_id is None:
-        return deployment_traces, series_list
-    return (
-        [d for d in deployment_traces if d.get("campaign_id") == campaign_id],
-        [s for s in series_list if s.get("campaign_id") == campaign_id],
-    )
-
-
-def _render_campaign_filter(campaigns: list[dict], failed: bool = False) -> None:
-    """Page-level campaign scope. Selecting a campaign snaps the time window to
-    its span and restricts the stream picker to that campaign — so the plot and
-    the export both cover only that campaign's data. "All campaigns" clears it."""
-    opts: dict[str, int | None] = {"All campaigns (no scope)": None}
-    for c in campaigns:
-        opts[c.get("name") or str(c.get("campaign_id"))] = c.get("campaign_id")
-
-    current = st.session_state.explore_campaign_filter_id
-    labels = list(opts.keys())
-    cur_label = next((lbl for lbl, v in opts.items() if v == current), labels[0])
-
-    st.markdown('<div class="deau-apparatus">Campaign scope</div>', unsafe_allow_html=True)
-    sel = st.selectbox(
-        "Campaign scope",
-        labels,
-        index=labels.index(cur_label),
-        key="explore_campaign_filter_sel",
-        label_visibility="collapsed",
-        help="Scope the explorer (plot + download) to one campaign: snaps the time "
-        "range to the campaign span and limits the picker to its streams.",
-    )
-    if failed and current is None:
-        st.markdown(
-            '<div class="deau-stage-note">The campaign list is unavailable, so the scope is off.</div>',
-            unsafe_allow_html=True,
+def _render_bar(streams: list[Stream], campaigns: list[dict], campaigns_failed: bool) -> int:
+    """Everything above the graph. Returns the shape of stream being viewed."""
+    ss = st.session_state
+    with st.container(key="bar", horizontal=True):
+        st.html("<h1>Visualize Data</h1>", width="content")
+        ids: dict[str, int | None] = {"All campaigns": None}
+        ids |= {c.get("name") or str(c["campaign_id"]): c["campaign_id"] for c in campaigns}
+        st.selectbox(
+            "Campaign", list(ids), key="explore_campaign_filter_sel", label_visibility="collapsed",
+            index=list(ids.values()).index(ss.explore_campaign_filter_id)
+            if ss.explore_campaign_filter_id in ids.values() else 0,
+            on_change=_on_campaign, args=(ids,), disabled=campaigns_failed,
+            help="The campaign list is unavailable, so the scope is off." if campaigns_failed
+            else "Limits the period, the streams you can add and the export to one campaign.",
         )
-    new_id = opts[sel]
-    if new_id != current:
-        st.session_state.explore_campaign_filter_id = new_id
-        if new_id is not None:
-            _apply_campaign_window(new_id)
-        _invalidate_data_cache()
-        st.rerun()
-
-    if current is not None:
-        st.markdown(
-            '<div class="deau-stage-note">The window, the picker and exports cover this campaign only.</div>',
-            unsafe_allow_html=True,
+        shapes = sorted({s.shape for s in streams})
+        view = shapes[0] if shapes else VALUE_TYPE_SCALAR
+        if len(shapes) > 1:
+            if ss.get("explore_view") not in shapes:
+                ss.explore_view = view
+            st.segmented_control(
+                "View", shapes, key="explore_view", required=True, label_visibility="collapsed",
+                format_func=lambda v: "Series" if v == VALUE_TYPE_SCALAR else VALUE_TYPE_NAMES[v],
+            )
+            view = ss.explore_view
+        workspace.period(_span(streams), _window(), _on_period)
+        st.space("stretch")
+        if streams:
+            with st.popover("Export", type="tertiary", width="content"):
+                _render_export(campaigns)
+        st.button(
+            "Hide panel" if ss.explore_dock else "Show panel", key="toggle_dock", type="tertiary",
+            on_click=_toggle_dock, width="content",
         )
+    return view
+
+
+def _render_canvas(drawn: list[Stream], names: dict[str, tuple[str, str]]) -> None:
+    ss = st.session_state
+    sel = ss.explore_sel
+    series = []
+    for s in drawn:
+        color, dash = _color(s)
+        series.append({
+            "key": s.key, "name": names[s.key][0], "loc": names[s.key][1], "color": color, "dash": dash,
+            "kind": "lab" if s.kind == "s" else "sensor", "pane": ss.explore_plot_of[s.key],
+        })
+    workspace.canvas(
+        {
+            "series": series, "codes": {str(i): name for i, name in _codes().items()},
+            "window": _window(), "window_rev": ss.explore_window_rev,
+            "sel": {k: sel.get(k) for k in ("a", "b", "key", "point", "i")}
+            if sel and any(s.key == sel["key"] for s in drawn) else None,
+            "sel_rev": ss.explore_sel_rev, "active": ss.explore_note, "focus_rev": ss.explore_focus_rev,
+            "record": ss.explore_dock and ss.explore_panel == "Record",
+        },
+        on_selection_change=_on_selection, on_active_change=_on_active,
+        on_annotate_change=_on_annotate, on_details_change=_on_details,
+    )
 
 
 def _render_page_body(
-    deployment_traces: list[dict],
-    series_list: list[dict],
-    campaigns: list[dict],
-    load_error: str | None = None,
-    campaigns_failed: bool = False,
+    traces: list[dict], series: list[dict], campaigns: list[dict],
+    load_error: str | None = None, campaigns_failed: bool = False,
 ) -> None:
-    """The folio: runhead, one control panel, then the two working panels.
+    ss = st.session_state
+    streams = _settle([*_streams("ch", traces), *_streams("s", series)])
+    names = _names(streams)
+    scalars = [s for s in streams if s.shape == VALUE_TYPE_SCALAR]
+    drawn = [s for s in scalars if s.key not in ss.explore_hidden]
+    failed_before = set(ss.explore_load_errors)
+    late = None  # the part of the panel that needs the notes, filled once they are loaded
 
-    The left panel holds the picker and the streams already in the folio; the
-    right panel holds the charts and the export. Chart-first (F12): with streams
-    already plotted the chart is visible on arrival, not behind six stacked
-    blocks. An inspected stream's provenance opens at the top of the right panel,
-    so neither the picker nor the charts lose width to it.
-    """
-    # --- Runhead: the folio's name + Viz/Extract ---
-    _render_top_bar()
-
-    # --- An outage must never read as an empty folio (F1) ---
-    if load_error:
-        st.error(load_error)
-        st.caption(
-            "This is a load failure, not empty data. Nothing was shown rather than "
-            "an empty folio, so a failure can never be mistaken for missing readings."
-        )
-        if st.button("Retry", key="explore_retry", type="primary"):
-            st.rerun()
-        return
-
-    # --- Resolve the active streams (meta) before the panels draw ---
-    active_channels: list[int] = st.session_state.explore_active_channels
-    channel_meta: dict[int, dict] = dict(st.session_state.explore_channel_meta)
-    active_series: list[int] = st.session_state.explore_active_series
-    series_meta: dict[int, dict] = dict(st.session_state.explore_series_meta)
-
-    missing = [ch for ch in active_channels if ch not in channel_meta]
-    if missing:
-        dt_by_channel = {dt["channel_id"]: dt for dt in deployment_traces}
-        for ch_id in missing:
-            rec = dt_by_channel.get(ch_id)
-            if rec:
-                channel_meta[ch_id] = rec
-                st.session_state.explore_channel_meta[ch_id] = rec
-
-    missing_s = [s for s in active_series if s not in series_meta]
-    if missing_s:
-        by_id = {s["analysis_series_id"]: s for s in series_list}
-        for s_id in missing_s:
-            rec = by_id.get(s_id)
-            if rec:
-                series_meta[s_id] = rec
-                st.session_state.explore_series_meta[s_id] = rec
-
-    # The time window is derived from the streams' spans, so fetch their stats
-    # before the control panel draws (the rows below reuse the same cache).
-    for ch_id in active_channels:
-        _fetch_channel_stats(ch_id, channel_meta.get(ch_id, {}))
-    for s_id in active_series:
-        _fetch_series_stats(s_id)
-
-    # --- One control panel: the campaign scope and the single time window ---
-    with st.container(border=True):
-        scope_col, range_col = st.columns([1, 1.4], gap="large")
-        with scope_col:
-            _render_campaign_filter(campaigns, failed=campaigns_failed)
-        with range_col:
-            _render_time_strip(
-                channel_meta,
-                st.session_state.explore_channel_stats,
-                st.session_state.explore_series_stats,
-            )
-
-    # --- Two panels: picker + streams (left), charts + export (right) ---
-    left, right = st.columns([1.2, 2.6], gap="large")
-
-    with left:
-        _render_unified_picker(deployment_traces, series_list)
-
-        n_streams = len(active_channels) + len(active_series)
-        st.markdown(
-            f'<div class="deau-apparatus">Streams in the folio · {n_streams}</div>',
-            unsafe_allow_html=True,
-        )
-        _render_active_chips(channel_meta)
-        _render_series_chips(series_meta)
-
-    # --- Recording dialog (triggered from the image lightbox, which cannot open a
-    # dialog from inside a dialog and so hands the request over via session state) ---
-    if st.session_state._show_annotation_dialog:
-        st.session_state._show_annotation_dialog = False
-        _kind, _t_id = st.session_state._ann_trace or ("channel", None)
-        if _t_id is not None:
-            _recording_dialog(
-                streams=[(_kind, _t_id)],
-                start_time=st.session_state._ann_start,
-                end_time=st.session_state._ann_end,
-                observation_id=st.session_state._ann_obs_id,
-            )
-
-    with right:
-        if st.session_state.explore_inspect_trail:
-            with st.container(border=True):
-                _render_provenance_panel(_add_node_to_plot, _inspect_stream, _render_stream_story)
-        _render_visualization_area(
-            active_channels, channel_meta, active_series, series_meta,
-        )
-        _render_export_section(
-            active_channels, channel_meta, active_series, series_meta,
-            campaigns=campaigns,
-        )
-
-
-# ---------------------------------------------------------------------------
-# Main page
-# ---------------------------------------------------------------------------
+    with st.container(key="ws"):
+        view = _render_bar(streams, campaigns, campaigns_failed)
+        with st.container(key="cv"):
+            _render_canvas(drawn, names)
+            if not streams and not load_error:
+                st.html('<div class="void"><h2>Nothing plotted yet</h2>'
+                        "<p>Pick a stream in the panel to draw it here.</p></div>")
+            notices = st.container(key="notices")
+            if load_error:
+                # A failure is not missing data, and must not look like it.
+                with notices:
+                    st.error(f"The list of streams couldn't be loaded. {load_error}")
+                    st.button("Try again", key="explore_retry", type="primary")
+            if view != VALUE_TYPE_SCALAR:
+                with st.container(key="alt"):
+                    _VIEWS[view](streams)
+        if ss.explore_dock:
+            with st.container(key="dock"):
+                panel = st.segmented_control(
+                    "Panel", ["Streams", "Record", "Inspect"], key="explore_panel", required=True,
+                    on_change=_on_panel, label_visibility="collapsed", width="stretch",
+                )
+                if panel == "Record":
+                    _render_record_panel(streams)
+                elif panel == "Inspect" and ss.explore_shown == "stream":
+                    _render_stream_panel(streams)
+                elif panel == "Inspect":
+                    late = (st.container(key="note"), _render_note)
+                else:
+                    if not load_error:
+                        scope = ss.explore_campaign_filter_id
+                        _render_picker(*_scope_to_campaign(traces, series, scope))
+                    with st.container(key="streams"):
+                        for s in streams:
+                            _render_row(s, streams, names)
+                    late = (st.container(key="notes"), _render_notes)
+        # Last, so the page can be used while the readings arrive.
+        with st.container(key="feeds"):
+            for s in scalars:
+                points = _points(s)
+                if points is None:
+                    workspace.feed(s.key, {"key": s.key, "ver": 0, "n": 0, "unit": "", "err": True})
+                    continue
+                version, body = points.packed
+                head = {"key": s.key, "ver": version, "n": len(points.t), "unit": points.unit, "err": False}
+                workspace.feed(s.key, head, body)
+            with notices:
+                notes = _notes(streams)
+            workspace.feed("notes", {"notes": notes})
+        if late:
+            with late[0]:
+                late[1](notes)
+    if set(ss.explore_load_errors) - failed_before:
+        st.rerun()  # its row was drawn before the failure was known
 
 
 def main() -> None:
+    st.set_page_config(initial_sidebar_state="collapsed")
     _init_state()
+    _keep_drafts()
+    workspace.page_css()
+    if done := st.session_state.explore_toast:
+        st.toast(done)
+        st.session_state.explore_toast = None
 
-    # --- The lookups the folio needs. A failure of the *stream* lookups must not
-    # render as an empty folio (F1): the message is collected and the body shows a
-    # real error + retry. The campaign list is non-essential — it only fills the
-    # scope control — so its failure degrades that control instead of the folio. ---
-    load_error: str | None = None
-    campaigns_failed = False
+    problems: list[str] = []
 
-    # Recording resolves its own vocabulary + pedigree per gesture (see
-    # _recording_dialog), so the page no longer preloads kinds/equipment lookups.
-    try:
-        series_list = list_analysis_series_lookup()
-    except APIError as exc:
-        series_list = []
-        load_error = load_error or explain(exc, action="loaded")
+    def look_up(fetch) -> list[dict]:
+        try:
+            return fetch()
+        except APIError as exc:
+            problems.append(explain(exc, action="loaded"))
+            return []
 
-    try:
-        campaigns = list_campaigns_lookup()
-    except APIError:
-        campaigns = []
-        campaigns_failed = True
-
-    # Deployment traces filtered by the active time window
-    from_dt = _local_to_utc_iso(st.session_state.explore_start)
-    to_dt = _local_to_utc_iso(st.session_state.explore_end, end_of_day=True)
-    try:
-        deployment_traces = list_deployment_traces_lookup(from_dt=from_dt, to_dt=to_dt)
-    except APIError as exc:
-        deployment_traces = []
-        load_error = load_error or explain(exc, action="loaded")
-
-    # Page-level campaign scope: restrict the pickable streams to the campaign.
-    deployment_traces, series_list = _scope_to_campaign(
-        deployment_traces, series_list, st.session_state.explore_campaign_filter_id
-    )
-
-    _render_page_body(deployment_traces, series_list, campaigns, load_error, campaigns_failed)
+    traces = look_up(list_deployment_traces_lookup)
+    series = look_up(list_analysis_series_lookup)
+    streams_failed = problems[0] if problems else None
+    problems.clear()
+    # Only the scope control needs the campaigns, so their failure costs only that control.
+    campaigns = look_up(list_campaigns_lookup)
+    _render_page_body(traces, series, campaigns, streams_failed, campaigns_failed=bool(problems))
 
 
 def _in_streamlit_run() -> bool:

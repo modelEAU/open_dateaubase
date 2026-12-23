@@ -13,6 +13,8 @@ from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
 
+from tests.app.explore_context import patch_empty_context
+
 HARNESS = str(Path(__file__).parent / "explore_harness.py")
 MOD = "app.pages.explore"
 DATA = "app.components.explore_data"
@@ -23,6 +25,7 @@ _CAMPAIGN = {"campaign_id": 1, "name": "Winter 2026",
 
 
 def _patches(stack: ExitStack) -> None:
+    patch_empty_context(stack)
     stack.enter_context(patch(f"{MOD}.list_analysis_series_lookup", return_value=[]))
     stack.enter_context(patch(f"{MOD}.list_deployment_traces_lookup", return_value=[]))
     stack.enter_context(patch(f"{MOD}.list_campaigns_lookup", return_value=_CAMPAIGNS))
@@ -40,7 +43,7 @@ def test_selecting_campaign_snaps_window_and_restricts_picker():
         at.selectbox(key="explore_campaign_filter_sel").set_value("Winter 2026").run()
 
         assert at.session_state["explore_campaign_filter_id"] == 1
-        # Window snapped to the campaign span (applied via the pending-range flag).
+        # Window snapped to the campaign span .
         assert at.session_state["explore_start"] == date(2026, 1, 1)
         assert at.session_state["explore_end"] == date(2026, 4, 1)
         assert not at.exception
@@ -53,9 +56,7 @@ def test_clearing_campaign_filter_removes_scope():
         at.session_state["explore_campaign_filter_id"] = 1
         at.run()
 
-        at.selectbox(key="explore_campaign_filter_sel").set_value(
-            "All campaigns (no scope)"
-        ).run()
+        at.selectbox(key="explore_campaign_filter_sel").set_value("All campaigns").run()
 
         assert at.session_state["explore_campaign_filter_id"] is None
         assert not at.exception

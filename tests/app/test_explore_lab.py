@@ -1,8 +1,7 @@
 """Data Explorer lab-overlay coverage using streamlit.testing.v1.AppTest.
 
-All API calls mocked; no live server. Verifies the page renders both pickers,
-that a lab AnalysisSeries can be added as an active Trace, and that the scalar
-overlay figure contains both a sensor line trace and a lab marker trace.
+All API calls mocked; no live server. Verifies that one picker lists sensor and lab
+streams, that both kinds reach the graph, and what a lab selection can record.
 """
 from __future__ import annotations
 
@@ -13,7 +12,7 @@ from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
 
-from tests.app.explore_context import patch_empty_context
+from tests.app.explore_context import patch_empty_context, record_graph, select
 
 HARNESS = str(Path(__file__).parent / "explore_harness.py")
 MOD = "app.pages.explore"
@@ -92,10 +91,8 @@ def test_page_renders_with_unified_picker():
         _patches(stack)
         at = AppTest.from_file(HARNESS).run()
     assert not at.exception
-    labels = [e.label for e in at.expander]
-    assert any("Add streams" in (lbl or "") for lbl in labels), (
-        f"Unified picker expander not found; saw: {labels}"
-    )
+    options = at.selectbox(key="upicker_trace_select").options
+    assert len([o for o in options if o.startswith("TSS")]) == 2, f"one sensor and one lab stream; saw {options}"
 
 
 _IMG_SERIES = {
@@ -211,85 +208,72 @@ def test_image_view_renders_the_annotation_overlay_table():
     ), records
 
 
-def test_lab_series_annotation_renders_overlay():
-    """With the series-annotations API mocked to return a lab annotation, the
-    explore scalar view draws the overlay for the lab Trace: the page renders a
-    chart (the vrect/vline are added onto it) and the overlay summary table
-    lists the lab annotation row anchored to the series (source LAB-1).
-
-    NOTE: AppTest exposes the plotly element's selection state, not the Figure
-    object, so the vrect shape itself can't be asserted directly. We assert the
-    overlay_rows entry — the same record produced in lock-step with the vrect in
-    the lab render loop — which is the faithful proxy for "the overlay rendered".
-    """
+def test_lab_series_annotation_reaches_the_graph():
     with ExitStack() as stack:
         _patches(stack)
-        # The lab annotation loader hits this thin httpx wrapper; mock it.
+        graph = record_graph(stack)
         stack.enter_context(
             patch(f"{DATA}._api_list_annotations_for_series", return_value=[_LAB_ANNOTATION])
         )
         at = AppTest.from_file(HARNESS)
         at.session_state["explore_active_series"] = [1]
         at.session_state["explore_series_meta"] = {1: _SERIES[0]}
+        at.session_state["explore_start"] = date(2026, 5, 1)
+        at.session_state["explore_end"] = date(2026, 5, 9)
         at.run()
 
     assert not at.exception
-    # The overlay summary table lists the lab annotation anchored to LAB-1.
-    overlay_tables = [
-        df.value for df in at.dataframe
-        if "Channel / Equipment" in df.value.columns
-    ]
-    assert overlay_tables, "no annotation overlay summary table rendered"
-    records = overlay_tables[0].to_dict("records")
-    assert any(
-        r["Channel / Equipment"] == "LAB-1" and r["Title / Notes"] == "Lab QA flag"
-        for r in records
-    ), f"lab annotation overlay row not found in {records}"
+    [note] = graph["notes"]
+    assert (note["kind"], note["title"], note["text"]) == ("Fault", "Lab QA flag", "Re-run requested.")
+    assert note["on"].startswith("TSS, Effluent")
+    assert note["b"] - note["a"] == 2 * 86400
 
 
-def test_lab_selection_offers_record_but_no_quality_code_button():
-    """Quality flags are sensor-only: a lab selection gets the Record button but
-    no 'Rewrite quality codes…' button (the old is_lab special case, now gone with
-    the Quality Flag tab — ticket 007)."""
-    with ExitStack() as stack:
-        _patches(stack)
-        at = AppTest.from_file(HARNESS)
-        at.session_state["explore_active_series"] = [1]
-        at.session_state["explore_series_meta"] = {1: _SERIES[0]}
-        # Brush-select the lab point so the selection-based buttons appear.
-        at.session_state["scalar_chart_p1"] = [{"seriesIndex": 0, "dataIndex": [0]}]
-        at.run()
-
-    assert not at.exception
-    keys = [b.key for b in at.button]
-    assert "btn_record_p1" in keys, "lab selection should offer Record"
-    assert "btn_qc_p1" not in keys, "quality-code button is sensor-only"
-
-
-def _scalar_view_rendered(at) -> bool:
-    """Proxy for 'the scalar ECharts view rendered'. The st_echarts component is
-    not introspectable as an AppTest element, so we key off the mode caption that
-    _render_scalar_view emits right above the chart."""
-    return any(
-        (c.value or "").startswith(("Visualization mode", "Extraction mode"))
-        for c in at.caption
+def _lab_selection(stack: ExitStack, act: str = "Annotate"):
+    _patches(stack)
+    stack.enter_context(
+        patch(f"{DATA}.get_analysis_series_timeseries", return_value=_SERIES_TS_WITH_OBS)
     )
+    stack.enter_context(patch(f"{MOD}.list_annotation_kinds", return_value=[{"id": 7, "name": "Anomaly"}]))
+    stack.enter_context(patch(f"{MOD}.list_event_kinds", return_value=[]))
+    at = AppTest.from_file(HARNESS)
+    at.session_state["explore_active_series"] = [1]
+    at.session_state["explore_series_meta"] = {1: _SERIES[0]}
+    at.session_state["explore_start"] = date(2026, 5, 1)
+    at.session_state["explore_end"] = date(2026, 5, 9)
+    at.session_state["rec_act"] = act
+    select(at, "s:1", "2026-05-08T00:00:00", i=1)
+    return at.run()
+
+
+def test_lab_selection_offers_no_quality_code_rewrite():
+    """Quality codes can be rewritten for sensors only (ticket 007)."""
+    with ExitStack() as stack:
+        at = _lab_selection(stack, "Change quality code")
+
+    assert not at.exception
+    assert "btn_apply_qc" not in [b.key for b in at.button]
+    assert any("Only the readings of a sensor stream" in c.value for c in at.caption)
 
 
 def test_page_renders_with_active_traces_of_both_sources():
-    """With one sensor channel and one lab series active, the scalar overlay
-    view renders without error."""
+    """A sensor channel and a lab series of one parameter and place share a plot."""
     with ExitStack() as stack:
         _patches(stack)
+        graph = record_graph(stack)
         at = AppTest.from_file(HARNESS)
         at.session_state["explore_active_channels"] = [5]
-        at.session_state["explore_channel_meta"] = {5: _CHANNEL}
+        at.session_state["explore_channel_meta"] = {5: _DEPLOYMENT_TRACE}
         at.session_state["explore_active_series"] = [1]
         at.session_state["explore_series_meta"] = {1: _SERIES[0]}
+        at.session_state["explore_start"] = date(2026, 5, 1)
+        at.session_state["explore_end"] = date(2026, 5, 9)
         at.run()
 
     assert not at.exception
-    assert _scalar_view_rendered(at), "scalar view did not render"
+    drawn = [(d["key"], d["kind"], d["pane"]) for d in graph["canvas"]["series"]]
+    assert drawn == [("ch:5", "sensor", 1), ("s:1", "lab", 1)]
+    assert {k: h["n"] for k, h in graph["feeds"].items()} == {"ch:5": 2, "s:1": 2}
 
 
 # ---------------------------------------------------------------------------
@@ -306,84 +290,19 @@ _SERIES_TS_WITH_OBS = {
     ],
 }
 
-# Simulated ECharts brushSelected return for a single lab marker brush.
-# Shape: list of {seriesIndex, dataIndex[]} (what BRUSH_SELECTED_JS returns).
-# With only the lab series active it is ECharts seriesIndex 0; dataIndex 0 is the
-# first lab point (observation_id 42). resolve_brush_selection maps it back.
-_LAB_PT_SELECTION = [{"seriesIndex": 0, "dataIndex": [0]}]
 
-
-def test_lab_point_selection_shows_record_button():
-    """Pre-seeding the chart selection with a lab point renders the Record button
-    instead of the generic caption — the selection is the recording target."""
+def test_lab_point_record_is_pinned_to_its_observation():
+    """A click on one lab point records on that exact observation of the series."""
     with ExitStack() as stack:
-        _patches(stack)
-        stack.enter_context(
-            patch(f"{DATA}.get_analysis_series_timeseries", return_value=_SERIES_TS_WITH_OBS)
-        )
-        at = AppTest.from_file(HARNESS)
-        at.session_state["explore_active_series"] = [1]
-        at.session_state["explore_series_meta"] = {1: _SERIES[0]}
-        at.session_state["scalar_chart_p1"] = _LAB_PT_SELECTION
-        at.run()
+        create = stack.enter_context(patch(f"{MOD}.create_annotation", return_value={}))
+        at = _lab_selection(stack)
+        at.pills(key="rec_kind").set_value("Anomaly").run()
+        at.button(key="rec_save").click().run()
 
     assert not at.exception
-    assert "btn_record_p1" in [b.key for b in at.button]
-
-
-def test_lab_point_record_passes_observation_id_to_dialog():
-    """Clicking Record on a single lab point opens _recording_dialog pinned to
-    that exact observation (id 42 from the pre-seeded selection) for the series."""
-    captured: dict = {}
-
-    with ExitStack() as stack:
-        _patches(stack)
-        stack.enter_context(
-            patch(f"{DATA}.get_analysis_series_timeseries", return_value=_SERIES_TS_WITH_OBS)
-        )
-        stack.enter_context(
-            patch(f"{MOD}._recording_dialog", side_effect=lambda **kw: captured.update(kw))
-        )
-        at = AppTest.from_file(HARNESS)
-        at.session_state["explore_active_series"] = [1]
-        at.session_state["explore_series_meta"] = {1: _SERIES[0]}
-        at.session_state["scalar_chart_p1"] = _LAB_PT_SELECTION
-        at.run()
-        at.button(key="btn_record_p1").click().run()
-
-    assert not at.exception
-    assert captured, "expected _recording_dialog to have been called"
-    assert captured.get("observation_id") == 42, captured
-    assert captured.get("streams") == [("series", 1)], captured
-
-
-# ---------------------------------------------------------------------------
-# Time-range quick-select regression
-# ---------------------------------------------------------------------------
-
-
-def test_last_7d_button_updates_date_inputs():
-    """Regression: clicking 'Last 7d' must update the keyed From/To date inputs
-    so the plot uses the selected range instead of the stale UI values."""
-    with ExitStack() as stack:
-        _patches(stack)
-        at = AppTest.from_file(HARNESS)
-        at.session_state["explore_active_channels"] = [5]
-        at.session_state["explore_channel_meta"] = {5: _CHANNEL}
-        at.session_state["explore_active_series"] = [1]
-        at.session_state["explore_series_meta"] = {1: _SERIES[0]}
-        at.run()
-        at.segmented_control(key="explore_range_preset").set_value("Last 7 days").run()
-
-    assert not at.exception
-    from_date = at.date_input(key="explore_start").value
-    to_date = at.date_input(key="explore_end").value
-    assert from_date == date(2026, 5, 1), (
-        f"expected From=2026-05-01 after Last 7d, got {from_date}"
-    )
-    assert to_date == date(2026, 5, 8), (
-        f"expected To=2026-05-08 after Last 7d, got {to_date}"
-    )
+    create.assert_called_once()
+    sent = create.call_args.kwargs
+    assert (sent["stream_id"], sent["anchor_kind"], sent["data"]["observation_id"]) == (1, "series", 43)
 
 
 # ---------------------------------------------------------------------------
@@ -410,13 +329,12 @@ _PROV_GRAPH = {
 
 
 def test_provenance_panel_renders_in_global_layout():
-    """When a provenance trail is active, the page should render the chart in
-    the main body and the provenance panel above the charts
-    without throwing."""
+    """An inspected stream's provenance shows in the panel, with the graph still there."""
     from app.api_client import APIError
 
     with ExitStack() as stack:
         _patches(stack)
+        graph = record_graph(stack)
         stack.enter_context(
             patch(
                 "app.components.explore_provenance.get_stream_provenance",
@@ -430,10 +348,12 @@ def test_provenance_panel_renders_in_global_layout():
         at.session_state["explore_active_channels"] = [5]
         at.session_state["explore_channel_meta"] = {5: _CHANNEL}
         at.session_state["explore_inspect_trail"] = [("channel", 5)]
+        at.session_state["explore_shown"] = "stream"
+        at.session_state["explore_panel"] = "Inspect"
         at.run()
 
     assert not at.exception
-    assert _scalar_view_rendered(at), "chart should still render in the global layout"
+    assert [d["key"] for d in graph["canvas"]["series"]] == ["ch:5"], "the graph is still there"
     headers = [h.value for h in at.subheader]
     assert any("Provenance" in h for h in headers), (
         f"provenance panel header not found; got {headers}"

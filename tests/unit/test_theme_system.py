@@ -17,8 +17,8 @@ EMOJI = re.compile("[\U0001f000-\U0001faff\u2600-\u26ff\u2705\u270f\u274c\u2795\
 
 
 def test_config_mirrors_the_tokens():
-    assert CONFIG["primaryColor"] == theme.RUBRIC
-    assert CONFIG["backgroundColor"] == theme.BONE
+    assert CONFIG["primaryColor"] == theme.ACCENT
+    assert CONFIG["backgroundColor"] == theme.CANVAS
     assert CONFIG["secondaryBackgroundColor"] == theme.SURFACE
     assert CONFIG["textColor"] == theme.INK
     assert CONFIG["borderColor"] == theme.BORDER
@@ -31,18 +31,29 @@ def test_config_mirrors_the_tokens():
 def test_stylesheet_variables_mirror_the_tokens():
     declared = dict(re.findall(r"--(\w+):(#[0-9A-Fa-f]{6})", theme._CSS))
     assert declared == {
-        "bone": theme.BONE, "surface": theme.SURFACE, "ink": theme.INK, "ink2": theme.INK_2,
-        "rubric": theme.RUBRIC, "seam": theme.SEAM, "border": theme.BORDER,
+        "canvas": theme.CANVAS, "surface": theme.SURFACE, "ink": theme.INK, "ink2": theme.INK_2,
+        "accent": theme.ACCENT, "tint": theme.ACCENT_TINT, "seam": theme.SEAM, "border": theme.BORDER,
         "confirm": theme.CONFIRM, "flag": theme.FLAG, "critical": theme.CRITICAL,
     }
 
 
+def test_the_fonts_the_theme_names_ship_with_the_app():
+    for face in CONFIG["fontFaces"]:
+        assert (ROOT / face["url"]).stat().st_size > 10_000
+        assert face["family"] in CONFIG["font"] + CONFIG["codeFont"]
+
+
+def test_chosen_items_stay_readable_on_the_tint():
+    assert _contrast(theme.ACCENT, theme.ACCENT_TINT) >= 4.5
+    assert _contrast(theme.INK, theme.ACCENT_TINT) >= 4.5
+
+
 @pytest.mark.parametrize("colour", theme.SERIES)
 def test_series_stand_out_on_the_canvas(colour):
-    assert _contrast(colour, theme.BONE) >= 3
+    assert _contrast(colour, theme.CANVAS) >= 3
 
 
-@pytest.mark.parametrize("ground", ["RUBRIC", "INK", "CONFIRM", "CRITICAL"])
+@pytest.mark.parametrize("ground", ["ACCENT", "INK", "CONFIRM", "CRITICAL"])
 def test_white_reads_on_filled_controls(ground):
     assert _contrast("#FFFFFF", getattr(theme, ground)) >= 4.5
 

@@ -1,22 +1,9 @@
-"""ECharts scalar builder + brush-selection resolver for the Data Explorer.
+"""ECharts option builders: the campaign pages' scalar chart, and Explore's vector, matrix
+and image charts. Pure functions, no Streamlit, so they are tested without a browser.
 
-Replaces the Plotly scalar view on the Explore page (issue: plotting UX). Two
-pure, unit-testable pieces — no Streamlit, no API — plus a thin glue layer that
-explore.py wires to ``st_echarts``:
-
-* ``build_scalar_echarts_option`` — loads the same data the Plotly builder did
-  (via explore_data loaders) and returns ``(option, series_index_map,
-  overlay_rows)``. ``series_index_map`` lets the resolver translate ECharts
-  ``(seriesIndex, dataIndex)`` back to the stream/observation identity the
-  annotation workflow needs.
-* ``resolve_brush_selection`` — turns the JS ``brushSelected`` payload into the
-  ``{"sensor_pts": [...], "lab_pts": [...]}`` shape the annotation/QC/event
-  buttons consume (mirrors the old Plotly ``customdata`` contract:
-  ``["sensor"|"lab", id, obs_id]``).
-
-The component round-trip itself can't run under AppTest (no browser/JS), so the
-glue is intentionally tiny and everything decision-bearing is in these two
-functions.
+``build_scalar_echarts_option`` returns ``(option, series_index_map, overlay_rows)``. The map
+gives the stream and observation behind each ``(seriesIndex, dataIndex)``. Explore's own
+scalar graph is ``app/components/workspace``.
 """
 
 from __future__ import annotations
@@ -50,26 +37,6 @@ SENSOR_PALETTE = theme.SERIES
 # plot only meet once more than eight are drawn.
 LAB_PALETTE = theme.SERIES[::-1]
 EVENT_BAND = theme.INK_2
-
-# JS handler registered on the chart. ECharts fires brushSelected with a
-# `batch`; each batch entry's `selected` lists the in-brush dataIndex per
-# series. We hand the raw (seriesIndex, dataIndex[]) list back to Python and do
-# the identity mapping there (resolve_brush_selection).
-BRUSH_SELECTED_JS = (
-    "function(params){"
-    " var b = (params.batch && params.batch[0]) ? params.batch[0].selected : [];"
-    " return b.map(function(s){return {seriesIndex: s.seriesIndex, dataIndex: s.dataIndex};});"
-    "}"
-)
-
-# Click is the reliable, discoverable single-point selector (just click a marker).
-# It returns the SAME shape as the brush handler so one resolver handles both.
-CLICK_SELECTED_JS = (
-    "function(p){"
-    " if(p.componentType!=='series'){return null;}"
-    " return [{seriesIndex: p.seriesIndex, dataIndex: [p.dataIndex]}];"
-    "}"
-)
 
 
 def _qc_color(qc) -> str:
@@ -583,7 +550,7 @@ def build_scalar_echarts_option(
             "xAxisIndex": 0,
             "throttleType": "debounce",
             "throttleDelay": 300,
-            "brushStyle": {"borderColor": theme.RUBRIC, "color": "rgba(178,58,46,0.10)"},
+            "brushStyle": {"borderColor": theme.ACCENT, "color": "rgba(54,23,199,0.10)"},
         },
         "series": echarts_series,
     }
@@ -702,36 +669,6 @@ def _scatter_series(name: str, outline: str, data: list[dict], spans: list[dict]
     }
     s.update(_markarea_markline(spans))
     return s
-
-
-def resolve_brush_selection(payload, series_index_map: list[dict]) -> dict:
-    """Translate the brushSelected JS payload into the annotation workflow shape.
-
-    ``payload`` is the list of ``{"seriesIndex", "dataIndex": [...]}`` returned
-    by BRUSH_SELECTED_JS (or None when nothing is selected / no browser).
-    Returns ``{"sensor_pts": [...], "lab_pts": [...]}`` where each point is
-    ``{"x","y","obs_id","id"}`` — matching what _render_scalar_view consumed
-    from the old Plotly customdata.
-    """
-    out: dict[str, list[dict]] = {"sensor_pts": [], "lab_pts": []}
-    if not payload:
-        return out
-    for sel in payload:
-        si = sel.get("seriesIndex")
-        if si is None or si < 0 or si >= len(series_index_map):
-            continue
-        smap = series_index_map[si]
-        if smap["kind"] not in ("sensor", "lab"):
-            continue  # decorative line layer — not a selectable identity series
-        bucket = "sensor_pts" if smap["kind"] == "sensor" else "lab_pts"
-        pts = smap["points"]
-        for di in sel.get("dataIndex") or []:
-            if 0 <= di < len(pts):
-                p = pts[di]
-                out[bucket].append(
-                    {"x": p["x"], "y": p["y"], "obs_id": p["obs_id"], "id": smap["id"]}
-                )
-    return out
 
 
 # ---------------------------------------------------------------------------
@@ -945,7 +882,7 @@ def build_image_timeline_option(
         "symbolSize": [3, 44],
         "itemStyle": {"color": SENSOR_PALETTE[0]},
         "cursor": "pointer",
-        "emphasis": {"itemStyle": {"color": theme.RUBRIC, "borderWidth": 0}},
+        "emphasis": {"itemStyle": {"color": theme.ACCENT, "borderWidth": 0}},
         "data": data,
     }
     ticks.update(_markarea_markline(spans))
