@@ -23,6 +23,7 @@ from app import api_client
 from app.api_client import APIError
 from app.auth import require_auth
 from app.components import import_workspace
+from app.components.fk_options import may_create
 from app.components.generic_crud import confirm_delete_dialog
 from app.components.import_workspace.adapter import (
     SubmitSummary,
@@ -374,6 +375,7 @@ def import_data_page() -> None:
             )
             if picked_target != state["target_kind"]:
                 state["target_kind"] = picked_target
+                state["sheet_settings"] = {}
                 state["mapping"] = {}
                 state["constants"] = {}
                 state["last_import"] = None
@@ -400,6 +402,7 @@ def import_data_page() -> None:
                             if not state.get("active_sheet") or state["active_sheet"] not in grids:
                                 state["active_sheet"] = next(iter(grids.keys()), "")
                             state["cell_edits"] = {}
+                            state["sheet_settings"] = {}
                             state["last_import"] = None
                             if active_wb and (state.get("mapping") or state.get("constants")):
                                 state["active_step"] = 4
@@ -415,7 +418,9 @@ def import_data_page() -> None:
                 _render_workbooks_popover(campaign_id, workbooks, active_wb, recipes, state)
 
         grids = st.session_state.get("import_ws_grids") or {}
-        surface_data, build_res, sync_diff = evaluate_workspace(state, grids=grids, lookups=lookups)
+        surface_data, build_res, sync_diff = evaluate_workspace(
+            state, grids=grids, lookups=lookups, may_create=may_create
+        )
         result = import_workspace.flow_surface(surface_data, key="import_flow")
 
         action = getattr(result, "action", None)

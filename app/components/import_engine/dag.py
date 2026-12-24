@@ -442,6 +442,18 @@ def _parse_single_time(val: Any, default_time: dt.time) -> dt.time | None:
     return None
 
 
+_ZONED_TIME_RE = re.compile(r".*\d:\d{2}(:\d{2}(\.\d+)?)?\s*(Z|UTC|[+-]\d{2}:?\d{2})\s*")
+
+
+def _states_zone(value: Any) -> bool:
+    if isinstance(value, str):
+        return bool(_ZONED_TIME_RE.fullmatch(value))
+    return isinstance(value, dt.datetime) and not pd.isna(value) and value.tzinfo is not None
+
+
+_YEAR_FIRST_RE = re.compile(r"\s*\d{4}\D")
+
+
 def _classify_dst_issue(ts: pd.Timestamp, zi: zoneinfo.ZoneInfo) -> str:
     """Return ``'nonexistent'`` (spring forward) or ``'ambiguous'`` (fall back)."""
     naive = ts.to_pydatetime().replace(tzinfo=None)
@@ -1331,6 +1343,16 @@ def _op_parse_datetime(
     ser = _col(out, col)
     non_blank = ~_is_blank_series(ser)
 
+    # Values that state their own zone need no localizing
+    zoned = np.zeros(len(ser), dtype=bool)
+    zoned_utc: pd.Series | None = None
+    if not fmt and ser.dtype == object:
+        zoned = ser.map(_states_zone).to_numpy(dtype=bool)
+        if zoned.any():
+            zoned_utc = cast(pd.Series, pd.to_datetime(ser.where(zoned), errors="coerce", format="mixed", utc=True))
+            ser = ser.mask(zoned)
+            non_blank &= ~zoned
+
     if pd.api.types.is_datetime64_any_dtype(ser):
         wall_clock = ser
     else:
@@ -1344,7 +1366,15 @@ def _op_parse_datetime(
             kwargs: dict[str, Any] = {"errors": "coerce", "format": "mixed"}
             if dayfirst is not None:
                 kwargs["dayfirst"] = bool(dayfirst)
-            wall_clock = cast(pd.Series, pd.to_datetime(work, **kwargs))
+            year_first = work.map(lambda v: isinstance(v, str) and bool(_YEAR_FIRST_RE.match(v))).to_numpy(dtype=bool)
+            if kwargs.get("dayfirst") and year_first.any() and not year_first.all():
+                wall_clock = cast(pd.Series, pd.to_datetime(work.mask(year_first), **kwargs))
+                iso = cast(pd.Series, pd.to_datetime(work.where(year_first), errors="coerce", format="mixed"))
+                wall_clock = wall_clock.where(~year_first, iso)
+            else:
+                if year_first.any():
+                    kwargs["dayfirst"] = False
+                wall_clock = cast(pd.Series, pd.to_datetime(work, **kwargs))
 
     # Check parse failures on non-blank cells
     parse_fail_mask = non_blank & wall_clock.isna().to_numpy(dtype=bool)
@@ -1392,7 +1422,7 @@ def _op_parse_datetime(
         if not fmt:
             warns += _day_or_month_warning(list(ser), bool(dayfirst))
 
-    out[target] = utc_ser
+    out[target] = utc_ser if zoned_utc is None else utc_ser.where(~zoned, zoned_utc)
     if error_mask.any():
         out = out.loc[~error_mask].reset_index(drop=True)
 
@@ -1762,7 +1792,7 @@ def run_dag(
         Optional edits ``{(row, part, col_name): value}`` addressed by origin (see
         :attr:`DagResult.origins`). An edit to an input column is made before the steps
         run, so everything computed from it follows; one to a computed column is made
-        after. Edits to rows or columns no longer present have no effect.
+        as soon as a step has computed it, for the steps after. Edits to rows or columns no longer present have no effect.
     preview_limit:
         Optional row cap (e.g. 2,000) for low-latency viewport previews. When step 0 is
         ``select_block``, slicing happens immediately after ``select_block`` so header
@@ -1802,6 +1832,18 @@ def run_dag(
             if col in input_columns and row in rows
         }
         return apply_cell_edits(current, edits) if edits else current
+
+    def edit_computed(frame: pd.DataFrame) -> pd.DataFrame:
+        wanted = {
+            (row, part, col): val
+            for (row, part, col), val in (source_edits or {}).items()
+            if col in frame.columns and col not in input_columns
+        }
+        if not wanted:
+            return frame
+        at = {(int(row), int(part)): pos for pos, (row, part) in enumerate(zip(origin_row, origin_part))}
+        edits = {(at[row, part], col): val for (row, part, col), val in wanted.items() if (row, part) in at}
+        return apply_cell_edits(frame, edits) if edits else frame
 
     if not has_leading_select_block:
         current = edit_input()
@@ -1925,16 +1967,7 @@ def run_dag(
         acc.assert_invariant()
         accounting.append(acc)
         all_errors.extend(r_errs)
-        current = nxt
-
-    at = {(int(row), int(part)): pos for pos, (row, part) in enumerate(zip(origin_row, origin_part))}
-    computed_edits = {
-        (at[row, part], col): val
-        for (row, part, col), val in (source_edits or {}).items()
-        if (row, part) in at and col in current.columns and col not in input_columns
-    }
-    if computed_edits:
-        current = apply_cell_edits(current, computed_edits)
+        current = edit_computed(nxt)
 
     if cell_edits:
         t0 = time.perf_counter()
@@ -1961,5 +1994,5 @@ def run_dag(
         banners=banners,
         preview_truncated=preview_truncated,
         total_input_rows=total_input_rows,
-        origins=list(at),
+        origins=[(int(row), int(part)) for row, part in zip(origin_row, origin_part)],
     )

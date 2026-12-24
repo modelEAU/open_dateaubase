@@ -26,6 +26,12 @@ Inputs (``data`` dict passed from Python):
     sheets: list[{name, rows_count, cols_count, matched, active?}]
     header_row: int (1-indexed)
     data_start_row: int (1-indexed)
+    timezone: str (zone of the times in the file that do not state one)
+    dayfirst: bool (whether 03/04/2025 is 3 April)
+    dates_mapped: bool (a date field has a column or a fixed value)
+    separate_time: {target_key, label, date_col, time_col} | None (a mapped date
+        without times, beside an unused column of times)
+    layout_misfit: bool (the steps or fields use columns this sheet lacks)
     raw_preview_rows: list[list[str]]
     source_columns: list[{id, name, kind, dtype, samples, null_pct, banner?}]
     steps: list[{id, op, label, params, input_rows, emitted_rows, filtered_rows,
@@ -67,6 +73,9 @@ Outputs (emitted via ``setTriggerValue("action", payload)``; read from
     - ``{"type": "commit", "mode": str}``
     - ``{"type": "set_mode", "mode": str}``
     - ``{"type": "select_sheet", "sheet": str}``
+    - ``{"type": "reset_sheet"}``
+    - ``{"type": "set_dates", "timezone": str, "dayfirst": bool}``
+    - ``{"type": "join_time", "date_col": str, "time_col": str, "target_key": str}``
 """
 
 from __future__ import annotations
@@ -125,6 +134,11 @@ def _normalize_data(data: dict[str, Any]) -> dict[str, Any]:
         "header_row": int(data.get("header_row", 1)),
         "header_end_row": data.get("header_end_row"),
         "data_start_row": int(data.get("data_start_row", 2)),
+        "timezone": data.get("timezone", ""),
+        "dayfirst": bool(data.get("dayfirst", True)),
+        "dates_mapped": bool(data.get("dates_mapped", False)),
+        "separate_time": data.get("separate_time"),
+        "layout_misfit": bool(data.get("layout_misfit", False)),
         "raw_preview_rows": list(data.get("raw_preview_rows") or []),
         "source_columns": list(data.get("source_columns") or []),
         "steps": list(data.get("steps") or []),

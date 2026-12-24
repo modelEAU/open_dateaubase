@@ -369,3 +369,118 @@ def test_calibrations_can_be_uploaded_again_added_to_and_corrected():
 
     surface, done = _calibration(api, state, first, ["not a date", 9.0, 9.5])
     assert surface["accounting"]["errored_rows"] == 1 and "Row 3" in surface["build_errors"][0]
+
+
+def _mapped(**over: Any) -> dict[str, Any]:
+    """The fields connected straight to the columns, with no step for the date."""
+    s = initial_workspace_state(target_kind="event")
+    s["active_sheet"] = "General"
+    s["mapping"] = {
+        "event.start_datetime": "Date",
+        "event.event_kind_id": "Quoi",
+        "event.equipment_id": "Equipement",
+        "event.notes": "Commentaires",
+    }
+    s.update(over)
+    return s
+
+
+def _starts(built: Any) -> list[str]:
+    return [p["start_datetime"] for p in built.payloads]
+
+
+def test_times_are_read_in_the_timezone_of_the_file():
+    row = ["2026-03-16 09:05", None, "Cleaning", "R240", "x"]
+    surface, built, _ = _run(_mapped(), row)
+    assert surface["timezone"] == "America/Toronto"
+    assert _starts(built) == ["2026-03-16T13:05:00Z"]
+    state = apply_ui_action(_mapped(), {"type": "set_dates", "timezone": "Europe/Paris"})
+    assert _starts(_run(state, row)[1]) == ["2026-03-16T08:05:00Z"]
+    assert apply_ui_action(state, {"type": "set_dates", "timezone": "Quebec City"})["timezone"] == "Europe/Paris"
+
+
+def test_a_time_that_states_its_zone_keeps_it():
+    _, built, _ = _run(_mapped(), ["2026-03-16T09:05:00Z", None, "Cleaning", "R240", "x"])
+    assert _starts(built) == ["2026-03-16T09:05:00Z"]
+
+
+def test_joining_the_time_column_keeps_local_time_and_leaves_the_preview_alone():
+    rows = [["2026-03-02", "09:00", "Cleaning", "R240", "x"], ["2026-03-16", "09:05", "Cleaning", "R240", "y"]]
+    surface, _, _ = _run(_mapped(), *rows)
+    hint = surface["separate_time"]
+    assert (hint["date_col"], hint["time_col"]) == ("Date", "Heure")
+    state = apply_ui_action(_mapped(), {"type": "join_time", **hint})
+    surface, built, _ = _run(state, *rows)
+    assert surface["separate_time"] is None
+    assert _starts(built) == ["2026-03-02T14:00:00Z", "2026-03-16T13:05:00Z"]
+    assert surface["preview_columns"] == [*HEADER, "Date + Heure"]
+
+
+def test_day_or_month_first_is_one_setting_for_the_file():
+    row = ["03/04/2026 09:00", None, "Cleaning", "R240", "x"]
+    assert _starts(_run(_mapped(), row)[1]) == ["2026-04-03T13:00:00Z"]
+    state = apply_ui_action(_mapped(), {"type": "set_dates", "dayfirst": "false"})
+    assert _starts(_run(state, row)[1]) == ["2026-03-04T14:00:00Z"]
+
+
+def test_a_fixed_date_is_local_too_and_an_unreadable_one_is_an_error():
+    state = _mapped()
+    del state["mapping"]["event.start_datetime"]
+    state["constants"] = {"event.start_datetime": "2026-03-16 09:05"}
+    row = [None, None, "Cleaning", "R240", "x"]
+    assert _starts(_run(state, row)[1]) == ["2026-03-16T13:05:00Z"]
+    state["constants"] = {"event.start_datetime": "last Monday-ish"}
+    assert any("last Monday-ish" in e for e in _run(state, row)[0]["build_errors"])
+
+
+def test_an_hour_that_does_not_exist_is_reported_on_its_row():
+    surface, built, _ = _run(_mapped(), ["2026-03-08 02:30", None, "Cleaning", "R240", "x"])
+    assert built is not None and not built.payloads
+    assert "Row 2" in surface["build_errors"][0]
+
+
+def test_dates_read_day_first_leave_year_first_ones_alone():
+    rows = [["03/04/2026 09:00", None, "Cleaning", "R240", "x"], ["2026/03/04 09:00", None, "Cleaning", "R240", "y"]]
+    assert _starts(_run(_mapped(), *rows)[1]) == ["2026-04-03T13:00:00Z", "2026-03-04T14:00:00Z"]
+
+
+def test_a_recipe_remembers_how_to_read_the_dates():
+    recipe = state_to_portable_recipe(_mapped(timezone="Europe/Paris", dayfirst=False))
+    loaded = load_workbook_into_state({"name": "w", "target_kind": "event", "recipe_json": recipe})
+    assert (loaded["timezone"], loaded["dayfirst"]) == ("Europe/Paris", False)
+    with pytest.raises(ValueError, match="Unknown timezone"):
+        state_to_portable_recipe(_mapped(timezone="Mars/Base"))
+
+
+def test_each_sheet_keeps_its_own_layout():
+    state = _mapped(header_row=3, data_start_row=4)
+    other = apply_ui_action(state, {"type": "select_sheet", "sheet": "Notes"})
+    grids = {"General": _grid(ROW1), "Notes": pd.DataFrame([["Jour", "Texte"], ["2026-03-02", "rien"]])}
+    surface, _, _ = evaluate_workspace(other, grids=grids, lookups=LOOKUPS)
+    assert surface["layout_misfit"]
+    other = apply_ui_action(other, {"type": "reset_sheet"})
+    assert (other["header_row"], other["mapping"]) == (1, {})
+    assert not evaluate_workspace(other, grids=grids, lookups=LOOKUPS)[0]["layout_misfit"]
+    back = apply_ui_action(other, {"type": "select_sheet", "sheet": "General"})
+    assert (back["header_row"], back["mapping"]) == (3, state["mapping"])
+
+
+@pytest.mark.parametrize(
+    ("text", "offered"),
+    [("Marc Lavoie", True), ("Jean-Marc O'Neil", True), ("M.L.", False), ("R.G. + M.", False), ("Marc", False)],
+)
+def test_a_person_is_only_created_from_a_full_name(text: str, offered: bool):
+    state = _mapped()
+    state["mapping"]["event.performed_by_person_id"] = "Commentaires"
+    surface, _, _ = _run(state, ["2026-03-02 09:00", None, "Cleaning", "R240", text])
+    assert [u["can_create"] for u in surface["unresolved_entities"]] == [offered]
+
+
+def test_nothing_is_offered_that_the_account_may_not_create():
+    surface, _, _ = evaluate_workspace(
+        _mapped(),
+        grids={"General": _grid(["2026-03-02 09:00", None, "graissage", "R240", "x"])},
+        lookups=LOOKUPS,
+        may_create=lambda table: table != "EventKind",
+    )
+    assert [u["can_create"] for u in surface["unresolved_entities"]] == [False]
