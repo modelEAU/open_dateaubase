@@ -1742,6 +1742,10 @@ def get_campaign_image_file(campaign_id: int, observation_id: int) -> bytes:
     return _api.campaigns.get_image_file(campaign_id, observation_id)
 
 
+def set_campaign_sampling_point(campaign_id: int, sampling_point_id: int) -> None:
+    _api.campaigns.set_sampling_point(campaign_id, sampling_point_id)
+
+
 def list_campaign_sampling_points(campaign_id: int) -> list[dict]:
     return _api.campaigns.list_sampling_points(campaign_id)
 
