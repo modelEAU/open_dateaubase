@@ -115,7 +115,7 @@ def _format_target_rows(target_type: str, rows: list[dict]) -> dict[int, str]:
     }
 
 
-def _load_target_options(target_type: str) -> tuple[dict[int, str], bool]:
+def load_target_options(target_type: str) -> tuple[dict[int, str], bool]:
     """Load named entity choices for ``target_type``. Returns ``(options, ok)``."""
     try:
         if target_type == "channel_id":
@@ -251,7 +251,7 @@ def create_event_form(event_kinds: list[dict] | dict[str, int]) -> None:
         help="Which kind of entity this event applies to.",
     )
     target_type = _LABEL_TO_ARC[target_label]
-    target_options, lookup_ok = _load_target_options(target_type)
+    target_options, lookup_ok = load_target_options(target_type)
     target_id: int | None = None
     if lookup_ok:
         if target_options:
