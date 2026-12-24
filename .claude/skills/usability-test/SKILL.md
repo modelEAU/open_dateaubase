@@ -10,6 +10,9 @@ They see only the running application, through the T3 Code browser.
 
 1. Name the screen under test and serve it with demo or made-up data, freshly
    loaded for each persona. Never use real lab data.
+   Sign in as a real account holding the persona's role. A service-token login
+   owns nothing, so it reports permission failures no person would hit. Use a
+   viewport of about 1440x900.
 2. Write each persona one or two goals in their own words ("put last week's
    results in"), never in the application's vocabulary and without naming pages,
    buttons or tables. Include one goal about getting data back out.
