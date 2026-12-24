@@ -53,6 +53,17 @@ def _to_date(v, fallback: date) -> date:
     return _parse_date(v) or fallback
 
 
+def _period_badge(campaign: dict) -> tuple[str, str]:
+    """Where today falls in the campaign's dates, both ends included."""
+    start = _parse_date(campaign.get("start_date"))
+    end = _parse_date(campaign.get("end_date"))
+    if start and start > date.today():
+        return "Upcoming", "grey"
+    if end and end < date.today():
+        return "Ended", "grey"
+    return "Ongoing", "ok"
+
+
 def _plot_window(overview: dict, campaign: dict) -> tuple[date, date]:
     """Time window for the combined plot: span the streams' actual data so
     sparse or out-of-period series still appear; fall back to the campaign span."""
@@ -130,12 +141,11 @@ except APIError as exc:
 camp = ov["campaign"]
 
 # --- Header band -----------------------------------------------------------
-ongoing = camp.get("end_date") is None
 ws = ov.get("watershed") or {}
 story.header(
     camp["name"],
     tags=[camp.get("campaign_kind_name") or "Campaign"],
-    badges=[("Ongoing" if ongoing else "Ended", "ok" if ongoing else "grey")],
+    badges=[_period_badge(camp)],
     meta=[
         ("Site", ", ".join(camp.get("site_names") or []) or "—"),
         ("Watershed", ws.get("name") or "—"),

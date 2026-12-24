@@ -7,9 +7,11 @@ into its story sections without error and surfaces the key facts.
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from streamlit.testing.v1 import AppTest
 
 PAGE = str(Path(__file__).parent.parent.parent / "app" / "pages" / "campaign_story.py")
@@ -54,12 +56,12 @@ _OVERVIEW = {
 }
 
 
-def _run():
+def _run(overview: dict = _OVERVIEW):
     # AppTest.from_file re-execs the page (re-running its ``from app.api_client
     # import ...`` lines), so patch the *source* modules, not the page module.
     with (
         patch("app.api_client.list_campaigns_lookup", return_value=_CAMPAIGNS),
-        patch("app.api_client.get_campaign_overview", return_value=_OVERVIEW),
+        patch("app.api_client.get_campaign_overview", return_value=overview),
         patch("app.api_client.list_channels", return_value=_CHANNELS),
         patch(
             "app.components.explore_echarts.build_scalar_echarts_option",
@@ -73,6 +75,21 @@ def _run():
 def test_page_renders_without_error():
     at = _run()
     assert not at.exception
+
+
+@pytest.mark.parametrize(
+    ("starts_in", "ends_in", "status"),
+    [(30, 60, "Upcoming"), (-30, 30, "Ongoing"), (-30, 0, "Ongoing"), (-30, None, "Ongoing"), (-60, -30, "Ended")],
+)
+def test_badge_follows_the_campaign_dates(starts_in, ends_in, status):
+    def on(days):
+        return None if days is None else f"{date.today() + timedelta(days=days)}T00:00:00Z"
+
+    campaign = {**_OVERVIEW["campaign"], "start_date": on(starts_in), "end_date": on(ends_in)}
+    at = _run({**_OVERVIEW, "campaign": campaign})
+
+    header = next(m.value for m in at.markdown if "deau-hd" in m.value and "<h2>" in m.value)
+    assert status in header
 
 
 def test_plot_seeds_explore_session_state():
