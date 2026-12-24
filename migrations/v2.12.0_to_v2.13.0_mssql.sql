@@ -111,7 +111,8 @@ AS RETURN
        OR EXISTS (SELECT 1 WHERE @Organization_ID = CAST(SESSION_CONTEXT(N'OrgId') AS int));
 GO
 
-ALTER SECURITY POLICY rls.OrgPolicy
+-- EXEC: NOEXEC still compiles a predicate change, which fails once it has been made.
+EXEC(N'ALTER SECURITY POLICY rls.OrgPolicy
     ADD FILTER PREDICATE rls.fn_org([OrgId]) ON dbo.[CampaignWorkbook],
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[CampaignWorkbook] AFTER INSERT,
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[CampaignWorkbook] AFTER UPDATE,
@@ -124,7 +125,7 @@ ALTER SECURITY POLICY rls.OrgPolicy
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[ImportRecipeShare] AFTER INSERT,
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[ImportRecipeShare] AFTER UPDATE,
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[ImportRecipeShare] BEFORE UPDATE,
-    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[ImportRecipeShare] BEFORE DELETE;
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[ImportRecipeShare] BEFORE DELETE');
 GO
 
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON);

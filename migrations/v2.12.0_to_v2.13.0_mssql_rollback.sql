@@ -19,7 +19,8 @@ GO
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = OFF);
 GO
 
-ALTER SECURITY POLICY rls.OrgPolicy
+-- EXEC: NOEXEC still compiles a predicate change, which fails once it has been made.
+EXEC(N'ALTER SECURITY POLICY rls.OrgPolicy
     DROP FILTER PREDICATE ON dbo.[CampaignWorkbook],
     DROP BLOCK PREDICATE ON dbo.[CampaignWorkbook] AFTER INSERT,
     DROP BLOCK PREDICATE ON dbo.[CampaignWorkbook] AFTER UPDATE,
@@ -32,7 +33,7 @@ ALTER SECURITY POLICY rls.OrgPolicy
     DROP BLOCK PREDICATE ON dbo.[ImportRecipeShare] AFTER INSERT,
     DROP BLOCK PREDICATE ON dbo.[ImportRecipeShare] AFTER UPDATE,
     DROP BLOCK PREDICATE ON dbo.[ImportRecipeShare] BEFORE UPDATE,
-    DROP BLOCK PREDICATE ON dbo.[ImportRecipeShare] BEFORE DELETE;
+    DROP BLOCK PREDICATE ON dbo.[ImportRecipeShare] BEFORE DELETE');
 GO
 
 DROP FUNCTION IF EXISTS rls.fn_read_ImportRecipe;
