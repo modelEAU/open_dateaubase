@@ -95,6 +95,9 @@ class OrgResource(_Resource):
     def list_members(self) -> list[dict[str, Any]]:
         return self._request("GET", "/org/members")
 
+    def list_members_lookup(self) -> list[dict[str, Any]]:
+        return self._request("GET", "/org/members/lookup")
+
     def set_member_role(self, user_id: int, role: str) -> dict[str, Any]:
         return self._request("PATCH", f"/org/members/{user_id}", json={"role": role})
 
@@ -124,6 +127,7 @@ class AdminResource(_Resource):
         self,
         *,
         user_id: int | None = None,
+        author: str | None = None,
         action: str | None = None,
         resource_type: str | None = None,
         from_dt: str | None = None,
@@ -134,6 +138,8 @@ class AdminResource(_Resource):
         params: dict[str, Any] = {"limit": limit, "offset": offset}
         if user_id is not None:
             params["user_id"] = user_id
+        if author:
+            params["author"] = author
         if action:
             params["action"] = action
         if resource_type:

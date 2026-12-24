@@ -7,6 +7,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from functools import lru_cache
 
+from app.components.wording import words
 from open_dateaubase.schema_dictionary import (
     DEFAULT_TABLES_DIR,
     SchemaLoadError,
@@ -31,6 +32,16 @@ _LOGICAL_TO_FORM: dict[str, str] = {
     "date": "date",
     "binary": "text",
     "binary_large": "text",
+}
+
+_NUMBER_KIND: dict[str, str] = {
+    "integer": "int",
+    "biginteger": "int",
+    "smallinteger": "int",
+    "decimal": "float",
+    "float": "float",
+    "float32": "float",
+    "float64": "float",
 }
 
 
@@ -70,6 +81,11 @@ class ColumnMeta:
         if self.fk_table:
             return "select"
         return _LOGICAL_TO_FORM.get(self.logical_type, "text")
+
+    @property
+    def number_kind(self) -> str | None:
+        """``"int"`` or ``"float"`` for a column that stores a number, else None."""
+        return _NUMBER_KIND.get(self.logical_type)
 
     @property
     def fk_lookup_fn(self) -> str | None:
@@ -123,7 +139,7 @@ class TableMeta:
                 "type": col.form_type,
                 "required": not col.nullable,
                 "help": col.description,
-                "label": col.name,
+                "label": words(col.name.removesuffix("_ID") if col.fk_table else col.name),
             }
             if col.max_length:
                 entry["max_length"] = col.max_length
@@ -132,6 +148,8 @@ class TableMeta:
                 entry["fk_table"] = col.fk_table
             if col.field in overrides:
                 entry.update(overrides[col.field])
+            if entry["type"] == "number" and col.number_kind:
+                entry.setdefault("number_kind", col.number_kind)
             fields.append(entry)
         return fields
 
@@ -209,6 +227,7 @@ def load_table(table_name: str) -> TableMeta:
     for col in raw.get("columns", []):
         col_name: str = col["name"]
         fk = col.get("foreign_key")
+        max_length = col.get("max_length")
         columns.append(
             ColumnMeta(
                 name=col_name,
@@ -218,7 +237,8 @@ def load_table(table_name: str) -> TableMeta:
                 is_pk=col_name in pk_cols,
                 is_identity=col.get("identity", False),
                 description=col.get("description", ""),
-                max_length=col.get("max_length"),
+                # ``max`` in the dictionary means the column has no limit
+                max_length=max_length if isinstance(max_length, int) else None,
                 fk_table=fk["table"] if fk else None,
                 is_computed="computed" in col,
             )

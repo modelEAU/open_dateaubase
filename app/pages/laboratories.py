@@ -21,6 +21,7 @@ from app.components.generic_crud import render_crud_page
 render_crud_page(
     shared=True,
     title="Laboratories",
+    table="Laboratory",
     pk_field="laboratory_id",
     form_fields=get_form_fields("laboratory"),
     list_fn=list_laboratories_lookup,

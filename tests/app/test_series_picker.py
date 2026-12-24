@@ -62,7 +62,6 @@ def test_create_form_inherits_filter_selection():
 
     _open_create_form(at)
 
-    assert _widget(at, "selectbox", "spkr_series_nc_camp").value == "Alpha"
     assert _widget(at, "selectbox", "spkr_series_nc_param").value == "TSS"
 
 
@@ -98,6 +97,30 @@ def test_created_series_is_visible_immediately():
     carried = at.session_state["spkr_series_created"]
     assert [s["analysis_series_id"] for s in carried] == [99]
     assert carried[0]["value_kind_id"] == 1
+
+
+@pytest.mark.parametrize("scopes", [("a", "b", "c"), (None, None, None)])
+def test_one_panels_series_never_show_up_in_another(scopes):
+    """Edit panel A, cancel, edit panel B, then create one: each starts from its own."""
+    at = AppTest.from_file(HARNESS, default_timeout=30)
+    at.session_state["_picker_ctx"] = {"value": [7], "_scope_key": scopes[0]}
+    _step(at)
+    next(b for b in at.button if b.label == "+ Add").click()
+    _step(at)
+    assert at.session_state["_picked"] == [7, 1]
+
+    at.session_state["_picker_ctx"] = {"value": [8], "_scope_key": scopes[1]}
+    assert _step(at).session_state["_picked"] == [8]
+    at.session_state["_picker_ctx"] = {"value": None, "_scope_key": scopes[2]}
+    assert _step(at).session_state["_picked"] == []
+
+
+def test_create_form_uses_lab_series_copy():
+    """F43 — user-facing copy says 'lab series', not internal 'AnalysisSeries'."""
+    at = _open_create_form(_run())
+    captions = [c.value for c in at.caption]
+    assert any("lab series" in c.lower() for c in captions)
+    assert all("AnalysisSeries" not in c for c in captions)
 
 
 if __name__ == "__main__":

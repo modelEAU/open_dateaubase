@@ -65,7 +65,7 @@ class CampaignContextOut(BaseModel):
 
 
 class CampaignOverviewOut(BaseModel):
-    """Read-only Campaign Story aggregate (see campaign_repository.get_campaign_overview)."""
+    """Read-only Campaign Report aggregate (see campaign_repository.get_campaign_overview)."""
 
     campaign: CampaignOut
     watershed: dict | None
@@ -127,6 +127,21 @@ class CampaignChannelOut(BaseModel):
     parameter_id: int | None
     unit_id: int | None
     value_kind_id: int
+    parameter_name: str | None
+    unit_name: str | None
+
+
+class CampaignLabSeriesOut(BaseModel):
+    """A lab series of the campaign: linked to it, or measured for it."""
+
+    analysis_series_id: int
+    name: str
+    parameter_name: str | None
+    unit_name: str | None
+    value_kind_id: int
+    sampling_point_name: str | None
+    laboratory_name: str | None
+    linked: bool
 
 
 class CampaignSamplingPointOut(BaseModel):

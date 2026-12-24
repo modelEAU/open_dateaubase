@@ -259,7 +259,7 @@ def get_equipment(equipment_id: int, conn=Depends(get_db, scope="function")):
 
 @router.get("/{equipment_id}/story", response_model=EquipmentStoryOut)
 def get_equipment_story(equipment_id: int, conn=Depends(get_db, scope="function")):
-    """Read-only Equipment Story aggregate: campaigns, location history, events,
+    """Read-only Equipment Report aggregate: campaigns, location history, events,
     streams produced, and annotations on those streams."""
     story = equipment_repository.get_equipment_story(conn, equipment_id)
     if story is None:

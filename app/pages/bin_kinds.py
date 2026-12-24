@@ -1,4 +1,4 @@
-"""Bin Modes — read-only vocabulary page."""
+"""Bin Kinds — read-only vocabulary page."""
 
 from __future__ import annotations
 
@@ -17,7 +17,8 @@ require_auth()
 
 render_crud_page(
     shared=True,
-    title="Bin Modes",
+    title="Bin Kinds",
+    table="BinKind",
     pk_field="bin_kind_id",
     form_fields=[
         {"name": "name", "type": "text", "required": True, "label": "Name", "help": "Bin mode name"},

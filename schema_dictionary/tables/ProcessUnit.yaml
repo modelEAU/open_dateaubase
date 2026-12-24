@@ -58,7 +58,7 @@ table:
     - name: Parent_ID
       logical_type: integer
       nullable: true
-      description: "Self-reference to the parent ProcessUnit, enabling an unlimited-depth tree"
+      description: "Self-reference to the parent ProcessUnit at the same site, enabling an unlimited-depth tree"
       foreign_key:
         table: ProcessUnit
         column: ProcessUnit_ID
@@ -73,10 +73,19 @@ table:
 
   primary_key: [ProcessUnit_ID]
 
+  foreign_keys:
+    - name: FK_ProcessUnit_ParentSite
+      columns: [Parent_ID, Site_ID]
+      ref_table: ProcessUnit
+      ref_columns: [ProcessUnit_ID, Site_ID]
+
   constraints:
     - type: unique
       columns: [Site_ID, Tag]
       name: UQ_ProcessUnit_SiteTag
+    - type: unique
+      columns: [ProcessUnit_ID, Site_ID]
+      name: UQ_ProcessUnit_Site
 
   indexes:
     - name: IX_ProcessUnit_OrgId

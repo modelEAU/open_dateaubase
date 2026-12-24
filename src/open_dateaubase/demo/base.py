@@ -289,7 +289,7 @@ def load_lab(client: DateaubaseClient, vocab: v.Vocabulary, plant: Plant) -> Non
     sp = plant.sampling_points
     mg_l = vocab.unit("mg/L")
 
-    def series(name: str, parameter: str, point: str, campaign: int, unit: int = mg_l, **extra: object) -> int:
+    def series(name: str, parameter: str, point: str, unit: int = mg_l, **extra: object) -> int:
         return client.lab.create_analysis_series(
             {
                 "name": name,
@@ -297,7 +297,6 @@ def load_lab(client: DateaubaseClient, vocab: v.Vocabulary, plant: Plant) -> Non
                 "sampling_point_id": sp[point],
                 "unit_id": unit,
                 "laboratory_id": plant.laboratory_id,
-                "campaign_id": campaign,
                 **extra,
             }
         )["analysis_series_id"]
@@ -311,20 +310,24 @@ def load_lab(client: DateaubaseClient, vocab: v.Vocabulary, plant: Plant) -> Non
         "Nitrate-N concentration",
     )
     panel_series = [
-        series("TEST_ TSS at Influent", tss, "influent", ops),
-        series("TEST_ COD at Influent", cod, "influent", ops),
-        series("TEST_ CODf at Influent", codf, "influent", ops),
-        series("TEST_ NH4-N at Influent", nh4, "influent", ops),
-        series("TEST_ TSS at Final effluent", tss, "final_effluent", ops),
-        series("TEST_ COD at Final effluent", cod, "final_effluent", ops),
-        series("TEST_ CODf at Final effluent", codf, "final_effluent", ops),
-        series("TEST_ NH4-N at Final effluent", nh4, "final_effluent", ops),
-        series("TEST_ NO3-N at Final effluent", no3, "final_effluent", exp),
+        series("TEST_ TSS at Influent", tss, "influent"),
+        series("TEST_ COD at Influent", cod, "influent"),
+        series("TEST_ CODf at Influent", codf, "influent"),
+        series("TEST_ NH4-N at Influent", nh4, "influent"),
+        series("TEST_ TSS at Final effluent", tss, "final_effluent"),
+        series("TEST_ COD at Final effluent", cod, "final_effluent"),
+        series("TEST_ CODf at Final effluent", codf, "final_effluent"),
+        series("TEST_ NH4-N at Final effluent", nh4, "final_effluent"),
+        series("TEST_ NO3-N at Final effluent", no3, "final_effluent"),
     ]
-    series("TEST_ TSS at Primary effluent", tss, "primary_effluent", exp)
-    series("TEST_ NH4-N at Anoxic zone outlet", nh4, "anoxic_outlet", exp)
-    series("TEST_ NO3-N at Anoxic zone outlet", no3, "anoxic_outlet", exp)
-    series("TEST_ NH4-N at Aerobic zone outlet", nh4, "aerobic_outlet", exp)
+    # Followed by the experiment before its first sample is analysed.
+    for planned in (
+        series("TEST_ TSS at Primary effluent", tss, "primary_effluent"),
+        series("TEST_ NH4-N at Anoxic zone outlet", nh4, "anoxic_outlet"),
+        series("TEST_ NO3-N at Anoxic zone outlet", no3, "anoxic_outlet"),
+        series("TEST_ NH4-N at Aerobic zone outlet", nh4, "aerobic_outlet"),
+    ):
+        client.campaigns.add_lab_series(exp, planned)
     client.lab.create_panel(
         {
             "name": "TEST_ WWTP Weekly Panel",
@@ -443,7 +446,6 @@ def _load_spectra(client, vocab: v.Vocabulary, plant: Plant, grab, measurement) 
             "unit_id": vocab.unit("AU"),
             "value_kind_id": v.VECTOR,
             "laboratory_id": plant.laboratory_id,
-            "campaign_id": exp,
             "binning_axis_id": uv_axis,
         }
     )
@@ -491,7 +493,6 @@ def _load_spectra(client, vocab: v.Vocabulary, plant: Plant, grab, measurement) 
             "unit_id": ru,
             "value_kind_id": v.MATRIX,
             "laboratory_id": plant.laboratory_id,
-            "campaign_id": exp,
             "row_axis_id": ex_axis,
             "col_axis_id": em_axis,
         }
@@ -542,7 +543,6 @@ def _load_spectra(client, vocab: v.Vocabulary, plant: Plant, grab, measurement) 
             "unit_id": percent,
             "value_kind_id": v.VECTOR,
             "laboratory_id": plant.laboratory_id,
-            "campaign_id": exp,
             "binning_axis_id": vicas_axis,
         }
     )
@@ -624,7 +624,6 @@ def _load_sludge_microscopy(client: DateaubaseClient, vocab: v.Vocabulary, plant
             "unit_id": dimensionless,
             "value_kind_id": v.IMAGE,
             "laboratory_id": plant.laboratory_id,
-            "campaign_id": campaign,
         }
     )["analysis_series_id"]
     client.lab.create_panel(
@@ -721,7 +720,6 @@ def load_provenance(client: DateaubaseClient, vocab: v.Vocabulary, plant: Plant)
             "sampling_point_id": sp,
             "unit_id": ntu,
             "laboratory_id": plant.laboratory_id,
-            "campaign_id": plant.campaign_ops_id,
         }
     )["analysis_series_id"]
     first = datetime(2026, 5, 5, 8, tzinfo=UTC)

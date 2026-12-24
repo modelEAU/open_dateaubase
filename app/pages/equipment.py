@@ -22,11 +22,14 @@ from app.api_client import (
 )
 from app.components.form_dialog import create_form_dialog, edit_form_dialog
 from app.components.form_specs import get_form_fields
-from app.components.id_format import humanize_id_columns
-
+from app.components.generic_crud import confirm_delete_dialog, display_order, selected_row
+from app.components.id_format import record_frame
+from app.components.problems import explain
+from app.components.schema_registry import describe_table
 
 
 st.title("Equipment")
+st.caption(describe_table("Equipment"))
 
 # Load equipment and models for dropdown
 try:
@@ -39,7 +42,7 @@ try:
         )
         models = list_equipment_models_lookup()
 except APIError as e:
-    st.error(f"Cannot load data: {e.message}")
+    st.error(explain(e, action="loaded"))
     st.stop()
 
 # Prepare model options for dropdown
@@ -67,36 +70,37 @@ def _equipment_fields() -> list[dict]:
 def handle_create_equipment(data: dict) -> bool:
     try:
         create_equipment(data)
-        st.success("Equipment created successfully!")
-        return True
     except APIError as e:
-        st.error(f"Failed to create equipment: {e.message}")
+        st.error(explain(e, action="created"))
         return False
+    st.toast("Equipment created.")
+    return True
 
 
 def handle_patch_equipment(equipment_id: int, data: dict) -> bool:
     try:
         patch_equipment(equipment_id, data)
-        st.success("Equipment updated successfully!")
-        return True
     except APIError as e:
-        st.error(f"Failed to update equipment: {e.message}")
+        st.error(explain(e, action="updated"))
         return False
+    st.toast("Equipment updated.")
+    return True
 
 
-def handle_delete_equipment(equipment_id: int) -> None:
+def handle_delete_equipment(equipment_id: int) -> bool:
     try:
         delete_equipment(equipment_id)
-        st.success("Equipment deleted successfully!")
-        st.rerun()
     except APIError as e:
-        st.error(f"Failed to delete equipment: {e.message}")
+        st.error(explain(e, action="deleted"))
+        return False
+    st.toast("Equipment deleted.")
+    return True
 
 
 # Action buttons
-col1, col2, col3 = st.columns([1, 1, 8])
-with col1:
-    if st.button("➕ New", type="primary"):
+actions = st.container(horizontal=True)
+with actions:
+    if st.button("New", type="primary"):
         create_form_dialog(
             fields=_equipment_fields(),
             on_submit=lambda data: handle_create_equipment(data),
@@ -108,27 +112,26 @@ if "selected_equipment_id" not in st.session_state:
     st.session_state.selected_equipment_id = None
 
 # Display table
+selected_item = None
 if equipment:
-    df = pd.DataFrame(equipment)
-    selected_indices = st.dataframe(
-        humanize_id_columns(df, pk_field="equipment_id"),
-        use_container_width=True,
+    df = pd.DataFrame(display_order(equipment, "equipment_id"))
+    selection = st.dataframe(
+        record_frame(df, pk_field="equipment_id"),
+        width="stretch",
+        hide_index=True,
         on_select="rerun",
         selection_mode="single-row",
     )
-    if selected_indices and selected_indices.get("selection", {}).get("rows"):
-        row_idx = selected_indices["selection"]["rows"][0]
-        st.session_state.selected_equipment_id = df.iloc[row_idx]["equipment_id"]
-        selected_item = equipment[row_idx]
-    else:
-        selected_item = None
-        st.session_state.selected_equipment_id = None
+    rows = (selection or {}).get("selection", {}).get("rows", [])
+    selected_item = selected_row(equipment, "equipment_id", rows)
+    st.session_state.selected_equipment_id = (
+        selected_item["equipment_id"] if selected_item else None
+    )
 else:
     st.info("No equipment found. Click 'New' to create one.")
-    selected_item = None
 
-with col2:
-    if st.button("✏️ Edit", disabled=selected_item is None):
+with actions:
+    if st.button("Edit", disabled=selected_item is None):
         if selected_item:
             edit_form_dialog(
                 item_data=selected_item,
@@ -139,13 +142,17 @@ with col2:
                 title=f"Edit Equipment: {selected_item.get('identifier', '')}",
             )
 
-with col3:
-    if st.button("🗑️ Delete", disabled=selected_item is None, type="secondary"):
+with actions:
+    if st.button("Delete", disabled=selected_item is None, type="secondary"):
         if selected_item:
-            handle_delete_equipment(selected_item["equipment_id"])
+            confirm_delete_dialog(
+                title="Equipment",
+                item_label=selected_item.get("identifier") or str(selected_item["equipment_id"]),
+                on_confirm=lambda: handle_delete_equipment(selected_item["equipment_id"]),
+            )
 
-# Deep-link the selected row into the Equipment Story report.
+# Deep-link the selected row into the Equipment Report.
 if selected_item:
-    if st.button("📖 View story", help="Open this equipment's lifetime story"):
+    if st.button("View report", help="Open this equipment's lifetime report"):
         st.session_state["equipment_story_target"] = selected_item["equipment_id"]
         st.switch_page("pages/equipment_story.py")

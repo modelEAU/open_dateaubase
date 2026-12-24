@@ -3,6 +3,8 @@ to a page the API will refuse them."""
 
 from __future__ import annotations
 
+import ast
+import re
 from pathlib import Path
 from unittest.mock import patch
 
@@ -71,6 +73,26 @@ def test_every_page_is_listed_once():
     assert len(listed) == len(set(listed))
 
 
+def _titles(file: str) -> set[str]:
+    """The literal titles a page file prints: ``st.title``, a CRUD page's ``title``, a runhead's ``h1``."""
+    found: set[str] = set()
+    for node in ast.walk(ast.parse((APP_DIR / "pages" / file).read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            found.update(re.findall(r"<h1>(.*?)</h1>", node.value))
+        elif isinstance(node, ast.Call):
+            name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+            args = node.args[:1] if name == "title" else []
+            if name == "render_crud_page":
+                args = [k.value for k in node.keywords if k.arg == "title"]
+            found.update(a.value for a in args if isinstance(a, ast.Constant) and isinstance(a.value, str))
+    return found
+
+
+@pytest.mark.parametrize("entry", navigation.all_pages(), ids=lambda p: p.file)
+def test_a_page_is_titled_as_the_sidebar_names_it(entry):
+    assert entry.title in _titles(entry.file)
+
+
 def test_every_catalogue_entry_has_a_dictionary_definition():
     undefined = [
         p.title
@@ -90,9 +112,28 @@ def test_admin_pages_are_offered_only_to_the_accounts_that_may_use_them():
     assert "browse_tables.py" in platform and "Audit_Log.py" not in platform
 
 
-def test_a_guest_is_offered_only_campaign_access():
-    assert _files(navigation.sidebar_for("guest", False)) == {"campaign_access.py"}
+def test_a_guest_is_offered_only_their_campaigns_pages():
+    guest_nav = navigation.sidebar_for("guest", False)
+    assert _files(guest_nav) == {
+        "campaign_story.py",
+        "equipment_story.py",
+        "campaign_data.py",
+        "campaign_access.py",
+    }
+    assert [p.title for p in guest_nav["Campaigns"]] == [
+        "Campaign Report",
+        "Equipment Report",
+        "Campaign Data",
+        "Campaign Access",
+    ]
     assert navigation.hidden_for("guest") == ()
+
+
+def test_story_pages_are_named_reports_and_key_pages_are_registered():
+    assert navigation.page("campaign_story.py").title == "Campaign Report"
+    assert navigation.page("equipment_story.py").title == "Equipment Report"
+    assert navigation.page("sampling_locations.py").title == "Sampling Locations"
+    assert navigation.page("Audit_Log.py").title == "Audit Log"
 
 
 @pytest.mark.parametrize("action", [*STAGE_ACTIONS.values(), ALL_DONE])
@@ -102,7 +143,13 @@ def test_every_next_action_leads_to_a_registered_page(action):
 
 def test_home_links_to_the_pages_it_names():
     at, _ = _home("member")
-    assert {"Insert Sensor Data", "Sampling Locations", "Catalogue", "Visualize Data"} <= _links(at)
+    assert {
+        "Insert Sensor Data",
+        "Sampling Locations",
+        "Catalogue",
+        "Visualize Data",
+        "Campaign Report",
+    } <= _links(at)
 
 
 def test_home_opens_on_the_latest_campaign_and_loads_it_once():
@@ -130,7 +177,12 @@ def test_a_guest_sees_their_campaigns_and_no_refused_request():
     assert asked == []
     shown = " ".join(m.value for m in at.markdown)
     assert "A first campaign" in shown and "Z latest campaign" in shown
-    assert _links(at) == {"See their sampling points and channels"}
+    assert _links(at) == {
+        "Campaign Report",
+        "Equipment Report",
+        "Read their measurements",
+        "See their sampling points and channels",
+    }
 
 
 def test_a_campaign_that_fails_to_load_is_reported_beside_the_links():
@@ -141,7 +193,7 @@ def test_a_campaign_that_fails_to_load_is_reported_beside_the_links():
 
 def test_every_page_carries_the_stylesheet_exactly_once():
     at, _ = _home("member")
-    assert sum("--bone:" in m.value for m in at.markdown) == 1
+    assert sum("--canvas:" in m.value for m in at.markdown) == 1
     calls = [f.name for f in (APP_DIR / "pages").glob("*.py") if "inject_css" in f.read_text(encoding="utf-8")]
     assert calls == []
 

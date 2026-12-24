@@ -152,7 +152,7 @@ class EquipmentModelProcedureOut(BaseModel):
 
 
 class EquipmentStoryOut(BaseModel):
-    """Read-only Equipment Story aggregate (see equipment_repository.get_equipment_story)."""
+    """Read-only Equipment Report aggregate (see equipment_repository.get_equipment_story)."""
 
     equipment: dict
     campaigns: list[dict]

@@ -1,4 +1,4 @@
-"""Sensor Data Ingest page with Scalar, Vector, Matrix, and Image tabs.
+"""Insert Sensor Data page with Scalar, Vector, Matrix, and Image tabs.
 
 Thin caller around the reusable blocks in
 ``app.components.ingest_shapes``. Lab ingest (Wave F3) reuses the same blocks
@@ -29,7 +29,6 @@ from app.api_client import (
     list_das_lookup,
     list_data_provenance_lookup,
     list_equipment_lookup,
-    list_operation_kinds_lookup,
     list_parameters_lookup,
     list_signal_interfaces_lookup,
     list_units_lookup,
@@ -40,9 +39,10 @@ from app.components.ingest_shapes import (
     scalar_ingest_block,
     vector_ingest_block,
 )
+from app.components.problems import explain
 
 
-st.title("Sensor Data Ingest")
+st.title("Insert Sensor Data")
 st.markdown(
     "Upload or paste timestamped sensor measurements. The channel is "
     "created automatically if it does not yet exist."
@@ -55,13 +55,12 @@ try:
             "parameters": list_parameters_lookup(),
             "units": list_units_lookup(),
             "provenance": list_data_provenance_lookup(),
-            "operation_kinds": list_operation_kinds_lookup(),
             "binning_axes": list_binning_axes_lookup(),
             "das": list_das_lookup(),
             "signal_interfaces": list_signal_interfaces_lookup(),
         }
 except APIError as e:
-    st.error(f"Cannot load lookup data: {e.message}")
+    st.error(explain(e, action="loaded"))
     st.stop()
 
 

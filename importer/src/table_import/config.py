@@ -3,7 +3,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Discriminator, model_validator
+from pydantic import BaseModel, Discriminator, Field, model_validator
 
 
 # ---------------------------------------------------------------------------
@@ -309,7 +309,12 @@ class PilEAUteSCADAStructure(BaseModel):
     server: str | None = None
     database: str | None = None
     credentials_path: str | None = None
-    float_table: str = "FloatTable_hedi"  # override for DBs that use "FloatTable"
+    # Override for DBs that use "FloatTable". It is written into the SQL text, so only a
+    # plain table name, optionally with its schema, is accepted.
+    float_table: str = Field(
+        default="FloatTable_hedi",
+        pattern=r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$",
+    )
     odbc_driver: str = "ODBC Driver 18 for SQL Server"  # must be installed where the importer runs
     encrypt: bool = True  # turn off only for a server too old for TLS 1.2
     trust_server_certificate: bool = False  # accept a self-signed certificate, unverified
@@ -401,3 +406,22 @@ class Config(BaseModel):
         Annotated[TaggedImageFolderConfig | TaglessImageFolderConfig, Discriminator("mode")]
     ] = []
     matrix_file_configs: list[TaggedMatrixFileConfig] = []
+
+
+def named_paths(configuration: Config) -> dict[str, list[str]]:
+    """The files and folders the importer reads, so that a deploy can let its account read them."""
+    kinds = {"directory_path": "data", "sqlite_path": "data", "credentials_path": "credentials"}
+    found: dict[str, set[str]] = {"data": set(), "credentials": set()}
+
+    def visit(value: object) -> None:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key in kinds and item:
+                    found[kinds[key]].add(item)
+                visit(item)
+        elif isinstance(value, list):
+            for item in value:
+                visit(item)
+
+    visit(configuration.model_dump())
+    return {kind: sorted(paths) for kind, paths in found.items()}

@@ -31,7 +31,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 st.markdown(
-    '<p style="color:#5E5E5F;max-width:70ch;margin:10px 0 14px">'
+    '<p style="color:var(--ink2);max-width:70ch;margin:10px 0 14px">'
     "Raw database contents, including the columns the edit pages deliberately hide. "
     "Nothing here can be changed; use the entity pages to correct data.</p>",
     unsafe_allow_html=True,
@@ -78,7 +78,7 @@ if meta is not None:
                     for c in meta.columns
                 ]
             ),
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
         )
 else:
@@ -114,4 +114,4 @@ try:
 except Exception:  # noqa: BLE001 — humanizing is a nicety, never a blocker
     pass
 
-st.dataframe(frame, use_container_width=True, hide_index=True)
+st.dataframe(frame, width="stretch", hide_index=True)

@@ -1,10 +1,12 @@
 """Every tracked importer config must load through the real Config model."""
 
+import json
 from pathlib import Path
 
 import pytest
 
 from open_dateaubase.demo.base import IMPORTER_INTERFACES
+from table_import.data_file import get_file_reader
 from table_import.import_script import read_config_from_file, read_configs_from_dir
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -21,6 +23,12 @@ def test_tracked_configs_are_found():
 @pytest.mark.parametrize("path", TRACKED, ids=lambda p: str(p.relative_to(REPO_ROOT)))
 def test_config_file_validates(path: Path):
     read_config_from_file(str(path))
+
+
+@pytest.mark.parametrize("path", TRACKED, ids=lambda p: str(p.relative_to(REPO_ROOT)))
+def test_config_file_names_a_file_reader(path: Path):
+    for source in read_config_from_file(str(path)).file_configs:
+        get_file_reader(source.file_reader_type or source.name)
 
 
 def test_config_dir_validates_as_merged_by_the_service():
@@ -61,3 +69,23 @@ def test_a_tagged_source_without_a_signal_interface_is_refused():
     }
     with pytest.raises(ValidationError, match="signal_interface_name"):
         Config(api_config={"api_url": "http://x"}, scada_sql_configs=[source])
+
+
+def test_the_paths_command_prints_what_a_configuration_names(tmp_path, monkeypatch, capsys):
+    from table_import.__main__ import cli
+
+    scada = {
+        "name": "plc",
+        "das_name": "das",
+        "signal_interface_name": "interface",
+        "scada_structure": {"timezone": "UTC", "server": "scada", "credentials_path": "C:/keys/scada.txt"},
+        "variables": [],
+    }
+    (tmp_path / "rodtox.yaml").write_text((CONFIGS / "wwtp_rodtox.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    (tmp_path / "scada.yaml").write_text(json.dumps({"scada_sql_configs": [scada]}), encoding="utf-8")
+    monkeypatch.setattr("sys.argv", ["table-import", "paths", "--config-dir", str(tmp_path)])
+    cli()
+    assert json.loads(capsys.readouterr().out) == {
+        "data": ["test_data/rodtox/DO", "test_data/rodtox/Temp"],
+        "credentials": ["C:/keys/scada.txt"],
+    }

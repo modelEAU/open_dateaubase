@@ -21,6 +21,7 @@ from app.components.generic_crud import render_crud_page
 render_crud_page(
     shared=True,
     title="Equipment Models",
+    table="EquipmentModel",
     pk_field="model_id",  # API uses model_id, not equipment_model_id
     form_fields=get_form_fields("equipment_model"),
     list_fn=list_equipment_models,

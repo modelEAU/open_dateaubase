@@ -133,7 +133,7 @@ def create_signal_interface_port(
             status_code=409,
             detail=(
                 f"A SignalInterfacePort with identifier {body.port_identifier!r} already exists "
-                f"in SignalInterface {body.signal_interface_id}. Database error: {exc}"
+                f"in SignalInterface {body.signal_interface_id}."
             ),
         ) from exc
 

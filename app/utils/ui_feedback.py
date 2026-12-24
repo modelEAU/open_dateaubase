@@ -4,24 +4,25 @@ from __future__ import annotations
 
 import streamlit as st
 
+from app.components.problems import explain
+
 
 def success(message: str) -> None:
-    st.success(message, icon="✅")
+    st.success(message)
 
 
 def error(message: str) -> None:
-    st.error(message, icon="❌")
+    st.error(message)
 
 
 def warning(message: str) -> None:
-    st.warning(message, icon="⚠️")
+    st.warning(message)
 
 
 def info(message: str) -> None:
-    st.info(message, icon="ℹ️")
+    st.info(message)
 
 
-def api_error(exc: Exception) -> None:
-    """Display a user-friendly message for an APIError."""
-    message = getattr(exc, "message", str(exc))
-    st.error(f"API error: {message}", icon="❌")
+def api_error(exc: Exception, *, action: str = "saved") -> None:
+    """Say in plain words what an APIError stopped; ``action`` as in ``explain``."""
+    st.error(explain(exc, action=action))

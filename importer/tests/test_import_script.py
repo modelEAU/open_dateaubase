@@ -5,7 +5,9 @@ from unittest.mock import MagicMock
 
 import pandas as pd
 
+from table_import import config
 from table_import.import_script import (
+    _ingest_vector_source,
     build_api_payload,
     ingest_via_api,
     unix_seconds_to_iso,
@@ -138,3 +140,36 @@ def test_ingest_via_api_tagless_calls_correct_method():
         signal_interface_name=None,
     )
     client.ingest_sensor_values.assert_not_called()
+
+
+def test_a_vector_source_sends_its_parent_tag(tmp_path):
+    source = config.TaggedVectorFileConfig.model_validate({
+        "name": "spectro",
+        "mode": "tagged",
+        "das_name": "das",
+        "signal_interface_name": "si",
+        "file_structure": {"extension": ".fp", "timezone": "UTC"},
+        "variables": [{
+            "name": "smoothed",
+            "tag": "ABS_SMOOTH",
+            "parent_tag": "ABS",
+            "parameter_name": "Absorbance",
+            "source_unit_name": "1/m",
+            "destination_unit_name": "1/m",
+            "directory_path": str(tmp_path),
+            "axis": {
+                "name": "wavelengths",
+                "unit_name": "nm",
+                "bin_mode": "nominal",
+                "bins": [{"source_column": "200", "nominal_value": 200.0}],
+            },
+        }],
+    })
+    client = MagicMock()
+    client.resolve_binning_axis.return_value = (5, False, [])
+    client.resolve_channel.return_value = (42, [])
+    client.get_last_timestamp.return_value = None
+
+    _ingest_vector_source(client, source, None, False)
+
+    assert client.resolve_channel.call_args.kwargs["parent_tag"] == "ABS"

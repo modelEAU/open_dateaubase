@@ -25,6 +25,7 @@ hands back connections without resetting session state.
 
 from __future__ import annotations
 
+import logging
 import time
 import urllib.parse
 from contextlib import contextmanager
@@ -40,6 +41,8 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from .config import settings
 from .dialect import PLATFORMS, Connection, Platform
+
+logger = logging.getLogger(__name__)
 
 pyodbc.pooling = False
 
@@ -170,10 +173,8 @@ def get_connection(org_id: int | None = None, user_id: int | None = None) -> Con
     try:
         conn = Connection(get_engine().connect(), platform())
     except SQLAlchemyError as exc:
-        raise HTTPException(
-            status_code=503,
-            detail=f"Cannot connect to database: {exc}",
-        ) from exc
+        logger.exception("Cannot connect to the database")
+        raise HTTPException(status_code=503, detail="Database unavailable.") from exc
     try:
         if org_id is not None:
             stamp_org(conn, org_id)

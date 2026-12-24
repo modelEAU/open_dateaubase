@@ -20,11 +20,13 @@ def get_analysis_series_timeseries(
     analysis_series_id: int,
     from_dt: datetime | None,
     to_dt: datetime | None,
+    campaign_id: int | None = None,
 ) -> dict:
     """Load lab AnalysisSeries context and dispatch to the correct value table.
 
     Timestamps are sample collection times (ADR 0002), so this reuses the same
-    payload reads as the sensor path via the analysis-series source filter."""
+    payload reads as the sensor path via the analysis-series source filter.
+    ``campaign_id`` keeps only the measurements that campaign has."""
     series = ingestion_repository.get_analysis_series_by_id(conn, analysis_series_id)
     if series is None:
         raise EntityNotFoundError(f"AnalysisSeries {analysis_series_id} not found.")
@@ -35,6 +37,7 @@ def get_analysis_series_timeseries(
         series.get("value_kind_id"),
         from_dt,
         to_dt,
+        campaign_id,
     )
 
     timestamps = [row["timestamp"] for row in data if row.get("timestamp")]

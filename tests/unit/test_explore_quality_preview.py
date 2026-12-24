@@ -1,52 +1,27 @@
-"""The quality-rewrite preview (F14) and the freshness span shown per stream.
-
-Pure helpers — no Streamlit runtime. ``_quality_preview_count`` reads the folio's
-loaded timeseries out of session state, so it is exercised with a stand-in.
-"""
+"""The count shown before a quality rewrite (F14) and the freshness span per stream."""
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-from unittest.mock import patch
+import numpy as np
 
+from app.components.explore_data import Points
 from app.pages import explore
 
 
-def _state(data):
-    return SimpleNamespace(session_state={"explore_data": data})
-
-
-def _payload(*timestamps: str) -> dict:
-    return {"data": [{"timestamp": ts, "value": 1.0} for ts in timestamps]}
+def _count(a: float, b: float) -> int:
+    t = np.array([10.0, 20.0, 30.0])
+    points = Points(t, t, np.ones(3, int), t.astype(int).tolist(), "mg/L")
+    return len(points.t[points.between(a, b)])
 
 
 def test_preview_counts_only_loaded_points_inside_the_window():
-    data = {
-        (5, "a", "b"): _payload(
-            "2026-05-01T00:00:00", "2026-05-02T00:00:00", "2026-05-09T00:00:00",
-        ),
-        (6, "a", "b"): _payload("2026-05-03T00:00:00"),
-    }
-    with patch.object(explore, "st", _state(data)):
-        n = explore._quality_preview_count(
-            [5, 6], "2026-05-01T00:00:00", "2026-05-05T00:00:00"
-        )
-    assert n == 3  # the 2026-05-09 point is outside the window
+    assert _count(5, 25) == 2
+    assert _count(10, 30) == 3, "both ends are included, as in the API"
 
 
-def test_preview_ignores_channels_that_are_not_selected():
-    data = {(5, "a", "b"): _payload("2026-05-02T00:00:00")}
-    with patch.object(explore, "st", _state(data)):
-        assert explore._quality_preview_count(
-            [99], "2026-05-01T00:00:00", "2026-05-05T00:00:00"
-        ) == 0
-
-
-def test_preview_is_zero_when_the_window_is_unusable():
-    data = {(5, "a", "b"): _payload("2026-05-02T00:00:00")}
-    with patch.object(explore, "st", _state(data)):
-        assert explore._quality_preview_count([5], None, "2026-05-05T00:00:00") == 0
-        assert explore._quality_preview_count([5], "2026-05-05T00:00:00", "2026-05-01T00:00:00") == 0
+def test_preview_is_zero_when_the_window_is_empty_or_backwards():
+    assert _count(11, 19) == 0
+    assert _count(30, 10) == 0
 
 
 def test_stream_span_reports_first_last_and_freshness_mark():

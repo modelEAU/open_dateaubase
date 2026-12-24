@@ -1,4 +1,4 @@
-"""Sample Types — managed via generic CRUD renderer."""
+"""Sample Kinds — managed via generic CRUD renderer."""
 
 from __future__ import annotations
 
@@ -20,7 +20,8 @@ from app.components.generic_crud import render_crud_page
 
 render_crud_page(
     shared=True,
-    title="Sample Types",
+    title="Sample Kinds",
+    table="SampleKind",
     pk_field="sample_kind_id",
     form_fields=get_form_fields("sample_kind"),
     list_fn=list_sample_kinds,

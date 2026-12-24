@@ -23,8 +23,7 @@ from app.api_client import (
 from app.components.form_specs import get_form_fields
 from app.components.generic_crud import render_crud_page
 from app.components.labels import ALL_LABEL
-
-st.set_page_config(page_title="Sampling Locations", layout="wide")
+from app.components.problems import explain
 
 # ---------------------------------------------------------------------------
 # Load reference data for filters and form dropdowns
@@ -33,7 +32,7 @@ st.set_page_config(page_title="Sampling Locations", layout="wide")
 try:
     sites_list = list_sites_lookup()
 except APIError as e:
-    st.error(f"Cannot load sites: {e.message}")
+    st.error(explain(e, action="loaded"))
     st.stop()
 
 site_options = {s["name"]: s["site_id"] for s in sites_list}
@@ -50,11 +49,14 @@ with col1:
 selected_site_id: int | None = site_options.get(selected_site_name)  # type: ignore[arg-type]
 
 try:
-    pu_candidates = list_process_units_lookup(site_id=selected_site_id)
-    pu_options_map = {f"{u['tag']} — {u['name']}": u["id"] for u in pu_candidates}
+    process_units = list_process_units_lookup()
 except APIError:
-    pu_candidates = []
-    pu_options_map = {}
+    process_units = []
+pu_options_map = {
+    f"{u['tag']} — {u['name']}": u["id"]
+    for u in process_units
+    if selected_site_id is None or u["site_id"] == selected_site_id
+}
 
 with col2:
     selected_pu_label = st.selectbox(
@@ -70,14 +72,21 @@ selected_pu_id: int | None = pu_options_map.get(selected_pu_label)  # type: igno
 # ---------------------------------------------------------------------------
 
 site_form_options = [{"id": s["site_id"], "label": s["name"]} for s in sites_list]
-pu_form_options = [{"id": u["id"], "label": f"{u['tag']} — {u['name']}"} for u in pu_candidates]
+pu_form_options = [
+    {"id": u["id"], "label": f"{u['tag']} — {u['name']}", "site_id": u["site_id"]} for u in process_units
+]
 
 # site_id names the parent in the create URL and cannot change afterwards; the rest are the
 # SamplingLocationIn contract, sourced from form_specs and wired to live options.
 _overlays = {
     "name": {"label": "Name", "help": 'e.g. "Inlet", "Outlet", "Effluent"'},
     "description": {"label": "Description"},
-    "process_unit_id": {"options": pu_form_options, "label": "Process Unit"},
+    "process_unit_id": {
+        "options": pu_form_options,
+        "within": "site_id",
+        "label": "Process Unit",
+        "help": "A process unit of the same site.",
+    },
     "latitude": {"label": "Latitude (WGS84)"},
     "longitude": {"label": "Longitude (WGS84)"},
 }
@@ -114,4 +123,5 @@ render_crud_page(
     update_fn=update_sampling_location,
     delete_fn=delete_sampling_location,
     label_field="name",
+    table="SamplingPoint",
 )

@@ -131,9 +131,13 @@ def test_only_own_datasets_can_be_shared_and_revoked():
     at.selectbox(key="ds_share_pick").select("Influent Q1").run()
     at.number_input(key="ds_share_org").set_value(2).run()
     at.button(key="ds_share").click().run()
+    mocks["share_dataset"].assert_not_called()
+    at.button(key="ds_share_confirm").click().run()
     mocks["share_dataset"].assert_called_once_with(5, 2)
     at.selectbox(key="ds_revoke_pick").select("Organization 2").run()
     at.button(key="ds_revoke").click().run()
+    mocks["unshare_dataset"].assert_not_called()
+    next(b for b in at.button if b.label == "Delete").click().run()
     mocks["unshare_dataset"].assert_called_once_with(5, 2)
 
 
@@ -147,12 +151,18 @@ def _campaign(user: dict = ADMIN, **extra):
         list_campaigns=[CAMPAIGN],
         list_campaign_sampling_points=[{"sampling_point_id": 1, "name": "Inlet", "site_id": 1, "site_name": "WWTP"}],
         list_campaign_channels=[],
+        list_campaign_lab_series=[],
+        list_analysis_series_lookup=[{"analysis_series_id": 6, "name": "COD at Inlet"}],
+        add_campaign_lab_series=None,
+        remove_campaign_lab_series=None,
         list_campaign_members=[{"user_id": 1, "email": "ada@x", "full_name": "Ada", "role": "admin"}],
         list_org_members=MEMBERS,
+        list_org_members_lookup=[{"user_id": m["user_id"], "full_name": m["full_name"], "role": m["role"]} for m in MEMBERS],
         list_channel_lookup=[{"channel_id": 3, "name": "COD-1"}],
         invite_campaign_guest={**INVITE, "role": "guest", "campaign_id": 8, "campaign_role": "viewer"},
         set_campaign_member=None,
         add_campaign_channel=None,
+        get_campaign_overview={"freshness": []},
     )
     base.update(extra)
     return _page("campaign_access.py", user, **base)
@@ -179,6 +189,32 @@ def test_campaign_admin_gives_a_role_and_adds_a_channel():
     mocks["add_campaign_channel"].assert_called_once_with(8, 3)
 
 
+def test_campaign_admin_links_and_unlinks_a_lab_series():
+    at, mocks = _campaign()
+    at.run()
+    at.selectbox(key="ca_add_series").select("COD at Inlet").run()
+    at.button(key="ca_link").click().run()
+    mocks["add_campaign_lab_series"].assert_called_once_with(8, 6)
+
+    at, mocks = _campaign(list_campaign_lab_series=[{"analysis_series_id": 6, "linked": True}])
+    at.run()
+    at.selectbox(key="ca_drop_series").select("COD at Inlet").run()
+    at.button(key="ca_unlink").click().run()
+    mocks["remove_campaign_lab_series"].assert_called_once_with(8, 6)
+
+
+def test_channels_guests_cannot_read_yet_are_pointed_out_and_added():
+    freshness = [{"stream_id": 3, "kind": "sensor"}, {"stream_id": 4, "kind": "sensor"}, {"stream_id": 9, "kind": "lab"}]
+    at, mocks = _campaign(
+        get_campaign_overview={"freshness": freshness},
+        list_campaign_channels=[{"channel_id": 4, "display_name": "pH-1"}],
+    )
+    at.run()
+    assert [w.value for w in at.warning if "COD-1" in w.value]
+    at.button(key="ca_add_unlisted").click().run()
+    mocks["add_campaign_channel"].assert_called_once_with(8, 3)
+
+
 def test_guest_sees_the_campaign_but_not_its_access_controls():
     from app.api_client import APIError
 
@@ -188,6 +224,36 @@ def test_guest_sees_the_campaign_but_not_its_access_controls():
     )
     at.run()
     assert not at.exception
-    assert len(at.dataframe) == 2  # sampling points and channels
+    assert len(at.dataframe) == 3  # sampling points, channels and lab series
     assert not [b for b in at.button if b.key == "ca_invite"]
     mocks["list_org_members"].assert_not_called()
+    mocks["list_org_members_lookup"].assert_not_called()
+
+
+def test_non_org_admin_campaign_admin_uses_member_name_picker():
+    member_user = {**ADMIN, "user_id": 2, "full_name": "Bo", "email": "bo@x", "role": "member"}
+    at, mocks = _campaign(member_user)
+    at.run()
+    assert not at.exception
+    mocks["list_org_members"].assert_not_called()
+    mocks["list_org_members_lookup"].assert_called_once()
+    assert len(at.number_input) == 0
+    picker = at.selectbox(key="ca_person")
+    assert "Ada (admin)" in picker.options
+    assert "Bo (member)" in picker.options
+    assert "read-only access in the web app" in at.selectbox(key="ca_role").help
+    picker.select("Ada (admin)").run()
+    at.selectbox(key="ca_role").select("editor").run()
+    at.button(key="ca_set").click().run()
+    mocks["set_campaign_member"].assert_called_once_with(8, 1, "editor")
+
+
+def test_campaign_access_explains_api_errors_in_plain_language():
+    from app.api_client import APIError
+
+    at, _ = _campaign(
+        invite_campaign_guest=MagicMock(side_effect=APIError(409, "Set the campaign's start date before inviting guests"))
+    )
+    at.run()
+    at.button(key="ca_invite").click().run()
+    assert any("Nothing was saved" in e.value and "start date" in e.value for e in at.error)

@@ -15,6 +15,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -28,6 +30,15 @@ jobs:
 
       - name: Install dependencies
         run: uv sync --frozen --all-extras
+
+      - name: Install Caddy, for the proxy's tests
+        env:
+          CADDY_VERSION: 2.11.9
+          CADDY_SHA256: 5b8cb7faf8726a2028ad96a66e54e6e81e8f361bc6175e5d22bbd997cc5177fb
+        run: |
+          curl -fsSL -o /tmp/caddy.tar.gz "https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_amd64.tar.gz"
+          echo "$CADDY_SHA256  /tmp/caddy.tar.gz" | sha256sum --check
+          sudo tar -xzf /tmp/caddy.tar.gz -C /usr/local/bin caddy
 
       - name: Run unit, contract, and app tests
         run: uv run pytest -m "not db and not tenancy and not browser and not postgres" --strict-markers --tb=short -q
@@ -54,6 +65,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -91,6 +104,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Install Microsoft ODBC Driver 18 for SQL Server
         run: |
@@ -146,6 +161,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -169,11 +186,16 @@ jobs:
       - name: Architectural import boundaries
         run: uv run lint-imports
 
+      - name: Workflow security (pinned actions, minimal permissions)
+        run: uv run zizmor --offline .github
+
   docs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -203,7 +225,7 @@ jobs:
             check: python -c "import api.main, pyodbc; assert 'ODBC Driver 18 for SQL Server' in pyodbc.drivers()"
           - image: app
             # Without .streamlit/ in the image, every page falls back to Streamlit's own look.
-            check: sh -c "streamlit config show | grep -F 'primaryColor = \"#B23A2E\"'"
+            check: sh -c "streamlit config show | grep -F 'primaryColor = \"#3617C7\"'"
           - image: docs
             check: mkdocs build --strict --site-dir /tmp/site
           - image: importer
@@ -211,6 +233,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Build the image
         run: docker build --file Dockerfile.${{ matrix.image }} --tag dateaubase-${{ matrix.image }} .
@@ -226,6 +250,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -241,6 +267,12 @@ jobs:
         run: |
           uv sync --frozen --all-extras
           uv run playwright install --with-deps chromium
+
+      # Before the stack: these start their own app, on synthetic data.
+      - name: Test the Explore graph in a browser
+        run: >-
+          uv run pytest tests/e2e/test_explore_drawing.py tests/e2e/test_explore_workspace.py
+          -m browser --strict-markers --tb=short -q
 
       - name: Start the development stack on a fresh volume
         run: |
@@ -260,6 +292,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -283,6 +317,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Deploy, check what it left on the machine, uninstall
         shell: pwsh
@@ -312,6 +348,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5

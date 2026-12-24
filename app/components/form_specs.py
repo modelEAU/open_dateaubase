@@ -79,11 +79,32 @@ def _dataset_fields() -> list[dict]:
     return fields
 
 
-def _explicit(fields: list[dict]) -> Callable[[], list[dict]]:
+def _explicit(table: str, fields: list[dict]) -> Callable[[], list[dict]]:
     """For entities whose API request schema diverges too far from the YAML to
     derive (renamed date fields, anchor-derived ids, non-column list inputs).
-    Field names are still verified against the request schema by the test."""
-    return lambda: [dict(f) for f in fields]
+    Field names are still verified against the request schema by the test.
+
+    What the dictionary says of the column (its definition, character limit and
+    number kind) is added to each field; ``column`` names the column when the API
+    calls it something else.
+    """
+
+    def build() -> list[dict]:
+        columns = {c.field: c for c in load_table(table).columns}
+        built = []
+        for field in fields:
+            entry = {k: v for k, v in field.items() if k != "column"}
+            col = columns.get(field.get("column", field["name"]))
+            if col is not None:
+                entry.setdefault("help", col.description)
+                if col.max_length:
+                    entry.setdefault("max_length", col.max_length)
+                if entry["type"] == "number" and col.number_kind:
+                    entry.setdefault("number_kind", col.number_kind)
+            built.append(entry)
+        return built
+
+    return build
 
 
 # entity slug -> builder returning a form_fields list whose names match the
@@ -126,52 +147,80 @@ FORM_FIELD_BUILDERS: dict[str, Callable[[], list[dict]]] = {
     # --- explicit: API schema diverges from YAML too far to derive -----------
     # CampaignIn renames the YAML *DateTime columns to start_date/end_date.
     "campaign": _explicit(
+        "Campaign",
         [
             {"name": "name", "type": "text", "required": True},
             {"name": "campaign_kind_id", "type": "select", "required": True},
             {"name": "description", "type": "textarea", "required": False},
-            {"name": "start_date", "type": "date", "required": False},
-            {"name": "end_date", "type": "date", "required": False},
+            {"name": "start_date", "column": "campaign_start_date_time", "type": "date", "required": False},
+            {"name": "end_date", "column": "campaign_end_date_time", "type": "date", "required": False},
             {"name": "responsible_person_id", "type": "select", "required": False},
-        ]
+        ],
     ),
     # SamplingLocationIn; site_id is a UI-only scope field added by the page.
     "sampling_location": _explicit(
+        "SamplingPoint",
         [
-            {"name": "name", "type": "text", "required": True},
+            {"name": "name", "column": "sampling_point", "type": "text", "required": True},
             {"name": "description", "type": "textarea", "required": False},
-            {"name": "latitude", "type": "number", "required": False},
-            {"name": "longitude", "type": "number", "required": False},
+            {
+                "name": "latitude",
+                "column": "latitude_wgs84",
+                "type": "number",
+                "number_kind": "float",
+                "required": False,
+            },
+            {
+                "name": "longitude",
+                "column": "longitude_wgs84",
+                "type": "number",
+                "number_kind": "float",
+                "required": False,
+            },
             {"name": "process_unit_id", "type": "select", "required": False},
-        ]
+        ],
     ),
     # AnnotationCreate minus observation_id (set server-side from the anchor;
     # the page collects the anchor via a UI-only channel_id field).
     "annotation": _explicit(
+        "Annotation",
         [
-            {"name": "annotation_type", "type": "text", "required": False},
+            {"name": "annotation_type", "column": "annotation_kind_id", "type": "text", "required": False},
             {"name": "start_time", "type": "datetime", "required": True},
             {"name": "end_time", "type": "datetime", "required": False},
             {"name": "title", "type": "text", "required": False},
             {"name": "comment", "type": "textarea", "required": False},
-            {"name": "campaign_id", "type": "number", "required": False},
+            {
+                "name": "campaign_id",
+                "type": "select",
+                "required": False,
+                "options_fn": "list_campaigns_lookup",
+            },
+            # An event has no name to list; a page that can describe one supplies ``options``.
             {"name": "event_id", "type": "number", "required": False},
-            {"name": "author_person_id", "type": "number", "required": False},
-        ]
+            {
+                "name": "author_person_id",
+                "type": "select",
+                "required": False,
+                "options_fn": "list_persons_lookup",
+            },
+        ],
     ),
     # ControlLoopCreateRequest (the loop entity itself; port/application dialogs
     # on the page are separate workflow actions with their own schemas).
     "control_loop": _explicit(
+        "ControlLoop",
         [
             {"name": "name", "type": "text", "required": True},
             {"name": "controller_kind_id", "type": "select", "required": True},
             {"name": "fallback_control_loop_id", "type": "number", "required": False},
             {"name": "algorithm_reference", "type": "text", "required": False},
             {"name": "description", "type": "textarea", "required": False},
-        ]
+        ],
     ),
     # LabPanelCreateRequest; series_ids is a non-column list driven by series_picker.
     "lab_panel": _explicit(
+        "LabPanel",
         [
             {"name": "name", "type": "text", "required": True},
             {"name": "description", "type": "textarea", "required": False},
@@ -181,7 +230,7 @@ FORM_FIELD_BUILDERS: dict[str, Callable[[], list[dict]]] = {
             {"name": "default_sample_kind_id", "type": "select", "required": False},
             {"name": "default_sample_material_kind_id", "type": "select", "required": False},
             {"name": "series_ids", "type": "multiselect", "required": True},
-        ]
+        ],
     ),
     # --- need exclude: YAML has columns the API won't accept ----------------
     # ParameterIn = {parameter, description, ontology_iri}; ValueKind_ID and the

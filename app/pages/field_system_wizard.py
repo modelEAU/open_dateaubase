@@ -1,9 +1,10 @@
-"""Field System Wizard — create Data Acquisition Systems, signal interfaces, equipment, and channels."""
+"""New Field System Wizard — create Data Acquisition Systems, signal interfaces, equipment, and channels."""
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
 
+import pandas as pd
 import streamlit as st
 
 from app.api_client import (
@@ -16,7 +17,6 @@ from app.api_client import (
     list_das_kinds,
     list_equipment_lookup,
     list_equipment_models_lookup,
-    list_operation_kinds_lookup,
     list_parameters_lookup,
     list_units_lookup,
     register_equipment_at_interface,
@@ -24,7 +24,8 @@ from app.api_client import (
 from app.components.kind_select import kind_options
 from app.components.labels import NONE_LABEL
 from app.components.param_unit import unit_select
-from app.components.schema_registry import describe
+from app.components.problems import explain
+from app.components.schema_registry import describe, max_length
 from app.components.wizard_helpers import (
     clear_wizard,
     nav,
@@ -33,6 +34,7 @@ from app.components.wizard_helpers import (
     resolve_id,
     restore_snapshot,
 )
+from app.navigation import page
 
 _WIZ = "fs_wiz"
 
@@ -83,12 +85,11 @@ def _load_lookups() -> dict | None:
             "equipment": list_equipment_lookup(),
             "equipment_models": list_equipment_models_lookup(),
             "parameters": list_parameters_lookup(),
-            "operation_kinds": list_operation_kinds_lookup(),
             "das_kinds": list_das_kinds(),
             "units": list_units_lookup(),
         }
     except APIError as e:
-        st.error(f"Failed to load lookup data: {e.message}")
+        st.error(explain(e, action="loaded"))
         return None
 
 
@@ -120,6 +121,7 @@ def _step_das(lookups: dict) -> None:
     st.text_input(
         "Data Acquisition System name *",
         key=f"{_WIZ}_s0_name",
+        max_chars=max_length("DataAcquisitionSystem", "Name"),
         help=describe("DataAcquisitionSystem", "Name"),
     )
 
@@ -141,6 +143,7 @@ def _step_das(lookups: dict) -> None:
     st.text_area(
         "Description (optional)",
         key=f"{_WIZ}_s0_description",
+        max_chars=max_length("DataAcquisitionSystem", "Description") or 2000,
         help=describe("DataAcquisitionSystem", "Description"),
     )
 
@@ -150,6 +153,12 @@ def _step_das(lookups: dict) -> None:
             errors.append("DAS name is required.")
         return errors
 
+    is_dirty = bool(
+        (st.session_state.get(f"{_WIZ}_s0_name") or "").strip()
+        or (st.session_state.get(f"{_WIZ}_s0_description") or "").strip()
+        or st.session_state.get(f"{_WIZ}_s0_kind_id") is not None
+    )
+
     nav(
         wiz_id=_WIZ,
         step=0,
@@ -157,6 +166,7 @@ def _step_das(lookups: dict) -> None:
         step_prefixes=_STEP_PREFIXES,
         on_next=on_next,
         on_cancel=_cancel,
+        is_dirty=is_dirty,
     )
 
 
@@ -183,11 +193,19 @@ def _step_signal_interfaces(lookups: dict) -> None:  # lookups unused; consisten
         st.rerun()
 
     for si_id in list(si_ids):
-        label = st.session_state.get(f"{_WIZ}_si_{si_id}_name") or f"Signal Interface {si_id + 1}"
-        with st.expander(label, expanded=True):
+        si_name = (st.session_state.get(f"{_WIZ}_si_{si_id}_name") or "").strip()
+        is_complete = bool(si_name)
+        mfr = (st.session_state.get(f"{_WIZ}_si_{si_id}_manufacturer") or "").strip()
+        mdl = (st.session_state.get(f"{_WIZ}_si_{si_id}_model_name") or "").strip()
+        meta = " ".join(p for p in (mfr, mdl) if p)
+        label = (
+            f"{si_name} ({meta})" if si_name and meta else (si_name or f"Signal Interface {si_id + 1}")
+        )
+        with st.expander(label, expanded=not is_complete):
             st.text_input(
                 "Name *",
                 key=f"{_WIZ}_si_{si_id}_name",
+                max_chars=max_length("SignalInterface", "Name"),
                 help=describe("SignalInterface", "Name"),
             )
             show_advanced = st.checkbox(
@@ -204,18 +222,21 @@ def _step_signal_interfaces(lookups: dict) -> None:  # lookups unused; consisten
                     st.text_input(
                         "Manufacturer",
                         key=f"{_WIZ}_si_{si_id}_manufacturer",
+                        max_chars=max_length("SignalInterface", "Manufacturer"),
                         help=describe("SignalInterface", "Manufacturer"),
                     )
                 with col_model:
                     st.text_input(
                         "Model",
                         key=f"{_WIZ}_si_{si_id}_model_name",
+                        max_chars=max_length("SignalInterface", "Model"),
                         help=describe("SignalInterface", "Model"),
                     )
                 with col_serial:
                     st.text_input(
                         "Serial number",
                         key=f"{_WIZ}_si_{si_id}_serial",
+                        max_chars=max_length("SignalInterface", "SerialNumber"),
                         help=describe("SignalInterface", "SerialNumber"),
                     )
             if st.button("Remove", key=f"{_WIZ}_si_{si_id}_remove_btn"):
@@ -252,13 +273,29 @@ def _equipment_errors(si_ids: list[int]) -> list[str]:
             where = f"Signal Interface {si_id + 1}, equipment {eq_id + 1}"
             if not (st.session_state.get(f"{prefix}_identifier") or "").strip():
                 errors.append(f"{where}: identifier is required.")
-            if st.session_state.get(f"{prefix}_model", "(new model)") != "(new model)":
+            if st.session_state.get(f"{prefix}_model", NONE_LABEL) != "(new model)":
                 continue
             mfr = (st.session_state.get(f"{prefix}_model_manufacturer") or "").strip()
             mname = (st.session_state.get(f"{prefix}_model_name") or "").strip()
             if (mfr or mname) and not (mfr and mname):
                 errors.append(f"{where}: a new model needs both manufacturer and model name.")
     return errors
+
+
+def _equipment_card_complete(prefix: str) -> bool:
+    """Return True when an equipment card has all required fields filled."""
+    mode = st.session_state.get(f"{prefix}_mode", "Existing")
+    if mode == "Existing":
+        return bool(st.session_state.get(f"{prefix}_existing"))
+    ident = (st.session_state.get(f"{prefix}_identifier") or "").strip()
+    if not ident:
+        return False
+    if st.session_state.get(f"{prefix}_model", NONE_LABEL) == "(new model)":
+        mfr = (st.session_state.get(f"{prefix}_model_manufacturer") or "").strip()
+        mname = (st.session_state.get(f"{prefix}_model_name") or "").strip()
+        if (mfr or mname) and not (mfr and mname):
+            return False
+    return True
 
 
 def _step_equipment(lookups: dict) -> None:
@@ -273,13 +310,13 @@ def _step_equipment(lookups: dict) -> None:
         {"id": m["model_id"], "label": _model_label(m)}
         for m in lookups["equipment_models"]
     ]
-    model_labels = ["(new model)"] + [o["label"] for o in model_opts]
+    model_labels = [NONE_LABEL] + [o["label"] for o in model_opts] + ["(new model)"]
 
     si_ids: list[int] = st.session_state.get(f"{_WIZ}_si_ids", [])
 
     st.info(
         "Wire existing or new equipment to each signal interface (optional). "
-        "New equipment needs an identifier; a new model needs a manufacturer and a name."
+        "New equipment requires an identifier; select an existing model, leave unset, or define a new model."
     )
 
     for si_id in si_ids:
@@ -300,15 +337,28 @@ def _step_equipment(lookups: dict) -> None:
             st.rerun()
 
         for eq_id in list(eq_ids):
-            eq_label = (
-                st.session_state.get(f"{_WIZ}_eq_{si_id}_{eq_id}_identifier")
-                or f"Equipment {eq_id + 1}"
-            )
-            with st.expander(eq_label, expanded=True):
+            prefix = f"{_WIZ}_eq_{si_id}_{eq_id}"
+            mode_val = st.session_state.get(f"{prefix}_mode", "Existing")
+            if mode_val == "Existing":
+                existing_val = st.session_state.get(f"{prefix}_existing")
+                eq_label = f"{existing_val} (existing)" if existing_val else f"Equipment {eq_id + 1}"
+            else:
+                ident_val = (st.session_state.get(f"{prefix}_identifier") or "").strip()
+                mdl_val = st.session_state.get(f"{prefix}_model", NONE_LABEL)
+                if ident_val:
+                    eq_label = (
+                        f"{ident_val} ({mdl_val})"
+                        if mdl_val and mdl_val not in (NONE_LABEL, "(new model)")
+                        else f"{ident_val} (new)"
+                    )
+                else:
+                    eq_label = f"Equipment {eq_id + 1}"
+            is_complete = _equipment_card_complete(prefix)
+            with st.expander(eq_label, expanded=not is_complete):
                 mode = st.radio(
                     "Equipment",
                     ["Existing", "New"],
-                    key=f"{_WIZ}_eq_{si_id}_{eq_id}_mode",
+                    key=f"{prefix}_mode",
                     horizontal=True,
                     help=(
                         "Existing wires an instrument already in the database to this "
@@ -320,44 +370,48 @@ def _step_equipment(lookups: dict) -> None:
                         st.selectbox(
                             "Select equipment",
                             eq_labels,
-                            key=f"{_WIZ}_eq_{si_id}_{eq_id}_existing",
+                            key=f"{prefix}_existing",
                             help=describe("EquipmentWiringHistory", "Equipment_ID"),
                         )
                     else:
                         st.info("No equipment found. Switch to New to create one.")
                 else:
                     st.text_input(
-                        "Identifier",
-                        key=f"{_WIZ}_eq_{si_id}_{eq_id}_identifier",
+                        "Identifier *",
+                        key=f"{prefix}_identifier",
+                        max_chars=max_length("Equipment", "Identifier"),
                         help=describe("Equipment", "Identifier"),
                     )
                     st.text_input(
                         "Serial number",
-                        key=f"{_WIZ}_eq_{si_id}_{eq_id}_serial",
+                        key=f"{prefix}_serial",
+                        max_chars=max_length("Equipment", "SerialNumber"),
                         help=describe("Equipment", "SerialNumber"),
                     )
                     st.selectbox(
                         "Model",
                         model_labels,
-                        key=f"{_WIZ}_eq_{si_id}_{eq_id}_model",
+                        key=f"{prefix}_model",
                         help=describe("Equipment", "EquipmentModel_ID"),
                     )
-                    if st.session_state.get(f"{_WIZ}_eq_{si_id}_{eq_id}_model") == "(new model)":
+                    if st.session_state.get(f"{prefix}_model") == "(new model)":
                         col_mfr, col_mname = st.columns(2)
                         with col_mfr:
                             st.text_input(
                                 "Manufacturer",
-                                key=f"{_WIZ}_eq_{si_id}_{eq_id}_model_manufacturer",
+                                key=f"{prefix}_model_manufacturer",
+                                max_chars=max_length("EquipmentModel", "Manufacturer"),
                                 help=describe("EquipmentModel", "Manufacturer"),
                             )
                         with col_mname:
                             st.text_input(
                                 "Model name",
-                                key=f"{_WIZ}_eq_{si_id}_{eq_id}_model_name",
+                                key=f"{prefix}_model_name",
+                                max_chars=max_length("EquipmentModel", "EquipmentModel"),
                                 help=describe("EquipmentModel", "EquipmentModel"),
                             )
 
-                if st.button("Remove", key=f"{_WIZ}_eq_{si_id}_{eq_id}_remove_btn"):
+                if st.button("Remove", key=f"{prefix}_remove_btn"):
                     st.session_state[f"{_WIZ}_eq_{si_id}_ids"].remove(eq_id)
                     st.rerun()
 
@@ -379,11 +433,6 @@ def _step_channels(lookups: dict) -> None:
         for p in lookups["parameters"]
     ]
     param_labels = [NONE_LABEL] + [o["label"] for o in param_opts]
-    proc_opts = [
-        {"id": p["operation_kind_id"], "label": p["name"]}
-        for p in lookups["operation_kinds"]
-    ]
-    proc_labels = [NONE_LABEL] + [o["label"] for o in proc_opts]
     vt_labels = [NONE_LABEL] + [o["label"] for o in _VALUE_TYPES]
 
     si_ids: list[int] = st.session_state.get(f"{_WIZ}_si_ids", [])
@@ -400,6 +449,22 @@ def _step_channels(lookups: dict) -> None:
 
         ch_ids: list[int] = st.session_state[f"{_WIZ}_ch_{si_id}_ids"]
 
+        # Compact summary table of configured channels so long lists stay scannable
+        summary_rows = []
+        for ch_id in ch_ids:
+            tag_val = (st.session_state.get(f"{_WIZ}_ch_{si_id}_{ch_id}_tag") or "").strip()
+            if tag_val:
+                summary_rows.append(
+                    {
+                        "Tag name": tag_val,
+                        "Parameter": st.session_state.get(f"{_WIZ}_ch_{si_id}_{ch_id}_parameter") or NONE_LABEL,
+                        "Value type": st.session_state.get(f"{_WIZ}_ch_{si_id}_{ch_id}_value_type") or NONE_LABEL,
+                        "Unit": st.session_state.get(f"{_WIZ}_ch_{si_id}_{ch_id}_unit") or NONE_LABEL,
+                    }
+                )
+        if summary_rows:
+            st.dataframe(pd.DataFrame(summary_rows), hide_index=True, width="stretch")
+
         if st.button(f"+ Add Channel to {si_name}", key=f"{_WIZ}_ch_{si_id}_add_btn"):
             nid = st.session_state[f"{_WIZ}_ch_{si_id}_next_id"]
             st.session_state[f"{_WIZ}_ch_{si_id}_ids"].append(nid)
@@ -407,13 +472,22 @@ def _step_channels(lookups: dict) -> None:
             st.rerun()
 
         for ch_id in list(ch_ids):
-            tag = st.session_state.get(f"{_WIZ}_ch_{si_id}_{ch_id}_tag") or f"Channel {ch_id + 1}"
-            with st.expander(tag, expanded=True):
+            tag_val = (st.session_state.get(f"{_WIZ}_ch_{si_id}_{ch_id}_tag") or "").strip()
+            param_val = st.session_state.get(f"{_WIZ}_ch_{si_id}_{ch_id}_parameter") or NONE_LABEL
+            if tag_val:
+                card_label = (
+                    f"{tag_val} — {param_val}" if param_val != NONE_LABEL else tag_val
+                )
+            else:
+                card_label = f"Channel {ch_id + 1}"
+            is_complete = bool(tag_val)
+            with st.expander(card_label, expanded=not is_complete):
                 col_tag, col_param = st.columns(2)
                 with col_tag:
                     st.text_input(
                         "Tag name *",
                         key=f"{_WIZ}_ch_{si_id}_{ch_id}_tag",
+                        max_chars=max_length("Channel", "TagName"),
                         help=describe("Channel", "TagName"),
                     )
                 with col_param:
@@ -423,25 +497,6 @@ def _step_channels(lookups: dict) -> None:
                         key=f"{_WIZ}_ch_{si_id}_{ch_id}_parameter",
                         help=describe("Channel", "Parameter_ID"),
                     )
-                col_vt, col_proc = st.columns(2)
-                with col_vt:
-                    st.selectbox(
-                        "Value type",
-                        vt_labels,
-                        key=f"{_WIZ}_ch_{si_id}_{ch_id}_value_type",
-                        help=describe("Channel", "ValueKind_ID"),
-                    )
-                with col_proc:
-                    st.selectbox(
-                        "Processing",
-                        proc_labels,
-                        key=f"{_WIZ}_ch_{si_id}_{ch_id}_processing",
-                        help=(
-                            "Informational only: notes what the interface already does to "
-                            "this tag. The channel is created without it — processing "
-                            "lineage is recorded later, in the lineage step."
-                        ),
-                    )
                 selected_param_label = st.session_state.get(
                     f"{_WIZ}_ch_{si_id}_{ch_id}_parameter"
                 )
@@ -450,13 +505,22 @@ def _step_channels(lookups: dict) -> None:
                     if selected_param_label and selected_param_label != NONE_LABEL
                     else None
                 )
-                selected_unit_id = unit_select(
-                    "Unit",
-                    parameter_id=selected_param_id,
-                    all_units=lookups.get("units", []),
-                    key=f"{_WIZ}_ch_{si_id}_{ch_id}_unit",
-                    help=describe("Channel", "Unit_ID"),
-                )
+                col_vt, col_unit = st.columns(2)
+                with col_vt:
+                    st.selectbox(
+                        "Value type",
+                        vt_labels,
+                        key=f"{_WIZ}_ch_{si_id}_{ch_id}_value_type",
+                        help=describe("Channel", "ValueKind_ID"),
+                    )
+                with col_unit:
+                    selected_unit_id = unit_select(
+                        "Unit",
+                        parameter_id=selected_param_id,
+                        all_units=lookups.get("units", []),
+                        key=f"{_WIZ}_ch_{si_id}_{ch_id}_unit",
+                        help=describe("Channel", "Unit_ID"),
+                    )
                 st.session_state[f"{_WIZ}_ch_{si_id}_{ch_id}_unit_id"] = selected_unit_id
                 if st.button("Remove", key=f"{_WIZ}_ch_{si_id}_{ch_id}_remove_btn"):
                     st.session_state[f"{_WIZ}_ch_{si_id}_ids"].remove(ch_id)
@@ -533,6 +597,8 @@ def _step_review(lookups: dict) -> None:
         on_next=on_next,
         on_cancel=_cancel,
         next_label="Confirm & Create",
+        show_spinner=True,
+        spinner_text="Creating field system…",
     )
 
 
@@ -543,6 +609,11 @@ def _step_summary(lookups: dict) -> None:
         created=st.session_state.get(f"_{_WIZ}_created", []),
         errors=st.session_state.get(f"_{_WIZ}_errors", []),
         on_restart=lambda: clear_wizard(_WIZ),
+        next_links=[
+            (page("equipment.py").path, "View Equipment"),
+            (page("channels.py").path, "View Channels"),
+            (page("campaign_wizard_page.py").path, "Next: New Campaign Wizard"),
+        ],
     )
 
 
@@ -583,7 +654,7 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
         das_id: int = das["das_id"]
         created.append({"label": f"DAS: {das.get('name', '')}", "detail": f"id={das_id}"})
     except APIError as e:
-        errors.append(f"DAS creation failed: {e.message}")
+        errors.append(f"DAS: {explain(e, action='created')}")
         return created, errors
 
     # 2. Create signal interfaces
@@ -602,7 +673,7 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
             si_id_map[si_wiz_id] = si["signal_interface_id"]
             created.append({"label": f"Signal interface: {si_name}", "detail": f"id={si['signal_interface_id']}"})
         except APIError as e:
-            errors.append(f"Signal interface '{si_name}': {e.message}")
+            errors.append(f"Signal interface '{si_name}': {explain(e, action='created')}")
             continue
 
         actual_si_id = si_id_map[si_wiz_id]
@@ -617,7 +688,7 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
                 actual_eq_id = resolve_id(existing_label, eq_opts)
             else:
                 # Resolve or create model
-                model_label = st.session_state.get(f"{_WIZ}_eq_{si_wiz_id}_{eq_wiz_id}_model") or "(new model)"
+                model_label = st.session_state.get(f"{_WIZ}_eq_{si_wiz_id}_{eq_wiz_id}_model") or NONE_LABEL
                 resolved_model_id: int | None = None
                 if model_label == "(new model)":
                     mfr = (st.session_state.get(f"{_WIZ}_eq_{si_wiz_id}_{eq_wiz_id}_model_manufacturer") or "").strip()
@@ -629,9 +700,9 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
                             )
                             resolved_model_id = new_model["model_id"]
                         except APIError as e:
-                            errors.append(f"Equipment model: {e.message}")
+                            errors.append(f"Equipment model: {explain(e, action='created')}")
                             continue
-                else:
+                elif model_label != NONE_LABEL:
                     resolved_model_id = resolve_id(model_label, model_opts)
 
                 try:
@@ -645,7 +716,7 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
                     actual_eq_id = eq["equipment_id"]
                     created.append({"label": f"Equipment: {eq.get('identifier') or actual_eq_id}", "detail": f"id={actual_eq_id}"})
                 except APIError as e:
-                    errors.append(f"Equipment creation failed: {e.message}")
+                    errors.append(f"Equipment: {explain(e, action='created')}")
                     continue
 
             if actual_eq_id is not None:
@@ -658,7 +729,7 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
                         },
                     )
                 except APIError as e:
-                    errors.append(f"Equipment wiring failed: {e.message}")
+                    errors.append(f"Equipment wiring: {explain(e, action='saved')}")
 
         # 4. Create channels for this SI
         for ch_wiz_id in st.session_state.get(f"{_WIZ}_ch_{si_wiz_id}_ids", []):
@@ -685,8 +756,6 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
                         (u["unit_id"] for u in lookups.get("units", []) if u.get("unit") == unit_name),
                         None,
                     )
-            # Channel identity does not carry an operation kind (set later via
-            # the lineage/processing step); the selector here is informational.
             try:
                 ch = create_channel(
                     {
@@ -700,7 +769,7 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
                 ch_id = ch.get("channel_id") if isinstance(ch, dict) else None
                 created.append({"label": f"Channel: {tag}", "detail": f"id={ch_id}" if ch_id else None})
             except APIError as e:
-                errors.append(f"Channel '{tag}': {e.message}")
+                errors.append(f"Channel '{tag}': {explain(e, action='created')}")
 
     return created, errors
 
@@ -711,7 +780,7 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
 
 
 def main() -> None:
-    st.title("📡 Field System Wizard")
+    st.title("New Field System Wizard")
     _init()
 
     with st.spinner("Loading lookup data…"):

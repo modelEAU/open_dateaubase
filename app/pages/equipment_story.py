@@ -1,8 +1,9 @@
-"""Equipment Story — a read-only lifetime view of one piece of equipment.
+"""Equipment Report — a read-only lifetime view of one piece of equipment.
 
 Tracks a sensor through its whole life: the campaigns it joined, everywhere it
 has been installed, every lifecycle event, the streams it produced, and the
 annotations on those streams. The merged chronological timeline is the spine.
+Guests see a campaign-scoped report for equipment deployed in their campaigns.
 """
 
 from __future__ import annotations
@@ -21,11 +22,17 @@ import streamlit as st
 from open_dateaubase.calibration import analysis
 from app.api_client import (
     APIError,
+    get_campaign_equipment_report,
     get_channel_calibration_history,
     get_equipment_story,
+    list_campaign_equipment,
+    list_campaigns,
     list_equipment_lookup,
 )
+from app.auth import org_role
 from app.components import entity_story as story
+from app.components.moments import day
+from app.components.problems import explain
 
 
 def _short_date(v) -> str:
@@ -51,13 +58,13 @@ def _build_timeline(s: dict) -> list[dict]:
 
     for ev in s["events"]:
         name = (ev.get("kind") or "Event").lower()
-        kind = "bad" if any(w in name for w in ("fail", "fault", "broke")) else "warn"
+        kind = "bad" if any(w in name for w in ("fail", "fault", "broke")) else ""
         when = _short_date(ev.get("start"))
         if not ev.get("instantaneous") and ev.get("end"):
             when += f" → {_short_date(ev['end'])}"
         items.append((_sort_key(ev.get("start")), {
             "when": when, "title": ev.get("kind") or "Event",
-            "desc": ev.get("notes") or "", "kind": kind, "tag": "Event",
+            "desc": ev.get("notes") or "", "kind": kind,
         }))
 
     for loc in s["location_history"]:
@@ -206,55 +213,102 @@ def _render_calibration_details(
 
 
 story.inject()
-st.markdown("## Equipment Story")
+st.title("Equipment Report")
 
-try:
-    equipment = list_equipment_lookup()
-except APIError as exc:
-    st.error(f"Could not load equipment: {exc.message}")
-    st.stop()
+_is_guest = org_role() == "guest"
 
-if not equipment:
-    st.info("No equipment yet. Add some in the Equipment page.")
-    st.stop()
+if _is_guest:
+    try:
+        campaigns = list_campaigns()
+    except APIError as exc:
+        st.error(explain(exc, action="loaded"))
+        st.stop()
 
-labels = {e["equipment_id"]: e.get("identifier") or f"Equipment {e['equipment_id']}" for e in equipment}
-# Allow the Equipment CRUD page to deep-link a selection.
-_target = st.session_state.pop("equipment_story_target", None)
-if _target in labels:
-    st.session_state["equipment_story_pick"] = _target
-eid = st.selectbox(
-    "Equipment",
-    options=list(labels),
-    format_func=lambda i: labels[i],
-    key="equipment_story_pick",
-    help="Which piece of equipment to tell the story of.",
-)
-if eid is None:
-    st.stop()
+    if not campaigns:
+        st.info("No campaigns to show.")
+        st.stop()
 
-try:
-    s = get_equipment_story(eid)
-except APIError as exc:
-    st.error(f"Could not load equipment story: {exc.message}")
-    st.stop()
+    camp_labels = {c["campaign_id"]: c["name"] for c in campaigns}
+    cid = st.selectbox(
+        "Campaign",
+        options=list(camp_labels),
+        format_func=lambda i: camp_labels[i],
+        key="equipment_report_campaign",
+        help="Guests see equipment deployed in the campaigns they hold a role in.",
+    )
+    if cid is None:
+        st.stop()
+
+    try:
+        equipment = list_campaign_equipment(cid)
+    except APIError as exc:
+        st.error(explain(exc, action="loaded"))
+        st.stop()
+
+    if not equipment:
+        st.info("No equipment deployed in this campaign.")
+        st.stop()
+
+    labels = {e["equipment_id"]: e.get("identifier") or f"Equipment {e['equipment_id']}" for e in equipment}
+    eid = st.selectbox(
+        "Equipment",
+        options=list(labels),
+        format_func=lambda i: labels[i],
+        key="equipment_story_pick",
+        help="Which piece of equipment to report on.",
+    )
+    if eid is None:
+        st.stop()
+
+    try:
+        s = get_campaign_equipment_report(cid, eid)
+    except APIError as exc:
+        st.error(explain(exc, action="loaded"))
+        st.stop()
+else:
+    try:
+        equipment = list_equipment_lookup()
+    except APIError as exc:
+        st.error(explain(exc, action="loaded"))
+        st.stop()
+
+    if not equipment:
+        st.info("No equipment yet. Add some in the Equipment page.")
+        st.stop()
+
+    labels = {e["equipment_id"]: e.get("identifier") or f"Equipment {e['equipment_id']}" for e in equipment}
+    # Allow the Equipment CRUD page to deep-link a selection.
+    _target = st.session_state.pop("equipment_story_target", None)
+    if _target in labels:
+        st.session_state["equipment_story_pick"] = _target
+    eid = st.selectbox(
+        "Equipment",
+        options=list(labels),
+        format_func=lambda i: labels[i],
+        key="equipment_story_pick",
+        help="Which piece of equipment to report on.",
+    )
+    if eid is None:
+        st.stop()
+
+    try:
+        s = get_equipment_story(eid)
+    except APIError as exc:
+        st.error(explain(exc, action="loaded"))
+        st.stop()
 
 eq = s["equipment"]
 
 # --- Header band -----------------------------------------------------------
 story.header(
     eq.get("identifier") or f"Equipment {eq['equipment_id']}",
-    crumb=f"Reports › Equipment Story · Equipment_ID {eq['equipment_id']}",
-    badges=[
-        (eq.get("model") or "Equipment", "blue", False),
-        ("In service", "ok", True) if eq.get("is_active") else ("Decommissioned", "grey", True),
-    ],
+    badges=[("In service", "ok") if eq.get("is_active") else ("Decommissioned", "grey")],
     meta=[
         ("Model", eq.get("model") or "—"),
         ("Serial", eq.get("serial_number") or "—"),
         ("Owner", eq.get("owner") or "—"),
         ("Currently at", eq.get("current_location") or "—"),
-        ("Purchased", eq.get("purchase_date") or "—"),
+        ("Purchased", day(eq.get("purchase_date"))),
     ],
 )
 
@@ -270,12 +324,12 @@ story.kpis([
 left, right = st.columns([1.5, 1])
 with left:
     with st.container(border=True):
-        st.markdown("#### Lifetime")
-        st.caption("events · moves · campaigns, merged")
+        st.markdown("### Lifetime")
+        st.caption("Events, moves and campaigns, newest first.")
         story.timeline(_build_timeline(s))
 with right:
     with st.container(border=True):
-        st.markdown("#### Where it's been")
+        st.markdown("### Where it's been")
         if s["location_history"]:
             st.dataframe(
                 pd.DataFrame([
@@ -286,12 +340,12 @@ with right:
                     }
                     for loc in s["location_history"]
                 ]),
-                hide_index=True, use_container_width=True,
+                hide_index=True, width="stretch",
             )
         else:
             st.caption("No location history.")
     with st.container(border=True):
-        st.markdown("#### Streams produced")
+        st.markdown("### Streams produced")
         if s["streams"]:
             st.dataframe(
                 pd.DataFrame([
@@ -303,22 +357,23 @@ with right:
                     }
                     for st_ in s["streams"]
                 ]),
-                hide_index=True, use_container_width=True,
+                hide_index=True, width="stretch",
             )
         else:
             st.caption("No streams produced.")
 
 # --- Calibration, cleaning and validation detail ---------------------------
-_details, _failed = _calibration_details(s)
-if _failed:
-    st.caption(f"Calibration details could not be loaded for: {', '.join(_failed)}.")
-if _details:
-    with st.container(border=True):
-        st.markdown("#### Calibration, cleaning and validation")
-        st.caption("readings and adjustment per channel")
-        _render_calibration_details(_details, eq["equipment_id"], labels)
+if not _is_guest:
+    _details, _failed = _calibration_details(s)
+    if _failed:
+        st.caption(f"Calibration details could not be loaded for: {', '.join(_failed)}.")
+    if _details:
+        with st.container(border=True):
+            st.markdown("### Calibration, cleaning and validation")
+            st.caption("Readings and adjustment, per channel.")
+            _render_calibration_details(_details, eq["equipment_id"], labels)
 
 # --- Annotations -----------------------------------------------------------
 with st.container(border=True):
-    st.markdown(f"#### Annotations on this equipment's streams · {len(s['annotations'])}")
+    st.markdown(f"### Annotations on this equipment's streams · {len(s['annotations'])}")
     story.annotation_feed(s["annotations"])

@@ -2,16 +2,17 @@
 
 All API calls mocked. The stream's pedigree names a sampling point, a site and a
 campaign; the context-events query returns one Event on the sampling point and one
-on the campaign, and both land in the overlay table with their level in plain words.
+on the campaign, and both reach the graph with their level in plain words.
 """
 from __future__ import annotations
 
 from contextlib import ExitStack
+from datetime import date
 from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
 
-from tests.app.explore_context import patch_empty_context
+from tests.app.explore_context import patch_empty_context, record_graph
 
 from tests.app.test_explore_lab import (
     _CHANNEL,
@@ -50,36 +51,48 @@ _EVENTS = [
 ]
 
 
-def _run(events: list[dict]):
+def _run(events: list[dict], channels: tuple[int, ...] = (5,)):
     with ExitStack() as stack:
         patch_empty_context(stack)
         _patches(stack)
+        graph = record_graph(stack)
         stack.enter_context(patch(f"{DATA}.get_stream_pedigree", return_value=_PEDIGREE))
         query = stack.enter_context(
             patch(f"{DATA}.get_context_events", return_value=events)
         )
         at = AppTest.from_file(HARNESS)
-        at.session_state["explore_active_channels"] = [5]
-        at.session_state["explore_channel_meta"] = {5: _CHANNEL}
+        at.session_state["explore_active_channels"] = list(channels)
+        at.session_state["explore_channel_meta"] = {c: {**_CHANNEL, "channel_id": c} for c in channels}
+        at.session_state["explore_start"] = date(2026, 5, 1)
+        at.session_state["explore_end"] = date(2026, 5, 8)
         at.run()
-    return at, query
-
-
-def _overlay(at) -> list[dict]:
-    tables = [df.value for df in at.dataframe if "Channel / Equipment" in df.value.columns]
-    return tables[0].to_dict("records") if tables else []
-
-
-def test_sampling_point_and_campaign_events_show_with_their_level_badge():
-    at, _ = _run(_EVENTS)
-
     assert not at.exception
-    rows = {r["Title / Notes"]: r for r in _overlay(at)}
-    sp = rows["Influent channel bypassed for maintenance"]
-    camp = rows["Winter study sampling round"]
-    assert sp["Type"] == "Context Event"
-    assert sp["Channel / Equipment"] == "Influent · where it sits"
-    assert camp["Channel / Equipment"] == "Winter study · why it was there"
+    return graph["notes"], query
+
+
+def test_sampling_point_and_campaign_events_show_with_their_level():
+    notes, _ = _run(_EVENTS)
+
+    shown = {n["title"]: (n["kind"], n["on"]) for n in notes}
+    assert shown == {
+        "Influent channel bypassed for maintenance": ("Maintenance", "Influent (where it sits)"),
+        "Winter study sampling round": ("Maintenance", "Winter study (why it was there)"),
+    }
+
+
+def test_an_event_reaching_two_streams_is_drawn_once():
+    notes, _ = _run(_EVENTS, channels=(5, 6))
+    assert sorted(n["id"] for n in notes) == ["e1", "e2"]
+
+
+def test_a_past_moment_is_left_out_but_something_still_going_is_not():
+    """The API returns both for any later window, because neither has an end."""
+    past = {**_event(3, "over"), "start_datetime": "2020-01-01T00:00:00", "end_datetime": None}
+    notes, _ = _run([
+        {**past, "is_instantaneous": True, "sampling_point_id": 100},
+        {**past, "event_id": 4, "is_instantaneous": False, "sampling_point_id": 100},
+    ])
+    assert [(n["id"], n["open"]) for n in notes] == [("e4", True)]
 
 
 def test_one_query_covers_every_context_bounded_by_its_segment():
@@ -107,3 +120,30 @@ def test_an_event_reaching_two_streams_is_overlaid_once():
 
     assert [e["event_id"] for e in first] == [1]
     assert second == []
+
+
+def test_events_come_from_the_equipment_on_the_channel_at_the_time():
+    """A channel outlives its probe. After a swap the old probe's events say nothing about
+    the readings on screen, and the new one's are what the user has just recorded."""
+    rows = [
+        {**_CHANNEL, "equipment_id": 1, "equipment_identifier": "Old", "sampling_point_label": "Influent",
+         "valid_from": "2025-01-01T00:00:00Z", "valid_to": "2026-01-01T00:00:00Z"},
+        {**_CHANNEL, "equipment_id": 2, "equipment_identifier": "New", "sampling_point_label": "Effluent",
+         "valid_from": "2026-01-01T00:00:00Z", "valid_to": None},
+    ]
+    with ExitStack() as stack:
+        patch_empty_context(stack)
+        _patches(stack)
+        graph = record_graph(stack)
+        stack.enter_context(patch("app.pages.explore.list_deployment_traces_lookup", return_value=rows))
+        stack.enter_context(patch(
+            f"{DATA}.get_equipment_events", side_effect=lambda i, **_: [_event(i, f"on {i}", equipment_id=i)]
+        ))
+        at = AppTest.from_file(HARNESS)
+        at.session_state["explore_active_channels"] = [5]
+        at.session_state["explore_start"] = date(2026, 5, 1)
+        at.session_state["explore_end"] = date(2026, 5, 8)
+        at.run()
+    assert not at.exception
+    assert [(n["title"], n["on"]) for n in graph["notes"]] == [("on 2", "New")]
+    assert graph["canvas"]["series"][0]["loc"] == "Effluent", "where it is now, not where it began"

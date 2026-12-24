@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import io
 import uuid
 from datetime import datetime, timedelta
 
 import pyodbc
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from api import database
 from api.main import app
+from api.v1.repositories.campaign_repository import campaign_has_observation
 from api.v1.services.auth_service import AuthService
 from tests.tenancy.conftest import add_login, remove_memberships
 
@@ -74,7 +77,7 @@ def world(odbc_str, demo_org):
             ts,
         )
         cur.execute("DELETE FROM dbo.Observation WHERE Channel_ID = ? AND [Timestamp] = ?", channel_id, ts)
-    for table in ("Sample", "CampaignMembership", "CampaignChannel", "CampaignSamplingLocation"):
+    for table in ("Sample", "CampaignMembership", "CampaignStream", "CampaignEquipment", "CampaignSamplingLocation"):
         cur.execute(f"DELETE FROM dbo.[{table}] WHERE Campaign_ID IN ({mine})", *ids)
     cur.execute(f"DELETE FROM dbo.Invite WHERE CreatedByAccount_ID IN ({marks})", *ids)
     cur.execute(f"DELETE FROM dbo.Campaign WHERE OwnerAccount_ID IN ({marks})", *ids)
@@ -446,3 +449,422 @@ def test_guest_with_legacy_campaign_admin_cannot_manage_channels_or_members(worl
 
         channels = client.get(f"/api/v1/campaigns/{campaign}/channels", headers=_as(world, "alice")).json()
     assert [c["channel_id"] for c in channels] == [world["channel"]]
+
+
+@pytest.fixture
+def lab(world):
+    """Two campaigns measuring the same thing at the same place, so sharing one lab series.
+
+    ``mine`` has gus as a viewer, ``other`` has no guest. Yields the ids of the
+    campaigns, of the scalar series and of each campaign's image.
+    """
+    alice = _as(world, "alice")
+    conn = database.get_connection(world["org"])
+    cur = conn.cursor()
+    allowed = cur.execute("SELECT TOP 1 Parameter_ID, Unit_ID FROM dbo.ParameterHasUnit ORDER BY Parameter_ID").fetchone()
+    assert allowed is not None
+    parameter, unit = allowed
+    inserted = cur.execute(
+        "INSERT INTO dbo.Laboratory (Name) OUTPUT INSERTED.Laboratory_ID VALUES (?)", f"lab-{world['tag']}"
+    ).fetchone()
+    assert inserted is not None
+    laboratory = inserted[0]
+    conn.commit()
+    conn.close()
+
+    with TestClient(app) as client:
+        mine, other = _campaign(client, world), _campaign(client, world)
+        client.put(f"/api/v1/campaigns/{mine}/members/{world['people']['gus']}", json={"role": "viewer"}, headers=alice)
+        start, end = _dates(client, world, mine)
+        # A sample is identified by its place and time, so each is taken at its own minute.
+        inside, foreign, unfiled = ((start + timedelta(hours=1, minutes=m)).isoformat() for m in range(3))
+        late = (end + timedelta(days=1)).isoformat()
+        samples = [
+            {"campaign_id": mine, "sample_datetime_start": inside},
+            {"campaign_id": mine, "sample_datetime_start": late},
+            {"campaign_id": other, "sample_datetime_start": foreign},
+            {"campaign_id": None, "sample_datetime_start": unfiled},
+        ]
+        series = {
+            "parameter_id": parameter, "unit_id": unit, "sampling_point_id": world["point"],
+            "laboratory_id": laboratory, "series_name": f"series-{world['tag']}",
+        }
+        done = client.post(
+            "/api/v1/ingest/lab",
+            json={
+                "name": f"exp-{world['tag']}", "experiment_datetime": inside, "campaign_id": mine,
+                "samples": [{"sampling_point_id": world["point"], **s} for s in samples],
+                "measurements": [{**series, "sample_index": i, "value": v} for i, v in enumerate([10, 11, 20, 12])],
+            },
+            headers=alice,
+        )
+        assert done.status_code == 201, done.text
+
+        images = {}
+        for shade, campaign in enumerate((mine, other)):
+            sample = client.post(
+                "/api/v1/ingest/samples",
+                json={"sampling_point_id": world["point"], "campaign_id": campaign, "sample_datetime_start": (start + timedelta(hours=2, minutes=shade)).isoformat()},
+                headers=alice,
+            ).json()["sample_id"]
+            picture = io.BytesIO()
+            Image.new("RGB", (8, 8), (shade * 90, 10, 10)).save(picture, "PNG")
+            stored = client.post(
+                "/api/v1/ingest/lab-image",
+                data={
+                    **series, "name": f"exp-{world['tag']}-{shade}", "experiment_datetime": inside, "sample_id": sample,
+                    "campaign_id": campaign, "series_name": f"images-{world['tag']}",
+                },
+                files=[("images", ("p.png", picture.getvalue(), "image/png"))],
+                headers=alice,
+            )
+            assert stored.status_code == 201, stored.text
+            listed = client.get(f"/api/v1/campaigns/{campaign}/lab-series", headers=alice).json()
+            image_series = next(s["analysis_series_id"] for s in listed if s["value_kind_id"] == 4)
+            url = f"/api/v1/campaigns/{campaign}/lab-series/{image_series}/timeseries"
+            (row,) = client.get(url, headers=alice).json()["data"]
+            images[campaign] = row["observation_id"]
+        scalar = next(s["analysis_series_id"] for s in listed if s["value_kind_id"] == 1)
+
+    yield {"mine": mine, "other": other, "series": scalar, "images": images}
+
+    conn = database.get_connection(world["org"])
+    cur = conn.cursor()
+    analyses = (
+        "SELECT la.LabAnalysis_ID FROM dbo.LabAnalysis la "
+        "JOIN dbo.LabExperiment le ON le.LabExperiment_ID = la.LabExperiment_ID WHERE le.Name LIKE ?"
+    )
+    name = f"exp-{world['tag']}%"
+    for table in ("Value", "ValueImage"):
+        cur.execute(
+            f"DELETE FROM dbo.[{table}] WHERE Observation_ID IN "
+            f"(SELECT Observation_ID FROM dbo.Observation WHERE LabAnalysis_ID IN ({analyses}))", name
+        )
+    streams = [r[0] for r in cur.execute("SELECT Stream_ID FROM dbo.AnalysisSeries WHERE Laboratory_ID = ?", laboratory).fetchall()]
+    cur.execute(f"DELETE FROM dbo.Observation WHERE LabAnalysis_ID IN ({analyses})", name)
+    cur.execute("DELETE FROM dbo.LabAnalysis WHERE LabExperiment_ID IN (SELECT LabExperiment_ID FROM dbo.LabExperiment WHERE Name LIKE ?)", name)
+    cur.execute("DELETE FROM dbo.LabExperiment WHERE Name LIKE ?", name)
+    cur.execute("DELETE FROM dbo.AnalysisSeries WHERE Laboratory_ID = ?", laboratory)
+    for stream in streams:
+        cur.execute("DELETE FROM dbo.CampaignStream WHERE Stream_ID = ?", stream)
+        cur.execute("DELETE FROM dbo.Stream WHERE Stream_ID = ?", stream)
+    cur.execute(
+        "DELETE FROM dbo.Sample WHERE Campaign_ID IS NULL AND SamplingPoint_ID = ? AND SampleDateTimeStart = ?",
+        world["point"], datetime.fromisoformat(unfiled).replace(tzinfo=None),
+    )
+    cur.execute("DELETE FROM dbo.Laboratory WHERE Laboratory_ID = ?", laboratory)
+    conn.commit()
+    conn.close()
+
+
+def test_guest_reads_the_lab_results_made_for_the_campaign(world, lab):
+    """A series is shared between campaigns; each guest reads only their campaign's part of it."""
+    gus = _as(world, "gus")
+    with TestClient(app) as client:
+        url = f"/api/v1/campaigns/{lab['mine']}/lab-series"
+        listed = client.get(url, headers=gus)
+        assert listed.status_code == 200, listed.text
+        assert {(s["name"], s["laboratory_name"]) for s in listed.json()} == {
+            (f"series-{world['tag']}", f"lab-{world['tag']}"), (f"images-{world['tag']}", f"lab-{world['tag']}"),
+        }
+
+        read = client.get(f"{url}/{lab['series']}/timeseries", headers=gus)
+        assert read.status_code == 200, read.text
+        # With 11, sampled for the campaign after its last day; without 20, another campaign's sample.
+        assert sorted(r["value"] for r in read.json()["data"]) == [10, 11, 12]
+        until = {"to": _dates(client, world, lab["mine"])[1].isoformat()}
+        assert client.get(f"{url}/{lab['series']}/timeseries", params=until, headers=gus).json()["row_count"] == 2
+
+        assert client.get(f"{url}/2147483000/timeseries", headers=gus).status_code == 404
+        elsewhere = f"/api/v1/campaigns/{lab['other']}/lab-series"
+        assert client.get(elsewhere, headers=gus).status_code == 404
+        assert client.get(f"{elsewhere}/{lab['series']}/timeseries", headers=gus).status_code == 404
+        others = client.get(f"{elsewhere}/{lab['series']}/timeseries", headers=_as(world, "bob")).json()["data"]
+        assert [r["value"] for r in others] == [20]
+        assert client.get(f"/api/v1/analysis-series/{lab['series']}", headers=gus).status_code == 403
+
+
+def test_a_linked_series_also_gives_the_campaign_its_other_results_inside_its_dates(world, lab):
+    gus, alice = _as(world, "gus"), _as(world, "alice")
+    url = f"/api/v1/campaigns/{lab['mine']}/lab-series"
+    link = f"{url}/{lab['series']}"
+    with TestClient(app) as client:
+        assert client.put(link, headers=gus).status_code == 403
+        assert client.put(f"{url}/{world['channel']}", headers=alice).status_code == 422
+        channel_link = f"/api/v1/campaigns/{lab['mine']}/channels/{lab['series']}"
+        assert client.put(channel_link, headers=alice).status_code == 422
+        for _ in range(2):
+            assert client.put(link, headers=alice).status_code == 204
+
+        read = client.get(f"{link}/timeseries", headers=gus).json()["data"]
+        # Its own results, the late one included, and now the other campaign's sample.
+        assert sorted(r["value"] for r in read) == [10, 11, 12, 20]
+        assert [s["linked"] for s in client.get(url, headers=gus).json() if s["analysis_series_id"] == lab["series"]] == [True]
+        assert client.delete(channel_link, headers=alice).status_code == 404
+
+        # The other campaign's dates close before its sample: the link adds nothing, what was made for it stays.
+        third = _campaign(client, world)
+        elsewhere = f"/api/v1/campaigns/{third}/lab-series"
+        assert client.put(f"{elsewhere}/{lab['series']}", headers=alice).status_code == 204
+        start, _end = _dates(client, world, third)
+        client.patch(f"/api/v1/campaigns/{third}", json={"end_date": (start + timedelta(minutes=30)).isoformat()}, headers=alice)
+        assert client.get(f"{elsewhere}/{lab['series']}/timeseries", headers=alice).json()["row_count"] == 0
+
+        lookup = client.get("/api/v1/ingest/lab/analysis-series/lookup", headers=alice).json()
+        (series,) = [s for s in lookup if s["analysis_series_id"] == lab["series"]]
+        assert {lab["mine"], lab["other"], third} == {c["campaign_id"] for c in series["campaigns"]}
+
+        assert client.delete(link, headers=alice).status_code == 204
+        read = client.get(f"{link}/timeseries", headers=gus).json()["data"]
+        assert sorted(r["value"] for r in read) == [10, 11, 12]
+
+
+def test_guest_opens_only_the_campaigns_images(world, lab):
+    gus = _as(world, "gus")
+    own, foreign = lab["images"][lab["mine"]], lab["images"][lab["other"]]
+    with TestClient(app) as client:
+        for part in ("thumbnail", "file"):
+            url = f"/api/v1/campaigns/{lab['mine']}/images"
+            shown = client.get(f"{url}/{own}/{part}", headers=gus)
+            assert shown.status_code == 200 and shown.headers["content-type"].startswith("image/")
+            assert client.get(f"{url}/{foreign}/{part}", headers=gus).status_code == 404
+            assert client.get(f"/api/v1/campaigns/{lab['other']}/images/{foreign}/{part}", headers=gus).status_code == 404
+            assert client.get(f"/api/v1/timeseries/images/{own}/{part}", headers=gus).status_code == 403
+
+        end = _dates(client, world, lab["mine"])[0] + timedelta(minutes=1)
+        client.patch(f"/api/v1/campaigns/{lab['mine']}", json={"end_date": end.isoformat()}, headers=_as(world, "alice"))
+        assert client.get(f"/api/v1/campaigns/{lab['mine']}/images/{own}/file", headers=gus).status_code == 200
+
+
+def test_a_sensors_observation_is_the_campaigns_only_inside_its_dates(world):
+    with TestClient(app) as client:
+        campaign, unlisted = _campaign(client, world), _campaign(client, world)
+        _with_guests(client, world, campaign)
+        start, end = (d.replace(tzinfo=None) for d in _dates(client, world, campaign))
+    conn = database.get_connection(world["org"])
+    find = "SELECT MIN(Observation_ID) FROM dbo.Observation WHERE Channel_ID = ? AND Timestamp"
+    (during,) = conn.cursor().execute(f"{find} BETWEEN ? AND ?", world["channel"], start, end).fetchone() or (None,)
+    (after,) = conn.cursor().execute(f"{find} > ?", world["channel"], end).fetchone() or (None,)
+    assert during and after
+    assert campaign_has_observation(conn, campaign, during, start, end)
+    assert not campaign_has_observation(conn, campaign, after, start, end)
+    assert not campaign_has_observation(conn, unlisted, during, start, end)
+    conn.close()
+
+
+def test_org_members_lookup_allows_members_and_refuses_guests(world):
+    with TestClient(app) as client:
+        ok = client.get("/api/v1/org/members/lookup", headers=_as(world, "alice"))
+        assert ok.status_code == 200, ok.text
+        rows = ok.json()
+        by_id = {r["user_id"]: r for r in rows}
+        assert world["people"]["alice"] in by_id
+        assert world["people"]["gus"] in by_id
+        assert set(by_id[world["people"]["alice"]].keys()) == {"user_id", "full_name", "role"}
+
+        denied = client.get("/api/v1/org/members/lookup", headers=_as(world, "gus"))
+        assert denied.status_code == 403
+
+
+def test_guest_campaign_overview_is_strictly_scoped(world, lab):
+    alice, gus = _as(world, "alice"), _as(world, "gus")
+    conn = database.get_connection(world["org"])
+    cur = conn.cursor()
+    eq_row = cur.execute(
+        """
+        SELECT TOP 1 ewh.Equipment_ID
+        FROM dbo.EquipmentWiringHistory ewh
+        JOIN dbo.Channel c ON c.SignalInterface_ID = ewh.SignalInterface_ID
+        WHERE c.Stream_ID = ? AND ewh.ValidTo IS NULL
+        """,
+        world["channel"],
+    ).fetchone()
+    assert eq_row is not None
+    eq_id = eq_row[0]
+    unlisted_row = cur.execute(
+        "SELECT TOP 1 Stream_ID FROM dbo.Channel WHERE Stream_ID <> ? ORDER BY Stream_ID",
+        world["channel"],
+    ).fetchone()
+    assert unlisted_row is not None
+    unlisted_ch = unlisted_row[0]
+    ann_kind = cur.execute("SELECT TOP 1 AnnotationKind_ID FROM dbo.AnnotationKind ORDER BY AnnotationKind_ID").fetchone()[0]
+    ev_kind = cur.execute("SELECT TOP 1 EventKind_ID FROM dbo.EventKind ORDER BY EventKind_ID").fetchone()[0]
+    conn.close()
+
+    created_annotations: list[int] = []
+    created_events: list[int] = []
+    try:
+        with TestClient(app) as client:
+            mine = lab["mine"]
+            other = lab["other"]
+            undated = _campaign(client, world, start=None, end=None)
+            client.put(f"/api/v1/campaigns/{undated}/members/{world['people']['gus']}", json={"role": "viewer"}, headers=alice)
+            client.put(f"/api/v1/campaigns/{mine}/channels/{world['channel']}", headers=alice)
+            client.put(f"/api/v1/campaigns/{mine}/equipment/{eq_id}", json={"role": "Primary"}, headers=alice)
+            start, end = (d.replace(tzinfo=None) for d in _dates(client, world, mine))
+
+            conn = database.get_connection(world["org"])
+            cur = conn.cursor()
+            # In-window annotation on listed channel, out-of-window on listed channel, in-window on unlisted channel.
+            for stream_id, ts, title in (
+                (world["channel"], start + timedelta(minutes=5), f"in-{world['tag']}"),
+                (world["channel"], end + timedelta(days=30), f"out-{world['tag']}"),
+                (unlisted_ch, start + timedelta(minutes=6), f"unlisted-{world['tag']}"),
+            ):
+                aid = cur.execute(
+                    "INSERT INTO dbo.Annotation (Stream_ID, AnnotationKind_ID, StartTime, Title) "
+                    "OUTPUT INSERTED.Annotation_ID VALUES (?, ?, ?, ?)",
+                    stream_id, ann_kind, ts, title,
+                ).fetchone()[0]
+                created_annotations.append(aid)
+            # Ongoing event starting AFTER the campaign window must not leak as ongoing_event.
+            ev_id = cur.execute(
+                "INSERT INTO dbo.Event (Equipment_ID, EventKind_ID, EventDateTimeStart, IsInstantaneous, Notes) "
+                "OUTPUT INSERTED.Event_ID VALUES (?, ?, ?, 0, ?)",
+                eq_id, ev_kind, end + timedelta(days=10), f"future-ongoing-{world['tag']}",
+            ).fetchone()[0]
+            created_events.append(ev_id)
+            conn.commit()
+            conn.close()
+
+            assert client.get(f"/api/v1/campaigns/{other}/overview", headers=gus).status_code == 404
+            assert client.get(f"/api/v1/campaigns/{undated}/overview", headers=gus).status_code == 409
+
+            resp = client.get(f"/api/v1/campaigns/{mine}/overview", headers=gus)
+            assert resp.status_code == 200, resp.text
+            ov = resp.json()
+
+            sensor_fresh = [f for f in ov["freshness"] if f["kind"] == "sensor"]
+            assert [f["stream_id"] for f in sensor_fresh] == [world["channel"]]
+            for f in sensor_fresh:
+                if f["first_point"]:
+                    assert datetime.fromisoformat(f["first_point"]).replace(tzinfo=None) >= start
+                if f["last_point"]:
+                    assert datetime.fromisoformat(f["last_point"]).replace(tzinfo=None) <= end
+
+            assert {s["name"] for s in ov["lab_series"]} == {
+                f"series-{world['tag']}",
+                f"images-{world['tag']}",
+            }
+            ann_titles = {a["title"] for a in ov["annotations"]}
+            assert f"in-{world['tag']}" in ann_titles
+            assert f"out-{world['tag']}" not in ann_titles
+            assert f"unlisted-{world['tag']}" not in ann_titles
+
+            eq_entry = next(e for e in ov["equipment"] if e["equipment_id"] == eq_id)
+            assert eq_entry["ongoing_event"] is None
+    finally:
+        conn = database.get_connection(world["org"])
+        cur = conn.cursor()
+        for aid in created_annotations:
+            cur.execute("DELETE FROM dbo.Annotation WHERE Annotation_ID = ?", aid)
+        for ev_id in created_events:
+            cur.execute("DELETE FROM dbo.Event WHERE Event_ID = ?", ev_id)
+        conn.commit()
+        conn.close()
+
+
+def test_guest_campaign_equipment_report_is_strictly_scoped(world):
+    alice, gus = _as(world, "alice"), _as(world, "gus")
+    conn = database.get_connection(world["org"])
+    cur = conn.cursor()
+    eq_row = cur.execute(
+        """
+        SELECT TOP 1 ewh.Equipment_ID
+        FROM dbo.EquipmentWiringHistory ewh
+        JOIN dbo.Channel c ON c.SignalInterface_ID = ewh.SignalInterface_ID
+        WHERE c.Stream_ID = ? AND ewh.ValidTo IS NULL
+        """,
+        world["channel"],
+    ).fetchone()
+    assert eq_row is not None
+    eq_id = eq_row[0]
+    other_eq_row = cur.execute(
+        "SELECT TOP 1 Equipment_ID FROM dbo.Equipment WHERE Equipment_ID <> ? ORDER BY Equipment_ID",
+        eq_id,
+    ).fetchone()
+    assert other_eq_row is not None
+    other_eq_id = other_eq_row[0]
+    ann_kind = cur.execute("SELECT TOP 1 AnnotationKind_ID FROM dbo.AnnotationKind ORDER BY AnnotationKind_ID").fetchone()[0]
+    ev_kind = cur.execute("SELECT TOP 1 EventKind_ID FROM dbo.EventKind ORDER BY EventKind_ID").fetchone()[0]
+    conn.close()
+
+    created_annotations: list[int] = []
+    created_events: list[int] = []
+    try:
+        with TestClient(app) as client:
+            mine = _campaign(client, world)
+            other = _campaign(client, world)
+            undated = _campaign(client, world, start=None, end=None)
+            _with_guests(client, world, mine)
+            client.put(f"/api/v1/campaigns/{undated}/members/{world['people']['gus']}", json={"role": "viewer"}, headers=alice)
+            for cid in (mine, other, undated):
+                client.put(f"/api/v1/campaigns/{cid}/equipment/{eq_id}", json={"role": "Primary"}, headers=alice)
+            start, end = (d.replace(tzinfo=None) for d in _dates(client, world, mine))
+
+            conn = database.get_connection(world["org"])
+            cur = conn.cursor()
+            in_win_row = cur.execute(
+                "SELECT COUNT(*) FROM dbo.Observation WHERE Channel_ID = ? AND [Timestamp] >= ? AND [Timestamp] <= ?",
+                world["channel"], start, end,
+            ).fetchone()
+            assert in_win_row is not None
+            in_window_count = in_win_row[0]
+            total_row = cur.execute(
+                "SELECT COUNT(*) FROM dbo.Observation WHERE Channel_ID = ?",
+                world["channel"],
+            ).fetchone()
+            assert total_row is not None
+            total_count = total_row[0]
+            assert 0 < in_window_count < total_count
+
+            for ts, note in (
+                (start + timedelta(minutes=10), f"ev-in-{world['tag']}"),
+                (end + timedelta(days=20), f"ev-out-{world['tag']}"),
+            ):
+                eid = cur.execute(
+                    "INSERT INTO dbo.Event (Equipment_ID, EventKind_ID, EventDateTimeStart, IsInstantaneous, Notes) "
+                    "OUTPUT INSERTED.Event_ID VALUES (?, ?, ?, 1, ?)",
+                    eq_id, ev_kind, ts, note,
+                ).fetchone()[0]
+                created_events.append(eid)
+            for ts, title in (
+                (start + timedelta(minutes=11), f"ann-in-{world['tag']}"),
+                (end + timedelta(days=21), f"ann-out-{world['tag']}"),
+            ):
+                aid = cur.execute(
+                    "INSERT INTO dbo.Annotation (Stream_ID, AnnotationKind_ID, StartTime, Title) "
+                    "OUTPUT INSERTED.Annotation_ID VALUES (?, ?, ?, ?)",
+                    world["channel"], ann_kind, ts, title,
+                ).fetchone()[0]
+                created_annotations.append(aid)
+            conn.commit()
+            conn.close()
+
+            assert client.get(f"/api/v1/campaigns/{other}/equipment/{eq_id}/report", headers=gus).status_code == 404
+            assert client.get(f"/api/v1/campaigns/{mine}/equipment/{other_eq_id}/report", headers=gus).status_code == 404
+            assert client.get(f"/api/v1/campaigns/{undated}/equipment/{eq_id}/report", headers=gus).status_code == 409
+
+            resp = client.get(f"/api/v1/campaigns/{mine}/equipment/{eq_id}/report", headers=gus)
+            assert resp.status_code == 200, resp.text
+            rep = resp.json()
+
+            assert [c["id"] for c in rep["campaigns"]] == [mine]
+            assert all(loc["campaign"] != other for loc in rep["location_history"])
+            ev_notes = {e["notes"] for e in rep["events"]}
+            assert f"ev-in-{world['tag']}" in ev_notes
+            assert f"ev-out-{world['tag']}" not in ev_notes
+            assert [s["stream_id"] for s in rep["streams"]] == [world["channel"]]
+            assert rep["streams"][0]["point_count"] == in_window_count
+            ann_titles = {a["title"] for a in rep["annotations"]}
+            assert f"ann-in-{world['tag']}" in ann_titles
+            assert f"ann-out-{world['tag']}" not in ann_titles
+    finally:
+        conn = database.get_connection(world["org"])
+        cur = conn.cursor()
+        for aid in created_annotations:
+            cur.execute("DELETE FROM dbo.Annotation WHERE Annotation_ID = ?", aid)
+        for ev_id in created_events:
+            cur.execute("DELETE FROM dbo.Event WHERE Event_ID = ?", ev_id)
+        conn.commit()
+        conn.close()

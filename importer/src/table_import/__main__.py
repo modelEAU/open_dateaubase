@@ -1,8 +1,10 @@
 import argparse
+import json
 import logging
 import sys
 from pathlib import Path
 
+from table_import.config import Config, named_paths
 from table_import.import_script import (
     main as import_main,
     read_config_from_file,
@@ -13,13 +15,20 @@ from table_import.logging_config import configure_logging
 logger = logging.getLogger("table_import")
 
 
-def _cmd_import(args: argparse.Namespace) -> None:
+def _read_configuration(args: argparse.Namespace) -> Config:
     if args.config_dir is not None:
-        configuration = read_configs_from_dir(args.config_dir)
-    else:
-        if args.config is None:
-            raise SystemExit("error: one of --config or --config-dir is required")
-        configuration = read_config_from_file(args.config)
+        return read_configs_from_dir(args.config_dir)
+    if args.config is None:
+        raise SystemExit("error: one of --config or --config-dir is required")
+    return read_config_from_file(args.config)
+
+
+def _cmd_paths(args: argparse.Namespace) -> None:
+    print(json.dumps(named_paths(_read_configuration(args))))
+
+
+def _cmd_import(args: argparse.Namespace) -> None:
+    configuration = _read_configuration(args)
     if args.min_timestamp is not None:
         configuration.api_config.min_timestamp = args.min_timestamp
     if args.api_url is not None:
@@ -28,13 +37,10 @@ def _cmd_import(args: argparse.Namespace) -> None:
 
 
 def _cmd_l5x(args: argparse.Namespace) -> None:
-    from xml.etree import ElementTree as ET
-
     from table_import.api_client import DateaubaseClient
-    from table_import.l5x_loader import apply_l5x_load, plan_l5x_load
+    from table_import.l5x_loader import apply_l5x_load, plan_l5x_load, read_l5x
 
-    tree = ET.parse(args.l5x_file)
-    root = tree.getroot()
+    root = read_l5x(args.l5x_file)
 
     plan = plan_l5x_load(
         root,
@@ -72,9 +78,15 @@ def cli() -> None:
     p_import.add_argument("--api-url", default=None, metavar="URL",
                           help="Override api_config.api_url from the config file(s)")
     p_import.add_argument("--dry-run", action="store_true", default=False,
-                          help="Collect and format data but do not write to the API")
+                          help="Check the config against the API and print what would be imported, "
+                               "without reading the data or writing anything")
     p_import.add_argument("--min-timestamp", metavar="ISO8601", default=None,
                           help="Earliest timestamp to import (overrides config api_config.min_timestamp)")
+
+    # ---- paths subcommand ----
+    p_paths = sub.add_parser("paths", help="Print, as JSON, the files and folders a configuration names")
+    p_paths.add_argument("--config", default=None, help="Path to a single YAML configuration file")
+    p_paths.add_argument("--config-dir", default=None, metavar="DIR", help="Directory of *.yaml config files")
 
     # ---- l5x subcommand ----
     p_l5x = sub.add_parser("l5x", help="Load a Logix5000 L5X file into datEAUbase")
@@ -102,6 +114,8 @@ def cli() -> None:
     try:
         if args.command == "import":
             _cmd_import(args)
+        elif args.command == "paths":
+            _cmd_paths(args)
         elif args.command == "l5x":
             _cmd_l5x(args)
         else:

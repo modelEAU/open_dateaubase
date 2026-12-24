@@ -85,6 +85,13 @@ class LabImageIngestResponse(BaseModel):
     sha256_digests: list[str] | None = None
 
 
+class SeriesCampaign(BaseModel):
+    """A campaign linked to a lab series, or that had measurements made in it."""
+
+    campaign_id: int
+    name: str
+
+
 class AnalysisSeriesLookupItem(BaseModel):
     """Brief AnalysisSeries info for dropdowns."""
 
@@ -97,8 +104,7 @@ class AnalysisSeriesLookupItem(BaseModel):
     unit_id: int
     unit_name: str
     value_kind_id: int
-    campaign_id: int | None = None
-    campaign_name: str | None = None
+    campaigns: list[SeriesCampaign] = []
 
 
 class AnalysisSeriesCreateRequest(BaseModel):
@@ -110,7 +116,6 @@ class AnalysisSeriesCreateRequest(BaseModel):
     unit_id: int
     value_kind_id: int = 1
     laboratory_id: int | None = None
-    campaign_id: int | None = None
     binning_axis_id: int | None = None
     row_axis_id: int | None = None
     col_axis_id: int | None = None

@@ -22,6 +22,7 @@ def get_audit_repo(conn=Depends(get_db, scope="function")) -> AuditRepository:
 @router.get("/logs", response_model=AuditLogPage)
 def list_audit_logs(
     user_id: Optional[int] = Query(None, description="Filter by user ID"),
+    author: Optional[str] = Query(None, description="Part of the author's name or e-mail, in any case"),
     action: Optional[str] = Query(None, description="Filter by action (CREATE, UPDATE, DELETE, LOGIN, SIGNUP)"),
     resource_type: Optional[str] = Query(None, description="Filter by resource type"),
     from_dt: Optional[UtcDatetime] = Query(None, description="Start of time range (ISO 8601)"),
@@ -36,6 +37,7 @@ def list_audit_logs(
         limit=limit,
         offset=offset,
         user_id=user_id,
+        author=author,
         action=action,
         resource_type=resource_type,
         from_dt=from_dt,
@@ -43,6 +45,7 @@ def list_audit_logs(
     )
     total = audit_repo.count_logs(
         user_id=user_id,
+        author=author,
         action=action,
         resource_type=resource_type,
         from_dt=from_dt,

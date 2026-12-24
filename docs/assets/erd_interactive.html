@@ -464,15 +464,6 @@
           "description": "Laboratory that produces this series. Part of series identity: two laboratories measuring the same parameter at the same sampling point are two separate series, because their results are not interchangeable. NULL means the producing laboratory is unrecorded.\n"
         },
         {
-          "name": "Campaign_ID",
-          "sql_type": "INT",
-          "is_pk": false,
-          "is_fk": true,
-          "is_required": false,
-          "fk_target": "Campaign.Campaign_ID",
-          "description": "Campaign this series belongs to; scopes the series to a specific monitoring campaign"
-        },
-        {
           "name": "Description",
           "sql_type": "NVARCHAR(MAX)",
           "is_pk": false,
@@ -1171,52 +1162,6 @@
       "group_key": "campaign_provenance"
     },
     {
-      "id": "CampaignChannel",
-      "label": "CampaignChannel",
-      "description": "A channel chosen for a campaign. The campaign's collaborators read its observations inside the campaign's dates; editors add observations to it.",
-      "fields": [
-        {
-          "name": "CampaignChannel_ID",
-          "sql_type": "INT",
-          "is_pk": true,
-          "is_fk": false,
-          "is_required": true,
-          "fk_target": null,
-          "description": "Surrogate primary key"
-        },
-        {
-          "name": "Campaign_ID",
-          "sql_type": "INT",
-          "is_pk": false,
-          "is_fk": true,
-          "is_required": true,
-          "fk_target": "Campaign.Campaign_ID",
-          "description": "The campaign"
-        },
-        {
-          "name": "Channel_ID",
-          "sql_type": "INT",
-          "is_pk": false,
-          "is_fk": true,
-          "is_required": true,
-          "fk_target": "Channel.Stream_ID",
-          "description": "The channel; must belong to the campaign's organization"
-        },
-        {
-          "name": "OrgId",
-          "sql_type": "INT",
-          "is_pk": false,
-          "is_fk": true,
-          "is_required": true,
-          "fk_target": "Organization.Organization_ID",
-          "description": "Owning organization; defaults to the session's organization and is enforced by row-level security"
-        }
-      ],
-      "group_name": "Campaigns & Provenance",
-      "group_color": "#ea580c",
-      "group_key": "campaign_provenance"
-    },
-    {
       "id": "CampaignEquipment",
       "label": "CampaignEquipment",
       "description": "Junction table: equipment deployed during a campaign.",
@@ -1385,6 +1330,179 @@
           "is_required": false,
           "fk_target": null,
           "description": "Role of this location in the campaign (e.g., 'Inlet', 'Reference')"
+        },
+        {
+          "name": "OrgId",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": true,
+          "is_required": true,
+          "fk_target": "Organization.Organization_ID",
+          "description": "Owning organization; defaults to the session's organization and is enforced by row-level security"
+        }
+      ],
+      "group_name": "Campaigns & Provenance",
+      "group_color": "#ea580c",
+      "group_key": "campaign_provenance"
+    },
+    {
+      "id": "CampaignStream",
+      "label": "CampaignStream",
+      "description": "A stream, sensor channel or lab series, that a campaign uses. A campaign does not own its streams: one stream serves any number of campaigns. The campaign's collaborators read its data inside the campaign's dates; editors add observations to its channels.",
+      "fields": [
+        {
+          "name": "CampaignStream_ID",
+          "sql_type": "INT",
+          "is_pk": true,
+          "is_fk": false,
+          "is_required": true,
+          "fk_target": null,
+          "description": "Surrogate primary key"
+        },
+        {
+          "name": "Campaign_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": true,
+          "is_required": true,
+          "fk_target": "Campaign.Campaign_ID",
+          "description": "The campaign"
+        },
+        {
+          "name": "Stream_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": true,
+          "is_required": true,
+          "fk_target": "Stream.Stream_ID",
+          "description": "The stream; must belong to the campaign's organization"
+        },
+        {
+          "name": "OrgId",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": true,
+          "is_required": true,
+          "fk_target": "Organization.Organization_ID",
+          "description": "Owning organization; defaults to the session's organization and is enforced by row-level security"
+        }
+      ],
+      "group_name": "Campaigns & Provenance",
+      "group_color": "#ea580c",
+      "group_key": "campaign_provenance"
+    },
+    {
+      "id": "CampaignWorkbook",
+      "label": "CampaignWorkbook",
+      "description": "A campaign-owned import workbook binding a portable recipe structure to org-local entities and recording committed row fingerprints for idempotent Drop-to-Sync and Living Sheet workflows. One campaign may hold many workbooks; workbooks are shared across campaign members respecting campaign roles and are strictly confined to a single organization via RLS.\n",
+      "fields": [
+        {
+          "name": "CampaignWorkbook_ID",
+          "sql_type": "INT",
+          "is_pk": true,
+          "is_fk": false,
+          "is_required": true,
+          "fk_target": null,
+          "description": "Surrogate primary key"
+        },
+        {
+          "name": "Campaign_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": true,
+          "is_required": true,
+          "fk_target": "Campaign.Campaign_ID",
+          "description": "Owning campaign (many workbooks per campaign)"
+        },
+        {
+          "name": "ImportRecipe_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": false,
+          "fk_target": null,
+          "description": "Optional provenance reference to the ImportRecipe this workbook was instantiated from (may originate from another organization via shared_orgs or public_template; intentionally decoupled so source recipe changes or revocations never break or leak campaign workbooks).\n"
+        },
+        {
+          "name": "Name",
+          "sql_type": "NVARCHAR(200)",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": true,
+          "fk_target": null,
+          "description": "Human-readable workbook name (unique within the campaign)"
+        },
+        {
+          "name": "Description",
+          "sql_type": "NVARCHAR(2000)",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": false,
+          "fk_target": null,
+          "description": "Free-text description of this campaign workbook"
+        },
+        {
+          "name": "TargetKind",
+          "sql_type": "NVARCHAR(30)",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": true,
+          "fk_target": null,
+          "description": "Target ingestion domain: lab, sensor, event, or calibration"
+        },
+        {
+          "name": "RecipeJson",
+          "sql_type": "NVARCHAR(MAX)",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": true,
+          "fk_target": null,
+          "description": "Working portable recipe JSON snapshot (structure, transform DAG, target mappings, named defaults)"
+        },
+        {
+          "name": "ConfigJson",
+          "sql_type": "NVARCHAR(MAX)",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": true,
+          "fk_target": null,
+          "description": "Local workbook configuration JSON (recipe overrides, org-local entity bindings, default local IDs, sync_mode, last_synced_at)"
+        },
+        {
+          "name": "CommittedHashesJson",
+          "sql_type": "NVARCHAR(MAX)",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": true,
+          "fk_target": null,
+          "description": "JSON array of deterministic row fingerprints already committed from this workbook for idempotent re-sync"
+        },
+        {
+          "name": "CreatedAt",
+          "sql_type": "DATETIME2(7)",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": true,
+          "fk_target": null,
+          "description": "UTC timestamp when this workbook was created"
+        },
+        {
+          "name": "UpdatedAt",
+          "sql_type": "DATETIME2(7)",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": true,
+          "fk_target": null,
+          "description": "UTC timestamp when this workbook was last updated"
+        },
+        {
+          "name": "OwnerAccount_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": true,
+          "is_required": false,
+          "fk_target": "UserAccount.UserAccount_ID",
+          "description": "User account that created the workbook; may delete it besides org admins and campaign admins"
         },
         {
           "name": "OrgId",
@@ -3192,6 +3310,170 @@
       "group_key": "site_facility"
     },
     {
+      "id": "ImportRecipe",
+      "label": "ImportRecipe",
+      "description": "Portable sheet-import recipe defining structure, transform DAG, target wiring, and canonical named defaults \u2014 never org-local data rows or org-local numeric entity IDs. Shareable privately, within the owning organization, with specific collaborating organizations via ImportRecipeShare, or globally as a public template.\n",
+      "fields": [
+        {
+          "name": "ImportRecipe_ID",
+          "sql_type": "INT",
+          "is_pk": true,
+          "is_fk": false,
+          "is_required": true,
+          "fk_target": null,
+          "description": "Surrogate primary key"
+        },
+        {
+          "name": "Name",
+          "sql_type": "NVARCHAR(200)",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": true,
+          "fk_target": null,
+          "description": "Human-readable recipe name (unique within the owning organization)"
+        },
+        {
+          "name": "Description",
+          "sql_type": "NVARCHAR(2000)",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": false,
+          "fk_target": null,
+          "description": "Free-text description of the source sheet layout and intended workflow"
+        },
+        {
+          "name": "TargetKind",
+          "sql_type": "NVARCHAR(30)",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": true,
+          "fk_target": null,
+          "description": "Target ingestion domain: lab, sensor, event, or calibration"
+        },
+        {
+          "name": "Visibility",
+          "sql_type": "NVARCHAR(30)",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": true,
+          "fk_target": null,
+          "description": "Sharing scope: private, org, shared_orgs, or public_template"
+        },
+        {
+          "name": "SchemaVersion",
+          "sql_type": "NVARCHAR(20)",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": true,
+          "fk_target": null,
+          "description": "Portable recipe JSON schema version"
+        },
+        {
+          "name": "RecipeJson",
+          "sql_type": "NVARCHAR(MAX)",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": true,
+          "fk_target": null,
+          "description": "Sanitized portable recipe JSON (structure, transform DAG, target mappings, named defaults only)"
+        },
+        {
+          "name": "CreatedAt",
+          "sql_type": "DATETIME2(7)",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": true,
+          "fk_target": null,
+          "description": "UTC timestamp when this recipe was created"
+        },
+        {
+          "name": "UpdatedAt",
+          "sql_type": "DATETIME2(7)",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": true,
+          "fk_target": null,
+          "description": "UTC timestamp when this recipe was last updated"
+        },
+        {
+          "name": "OwnerAccount_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": true,
+          "is_required": false,
+          "fk_target": "UserAccount.UserAccount_ID",
+          "description": "User account that owns the recipe and may edit, share, or delete it besides org admins"
+        },
+        {
+          "name": "OrgId",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": true,
+          "is_required": true,
+          "fk_target": "Organization.Organization_ID",
+          "description": "Owning organization; defaults to the session's organization and is enforced by row-level security"
+        }
+      ],
+      "group_name": "Campaigns & Provenance",
+      "group_color": "#ea580c",
+      "group_key": "campaign_provenance"
+    },
+    {
+      "id": "ImportRecipeShare",
+      "label": "ImportRecipeShare",
+      "description": "Read-only grant of a portable ImportRecipe (with Visibility='shared_orgs') to another organization. Members of the receiving organization can read, export, and instantiate workbooks from the recipe, but cannot edit or delete it.\n",
+      "fields": [
+        {
+          "name": "ImportRecipeShare_ID",
+          "sql_type": "INT",
+          "is_pk": true,
+          "is_fk": false,
+          "is_required": true,
+          "fk_target": null,
+          "description": "Surrogate primary key"
+        },
+        {
+          "name": "ImportRecipe_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": true,
+          "is_required": true,
+          "fk_target": "ImportRecipe.ImportRecipe_ID",
+          "description": "The shared import recipe"
+        },
+        {
+          "name": "Organization_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": true,
+          "is_required": true,
+          "fk_target": "Organization.Organization_ID",
+          "description": "The organization the import recipe is shared with"
+        },
+        {
+          "name": "CreatedAt",
+          "sql_type": "DATETIME2(7)",
+          "is_pk": false,
+          "is_fk": false,
+          "is_required": true,
+          "fk_target": null,
+          "description": "UTC timestamp when the share was granted"
+        },
+        {
+          "name": "OrgId",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": true,
+          "is_required": true,
+          "fk_target": "Organization.Organization_ID",
+          "description": "Sharing organization; defaults to the session's organization and is enforced by row-level security"
+        }
+      ],
+      "group_name": "Campaigns & Provenance",
+      "group_color": "#ea580c",
+      "group_key": "campaign_provenance"
+    },
+    {
       "id": "Invite",
       "label": "Invite",
       "description": "A one-time link that lets someone join an organization with a given role. Only a hash of the link's token is stored.",
@@ -4480,7 +4762,7 @@
           "is_fk": true,
           "is_required": false,
           "fk_target": "ProcessUnit.ProcessUnit_ID",
-          "description": "Self-reference to the parent ProcessUnit, enabling an unlimited-depth tree"
+          "description": "Self-reference to the parent ProcessUnit at the same site, enabling an unlimited-depth tree"
         },
         {
           "name": "OrgId",
@@ -5229,7 +5511,7 @@
           "is_fk": true,
           "is_required": false,
           "fk_target": "ProcessUnit.ProcessUnit_ID",
-          "description": "Optional process unit this sampling point is located within (e.g. a tank or zone)"
+          "description": "Optional process unit this sampling point is located within (e.g. a tank or zone), at the sampling point's own site"
         },
         {
           "name": "CreatedByCampaign_ID",
@@ -7474,13 +7756,6 @@
     },
     {
       "from_table": "AnalysisSeries",
-      "to_table": "Campaign",
-      "from_field": "Campaign_ID",
-      "to_field": "Campaign_ID",
-      "relationship_type": "one-to-many"
-    },
-    {
-      "from_table": "AnalysisSeries",
       "to_table": "Organization",
       "from_field": "OrgId",
       "to_field": "Organization_ID",
@@ -7683,27 +7958,6 @@
       "relationship_type": "one-to-many"
     },
     {
-      "from_table": "CampaignChannel",
-      "to_table": "Campaign",
-      "from_field": "Campaign_ID",
-      "to_field": "Campaign_ID",
-      "relationship_type": "one-to-many"
-    },
-    {
-      "from_table": "CampaignChannel",
-      "to_table": "Channel",
-      "from_field": "Channel_ID",
-      "to_field": "Stream_ID",
-      "relationship_type": "one-to-many"
-    },
-    {
-      "from_table": "CampaignChannel",
-      "to_table": "Organization",
-      "from_field": "OrgId",
-      "to_field": "Organization_ID",
-      "relationship_type": "one-to-many"
-    },
-    {
       "from_table": "CampaignEquipment",
       "to_table": "Campaign",
       "from_field": "Campaign_ID",
@@ -7761,6 +8015,48 @@
     },
     {
       "from_table": "CampaignSamplingLocation",
+      "to_table": "Organization",
+      "from_field": "OrgId",
+      "to_field": "Organization_ID",
+      "relationship_type": "one-to-many"
+    },
+    {
+      "from_table": "CampaignStream",
+      "to_table": "Campaign",
+      "from_field": "Campaign_ID",
+      "to_field": "Campaign_ID",
+      "relationship_type": "one-to-many"
+    },
+    {
+      "from_table": "CampaignStream",
+      "to_table": "Stream",
+      "from_field": "Stream_ID",
+      "to_field": "Stream_ID",
+      "relationship_type": "one-to-many"
+    },
+    {
+      "from_table": "CampaignStream",
+      "to_table": "Organization",
+      "from_field": "OrgId",
+      "to_field": "Organization_ID",
+      "relationship_type": "one-to-many"
+    },
+    {
+      "from_table": "CampaignWorkbook",
+      "to_table": "Campaign",
+      "from_field": "Campaign_ID",
+      "to_field": "Campaign_ID",
+      "relationship_type": "one-to-many"
+    },
+    {
+      "from_table": "CampaignWorkbook",
+      "to_table": "UserAccount",
+      "from_field": "OwnerAccount_ID",
+      "to_field": "UserAccount_ID",
+      "relationship_type": "one-to-many"
+    },
+    {
+      "from_table": "CampaignWorkbook",
       "to_table": "Organization",
       "from_field": "OrgId",
       "to_field": "Organization_ID",
@@ -8303,6 +8599,41 @@
       "to_table": "Watershed",
       "from_field": "Watershed_ID",
       "to_field": "Watershed_ID",
+      "relationship_type": "one-to-many"
+    },
+    {
+      "from_table": "ImportRecipe",
+      "to_table": "UserAccount",
+      "from_field": "OwnerAccount_ID",
+      "to_field": "UserAccount_ID",
+      "relationship_type": "one-to-many"
+    },
+    {
+      "from_table": "ImportRecipe",
+      "to_table": "Organization",
+      "from_field": "OrgId",
+      "to_field": "Organization_ID",
+      "relationship_type": "one-to-many"
+    },
+    {
+      "from_table": "ImportRecipeShare",
+      "to_table": "ImportRecipe",
+      "from_field": "ImportRecipe_ID",
+      "to_field": "ImportRecipe_ID",
+      "relationship_type": "one-to-many"
+    },
+    {
+      "from_table": "ImportRecipeShare",
+      "to_table": "Organization",
+      "from_field": "Organization_ID",
+      "to_field": "Organization_ID",
+      "relationship_type": "one-to-many"
+    },
+    {
+      "from_table": "ImportRecipeShare",
+      "to_table": "Organization",
+      "from_field": "OrgId",
+      "to_field": "Organization_ID",
       "relationship_type": "one-to-many"
     },
     {

@@ -974,7 +974,7 @@ def get_stream_pedigree(
         cur.execute(
             """
             SELECT p.[Parameter], u.[Unit], vk.[Name] AS value_kind, a.[Name],
-                   a.[SamplingPoint_ID], a.[Campaign_ID]
+                   a.[SamplingPoint_ID]
             FROM [dbo].[AnalysisSeries] a
             LEFT JOIN [dbo].[Parameter] p ON p.[Parameter_ID] = a.[Parameter_ID]
             LEFT JOIN [dbo].[Unit] u ON u.[Unit_ID] = a.[Unit_ID]
@@ -989,10 +989,10 @@ def get_stream_pedigree(
         record = {"kind": "lab", "parameter": row[0], "unit": row[1],
                   "value_kind": row[2], "label": row[3],
                   "signal_interface": None, "data_acquisition_system": None}
-        # Lab series: a single open segment (its fixed sampling point + campaign),
+        # Lab series: a single open segment (its fixed sampling point),
         # and no acquisition arms — nothing published it.
         deployments = [
-            _pedigree_segment(cur, None, None, None, None, row[4], row[5])
+            _pedigree_segment(cur, None, None, None, None, row[4], None)
         ]
 
     return {"stream_id": stream_id, **record, "deployments": deployments}

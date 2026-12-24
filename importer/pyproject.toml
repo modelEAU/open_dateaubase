@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Import sensor data from text files into datEAUbase"
 requires-python = ">=3.13"
 dependencies = [
+    "defusedxml>=0.7.1",
     "open-dateaubase",
     "pandas>=2.0",
     "pyodbc>=4.0",

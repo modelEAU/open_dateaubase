@@ -30,8 +30,12 @@ from app.api_client import (
 )
 from app.components.form_dialog import create_form_dialog, edit_form_dialog
 from app.components.form_specs import get_form_fields
-from app.components.id_format import humanize_id_columns
+from app.components.generic_crud import confirm_delete_dialog, display_order, selected_row
+from app.components.id_format import record_frame
 from app.components.labels import ALL_LABEL
+from app.components.moments import day
+from app.components.problems import explain
+from app.components.schema_registry import describe_table, max_length
 
 
 @st.dialog("Add Deployment")
@@ -89,6 +93,7 @@ def add_deployment_dialog(
 
     role = st.text_input(
         "Role",
+        max_chars=max_length("CampaignEquipment", "role"),
         help="Role of this equipment in the campaign (e.g., 'Primary sensor', 'Auto-sampler')",
     )
     notes = st.text_area("Notes", help="Free-text notes about this deployment")
@@ -107,7 +112,7 @@ def add_deployment_dialog(
                     "notes": notes if notes else None,
                 },
             )
-            st.success("Deployment created successfully!")
+            st.toast("Deployment added.")
             st.rerun()
         except APIError as e:
             if e.status_code == 400:
@@ -118,12 +123,11 @@ def add_deployment_dialog(
                         "Campaign must have a start date before creating deployments"
                     )
             else:
-                st.error(f"Failed to create deployment: {e.message}")
-
-
+                st.error(explain(e, action="added"))
 
 
 st.title("Campaigns")
+st.caption(describe_table("Campaign"))
 
 # Load campaigns, sites, campaign types, equipment, and sampling points
 try:
@@ -134,7 +138,7 @@ try:
         equipment_lookup = list_equipment_lookup()
         sampling_points_lookup = list_sampling_points_lookup()
 except APIError as e:
-    st.error(f"Cannot load data: {e.message}")
+    st.error(explain(e, action="loaded"))
     st.stop()
 
 # Prepare dropdown options
@@ -203,39 +207,66 @@ else:
 
 
 # Handler functions
+def _date_order_problem(data: dict) -> str | None:
+    start, end = data.get("start_date"), data.get("end_date")
+    if start and end and day(end) < day(start):
+        return (
+            f"The end date ({day(end)}) is before the start date ({day(start)}). "
+            "Choose an end date on or after the start date."
+        )
+    return None
+
+
 def handle_create_campaign(data: dict) -> bool:
+    if problem := _date_order_problem(data):
+        st.error(problem)
+        return False
     try:
         create_campaign(data)
-        st.success("Campaign created successfully!")
-        return True
     except APIError as e:
-        st.error(f"Failed to create campaign: {e.message}")
+        st.error(explain(e, action="created"))
         return False
+    st.toast("Campaign created.")
+    return True
 
 
 def handle_patch_campaign(campaign_id: int, data: dict) -> bool:
+    if problem := _date_order_problem(data):
+        st.error(problem)
+        return False
     try:
         patch_campaign(campaign_id, data)
-        st.success("Campaign updated successfully!")
-        return True
     except APIError as e:
-        st.error(f"Failed to update campaign: {e.message}")
+        st.error(explain(e, action="updated"))
         return False
+    st.toast("Campaign updated.")
+    return True
 
 
-def handle_delete_campaign(campaign_id: int) -> None:
+def handle_delete_campaign(campaign_id: int) -> bool:
     try:
         delete_campaign(campaign_id)
-        st.success("Campaign deleted successfully!")
-        st.rerun()
     except APIError as e:
-        st.error(f"Failed to delete campaign: {e.message}")
+        st.error(explain(e, action="deleted"))
+        return False
+    st.toast("Campaign deleted.")
+    return True
+
+
+def handle_remove_deployment(campaign_id: int, installation_id: int) -> bool:
+    try:
+        delete_campaign_deployment(campaign_id, installation_id)
+    except APIError as e:
+        st.error(explain(e, action="deleted"))
+        return False
+    st.toast("Deployment removed.")
+    return True
 
 
 # Action buttons
-col1, col2, col3 = st.columns([1, 1, 8])
-with col1:
-    if st.button("➕ New", type="primary"):
+actions = st.container(horizontal=True)
+with actions:
+    if st.button("New", type="primary"):
         create_form_dialog(
             fields=_campaign_fields(),
             on_submit=lambda data: handle_create_campaign(data),
@@ -247,27 +278,26 @@ if "selected_campaign_id" not in st.session_state:
     st.session_state.selected_campaign_id = None
 
 # Display table
+selected_campaign = None
 if filtered_campaigns:
-    df = pd.DataFrame(filtered_campaigns)
-    selected_indices = st.dataframe(
-        humanize_id_columns(df, pk_field="campaign_id"),
-        use_container_width=True,
+    df = pd.DataFrame(display_order(filtered_campaigns, "campaign_id"))
+    selection = st.dataframe(
+        record_frame(df, pk_field="campaign_id"),
+        width="stretch",
+        hide_index=True,
         on_select="rerun",
         selection_mode="single-row",
     )
-    if selected_indices and selected_indices.get("selection", {}).get("rows"):
-        row_idx = selected_indices["selection"]["rows"][0]
-        st.session_state.selected_campaign_id = df.iloc[row_idx]["campaign_id"]
-        selected_campaign = filtered_campaigns[row_idx]
-    else:
-        selected_campaign = None
-        st.session_state.selected_campaign_id = None
+    rows = (selection or {}).get("selection", {}).get("rows", [])
+    selected_campaign = selected_row(filtered_campaigns, "campaign_id", rows)
+    st.session_state.selected_campaign_id = (
+        selected_campaign["campaign_id"] if selected_campaign else None
+    )
 else:
     st.info("No campaigns found. Click 'New' to create one.")
-    selected_campaign = None
 
-with col2:
-    if st.button("✏️ Edit", disabled=selected_campaign is None):
+with actions:
+    if st.button("Edit", disabled=selected_campaign is None):
         if selected_campaign:
             edit_form_dialog(
                 item_data=selected_campaign,
@@ -278,10 +308,14 @@ with col2:
                 title=f"Edit Campaign: {selected_campaign.get('name', '')}",
             )
 
-with col3:
-    if st.button("🗑️ Delete", disabled=selected_campaign is None, type="secondary"):
+with actions:
+    if st.button("Delete", disabled=selected_campaign is None, type="secondary"):
         if selected_campaign:
-            handle_delete_campaign(selected_campaign["campaign_id"])
+            confirm_delete_dialog(
+                title="Campaigns",
+                item_label=selected_campaign.get("name") or str(selected_campaign["campaign_id"]),
+                on_confirm=lambda: handle_delete_campaign(selected_campaign["campaign_id"]),
+            )
 
 
 # Deployments panel (shown when a campaign is selected)
@@ -296,31 +330,29 @@ if selected_campaign is not None:
         try:
             deployments = list_campaign_deployments(selected_campaign_id)
         except APIError as e:
-            st.error(f"Failed to load deployments: {e.message}")
+            st.error(explain(e, action="loaded"))
             deployments = []
 
         # Show deployments table
+        selected_deploy = None
         if deployments:
-            deploy_df = pd.DataFrame(deployments)
             deploy_selection = st.dataframe(
-                humanize_id_columns(deploy_df),
-                use_container_width=True,
+                record_frame(pd.DataFrame(deployments)),
+                width="stretch",
+                hide_index=True,
                 on_select="rerun",
                 selection_mode="single-row",
-                key="deploy_table",
+                # A selection must not carry over to another campaign or a shorter list.
+                key=f"deploy_table_{selected_campaign_id}_{len(deployments)}",
             )
-            selected_deploy_idx = None
-            if deploy_selection and deploy_selection.get("selection", {}).get("rows"):
-                selected_deploy_idx = deploy_selection["selection"]["rows"][0]
+            deploy_rows = (deploy_selection or {}).get("selection", {}).get("rows", [])
+            if deploy_rows and deploy_rows[0] < len(deployments):
+                selected_deploy = deployments[deploy_rows[0]]
         else:
             st.info("No deployments yet.")
-            deploy_df = pd.DataFrame()
-            selected_deploy_idx = None
 
-        # Add Deployment button
-        col_add, col_remove = st.columns([1, 1])
-        with col_add:
-            if st.button("➕ Add Deployment", type="primary"):
+        with st.container(horizontal=True):
+            if st.button("Add Deployment", type="primary"):
                 deployed_ids = {d["equipment_id"] for d in deployments}
                 add_deployment_dialog(
                     selected_campaign_id,
@@ -329,36 +361,25 @@ if selected_campaign is not None:
                     deployed_ids,
                 )
 
-        # Remove Deployment button
-        with col_remove:
-            can_remove = selected_deploy_idx is not None and not deploy_df.empty
             if st.button(
-                "🗑️ Remove Deployment", disabled=not can_remove, type="secondary"
+                "Remove Deployment",
+                disabled=selected_deploy is None,
+                type="secondary",
+                help="Detaches the equipment from the campaign; it does not delete the equipment.",
             ):
-                if selected_deploy_idx is not None:
-                    deploy_row = deploy_df.iloc[selected_deploy_idx]
-                    installation_id = (
-                        int(deploy_row["installation_id"])
-                        if pd.notna(deploy_row.get("installation_id"))
-                        else None
-                    )
+                if selected_deploy is not None:
+                    installation_id = selected_deploy.get("installation_id")
                     if installation_id is None:
-                        st.warning(
-                            "Cannot remove deployment: missing installation ID"
-                        )
+                        st.warning("Cannot remove deployment: missing installation ID")
                     else:
-                        confirm_msg = f"Remove deployment of **{deploy_row.get('equipment_identifier', 'Unknown')}** at **{deploy_row.get('sampling_point_name', 'Unknown')}**?"
-                        if st.checkbox(
-                            confirm_msg,
-                            key="confirm_remove",
-                            help="Tick to confirm. This detaches the equipment from the campaign; it does not delete the equipment.",
-                        ):
-                            try:
-                                delete_campaign_deployment(
-                                    selected_campaign_id,
-                                    installation_id,
-                                )
-                                st.success("Deployment removed successfully!")
-                                st.rerun()
-                            except APIError as e:
-                                st.error(f"Failed to remove deployment: {e.message}")
+                        confirm_delete_dialog(
+                            title="Deployments",
+                            item_label=(
+                                f"{selected_deploy.get('equipment_identifier') or 'Unknown'} at "
+                                f"{selected_deploy.get('sampling_point_name') or 'Unknown'}"
+                            ),
+                            on_confirm=lambda: handle_remove_deployment(
+                                selected_campaign_id, installation_id
+                            ),
+                            singular="deployment of",
+                        )

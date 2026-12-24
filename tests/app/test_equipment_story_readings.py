@@ -1,4 +1,4 @@
-"""Equipment Story: calibration readings, adjustment and link to the calibration page."""
+"""Equipment Report: calibration readings, adjustment and link to the calibration page."""
 
 from __future__ import annotations
 

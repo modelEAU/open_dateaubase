@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import re
 
+from app.components.wording import words
+
 # Field names that are safe to show, mapped to the words a researcher uses.
 _FIELD_WORDS = {
     "site_id": "site",
@@ -32,7 +34,7 @@ def _field_phrase(loc: list) -> str:
     if not loc:
         return "a required field"
     last = str(loc[-1])
-    return _FIELD_WORDS.get(last, last.replace("_", " "))
+    return _FIELD_WORDS.get(last) or words(last.removesuffix("_id"))
 
 
 def _from_validation(message: str) -> str | None:
@@ -73,6 +75,8 @@ def explain(exc: object, *, action: str = "saved") -> str:
 
     if status == 422:
         return f"Nothing was {action}: some required values are missing or out of range. Check the form and try again."
+    if status == 409 and message and not message.startswith("The database rejected"):
+        return f"Nothing was {action}: {message}"
     if status == 409:
         return f"Nothing was {action}: that change conflicts with something already recorded. Reload the page and try again."
     if status == 401 or status == 403:

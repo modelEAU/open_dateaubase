@@ -1,8 +1,7 @@
-"""Selection-driven Recording on the Explore scalar view (wayfinder 004/007/008).
+"""What a selection on the graph offers: its readings, a recording, a quality rewrite.
 
-Brushing points must (a) list them in a table and (b) open the Recording dialog
-against exactly the selected streams — the rung the user then picks routes the
-write (stream rung → Annotation, any other rung → Event on one arc FK).
+The graph itself is a component AppTest cannot drag on, so each test seeds the selection a
+drag or a click makes. ``tests/e2e/test_explore_workspace.py`` makes real ones.
 """
 from __future__ import annotations
 
@@ -13,7 +12,7 @@ from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
 
-from tests.app.explore_context import patch_empty_context
+from tests.app.explore_context import patch_empty_context, select
 
 HARNESS = str(Path(__file__).parent / "explore_harness.py")
 MOD = "app.pages.explore"
@@ -61,74 +60,110 @@ def _patches(stack: ExitStack) -> None:
     stack.enter_context(patch(f"{DATA}.get_equipment_events", return_value=[]))
 
 
-def test_selected_points_listed_in_a_table():
+def _page(stack: ExitStack, *channels: int):
+    _patches(stack)
+    stack.enter_context(patch(f"{MOD}.list_annotation_kinds", return_value=[{"id": 7, "name": "Anomaly"}]))
+    stack.enter_context(patch(f"{MOD}.list_event_kinds", return_value=[]))
+    stack.enter_context(patch(f"{MOD}.list_quality_codes", return_value=_CODES))
+    at = AppTest.from_file(HARNESS)
+    at.session_state["explore_active_channels"] = list(channels)
+    at.session_state["explore_channel_meta"] = {c: {5: _M5, 6: _M6}[c] for c in channels}
+    at.session_state["explore_start"] = date(2026, 5, 1)
+    at.session_state["explore_end"] = date(2026, 5, 8)
+    return at
+
+
+_CODES = [
+    {"quality_code_id": 1, "name": "Accepted", "is_usable": True},
+    {"quality_code_id": 3, "name": "Rejected", "is_usable": False},
+]
+
+
+def test_the_selected_readings_are_listed_in_a_table():
     with ExitStack() as stack:
-        _patches(stack)
-        at = AppTest.from_file(HARNESS)
-        at.session_state["explore_active_channels"] = [5]
-        at.session_state["explore_channel_meta"] = {5: _M5}
-        at.session_state["explore_start"] = date(2026, 5, 1)
-        at.session_state["explore_end"] = date(2026, 5, 8)
-        # Each sensor renders as a decorative line (seriesIndex 0) + a brushable
-        # marker scatter (seriesIndex 1) that carries identity. Brush the markers.
-        at.session_state["scalar_chart_p1"] = [{"seriesIndex": 1, "dataIndex": [0, 1]}]
+        at = _page(stack, 5)
+        select(at, "ch:5", "2026-05-02T00:00:00", "2026-05-02T12:00:00")
         at.run()
 
     assert not at.exception
-    sel_tables = [
-        df.value for df in at.dataframe
-        if "Observation" in getattr(df.value, "columns", [])
-    ]
-    assert sel_tables, "selection table not rendered"
-    recs = sel_tables[0].to_dict("records")
-    assert {r["Observation"] for r in recs} == {501, 502}
-    assert all(r["Stream"] == "CH-5" for r in recs)
+    [table] = [df.value for df in at.dataframe]
+    assert table.loc[:, ["Stream", "Observation", "Value"]].to_dict("records") == [
+        {"Stream": "CH-5", "Observation": 501, "Value": 10.0}
+    ], "only the readings inside the period, and only the selected stream's"
 
 
-def test_record_button_opens_dialog_for_selected_streams_only():
-    """Two sensor channels active; brushing a point on CH-5 only opens Recording
-    against CH-5 alone — the selection is the target, not the whole plot."""
-    captured: dict = {}
-
+def test_a_recording_goes_to_the_selected_stream_only():
+    """Two streams plotted; a point picked on CH-5 is recorded on CH-5 alone, pinned to
+    the exact observation."""
     with ExitStack() as stack:
-        _patches(stack)
-        stack.enter_context(
-            patch(f"{MOD}._recording_dialog", side_effect=lambda **kw: captured.update(kw))
+        create = stack.enter_context(
+            patch(f"{MOD}.create_annotation", return_value={"annotation_id": 9})
         )
-        at = AppTest.from_file(HARNESS)
-        at.session_state["explore_active_channels"] = [5, 6]
-        at.session_state["explore_channel_meta"] = {5: _M5, 6: _M6}
-        at.session_state["explore_start"] = date(2026, 5, 1)
-        at.session_state["explore_end"] = date(2026, 5, 8)
-        # Per channel: decorative line + marker scatter. CH-5 markers are at
-        # seriesIndex 1 (0=CH-5 line, 1=CH-5 markers, 2=CH-6 line, 3=CH-6 markers).
-        at.session_state["scalar_chart_p1"] = [{"seriesIndex": 1, "dataIndex": [0]}]
+        at = _page(stack, 5, 6)
+        select(at, "ch:5", "2026-05-02T00:00:00", i=0)
         at.run()
-        at.button(key="btn_record_p1").click().run()
+        assert at.button(key="rec_save").disabled, "no kind is chosen for the user"
+        at.pills(key="rec_kind").set_value("Anomaly").run()
+        at.button(key="rec_save").click().run()
 
     assert not at.exception
-    assert captured, "recording dialog not opened"
-    assert captured.get("streams") == [("channel", 5)], (
-        f"recording should target only the selected stream CH-5; got {captured.get('streams')}"
-    )
-    # A single selected point pins to its exact observation.
-    assert captured.get("observation_id") == 501
+    create.assert_called_once()
+    assert create.call_args.kwargs["stream_id"] == 5
+    assert create.call_args.kwargs["data"]["observation_id"] == 501
+    assert at.session_state["explore_sel"] is None, "a saved selection is done with"
 
 
-def test_quality_flag_button_is_sensor_only():
-    """The 'Rewrite quality codes…' gesture (an edit, not a recording) appears for a
-    selected sensor point and is separate from Record."""
+def _quality_form(stack: ExitStack, *channels: int):
+    at = _page(stack, *channels)
+    select(at, "ch:5", "2026-05-02T00:00:00", "2026-05-03T00:00:00")
+    at.session_state["rec_act"] = "Change quality code"
+    return at.run()
+
+
+def test_quality_codes_are_rewritten_only_once_confirmed():
     with ExitStack() as stack:
-        _patches(stack)
-        at = AppTest.from_file(HARNESS)
-        at.session_state["explore_active_channels"] = [5]
-        at.session_state["explore_channel_meta"] = {5: _M5}
-        at.session_state["explore_start"] = date(2026, 5, 1)
-        at.session_state["explore_end"] = date(2026, 5, 8)
-        at.session_state["scalar_chart_p1"] = [{"seriesIndex": 1, "dataIndex": [0]}]
-        at.run()
+        rewrite = stack.enter_context(
+            patch(f"{MOD}.bulk_set_quality_code", return_value={"updated_count": 2})
+        )
+        at = _quality_form(stack, 5)
+        at.selectbox(key="qc_sel").select("Rejected (not usable)").run()
+        assert at.button(key="btn_apply_qc").disabled
+        at.checkbox(key="qc_confirm").check().run()
+        at.button(key="btn_apply_qc").click().run()
 
     assert not at.exception
-    keys = [b.key for b in at.button]
-    assert "btn_record_p1" in keys
-    assert "btn_qc_p1" in keys, "sensor selection should offer a quality-code button"
+    rewrite.assert_called_once()
+    sent = rewrite.call_args.kwargs
+    assert (sent["channel_id"], sent["quality_code_id"]) == (5, 3)
+    assert sent["start_time"].startswith("2026-05-02T00:00:00")
+    assert sent["end_time"].startswith("2026-05-03T00:00:00")
+
+
+def test_another_code_asks_for_confirmation_again():
+    with ExitStack() as stack:
+        at = _quality_form(stack, 5)
+        at.selectbox(key="qc_sel").select("Rejected (not usable)").run()
+        at.checkbox(key="qc_confirm").check().run()
+        at.selectbox(key="qc_sel").select("Accepted (usable)").run()
+        assert at.button(key="btn_apply_qc").disabled
+
+
+def test_a_rewrite_past_the_loaded_window_is_warned_about():
+    with ExitStack() as stack:
+        at = _page(stack, 5)
+        select(at, "ch:5", "2026-05-02T00:00:00", "2026-06-02T00:00:00")
+        at.session_state["rec_act"] = "Change quality code"
+        at.run()
+    assert any("goes past what is loaded" in w.value for w in at.warning)
+
+
+def test_a_failed_rewrite_names_the_stream():
+    from app.api_client import APIError
+
+    with ExitStack() as stack:
+        stack.enter_context(patch(f"{MOD}.bulk_set_quality_code", side_effect=APIError(500, "boom")))
+        at = _quality_form(stack, 5)
+        at.selectbox(key="qc_sel").select("Rejected (not usable)").run()
+        at.checkbox(key="qc_confirm").check().run()
+        at.button(key="btn_apply_qc").click().run()
+    assert any("CH-5" in e.value for e in at.error)

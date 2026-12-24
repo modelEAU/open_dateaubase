@@ -1,4 +1,4 @@
-"""Campaign Types — vocabulary admin page."""
+"""Campaign Kinds — vocabulary admin page."""
 
 from __future__ import annotations
 
@@ -23,7 +23,8 @@ require_auth()
 
 render_crud_page(
     shared=True,
-    title="Campaign Types",
+    title="Campaign Kinds",
+    table="CampaignKind",
     pk_field="campaign_kind_id",
     form_fields=get_form_fields("campaign_kind"),
     list_fn=list_campaign_kinds,

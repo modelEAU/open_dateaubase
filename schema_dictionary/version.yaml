@@ -1,9 +1,6 @@
-schema_version: "2.11.0"
+schema_version: "2.13.0"
 description: >
-  Add metEAUdata-aligned FunctionInfo provenance columns (MethodAuthor,
-  MethodReference, RequiresCalibration, OutputSuffix) to ProcessingStep;
-  add UserAccount.TokenVersion for bearer-token revocation; record
-  ValueImage.ImageSha256 and lab image identity so a lab image is stored once
-  per sample and analysis series; hash ProcessingStep.MethodParameters as
-  UTF-8 so the hash is the same on SQL Server and PostgreSQL.
-date: "2026-12-18"
+  Add CampaignWorkbook, ImportRecipe, and ImportRecipeShare tables with
+  row-level security for campaign workbooks and portable cross-org import recipes. Campaigns link to streams
+  (CampaignStream) in place of channels only; lab series belong to no campaign.
+date: "2026-12-23"

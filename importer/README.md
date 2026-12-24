@@ -11,7 +11,7 @@ uv sync
 
 ## Usage
 
-The entry point exposes two subcommands.
+The entry point exposes three subcommands.
 
 ### import — ingest sensor data from a YAML config
 
@@ -21,9 +21,21 @@ uv run table-import import --config /path/to/config.yaml --dry-run
 uv run table-import import --config /path/to/config.yaml --min-timestamp 2024-01-01T00:00:00
 ```
 
-`--dry-run` resolves each channel via the API (auto-creating DAS and SignalInterface if absent)
-but skips file loading and all write calls.  Use it to validate a new config against a running
-database without ingesting any data.
+`--dry-run` writes nothing: it only sends read requests to the API and does not open the data
+files.  For each variable it prints the channel and the source it would load from, and warns about
+each DAS, SignalInterface, Equipment, Channel or binning axis that a real import would create, so
+a misspelled name shows up.  It stops with an error on a config the API would refuse: an unknown
+parameter, unit or `signal_port_type`, equipment wired to another interface, or a channel or
+binning axis stored with a different definition.
+
+### paths — list what a config names
+
+```bash
+uv run table-import paths --config /path/to/config.yaml
+```
+
+Prints, as JSON, the data files and folders and the credentials files the config names. The Windows
+deploy uses it to let the importer's account read them.
 
 ### l5x — load a Logix5000 L5X export
 

@@ -20,6 +20,8 @@ from app.api_client import (
 )
 from app.api_client import logout as api_logout
 from app.api_client import switch_org as api_switch_org
+from app.components.moments import moment
+from app.components.schema_registry import max_length
 
 # Session keys that outlive an organization switch; everything else belongs to
 # the organization being left.
@@ -122,7 +124,7 @@ def show_invite(invite: dict) -> None:
 
     st.success("Invite created. Copy the link now; it is shown only once.")
     st.code(f"{settings.APP_PUBLIC_URL}/?invite={invite['token']}", language=None)
-    st.caption(f"Works once, until {invite['expires_at']}.")
+    st.caption(f"Works once, until {moment(invite['expires_at'])}.")
 
 
 def render_org_sidebar() -> None:
@@ -137,7 +139,7 @@ def render_org_sidebar() -> None:
     names = {o["org_id"]: o["name"] for o in orgs}
     active = user.get("org_id")
     role = "platform admin" if user.get("is_platform_admin") else user.get("role") or "no role"
-    st.markdown(f"🏢 **{names.get(active, 'No organization')}** · {role}")
+    st.markdown(f"**{names.get(active, 'No organization')}** · {role}")
     if len(orgs) < 2:
         return
     labels = {o["org_id"]: o["name"] if o["role"] else f"{o['name']} (enter as platform admin)" for o in orgs}
@@ -186,6 +188,11 @@ def _complete_auth(auth_response: dict) -> None:
 
 def _show_auth_page() -> None:
     _ensure_auth_state()
+    with st.container(horizontal_alignment="center"), st.container(width=480):
+        _auth_forms()
+
+
+def _auth_forms() -> None:
 
     if not st.session_state.get("_set_up"):
         if setup_needed():
@@ -196,24 +203,30 @@ def _show_auth_page() -> None:
     st.title("open_datEAUbase")
     st.caption("Water quality data management")
 
-    if st.query_params.get("invite"):
-        st.info("You have an invite: open **Join with an invite** to accept it.")
-    tab_login, tab_invite = st.tabs(["Sign in", "Join with an invite"])
+    invite_token = st.query_params.get("invite") or ""
+    if invite_token:
+        st.info("You have an invite. Complete the form below to accept it.")
+    tab_login, tab_invite = st.tabs(
+        ["Sign in", "Join with an invite"],
+        default="Join with an invite" if invite_token else "Sign in",
+    )
 
     with tab_login:
         with st.form("login_form"):
             email = st.text_input(
                 "Email",
                 key="login_email",
+                max_chars=max_length("UserAccount", "email"),
                 help="The email address your account was created with.",
             )
             password = st.text_input(
                 "Password",
                 type="password",
                 key="login_password",
+                max_chars=128,
                 help="Signing in stores an access token for this browser session.",
             )
-            submitted = st.form_submit_button("Sign in")
+            submitted = st.form_submit_button("Sign in", type="primary")
 
         if submitted:
             if not email or not password:
@@ -232,28 +245,35 @@ def _show_auth_page() -> None:
                 "Invite code",
                 value=st.query_params.get("invite", ""),
                 key="invite_token",
+                max_chars=128,
                 help="The one-time code from the invite link an organization admin sent you.",
             )
             first_name = st.text_input(
                 "First name",
                 key="invite_first_name",
+                max_chars=max_length("UserAccount", "first_name"),
                 help="Leave first and last name empty if you already have an account; then give its email and password.",
             )
             last_name = st.text_input(
-                "Last name", key="invite_last_name", help="Needed only for a new account."
+                "Last name",
+                key="invite_last_name",
+                max_chars=max_length("UserAccount", "last_name"),
+                help="Needed only for a new account.",
             )
             email = st.text_input(
                 "Email",
                 key="invite_email",
+                max_chars=max_length("UserAccount", "email"),
                 help="Identifies your account; you sign in with it.",
             )
             password = st.text_input(
                 "Password",
                 type="password",
                 key="invite_password",
+                max_chars=128,
                 help="For a new account: at least 8 characters. Otherwise your current password.",
             )
-            submitted = st.form_submit_button("Join")
+            submitted = st.form_submit_button("Join", type="primary")
 
         if submitted:
             if not token or not email or not password:
@@ -285,19 +305,40 @@ def _show_setup_wizard() -> None:
         code = st.text_input(
             "Setup code",
             key="setup_code",
+            max_chars=128,
             help="Written to the server's .setup_code file (path logged by the API) while the install has no organization; it works once.",
         )
         st.subheader("2. Your platform admin account")
-        first_name = st.text_input("First name", key="setup_first_name", help="Shown on the records you author.")
-        last_name = st.text_input("Last name", key="setup_last_name", help="Shown on the records you author.")
-        email = st.text_input("Email", key="setup_email", help="You sign in with it.")
+        first_name = st.text_input(
+            "First name",
+            key="setup_first_name",
+            max_chars=max_length("UserAccount", "first_name"),
+            help="Shown on the records you author.",
+        )
+        last_name = st.text_input(
+            "Last name",
+            key="setup_last_name",
+            max_chars=max_length("UserAccount", "last_name"),
+            help="Shown on the records you author.",
+        )
+        email = st.text_input(
+            "Email",
+            key="setup_email",
+            max_chars=max_length("UserAccount", "email"),
+            help="You sign in with it.",
+        )
         password = st.text_input(
-            "Password", type="password", key="setup_password", help="At least 8 characters."
+            "Password",
+            type="password",
+            key="setup_password",
+            max_chars=128,
+            help="At least 8 characters.",
         )
         st.subheader("3. First organization")
         org_name = st.text_input(
             "Organization name",
             key="setup_org_name",
+            max_chars=max_length("Organization", "name"),
             help="You become its admin. Further organizations can be created later.",
         )
         st.subheader("4. Demo data")
@@ -306,7 +347,7 @@ def _show_setup_wizard() -> None:
             key="setup_load_demo",
             help="TEST_-prefixed example site, campaigns and lab panels, in the new organization.",
         )
-        submitted = st.form_submit_button("Finish setup")
+        submitted = st.form_submit_button("Finish setup", type="primary")
 
     if submitted:
         if not all([code.strip(), first_name.strip(), last_name.strip(), email, password, org_name]):

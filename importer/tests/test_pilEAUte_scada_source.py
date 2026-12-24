@@ -5,6 +5,7 @@ from pathlib import Path
 from urllib.parse import unquote_plus
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import create_engine
 
 from table_import.config import PilEAUteSCADAStructure, PilEAUteSCADAVariable
@@ -118,6 +119,20 @@ def test_sql_server_connection_uses_the_configured_driver(tmp_path, settings, dr
     odbc = _build_scada_engine(structure).url.query["odbc_connect"]
 
     assert f"DRIVER={{{driver}}};" in unquote_plus(odbc)
+
+
+@pytest.mark.parametrize("table", ["FloatTable", "dbo.FloatTable_hedi"])
+def test_a_plain_table_name_is_accepted(table):
+    assert PilEAUteSCADAStructure(timezone="UTC", float_table=table).float_table == table
+
+
+@pytest.mark.parametrize(
+    "table",
+    ["", "Float Table", "FloatTable; DROP TABLE x", "FloatTable WHERE 1=1 --", "a.b.c", "[FloatTable]", "1Table", "FloatTable\n"],
+)
+def test_anything_else_is_refused_as_a_table_name(table):
+    with pytest.raises(ValidationError):
+        PilEAUteSCADAStructure(timezone="UTC", float_table=table)
 
 
 @pytest.mark.parametrize(

@@ -71,7 +71,7 @@ def _windowed(series):
     return read
 
 
-def _run(session=None, history=HISTORY, saved=None, interact=None, status="created", series=SERIES, left_out=0, ts_calls=None):
+def _run(session=None, history=HISTORY, saved=None, interact=None, status="created", series=SERIES, left_out=0, ts_calls=None, put_error=None):
     charts = []
 
     def record(**kwargs):
@@ -103,15 +103,20 @@ def _run(session=None, history=HISTORY, saved=None, interact=None, status="creat
         stack.enter_context(
             patch("app.api_client.get_channel_timeseries", side_effect=track_ts)
         )
-        stack.enter_context(
-            patch(
-                "app.api_client.put_channel_reconstructed",
-                side_effect=lambda channel_id, payload=None: (
-                    saved.append((channel_id, payload)) if saved is not None else None
-                )
-                or {"channel_id": 99, "processing_step_id": 7, "rows_written": 2, "left_out": left_out, "status": status},
-            )
-        )
+        def _put(channel_id, payload=None):
+            if put_error is not None:
+                raise put_error
+            if saved is not None:
+                saved.append((channel_id, payload))
+            return {
+                "channel_id": 99,
+                "processing_step_id": 7,
+                "rows_written": 2,
+                "left_out": left_out,
+                "status": status,
+            }
+
+        stack.enter_context(patch("app.api_client.put_channel_reconstructed", side_effect=_put))
         stack.enter_context(patch("streamlit_echarts.st_echarts", side_effect=record))
         at = AppTest.from_file(PAGE, default_timeout=15)
         for key, value in (session or {}).items():
@@ -430,3 +435,29 @@ def test_page_passes_unit_id_to_parameter_history_and_notes_repeated_loa():
     assert offsets == [-20.0, -0.5]
     assert gains == [1.02]  # 0.1 mV transfer sensitivity omitted
     assert any("Bland & Altman 2007" in c.value for c in at.caption)
+
+
+def test_save_derived_series_displays_exact_date_span_and_explains_api_errors():
+    from app.api_client import APIError
+
+    at, _ = _run({"calibration_fouling_range": (date(2026, 1, 15), date(2026, 2, 15))})
+    assert any(
+        "Save scope:" in c.value
+        and "2026-01-15 00:00 UTC → 2026-02-15 23:59 UTC" in c.value
+        for c in at.caption
+    )
+
+    at_saved, _ = _run(
+        {"calibration_fouling_range": (date(2026, 1, 15), date(2026, 2, 15))},
+        saved=[],
+        interact=_press_save,
+    )
+    assert any("2026-01-15 00:00 UTC → 2026-02-15 23:59 UTC" in s.value for s in at_saved.success)
+    assert at_saved.toast
+
+    at_err, _ = _run(
+        interact=_press_save,
+        put_error=APIError(500, "internal crash"),
+    )
+    assert any("Nothing was saved" in e.value for e in at_err.error)
+

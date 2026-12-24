@@ -8,6 +8,7 @@ from table_import.l5x_loader import (  # noqa: E402
     parse_modules,
     parse_tags,
     parse_io_mapping,
+    read_l5x,
 )
 
 
@@ -15,7 +16,6 @@ def main() -> None:
     import argparse
     import csv
     from collections import defaultdict
-    from xml.etree import ElementTree as ET
 
     ap = argparse.ArgumentParser()
     ap.add_argument("l5x", type=Path)
@@ -23,8 +23,7 @@ def main() -> None:
     args = ap.parse_args()
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    tree = ET.parse(args.l5x)
-    root = tree.getroot()
+    root = read_l5x(args.l5x)
 
     modules = parse_modules(root)
     tags = parse_tags(root)

@@ -25,7 +25,7 @@ def units_for_parameter(
     """Units valid for ``parameter_id``, else ``all_units`` with a note.
 
     Reads through api_client's cached lookup, so linking a unit on the
-    Parameter Units page is visible here without a restart.
+    Parameter – Unit Associations page is visible here without a restart.
     """
     if parameter_id is None:
         return all_units, None

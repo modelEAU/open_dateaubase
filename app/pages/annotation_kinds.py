@@ -1,4 +1,4 @@
-"""Annotation Types — managed via generic CRUD renderer."""
+"""Annotation Kinds — managed via generic CRUD renderer."""
 
 from __future__ import annotations
 
@@ -20,7 +20,8 @@ from app.components.generic_crud import render_crud_page
 
 render_crud_page(
     shared=True,
-    title="Annotation Types",
+    title="Annotation Kinds",
+    table="AnnotationKind",
     pk_field="id",  # AnnotationKindResponse uses "id"
     form_fields=get_form_fields("annotation_kind"),
     list_fn=list_annotation_kinds,

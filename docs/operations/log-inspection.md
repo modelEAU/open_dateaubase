@@ -2,15 +2,15 @@
 
 The stack centralises every service's logs on disk under the per-environment
 `LogDir` (see [deployment.md §3](deployment.md#3-logging)). To search and filter
-them from a browser instead of RDP-ing into the box, the deploy installs a
-small, self-contained log viewer:
+them in a browser, the deploy installs a small, self-contained log viewer:
 
 - **OpenObserve** (`OpenDateaubase-<Tag>-LogViewer`) — a single binary that is
   the web UI, the store, and a full-text search engine. It binds to
-  `127.0.0.1:<LogViewerPort>` (production `5080`, staging `5090`) and is exposed
-  **only** through nginx at `/logs/`.
+  `127.0.0.1:<LogViewerPort>` (production `5080`, staging `5090`), so
+  only the machine itself can open it: the logs hold tracebacks and, before setup is
+  complete, the setup code. The proxy does not serve it.
 - **Vector** (`OpenDateaubase-<Tag>-LogShip`) — a single binary that tails
-  `LogDir\{api,app,nginx,importer}\*.log`, tags each record with `environment`
+  `LogDir\{api,app,proxy,importer}\*.log`, tags each record with `environment`
   and `service` (from the sub-folder), merges multi-line Python tracebacks into
   one event, and ships everything to OpenObserve.
 
@@ -19,12 +19,21 @@ the API/App/Proxy, so staging and production never collide on a shared host.
 
 ## Opening the viewer
 
-Browse to **`http://<host>/logs/`** (e.g. `http://<host>:8080/logs/` for
-staging, whose proxy port is `8080`).
+On the server, over Remote Desktop, browse to **`http://localhost:5080/logs/`**
+(`http://localhost:5090/logs/` for staging).
+
+From your own machine, if the server runs OpenSSH, open a tunnel first and browse to the
+same address:
+
+```bash
+ssh -L 5080:127.0.0.1:5080 <administrator>@<host>
+```
 
 The data lands in a single stream named **`open_dateaubase`** under the
 `default` organization. Filter by the `environment` and `service` fields to
-narrow to one tier/component.
+narrow to one tier/component. The proxy's records (`service = 'proxy'`) hold one request
+each, with its `status` and its `duration` in seconds. Query strings and headers are left
+out, because they can hold tokens.
 
 ## Credentials
 
@@ -41,8 +50,8 @@ credentials so they always match:
   <InstallDir>\data\secrets\<environment>\logviewer.env
   ```
 
-  as `ZO_ROOT_USER_PASSWORD`. Only Administrators, SYSTEM and the account the
-  services run under can open it. The deploy summary prints this path.
+  as `ZO_ROOT_USER_PASSWORD`. Only Administrators, SYSTEM and the accounts of
+  these two services can open it. The deploy summary prints this path.
 
 To pin your own credentials, set both keys in the environment's `.env` file
 (see `.env.example`) before deploying.
@@ -58,8 +67,7 @@ and re-running the deploy.
 ## Skipping the viewer
 
 Pass `-SkipLogViewer` to `Deploy-OpenDateaubase.ps1` to deploy everything except
-the viewer and shipper. The nginx `/logs/` route is omitted when the viewer is
-skipped, and `-Uninstall` removes both services along with the rest.
+the viewer and shipper. `-Uninstall` removes both services along with the rest.
 
 ```powershell
 .\scripts\deploy\Deploy-OpenDateaubase.ps1 `
@@ -72,17 +80,15 @@ skipped, and `-Uninstall` removes both services along with the rest.
 
 1. `Get-Service OpenDateaubase-<Tag>-LogViewer, OpenDateaubase-<Tag>-LogShip`
    both report `Running`.
-2. Browse `http://<host>/logs/` and log in (creds file above).
+2. On the server, browse `http://localhost:5080/logs/` and log in (creds file above).
 3. `Restart-Service OpenDateaubase-<Tag>-API`, then confirm the restart lines
    appear in the `open_dateaubase` stream within a few seconds.
 4. Re-run the deploy — services are replaced, not duplicated, and
    the generated password is preserved.
 
 > **Note on `ZO_BASE_URI`.** OpenObserve serves under the `/logs` subpath
-> (`ZO_BASE_URI=/logs`) so its SPA assets resolve behind nginx. If the UI loads
-> blank, confirm assets are requested under `/logs/web/…` and that the nginx
-> `location /logs/` block (with WebSocket-upgrade headers) is present in the
-> environment's `nginx.conf`. The deploy's HTTP health probe is best-effort: the
+> (`ZO_BASE_URI=/logs`). Its API, which the shipper uses, is under that path too.
+> The deploy's HTTP health probe is best-effort: the
 > service reaching `Running` is the authoritative liveness signal.
 
 ## Local dev (Docker)

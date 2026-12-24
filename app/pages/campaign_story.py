@@ -1,4 +1,4 @@
-"""Campaign Story — a read-only narrative view of a single campaign.
+"""Campaign Report — a read-only narrative view of a single campaign.
 
 Pulls together everything tied to a campaign: the site/watershed, the sampling
 points monitored, the data acquisition systems and equipment deployed (with
@@ -22,15 +22,26 @@ import streamlit as st
 
 from app.api_client import (
     APIError,
+    get_campaign_channel_timeseries,
+    get_campaign_lab_series_timeseries,
     get_campaign_overview,
+    list_campaign_channels,
+    list_campaigns,
     list_campaigns_lookup,
     list_channels,
 )
+from app.auth import org_role
 from streamlit_echarts import st_echarts
 
 from app.components import entity_story as story
 from app.components import theme
+from app.components.explore_data import (
+    VALUE_TYPE_SCALAR,
+    _local_to_utc_iso,
+    _utc_to_local,
+)
 from app.components.explore_echarts import build_scalar_echarts_option
+from app.components.moments import day, span
 from app.components.problems import explain
 
 _MAX_PLOT_CHANNELS = 12  # chart-noise ceiling; lab series added on top
@@ -52,9 +63,25 @@ def _to_date(v, fallback: date) -> date:
     return _parse_date(v) or fallback
 
 
-def _plot_window(overview: dict, campaign: dict) -> tuple[date, date]:
+def _period_badge(campaign: dict) -> tuple[str, str]:
+    """Where today falls in the campaign's dates, both ends included."""
+    start = _parse_date(campaign.get("start_date"))
+    end = _parse_date(campaign.get("end_date"))
+    if start and start > date.today():
+        return "Upcoming", "grey"
+    if end and end < date.today():
+        return "Ended", "grey"
+    return "Ongoing", "ok"
+
+
+def _plot_window(
+    overview: dict, campaign: dict, *, clamp_to_campaign: bool = False
+) -> tuple[date, date]:
     """Time window for the combined plot: span the streams' actual data so
-    sparse or out-of-period series still appear; fall back to the campaign span."""
+    sparse or out-of-period series still appear; fall back to the campaign span.
+    When ``clamp_to_campaign`` is True, keep the window inside the campaign's dates."""
+    c_start = _parse_date(campaign.get("start_date"))
+    c_end = _parse_date(campaign.get("end_date"))
     pts = [
         d
         for f in overview["freshness"]
@@ -62,11 +89,18 @@ def _plot_window(overview: dict, campaign: dict) -> tuple[date, date]:
         if d
     ]
     if pts:
-        return min(pts), max(pts) + timedelta(days=1)
-    return (
-        _to_date(campaign.get("start_date"), date.today() - timedelta(days=365)),
-        _to_date(campaign.get("end_date"), date.today()),
-    )
+        win_start, win_end = min(pts), max(pts) + timedelta(days=1)
+    else:
+        win_start = c_start or (date.today() - timedelta(days=365))
+        win_end = c_end or date.today()
+    if clamp_to_campaign:
+        if c_start is not None:
+            win_start = max(win_start, c_start)
+        if c_end is not None:
+            win_end = min(win_end, c_end)
+        if win_end < win_start:
+            win_end = win_start
+    return win_start, win_end
 
 
 def _seed_explore_state(start: date, end: date) -> None:
@@ -86,39 +120,46 @@ def _seed_explore_state(start: date, end: date) -> None:
         st.session_state.setdefault(cache, {})
 
 
-def _status_badge(e: dict) -> tuple[str, str, bool]:
-    """Map a campaign-equipment row to a (label, tone, dot) status badge."""
+def _status_badge(e: dict) -> tuple[str, str]:
+    """Map a campaign-equipment row to a (label, tone) status badge."""
     if e.get("ongoing_event"):
-        return (e["ongoing_event"], "warn", True)
+        return (e["ongoing_event"], "warn")
     if not e.get("is_active", True):
-        return ("Decommissioned", "grey", True)
-    return ("In service", "ok", True)
+        return ("Decommissioned", "grey")
+    return ("In service", "ok")
 
 
 story.inject()
-st.markdown("## Campaign Story")
+st.title("Campaign Report")
+
+_is_guest = org_role() == "guest"
 
 # --- Campaign picker -------------------------------------------------------
 try:
-    campaigns = list_campaigns_lookup()
+    campaigns = list_campaigns() if _is_guest else list_campaigns_lookup()
 except APIError as exc:
     st.error(explain(exc, action="loaded"))
     st.stop()
 
 if not campaigns:
-    st.info("No campaigns yet. Create one in the Campaigns page.")
+    if _is_guest:
+        st.info("No campaigns to show.")
+    else:
+        st.info("No campaigns yet. Create one in the Campaigns page.")
     st.stop()
 
 labels = {c["campaign_id"]: c["name"] for c in campaigns}
 cid = st.selectbox(
     "Campaign",
     options=list(labels),
-    help="Which campaign to tell the story of.",
+    help="Which campaign to report on.",
     format_func=lambda i: labels[i],
     key="campaign_story_pick",
 )
 if cid is None:
     st.stop()
+assert cid is not None
+campaign_id: int = cid
 
 try:
     ov = get_campaign_overview(cid)
@@ -129,20 +170,15 @@ except APIError as exc:
 camp = ov["campaign"]
 
 # --- Header band -----------------------------------------------------------
-ongoing = camp.get("end_date") is None
-period = f"{(camp.get('start_date') or '—')} → {camp.get('end_date') or 'ongoing'}"
 ws = ov.get("watershed") or {}
 story.header(
     camp["name"],
-    crumb="Campaign Story",
-    badges=[
-        (camp.get("campaign_kind_name") or "Campaign", "blue", False),
-        ("Ongoing" if ongoing else "Ended", "ok" if ongoing else "grey", True),
-    ],
+    tags=[camp.get("campaign_kind_name") or "Campaign"],
+    badges=[_period_badge(camp)],
     meta=[
         ("Site", ", ".join(camp.get("site_names") or []) or "—"),
         ("Watershed", ws.get("name") or "—"),
-        ("Period", period),
+        ("Period", span(camp.get("start_date"), camp.get("end_date"), fmt=day)),
         ("Lead", camp.get("responsible_person_name") or "—"),
     ],
 )
@@ -167,7 +203,7 @@ story.kpis([
 left, right = st.columns([1.4, 1])
 with left:
     with st.container(border=True):
-        st.markdown("#### Where it's monitored")
+        st.markdown("### Where it's monitored")
         pts = [p for p in ov["sampling_points"] if p.get("lat") and p.get("lon")]
         if pts:
             st.map(pd.DataFrame([{"lat": p["lat"], "lon": p["lon"]} for p in pts]))
@@ -177,29 +213,28 @@ with left:
             st.caption("No sampling points recorded for this campaign.")
 with right:
     with st.container(border=True):
-        st.markdown("#### Data freshness")
-        st.caption("last point per stream — no SLA judgment")
+        st.markdown("### Data freshness")
+        st.caption("Last point per stream, and how long ago it was.")
         story.freshness_table(ov["freshness"])
 
 # --- Equipment & status ----------------------------------------------------
 with st.container(border=True):
-    st.markdown("#### Equipment & current status")
+    st.markdown("### Equipment & current status")
     if ov["equipment"]:
         rows = []
         for e in ov["equipment"]:
-            label, tone, dot = _status_badge(e)
+            label, tone = _status_badge(e)
             rows.append(
                 "<tr>"
                 f"<td>{story._esc(e.get('identifier') or e['equipment_id'])}</td>"
                 f"<td>{story._esc(e.get('model') or '—')}</td>"
                 f"<td>{story._esc(e.get('role') or '—')}</td>"
                 f"<td>{story._esc(e.get('location') or '—')}</td>"
-                f"<td>{theme.badge(label, tone=tone, dot=dot)}</td>"
+                f"<td>{theme.badge(label, tone=tone)}</td>"
                 "</tr>"
             )
         st.markdown(
-            "<table style='width:100%;border-collapse:collapse' class='deau-num'>"
-            "<thead><tr style='text-align:left;color:var(--ink2);font-size:12px'>"
+            "<table class='deau-table'><thead><tr>"
             "<th>Equipment</th><th>Model</th><th>Role</th><th>Location</th><th>Status</th>"
             "</tr></thead><tbody>" + "".join(rows) + "</tbody></table>",
             unsafe_allow_html=True,
@@ -209,27 +244,52 @@ with st.container(border=True):
 
 # --- Combined series plot (reuses Explore's scalar figure builder) ---------
 with st.container(border=True):
-    st.markdown("#### All series tracked")
-    ch_items = list_channels(campaign_id=cid, page_size=300).get("items", [])
-    meta_by_id = {it["channel_id"]: it for it in ch_items}
+    st.markdown("### All series tracked")
     sensor_ids = [f["stream_id"] for f in ov["freshness"] if f["kind"] == "sensor"]
 
     active_channels: list[int] = []
     channel_meta: dict[int, dict] = {}
-    for sid in sensor_ids:
-        m = meta_by_id.get(sid, {})
-        if m.get("channel_kind_name", "Value") != "Value":
-            continue  # skip Status/Alarm/Uncertainty sub-channels
-        active_channels.append(sid)
-        channel_meta[sid] = {
-            "parameter_name": m.get("parameter_name"),
-            "unit_name": m.get("unit_name"),
-            "equipment_identifier": m.get("equipment_identifier"),
-            "equipment_id": m.get("equipment_id"),
-        }
+    if _is_guest:
+        try:
+            guest_channels = list_campaign_channels(cid)
+        except APIError as exc:
+            st.error(explain(exc, action="loaded"))
+            guest_channels = []
+        meta_by_id = {it["channel_id"]: it for it in guest_channels}
+        for sid in sensor_ids:
+            m = meta_by_id.get(sid)
+            if not m or m.get("value_kind_id", VALUE_TYPE_SCALAR) != VALUE_TYPE_SCALAR:
+                continue
+            active_channels.append(sid)
+            channel_meta[sid] = {
+                "tag_name": m.get("tag_name") or m.get("display_name"),
+                "parameter_name": m.get("parameter_name"),
+                "unit_name": m.get("unit_name"),
+            }
+    else:
+        ch_items = list_channels(campaign_id=cid, page_size=300).get("items", [])
+        meta_by_id = {it["channel_id"]: it for it in ch_items}
+        for sid in sensor_ids:
+            m = meta_by_id.get(sid, {})
+            if m.get("channel_kind_name", "Value") != "Value":
+                continue  # skip Status/Alarm/Uncertainty sub-channels
+            active_channels.append(sid)
+            channel_meta[sid] = {
+                "parameter_name": m.get("parameter_name"),
+                "unit_name": m.get("unit_name"),
+                "equipment_identifier": m.get("equipment_identifier"),
+                "equipment_id": m.get("equipment_id"),
+            }
     active_channels = active_channels[:_MAX_PLOT_CHANNELS]
 
-    active_series = [s["stream_id"] for s in ov["lab_series"]][:_MAX_PLOT_SERIES]
+    if _is_guest:
+        active_series = [
+            s["stream_id"]
+            for s in ov["lab_series"]
+            if s.get("value_kind_name") in (None, "Scalar")
+        ][:_MAX_PLOT_SERIES]
+    else:
+        active_series = [s["stream_id"] for s in ov["lab_series"]][:_MAX_PLOT_SERIES]
     series_meta = {
         s["stream_id"]: {
             "name": s.get("name"),
@@ -241,21 +301,57 @@ with st.container(border=True):
     }
 
     if active_channels or active_series:
-        # The reused Explore builder reads its time window + caches from session
-        # state; seed them to the streams' actual data span so series show.
-        win_start, win_end = _plot_window(ov, camp)
-        _seed_explore_state(win_start, win_end)
-        option, _, _ = build_scalar_echarts_option(
-            active_channels, channel_meta, "viz", active_series, series_meta
-        )
-        st_echarts(options=option, height="480px", key="campaign_story_scalar")
+        win_start, win_end = _plot_window(ov, camp, clamp_to_campaign=_is_guest)
+        if _is_guest:
+            def _load(trace: tuple[str, int]) -> dict | None:
+                kind, stream_id = trace
+                fetch = (
+                    get_campaign_channel_timeseries
+                    if kind == "channel"
+                    else get_campaign_lab_series_timeseries
+                )
+                try:
+                    data = fetch(
+                        campaign_id,
+                        stream_id,
+                        start=_local_to_utc_iso(win_start),
+                        end=_local_to_utc_iso(win_end, end_of_day=True),
+                    )
+                except APIError:
+                    return None
+                for row in data.get("data", []):
+                    row["timestamp"] = _utc_to_local(row["timestamp"])
+                return data
+
+            option, _, _ = build_scalar_echarts_option(
+                active_channels,
+                channel_meta,
+                "viz",
+                active_series,
+                series_meta,
+                load=_load,
+                overlays=False,
+            )
+            option.pop("toolbox", None)
+            option.pop("brush", None)
+        else:
+            # The reused Explore builder reads its time window + caches from session
+            # state; seed them to the streams' actual data span so series show.
+            _seed_explore_state(win_start, win_end)
+            option, _, _ = build_scalar_echarts_option(
+                active_channels, channel_meta, "viz", active_series, series_meta
+            )
+        st_echarts(options=option, theme=theme.CHART, height="480px", key="campaign_story_scalar")
         if n_sensor > len(active_channels):
             st.caption(f"Showing {len(active_channels)} of {n_sensor} sensor streams (value channels).")
         if len(ov["lab_series"]) > len(active_series):
-            st.caption(
-                f"Showing {len(active_series)} of {len(ov['lab_series'])} lab series; "
-                "open Visualize Data for the full set."
-            )
+            if _is_guest:
+                st.caption(f"Showing {len(active_series)} of {len(ov['lab_series'])} lab series.")
+            else:
+                st.caption(
+                    f"Showing {len(active_series)} of {len(ov['lab_series'])} lab series; "
+                    "open Visualize Data for the full set."
+                )
     else:
         st.info("No scalar series to plot for this campaign yet.")
 
@@ -263,7 +359,7 @@ with st.container(border=True):
 lcol, rcol = st.columns(2)
 with lcol:
     with st.container(border=True):
-        st.markdown("#### Lab series & panels")
+        st.markdown("### Lab series & panels")
         if ov["lab_series"]:
             st.dataframe(
                 pd.DataFrame([
@@ -276,17 +372,17 @@ with lcol:
                     for s in ov["lab_series"]
                 ]),
                 hide_index=True,
-                use_container_width=True,
+                width="stretch",
             )
         else:
             st.caption("No lab series in this campaign.")
         for p in ov["lab_panels"]:
             st.markdown(
-                theme.badge("Panel", tone="grey") + f" {story._esc(p['name'])} "
+                theme.tag("Panel") + f" {story._esc(p['name'])} "
                 f"<span class='deau-stale'>· {p['series_count']} series</span>",
                 unsafe_allow_html=True,
             )
 with rcol:
     with st.container(border=True):
-        st.markdown(f"#### Campaign log · {len(ov['annotations'])}")
+        st.markdown(f"### Campaign log · {len(ov['annotations'])}")
         story.annotation_feed(ov["annotations"])

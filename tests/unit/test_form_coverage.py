@@ -23,6 +23,7 @@ import pytest
 
 from app.components.form_specs import FORM_FIELD_BUILDERS, get_form_fields
 from app.components.schema_registry import load_table
+from app.components.wording import words
 
 # Request schemas (the contract the forms post to).
 from api.v1.endpoints.annotations import AnnotationKindIn
@@ -106,6 +107,75 @@ def test_every_builder_entity_is_schema_checked() -> None:
     """No entity defines a form builder without a contract to check it against."""
     unchecked = set(FORM_FIELD_BUILDERS) - set(ENTITY_SCHEMA)
     assert not unchecked, f"entities lack a request-schema mapping: {sorted(unchecked)}"
+
+
+def test_no_form_field_label_leaks_id_suffix() -> None:
+    """No visible form field label in FORM_FIELD_BUILDERS contains raw _ID or _id."""
+    bad: list[tuple[str, str, str]] = []
+    for entity in sorted(FORM_FIELD_BUILDERS):
+        for field in get_form_fields(entity):
+            label = field.get("label") or words(field["name"].removesuffix("_id"))
+            if "_ID" in label or "_id" in label:
+                bad.append((entity, field["name"], label))
+    assert not bad, f"Form labels leaking raw _ID/_id: {bad}"
+
+
+def test_explicit_text_fields_carry_yaml_max_length() -> None:
+    """Every _explicit text/textarea field mapped to a bounded YAML column carries its max_length."""
+    mismatches: list[tuple[str, str, int | None, int]] = []
+    explicit_checked = 0
+    for entity, builder in sorted(FORM_FIELD_BUILDERS.items()):
+        if not builder.__qualname__.startswith("_explicit."):
+            continue
+        explicit_checked += 1
+        closure = dict(zip(builder.__code__.co_freevars, (c.cell_contents for c in builder.__closure__ or ())))
+        table: str = closure["table"]
+        raw_fields: list[dict] = closure["fields"]
+        raw_by_name = {f["name"]: f for f in raw_fields}
+        columns = {c.field: c for c in load_table(table).columns}
+        for built in get_form_fields(entity):
+            if built.get("type") not in ("text", "textarea"):
+                continue
+            raw = raw_by_name.get(built["name"], {})
+            col_key = raw.get("column", built["name"])
+            col = columns.get(col_key)
+            if col is not None and isinstance(col.max_length, int):
+                if built.get("max_length") != col.max_length:
+                    mismatches.append((entity, built["name"], built.get("max_length"), col.max_length))
+    assert explicit_checked > 0, "Expected at least one _explicit builder in FORM_FIELD_BUILDERS"
+    assert not mismatches, f"_explicit text/textarea max_length drift: {mismatches}"
+
+
+# Numeric *_id FK fields deliberately left as ``type == "number"`` in form_specs.py.
+# Any new numeric FK field must be converted to a select or explicitly justified here.
+_NUMERIC_FK_ALLOWLIST: dict[tuple[str, str], str] = {
+    (
+        "annotation",
+        "event_id",
+    ): "Events have no short display name; pages that can describe one supply select options.",
+    (
+        "channel",
+        "parent_channel_id",
+    ): "Composite self-FK on Channel (table-level YAML FK); channels.py supplies its widget.",
+    (
+        "control_loop",
+        "fallback_control_loop_id",
+    ): "Self-FK on ControlLoop; control_loops.py supplies its widget.",
+}
+
+
+def test_no_unallowlisted_numeric_fk_fields() -> None:
+    """No numeric field in FORM_FIELD_BUILDERS is an unallowlisted *_id FK."""
+    unexpected: list[tuple[str, str]] = []
+    for entity in sorted(FORM_FIELD_BUILDERS):
+        for field in get_form_fields(entity):
+            if field.get("type") == "number" and field["name"].endswith("_id"):
+                pair = (entity, field["name"])
+                if pair not in _NUMERIC_FK_ALLOWLIST:
+                    unexpected.append(pair)
+    assert not unexpected, (
+        f"Numeric *_id FK fields must be selects or allowlisted in _NUMERIC_FK_ALLOWLIST: {unexpected}"
+    )
 
 
 # --- build_form_fields exclude/overrides self-check -------------------------

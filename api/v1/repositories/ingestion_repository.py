@@ -7,6 +7,7 @@ from datetime import datetime
 
 from api.dialect import Connection, Cursor
 from api.v1.errors import ConflictError, EntityNotFoundError
+from api.v1.repositories import value_repository
 from open_dateaubase.datetime_utils import attach_utc, to_utc_naive
 
 logger = logging.getLogger(__name__)
@@ -297,7 +298,6 @@ def find_or_create_analysis_series(
     unit_id: int,
     name: str,
     laboratory_id: int | None = None,
-    campaign_id: int | None = None,
 ) -> int:
     """Find or create an AnalysisSeries row. Returns Stream_ID.
 
@@ -348,8 +348,8 @@ def find_or_create_analysis_series(
         """
         INSERT INTO [dbo].[AnalysisSeries]
             ([Stream_ID], [Name], [Parameter_ID], [SamplingPoint_ID],
-             [ValueKind_ID], [Unit_ID], [Laboratory_ID], [Campaign_ID])
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+             [ValueKind_ID], [Unit_ID], [Laboratory_ID])
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         """,
         stream_id,
         name,
@@ -358,7 +358,6 @@ def find_or_create_analysis_series(
         value_kind_id,
         unit_id,
         laboratory_id,
-        campaign_id,
     )
     return stream_id
 
@@ -919,17 +918,16 @@ def list_analysis_series_lookup(conn: Connection) -> list[dict]:
             COALESCE(sp.[SamplingPoint], CONCAT('Point ', sp.[SamplingPoint_ID])) AS [SamplingPointLabel],
             as_.[Unit_ID],
             u.[Unit],
-            as_.[ValueKind_ID],
-            as_.[Campaign_ID],
-            c.[Name] AS [CampaignName]
+            as_.[ValueKind_ID]
         FROM [dbo].[AnalysisSeries] as_
         JOIN [dbo].[Parameter] p ON as_.[Parameter_ID] = p.[Parameter_ID]
         LEFT JOIN [dbo].[SamplingPoint] sp ON as_.[SamplingPoint_ID] = sp.[SamplingPoint_ID]
         JOIN [dbo].[Unit] u ON as_.[Unit_ID] = u.[Unit_ID]
-        LEFT JOIN [dbo].[Campaign] c ON c.[Campaign_ID] = as_.[Campaign_ID]
         ORDER BY as_.[Name]
         """
     )
+    series = cursor.fetchall()
+    campaigns = _series_campaigns(conn)
     return [
         {
             "analysis_series_id": r[0],
@@ -941,11 +939,35 @@ def list_analysis_series_lookup(conn: Connection) -> list[dict]:
             "unit_id": r[6],
             "unit_name": r[7],
             "value_kind_id": r[8],
-            "campaign_id": r[9],
-            "campaign_name": r[10],
+            "campaigns": campaigns.get(r[0], []),
         }
-        for r in cursor.fetchall()
+        for r in series
     ]
+
+
+def _series_campaigns(conn: Connection) -> dict[int, list[dict]]:
+    """For each lab series, the campaigns linked to it or that had measurements made in it."""
+    cursor = conn.cursor()
+    cursor.execute(
+        f"""
+        SELECT used.[Stream_ID], c.[Campaign_ID], c.[Name]
+        FROM (
+            SELECT cs.[Stream_ID], cs.[Campaign_ID]
+            FROM [dbo].[CampaignStream] cs
+            JOIN [dbo].[AnalysisSeries] a ON a.[Stream_ID] = cs.[Stream_ID]
+            UNION
+            SELECT la.[AnalysisSeries_ID], {value_repository.LAB_MADE_FOR}
+            FROM [dbo].[LabAnalysis] la
+            {value_repository.LAB_CAMPAIGN_JOIN}
+        ) used
+        JOIN [dbo].[Campaign] c ON c.[Campaign_ID] = used.[Campaign_ID]
+        ORDER BY used.[Stream_ID], c.[Campaign_ID]
+        """
+    )
+    found: dict[int, list[dict]] = {}
+    for stream_id, campaign_id, name in cursor.fetchall():
+        found.setdefault(stream_id, []).append({"campaign_id": campaign_id, "name": name})
+    return found
 
 
 def get_analysis_series_by_id(
@@ -964,8 +986,7 @@ def get_analysis_series_by_id(
             COALESCE(sp.[SamplingPoint], CONCAT('Point ', sp.[SamplingPoint_ID])) AS [SamplingPointLabel],
             as_.[Unit_ID],
             u.[Unit],
-            as_.[ValueKind_ID],
-            as_.[Campaign_ID]
+            as_.[ValueKind_ID]
         FROM [dbo].[AnalysisSeries] as_
         JOIN [dbo].[Parameter] p ON as_.[Parameter_ID] = p.[Parameter_ID]
         LEFT JOIN [dbo].[SamplingPoint] sp ON as_.[SamplingPoint_ID] = sp.[SamplingPoint_ID]
@@ -987,7 +1008,6 @@ def get_analysis_series_by_id(
         "unit_id": r[6],
         "unit_name": r[7],
         "value_kind_id": r[8],
-        "campaign_id": r[9],
     }
 
 
@@ -1000,7 +1020,6 @@ def create_analysis_series(
     value_kind_id: int = 1,
     name: str,
     laboratory_id: int | None = None,
-    campaign_id: int | None = None,
 ) -> int:
     """Insert an AnalysisSeries row. Returns Stream_ID.
 
@@ -1039,8 +1058,8 @@ def create_analysis_series(
         """
         INSERT INTO [dbo].[AnalysisSeries]
             ([Stream_ID], [Name], [Parameter_ID], [SamplingPoint_ID],
-             [ValueKind_ID], [Unit_ID], [Laboratory_ID], [Campaign_ID])
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+             [ValueKind_ID], [Unit_ID], [Laboratory_ID])
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         """,
         stream_id,
         name,
@@ -1049,7 +1068,6 @@ def create_analysis_series(
         value_kind_id,
         unit_id,
         laboratory_id,
-        campaign_id,
     )
     return stream_id
 

@@ -93,11 +93,11 @@ def test_sensor_window_filters_segments_in_sql():
 
 
 def test_lab_series_single_open_segment():
-    lab_identity = ("TSS", "mg/L", "Scalar", "TSS@Eff", 21, 5)
+    lab_identity = ("TSS", "mg/L", "Scalar", "TSS@Eff", 21)
     # sensor identity misses -> lab branch; then one segment's lookups.
     conn, cursor = _conn(
-        fetchone_seq=[None, lab_identity, _SP_INLET, _CAMP_WINTER],
-        fetchall_seq=[[_CAMP_SITE]],  # derived sites for the campaign
+        fetchone_seq=[None, lab_identity, _SP_INLET],
+        fetchall_seq=[],
     )
 
     ped = channel_repository.get_stream_pedigree(conn, 7)
@@ -108,7 +108,7 @@ def test_lab_series_single_open_segment():
     assert seg["valid_from"] is None and seg["valid_to"] is None
     assert seg["equipment_identifier"] is None
     assert seg["sampling_location"]["name"] == "Inlet"
-    assert seg["campaign"]["name"] == "Winter 2026"
+    assert seg["campaign"] is None  # a lab series belongs to no campaign
     assert any("AnalysisSeries" in c.args[0] for c in cursor.execute.call_args_list)
 
 
@@ -135,10 +135,10 @@ def test_sensor_pedigree_names_all_eight_arc_targets():
 
 def test_lab_pedigree_names_only_the_five_it_can_reach():
     """No equipment, no interface, no DAS: nothing published a lab series."""
-    lab_identity = ("TSS", "mg/L", "Scalar", "TSS@Eff", 21, 5)
+    lab_identity = ("TSS", "mg/L", "Scalar", "TSS@Eff", 21)
     conn, _ = _conn(
-        fetchone_seq=[None, lab_identity, _SP_INLET, _CAMP_WINTER],
-        fetchall_seq=[[_CAMP_SITE]],
+        fetchone_seq=[None, lab_identity, _SP_INLET],
+        fetchall_seq=[],
     )
 
     ped = channel_repository.get_stream_pedigree(conn, 7)
@@ -148,7 +148,7 @@ def test_lab_pedigree_names_only_the_five_it_can_reach():
     seg = ped["deployments"][0]
     assert seg["equipment_id"] is None
     assert seg["sampling_location"]["sampling_point_id"] == 21
-    assert seg["campaign"]["campaign_id"] == 5
+    assert seg["campaign"] is None
 
 
 def test_unknown_stream_returns_none():

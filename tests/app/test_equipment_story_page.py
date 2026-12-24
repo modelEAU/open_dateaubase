@@ -1,4 +1,4 @@
-"""Equipment Story page coverage via streamlit.testing.v1.AppTest.
+"""Equipment Report page coverage via streamlit.testing.v1.AppTest.
 
 api_client is patched at the source module (AppTest re-execs the page's
 ``from app.api_client import ...``), so no live API is needed.
@@ -55,7 +55,9 @@ def _run():
 
 
 def test_page_renders_without_error():
-    assert not _run().exception
+    at = _run()
+    assert not at.exception
+    assert at.title[0].value == "Equipment Report"
 
 
 def test_timeline_merges_and_orders_events():
@@ -69,3 +71,33 @@ def test_timeline_merges_and_orders_events():
     assert "Cell drift flagged" in blob        # annotation feed
     # Newest event (2026-06-02 failure) must appear before the older one (2025-11-20).
     assert blob.index("Sensor failure") < blob.index("Calibration")
+
+
+def test_guest_equipment_report_uses_only_campaign_scoped_routes():
+    """Guests pick a campaign then an equipment in it, fetch the campaign-scoped
+    report, and never call member-only equipment/calibration endpoints or show
+    the Calibration & Fouling link."""
+    guest_campaigns = [{"campaign_id": 7, "name": "Verdun CSO Monitoring"}]
+    guest_equipment = [{"equipment_id": 12, "identifier": "EXO2 #A12", "role": "Primary"}]
+    with (
+        patch("app.api_client.list_campaigns", return_value=guest_campaigns) as m_camps,
+        patch("app.api_client.list_campaign_equipment", return_value=guest_equipment) as m_eqs,
+        patch("app.api_client.get_campaign_equipment_report", return_value=_STORY) as m_rep,
+        patch("app.api_client.list_equipment_lookup", side_effect=AssertionError("member-only")),
+        patch("app.api_client.get_equipment_story", side_effect=AssertionError("member-only")),
+        patch("app.api_client.get_channel_calibration_history", side_effect=AssertionError("member-only")),
+    ):
+        at = AppTest.from_file(PAGE)
+        at.session_state["user"] = {"user_id": 9, "role": "guest", "full_name": "Gus"}
+        at.run()
+
+    assert not at.exception
+    assert at.title[0].value == "Equipment Report"
+    m_camps.assert_called_once()
+    m_eqs.assert_called_once_with(7)
+    m_rep.assert_called_once_with(7, 12)
+    assert at.selectbox(key="equipment_report_campaign").value == 7
+    assert at.selectbox(key="equipment_story_pick").value == 12
+    assert not [b for b in at.button if "Calibration" in b.label]
+    blob = " ".join(m.value for m in at.markdown)
+    assert "EXO2 #A12" in blob
