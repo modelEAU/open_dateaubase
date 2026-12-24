@@ -33,6 +33,7 @@ build/
 # AI
 .claude/*
 !.claude/skills/
+!.claude/agents/
 .kilo/
 
 # Docker
