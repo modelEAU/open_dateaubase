@@ -288,6 +288,12 @@ class MultiTabSweepResult:
     warnings: list[str]
     sync_diff: SyncDiffResult | None = None
     counts: dict[str, int] = field(default_factory=dict)
+    skipped_sheets: dict[str, str] = field(default_factory=dict)  # sheet -> why the recipe does not fit it
+
+
+def missing_mapped_columns(mapping: Mapping[str, Any], df: pd.DataFrame) -> list[str]:
+    """Mapped columns that ``df`` does not have."""
+    return sorted({c for c in mapping.values() if isinstance(c, str) and c not in df.columns})
 
 
 def _match_sheets(
@@ -321,7 +327,7 @@ def run_multitab_sweep(
     bindings: Mapping[str, Mapping[str, Any]] | None = None,
     defaults: Mapping[str, Any] | None = None,
     lookups: LookupSource = None,
-    cell_edits_by_sheet: Mapping[str, Mapping[tuple[Any, str], Any]] | None = None,
+    source_edits_by_sheet: Mapping[str, Mapping[tuple[int, int, str], Any]] | None = None,
     committed_ledger: Mapping[str, str] | None = None,
     file_name: str | None = None,
     context: Mapping[str, Any] | None = None,
@@ -330,7 +336,8 @@ def run_multitab_sweep(
     """Apply one saved recipe across all matching tabs of a workbook.
 
     Injects ``sheet_name`` into the DAG context (and adds ``sheet_name_column``
-    automatically if not already created by an ``add_virtual`` step).
+    automatically if not already created by an ``add_virtual`` step). A sheet
+    without the columns the recipe uses is skipped and named in ``skipped_sheets``.
     """
     if isinstance(workbook_or_grids, Mapping):
         grids = dict(workbook_or_grids)
@@ -350,24 +357,27 @@ def run_multitab_sweep(
     all_errors: list[str] = []
     all_warnings: list[str] = []
 
-    edits_map = cell_edits_by_sheet or {}
+    edits_map = source_edits_by_sheet or {}
+    skipped: dict[str, str] = {}
     base_ctx = dict(context or {})
     if resolved_file_name:
         base_ctx.setdefault("file_name", resolved_file_name)
 
     for sheet in matched:
         tab_ctx = {**base_ctx, "sheet_name": sheet}
-        dag_res = run_dag(
-            grids[sheet],
-            steps,
-            context=tab_ctx,
-            cell_edits=edits_map.get(sheet),
-        )
+        try:
+            dag_res = run_dag(grids[sheet], steps, context=tab_ctx, source_edits=edits_map.get(sheet))
+        except (KeyError, IndexError) as exc:
+            skipped[sheet] = str(exc.args[0]) if exc.args else str(exc)
+            continue
         df_tab = dag_res.df
         if sheet_name_column and sheet_name_column not in df_tab.columns:
             df_tab = df_tab.copy()
             df_tab[sheet_name_column] = sheet
             dag_res.df = df_tab
+        if missing := missing_mapped_columns(mapping, df_tab):
+            skipped[sheet] = f"no column {', '.join(map(repr, missing))}"
+            continue
 
         build_res = build_payloads_for(
             target_kind,
@@ -376,6 +386,7 @@ def run_multitab_sweep(
             bindings=bindings,
             defaults=defaults,
             lookups=lookups,
+            row_numbers=[row for row, _ in dag_res.origins],
         )
         per_tab[sheet] = TabSweepOutcome(sheet_name=sheet, dag_result=dag_res, build_result=build_res)
         dfs.append(df_tab)
@@ -393,7 +404,7 @@ def run_multitab_sweep(
     )
 
     return MultiTabSweepResult(
-        matched_sheets=matched,
+        matched_sheets=list(per_tab),
         per_tab=per_tab,
         combined_df=combined_df,
         combined_accounting=combined_acc,
@@ -403,11 +414,12 @@ def run_multitab_sweep(
         warnings=all_warnings,
         sync_diff=sync_diff,
         counts={
-            "tabs": len(matched),
+            "tabs": len(per_tab),
             "rows": len(combined_df),
             "payloads": len(all_payloads),
             "row_payloads": len(all_row_payloads),
         },
+        skipped_sheets=skipped,
     )
 
 
@@ -434,13 +446,12 @@ def prepare_live_sheet_append(
     bindings: Mapping[str, Mapping[str, Any]] | None = None,
     defaults: Mapping[str, Any] | None = None,
     lookups: LookupSource = None,
-    cell_edits: Mapping[tuple[Any, str], Any] | None = None,
     committed_ledger: Mapping[str, str] | None = None,
     context: Mapping[str, Any] | None = None,
 ) -> LiveSheetAppendResult:
     """Execute Live Sheet rows through the identical DAG + builder + diff pipeline as file drop."""
     df_in = rows.copy() if isinstance(rows, pd.DataFrame) else pd.DataFrame(list(rows))
-    dag_res = run_dag(df_in, steps, context=context, cell_edits=cell_edits)
+    dag_res = run_dag(df_in, steps, context=context)
     build_res = build_payloads_for(
         target_kind,
         dag_res.df,
@@ -448,6 +459,7 @@ def prepare_live_sheet_append(
         bindings=bindings,
         defaults=defaults,
         lookups=lookups,
+        row_numbers=[row for row, _ in dag_res.origins],
     )
     sync_diff = diff_against_committed(
         build_res.row_payloads,

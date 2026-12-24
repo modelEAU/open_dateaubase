@@ -99,11 +99,23 @@ const OP_FIELDS = {
     { key: "col", label: "Date column", type: "col" },
     { key: "timezone", label: "Source timezone", type: "text", placeholder: "America/Toronto" },
     { key: "format", label: "Format (blank = auto)", type: "text", placeholder: "auto" },
+    {
+      key: "dayfirst",
+      label: "Dates like 03/04/2025",
+      type: "select",
+      options: [["false", "Month first (4 March)"], ["true", "Day first (3 April)"]],
+    },
   ],
   combine_datetime: [
     { key: "date_col", label: "Date column", type: "col" },
     { key: "time_col", label: "Time column", type: "col" },
     { key: "output", label: "New column name", type: "text", placeholder: "timestamp" },
+    {
+      key: "dayfirst",
+      label: "Dates like 03/04/2025",
+      type: "select",
+      options: [["true", "Day first (3 April)"], ["false", "Month first (4 March)"]],
+    },
   ],
   midpoint: [
     { key: "start_col", label: "Start datetime column", type: "col" },
@@ -654,13 +666,14 @@ export default function (component) {
       );
     } else {
       for (const row of slice) {
-        const tds = [el("td", { class: "row-num", text: String(row.row_idx) })];
+        const tds = [el("td", { class: "row-num", text: String(row.sheet_row ?? row.row_idx) })];
         if (showStatusCol) {
           const stMap = {
             new: ["done", "New"],
             unchanged: ["todo", "Same"],
             changed: ["flag", "Changed"],
             error: ["critical", "Error"],
+            ignored: ["todo", "Nothing to import"],
           };
           const [boxKind, lbl] = stMap[row.status] || ["todo", row.status || "New"];
           tds.push(el("td", null, [el("span", { class: "iw-mark" }, [stateBox(boxKind), el("span", { text: lbl })])]));
@@ -672,7 +685,15 @@ export default function (component) {
           if (isEditing) {
             const commitEdit = (newVal) => {
               ui.editingCell = null;
-              emit({ type: "cell_edit", row_idx: row.row_idx, col, value: newVal });
+              emit({
+                type: "cell_edit",
+                row_idx: row.row_idx,
+                sheet: row.sheet,
+                sheet_row: row.sheet_row,
+                part: row.part,
+                col,
+                value: newVal,
+              });
             };
             const inp = el("input", {
               type: "text",
@@ -1145,7 +1166,7 @@ export default function (component) {
         ...unresolved.map((u) => {
           const key = `${u.field_key || u.table}::${u.raw_value}`;
           const opts = u.options || [];
-          const defaultId = ui.unresolvedChoices[key] ?? u.suggestion_id ?? (opts[0] && opts[0].id) ?? "";
+          const defaultId = ui.unresolvedChoices[key] ?? u.suggestion_id ?? "";
           ui.unresolvedChoices[key] = defaultId;
 
           const sel = el(
@@ -1256,6 +1277,33 @@ export default function (component) {
     ]);
   }
 
+  // --- What the last import did, and what this one leaves out or assumes ---
+  function renderNotice(text, lines, { critical, testid, action }) {
+    const shown = lines.slice(0, 5);
+    if (lines.length > shown.length) shown.push(`… and ${lines.length - shown.length} more`);
+    return el("div", { class: `iw-alert${critical ? " critical" : ""}`, "data-testid": testid }, [
+      el("div", null, [
+        text ? el("div", { text }) : null,
+        ...shown.map((line) => el("div", { class: "iw-alert-line", text: line })),
+      ]),
+      action || null,
+    ]);
+  }
+
+  function renderNotices(d) {
+    const last = d.last_import;
+    const warnings = d.build_warnings || [];
+    return [
+      last
+        ? renderNotice(`Last import: ${last.text}`, last.failures || [], {
+            critical: (last.failures || []).length > 0,
+            testid: "last-import",
+          })
+        : null,
+      warnings.length ? renderNotice("", warnings, { testid: "build-warnings" }) : null,
+    ].filter(Boolean);
+  }
+
   // --- Step 4: Review & import --------------------------------------------
   function renderStep4(d) {
     const acc = d.accounting || {};
@@ -1276,7 +1324,7 @@ export default function (component) {
       ]),
       el("div", { class: "iw-kpi" }, [
         el("span", { class: "iw-kpi-val", "data-testid": "kpi-changed", text: String(acc.changed_rows || 0) }),
-        el("span", { class: "iw-mark" }, [stateBox("flag"), el("span", { text: "Updated" })]),
+        el("span", { class: "iw-mark" }, [stateBox("flag"), el("span", { text: "Changed since import" })]),
       ]),
       el("div", { class: "iw-kpi" }, [
         el("span", { class: "iw-kpi-val", "data-testid": "kpi-errors", text: String(acc.errored_rows || 0) }),
@@ -1289,6 +1337,8 @@ export default function (component) {
       summarySentence = `Map the remaining ${missingReq.length} required field${missingReq.length === 1 ? "" : "s"} before importing.`;
     } else if (unresolved.length) {
       summarySentence = `Resolve ${unresolved.length} unrecognized value${unresolved.length === 1 ? "" : "s"} in Step 3 before importing.`;
+    } else if ((acc.errored_rows || 0) > 0) {
+      summarySentence = `${acc.errored_rows} problem${acc.errored_rows === 1 ? "" : "s"} to correct before importing.`;
     } else if ((acc.new_rows || 0) === 0 && (acc.changed_rows || 0) === 0 && (acc.unchanged_rows || 0) > 0) {
       summarySentence = `Everything in this file is already imported (${acc.unchanged_rows} unchanged rows skipped).`;
     }
@@ -1307,22 +1357,31 @@ export default function (component) {
       ]),
     ];
 
-    if (missingReq.length || unresolved.length || buildErrors.length) {
+    parts.push(...renderNotices(d));
+    if (missingReq.length || unresolved.length) {
       const msg = missingReq.length
         ? `Missing required fields: ${missingReq.map((f) => f.label).join(", ")}`
-        : unresolved.length
-        ? `Unrecognized values: ${unresolved.map((u) => `"${u.raw_value}"`).join(", ")}`
-        : buildErrors[0];
+        : `Unrecognized values: ${unresolved.map((u) => `"${u.raw_value}"`).join(", ")}`;
+      const fix = el("button", { type: "button", class: "iw-btn sm", text: "Fix in Step 3", onClick: () => goStep(3) });
+      parts.push(renderNotice(msg, [], { critical: buildErrors.length > 0, testid: "build-errors", action: fix }));
+    } else if (buildErrors.length) {
+      const cells = (d.preview_rows || []).some((r) => r.status === "error");
+      const show = el("button", {
+        type: "button",
+        class: "iw-btn sm",
+        text: "Show these rows",
+        onClick: () => {
+          ui.previewFilter = "error";
+          ui.previewPage = 0;
+          render(d);
+        },
+      });
       parts.push(
-        el("div", { class: `iw-alert${buildErrors.length ? " critical" : ""}` }, [
-          el("span", { text: msg }),
-          el("button", {
-            type: "button",
-            class: "iw-btn sm",
-            text: "Fix in Step 3",
-            onClick: () => goStep(3),
-          }),
-        ])
+        renderNotice(cells ? "Correct these rows below, or in the file, to import:" : "", buildErrors, {
+          critical: true,
+          testid: "build-errors",
+          action: cells ? show : null,
+        })
       );
     }
 
@@ -1484,6 +1543,7 @@ export default function (component) {
 
     return el("div", { class: "iw-step-panel" }, [
       bar,
+      ...renderNotices(d),
       el("div", { class: "iw-table-wrap" }, [
         el("table", { class: "iw-grid", "data-testid": "live-sheet-table" }, [
           el("thead", null, headRow),

@@ -33,7 +33,7 @@ Inputs (``data`` dict passed from Python):
     target_fields: list[{key, label, group, scope, value_type, required, help,
                          ref, fk_table, mapped_from, constant_value?}]
     preview_columns: list[str]
-    preview_rows: list[{row_idx, status, values, errors}]
+    preview_rows: list[{row_idx, status, values, errors, sheet?, sheet_row?, part?}]
     committed_rows: list[{row_idx, values}]
     live_columns: list[{key, label, value_type, required, options?}]
     live_rows: list[dict] (optional editable rows in Live Sheet mode)
@@ -42,6 +42,9 @@ Inputs (``data`` dict passed from Python):
                                count, options?}]
     accounting: {input_rows, emitted_rows, filtered_rows, errored_rows,
                  new_rows, unchanged_rows, changed_rows}
+    build_errors: list[str] (why rows cannot be imported)
+    build_warnings: list[str] (what importing would leave out or assume)
+    last_import: {text, failures: list[str]} | None (outcome of the last import)
     commit_label: str (optional override for primary commit button label)
     state_rev: int (optional monotonic revision counter for round-trip tracking)
 
@@ -54,7 +57,8 @@ Outputs (emitted via ``setTriggerValue("action", payload)``; read from
     - ``{"type": "remove_step", "step_id": str}``
     - ``{"type": "reorder_step", "step_id": str, "direction": "up"|"down"}``
     - ``{"type": "set_rows", "header_row": int, "data_start_row": int}``
-    - ``{"type": "cell_edit", "row_idx": int, "col": str, "value": str}``
+    - ``{"type": "cell_edit", "row_idx": int, "sheet": str, "sheet_row": int,
+         "part": int, "col": str, "value": str}``
     - ``{"type": "live_rows_change", "rows": list[dict]}``
     - ``{"type": "toggle_history", "show": bool}``
     - ``{"type": "resolve_entity", "table": str, "raw_value": str,
@@ -133,6 +137,8 @@ def _normalize_data(data: dict[str, Any]) -> dict[str, Any]:
         "show_history": bool(data.get("show_history", True)),
         "unresolved_entities": list(data.get("unresolved_entities") or []),
         "build_errors": list(data.get("build_errors") or []),
+        "build_warnings": list(data.get("build_warnings") or []),
+        "last_import": data.get("last_import"),
         "accounting": accounting,
         "commit_label": data.get("commit_label"),
         "state_rev": int(data.get("state_rev", 0)),
