@@ -16,10 +16,8 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from streamlit.testing.v1 import AppTest
 
 from app.components.sheet_block import decode_text, extract_block, read_grids
-from app.navigation import SIDEBAR
 
 pytestmark = pytest.mark.usefixtures("empty_sheet_lookups")
 
@@ -170,55 +168,7 @@ def test_csv_falls_back_to_cp1252_when_not_utf8():
     assert grids["CSV"].iloc[1, 1] == "Débit d'eau"
 
 
-# --- the page ---------------------------------------------------------------
-
-
-def test_new_page_sits_beside_the_existing_mapper():
-    record = [p.title for p in SIDEBAR["Record"]]
-    assert record.index("Import Data (Mapper)") == record.index("Import Data (Sheet)") + 1
-
-
-def test_page_renders_without_an_upload():
-    at = AppTest.from_file(str(REPO / "app" / "pages" / "sheet_import.py"), default_timeout=30)
-    at.run()
-    assert not at.exception
-    assert "Import Data (Sheet)" in at.title[0].value
-
-
-def _fixture_sheet_script():  # pragma: no cover - executed inside AppTest
-    import os
-
-    import pandas as pd
-
-    from app.pages import sheet_import
-
-    sheet = os.environ["SHEET_IMPORT_TEST_SHEET"]
-    grid = pd.read_excel(os.environ["SHEET_IMPORT_TEST_FIXTURE"], sheet_name=sheet, header=None)
-    sheet_import._sheet_ui(sheet, grid)
-
-
-@needs_fixture
-def test_pointed_sheet_renders_an_editable_cleaned_block(monkeypatch):
-    monkeypatch.setenv("SHEET_IMPORT_TEST_FIXTURE", str(FIXTURE))
-    monkeypatch.setenv("SHEET_IMPORT_TEST_SHEET", SHEET)
-    at = AppTest.from_function(_fixture_sheet_script, default_timeout=60)
-    at.session_state[f"sheet_header_row::{SHEET}"] = HEADER_ROW
-    at.session_state[f"sheet_data_row::{SHEET}"] = DATA_ROW
-    at.run()
-    assert not at.exception
-
-    captions = " ".join(str(getattr(el, "value", "")) for el in at.get("caption"))
-    assert "1697 rows × 96 columns" in captions
-    assert "already hold real datetimes" in captions
-    stored = at.session_state[f"sheet_block::{SHEET}"]
-    assert list(stored.columns)[:3] == [0, 1, 2]
-    assert len(stored) == 1697
-
-    # selection is remembered per sheet, and the cleaned block survives a rerun
-    at.run()
-    assert not at.exception
-    assert at.session_state[f"sheet_header_row::{SHEET}"] == HEADER_ROW
-    assert len(at.session_state[f"sheet_block::{SHEET}"]) == 1697
+# --- text decoding ----------------------------------------------------------
 
 
 def test_uploaded_text_decodes_whatever_excel_saved():

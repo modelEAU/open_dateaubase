@@ -691,13 +691,20 @@ def _color(s: Stream) -> tuple[str, bool]:
 # Panel: streams
 # ---------------------------------------------------------------------------
 
-_SEARCHED = ("campaign_name", "sampling_point_label", "parameter_name", "equipment_identifier", "tag_name")
+_SEARCHED = ("sampling_point_label", "parameter_name", "equipment_identifier", "tag_name")
 _FACETS = {  # widget key -> (label, applied filter, id column, name column)
     "upicker_campaign": ("Campaign", "picker_campaign_id", "campaign_id", "campaign_name"),
     "upicker_parameter": ("Parameter", "picker_parameter_id", "parameter_id", "parameter_name"),
     "upicker_location": ("Location", "picker_location_id", "sampling_point_id", "sampling_point_label"),
     "upicker_equipment": ("Equipment", "picker_equipment_id", "equipment_id", "equipment_identifier"),
 }
+
+
+def _campaigns_of(item: dict) -> list[tuple[int, str | None]]:
+    """A deployment trace is of one campaign; a lab series is used by any number."""
+    if "campaigns" in item:
+        return [(c["campaign_id"], c["name"]) for c in item["campaigns"]]
+    return [(item["campaign_id"], item.get("campaign_name"))] if item.get("campaign_id") else []
 
 
 def _build_picker_opts(
@@ -713,8 +720,14 @@ def _build_picker_opts(
                 found[item.get(name_field) or str(value)] = value
         return found
 
+    campaigns: dict[str, int | None] = {"(all campaigns)": None}
+    for item in [*deployment_traces, *series_list]:
+        for campaign_id, name in _campaigns_of(item):
+            if campaign_id not in campaigns.values():
+                campaigns[name or str(campaign_id)] = campaign_id
+
     return (
-        options("(all campaigns)", "campaign_id", "campaign_name"),
+        campaigns,
         options("(all locations)", "sampling_point_id", "sampling_point_label"),
         options("(all parameters)", "parameter_id", "parameter_name"),
         options("(all equipment)", "equipment_id", "equipment_identifier"),
@@ -734,14 +747,18 @@ def _apply_picker_filters(
     """Filter both lists by the chosen facets and the text search."""
     needle = search_text.strip().lower()
     wanted = {
-        "campaign_id": campaign_id, "sampling_point_id": location_id,
+        "sampling_point_id": location_id,
         "parameter_id": parameter_id, "value_kind_id": vtype_id,
     }
 
     def keep(item: dict, **more: int | None) -> bool:
         if any(v is not None and item.get(k) != v for k, v in {**wanted, **more}.items()):
             return False
-        return needle in " ".join(str(item.get(k) or "") for k in _SEARCHED).lower()
+        campaigns = _campaigns_of(item)
+        if campaign_id is not None and campaign_id not in (c for c, _ in campaigns):
+            return False
+        words = [str(item.get(k) or "") for k in _SEARCHED] + [name or "" for _, name in campaigns]
+        return needle in " ".join(words).lower()
 
     return (
         [d for d in deployment_traces if keep(d, equipment_id=equipment_id)],
@@ -762,7 +779,7 @@ def _scope_to_campaign(
         return deployment_traces, series_list
     return (
         [d for d in deployment_traces if d.get("campaign_id") == campaign_id],
-        [s for s in series_list if s.get("campaign_id") == campaign_id],
+        [s for s in series_list if campaign_id in (c for c, _ in _campaigns_of(s))],
     )
 
 

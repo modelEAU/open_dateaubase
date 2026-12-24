@@ -62,7 +62,6 @@ def test_create_form_inherits_filter_selection():
 
     _open_create_form(at)
 
-    assert _widget(at, "selectbox", "spkr_series_nc_camp").value == "Alpha"
     assert _widget(at, "selectbox", "spkr_series_nc_param").value == "TSS"
 
 

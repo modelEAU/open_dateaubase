@@ -54,8 +54,8 @@ API.**
     and each entry is audited.
   - Org roles: `admin`, `member` (reads all of the org's data, creates entities, and
     edits only what they created), `guest` (only their campaigns).
-  - Campaign roles: `admin`, `editor`, `viewer`. `CampaignChannel` defines what a
-    campaign contains.
+  - Campaign roles: `admin`, `editor`, `viewer`. `CampaignStream` defines the sensor
+    channels and lab series a campaign uses.
 - The active organization is a claim in the signed access token. Switching
   organization reissues the token after checking membership.
 - The global service token is replaced by per-organization service tokens.

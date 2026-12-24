@@ -26,7 +26,6 @@ Review status is a point-level attribute on LabAnalysis (added in a later slice)
 | ValueKind_ID | INT | [ValueKind](valuesets.md#valuekind) | ✓ | <span id="ValueKind_ID"></span>Shape of stored values (1=Scalar, 2=Vector, 3=Matrix, 4=Image) | FK → [ValueKind.ValueKind_ID](#ValueKind)<br>Default: `1` |
 | Unit_ID | INT | [Unit](valuesets.md#unit) | ✓ | <span id="Unit_ID"></span>Unit of measurement for values in this series (e.g. mg/L). Treated as immutable for the lifetime of the series — a unit change requires a new AnalysisSeries row. Excluded from the uniqueness constraint because unit choice is a property of the series rather than part of its identity; two series with the same parameter / location / value kind cannot legitimately differ only by unit. | FK → [Unit.Unit_ID](#Unit) |
 | Laboratory_ID | INT | - |  | <span id="Laboratory_ID"></span>Laboratory that produces this series. Part of series identity: two laboratories measuring the same parameter at the same sampling point are two separate series, because their results are not interchangeable. NULL means the producing laboratory is unrecorded. | FK → [Laboratory.Laboratory_ID](#Laboratory) |
-| Campaign_ID | INT | - |  | <span id="Campaign_ID"></span>Campaign this series belongs to; scopes the series to a specific monitoring campaign | FK → [Campaign.Campaign_ID](#Campaign) |
 | Description | NVARCHAR(MAX) | - |  | <span id="Description"></span>Free-text notes about this analysis series | - |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 | UnitParameter_ID | INT | - |  | <span id="UnitParameter_ID"></span>Derived, never written: Parameter_ID for non-image lab series (ValueKind_ID <> 4), and NULL for Image series, allowing a nullable composite FK to ParameterHasUnit. | - |
@@ -203,22 +202,6 @@ A named collection of measurement activities, classified by type (Experiment, Op
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 | OwnerAccount_ID | INT | - |  | <span id="OwnerAccount_ID"></span>User account that owns the row and may edit it besides org admins; defaults to the creating user, changed only by an org admin | FK → [UserAccount.UserAccount_ID](#UserAccount)<br>Default: `CAST(SESSION_CONTEXT(N'UserId') AS int)` |
 
-<span id="CampaignChannel"></span>
-
-### CampaignChannel
-
-A channel chosen for a campaign. The campaign's collaborators read its observations inside the campaign's dates; editors add observations to it.
-
-
-#### Fields
-
-| Field | SQL Type | Value Set | Required | Description | Constraints |
-|-------|----------|-----------|----------|-------------|-------------|
-| CampaignChannel_ID | INT **(PK)** | - | ✓ | <span id="CampaignChannel_ID"></span>Surrogate primary key | - |
-| Campaign_ID | INT | - | ✓ | <span id="Campaign_ID"></span>The campaign | FK → [Campaign.Campaign_ID](#Campaign) |
-| Channel_ID | INT | - | ✓ | <span id="Channel_ID"></span>The channel; must belong to the campaign's organization | FK → [Channel.Stream_ID](#Channel) |
-| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
-
 <span id="CampaignEquipment"></span>
 
 ### CampaignEquipment
@@ -281,6 +264,47 @@ Junction table: sampling locations actively monitored during a campaign.
 | Campaign_ID | INT **(CK-1)** | - | ✓ | <span id="Campaign_ID"></span>Campaign using this sampling location | FK → [Campaign.Campaign_ID](#Campaign) |
 | SamplingPoint_ID | INT **(CK-2)** | - | ✓ | <span id="SamplingPoint_ID"></span>Sampling location used by the campaign | FK → [SamplingPoint.SamplingPoint_ID](#SamplingPoint) |
 | Role | NVARCHAR(100) | - |  | <span id="Role"></span>Role of this location in the campaign (e.g., 'Inlet', 'Reference') | - |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
+
+<span id="CampaignStream"></span>
+
+### CampaignStream
+
+A stream, sensor channel or lab series, that a campaign uses. A campaign does not own its streams: one stream serves any number of campaigns. The campaign's collaborators read its data inside the campaign's dates; editors add observations to its channels.
+
+
+#### Fields
+
+| Field | SQL Type | Value Set | Required | Description | Constraints |
+|-------|----------|-----------|----------|-------------|-------------|
+| CampaignStream_ID | INT **(PK)** | - | ✓ | <span id="CampaignStream_ID"></span>Surrogate primary key | - |
+| Campaign_ID | INT | - | ✓ | <span id="Campaign_ID"></span>The campaign | FK → [Campaign.Campaign_ID](#Campaign) |
+| Stream_ID | INT | - | ✓ | <span id="Stream_ID"></span>The stream; must belong to the campaign's organization | FK → [Stream.Stream_ID](#Stream) |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
+
+<span id="CampaignWorkbook"></span>
+
+### CampaignWorkbook
+
+A campaign-owned import workbook binding a portable recipe structure to org-local entities and recording committed row fingerprints for idempotent Drop-to-Sync and Living Sheet workflows. One campaign may hold many workbooks; workbooks are shared across campaign members respecting campaign roles and are strictly confined to a single organization via RLS.
+
+
+#### Fields
+
+| Field | SQL Type | Value Set | Required | Description | Constraints |
+|-------|----------|-----------|----------|-------------|-------------|
+| CampaignWorkbook_ID | INT **(PK)** | - | ✓ | <span id="CampaignWorkbook_ID"></span>Surrogate primary key | - |
+| Campaign_ID | INT | - | ✓ | <span id="Campaign_ID"></span>Owning campaign (many workbooks per campaign) | FK → [Campaign.Campaign_ID](#Campaign) |
+| ImportRecipe_ID | INT | - |  | <span id="ImportRecipe_ID"></span>Optional provenance reference to the ImportRecipe this workbook was instantiated from (may originate from another organization via shared_orgs or public_template; intentionally decoupled so source recipe changes or revocations never break or leak campaign workbooks). | - |
+| Name | NVARCHAR(200) | - | ✓ | <span id="Name"></span>Human-readable workbook name (unique within the campaign) | - |
+| Description | NVARCHAR(2000) | - |  | <span id="Description"></span>Free-text description of this campaign workbook | - |
+| TargetKind | NVARCHAR(30) | - | ✓ | <span id="TargetKind"></span>Target ingestion domain: lab, sensor, event, or calibration | - |
+| RecipeJson | NVARCHAR(MAX) | - | ✓ | <span id="RecipeJson"></span>Working portable recipe JSON snapshot (structure, transform DAG, target mappings, named defaults) | - |
+| ConfigJson | NVARCHAR(MAX) | - | ✓ | <span id="ConfigJson"></span>Local workbook configuration JSON (recipe overrides, org-local entity bindings, default local IDs, sync_mode, last_synced_at) | - |
+| CommittedHashesJson | NVARCHAR(MAX) | - | ✓ | <span id="CommittedHashesJson"></span>JSON array of deterministic row fingerprints already committed from this workbook for idempotent re-sync | Default: `'[]'` |
+| CreatedAt | DATETIME2(7) | - | ✓ | <span id="CreatedAt"></span>UTC timestamp when this workbook was created | Default: `SYSUTCDATETIME()` |
+| UpdatedAt | DATETIME2(7) | - | ✓ | <span id="UpdatedAt"></span>UTC timestamp when this workbook was last updated | Default: `SYSUTCDATETIME()` |
+| OwnerAccount_ID | INT | - |  | <span id="OwnerAccount_ID"></span>User account that created the workbook; may delete it besides org admins and campaign admins | FK → [UserAccount.UserAccount_ID](#UserAccount)<br>Default: `CAST(SESSION_CONTEXT(N'UserId') AS int)` |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="Channel"></span>
@@ -790,6 +814,46 @@ Stores the hydrological land use percentages (e.g., forest, wetlands, cropland, 
 | Cropland | REAL | - |  | <span id="Cropland"></span>Percentage [%] of croplands | - |
 | Meadow | REAL | - |  | <span id="Meadow"></span>Percentage [%] of meadow areas | - |
 | Grassland | REAL | - |  | <span id="Grassland"></span>Percentage [%] of grasslands | - |
+
+<span id="ImportRecipe"></span>
+
+### ImportRecipe
+
+Portable sheet-import recipe defining structure, transform DAG, target wiring, and canonical named defaults — never org-local data rows or org-local numeric entity IDs. Shareable privately, within the owning organization, with specific collaborating organizations via ImportRecipeShare, or globally as a public template.
+
+
+#### Fields
+
+| Field | SQL Type | Value Set | Required | Description | Constraints |
+|-------|----------|-----------|----------|-------------|-------------|
+| ImportRecipe_ID | INT **(PK)** | - | ✓ | <span id="ImportRecipe_ID"></span>Surrogate primary key | - |
+| Name | NVARCHAR(200) | - | ✓ | <span id="Name"></span>Human-readable recipe name (unique within the owning organization) | - |
+| Description | NVARCHAR(2000) | - |  | <span id="Description"></span>Free-text description of the source sheet layout and intended workflow | - |
+| TargetKind | NVARCHAR(30) | - | ✓ | <span id="TargetKind"></span>Target ingestion domain: lab, sensor, event, or calibration | - |
+| Visibility | NVARCHAR(30) | - | ✓ | <span id="Visibility"></span>Sharing scope: private, org, shared_orgs, or public_template | Default: `'org'` |
+| SchemaVersion | NVARCHAR(20) | - | ✓ | <span id="SchemaVersion"></span>Portable recipe JSON schema version | Default: `'1.0'` |
+| RecipeJson | NVARCHAR(MAX) | - | ✓ | <span id="RecipeJson"></span>Sanitized portable recipe JSON (structure, transform DAG, target mappings, named defaults only) | - |
+| CreatedAt | DATETIME2(7) | - | ✓ | <span id="CreatedAt"></span>UTC timestamp when this recipe was created | Default: `SYSUTCDATETIME()` |
+| UpdatedAt | DATETIME2(7) | - | ✓ | <span id="UpdatedAt"></span>UTC timestamp when this recipe was last updated | Default: `SYSUTCDATETIME()` |
+| OwnerAccount_ID | INT | - |  | <span id="OwnerAccount_ID"></span>User account that owns the recipe and may edit, share, or delete it besides org admins | FK → [UserAccount.UserAccount_ID](#UserAccount)<br>Default: `CAST(SESSION_CONTEXT(N'UserId') AS int)` |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
+
+<span id="ImportRecipeShare"></span>
+
+### ImportRecipeShare
+
+Read-only grant of a portable ImportRecipe (with Visibility='shared_orgs') to another organization. Members of the receiving organization can read, export, and instantiate workbooks from the recipe, but cannot edit or delete it.
+
+
+#### Fields
+
+| Field | SQL Type | Value Set | Required | Description | Constraints |
+|-------|----------|-----------|----------|-------------|-------------|
+| ImportRecipeShare_ID | INT **(PK)** | - | ✓ | <span id="ImportRecipeShare_ID"></span>Surrogate primary key | - |
+| ImportRecipe_ID | INT | - | ✓ | <span id="ImportRecipe_ID"></span>The shared import recipe | FK → [ImportRecipe.ImportRecipe_ID](#ImportRecipe) |
+| Organization_ID | INT | - | ✓ | <span id="Organization_ID"></span>The organization the import recipe is shared with | FK → [Organization.Organization_ID](#Organization) |
+| CreatedAt | DATETIME2(7) | - | ✓ | <span id="CreatedAt"></span>UTC timestamp when the share was granted | Default: `SYSUTCDATETIME()` |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Sharing organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="Invite"></span>
 

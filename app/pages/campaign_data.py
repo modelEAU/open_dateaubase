@@ -1,6 +1,6 @@
 """Campaign Data — read and download every measurement made for a campaign.
 
-The campaign's sensor channels during its dates, and the lab results of its samples.
+The campaign's sensor channels during its dates, and its lab results.
 Guests of the organization read the campaigns they hold a role in here.
 """
 

@@ -99,7 +99,10 @@ groups:
       - CampaignEquipment
       - CampaignSamplingLocation
       - CampaignMembership
-      - CampaignChannel
+      - CampaignStream
+      - CampaignWorkbook
+      - ImportRecipe
+      - ImportRecipeShare
       - DataProvenanceKind
       - ProcessingStep
       - ProcessingLineage

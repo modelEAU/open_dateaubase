@@ -20,7 +20,6 @@ class AnalysisSeriesBase(BaseModel):
     value_kind_id: int = Field(default=1, description='Shape of stored values (1=Scalar, 2=Vector, 3=Matrix, 4=Image)')
     unit_id: int = Field(description='Unit of measurement for values in this series (e.g. mg/L). Treated as immutable for the lifetime of the series — a unit change requires a new AnalysisSeries row. Excluded from the uniqueness constraint because unit choice is a property of the series rather than part of its identity; two series with the same parameter / location / value kind cannot legitimately differ only by unit.')
     laboratory_id: int | None = Field(default=None, description='Laboratory that produces this series. Part of series identity: two laboratories measuring the same parameter at the same sampling point are two separate series, because their results are not interchangeable. NULL means the producing laboratory is unrecorded.')
-    campaign_id: int | None = Field(default=None, description='Campaign this series belongs to; scopes the series to a specific monitoring campaign')
     description: str | None = Field(default=None, description='Free-text notes about this analysis series')
 
 
@@ -118,13 +117,6 @@ class CampaignBase(BaseModel):
     responsible_person_id: int | None = Field(default=None, description='Person responsible for running the campaign')
 
 
-class CampaignChannelBase(BaseModel):
-    """A channel chosen for a campaign. The campaign's collaborators read its observations inside the campaign's dates; editors add observations to it."""
-
-    campaign_id: int = Field(description='The campaign')
-    channel_id: int = Field(description="The channel; must belong to the campaign's organization")
-
-
 class CampaignEquipmentBase(BaseModel):
     """Junction table: equipment deployed during a campaign."""
 
@@ -154,6 +146,28 @@ class CampaignSamplingLocationBase(BaseModel):
     campaign_id: int = Field(description='Campaign using this sampling location')
     sampling_point_id: int = Field(description='Sampling location used by the campaign')
     role: str | None = Field(default=None, max_length=100, description="Role of this location in the campaign (e.g., 'Inlet', 'Reference')")
+
+
+class CampaignStreamBase(BaseModel):
+    """A stream, sensor channel or lab series, that a campaign uses. A campaign does not own its streams: one stream serves any number of campaigns. The campaign's collaborators read its data inside the campaign's dates; editors add observations to its channels."""
+
+    campaign_id: int = Field(description='The campaign')
+    stream_id: int = Field(description="The stream; must belong to the campaign's organization")
+
+
+class CampaignWorkbookBase(BaseModel):
+    """A campaign-owned import workbook binding a portable recipe structure to org-local entities and recording committed row fingerprints for idempotent Drop-to-Sync and Living Sheet workflows. One campaign may hold many workbooks; workbooks are shared across campaign members respecting campaign roles and are strictly confined to a single organization via RLS."""
+
+    campaign_id: int = Field(description='Owning campaign (many workbooks per campaign)')
+    import_recipe_id: int | None = Field(default=None, description='Optional provenance reference to the ImportRecipe this workbook was instantiated from (may originate from another organization via shared_orgs or public_template; intentionally decoupled so source recipe changes or revocations never break or leak campaign workbooks).')
+    name: str = Field(max_length=200, description='Human-readable workbook name (unique within the campaign)')
+    description: str | None = Field(default=None, max_length=2000, description='Free-text description of this campaign workbook')
+    target_kind: str = Field(max_length=30, description='Target ingestion domain: lab, sensor, event, or calibration')
+    recipe_json: str = Field(description='Working portable recipe JSON snapshot (structure, transform DAG, target mappings, named defaults)')
+    config_json: str = Field(description='Local workbook configuration JSON (recipe overrides, org-local entity bindings, default local IDs, sync_mode, last_synced_at)')
+    committed_hashes_json: str = Field(default='[]', description='JSON array of deterministic row fingerprints already committed from this workbook for idempotent re-sync')
+    created_at: datetime = Field(description='UTC timestamp when this workbook was created')
+    updated_at: datetime = Field(description='UTC timestamp when this workbook was last updated')
 
 
 class ChannelBase(BaseModel):
@@ -414,6 +428,27 @@ class HydrologicalCharacteristicsBase(BaseModel):
     cropland: float | None = Field(default=None, description='Percentage [%] of croplands')
     meadow: float | None = Field(default=None, description='Percentage [%] of meadow areas')
     grassland: float | None = Field(default=None, description='Percentage [%] of grasslands')
+
+
+class ImportRecipeBase(BaseModel):
+    """Portable sheet-import recipe defining structure, transform DAG, target wiring, and canonical named defaults — never org-local data rows or org-local numeric entity IDs. Shareable privately, within the owning organization, with specific collaborating organizations via ImportRecipeShare, or globally as a public template."""
+
+    name: str = Field(max_length=200, description='Human-readable recipe name (unique within the owning organization)')
+    description: str | None = Field(default=None, max_length=2000, description='Free-text description of the source sheet layout and intended workflow')
+    target_kind: str = Field(max_length=30, description='Target ingestion domain: lab, sensor, event, or calibration')
+    visibility: str = Field(default='org', max_length=30, description='Sharing scope: private, org, shared_orgs, or public_template')
+    schema_version: str = Field(default='1.0', max_length=20, description='Portable recipe JSON schema version')
+    recipe_json: str = Field(description='Sanitized portable recipe JSON (structure, transform DAG, target mappings, named defaults only)')
+    created_at: datetime = Field(description='UTC timestamp when this recipe was created')
+    updated_at: datetime = Field(description='UTC timestamp when this recipe was last updated')
+
+
+class ImportRecipeShareBase(BaseModel):
+    """Read-only grant of a portable ImportRecipe (with Visibility='shared_orgs') to another organization. Members of the receiving organization can read, export, and instantiate workbooks from the recipe, but cannot edit or delete it."""
+
+    import_recipe_id: int = Field(description='The shared import recipe')
+    organization_id: int = Field(description='The organization the import recipe is shared with')
+    created_at: datetime = Field(description='UTC timestamp when the share was granted')
 
 
 class InviteBase(BaseModel):

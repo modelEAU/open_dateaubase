@@ -1,5 +1,6 @@
-schema_version: "2.12.0"
+schema_version: "2.13.0"
 description: >
-  A sampling point's process unit, and a process unit's parent, are at the same
-  site as the row that names them.
-date: "2026-12-22"
+  Add CampaignWorkbook, ImportRecipe, and ImportRecipeShare tables with
+  row-level security for campaign workbooks and portable cross-org import recipes. Campaigns link to streams
+  (CampaignStream) in place of channels only; lab series belong to no campaign.
+date: "2026-12-23"
