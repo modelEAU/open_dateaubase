@@ -144,6 +144,7 @@ class PortableRecipePayload(BaseModel):
     schema_version: str = Field(default=PORTABLE_RECIPE_SCHEMA_VERSION, min_length=1, max_length=20)
     target_kind: TargetKind
     header_row: int = Field(default=0, ge=0)
+    header_end_row: int | None = Field(default=None, ge=0)  # last row of a header spanning several
     data_start_row: int = Field(default=1, ge=0)
     sheet_pattern: str | None = Field(default=None, max_length=500)
     virtual_columns: list[dict[str, Any]] = Field(default_factory=list)
@@ -179,6 +180,8 @@ class PortableRecipePayload(BaseModel):
     def _validate_rows_and_isolation(self) -> PortableRecipePayload:
         if self.data_start_row < self.header_row:
             raise ValueError("data_start_row must be greater than or equal to header_row.")
+        if self.header_end_row is not None and not self.header_row <= self.header_end_row < self.data_start_row:
+            raise ValueError("header_end_row must be between header_row and data_start_row.")
         hits = _find_forbidden_keys(self.model_dump(mode="python"))
         if hits:
             raise ValueError(
