@@ -873,7 +873,7 @@ def get_campaign_equipment_report(
 
     Every block is restricted to ``campaign_id`` and its date ``window`` ``[start, end]``:
     only this campaign's stint, its location history, events overlapping ``[start, end]``,
-    channels listed in ``CampaignChannel`` (with observation counts inside ``[start, end]``),
+    channels linked in ``CampaignStream`` (with observation counts inside ``[start, end]``),
     and annotations on those channels overlapping ``[start, end]``.
     """
     cur = conn.cursor()
@@ -1010,8 +1010,8 @@ def get_campaign_equipment_report(
                (SELECT COUNT(*) FROM [dbo].[Observation] o WHERE {' AND '.join(obs_where)}) AS points
         FROM [dbo].[EquipmentWiringHistory] ewh
         JOIN [dbo].[Channel] c ON c.[SignalInterface_ID] = ewh.[SignalInterface_ID]
-        JOIN [dbo].[CampaignChannel] cc
-            ON cc.[Channel_ID] = c.[Stream_ID] AND cc.[Campaign_ID] = ?
+        JOIN [dbo].[CampaignStream] cs
+            ON cs.[Stream_ID] = c.[Stream_ID] AND cs.[Campaign_ID] = ?
         LEFT JOIN [dbo].[Parameter] p ON p.[Parameter_ID] = c.[Parameter_ID]
         LEFT JOIN [dbo].[Unit] u ON u.[Unit_ID] = c.[Unit_ID]
         LEFT JOIN [dbo].[ChannelKind] ck ON ck.[ChannelKind_ID] = c.[ChannelKind_ID]
@@ -1041,8 +1041,8 @@ def get_campaign_equipment_report(
                a.[Comment], a.[StartTime], a.[EndTime], p.[Parameter] AS anchor
         FROM [dbo].[Annotation] a
         JOIN [dbo].[Channel] c ON c.[Stream_ID] = a.[Stream_ID]
-        JOIN [dbo].[CampaignChannel] cc
-            ON cc.[Channel_ID] = c.[Stream_ID] AND cc.[Campaign_ID] = ?
+        JOIN [dbo].[CampaignStream] cs
+            ON cs.[Stream_ID] = c.[Stream_ID] AND cs.[Campaign_ID] = ?
         JOIN [dbo].[EquipmentWiringHistory] ewh
             ON ewh.[SignalInterface_ID] = c.[SignalInterface_ID]
         LEFT JOIN [dbo].[AnnotationKind] ak ON ak.[AnnotationKind_ID] = a.[AnnotationKind_ID]

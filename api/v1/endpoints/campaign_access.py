@@ -333,8 +333,36 @@ def get_channel_timeseries(
     dependencies=[Depends(campaign_viewer)],
 )
 def list_lab_series(campaign_id: int, conn=Depends(get_db, scope="function")):
-    """The lab series holding measurements made for the campaign."""
+    """The lab series the campaign is linked to, and those measured for it."""
     return campaign_repository.list_campaign_lab_series(conn, campaign_id)
+
+
+@router.put(
+    "/{campaign_id:int}/lab-series/{analysis_series_id}",
+    status_code=204,
+    dependencies=[Depends(require_org_member)],
+)
+def add_lab_series(campaign_id: int, analysis_series_id: int, admin: dict = Depends(campaign_admin), conn=Depends(get_db, scope="function")):
+    """Link one of the organization's lab series to the campaign (campaign admins)."""
+    if dataset_repository.foreign_lab_series(conn, admin["org_id"], [analysis_series_id]):
+        raise HTTPException(
+            status_code=422, detail=f"Lab series {analysis_series_id} is not a lab series of this organization."
+        )
+    campaign_repository.add_campaign_lab_series(conn, campaign_id, analysis_series_id)
+    return Response(status_code=204)
+
+
+@router.delete(
+    "/{campaign_id:int}/lab-series/{analysis_series_id}",
+    status_code=204,
+    dependencies=[Depends(require_org_member), Depends(campaign_admin)],
+)
+def remove_lab_series(campaign_id: int, analysis_series_id: int, conn=Depends(get_db, scope="function")):
+    if not campaign_repository.remove_campaign_lab_series(conn, campaign_id, analysis_series_id):
+        raise HTTPException(
+            status_code=404, detail=f"Lab series {analysis_series_id} is not linked to campaign {campaign_id}."
+        )
+    return Response(status_code=204)
 
 
 @router.get(
@@ -347,9 +375,12 @@ def get_lab_series_timeseries(
     analysis_series_id: int,
     from_dt: UtcDatetime | None = Query(None, alias="from", description="Start of time range (ISO 8601)"),
     to_dt: UtcDatetime | None = Query(None, alias="to", description="End of time range (ISO 8601)"),
+    user: dict = Depends(campaign_viewer),
     conn=Depends(get_db, scope="function"),
 ):
-    """The series' measurements made for the campaign, whenever their samples were taken."""
+    """The series' measurements that are the campaign's: those made for it, whenever their samples
+    were taken, and, if the series is linked, those inside the campaign's dates."""
+    _dates(conn, user, campaign_id)
     if analysis_series_id not in {
         s["analysis_series_id"] for s in campaign_repository.list_campaign_lab_series(conn, campaign_id)
     }:

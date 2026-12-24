@@ -5,8 +5,8 @@ and ``equipment_repository.get_campaign_equipment_report(...)`` with a recording
 cursor (no Docker/DB required) to verify:
 1. Every SQL query translates cleanly for both MSSQL and PostgreSQL.
 2. Placeholder counts match bound parameter counts in every query.
-3. All out-of-campaign scoping predicates (CampaignChannel, date window,
-   LAB_CAMPAIGN, CampaignEquipment/Campaign_ID) are present.
+3. All out-of-campaign scoping predicates (CampaignStream, date window,
+   LAB_IN_CAMPAIGN, CampaignEquipment/Campaign_ID) are present.
 """
 
 from __future__ import annotations
@@ -35,6 +35,9 @@ class _RecordingCursor:
         return None
 
     def fetchall(self):
+        # One lab series, so the queries that depend on the campaign having any run.
+        if "CASE WHEN cs.[Stream_ID]" in self.calls[-1][0]:
+            return [(1, "series", "COD", "mg/L", 1, "Inlet", "lab", "scalar", 1)]
         return []
 
     def close(self) -> None:
@@ -84,27 +87,27 @@ def test_guest_campaign_overview_sql_scoping_and_dialect():
     assert "ev.[EventDateTimeStart] >= ?" in eq_sql
     assert "ev.[EventDateTimeStart] <= ?" in eq_sql
 
-    # Lab series strictly via LabAnalysis + LAB_CAMPAIGN
+    # Lab series strictly via the campaign's lab series
     lab_sql = next(s for s in sqls if "FROM [dbo].[AnalysisSeries] a" in s and "vk.[Name]" in s)
-    assert "COALESCE(smp.[Campaign_ID], lex.[Campaign_ID], ser.[Campaign_ID]) = ?" in lab_sql
+    assert "[dbo].[CampaignStream]" in lab_sql
 
-    # Annotations restricted to CampaignChannel / campaign lab series / Campaign_ID + window overlap
+    # Annotations restricted to CampaignStream / campaign lab series / Campaign_ID + window overlap
     # and never pulling annotations explicitly tagged to another campaign on a shared stream.
     ann_sql = next(s for s in sqls if "FROM [dbo].[Annotation] a" in s)
-    assert "FROM [dbo].[CampaignChannel] cc" in ann_sql
+    assert "FROM [dbo].[CampaignStream] cs" in ann_sql
     assert "a.[Campaign_ID] IS NULL" in ann_sql
     assert "COALESCE(a.[EndTime], a.[StartTime]) >= ?" in ann_sql
     assert "a.[StartTime] <= ?" in ann_sql
     assert "EquipmentWiringHistory" not in ann_sql
 
-    # Sensor freshness restricted to CampaignChannel + [start, end]
-    sensor_fresh = next(s for s in sqls if "FROM [dbo].[CampaignChannel] cc" in s and "MIN(o.[Timestamp])" in s)
+    # Sensor freshness restricted to CampaignStream + [start, end]
+    sensor_fresh = next(s for s in sqls if "FROM [dbo].[CampaignStream] cs" in s and "MIN(o.[Timestamp])" in s)
     assert "o.[Timestamp] >= ?" in sensor_fresh
     assert "o.[Timestamp] <= ?" in sensor_fresh
 
-    # Lab freshness restricted to LAB_CAMPAIGN
-    lab_fresh = next(s for s in sqls if "FROM [dbo].[AnalysisSeries] a" in s and "MIN(o.[Timestamp])" in s)
-    assert "COALESCE(smp.[Campaign_ID], lex.[Campaign_ID], ser.[Campaign_ID]) = ?" in lab_fresh
+    # Lab freshness restricted to LAB_IN_CAMPAIGN
+    lab_fresh = next(s for s in sqls if "FROM [dbo].[AnalysisSeries] a" in s and "MIN(used.[Timestamp])" in s)
+    assert "[dbo].[CampaignStream]" in lab_fresh
 
 
 def test_campaign_equipment_report_sql_scoping_and_dialect():
@@ -132,11 +135,11 @@ def test_campaign_equipment_report_sql_scoping_and_dialect():
     # Events scoped to [start, end]
     assert "COALESCE(ev.[EventDateTimeEnd], ev.[EventDateTimeStart]) >= ?" in sqls[3]
     assert "ev.[EventDateTimeStart] <= ?" in sqls[3]
-    # Streams scoped to CampaignChannel and observation window
-    assert "JOIN [dbo].[CampaignChannel] cc" in sqls[4]
+    # Streams scoped to CampaignStream and observation window
+    assert "JOIN [dbo].[CampaignStream] cs" in sqls[4]
     assert "o.[Timestamp] >= ?" in sqls[4] and "o.[Timestamp] <= ?" in sqls[4]
-    # Annotations scoped to CampaignChannel, campaign tag, and window
-    assert "JOIN [dbo].[CampaignChannel] cc" in sqls[5]
+    # Annotations scoped to CampaignStream, campaign tag, and window
+    assert "JOIN [dbo].[CampaignStream] cs" in sqls[5]
     assert "(a.[Campaign_ID] IS NULL OR a.[Campaign_ID] = ?)" in sqls[5]
     assert "COALESCE(a.[EndTime], a.[StartTime]) >= ?" in sqls[5]
     assert "a.[StartTime] <= ?" in sqls[5]

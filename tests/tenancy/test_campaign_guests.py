@@ -77,7 +77,7 @@ def world(odbc_str, demo_org):
             ts,
         )
         cur.execute("DELETE FROM dbo.Observation WHERE Channel_ID = ? AND [Timestamp] = ?", channel_id, ts)
-    for table in ("Sample", "CampaignMembership", "CampaignChannel", "CampaignEquipment", "CampaignSamplingLocation"):
+    for table in ("Sample", "CampaignMembership", "CampaignStream", "CampaignEquipment", "CampaignSamplingLocation"):
         cur.execute(f"DELETE FROM dbo.[{table}] WHERE Campaign_ID IN ({mine})", *ids)
     cur.execute(f"DELETE FROM dbo.Invite WHERE CreatedByAccount_ID IN ({marks})", *ids)
     cur.execute(f"DELETE FROM dbo.Campaign WHERE OwnerAccount_ID IN ({marks})", *ids)
@@ -546,6 +546,7 @@ def lab(world):
     cur.execute("DELETE FROM dbo.LabExperiment WHERE Name LIKE ?", name)
     cur.execute("DELETE FROM dbo.AnalysisSeries WHERE Laboratory_ID = ?", laboratory)
     for stream in streams:
+        cur.execute("DELETE FROM dbo.CampaignStream WHERE Stream_ID = ?", stream)
         cur.execute("DELETE FROM dbo.Stream WHERE Stream_ID = ?", stream)
     cur.execute(
         "DELETE FROM dbo.Sample WHERE Campaign_ID IS NULL AND SamplingPoint_ID = ? AND SampleDateTimeStart = ?",
@@ -581,6 +582,41 @@ def test_guest_reads_the_lab_results_made_for_the_campaign(world, lab):
         others = client.get(f"{elsewhere}/{lab['series']}/timeseries", headers=_as(world, "bob")).json()["data"]
         assert [r["value"] for r in others] == [20]
         assert client.get(f"/api/v1/analysis-series/{lab['series']}", headers=gus).status_code == 403
+
+
+def test_a_linked_series_also_gives_the_campaign_its_other_results_inside_its_dates(world, lab):
+    gus, alice = _as(world, "gus"), _as(world, "alice")
+    url = f"/api/v1/campaigns/{lab['mine']}/lab-series"
+    link = f"{url}/{lab['series']}"
+    with TestClient(app) as client:
+        assert client.put(link, headers=gus).status_code == 403
+        assert client.put(f"{url}/{world['channel']}", headers=alice).status_code == 422
+        channel_link = f"/api/v1/campaigns/{lab['mine']}/channels/{lab['series']}"
+        assert client.put(channel_link, headers=alice).status_code == 422
+        for _ in range(2):
+            assert client.put(link, headers=alice).status_code == 204
+
+        read = client.get(f"{link}/timeseries", headers=gus).json()["data"]
+        # Its own results, the late one included, and now the other campaign's sample.
+        assert sorted(r["value"] for r in read) == [10, 11, 12, 20]
+        assert [s["linked"] for s in client.get(url, headers=gus).json() if s["analysis_series_id"] == lab["series"]] == [True]
+        assert client.delete(channel_link, headers=alice).status_code == 404
+
+        # The other campaign's dates close before its sample: the link adds nothing, what was made for it stays.
+        third = _campaign(client, world)
+        elsewhere = f"/api/v1/campaigns/{third}/lab-series"
+        assert client.put(f"{elsewhere}/{lab['series']}", headers=alice).status_code == 204
+        start, _end = _dates(client, world, third)
+        client.patch(f"/api/v1/campaigns/{third}", json={"end_date": (start + timedelta(minutes=30)).isoformat()}, headers=alice)
+        assert client.get(f"{elsewhere}/{lab['series']}/timeseries", headers=alice).json()["row_count"] == 0
+
+        lookup = client.get("/api/v1/ingest/lab/analysis-series/lookup", headers=alice).json()
+        (series,) = [s for s in lookup if s["analysis_series_id"] == lab["series"]]
+        assert {lab["mine"], lab["other"], third} == {c["campaign_id"] for c in series["campaigns"]}
+
+        assert client.delete(link, headers=alice).status_code == 204
+        read = client.get(f"{link}/timeseries", headers=gus).json()["data"]
+        assert sorted(r["value"] for r in read) == [10, 11, 12]
 
 
 def test_guest_opens_only_the_campaigns_images(world, lab):

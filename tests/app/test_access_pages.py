@@ -151,6 +151,10 @@ def _campaign(user: dict = ADMIN, **extra):
         list_campaigns=[CAMPAIGN],
         list_campaign_sampling_points=[{"sampling_point_id": 1, "name": "Inlet", "site_id": 1, "site_name": "WWTP"}],
         list_campaign_channels=[],
+        list_campaign_lab_series=[],
+        list_analysis_series_lookup=[{"analysis_series_id": 6, "name": "COD at Inlet"}],
+        add_campaign_lab_series=None,
+        remove_campaign_lab_series=None,
         list_campaign_members=[{"user_id": 1, "email": "ada@x", "full_name": "Ada", "role": "admin"}],
         list_org_members=MEMBERS,
         list_org_members_lookup=[{"user_id": m["user_id"], "full_name": m["full_name"], "role": m["role"]} for m in MEMBERS],
@@ -185,6 +189,20 @@ def test_campaign_admin_gives_a_role_and_adds_a_channel():
     mocks["add_campaign_channel"].assert_called_once_with(8, 3)
 
 
+def test_campaign_admin_links_and_unlinks_a_lab_series():
+    at, mocks = _campaign()
+    at.run()
+    at.selectbox(key="ca_add_series").select("COD at Inlet").run()
+    at.button(key="ca_link").click().run()
+    mocks["add_campaign_lab_series"].assert_called_once_with(8, 6)
+
+    at, mocks = _campaign(list_campaign_lab_series=[{"analysis_series_id": 6, "linked": True}])
+    at.run()
+    at.selectbox(key="ca_drop_series").select("COD at Inlet").run()
+    at.button(key="ca_unlink").click().run()
+    mocks["remove_campaign_lab_series"].assert_called_once_with(8, 6)
+
+
 def test_channels_guests_cannot_read_yet_are_pointed_out_and_added():
     freshness = [{"stream_id": 3, "kind": "sensor"}, {"stream_id": 4, "kind": "sensor"}, {"stream_id": 9, "kind": "lab"}]
     at, mocks = _campaign(
@@ -206,7 +224,7 @@ def test_guest_sees_the_campaign_but_not_its_access_controls():
     )
     at.run()
     assert not at.exception
-    assert len(at.dataframe) == 2  # sampling points and channels
+    assert len(at.dataframe) == 3  # sampling points, channels and lab series
     assert not [b for b in at.button if b.key == "ca_invite"]
     mocks["list_org_members"].assert_not_called()
     mocks["list_org_members_lookup"].assert_not_called()

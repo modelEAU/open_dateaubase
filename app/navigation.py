@@ -38,8 +38,7 @@ SIDEBAR: dict[str, tuple[PageDef, ...]] = {
     "Record": (
         PageDef("sensor_ingest.py", "Insert Sensor Data", ":material/sensors:"),
         PageDef("lab_ingest.py", "Insert Lab Data", ":material/science:"),
-        PageDef("sheet_import.py", "Import Data (Sheet)", ":material/upload_file:"),
-        PageDef("mapper.py", "Import Data (Mapper)", ":material/alt_route:"),
+        PageDef("import_data.py", "Import Data", ":material/upload_file:"),
         PageDef("events.py", "Events", ":material/bolt:", "Event"),
         PageDef("equipment_move.py", "Move a Sensor", ":material/move_up:"),
         PageDef("calibration_fouling.py", "Calibration & Fouling", ":material/trending_down:"),

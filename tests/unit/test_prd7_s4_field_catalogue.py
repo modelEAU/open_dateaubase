@@ -18,7 +18,6 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from streamlit.testing.v1 import AppTest
 
 from app.components.column_mapping import (
     build_spec,
@@ -324,65 +323,3 @@ def test_missing_required_names_the_field_in_plain_language(small_block):
     assert "sample.sample_datetime_start" not in still_missing
     assert "sample.sampling_point_id" not in still_missing
     assert "measurement.sampling_point_id" not in still_missing
-
-
-# --- the page ----------------------------------------------------------------
-
-_SHEET = "Synthetic"
-
-
-def _synthetic_sheet_script():  # pragma: no cover - executed inside AppTest
-    from datetime import datetime
-
-    import pandas as pd
-
-    from app.pages import sheet_import
-
-    grid = pd.DataFrame(
-        [
-            ["SAMPLING DATA", "PCR", "PCR"],
-            [None, "SARS-CoV-2 (N1)", "PMMV"],
-            ["date\nstart", "Ct", "Ct"],
-            ["when it started", "cycles", "cycles"],
-            [datetime(2022, 3, 21, 22), 1.0, 2.0],
-            [datetime(2022, 3, 22, 22), 3.0, 4.0],
-        ]
-    )
-    sheet_import._sheet_ui("Synthetic", grid)
-
-
-def _run_synthetic_sheet():
-    at = AppTest.from_function(_synthetic_sheet_script, default_timeout=60)
-    at.session_state[f"sheet_header_row::{_SHEET}"] = 2
-    at.session_state[f"sheet_data_row::{_SHEET}"] = 4
-    at.run()
-    return at
-
-
-def test_mapping_table_renders_all_ignored_with_banner_context():
-    at = _run_synthetic_sheet()
-    assert not at.exception
-    frames = [
-        val
-        for el in at.get("dataframe")
-        if (val := getattr(el, "value", None)) is not None and "Maps to" in val.columns
-    ]
-    assert len(frames) == 1
-    frame = frames[0]
-    assert list(frame.index) == [0, 1, 2]  # keyed by source column index
-    assert (frame["Maps to"] == "— ignore —").all()
-    assert frame.loc[1, "Banner"] == "PCR › SARS-CoV-2 (N1)"
-    # and the built spec in session state agrees: everything ignored
-    spec = at.session_state[f"sheet_mapping::{_SHEET}"]
-    assert all(m.field is None for m in spec.mappings)
-
-
-def test_catalogue_browser_renders_groups_scope_and_refs():
-    at = _run_synthetic_sheet()
-    assert not at.exception
-    text = " ".join(str(getattr(el, "value", "")) for el in at.markdown)
-    for group in GROUPS:
-        assert group in text
-    assert "Sample.SampleDateTimeStart" in text
-    assert "AnalysisSeries.Parameter_ID" in text
-    assert "row" in text and "measurement" in text and "file" in text

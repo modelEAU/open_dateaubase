@@ -10,9 +10,7 @@ from datetime import datetime
 
 import pandas as pd
 import pytest
-from streamlit.testing.v1 import AppTest
 
-from app.components.column_mapping import ColumnMapping, MappingSpec
 from app.components.datetime_parse import (
     FORMAT_PRESETS,
     detect_format,
@@ -133,111 +131,11 @@ def test_unparsed_values_stay_missing_through_utc_conversion():
     assert utc.loc[11] == pd.Timestamp("2026-04-03 04:00", tz="UTC")
 
 
-# --- the page -----------------------------------------------------------------
-
-
-def _sheet_script():  # pragma: no cover - executed inside AppTest
-    import os
-    from datetime import datetime
-
-    import pandas as pd
-
-    from app.pages import sheet_import
-
-    kind = os.environ["SHEET_IMPORT_TEST_KIND"]
-    if kind == "native":
-        rows = [[datetime(2026, 4, 3, 12, 30), 1.0], [datetime(2026, 4, 5, 9, 15), 2.0]]
-    elif kind == "day-first":
-        rows = [["13/04/2026 12:30", 1.0], ["03/04/2026 12:30", 2.0]]
-    else:  # ambiguous
-        rows = [["03/04/2026 12:30", 1.0], ["05/06/2026 09:15", 2.0]]
-    grid = pd.DataFrame([["date", "value"], *rows])
-    sheet_import._sheet_ui("S", grid)
-
-
-def _run_sheet(monkeypatch, kind: str) -> AppTest:
-    monkeypatch.setenv("SHEET_IMPORT_TEST_KIND", kind)
-    at = AppTest.from_function(_sheet_script, default_timeout=60)
-    at.session_state["sheet_header_row::S"] = 0
-    at.session_state["sheet_data_row::S"] = 1
-    # a date column is configured where it was mapped, so map column 0 first
-    at.session_state["sheet_mapping::S"] = MappingSpec(
-        (
-            ColumnMapping(0, "sample.sample_datetime_start"),
-            ColumnMapping(1, "measurement.value", group=1),
-        )
-    )
-    at.run()
-    assert not at.exception
-    return at
-
-
-def _preview(at: AppTest) -> pd.DataFrame | None:
-    for element in at.dataframe:
-        if "UTC" in getattr(element.value, "columns", []):
-            return element.value
-    return None
-
-
-def test_page_refuses_to_guess_then_parses_once_the_user_chooses(monkeypatch):
-    at = _run_sheet(monkeypatch, "ambiguous")
-    assert any("cannot be told" in w.value for w in at.warning)
-    assert _preview(at) is None  # nothing parsed before the user chooses
-
-    at.selectbox(key="sheet_dt_fmt::S::0").set_value(DAY_FIRST)
-    at.selectbox(key="sheet_tz::S").set_value("America/Toronto")
-    at.run()
-    assert not at.exception
-    preview = _preview(at)
-    assert preview is not None
-    row = preview.set_index("value").loc["03/04/2026 12:30"]
-    assert row["local (America/Toronto)"] == "2026-04-03 12:30"
-    assert row["UTC"] == "2026-04-03 16:30"  # EDT is UTC-4
-
-
-def test_page_detects_day_first_and_shows_the_evidence(monkeypatch):
-    at = _run_sheet(monkeypatch, "day-first")
-    assert any("Detected format" in s.value for s in at.success)
-    blob = " ".join(m.value for m in at.markdown)
-    assert "13/04/2026" in blob and "day-first" in blob
-    at.selectbox(key="sheet_tz::S").set_value("America/Toronto")
-    at.run()
-    preview = _preview(at)
-    assert preview is not None
-    assert preview.set_index("value").loc["03/04/2026 12:30", "UTC"] == "2026-04-03 16:30"
-
-
-def test_native_column_skips_the_format_picker_and_says_why(monkeypatch):
-    at = _run_sheet(monkeypatch, "native")
-    assert not [sb for sb in at.selectbox if sb.label == "Date format"]
-    assert any("already holds real dates" in i.value for i in at.info)
-    at.selectbox(key="sheet_tz::S").set_value("America/Toronto")
-    at.run()
-    preview = _preview(at)
-    assert preview is not None
-    assert preview["UTC"].iloc[0] == "2026-04-03 16:30"
-
-
-def test_page_lists_unparseable_values_with_their_row(monkeypatch):
-    at = _run_sheet(monkeypatch, "day-first")
-    # make row 2 (the second data row) unparseable in the cleaned table
-    at.selectbox(key="sheet_dt_fmt::S::0").set_value("2026-04-03 — year first (ISO)")
-    at.run()
-    assert any("would not parse" in w.value for w in at.warning)
-    failures = next(
-        el.value for el in at.dataframe if list(el.value.columns) == ["row", "value"]
-    )
-    assert set(failures["value"]) == {"13/04/2026 12:30", "03/04/2026 12:30"}
-    assert set(failures["row"]) == {1, 2}  # raw-sheet row numbers
-
-
 # --- the shared timezone selector --------------------------------------------
 
 
-def test_one_timezone_selector_is_shared_by_sensor_ingest_and_the_sheet_page():
+def test_one_timezone_selector_is_shared_by_sensor_ingest():
     import app.components.ingest_shapes as shapes
     from app.components import timezone_select
-    from app.pages import sheet_import
 
     assert shapes.timezone_selector is timezone_select.timezone_selector
-    assert sheet_import.timezone_selector is timezone_select.timezone_selector

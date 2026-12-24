@@ -88,7 +88,7 @@ def _streams_panel(ov: dict) -> None:
 
 # What people come to Home to do, and the pages that do it.
 _WHERE_TO_GO = {
-    "Record more data": ("sensor_ingest.py", "lab_ingest.py", "sheet_import.py"),
+    "Record more data": ("sensor_ingest.py", "lab_ingest.py", "import_data.py"),
     "Change the setup": ("campaigns.py", "sampling_locations.py", "channels.py", "catalogue.py"),
     "Record context": ("events.py", "calibration_fouling.py"),
     "Review the data": ("explore.py", "campaign_story.py", "data_health.py"),

@@ -132,7 +132,7 @@ class CampaignChannelOut(BaseModel):
 
 
 class CampaignLabSeriesOut(BaseModel):
-    """A lab series holding measurements made for the campaign."""
+    """A lab series of the campaign: linked to it, or measured for it."""
 
     analysis_series_id: int
     name: str
@@ -141,6 +141,7 @@ class CampaignLabSeriesOut(BaseModel):
     value_kind_id: int
     sampling_point_name: str | None
     laboratory_name: str | None
+    linked: bool
 
 
 class CampaignSamplingPointOut(BaseModel):

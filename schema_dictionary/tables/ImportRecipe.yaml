@@ -1,0 +1,133 @@
+_format_version: "1.0"
+table:
+  name: ImportRecipe
+  schema: dbo
+  description: >
+    Portable sheet-import recipe defining structure, transform DAG, target wiring,
+    and canonical named defaults — never org-local data rows or org-local numeric
+    entity IDs. Shareable privately, within the owning organization, with specific
+    collaborating organizations via ImportRecipeShare, or globally as a public
+    template.
+
+  row_level_security:
+    shared_read:
+      columns: [ImportRecipe_ID, Visibility]
+      exists:
+        mssql: >
+          SELECT 1
+          WHERE @Visibility = N'public_template'
+            AND CAST(SESSION_CONTEXT(N'OrgId') AS int) IS NOT NULL
+          UNION ALL
+          SELECT 1 FROM dbo.[ImportRecipeShare] AS s
+          WHERE @Visibility = N'shared_orgs'
+            AND s.[ImportRecipe_ID] = @ImportRecipe_ID
+            AND s.[OrgId] = @OrgId
+            AND s.[Organization_ID] = CAST(SESSION_CONTEXT(N'OrgId') AS int)
+        postgres: >
+          SELECT 1
+          WHERE "ImportRecipe"."Visibility" = 'public_template'
+            AND NULLIF(current_setting('app.org_id', true), '')::integer IS NOT NULL
+          UNION ALL
+          SELECT 1 FROM "dbo"."ImportRecipeShare" AS s
+          WHERE "ImportRecipe"."Visibility" = 'shared_orgs'
+            AND s."ImportRecipe_ID" = "ImportRecipe"."ImportRecipe_ID"
+            AND s."OrgId" = "ImportRecipe"."OrgId"
+            AND s."Organization_ID" = NULLIF(current_setting('app.org_id', true), '')::integer
+
+  columns:
+    - name: ImportRecipe_ID
+      logical_type: integer
+      nullable: false
+      identity: true
+      description: "Surrogate primary key"
+
+    - name: Name
+      logical_type: string
+      max_length: 200
+      nullable: false
+      description: "Human-readable recipe name (unique within the owning organization)"
+
+    - name: Description
+      logical_type: string
+      max_length: 2000
+      nullable: true
+      description: "Free-text description of the source sheet layout and intended workflow"
+
+    - name: TargetKind
+      logical_type: string
+      max_length: 30
+      nullable: false
+      description: "Target ingestion domain: lab, sensor, event, or calibration"
+
+    - name: Visibility
+      logical_type: string
+      max_length: 30
+      nullable: false
+      default: "'org'"
+      description: "Sharing scope: private, org, shared_orgs, or public_template"
+
+    - name: SchemaVersion
+      logical_type: string
+      max_length: 20
+      nullable: false
+      default: "'1.0'"
+      description: "Portable recipe JSON schema version"
+
+    - name: RecipeJson
+      logical_type: text
+      nullable: false
+      description: "Sanitized portable recipe JSON (structure, transform DAG, target mappings, named defaults only)"
+
+    - name: CreatedAt
+      logical_type: timestamp
+      precision: 7
+      nullable: false
+      default: now_utc
+      description: "UTC timestamp when this recipe was created"
+
+    - name: UpdatedAt
+      logical_type: timestamp
+      precision: 7
+      nullable: false
+      default: now_utc
+      description: "UTC timestamp when this recipe was last updated"
+
+    - name: OwnerAccount_ID
+      logical_type: integer
+      nullable: true
+      default: session_user_id
+      description: "User account that owns the recipe and may edit, share, or delete it besides org admins"
+      foreign_key:
+        table: UserAccount
+        column: UserAccount_ID
+
+    - name: OrgId
+      logical_type: integer
+      nullable: false
+      default: session_org_id
+      description: "Owning organization; defaults to the session's organization and is enforced by row-level security"
+      foreign_key:
+        table: Organization
+        column: Organization_ID
+
+  primary_key: [ImportRecipe_ID]
+
+  check_constraints:
+    - name: CK_ImportRecipe_TargetKind
+      expression:
+        mssql: "[TargetKind] IN ('lab', 'sensor', 'event', 'calibration')"
+        postgres: '"TargetKind" IN (''lab'', ''sensor'', ''event'', ''calibration'')'
+    - name: CK_ImportRecipe_Visibility
+      expression:
+        mssql: "[Visibility] IN ('private', 'org', 'shared_orgs', 'public_template')"
+        postgres: '"Visibility" IN (''private'', ''org'', ''shared_orgs'', ''public_template'')'
+
+  indexes:
+    - name: UQ_ImportRecipe_Name
+      columns: [OrgId, Name]
+      unique: true
+      description: "An import recipe is identified by its name within the owning organization."
+    - name: IX_ImportRecipe_OrgId
+      columns: [OrgId]
+    - name: IX_ImportRecipe_Visibility
+      columns: [Visibility]
