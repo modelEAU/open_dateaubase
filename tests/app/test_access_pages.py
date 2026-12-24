@@ -157,6 +157,7 @@ def _campaign(user: dict = ADMIN, **extra):
         remove_campaign_lab_series=None,
         list_campaign_members=[{"user_id": 1, "email": "ada@x", "full_name": "Ada", "role": "admin"}],
         list_org_members=MEMBERS,
+        list_org_members_lookup=[{"user_id": m["user_id"], "full_name": m["full_name"], "role": m["role"]} for m in MEMBERS],
         list_channel_lookup=[{"channel_id": 3, "name": "COD-1"}],
         invite_campaign_guest={**INVITE, "role": "guest", "campaign_id": 8, "campaign_role": "viewer"},
         set_campaign_member=None,
@@ -226,3 +227,33 @@ def test_guest_sees_the_campaign_but_not_its_access_controls():
     assert len(at.dataframe) == 3  # sampling points, channels and lab series
     assert not [b for b in at.button if b.key == "ca_invite"]
     mocks["list_org_members"].assert_not_called()
+    mocks["list_org_members_lookup"].assert_not_called()
+
+
+def test_non_org_admin_campaign_admin_uses_member_name_picker():
+    member_user = {**ADMIN, "user_id": 2, "full_name": "Bo", "email": "bo@x", "role": "member"}
+    at, mocks = _campaign(member_user)
+    at.run()
+    assert not at.exception
+    mocks["list_org_members"].assert_not_called()
+    mocks["list_org_members_lookup"].assert_called_once()
+    assert len(at.number_input) == 0
+    picker = at.selectbox(key="ca_person")
+    assert "Ada (admin)" in picker.options
+    assert "Bo (member)" in picker.options
+    assert "read-only access in the web app" in at.selectbox(key="ca_role").help
+    picker.select("Ada (admin)").run()
+    at.selectbox(key="ca_role").select("editor").run()
+    at.button(key="ca_set").click().run()
+    mocks["set_campaign_member"].assert_called_once_with(8, 1, "editor")
+
+
+def test_campaign_access_explains_api_errors_in_plain_language():
+    from app.api_client import APIError
+
+    at, _ = _campaign(
+        invite_campaign_guest=MagicMock(side_effect=APIError(409, "Set the campaign's start date before inviting guests"))
+    )
+    at.run()
+    at.button(key="ca_invite").click().run()
+    assert any("Nothing was saved" in e.value and "start date" in e.value for e in at.error)

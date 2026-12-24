@@ -8,12 +8,12 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from api.dialect import IntegrityViolation
 from api.database import get_connection, get_db, transaction
-from ..dependencies import require_org_admin, require_platform_admin
+from ..dependencies import require_org_admin, require_org_member, require_platform_admin
 from ..repositories import org_repository
 from ..repositories.audit_repository import AuditRepository
 from ..repositories.auth_repository import AuthRepository
 from ..schemas.auth import InviteIn, InviteOut, OrgIn, OrgOut
-from ..schemas.org import MemberOut, RoleIn, ServiceTokenCreated, ServiceTokenIn, ServiceTokenOut
+from ..schemas.org import MemberLookupOut, MemberOut, RoleIn, ServiceTokenCreated, ServiceTokenIn, ServiceTokenOut
 from ..services.auth_service import AuthService, hash_token
 
 router = APIRouter()
@@ -84,6 +84,12 @@ def _keep_an_admin(conn, org_id: int, old_role: str, new_role: str | None) -> No
 def list_members(admin: dict = Depends(require_org_admin), conn=Depends(get_db, scope="function")):
     """Members, guests and admins of the active organization."""
     return org_repository.list_members(conn, admin["org_id"])
+
+
+@router.get("/members/lookup", response_model=list[MemberLookupOut])
+def list_members_lookup(user: dict = Depends(require_org_member), conn=Depends(get_db, scope="function")):
+    """Read-only member names and roles of the active organization for collaborator pickers."""
+    return org_repository.list_members_lookup(conn, user["org_id"])
 
 
 @router.patch("/members/{user_id}", response_model=MemberOut)

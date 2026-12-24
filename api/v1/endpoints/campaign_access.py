@@ -16,6 +16,7 @@ from ..repositories import (
     campaign_repository,
     channel_repository,
     dataset_repository,
+    equipment_repository,
     ingestion_repository,
     org_repository,
     value_repository,
@@ -29,6 +30,7 @@ from ..schemas.campaigns import (
     CampaignEquipmentOut,
     CampaignLabSeriesOut,
     CampaignOut,
+    CampaignOverviewOut,
     CampaignRoleIn,
     CampaignSampleIn,
     CampaignSampleOut,
@@ -37,6 +39,7 @@ from ..schemas.campaigns import (
     CollaboratorOut,
     ObservationsWrittenOut,
 )
+from ..schemas.equipment import EquipmentStoryOut
 from ..schemas.ingestion import ValueItem
 from ..schemas.timeseries import AnalysisSeriesTimeseriesOut, TimeseriesOut
 from ..services import timeseries_service
@@ -110,6 +113,27 @@ def get_campaign(campaign_id: int, conn=Depends(get_db, scope="function")):
     if campaign is None:
         raise HTTPException(status_code=404, detail=f"Campaign {campaign_id} not found.")
     return campaign
+
+
+@router.get("/{campaign_id:int}/overview", response_model=CampaignOverviewOut)
+def get_campaign_overview(
+    campaign_id: int,
+    user: dict = Depends(campaign_viewer),
+    conn=Depends(get_db, scope="function"),
+):
+    """Read-only Campaign Report aggregate: watershed, DAS, equipment+status,
+    lab series/panels, campaign annotations, and per-stream freshness."""
+    campaign = campaign_repository.get_campaign_by_id(conn, campaign_id)
+    if campaign is None:
+        raise HTTPException(status_code=404, detail=f"Campaign {campaign_id} not found.")
+    if user["role"] == "guest":
+        window = _dates(conn, user, campaign_id)
+        overview = campaign_repository.get_campaign_overview(
+            conn, campaign_id, guest_scope=True, window=window
+        )
+    else:
+        overview = campaign_repository.get_campaign_overview(conn, campaign_id)
+    return CampaignOverviewOut(campaign=CampaignOut(**campaign), **overview)
 
 
 # --- collaborators -----------------------------------------------------------
@@ -259,6 +283,34 @@ def list_sampling_points(campaign_id: int, conn=Depends(get_db, scope="function"
 )
 def list_equipment(campaign_id: int, conn=Depends(get_db, scope="function")):
     return campaign_repository.list_campaign_equipment(conn, campaign_id)
+
+
+@router.get(
+    "/{campaign_id:int}/equipment/{equipment_id:int}/report",
+    response_model=EquipmentStoryOut,
+)
+def get_campaign_equipment_report(
+    campaign_id: int,
+    equipment_id: int,
+    user: dict = Depends(campaign_viewer),
+    conn=Depends(get_db, scope="function"),
+):
+    """Read-only, campaign-scoped Equipment Report with zero out-of-campaign leakage."""
+    if not campaign_repository.campaign_has_equipment(conn, campaign_id, equipment_id):
+        raise HTTPException(
+            status_code=404,
+            detail=f"Equipment {equipment_id} is not in campaign {campaign_id}.",
+        )
+    window = _dates(conn, user, campaign_id)
+    report = equipment_repository.get_campaign_equipment_report(
+        conn, campaign_id, equipment_id, window=window
+    )
+    if report is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Equipment {equipment_id} is not in campaign {campaign_id}.",
+        )
+    return report
 
 
 @router.get("/{campaign_id:int}/channels/{channel_id}/timeseries", response_model=TimeseriesOut)

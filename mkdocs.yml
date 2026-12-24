@@ -39,7 +39,7 @@ nav:
     - Ingest Sensor CSV: how-to/ingest_sensor_csv.md
     - Ingest Lab Results: how-to/ingest_lab_results.md
     - Move or Swap a Sensor: operations/equipment_move_checklist.md
-    - Share a Campaign Story: how-to/share_a_campaign_story.md
+    - Share a Campaign Report: how-to/share_a_campaign_story.md
   - Reference:
     - API Reference: reference/api/index.md
     - Schema: reference/schema.md

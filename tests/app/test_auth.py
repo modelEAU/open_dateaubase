@@ -171,3 +171,57 @@ class TestRefreshCurrentUser:
         assert fake_st.session_state["access_token"] is None
         assert fake_st.session_state["user"] is None
         assert fake_st.session_state["_dev_auto_login_disabled"] is True
+
+
+class TestInviteTabAutoFocus:
+    @staticmethod
+    def _find_tab_container(node):
+        if getattr(node, "type", None) == "tab_container":
+            return node
+        for child in getattr(node, "children", {}).values():
+            found = TestInviteTabAutoFocus._find_tab_container(child)
+            if found is not None:
+                return found
+        return None
+
+    def test_invite_query_param_focuses_join_tab_and_prefills_token(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        from streamlit.testing.v1 import AppTest
+
+        home = str(Path(__file__).resolve().parents[2] / "app" / "Home.py")
+        at = AppTest.from_file(home)
+        at.session_state["authenticated"] = False
+        at.session_state["user"] = None
+        at.session_state["access_token"] = None
+        at.session_state["_dev_auto_login_disabled"] = True
+        at.query_params["invite"] = "tok123"
+        with patch("app.auth.setup_needed", return_value=False):
+            at.run()
+
+        assert not at.exception
+        tab_box = self._find_tab_container(at._tree[0])
+        assert tab_box is not None
+        assert tab_box.proto.tab_container.default_tab_index == 1
+        assert at.text_input(key="invite_token").value == "tok123"
+        assert any("invite" in i.value.lower() for i in at.info)
+
+    def test_without_invite_query_param_focuses_sign_in_tab(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        from streamlit.testing.v1 import AppTest
+
+        home = str(Path(__file__).resolve().parents[2] / "app" / "Home.py")
+        at = AppTest.from_file(home)
+        at.session_state["authenticated"] = False
+        at.session_state["user"] = None
+        at.session_state["access_token"] = None
+        at.session_state["_dev_auto_login_disabled"] = True
+        with patch("app.auth.setup_needed", return_value=False):
+            at.run()
+
+        assert not at.exception
+        tab_box = self._find_tab_container(at._tree[0])
+        assert tab_box is not None
+        assert tab_box.proto.tab_container.default_tab_index == 0
+        assert at.text_input(key="invite_token").value == ""

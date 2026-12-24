@@ -311,7 +311,7 @@ def get_equipment(equipment_id: int) -> dict:
 
 
 def get_equipment_story(equipment_id: int) -> dict:
-    """Read-only Equipment Story aggregate."""
+    """Read-only Equipment Report aggregate."""
     return _api.equipment.story(equipment_id)
 
 
@@ -401,7 +401,7 @@ def list_campaign_deployments(campaign_id: int) -> list[dict]:
 
 
 def get_campaign_overview(campaign_id: int) -> dict:
-    """Read-only Campaign Story aggregate."""
+    """Read-only Campaign Report aggregate."""
     return _api.campaigns.get_overview(campaign_id)
 
 
@@ -1637,6 +1637,10 @@ def list_org_members() -> list[dict]:
     return _api.org.list_members()
 
 
+def list_org_members_lookup() -> list[dict]:
+    return _api.org.list_members_lookup()
+
+
 def set_member_role(user_id: int, role: str) -> dict:
     return _api.org.set_member_role(user_id, role)
 
@@ -1756,6 +1760,15 @@ def set_campaign_sampling_point(campaign_id: int, sampling_point_id: int) -> Non
 
 def list_campaign_sampling_points(campaign_id: int) -> list[dict]:
     return _api.campaigns.list_sampling_points(campaign_id)
+
+
+def list_campaign_equipment(campaign_id: int) -> list[dict]:
+    return _api.campaigns.list_equipment(campaign_id)
+
+
+def get_campaign_equipment_report(campaign_id: int, equipment_id: int) -> dict:
+    """Read-only, campaign-scoped Equipment Report aggregate."""
+    return _api.campaigns.get_equipment_report(campaign_id, equipment_id)
 
 
 # ---------------------------------------------------------------------------

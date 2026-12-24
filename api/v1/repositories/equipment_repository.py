@@ -706,12 +706,12 @@ def remove_model_procedure(conn: Connection, model_id: int, procedure_id: int) -
 
 
 # ---------------------------------------------------------------------------
-# Equipment Story overview — read-only aggregate for the Equipment Story page.
+# Equipment Report overview — read-only aggregate for the Equipment Report page.
 # ---------------------------------------------------------------------------
 
 
 def get_equipment_story(conn: Connection, equipment_id: int) -> dict | None:
-    """Assemble the lifetime story for one piece of equipment.
+    """Assemble the lifetime report for one piece of equipment.
 
     Returns basics (+ current location, in-service flag), the campaigns it has
     been part of, its full location history, lifecycle events, the streams it
@@ -843,6 +843,214 @@ def get_equipment_story(conn: Connection, equipment_id: int) -> dict | None:
         ORDER BY a.[StartTime] DESC
         """,
         equipment_id,
+    )
+    annotations = [
+        {"id": x[0], "kind": x[1], "color": x[2], "title": x[3], "comment": x[4],
+         "start_time": attach_utc(x[5]) if x[5] is not None else None,
+         "end_time": attach_utc(x[6]) if x[6] is not None else None,
+         "anchor": x[7]}
+        for x in cur.fetchall()
+    ]
+
+    return {
+        "equipment": equipment,
+        "campaigns": campaigns,
+        "location_history": locations,
+        "events": events,
+        "streams": streams,
+        "annotations": annotations,
+    }
+
+
+def get_campaign_equipment_report(
+    conn: Connection,
+    campaign_id: int,
+    equipment_id: int,
+    *,
+    window: tuple[datetime | None, datetime | None] | None = None,
+) -> dict | None:
+    """Assemble a campaign-scoped equipment report with zero out-of-campaign leakage.
+
+    Every block is restricted to ``campaign_id`` and its date ``window`` ``[start, end]``:
+    only this campaign's stint, its location history, events overlapping ``[start, end]``,
+    channels linked in ``CampaignStream`` (with observation counts inside ``[start, end]``),
+    and annotations on those channels overlapping ``[start, end]``.
+    """
+    cur = conn.cursor()
+    win_start, win_end = window or (None, None)
+    start_dt = to_utc_naive(win_start) if win_start is not None else None
+    end_dt = to_utc_naive(win_end) if win_end is not None else None
+
+    loc_join = [
+        "elh.[Equipment_ID] = e.[Equipment_ID]",
+        "elh.[Campaign_ID] = ?",
+        "elh.[ValidTo] IS NULL",
+    ]
+    eq_params: list = [campaign_id]
+    if end_dt is not None:
+        loc_join.append("elh.[ValidFrom] <= ?")
+        eq_params.append(end_dt)
+    eq_params.append(equipment_id)
+    cur.execute(
+        f"""
+        SELECT e.[Equipment_ID], e.[Identifier], e.[SerialNumber], em.[EquipmentModel],
+               em.[Manufacturer], e.[Owner], e.[PurchaseDate], e.[IsActive],
+               sp.[SamplingPoint] AS current_location
+        FROM [dbo].[Equipment] e
+        LEFT JOIN [dbo].[EquipmentModel] em ON em.[EquipmentModel_ID] = e.[EquipmentModel_ID]
+        LEFT JOIN [dbo].[EquipmentLocationHistory] elh
+            ON {' AND '.join(loc_join)}
+        LEFT JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = elh.[SamplingPoint_ID]
+        WHERE e.[Equipment_ID] = ?
+        """,
+        *eq_params,
+    )
+    r = cur.fetchone()
+    if r is None:
+        return None
+    equipment = {
+        "equipment_id": r[0], "identifier": r[1], "serial_number": r[2], "model": r[3],
+        "manufacturer": r[4], "owner": r[5],
+        "purchase_date": str(r[6]) if r[6] else None,
+        "is_active": bool(r[7]), "current_location": r[8],
+    }
+
+    # --- Campaigns: strictly this campaign --------------------------------
+    cur.execute(
+        """
+        SELECT c.[Campaign_ID], c.[Name], ck.[Name] AS kind, ce.[Role],
+               c.[CampaignStartDateTime], c.[CampaignEndDateTime]
+        FROM [dbo].[CampaignEquipment] ce
+        JOIN [dbo].[Campaign] c ON c.[Campaign_ID] = ce.[Campaign_ID]
+        LEFT JOIN [dbo].[CampaignKind] ck ON ck.[CampaignKind_ID] = c.[CampaignKind_ID]
+        WHERE ce.[Equipment_ID] = ? AND ce.[Campaign_ID] = ?
+        ORDER BY c.[CampaignStartDateTime] DESC
+        """,
+        equipment_id,
+        campaign_id,
+    )
+    campaigns = [
+        {"id": x[0], "name": x[1], "kind": x[2], "role": x[3],
+         "start": attach_utc(x[4]) if x[4] is not None else None,
+         "end": attach_utc(x[5]) if x[5] is not None else None}
+        for x in cur.fetchall()
+    ]
+
+    # --- Location history: strictly this campaign & overlapping window ----
+    loc_where = ["elh.[Equipment_ID] = ?", "elh.[Campaign_ID] = ?"]
+    loc_params: list = [equipment_id, campaign_id]
+    if start_dt is not None:
+        loc_where.append("(elh.[ValidTo] IS NULL OR elh.[ValidTo] >= ?)")
+        loc_params.append(start_dt)
+    if end_dt is not None:
+        loc_where.append("elh.[ValidFrom] <= ?")
+        loc_params.append(end_dt)
+    cur.execute(
+        f"""
+        SELECT sp.[SamplingPoint], elh.[ValidFrom], elh.[ValidTo],
+               c.[Name] AS campaign, elh.[Notes]
+        FROM [dbo].[EquipmentLocationHistory] elh
+        JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = elh.[SamplingPoint_ID]
+        LEFT JOIN [dbo].[Campaign] c ON c.[Campaign_ID] = elh.[Campaign_ID]
+        WHERE {' AND '.join(loc_where)}
+        ORDER BY elh.[ValidFrom] DESC
+        """,
+        *loc_params,
+    )
+    locations = [
+        {"location": x[0],
+         "valid_from": attach_utc(x[1]) if x[1] is not None else None,
+         "valid_to": attach_utc(x[2]) if x[2] is not None else None,
+         "campaign": x[3], "notes": x[4]}
+        for x in cur.fetchall()
+    ]
+
+    # --- Lifecycle events overlapping [start, end] ------------------------
+    ev_where = ["ev.[Equipment_ID] = ?"]
+    ev_params: list = [equipment_id]
+    if start_dt is not None:
+        ev_where.append("COALESCE(ev.[EventDateTimeEnd], ev.[EventDateTimeStart]) >= ?")
+        ev_params.append(start_dt)
+    if end_dt is not None:
+        ev_where.append("ev.[EventDateTimeStart] <= ?")
+        ev_params.append(end_dt)
+    cur.execute(
+        f"""
+        SELECT ev.[Event_ID], eek.[Name], ev.[EventDateTimeStart],
+               ev.[EventDateTimeEnd], ev.[IsInstantaneous], ev.[Notes]
+        FROM [dbo].[Event] ev
+        LEFT JOIN [dbo].[EventKind] eek
+            ON eek.[EventKind_ID] = ev.[EventKind_ID]
+        WHERE {' AND '.join(ev_where)}
+        ORDER BY ev.[EventDateTimeStart] DESC
+        """,
+        *ev_params,
+    )
+    events = [
+        {"id": x[0], "kind": x[1],
+         "start": attach_utc(x[2]) if x[2] is not None else None,
+         "end": attach_utc(x[3]) if x[3] is not None else None,
+         "instantaneous": bool(x[4]), "notes": x[5]}
+        for x in cur.fetchall()
+    ]
+
+    # --- Streams: campaign-listed channels wired to this equipment --------
+    obs_where = ["o.[Channel_ID] = c.[Stream_ID]"]
+    stream_params: list = []
+    if start_dt is not None:
+        obs_where.append("o.[Timestamp] >= ?")
+        stream_params.append(start_dt)
+    if end_dt is not None:
+        obs_where.append("o.[Timestamp] <= ?")
+        stream_params.append(end_dt)
+    stream_params.extend([campaign_id, equipment_id])
+    cur.execute(
+        f"""
+        SELECT DISTINCT c.[Stream_ID], p.[Parameter], u.[Unit], ck.[Name] AS channel_kind,
+               (SELECT COUNT(*) FROM [dbo].[Observation] o WHERE {' AND '.join(obs_where)}) AS points
+        FROM [dbo].[EquipmentWiringHistory] ewh
+        JOIN [dbo].[Channel] c ON c.[SignalInterface_ID] = ewh.[SignalInterface_ID]
+        JOIN [dbo].[CampaignStream] cs
+            ON cs.[Stream_ID] = c.[Stream_ID] AND cs.[Campaign_ID] = ?
+        LEFT JOIN [dbo].[Parameter] p ON p.[Parameter_ID] = c.[Parameter_ID]
+        LEFT JOIN [dbo].[Unit] u ON u.[Unit_ID] = c.[Unit_ID]
+        LEFT JOIN [dbo].[ChannelKind] ck ON ck.[ChannelKind_ID] = c.[ChannelKind_ID]
+        WHERE ewh.[Equipment_ID] = ?
+        ORDER BY p.[Parameter]
+        """,
+        *stream_params,
+    )
+    streams = [
+        {"stream_id": x[0], "parameter_name": x[1], "unit_name": x[2],
+         "channel_kind": x[3], "point_count": x[4]}
+        for x in cur.fetchall()
+    ]
+
+    # --- Annotations on those campaign-visible channels in [start, end] ---
+    ann_where = ["ewh.[Equipment_ID] = ?", "(a.[Campaign_ID] IS NULL OR a.[Campaign_ID] = ?)"]
+    ann_params: list = [campaign_id, equipment_id, campaign_id]
+    if start_dt is not None:
+        ann_where.append("COALESCE(a.[EndTime], a.[StartTime]) >= ?")
+        ann_params.append(start_dt)
+    if end_dt is not None:
+        ann_where.append("a.[StartTime] <= ?")
+        ann_params.append(end_dt)
+    cur.execute(
+        f"""
+        SELECT DISTINCT a.[Annotation_ID], ak.[Name], ak.[Color], a.[Title],
+               a.[Comment], a.[StartTime], a.[EndTime], p.[Parameter] AS anchor
+        FROM [dbo].[Annotation] a
+        JOIN [dbo].[Channel] c ON c.[Stream_ID] = a.[Stream_ID]
+        JOIN [dbo].[CampaignStream] cs
+            ON cs.[Stream_ID] = c.[Stream_ID] AND cs.[Campaign_ID] = ?
+        JOIN [dbo].[EquipmentWiringHistory] ewh
+            ON ewh.[SignalInterface_ID] = c.[SignalInterface_ID]
+        LEFT JOIN [dbo].[AnnotationKind] ak ON ak.[AnnotationKind_ID] = a.[AnnotationKind_ID]
+        LEFT JOIN [dbo].[Parameter] p ON p.[Parameter_ID] = c.[Parameter_ID]
+        WHERE {' AND '.join(ann_where)}
+        ORDER BY a.[StartTime] DESC
+        """,
+        *ann_params,
     )
     annotations = [
         {"id": x[0], "kind": x[1], "color": x[2], "title": x[3], "comment": x[4],

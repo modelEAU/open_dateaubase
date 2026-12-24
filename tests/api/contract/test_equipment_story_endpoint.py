@@ -1,4 +1,4 @@
-"""Contract test for GET /equipment/{id}/story (Equipment Story aggregate).
+"""Contract test for GET /equipment/{id}/story (Equipment Report aggregate).
 
 Repository layer patched — asserts the endpoint contract and status codes, not
 the SQL (verified in the browser pass against the seeded DB).

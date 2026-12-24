@@ -462,6 +462,17 @@ def list_campaign_equipment(conn: Connection, campaign_id: int) -> list[dict]:
     return [{"equipment_id": r[0], "identifier": r[1], "role": r[2]} for r in rows]
 
 
+def campaign_has_equipment(conn: Connection, campaign_id: int, equipment_id: int) -> bool:
+    cursor = conn.cursor()
+    row = cursor.execute(
+        "SELECT 1 FROM [dbo].[CampaignEquipment] WHERE [Campaign_ID] = ? AND [Equipment_ID] = ?",
+        campaign_id,
+        equipment_id,
+    ).fetchone()
+    cursor.close()
+    return row is not None
+
+
 _MEMBER_TABLES = {
     "CampaignSamplingLocation": ("SamplingPoint", "SamplingPoint_ID"),
     "CampaignEquipment": ("Equipment", "Equipment_ID"),
@@ -834,21 +845,32 @@ def delete_campaign_deployment_by_installation(
 
 
 # ---------------------------------------------------------------------------
-# Campaign Story overview — read-only aggregate for the Campaign Story page.
+# Campaign Report overview — read-only aggregate for the Campaign Report page.
 # Each block is an independent, simple query (mirrors get_campaign_context's
 # style) so the SQL stays legible and individually verifiable.
 # ---------------------------------------------------------------------------
 
 
-def get_campaign_overview(conn: Connection, campaign_id: int) -> dict:
-    """Assemble the read-only story data for a campaign in one round-trip.
+def get_campaign_overview(
+    conn: Connection,
+    campaign_id: int,
+    *,
+    guest_scope: bool = False,
+    window: tuple[datetime | None, datetime | None] | None = None,
+) -> dict:
+    """Assemble the read-only report data for a campaign in one round-trip.
 
     Returns watershed, data acquisition systems, deployed equipment (with a
     coarse DB-backed status), lab series, lab panels, campaign-scoped
-    annotations, and per-stream freshness (last data point). The combined plot
-    is fed separately by the existing per-channel timeseries loaders.
+    annotations, and per-stream freshness (last data point). When ``guest_scope``
+    is True, restricts channels to those linked in ``CampaignStream``, timestamps/events/
+    annotations to ``window`` ``[start, end]``, and lab series/freshness/panels
+    strictly to measurements belonging to this campaign.
     """
     cur = conn.cursor()
+    win_start, win_end = window or (None, None)
+    start_dt = to_utc_naive(win_start) if win_start is not None else None
+    end_dt = to_utc_naive(win_end) if win_end is not None else None
 
     # --- Watershed (via the campaign's derived site membership) -----------
     # ponytail: first only — a multi-site campaign shows one watershed in the header.
@@ -908,9 +930,23 @@ def get_campaign_overview(conn: Connection, campaign_id: int) -> dict:
 
     # --- Equipment deployed, with a coarse status -------------------------
     # Status is DB-backed (not a guess): an ongoing, non-instantaneous
-    # EquipmentEvent => that event kind; else IsActive => in service.
+    # Event => that event kind; else IsActive => in service.
+    ev_where = [
+        "ev.[Equipment_ID] = e.[Equipment_ID]",
+        "ev.[EventDateTimeEnd] IS NULL",
+        "ev.[IsInstantaneous] = ?",
+    ]
+    eq_params: list = [False]
+    if guest_scope:
+        if start_dt is not None:
+            ev_where.append("ev.[EventDateTimeStart] >= ?")
+            eq_params.append(start_dt)
+        if end_dt is not None:
+            ev_where.append("ev.[EventDateTimeStart] <= ?")
+            eq_params.append(end_dt)
+    eq_params.append(campaign_id)
     cur.execute(
-        """
+        f"""
         SELECT
             e.[Equipment_ID], e.[Identifier], em.[EquipmentModel] AS model,
             ce.[Role], sp.[SamplingPoint] AS location, e.[IsActive],
@@ -918,9 +954,7 @@ def get_campaign_overview(conn: Connection, campaign_id: int) -> dict:
              FROM [dbo].[Event] ev
              JOIN [dbo].[EventKind] eek
                  ON eek.[EventKind_ID] = ev.[EventKind_ID]
-             WHERE ev.[Equipment_ID] = e.[Equipment_ID]
-               AND ev.[EventDateTimeEnd] IS NULL
-               AND ev.[IsInstantaneous] = ?
+             WHERE {' AND '.join(ev_where)}
              ORDER BY ev.[EventDateTimeStart] DESC
              OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY) AS ongoing_event
         FROM [dbo].[CampaignEquipment] ce
@@ -933,8 +967,7 @@ def get_campaign_overview(conn: Connection, campaign_id: int) -> dict:
         WHERE ce.[Campaign_ID] = ?
         ORDER BY e.[Identifier]
         """,
-        False,
-        campaign_id,
+        *eq_params,
     )
     equipment = [
         {
@@ -955,56 +988,126 @@ def get_campaign_overview(conn: Connection, campaign_id: int) -> dict:
     ]
 
     # --- Lab panels used by this campaign's experiments -------------------
-    cur.execute(
-        """
-        SELECT DISTINCT lp.[LabPanel_ID], lp.[Name],
-               (SELECT COUNT(*) FROM [dbo].[LabPanelSeries] lps
-                WHERE lps.[LabPanel_ID] = lp.[LabPanel_ID]) AS series_count
-        FROM [dbo].[LabExperiment] le
-        JOIN [dbo].[LabPanel] lp ON lp.[LabPanel_ID] = le.[LabPanel_ID]
-        WHERE le.[Campaign_ID] = ?
-        ORDER BY lp.[Name]
-        """,
-        campaign_id,
-    )
+    if guest_scope:
+        cur.execute(
+            f"""
+            SELECT DISTINCT lp.[LabPanel_ID], lp.[Name],
+                   (SELECT COUNT(*)
+                    FROM [dbo].[LabPanelSeries] lps
+                    WHERE lps.[LabPanel_ID] = lp.[LabPanel_ID]
+                      AND EXISTS (
+                          SELECT 1 FROM [dbo].[LabAnalysis] la
+                          JOIN [dbo].[Observation] o ON o.[LabAnalysis_ID] = la.[LabAnalysis_ID]
+                          {value_repository.LAB_CAMPAIGN_JOIN}
+                          WHERE la.[AnalysisSeries_ID] = lps.[AnalysisSeries_ID]
+                            AND {value_repository.LAB_IN_CAMPAIGN}
+                      )) AS series_count
+            FROM [dbo].[LabExperiment] le
+            JOIN [dbo].[LabPanel] lp ON lp.[LabPanel_ID] = le.[LabPanel_ID]
+            WHERE le.[Campaign_ID] = ?
+              AND EXISTS (
+                  SELECT 1
+                  FROM [dbo].[LabPanelSeries] lps
+                  JOIN [dbo].[LabAnalysis] la ON la.[AnalysisSeries_ID] = lps.[AnalysisSeries_ID]
+                  JOIN [dbo].[Observation] o ON o.[LabAnalysis_ID] = la.[LabAnalysis_ID]
+                  {value_repository.LAB_CAMPAIGN_JOIN}
+                  WHERE lps.[LabPanel_ID] = lp.[LabPanel_ID]
+                    AND {value_repository.LAB_IN_CAMPAIGN}
+              )
+            ORDER BY lp.[Name]
+            """,
+            campaign_id,
+            campaign_id,
+            campaign_id,
+        )
+    else:
+        cur.execute(
+            """
+            SELECT DISTINCT lp.[LabPanel_ID], lp.[Name],
+                   (SELECT COUNT(*) FROM [dbo].[LabPanelSeries] lps
+                    WHERE lps.[LabPanel_ID] = lp.[LabPanel_ID]) AS series_count
+            FROM [dbo].[LabExperiment] le
+            JOIN [dbo].[LabPanel] lp ON lp.[LabPanel_ID] = le.[LabPanel_ID]
+            WHERE le.[Campaign_ID] = ?
+            ORDER BY lp.[Name]
+            """,
+            campaign_id,
+        )
     lab_panels = [
         {"id": r[0], "name": r[1], "series_count": r[2]} for r in cur.fetchall()
     ]
 
     # --- Annotations relevant to this campaign ----------------------------
     # Either explicitly tagged with the campaign, OR anchored to a stream that
-    # belongs to it (a linked stream, a lab series measured for it, or a sensor
-    # channel wired to campaign equipment). The stream arm is what makes the log match
-    # the annotations overlaid on the combined plot — annotations carry a
-    # Stream_ID but often no Campaign_ID. ``anchor`` labels the stream.
+    # belongs to it. The stream arm is what makes the log match the annotations
+    # overlaid on the combined plot — annotations carry a Stream_ID but often no
+    # Campaign_ID. A guest sees only linked streams and campaign lab series,
+    # inside the dates. ``anchor`` labels the stream.
     lab_stream_ids = [s["stream_id"] for s in lab_series]
     lab_arm = f"OR a.[Stream_ID] IN ({', '.join('?' * len(lab_stream_ids))})" if lab_stream_ids else ""
-    cur.execute(
-        f"""
-        SELECT a.[Annotation_ID], ak.[Name] AS kind, ak.[Color], a.[Title],
-               a.[Comment], a.[StartTime], a.[EndTime],
-               COALESCE(labseries.[Name], p.[Parameter]) AS anchor
-        FROM [dbo].[Annotation] a
-        LEFT JOIN [dbo].[AnnotationKind] ak ON ak.[AnnotationKind_ID] = a.[AnnotationKind_ID]
-        LEFT JOIN [dbo].[AnalysisSeries] labseries ON labseries.[Stream_ID] = a.[Stream_ID]
-        LEFT JOIN [dbo].[Channel] ch ON ch.[Stream_ID] = a.[Stream_ID]
-        LEFT JOIN [dbo].[Parameter] p ON p.[Parameter_ID] = ch.[Parameter_ID]
-        WHERE a.[Campaign_ID] = ?
-           OR a.[Stream_ID] IN (
-                SELECT cs.[Stream_ID] FROM [dbo].[CampaignStream] cs WHERE cs.[Campaign_ID] = ?
-                UNION
-                SELECT c.[Stream_ID]
-                FROM [dbo].[Channel] c
-                JOIN [dbo].[EquipmentWiringHistory] ewh
-                    ON ewh.[SignalInterface_ID] = c.[SignalInterface_ID] AND ewh.[ValidTo] IS NULL
-                JOIN [dbo].[CampaignEquipment] ce
-                    ON ce.[Equipment_ID] = ewh.[Equipment_ID] AND ce.[Campaign_ID] = ?
-           )
-           {lab_arm}
-        ORDER BY a.[StartTime] DESC
-        """,
-        campaign_id, campaign_id, campaign_id, *lab_stream_ids,
-    )
+    if guest_scope:
+        ann_where = [
+            f"""(
+                a.[Campaign_ID] = ?
+                OR (
+                    a.[Campaign_ID] IS NULL
+                    AND (a.[Stream_ID] IN (
+                        SELECT cs.[Stream_ID]
+                        FROM [dbo].[CampaignStream] cs
+                        WHERE cs.[Campaign_ID] = ?
+                    ) {lab_arm})
+                )
+            )"""
+        ]
+        ann_params: list = [campaign_id, campaign_id, *lab_stream_ids]
+        if start_dt is not None:
+            ann_where.append("COALESCE(a.[EndTime], a.[StartTime]) >= ?")
+            ann_params.append(start_dt)
+        if end_dt is not None:
+            ann_where.append("a.[StartTime] <= ?")
+            ann_params.append(end_dt)
+        cur.execute(
+            f"""
+            SELECT a.[Annotation_ID], ak.[Name] AS kind, ak.[Color], a.[Title],
+                   a.[Comment], a.[StartTime], a.[EndTime],
+                   COALESCE(labseries.[Name], p.[Parameter]) AS anchor
+            FROM [dbo].[Annotation] a
+            LEFT JOIN [dbo].[AnnotationKind] ak ON ak.[AnnotationKind_ID] = a.[AnnotationKind_ID]
+            LEFT JOIN [dbo].[AnalysisSeries] labseries ON labseries.[Stream_ID] = a.[Stream_ID]
+            LEFT JOIN [dbo].[Channel] ch ON ch.[Stream_ID] = a.[Stream_ID]
+            LEFT JOIN [dbo].[Parameter] p ON p.[Parameter_ID] = ch.[Parameter_ID]
+            WHERE {' AND '.join(ann_where)}
+            ORDER BY a.[StartTime] DESC
+            """,
+            *ann_params,
+        )
+    else:
+        cur.execute(
+            f"""
+            SELECT a.[Annotation_ID], ak.[Name] AS kind, ak.[Color], a.[Title],
+                   a.[Comment], a.[StartTime], a.[EndTime],
+                   COALESCE(labseries.[Name], p.[Parameter]) AS anchor
+            FROM [dbo].[Annotation] a
+            LEFT JOIN [dbo].[AnnotationKind] ak ON ak.[AnnotationKind_ID] = a.[AnnotationKind_ID]
+            LEFT JOIN [dbo].[AnalysisSeries] labseries ON labseries.[Stream_ID] = a.[Stream_ID]
+            LEFT JOIN [dbo].[Channel] ch ON ch.[Stream_ID] = a.[Stream_ID]
+            LEFT JOIN [dbo].[Parameter] p ON p.[Parameter_ID] = ch.[Parameter_ID]
+            WHERE a.[Campaign_ID] = ?
+               OR a.[Stream_ID] IN (
+                    SELECT cs.[Stream_ID] FROM [dbo].[CampaignStream] cs WHERE cs.[Campaign_ID] = ?
+                    UNION
+                    SELECT c.[Stream_ID]
+                    FROM [dbo].[Channel] c
+                    JOIN [dbo].[EquipmentWiringHistory] ewh
+                        ON ewh.[SignalInterface_ID] = c.[SignalInterface_ID] AND ewh.[ValidTo] IS NULL
+                    JOIN [dbo].[CampaignEquipment] ce
+                        ON ce.[Equipment_ID] = ewh.[Equipment_ID] AND ce.[Campaign_ID] = ?
+               )
+               {lab_arm}
+            ORDER BY a.[StartTime] DESC
+            """,
+            campaign_id, campaign_id, campaign_id, *lab_stream_ids,
+        )
     annotations = [
         {
             "id": r[0], "kind": r[1], "color": r[2], "title": r[3],
@@ -1017,31 +1120,62 @@ def get_campaign_overview(conn: Connection, campaign_id: int) -> dict:
     ]
 
     # --- Freshness: last data point per stream (sensor + lab) -------------
-    # ponytail: wiring match on SignalInterface_ID + active row only — good
-    # enough for "last point"; the precise port disambiguation that list_channels
-    # does is not needed here. Upgrade if a campaign reuses one interface across
-    # ports with diverging freshness.
-    cur.execute(
-        """
-        SELECT c.[Stream_ID], p.[Parameter] AS label,
-               MIN(o.[Timestamp]) AS first_point, MAX(o.[Timestamp]) AS last_point
-        FROM [dbo].[Channel] c
-        LEFT JOIN [dbo].[Parameter] p ON p.[Parameter_ID] = c.[Parameter_ID]
-        JOIN [dbo].[EquipmentWiringHistory] ewh
-            ON ewh.[SignalInterface_ID] = c.[SignalInterface_ID] AND ewh.[ValidTo] IS NULL
-        JOIN [dbo].[CampaignEquipment] ce
-            ON ce.[Equipment_ID] = ewh.[Equipment_ID] AND ce.[Campaign_ID] = ?
-        LEFT JOIN [dbo].[Observation] o ON o.[Channel_ID] = c.[Stream_ID]
-        GROUP BY c.[Stream_ID], p.[Parameter]
-        """,
-        campaign_id,
-    )
-    freshness = [
-        {"stream_id": r[0], "kind": "sensor", "label": r[1],
-         "first_point": attach_utc(r[2]) if r[2] is not None else None,
-         "last_point": attach_utc(r[3]) if r[3] is not None else None}
-        for r in cur.fetchall()
-    ]
+    if guest_scope:
+        obs_join = ["o.[Channel_ID] = c.[Stream_ID]"]
+        sensor_params: list = []
+        if start_dt is not None:
+            obs_join.append("o.[Timestamp] >= ?")
+            sensor_params.append(start_dt)
+        if end_dt is not None:
+            obs_join.append("o.[Timestamp] <= ?")
+            sensor_params.append(end_dt)
+        sensor_params.append(campaign_id)
+        cur.execute(
+            f"""
+            SELECT c.[Stream_ID], COALESCE(p.[Parameter], c.[TagName]) AS label,
+                   MIN(o.[Timestamp]) AS first_point, MAX(o.[Timestamp]) AS last_point
+            FROM [dbo].[CampaignStream] cs
+            JOIN [dbo].[Channel] c ON c.[Stream_ID] = cs.[Stream_ID]
+            LEFT JOIN [dbo].[Parameter] p ON p.[Parameter_ID] = c.[Parameter_ID]
+            LEFT JOIN [dbo].[Observation] o ON {' AND '.join(obs_join)}
+            WHERE cs.[Campaign_ID] = ?
+            GROUP BY c.[Stream_ID], COALESCE(p.[Parameter], c.[TagName])
+            ORDER BY c.[Stream_ID]
+            """,
+            *sensor_params,
+        )
+        freshness = [
+            {"stream_id": r[0], "kind": "sensor", "label": r[1],
+             "first_point": attach_utc(r[2]) if r[2] is not None else None,
+             "last_point": attach_utc(r[3]) if r[3] is not None else None}
+            for r in cur.fetchall()
+        ]
+    else:
+        # ponytail: wiring match on SignalInterface_ID + active row only — good
+        # enough for "last point"; the precise port disambiguation that list_channels
+        # does is not needed here. Upgrade if a campaign reuses one interface across
+        # ports with diverging freshness.
+        cur.execute(
+            """
+            SELECT c.[Stream_ID], p.[Parameter] AS label,
+                   MIN(o.[Timestamp]) AS first_point, MAX(o.[Timestamp]) AS last_point
+            FROM [dbo].[Channel] c
+            LEFT JOIN [dbo].[Parameter] p ON p.[Parameter_ID] = c.[Parameter_ID]
+            JOIN [dbo].[EquipmentWiringHistory] ewh
+                ON ewh.[SignalInterface_ID] = c.[SignalInterface_ID] AND ewh.[ValidTo] IS NULL
+            JOIN [dbo].[CampaignEquipment] ce
+                ON ce.[Equipment_ID] = ewh.[Equipment_ID] AND ce.[Campaign_ID] = ?
+            LEFT JOIN [dbo].[Observation] o ON o.[Channel_ID] = c.[Stream_ID]
+            GROUP BY c.[Stream_ID], p.[Parameter]
+            """,
+            campaign_id,
+        )
+        freshness = [
+            {"stream_id": r[0], "kind": "sensor", "label": r[1],
+             "first_point": attach_utc(r[2]) if r[2] is not None else None,
+             "last_point": attach_utc(r[3]) if r[3] is not None else None}
+            for r in cur.fetchall()
+        ]
     lab_rows: list = []
     if lab_series:
         cur.execute(

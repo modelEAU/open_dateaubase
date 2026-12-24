@@ -65,7 +65,7 @@ class CampaignContextOut(BaseModel):
 
 
 class CampaignOverviewOut(BaseModel):
-    """Read-only Campaign Story aggregate (see campaign_repository.get_campaign_overview)."""
+    """Read-only Campaign Report aggregate (see campaign_repository.get_campaign_overview)."""
 
     campaign: CampaignOut
     watershed: dict | None

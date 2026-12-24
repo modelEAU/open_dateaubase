@@ -26,6 +26,7 @@ from app.api_client import (
     list_campaigns,
     list_channel_lookup,
     list_org_members,
+    list_org_members_lookup,
     remove_campaign_channel,
     remove_campaign_lab_series,
     remove_campaign_member,
@@ -33,6 +34,7 @@ from app.api_client import (
 )
 from app.auth import org_role, show_invite
 from app.components.kind_select import pick_id
+from app.components.problems import explain
 from app.components.wording import in_words
 
 CAMPAIGN_ROLES = ["viewer", "editor", "admin"]
@@ -42,7 +44,7 @@ st.title("Campaign Access")
 try:
     campaigns = list_campaigns()
 except APIError as e:
-    st.error(f"Cannot load campaigns: {e.message}")
+    st.error(explain(e, action="loaded"))
     st.stop()
 
 if not campaigns:
@@ -67,14 +69,15 @@ try:
     channels = list_campaign_channels(campaign_id)
     lab_series = list_campaign_lab_series(campaign_id)
 except APIError as e:
-    st.error(e.message)
+    st.error(explain(e, action="loaded"))
     st.stop()
 
 st.subheader("Sampling points")
 st.dataframe(in_words(pd.DataFrame(sampling_points)), width="stretch", hide_index=True)
 st.subheader("Channels")
 st.caption(
-    "The campaign's collaborators read these channels on Campaign Data, inside the campaign's dates."
+    "The campaign's collaborators read these channels on Campaign Report, Equipment Report, "
+    "and Campaign Data, inside the campaign's dates."
 )
 st.dataframe(in_words(pd.DataFrame(channels)), width="stretch", hide_index=True)
 st.subheader("Lab series")
@@ -93,45 +96,53 @@ except APIError:
 st.subheader("Collaborators")
 st.dataframe(in_words(pd.DataFrame(collaborators)), width="stretch", hide_index=True)
 
-if org_role() == "admin":
-    people = {m["user_id"]: f"{m['full_name']} <{m['email']}> ({m['role']})" for m in list_org_members()}
-    person = pick_id(
-        "Person",
-        people,
-        key="ca_person",
-        help="Only people already in the organization; invite a new guest below.",
-    )
-else:
-    person = st.number_input(
-        "User ID",
-        min_value=1,
-        step=1,
-        value=None,
-        key="ca_person_id",
-        help="The account's ID from the Organization page; only people already in the organization.",
-    )
+try:
+    if org_role() == "admin":
+        people = {m["user_id"]: f"{m['full_name']} <{m['email']}> ({m['role']})" for m in list_org_members()}
+    else:
+        people = {m["user_id"]: f"{m['full_name']} ({m['role']})" for m in list_org_members_lookup()}
+except APIError as e:
+    st.error(explain(e, action="loaded"))
+    people = {}
+
+person = pick_id(
+    "Person",
+    people,
+    key="ca_person",
+    help="Only people already in the organization; invite a new guest below.",
+)
 role = st.selectbox(
     "Campaign role",
     CAMPAIGN_ROLES,
     key="ca_role",
-    help="Viewers read the campaign's measurements; editors also add to it; admins manage access.",
+    help=(
+        "Viewers and editors have read-only access in the web app (Campaign Report, Equipment Report, "
+        "Campaign Data, Campaign Access); editors can also submit campaign observations and samples "
+        "via the API. Admins manage collaborators and channels."
+    ),
 )
 col_set, col_remove = st.columns(2)
 try:
     if col_set.button("Give role", key="ca_set", disabled=person is None) and person is not None:
         set_campaign_member(campaign_id, int(person), role)
+        st.toast("Campaign role updated.")
         st.rerun()
     if col_remove.button("Remove from campaign", key="ca_remove", type="secondary", disabled=person is None) and person is not None:
         remove_campaign_member(campaign_id, int(person))
+        st.toast("Collaborator removed from campaign.")
         st.rerun()
     if st.button("Invite a guest with this role", key="ca_invite"):
         show_invite(invite_campaign_guest(campaign_id, role))
 except APIError as e:
-    st.error(e.message)
+    st.error(explain(e, action="saved"))
 
 st.subheader("Channel list")
 in_campaign = {c["channel_id"] for c in channels}
-options = {c["channel_id"]: c["name"] for c in list_channel_lookup()}
+try:
+    options = {c["channel_id"]: c["name"] for c in list_channel_lookup()}
+except APIError as e:
+    st.error(explain(e, action="loaded"))
+    options = {}
 add = pick_id(
     "Add a channel",
     {i: name for i, name in options.items() if i not in in_campaign},
@@ -155,15 +166,19 @@ try:
         if st.button("Add them all", key="ca_add_unlisted"):
             for channel_id in unlisted:
                 add_campaign_channel(campaign_id, channel_id)
+            st.toast(f"Added {len(unlisted)} channels to the campaign.")
             st.rerun()
     if add is not None and st.button("Add", key="ca_add"):
         add_campaign_channel(campaign_id, add)
+        st.toast("Channel added to the campaign.")
         st.rerun()
     if drop is not None and st.button("Remove", key="ca_drop", type="secondary"):
         remove_campaign_channel(campaign_id, drop)
+        st.toast("Channel removed from the campaign.")
         st.rerun()
 except APIError as e:
-    st.error(e.message)
+    st.error(explain(e, action="saved"))
+    st.error(explain(e, action="saved"))
 
 st.subheader("Lab series links")
 linked = {s["analysis_series_id"] for s in lab_series if s["linked"]}
@@ -183,9 +198,11 @@ try:
     )
     if link is not None and st.button("Link", key="ca_link"):
         add_campaign_lab_series(campaign_id, link)
+        st.toast("Lab series linked to the campaign.")
         st.rerun()
     if unlink is not None and st.button("Unlink", key="ca_unlink", type="secondary"):
         remove_campaign_lab_series(campaign_id, unlink)
+        st.toast("Lab series unlinked from the campaign.")
         st.rerun()
 except APIError as e:
-    st.error(e.message)
+    st.error(explain(e, action="saved"))

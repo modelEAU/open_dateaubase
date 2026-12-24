@@ -203,9 +203,13 @@ def _auth_forms() -> None:
     st.title("open_datEAUbase")
     st.caption("Water quality data management")
 
-    if st.query_params.get("invite"):
-        st.info("You have an invite: open **Join with an invite** to accept it.")
-    tab_login, tab_invite = st.tabs(["Sign in", "Join with an invite"])
+    invite_token = st.query_params.get("invite") or ""
+    if invite_token:
+        st.info("You have an invite. Complete the form below to accept it.")
+    tab_login, tab_invite = st.tabs(
+        ["Sign in", "Join with an invite"],
+        default="Join with an invite" if invite_token else "Sign in",
+    )
 
     with tab_login:
         with st.form("login_form"):

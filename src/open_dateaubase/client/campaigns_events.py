@@ -125,6 +125,9 @@ class CampaignsResource(_Resource):
     def list_equipment(self, campaign_id: int) -> list[dict[str, Any]]:
         return self._request("GET", f"/campaigns/{campaign_id}/equipment")
 
+    def get_equipment_report(self, campaign_id: int, equipment_id: int) -> dict[str, Any]:
+        return self._request("GET", f"/campaigns/{campaign_id}/equipment/{equipment_id}/report")
+
     def set_equipment(self, campaign_id: int, equipment_id: int, role: str | None = None) -> None:
         return self._request(
             "PUT", f"/campaigns/{campaign_id}/equipment/{equipment_id}", json={"role": role}
