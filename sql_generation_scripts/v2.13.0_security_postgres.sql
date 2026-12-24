@@ -32,10 +32,6 @@ ALTER TABLE "dbo"."Campaign" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "dbo"."Campaign" FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_isolation ON "dbo"."Campaign" FOR ALL USING ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer) WITH CHECK ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer);
 
-ALTER TABLE "dbo"."CampaignChannel" ENABLE ROW LEVEL SECURITY;
-ALTER TABLE "dbo"."CampaignChannel" FORCE ROW LEVEL SECURITY;
-CREATE POLICY org_isolation ON "dbo"."CampaignChannel" FOR ALL USING ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer) WITH CHECK ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer);
-
 ALTER TABLE "dbo"."CampaignEquipment" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "dbo"."CampaignEquipment" FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_isolation ON "dbo"."CampaignEquipment" FOR ALL USING ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer) WITH CHECK ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer);
@@ -47,6 +43,10 @@ CREATE POLICY org_isolation ON "dbo"."CampaignMembership" FOR ALL USING ("OrgId"
 ALTER TABLE "dbo"."CampaignSamplingLocation" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "dbo"."CampaignSamplingLocation" FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_isolation ON "dbo"."CampaignSamplingLocation" FOR ALL USING ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer) WITH CHECK ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer);
+
+ALTER TABLE "dbo"."CampaignStream" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "dbo"."CampaignStream" FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_isolation ON "dbo"."CampaignStream" FOR ALL USING ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer) WITH CHECK ("OrgId" = NULLIF(current_setting('app.org_id', true), '')::integer);
 
 ALTER TABLE "dbo"."CampaignWorkbook" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "dbo"."CampaignWorkbook" FORCE ROW LEVEL SECURITY;

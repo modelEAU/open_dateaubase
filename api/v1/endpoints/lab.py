@@ -96,7 +96,6 @@ def create_analysis_series(
             value_kind_id=body.value_kind_id,
             name=body.name,
             laboratory_id=body.laboratory_id,
-            campaign_id=body.campaign_id,
         )
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))

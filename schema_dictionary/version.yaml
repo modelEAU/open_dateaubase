@@ -1,5 +1,6 @@
 schema_version: "2.13.0"
 description: >
   Add CampaignWorkbook, ImportRecipe, and ImportRecipeShare tables with
-  row-level security for campaign workbooks and portable cross-org import recipes.
+  row-level security for campaign workbooks and portable cross-org import recipes. Campaigns link to streams
+  (CampaignStream) in place of channels only; lab series belong to no campaign.
 date: "2026-12-23"

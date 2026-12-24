@@ -34,7 +34,7 @@ _RLS_DOMAIN_TABLES: frozenset[str] = frozenset(
         "CalibrationCurveCoefficient",
         "CalibrationReading",
         "Campaign",
-        "CampaignChannel",
+        "CampaignStream",
         "CampaignEquipment",
         "CampaignSamplingLocation",
         "CampaignWorkbook",

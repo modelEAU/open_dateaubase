@@ -20,7 +20,6 @@ class AnalysisSeriesBase(BaseModel):
     value_kind_id: int = Field(default=1, description='Shape of stored values (1=Scalar, 2=Vector, 3=Matrix, 4=Image)')
     unit_id: int = Field(description='Unit of measurement for values in this series (e.g. mg/L). Treated as immutable for the lifetime of the series — a unit change requires a new AnalysisSeries row. Excluded from the uniqueness constraint because unit choice is a property of the series rather than part of its identity; two series with the same parameter / location / value kind cannot legitimately differ only by unit.')
     laboratory_id: int | None = Field(default=None, description='Laboratory that produces this series. Part of series identity: two laboratories measuring the same parameter at the same sampling point are two separate series, because their results are not interchangeable. NULL means the producing laboratory is unrecorded.')
-    campaign_id: int | None = Field(default=None, description='Campaign this series belongs to; scopes the series to a specific monitoring campaign')
     description: str | None = Field(default=None, description='Free-text notes about this analysis series')
 
 
@@ -118,13 +117,6 @@ class CampaignBase(BaseModel):
     responsible_person_id: int | None = Field(default=None, description='Person responsible for running the campaign')
 
 
-class CampaignChannelBase(BaseModel):
-    """A channel chosen for a campaign. The campaign's collaborators read its observations inside the campaign's dates; editors add observations to it."""
-
-    campaign_id: int = Field(description='The campaign')
-    channel_id: int = Field(description="The channel; must belong to the campaign's organization")
-
-
 class CampaignEquipmentBase(BaseModel):
     """Junction table: equipment deployed during a campaign."""
 
@@ -154,6 +146,13 @@ class CampaignSamplingLocationBase(BaseModel):
     campaign_id: int = Field(description='Campaign using this sampling location')
     sampling_point_id: int = Field(description='Sampling location used by the campaign')
     role: str | None = Field(default=None, max_length=100, description="Role of this location in the campaign (e.g., 'Inlet', 'Reference')")
+
+
+class CampaignStreamBase(BaseModel):
+    """A stream, sensor channel or lab series, that a campaign uses. A campaign does not own its streams: one stream serves any number of campaigns. The campaign's collaborators read its data inside the campaign's dates; editors add observations to its channels."""
+
+    campaign_id: int = Field(description='The campaign')
+    stream_id: int = Field(description="The stream; must belong to the campaign's organization")
 
 
 class CampaignWorkbookBase(BaseModel):

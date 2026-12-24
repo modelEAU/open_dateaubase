@@ -17,6 +17,15 @@ SEED_ORG_AND_CAMPAIGN = """
 INSERT INTO dbo.Organization (Name) VALUES (N'OrgOne');
 EXEC sp_set_session_context N'OrgId', 1;
 INSERT INTO dbo.Campaign (CampaignKind_ID, Name) VALUES (1, N'Baseline Campaign');
+INSERT INTO dbo.DataAcquisitionSystem (Name, DataAcquisitionSystemKind_ID) VALUES (N'PLC', 1);
+INSERT INTO dbo.SignalInterface (DataAcquisitionSystem_ID, Name) VALUES (1, N'Basestation');
+INSERT INTO dbo.Stream (StreamKind_ID) VALUES (1), (2), (2);
+INSERT INTO dbo.Channel (Stream_ID, SignalInterface_ID, TagName, Parameter_ID, Unit_ID) VALUES (1, 1, N'TSS', 1, 1);
+INSERT INTO dbo.AnalysisSeries (Stream_ID, Name, Parameter_ID, Unit_ID, Campaign_ID)
+VALUES (2, N'In a campaign', 1, 1, 1);
+INSERT INTO dbo.AnalysisSeries (Stream_ID, Name, Parameter_ID, Unit_ID, ValueKind_ID)
+VALUES (3, N'In none', 1, 1, 2);
+INSERT INTO dbo.CampaignChannel (Campaign_ID, Channel_ID) VALUES (1, 1);
 """
 
 
@@ -53,6 +62,10 @@ def test_migration_and_rollback_round_trip(scratch_db):  # noqa: F811
     )
     assert _schema(old) == _schema(_build(scratch_db, V2130))
 
+    assert [tuple(r) for r in old.cursor().execute(
+        "SELECT Campaign_ID, Stream_ID FROM dbo.CampaignStream ORDER BY Stream_ID"
+    )] == [(1, 1), (1, 2)]
+
     # Exercise the 3 new tables under OrgId = 1 before rolling back.
     _run(
         old,
@@ -73,3 +86,6 @@ def test_migration_and_rollback_round_trip(scratch_db):  # noqa: F811
     assert old.cursor().execute("SELECT is_enabled FROM sys.security_policies").fetchone()[0]
     assert _schema(old) == before_schema
     assert _counts(old, 1) == before_counts
+    assert [tuple(r) for r in old.cursor().execute(
+        "SELECT Stream_ID, Campaign_ID FROM dbo.AnalysisSeries ORDER BY Stream_ID"
+    )] == [(2, 1), (3, None)]

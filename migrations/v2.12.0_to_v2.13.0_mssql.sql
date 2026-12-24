@@ -4,6 +4,8 @@
 --
 -- Add CampaignWorkbook, ImportRecipe, and ImportRecipeShare tables with
 -- row-level security for campaign workbooks and portable cross-org import recipes.
+-- Campaigns link to streams: CampaignStream replaces CampaignChannel and
+-- AnalysisSeries.Campaign_ID, each of whose values becomes a link.
 
 SET QUOTED_IDENTIFIER ON;
 SET ANSI_NULLS ON;
@@ -128,11 +130,43 @@ EXEC(N'ALTER SECURITY POLICY rls.OrgPolicy
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[ImportRecipeShare] BEFORE DELETE');
 GO
 
+CREATE TABLE [dbo].[CampaignStream] (
+    [CampaignStream_ID] INT IDENTITY(1,1) NOT NULL,
+    [Campaign_ID] INT NOT NULL,
+    [Stream_ID] INT NOT NULL,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_CampaignStream] PRIMARY KEY ([CampaignStream_ID]),
+    CONSTRAINT [UQ_CampaignStream_Campaign_Stream] UNIQUE ([Campaign_ID], [Stream_ID])
+);
+CREATE INDEX [IX_CampaignStream_OrgId] ON [dbo].[CampaignStream] ([OrgId]);
+ALTER TABLE [dbo].[CampaignStream] ADD CONSTRAINT [FK_CampaignStream_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[CampaignStream] ADD CONSTRAINT [FK_CampaignStream_Campaign_ID] FOREIGN KEY ([OrgId], [Campaign_ID]) REFERENCES [dbo].[Campaign] ([OrgId], [Campaign_ID]);
+ALTER TABLE [dbo].[CampaignStream] ADD CONSTRAINT [FK_CampaignStream_Stream_ID] FOREIGN KEY ([OrgId], [Stream_ID]) REFERENCES [dbo].[Stream] ([OrgId], [Stream_ID]);
+GO
+
+-- The policy is off, so every organization's rows are copied.
+-- EXEC: NOEXEC still compiles these, and their sources are gone once it has run.
+EXEC(N'INSERT INTO [dbo].[CampaignStream] ([Campaign_ID], [Stream_ID], [OrgId])
+    SELECT [Campaign_ID], [Channel_ID], [OrgId] FROM [dbo].[CampaignChannel]
+    UNION ALL
+    SELECT [Campaign_ID], [Stream_ID], [OrgId] FROM [dbo].[AnalysisSeries] WHERE [Campaign_ID] IS NOT NULL');
+EXEC(N'ALTER SECURITY POLICY rls.OrgPolicy
+    DROP FILTER PREDICATE ON dbo.[CampaignChannel],
+    DROP BLOCK PREDICATE ON dbo.[CampaignChannel] AFTER INSERT,
+    DROP BLOCK PREDICATE ON dbo.[CampaignChannel] AFTER UPDATE,
+    ADD FILTER PREDICATE rls.fn_org([OrgId]) ON dbo.[CampaignStream],
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[CampaignStream] AFTER INSERT,
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[CampaignStream] AFTER UPDATE');
+EXEC(N'DROP TABLE [dbo].[CampaignChannel]');
+EXEC(N'ALTER TABLE [dbo].[AnalysisSeries] DROP CONSTRAINT [FK_AnalysisSeries_Campaign_ID]');
+EXEC(N'ALTER TABLE [dbo].[AnalysisSeries] DROP COLUMN [Campaign_ID]');
+GO
+
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON);
 GO
 
 INSERT INTO [dbo].[SchemaVersion] ([Version], [Description])
-VALUES (N'2.13.0', N'Add CampaignWorkbook, ImportRecipe, and ImportRecipeShare tables with row-level security for campaign workbooks and portable cross-org import recipes.');
+VALUES (N'2.13.0', N'Add CampaignWorkbook, ImportRecipe, and ImportRecipeShare tables with row-level security for campaign workbooks and portable cross-org import recipes. Campaigns link to streams (CampaignStream) in place of channels only; lab series belong to no campaign.');
 GO
 
 COMMIT TRANSACTION;

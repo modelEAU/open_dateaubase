@@ -1,11 +1,11 @@
 _format_version: "1.0"
 table:
-  name: CampaignChannel
+  name: CampaignStream
   schema: dbo
-  description: "A channel chosen for a campaign. The campaign's collaborators read its observations inside the campaign's dates; editors add observations to it."
+  description: "A stream, sensor channel or lab series, that a campaign uses. A campaign does not own its streams: one stream serves any number of campaigns. The campaign's collaborators read its data inside the campaign's dates; editors add observations to its channels."
 
   columns:
-    - name: CampaignChannel_ID
+    - name: CampaignStream_ID
       logical_type: integer
       nullable: false
       identity: true
@@ -17,12 +17,12 @@ table:
       foreign_key:
         table: Campaign
         column: Campaign_ID
-    - name: Channel_ID
+    - name: Stream_ID
       logical_type: integer
       nullable: false
-      description: "The channel; must belong to the campaign's organization"
+      description: "The stream; must belong to the campaign's organization"
       foreign_key:
-        table: Channel
+        table: Stream
         column: Stream_ID
     - name: OrgId
       logical_type: integer
@@ -33,12 +33,12 @@ table:
         table: Organization
         column: Organization_ID
 
-  primary_key: [CampaignChannel_ID]
+  primary_key: [CampaignStream_ID]
 
   unique_constraints:
-    - name: UQ_CampaignChannel_Campaign_Channel
-      columns: [Campaign_ID, Channel_ID]
+    - name: UQ_CampaignStream_Campaign_Stream
+      columns: [Campaign_ID, Stream_ID]
 
   indexes:
-    - name: IX_CampaignChannel_OrgId
+    - name: IX_CampaignStream_OrgId
       columns: [OrgId]

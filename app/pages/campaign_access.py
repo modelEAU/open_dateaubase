@@ -1,4 +1,4 @@
-"""Campaign Access — a campaign's sampling points and channels; its admins manage collaborators."""
+"""Campaign Access — a campaign's sampling points and streams; its admins manage collaborators."""
 
 from __future__ import annotations
 
@@ -15,15 +15,19 @@ import streamlit as st
 from app.api_client import (
     APIError,
     add_campaign_channel,
+    add_campaign_lab_series,
     get_campaign_overview,
     invite_campaign_guest,
     list_campaign_channels,
+    list_campaign_lab_series,
     list_campaign_members,
     list_campaign_sampling_points,
+    list_analysis_series_lookup,
     list_campaigns,
     list_channel_lookup,
     list_org_members,
     remove_campaign_channel,
+    remove_campaign_lab_series,
     remove_campaign_member,
     set_campaign_member,
 )
@@ -61,6 +65,7 @@ st.caption(f"From {campaign.get('start_date') or 'no start date'} to {campaign.g
 try:
     sampling_points = list_campaign_sampling_points(campaign_id)
     channels = list_campaign_channels(campaign_id)
+    lab_series = list_campaign_lab_series(campaign_id)
 except APIError as e:
     st.error(e.message)
     st.stop()
@@ -69,10 +74,15 @@ st.subheader("Sampling points")
 st.dataframe(in_words(pd.DataFrame(sampling_points)), width="stretch", hide_index=True)
 st.subheader("Channels")
 st.caption(
-    "The campaign's collaborators read these channels on Campaign Data, inside the campaign's dates. "
-    "They also read the lab results of its samples, which need no list."
+    "The campaign's collaborators read these channels on Campaign Data, inside the campaign's dates."
 )
 st.dataframe(in_words(pd.DataFrame(channels)), width="stretch", hide_index=True)
+st.subheader("Lab series")
+st.caption(
+    "Collaborators read the lab results made for the campaign, whenever their samples were taken. "
+    "A linked series also shows its other results inside the campaign's dates."
+)
+st.dataframe(in_words(pd.DataFrame(lab_series)), width="stretch", hide_index=True)
 
 # Collaborators are listed to campaign admins only; anyone else gets a refusal.
 try:
@@ -151,6 +161,31 @@ try:
         st.rerun()
     if drop is not None and st.button("Remove", key="ca_drop", type="secondary"):
         remove_campaign_channel(campaign_id, drop)
+        st.rerun()
+except APIError as e:
+    st.error(e.message)
+
+st.subheader("Lab series links")
+linked = {s["analysis_series_id"] for s in lab_series if s["linked"]}
+try:
+    series_names = {s["analysis_series_id"]: s["name"] for s in list_analysis_series_lookup()}
+    link = pick_id(
+        "Link a lab series",
+        {i: name for i, name in series_names.items() if i not in linked},
+        key="ca_add_series",
+        help="Only your organization's own lab series.",
+    )
+    unlink = pick_id(
+        "Unlink a lab series",
+        {i: series_names.get(i, f"#{i}") for i in sorted(linked)},
+        key="ca_drop_series",
+        help="Results made for the campaign stay visible to it.",
+    )
+    if link is not None and st.button("Link", key="ca_link"):
+        add_campaign_lab_series(campaign_id, link)
+        st.rerun()
+    if unlink is not None and st.button("Unlink", key="ca_unlink", type="secondary"):
+        remove_campaign_lab_series(campaign_id, unlink)
         st.rerun()
 except APIError as e:
     st.error(e.message)

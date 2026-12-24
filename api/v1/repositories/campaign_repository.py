@@ -170,7 +170,7 @@ def update_campaign(
 def delete_campaign(conn: Connection, campaign_id: int) -> bool:
     cursor = conn.cursor()
     cursor.execute("DELETE FROM [dbo].[CampaignMembership] WHERE [Campaign_ID]=?", campaign_id)
-    cursor.execute("DELETE FROM [dbo].[CampaignChannel] WHERE [Campaign_ID]=?", campaign_id)
+    cursor.execute("DELETE FROM [dbo].[CampaignStream] WHERE [Campaign_ID]=?", campaign_id)
     cursor.execute("DELETE FROM [dbo].[Campaign] WHERE [Campaign_ID]=?", campaign_id)
     return cursor.rowcount > 0
 
@@ -283,12 +283,12 @@ def list_campaign_channels(conn: Connection, campaign_id: int) -> list[dict]:
         " p.[Parameter], u.[Unit],"
         " COALESCE(ch.[TagName], CASE WHEN p.[Parameter] IS NULL THEN ps.[Name]"
         " ELSE CONCAT(p.[Parameter], N' (', ps.[Name], N')') END)"
-        " FROM [dbo].[CampaignChannel] cc"
-        " JOIN [dbo].[Channel] ch ON ch.[Stream_ID] = cc.[Channel_ID]"
+        " FROM [dbo].[CampaignStream] cs"
+        " JOIN [dbo].[Channel] ch ON ch.[Stream_ID] = cs.[Stream_ID]"
         " LEFT JOIN [dbo].[Parameter] p ON p.[Parameter_ID] = ch.[Parameter_ID]"
         " LEFT JOIN [dbo].[Unit] u ON u.[Unit_ID] = ch.[Unit_ID]"
         " LEFT JOIN [dbo].[ProcessingStep] ps ON ps.[ProcessingStep_ID] = ch.[ProducedByStep_ID]"
-        " WHERE cc.[Campaign_ID] = ? ORDER BY ch.[Stream_ID]",
+        " WHERE cs.[Campaign_ID] = ? ORDER BY ch.[Stream_ID]",
         campaign_id,
     ).fetchall()
     cursor.close()
@@ -308,24 +308,28 @@ def list_campaign_channels(conn: Connection, campaign_id: int) -> list[dict]:
 
 
 def list_campaign_lab_series(conn: Connection, campaign_id: int) -> list[dict]:
-    """The lab series holding measurements made for the campaign."""
+    """The lab series the campaign is linked to, and those holding measurements made for it."""
     cursor = conn.cursor()
     rows = cursor.execute(
         f"""
         SELECT a.[Stream_ID], a.[Name], p.[Parameter], u.[Unit], a.[ValueKind_ID],
-               sp.[SamplingPoint], l.[Name]
+               sp.[SamplingPoint], l.[Name], vk.[Name],
+               CASE WHEN cs.[Stream_ID] IS NULL THEN 0 ELSE 1 END
         FROM [dbo].[AnalysisSeries] a
         LEFT JOIN [dbo].[Parameter] p ON p.[Parameter_ID] = a.[Parameter_ID]
         LEFT JOIN [dbo].[Unit] u ON u.[Unit_ID] = a.[Unit_ID]
         LEFT JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = a.[SamplingPoint_ID]
         LEFT JOIN [dbo].[Laboratory] l ON l.[Laboratory_ID] = a.[Laboratory_ID]
-        WHERE EXISTS (
+        LEFT JOIN [dbo].[ValueKind] vk ON vk.[ValueKind_ID] = a.[ValueKind_ID]
+        LEFT JOIN [dbo].[CampaignStream] cs ON cs.[Stream_ID] = a.[Stream_ID] AND cs.[Campaign_ID] = ?
+        WHERE cs.[Stream_ID] IS NOT NULL OR EXISTS (
             SELECT 1 FROM [dbo].[LabAnalysis] la
             {value_repository.LAB_CAMPAIGN_JOIN}
-            WHERE la.[AnalysisSeries_ID] = a.[Stream_ID] AND {value_repository.LAB_CAMPAIGN} = ?
+            WHERE la.[AnalysisSeries_ID] = a.[Stream_ID] AND {value_repository.LAB_MADE_FOR} = ?
         )
         ORDER BY a.[Name], a.[Stream_ID]
         """,
+        campaign_id,
         campaign_id,
     ).fetchall()
     cursor.close()
@@ -338,6 +342,8 @@ def list_campaign_lab_series(conn: Connection, campaign_id: int) -> list[dict]:
             "value_kind_id": r[4],
             "sampling_point_name": r[5],
             "laboratory_name": r[6],
+            "value_kind_name": r[7],
+            "linked": bool(r[8]),
         }
         for r in rows
     ]
@@ -346,7 +352,7 @@ def list_campaign_lab_series(conn: Connection, campaign_id: int) -> list[dict]:
 def campaign_has_observation(
     conn: Connection, campaign_id: int, observation_id: int, start: datetime | None, end: datetime | None
 ) -> bool:
-    """Whether the observation was made for the campaign in the lab, or is on one of its
+    """Whether the observation is one of the campaign's lab measurements, or is on one of its
     channels between ``start`` and ``end`` (None: open)."""
     cursor = conn.cursor()
     row = cursor.execute(
@@ -355,9 +361,9 @@ def campaign_has_observation(
         LEFT JOIN [dbo].[LabAnalysis] la ON la.[LabAnalysis_ID] = o.[LabAnalysis_ID]
         {value_repository.LAB_CAMPAIGN_JOIN}
         WHERE o.[Observation_ID] = ?
-          AND ({value_repository.LAB_CAMPAIGN} = ?
-               OR EXISTS (SELECT 1 FROM [dbo].[CampaignChannel] cc
-                          WHERE cc.[Channel_ID] = o.[Channel_ID] AND cc.[Campaign_ID] = ?))
+          AND ({value_repository.LAB_IN_CAMPAIGN}
+               OR EXISTS (SELECT 1 FROM [dbo].[CampaignStream] cs
+                          WHERE cs.[Stream_ID] = o.[Channel_ID] AND cs.[Campaign_ID] = ?))
         """,
         observation_id,
         campaign_id,
@@ -370,36 +376,55 @@ def campaign_has_observation(
     return channel_id is None or ((start is None or timestamp >= start) and (end is None or timestamp <= end))
 
 
-def add_campaign_channel(conn: Connection, campaign_id: int, channel_id: int) -> None:
+def _link_stream(conn: Connection, campaign_id: int, stream_id: int) -> None:
     cursor = conn.cursor()
     cursor.execute(
-        "INSERT INTO [dbo].[CampaignChannel] ([Campaign_ID], [Channel_ID])"
-        " SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM [dbo].[CampaignChannel]"
-        "   WHERE [Campaign_ID] = ? AND [Channel_ID] = ?)",
+        "INSERT INTO [dbo].[CampaignStream] ([Campaign_ID], [Stream_ID])"
+        " SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM [dbo].[CampaignStream]"
+        "   WHERE [Campaign_ID] = ? AND [Stream_ID] = ?)",
         campaign_id,
-        channel_id,
+        stream_id,
         campaign_id,
-        channel_id,
+        stream_id,
     )
     cursor.close()
 
 
-def remove_campaign_channel(conn: Connection, campaign_id: int, channel_id: int) -> bool:
+def add_campaign_channel(conn: Connection, campaign_id: int, channel_id: int) -> None:
+    _link_stream(conn, campaign_id, channel_id)
+
+
+def add_campaign_lab_series(conn: Connection, campaign_id: int, analysis_series_id: int) -> None:
+    _link_stream(conn, campaign_id, analysis_series_id)
+
+
+def _unlink_stream(conn: Connection, campaign_id: int, stream_id: int, subtype: str) -> bool:
     cursor = conn.cursor()
     cursor.execute(
-        "DELETE FROM [dbo].[CampaignChannel] WHERE [Campaign_ID] = ? AND [Channel_ID] = ?",
+        "DELETE FROM [dbo].[CampaignStream] WHERE [Campaign_ID] = ? AND [Stream_ID] = ?"
+        f" AND [Stream_ID] IN (SELECT [Stream_ID] FROM [dbo].[{subtype}])",
         campaign_id,
-        channel_id,
+        stream_id,
     )
     removed = cursor.rowcount > 0
     cursor.close()
     return removed
 
 
+def remove_campaign_channel(conn: Connection, campaign_id: int, channel_id: int) -> bool:
+    return _unlink_stream(conn, campaign_id, channel_id, "Channel")
+
+
+def remove_campaign_lab_series(conn: Connection, campaign_id: int, analysis_series_id: int) -> bool:
+    return _unlink_stream(conn, campaign_id, analysis_series_id, "AnalysisSeries")
+
+
 def campaign_has_channel(conn: Connection, campaign_id: int, channel_id: int) -> bool:
     cursor = conn.cursor()
     row = cursor.execute(
-        "SELECT 1 FROM [dbo].[CampaignChannel] WHERE [Campaign_ID] = ? AND [Channel_ID] = ?",
+        "SELECT 1 FROM [dbo].[CampaignStream] cs"
+        " JOIN [dbo].[Channel] ch ON ch.[Stream_ID] = cs.[Stream_ID]"
+        " WHERE cs.[Campaign_ID] = ? AND cs.[Stream_ID] = ?",
         campaign_id,
         channel_id,
     ).fetchone()
@@ -919,27 +944,14 @@ def get_campaign_overview(conn: Connection, campaign_id: int) -> dict:
         for r in cur.fetchall()
     ]
 
-    # --- Lab series scoped to this campaign -------------------------------
-    cur.execute(
-        """
-        SELECT a.[Stream_ID], a.[Name], p.[Parameter], u.[Unit], vk.[Name] AS value_kind,
-               sp.[SamplingPoint] AS location
-        FROM [dbo].[AnalysisSeries] a
-        LEFT JOIN [dbo].[Parameter] p ON p.[Parameter_ID] = a.[Parameter_ID]
-        LEFT JOIN [dbo].[Unit] u ON u.[Unit_ID] = a.[Unit_ID]
-        LEFT JOIN [dbo].[ValueKind] vk ON vk.[ValueKind_ID] = a.[ValueKind_ID]
-        LEFT JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = a.[SamplingPoint_ID]
-        WHERE a.[Campaign_ID] = ?
-        ORDER BY a.[Name]
-        """,
-        campaign_id,
-    )
+    # --- The campaign's lab series ----------------------------------------
     lab_series = [
         {
-            "stream_id": r[0], "name": r[1], "parameter_name": r[2], "unit_name": r[3],
-            "value_kind_name": r[4], "sampling_point_label": r[5],
+            "stream_id": s["analysis_series_id"], "name": s["name"], "parameter_name": s["parameter_name"],
+            "unit_name": s["unit_name"], "value_kind_name": s["value_kind_name"],
+            "sampling_point_label": s["sampling_point_name"],
         }
-        for r in cur.fetchall()
+        for s in list_campaign_lab_series(conn, campaign_id)
     ]
 
     # --- Lab panels used by this campaign's experiments -------------------
@@ -961,12 +973,14 @@ def get_campaign_overview(conn: Connection, campaign_id: int) -> dict:
 
     # --- Annotations relevant to this campaign ----------------------------
     # Either explicitly tagged with the campaign, OR anchored to a stream that
-    # belongs to it (a lab series scoped to the campaign, or a sensor channel
-    # wired to campaign equipment). The stream arm is what makes the log match
+    # belongs to it (a linked stream, a lab series measured for it, or a sensor
+    # channel wired to campaign equipment). The stream arm is what makes the log match
     # the annotations overlaid on the combined plot — annotations carry a
     # Stream_ID but often no Campaign_ID. ``anchor`` labels the stream.
+    lab_stream_ids = [s["stream_id"] for s in lab_series]
+    lab_arm = f"OR a.[Stream_ID] IN ({', '.join('?' * len(lab_stream_ids))})" if lab_stream_ids else ""
     cur.execute(
-        """
+        f"""
         SELECT a.[Annotation_ID], ak.[Name] AS kind, ak.[Color], a.[Title],
                a.[Comment], a.[StartTime], a.[EndTime],
                COALESCE(labseries.[Name], p.[Parameter]) AS anchor
@@ -977,7 +991,7 @@ def get_campaign_overview(conn: Connection, campaign_id: int) -> dict:
         LEFT JOIN [dbo].[Parameter] p ON p.[Parameter_ID] = ch.[Parameter_ID]
         WHERE a.[Campaign_ID] = ?
            OR a.[Stream_ID] IN (
-                SELECT s.[Stream_ID] FROM [dbo].[AnalysisSeries] s WHERE s.[Campaign_ID] = ?
+                SELECT cs.[Stream_ID] FROM [dbo].[CampaignStream] cs WHERE cs.[Campaign_ID] = ?
                 UNION
                 SELECT c.[Stream_ID]
                 FROM [dbo].[Channel] c
@@ -986,9 +1000,10 @@ def get_campaign_overview(conn: Connection, campaign_id: int) -> dict:
                 JOIN [dbo].[CampaignEquipment] ce
                     ON ce.[Equipment_ID] = ewh.[Equipment_ID] AND ce.[Campaign_ID] = ?
            )
+           {lab_arm}
         ORDER BY a.[StartTime] DESC
         """,
-        campaign_id, campaign_id, campaign_id,
+        campaign_id, campaign_id, campaign_id, *lab_stream_ids,
     )
     annotations = [
         {
@@ -1027,23 +1042,32 @@ def get_campaign_overview(conn: Connection, campaign_id: int) -> dict:
          "last_point": attach_utc(r[3]) if r[3] is not None else None}
         for r in cur.fetchall()
     ]
-    cur.execute(
-        """
-        SELECT a.[Stream_ID], a.[Name] AS label,
-               MIN(o.[Timestamp]) AS first_point, MAX(o.[Timestamp]) AS last_point
-        FROM [dbo].[AnalysisSeries] a
-        LEFT JOIN [dbo].[LabAnalysis] la ON la.[AnalysisSeries_ID] = a.[Stream_ID]
-        LEFT JOIN [dbo].[Observation] o ON o.[LabAnalysis_ID] = la.[LabAnalysis_ID]
-        WHERE a.[Campaign_ID] = ?
-        GROUP BY a.[Stream_ID], a.[Name]
-        """,
-        campaign_id,
-    )
+    lab_rows: list = []
+    if lab_series:
+        cur.execute(
+            f"""
+            SELECT a.[Stream_ID], a.[Name] AS label,
+                   MIN(used.[Timestamp]) AS first_point, MAX(used.[Timestamp]) AS last_point
+            FROM [dbo].[AnalysisSeries] a
+            LEFT JOIN (
+                SELECT la.[AnalysisSeries_ID], o.[Timestamp]
+                FROM [dbo].[LabAnalysis] la
+                JOIN [dbo].[Observation] o ON o.[LabAnalysis_ID] = la.[LabAnalysis_ID]
+                {value_repository.LAB_CAMPAIGN_JOIN}
+                WHERE {value_repository.LAB_IN_CAMPAIGN}
+            ) used ON used.[AnalysisSeries_ID] = a.[Stream_ID]
+            WHERE a.[Stream_ID] IN ({", ".join("?" * len(lab_series))})
+            GROUP BY a.[Stream_ID], a.[Name]
+            """,
+            campaign_id,
+            *[s["stream_id"] for s in lab_series],
+        )
+        lab_rows = cur.fetchall()
     freshness += [
         {"stream_id": r[0], "kind": "lab", "label": r[1],
          "first_point": attach_utc(r[2]) if r[2] is not None else None,
          "last_point": attach_utc(r[3]) if r[3] is not None else None}
-        for r in cur.fetchall()
+        for r in lab_rows
     ]
 
     return {

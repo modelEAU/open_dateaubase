@@ -464,15 +464,6 @@
           "description": "Laboratory that produces this series. Part of series identity: two laboratories measuring the same parameter at the same sampling point are two separate series, because their results are not interchangeable. NULL means the producing laboratory is unrecorded.\n"
         },
         {
-          "name": "Campaign_ID",
-          "sql_type": "INT",
-          "is_pk": false,
-          "is_fk": true,
-          "is_required": false,
-          "fk_target": "Campaign.Campaign_ID",
-          "description": "Campaign this series belongs to; scopes the series to a specific monitoring campaign"
-        },
-        {
           "name": "Description",
           "sql_type": "NVARCHAR(MAX)",
           "is_pk": false,
@@ -1171,52 +1162,6 @@
       "group_key": "campaign_provenance"
     },
     {
-      "id": "CampaignChannel",
-      "label": "CampaignChannel",
-      "description": "A channel chosen for a campaign. The campaign's collaborators read its observations inside the campaign's dates; editors add observations to it.",
-      "fields": [
-        {
-          "name": "CampaignChannel_ID",
-          "sql_type": "INT",
-          "is_pk": true,
-          "is_fk": false,
-          "is_required": true,
-          "fk_target": null,
-          "description": "Surrogate primary key"
-        },
-        {
-          "name": "Campaign_ID",
-          "sql_type": "INT",
-          "is_pk": false,
-          "is_fk": true,
-          "is_required": true,
-          "fk_target": "Campaign.Campaign_ID",
-          "description": "The campaign"
-        },
-        {
-          "name": "Channel_ID",
-          "sql_type": "INT",
-          "is_pk": false,
-          "is_fk": true,
-          "is_required": true,
-          "fk_target": "Channel.Stream_ID",
-          "description": "The channel; must belong to the campaign's organization"
-        },
-        {
-          "name": "OrgId",
-          "sql_type": "INT",
-          "is_pk": false,
-          "is_fk": true,
-          "is_required": true,
-          "fk_target": "Organization.Organization_ID",
-          "description": "Owning organization; defaults to the session's organization and is enforced by row-level security"
-        }
-      ],
-      "group_name": "Campaigns & Provenance",
-      "group_color": "#ea580c",
-      "group_key": "campaign_provenance"
-    },
-    {
       "id": "CampaignEquipment",
       "label": "CampaignEquipment",
       "description": "Junction table: equipment deployed during a campaign.",
@@ -1385,6 +1330,52 @@
           "is_required": false,
           "fk_target": null,
           "description": "Role of this location in the campaign (e.g., 'Inlet', 'Reference')"
+        },
+        {
+          "name": "OrgId",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": true,
+          "is_required": true,
+          "fk_target": "Organization.Organization_ID",
+          "description": "Owning organization; defaults to the session's organization and is enforced by row-level security"
+        }
+      ],
+      "group_name": "Campaigns & Provenance",
+      "group_color": "#ea580c",
+      "group_key": "campaign_provenance"
+    },
+    {
+      "id": "CampaignStream",
+      "label": "CampaignStream",
+      "description": "A stream, sensor channel or lab series, that a campaign uses. A campaign does not own its streams: one stream serves any number of campaigns. The campaign's collaborators read its data inside the campaign's dates; editors add observations to its channels.",
+      "fields": [
+        {
+          "name": "CampaignStream_ID",
+          "sql_type": "INT",
+          "is_pk": true,
+          "is_fk": false,
+          "is_required": true,
+          "fk_target": null,
+          "description": "Surrogate primary key"
+        },
+        {
+          "name": "Campaign_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": true,
+          "is_required": true,
+          "fk_target": "Campaign.Campaign_ID",
+          "description": "The campaign"
+        },
+        {
+          "name": "Stream_ID",
+          "sql_type": "INT",
+          "is_pk": false,
+          "is_fk": true,
+          "is_required": true,
+          "fk_target": "Stream.Stream_ID",
+          "description": "The stream; must belong to the campaign's organization"
         },
         {
           "name": "OrgId",
@@ -7765,13 +7756,6 @@
     },
     {
       "from_table": "AnalysisSeries",
-      "to_table": "Campaign",
-      "from_field": "Campaign_ID",
-      "to_field": "Campaign_ID",
-      "relationship_type": "one-to-many"
-    },
-    {
-      "from_table": "AnalysisSeries",
       "to_table": "Organization",
       "from_field": "OrgId",
       "to_field": "Organization_ID",
@@ -7974,27 +7958,6 @@
       "relationship_type": "one-to-many"
     },
     {
-      "from_table": "CampaignChannel",
-      "to_table": "Campaign",
-      "from_field": "Campaign_ID",
-      "to_field": "Campaign_ID",
-      "relationship_type": "one-to-many"
-    },
-    {
-      "from_table": "CampaignChannel",
-      "to_table": "Channel",
-      "from_field": "Channel_ID",
-      "to_field": "Stream_ID",
-      "relationship_type": "one-to-many"
-    },
-    {
-      "from_table": "CampaignChannel",
-      "to_table": "Organization",
-      "from_field": "OrgId",
-      "to_field": "Organization_ID",
-      "relationship_type": "one-to-many"
-    },
-    {
       "from_table": "CampaignEquipment",
       "to_table": "Campaign",
       "from_field": "Campaign_ID",
@@ -8052,6 +8015,27 @@
     },
     {
       "from_table": "CampaignSamplingLocation",
+      "to_table": "Organization",
+      "from_field": "OrgId",
+      "to_field": "Organization_ID",
+      "relationship_type": "one-to-many"
+    },
+    {
+      "from_table": "CampaignStream",
+      "to_table": "Campaign",
+      "from_field": "Campaign_ID",
+      "to_field": "Campaign_ID",
+      "relationship_type": "one-to-many"
+    },
+    {
+      "from_table": "CampaignStream",
+      "to_table": "Stream",
+      "from_field": "Stream_ID",
+      "to_field": "Stream_ID",
+      "relationship_type": "one-to-many"
+    },
+    {
+      "from_table": "CampaignStream",
       "to_table": "Organization",
       "from_field": "OrgId",
       "to_field": "Organization_ID",

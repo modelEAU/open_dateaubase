@@ -26,7 +26,6 @@ Review status is a point-level attribute on LabAnalysis (added in a later slice)
 | ValueKind_ID | INT | [ValueKind](valuesets.md#valuekind) | ✓ | <span id="ValueKind_ID"></span>Shape of stored values (1=Scalar, 2=Vector, 3=Matrix, 4=Image) | FK → [ValueKind.ValueKind_ID](#ValueKind)<br>Default: `1` |
 | Unit_ID | INT | [Unit](valuesets.md#unit) | ✓ | <span id="Unit_ID"></span>Unit of measurement for values in this series (e.g. mg/L). Treated as immutable for the lifetime of the series — a unit change requires a new AnalysisSeries row. Excluded from the uniqueness constraint because unit choice is a property of the series rather than part of its identity; two series with the same parameter / location / value kind cannot legitimately differ only by unit. | FK → [Unit.Unit_ID](#Unit) |
 | Laboratory_ID | INT | - |  | <span id="Laboratory_ID"></span>Laboratory that produces this series. Part of series identity: two laboratories measuring the same parameter at the same sampling point are two separate series, because their results are not interchangeable. NULL means the producing laboratory is unrecorded. | FK → [Laboratory.Laboratory_ID](#Laboratory) |
-| Campaign_ID | INT | - |  | <span id="Campaign_ID"></span>Campaign this series belongs to; scopes the series to a specific monitoring campaign | FK → [Campaign.Campaign_ID](#Campaign) |
 | Description | NVARCHAR(MAX) | - |  | <span id="Description"></span>Free-text notes about this analysis series | - |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 | UnitParameter_ID | INT | - |  | <span id="UnitParameter_ID"></span>Derived, never written: Parameter_ID for non-image lab series (ValueKind_ID <> 4), and NULL for Image series, allowing a nullable composite FK to ParameterHasUnit. | - |
@@ -203,22 +202,6 @@ A named collection of measurement activities, classified by type (Experiment, Op
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 | OwnerAccount_ID | INT | - |  | <span id="OwnerAccount_ID"></span>User account that owns the row and may edit it besides org admins; defaults to the creating user, changed only by an org admin | FK → [UserAccount.UserAccount_ID](#UserAccount)<br>Default: `CAST(SESSION_CONTEXT(N'UserId') AS int)` |
 
-<span id="CampaignChannel"></span>
-
-### CampaignChannel
-
-A channel chosen for a campaign. The campaign's collaborators read its observations inside the campaign's dates; editors add observations to it.
-
-
-#### Fields
-
-| Field | SQL Type | Value Set | Required | Description | Constraints |
-|-------|----------|-----------|----------|-------------|-------------|
-| CampaignChannel_ID | INT **(PK)** | - | ✓ | <span id="CampaignChannel_ID"></span>Surrogate primary key | - |
-| Campaign_ID | INT | - | ✓ | <span id="Campaign_ID"></span>The campaign | FK → [Campaign.Campaign_ID](#Campaign) |
-| Channel_ID | INT | - | ✓ | <span id="Channel_ID"></span>The channel; must belong to the campaign's organization | FK → [Channel.Stream_ID](#Channel) |
-| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
-
 <span id="CampaignEquipment"></span>
 
 ### CampaignEquipment
@@ -281,6 +264,22 @@ Junction table: sampling locations actively monitored during a campaign.
 | Campaign_ID | INT **(CK-1)** | - | ✓ | <span id="Campaign_ID"></span>Campaign using this sampling location | FK → [Campaign.Campaign_ID](#Campaign) |
 | SamplingPoint_ID | INT **(CK-2)** | - | ✓ | <span id="SamplingPoint_ID"></span>Sampling location used by the campaign | FK → [SamplingPoint.SamplingPoint_ID](#SamplingPoint) |
 | Role | NVARCHAR(100) | - |  | <span id="Role"></span>Role of this location in the campaign (e.g., 'Inlet', 'Reference') | - |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
+
+<span id="CampaignStream"></span>
+
+### CampaignStream
+
+A stream, sensor channel or lab series, that a campaign uses. A campaign does not own its streams: one stream serves any number of campaigns. The campaign's collaborators read its data inside the campaign's dates; editors add observations to its channels.
+
+
+#### Fields
+
+| Field | SQL Type | Value Set | Required | Description | Constraints |
+|-------|----------|-----------|----------|-------------|-------------|
+| CampaignStream_ID | INT **(PK)** | - | ✓ | <span id="CampaignStream_ID"></span>Surrogate primary key | - |
+| Campaign_ID | INT | - | ✓ | <span id="Campaign_ID"></span>The campaign | FK → [Campaign.Campaign_ID](#Campaign) |
+| Stream_ID | INT | - | ✓ | <span id="Stream_ID"></span>The stream; must belong to the campaign's organization | FK → [Stream.Stream_ID](#Stream) |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="CampaignWorkbook"></span>

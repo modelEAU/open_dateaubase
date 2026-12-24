@@ -1,6 +1,6 @@
 -- Baseline CREATE script for schema v2.13.0
 -- Platform: mssql
--- Generated: 2026-12-23 21:02:55 UTC
+-- Generated: 2026-12-24 04:27:23 UTC
 
 CREATE TABLE [dbo].[AnnotationKind] (
     [AnnotationKind_ID] INT NOT NULL,
@@ -222,7 +222,6 @@ CREATE TABLE [dbo].[AnalysisSeries] (
     [ValueKind_ID] INT NOT NULL DEFAULT 1,
     [Unit_ID] INT NOT NULL,
     [Laboratory_ID] INT,
-    [Campaign_ID] INT,
     [Description] NVARCHAR(MAX),
     [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
     [UnitParameter_ID] AS (CAST(CASE WHEN [ValueKind_ID] = 4 THEN NULL ELSE [Parameter_ID] END AS INT)) PERSISTED,
@@ -326,15 +325,6 @@ CREATE TABLE [dbo].[Campaign] (
     CONSTRAINT [CK_Campaign_DateRange] CHECK ([CampaignStartDateTime] IS NULL OR [CampaignEndDateTime] IS NULL OR [CampaignEndDateTime] >= [CampaignStartDateTime])
 );
 
-CREATE TABLE [dbo].[CampaignChannel] (
-    [CampaignChannel_ID] INT IDENTITY(1,1) NOT NULL,
-    [Campaign_ID] INT NOT NULL,
-    [Channel_ID] INT NOT NULL,
-    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
-    CONSTRAINT [PK_CampaignChannel] PRIMARY KEY ([CampaignChannel_ID]),
-    CONSTRAINT [UQ_CampaignChannel_Campaign_Channel] UNIQUE ([Campaign_ID], [Channel_ID])
-);
-
 CREATE TABLE [dbo].[CampaignEquipment] (
     [Campaign_ID] INT NOT NULL,
     [Equipment_ID] INT NOT NULL,
@@ -360,6 +350,15 @@ CREATE TABLE [dbo].[CampaignSamplingLocation] (
     [Role] NVARCHAR(100),
     [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
     CONSTRAINT [PK_CampaignSamplingLocation] PRIMARY KEY ([Campaign_ID], [SamplingPoint_ID])
+);
+
+CREATE TABLE [dbo].[CampaignStream] (
+    [CampaignStream_ID] INT IDENTITY(1,1) NOT NULL,
+    [Campaign_ID] INT NOT NULL,
+    [Stream_ID] INT NOT NULL,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_CampaignStream] PRIMARY KEY ([CampaignStream_ID]),
+    CONSTRAINT [UQ_CampaignStream_Campaign_Stream] UNIQUE ([Campaign_ID], [Stream_ID])
 );
 
 CREATE TABLE [dbo].[CampaignWorkbook] (
@@ -1148,14 +1147,14 @@ CREATE INDEX [IX_CalibrationReading_OrgId] ON [dbo].[CalibrationReading] ([OrgId
 CREATE UNIQUE INDEX [UQ_Campaign_Name] ON [dbo].[Campaign] ([OrgId], [Name]);
 CREATE INDEX [IX_Campaign_OrgId] ON [dbo].[Campaign] ([OrgId]);
 
-CREATE INDEX [IX_CampaignChannel_OrgId] ON [dbo].[CampaignChannel] ([OrgId]);
-
 CREATE INDEX [IX_CampaignEquipment_OrgId] ON [dbo].[CampaignEquipment] ([OrgId]);
 
 CREATE INDEX [IX_CampaignMembership_OrgId] ON [dbo].[CampaignMembership] ([OrgId]);
 CREATE INDEX [IX_CampaignMembership_User] ON [dbo].[CampaignMembership] ([UserAccount_ID]);
 
 CREATE INDEX [IX_CampaignSamplingLocation_OrgId] ON [dbo].[CampaignSamplingLocation] ([OrgId]);
+
+CREATE INDEX [IX_CampaignStream_OrgId] ON [dbo].[CampaignStream] ([OrgId]);
 
 CREATE UNIQUE INDEX [UQ_CampaignWorkbook_Campaign_Name] ON [dbo].[CampaignWorkbook] ([Campaign_ID], [Name]);
 CREATE INDEX [IX_CampaignWorkbook_OrgId] ON [dbo].[CampaignWorkbook] ([OrgId]);
@@ -1312,7 +1311,6 @@ ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT [FK_AnalysisSeries_StreamKind]
 ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT [FK_AnalysisSeries_Stream_ID] FOREIGN KEY ([OrgId], [Stream_ID]) REFERENCES [dbo].[Stream] ([OrgId], [Stream_ID]);
 ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT [FK_AnalysisSeries_SamplingPoint_ID] FOREIGN KEY ([OrgId], [SamplingPoint_ID]) REFERENCES [dbo].[SamplingPoint] ([OrgId], [SamplingPoint_ID]);
 ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT [FK_AnalysisSeries_Laboratory_ID] FOREIGN KEY ([OrgId], [Laboratory_ID]) REFERENCES [dbo].[Laboratory] ([OrgId], [Laboratory_ID]);
-ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT [FK_AnalysisSeries_Campaign_ID] FOREIGN KEY ([OrgId], [Campaign_ID]) REFERENCES [dbo].[Campaign] ([OrgId], [Campaign_ID]);
 ALTER TABLE [dbo].[AnalysisSeriesAxis] ADD CONSTRAINT [FK_AnalysisSeriesAxis_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
 ALTER TABLE [dbo].[AnalysisSeriesAxis] ADD CONSTRAINT [FK_AnalysisSeriesAxis_AnalysisSeries_ID] FOREIGN KEY ([OrgId], [AnalysisSeries_ID]) REFERENCES [dbo].[AnalysisSeries] ([OrgId], [Stream_ID]);
 ALTER TABLE [dbo].[AnalysisSeriesAxis] ADD CONSTRAINT [FK_AnalysisSeriesAxis_ValueBinningAxis_ID] FOREIGN KEY ([OrgId], [ValueBinningAxis_ID]) REFERENCES [dbo].[ValueBinningAxis] ([OrgId], [ValueBinningAxis_ID]);
@@ -1341,9 +1339,6 @@ ALTER TABLE [dbo].[Campaign] ADD CONSTRAINT [FK_Campaign_CampaignKind_ID] FOREIG
 ALTER TABLE [dbo].[Campaign] ADD CONSTRAINT [FK_Campaign_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
 ALTER TABLE [dbo].[Campaign] ADD CONSTRAINT [FK_Campaign_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
 ALTER TABLE [dbo].[Campaign] ADD CONSTRAINT [FK_Campaign_ResponsiblePerson_ID] FOREIGN KEY ([ResponsiblePerson_ID], [OrgId]) REFERENCES [dbo].[Person] ([Person_ID], [OrgId]);
-ALTER TABLE [dbo].[CampaignChannel] ADD CONSTRAINT [FK_CampaignChannel_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
-ALTER TABLE [dbo].[CampaignChannel] ADD CONSTRAINT [FK_CampaignChannel_Campaign_ID] FOREIGN KEY ([OrgId], [Campaign_ID]) REFERENCES [dbo].[Campaign] ([OrgId], [Campaign_ID]);
-ALTER TABLE [dbo].[CampaignChannel] ADD CONSTRAINT [FK_CampaignChannel_Channel_ID] FOREIGN KEY ([OrgId], [Channel_ID]) REFERENCES [dbo].[Channel] ([OrgId], [Stream_ID]);
 ALTER TABLE [dbo].[CampaignEquipment] ADD CONSTRAINT [FK_CampaignEquipment_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
 ALTER TABLE [dbo].[CampaignEquipment] ADD CONSTRAINT [FK_CampaignEquipment_Campaign_ID] FOREIGN KEY ([OrgId], [Campaign_ID]) REFERENCES [dbo].[Campaign] ([OrgId], [Campaign_ID]);
 ALTER TABLE [dbo].[CampaignEquipment] ADD CONSTRAINT [FK_CampaignEquipment_Equipment_ID] FOREIGN KEY ([OrgId], [Equipment_ID]) REFERENCES [dbo].[Equipment] ([OrgId], [Equipment_ID]);
@@ -1353,6 +1348,9 @@ ALTER TABLE [dbo].[CampaignMembership] ADD CONSTRAINT [FK_CampaignMembership_Cam
 ALTER TABLE [dbo].[CampaignSamplingLocation] ADD CONSTRAINT [FK_CampaignSamplingLocation_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
 ALTER TABLE [dbo].[CampaignSamplingLocation] ADD CONSTRAINT [FK_CampaignSamplingLocation_Campaign_ID] FOREIGN KEY ([OrgId], [Campaign_ID]) REFERENCES [dbo].[Campaign] ([OrgId], [Campaign_ID]);
 ALTER TABLE [dbo].[CampaignSamplingLocation] ADD CONSTRAINT [FK_CampaignSamplingLocation_SamplingPoint_ID] FOREIGN KEY ([OrgId], [SamplingPoint_ID]) REFERENCES [dbo].[SamplingPoint] ([OrgId], [SamplingPoint_ID]);
+ALTER TABLE [dbo].[CampaignStream] ADD CONSTRAINT [FK_CampaignStream_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[CampaignStream] ADD CONSTRAINT [FK_CampaignStream_Campaign_ID] FOREIGN KEY ([OrgId], [Campaign_ID]) REFERENCES [dbo].[Campaign] ([OrgId], [Campaign_ID]);
+ALTER TABLE [dbo].[CampaignStream] ADD CONSTRAINT [FK_CampaignStream_Stream_ID] FOREIGN KEY ([OrgId], [Stream_ID]) REFERENCES [dbo].[Stream] ([OrgId], [Stream_ID]);
 ALTER TABLE [dbo].[CampaignWorkbook] ADD CONSTRAINT [FK_CampaignWorkbook_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
 ALTER TABLE [dbo].[CampaignWorkbook] ADD CONSTRAINT [FK_CampaignWorkbook_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
 ALTER TABLE [dbo].[CampaignWorkbook] ADD CONSTRAINT [FK_CampaignWorkbook_Campaign_ID] FOREIGN KEY ([OrgId], [Campaign_ID]) REFERENCES [dbo].[Campaign] ([OrgId], [Campaign_ID]);
@@ -2010,4 +2008,4 @@ GO
 GO
 -- Schema version stamp (from schema_dictionary/version.yaml)
 INSERT INTO [dbo].[SchemaVersion] ([Version], [Description])
-VALUES (N'2.13.0', N'Add CampaignWorkbook, ImportRecipe, and ImportRecipeShare tables with row-level security for campaign workbooks and portable cross-org import recipes.');
+VALUES (N'2.13.0', N'Add CampaignWorkbook, ImportRecipe, and ImportRecipeShare tables with row-level security for campaign workbooks and portable cross-org import recipes. Campaigns link to streams (CampaignStream) in place of channels only; lab series belong to no campaign.');

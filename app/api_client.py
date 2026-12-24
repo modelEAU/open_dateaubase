@@ -1723,14 +1723,22 @@ def get_campaign_channel_timeseries(
 
 
 def list_campaign_lab_series(campaign_id: int) -> list[dict]:
-    """The lab series holding measurements made for the campaign."""
+    """The lab series the campaign is linked to, and those measured for it."""
     return _api.campaigns.list_lab_series(campaign_id)
+
+
+def add_campaign_lab_series(campaign_id: int, analysis_series_id: int) -> None:
+    _api.campaigns.add_lab_series(campaign_id, analysis_series_id)
+
+
+def remove_campaign_lab_series(campaign_id: int, analysis_series_id: int) -> None:
+    _api.campaigns.remove_lab_series(campaign_id, analysis_series_id)
 
 
 def get_campaign_lab_series_timeseries(
     campaign_id: int, analysis_series_id: int, start: str | None = None, end: str | None = None
 ) -> dict:
-    """A lab series' measurements made for the campaign, inside its dates."""
+    """The part of a lab series that is the campaign's, inside its dates."""
     return _api.campaigns.get_lab_series_timeseries(campaign_id, analysis_series_id, start=start, end=end)
 
 

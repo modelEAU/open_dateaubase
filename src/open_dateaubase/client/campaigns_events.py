@@ -88,6 +88,12 @@ class CampaignsResource(_Resource):
     def list_lab_series(self, campaign_id: int) -> list[dict[str, Any]]:
         return self._request("GET", f"/campaigns/{campaign_id}/lab-series")
 
+    def add_lab_series(self, campaign_id: int, analysis_series_id: int) -> None:
+        self._request("PUT", f"/campaigns/{campaign_id}/lab-series/{analysis_series_id}")
+
+    def remove_lab_series(self, campaign_id: int, analysis_series_id: int) -> None:
+        self._request("DELETE", f"/campaigns/{campaign_id}/lab-series/{analysis_series_id}")
+
     def get_lab_series_timeseries(
         self, campaign_id: int, analysis_series_id: int, start: str | None = None, end: str | None = None
     ) -> dict[str, Any]:

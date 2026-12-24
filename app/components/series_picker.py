@@ -160,7 +160,8 @@ def render_series_picker(
     matches = [
         s for s in series_list
         if s["analysis_series_id"] not in selected_ids
-        and (filter_campaign_id is None or s.get("campaign_id") == filter_campaign_id)
+        and (filter_campaign_id is None
+             or filter_campaign_id in (c["campaign_id"] for c in s.get("campaigns", [])))
         and (filter_param_id is None or s["parameter_id"] == filter_param_id)
         and (filter_sp_id is None or s["sampling_point_id"] == filter_sp_id)
     ]
@@ -168,10 +169,7 @@ def render_series_picker(
     if matches:
         st.caption(f"{len(matches)} matching series:")
         for s in matches[:20]:
-            camp_name = next(
-                (c["name"] for c in campaigns if c["campaign_id"] == s.get("campaign_id")),
-                "no campaign",
-            )
+            camp_name = ", ".join(c["name"] for c in s.get("campaigns", [])) or "no campaign"
             row_label = (
                 f"{s['name']}  —  {s['parameter_name']} @ {s['sampling_point_label'] or 'no location'}"
                 f"  ({camp_name}, {s['unit_name']}, {_VALUE_KINDS.get(s['value_kind_id'], '?')})"
@@ -200,7 +198,6 @@ def render_series_picker(
             # Opening the form: inherit whatever the filter row above is showing,
             # since that is the series the user just failed to find.
             for wkey, seeded in (
-                (f"{prefix}_nc_camp", sel_camp_label),
                 (f"{prefix}_nc_param", sel_param_label),
                 (f"{prefix}_nc_sp", sel_sp_label),
             ):
@@ -212,15 +209,6 @@ def render_series_picker(
             st.caption("Create a new lab series and add it to the selection.")
             cc1, cc2 = st.columns(2)
             with cc1:
-                nc_camp_ids = {c["name"]: c["campaign_id"] for c in campaigns}
-                nc_camp_label = select_or_none(
-                    "Campaign",
-                    list(nc_camp_ids),
-                    key=f"{prefix}_nc_camp",
-                    help=describe("AnalysisSeries", "campaign_id"),
-                )
-                nc_campaign_id = nc_camp_ids.get(nc_camp_label or "")
-
                 nc_param_ids = {
                     p["parameter_name"]: p["parameter_id"] for p in parameters
                 }
@@ -232,13 +220,8 @@ def render_series_picker(
                 )
                 nc_param_id = nc_param_ids.get(nc_param_label or "")
 
-                nc_sampling_points = (
-                    sampling_points
-                    if nc_campaign_id is None
-                    else _sampling_points_for_campaign(nc_campaign_id)
-                )
                 nc_sp_ids = {
-                    sp["label"]: sp["sampling_point_id"] for sp in nc_sampling_points
+                    sp["label"]: sp["sampling_point_id"] for sp in filter_sampling_points
                 }
                 nc_sp_label = select_or_none(
                     "Sampling point *",
@@ -284,7 +267,7 @@ def render_series_picker(
                 sp_name = next(
                     (
                         sp["label"]
-                        for sp in nc_sampling_points
+                        for sp in filter_sampling_points
                         if sp["sampling_point_id"] == nc_sp_id
                     ),
                     "",
@@ -314,7 +297,6 @@ def render_series_picker(
                             "sampling_point_id": nc_sp_id,
                             "unit_id": nc_unit_id,
                             "value_kind_id": nc_vk_id,
-                            "campaign_id": nc_campaign_id,
                         })
                         clear_lookup_caches()  # the next form to open must list the new series
                         new_id = result["analysis_series_id"]
@@ -333,7 +315,6 @@ def render_series_picker(
                                 "",
                             ),
                             "value_kind_id": nc_vk_id,
-                            "campaign_id": nc_campaign_id,
                         })
                         # Everything above already rendered this pass, so redraw.
                         # Fragment scope keeps the surrounding dialog open; it

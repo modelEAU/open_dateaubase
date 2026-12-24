@@ -45,6 +45,41 @@ DROP TABLE IF EXISTS [dbo].[CampaignWorkbook];
 DROP TABLE IF EXISTS [dbo].[ImportRecipe];
 GO
 
+CREATE TABLE [dbo].[CampaignChannel] (
+    [CampaignChannel_ID] INT IDENTITY(1,1) NOT NULL,
+    [Campaign_ID] INT NOT NULL,
+    [Channel_ID] INT NOT NULL,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_CampaignChannel] PRIMARY KEY ([CampaignChannel_ID]),
+    CONSTRAINT [UQ_CampaignChannel_Campaign_Channel] UNIQUE ([Campaign_ID], [Channel_ID])
+);
+CREATE INDEX [IX_CampaignChannel_OrgId] ON [dbo].[CampaignChannel] ([OrgId]);
+ALTER TABLE [dbo].[CampaignChannel] ADD CONSTRAINT [FK_CampaignChannel_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[CampaignChannel] ADD CONSTRAINT [FK_CampaignChannel_Campaign_ID] FOREIGN KEY ([OrgId], [Campaign_ID]) REFERENCES [dbo].[Campaign] ([OrgId], [Campaign_ID]);
+ALTER TABLE [dbo].[CampaignChannel] ADD CONSTRAINT [FK_CampaignChannel_Channel_ID] FOREIGN KEY ([OrgId], [Channel_ID]) REFERENCES [dbo].[Channel] ([OrgId], [Stream_ID]);
+EXEC(N'ALTER TABLE [dbo].[AnalysisSeries] ADD [Campaign_ID] INT');
+GO
+
+-- 2.12 gives a lab series one campaign: the earliest of its links.
+-- EXEC: NOEXEC still compiles these, and CampaignStream is gone once it has run.
+EXEC(N'INSERT INTO [dbo].[CampaignChannel] ([Campaign_ID], [Channel_ID], [OrgId])
+    SELECT l.[Campaign_ID], l.[Stream_ID], l.[OrgId] FROM [dbo].[CampaignStream] l
+    JOIN [dbo].[Channel] c ON c.[Stream_ID] = l.[Stream_ID]');
+EXEC(N'UPDATE a SET [Campaign_ID] = l.[Campaign_ID]
+    FROM [dbo].[AnalysisSeries] a
+    JOIN (SELECT [Stream_ID], MIN([Campaign_ID]) AS [Campaign_ID] FROM [dbo].[CampaignStream] GROUP BY [Stream_ID]) l
+      ON l.[Stream_ID] = a.[Stream_ID]');
+EXEC(N'ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT [FK_AnalysisSeries_Campaign_ID] FOREIGN KEY ([OrgId], [Campaign_ID]) REFERENCES [dbo].[Campaign] ([OrgId], [Campaign_ID])');
+EXEC(N'ALTER SECURITY POLICY rls.OrgPolicy
+    DROP FILTER PREDICATE ON dbo.[CampaignStream],
+    DROP BLOCK PREDICATE ON dbo.[CampaignStream] AFTER INSERT,
+    DROP BLOCK PREDICATE ON dbo.[CampaignStream] AFTER UPDATE,
+    ADD FILTER PREDICATE rls.fn_org([OrgId]) ON dbo.[CampaignChannel],
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[CampaignChannel] AFTER INSERT,
+    ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[CampaignChannel] AFTER UPDATE');
+EXEC(N'DROP TABLE [dbo].[CampaignStream]');
+GO
+
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON);
 GO
 
