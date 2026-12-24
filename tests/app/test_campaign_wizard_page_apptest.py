@@ -103,3 +103,22 @@ def test_multi_site_deployment_lists_both_sites():
         labels = [m.label for m in at.multiselect if "Equipment at" in m.label]
         assert any("Site A" in lab for lab in labels)
         assert any("Site B" in lab for lab in labels)
+
+
+def test_selected_locations_join_the_campaign_without_any_equipment():
+    with ExitStack() as stack:
+        _patches(stack)
+        stack.enter_context(patch(f"{AC}.create_campaign", return_value={"campaign_id": 9, "name": "Spring"}))
+        added = stack.enter_context(patch(f"{AC}.set_campaign_sampling_point"))
+        at = AppTest.from_file(PAGE)
+        at.session_state["cmp_wiz_step"] = 3
+        at.session_state["_cmp_wiz_snap_0"] = {"cmp_wiz_s0_name": "Spring", "cmp_wiz_s0_kind": "Experiment"}
+        at.session_state["_cmp_wiz_snap_1"] = {
+            "cmp_wiz_s1_block_ids": [0],
+            "cmp_wiz_s1_site_0": "Site A",
+            "cmp_wiz_s1_sls_0": ["Inlet", "Outlet"],
+        }
+        at.run()
+        at.button(key="cmp_wiz_next_3").click().run()
+        assert not at.exception
+        assert [c.args for c in added.call_args_list] == [(9, 10), (9, 11)]

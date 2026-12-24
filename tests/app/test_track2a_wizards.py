@@ -257,6 +257,7 @@ def test_field_system_wizard_equipment_identifier_required_and_model_defaults_to
 
 
 def _patch_cmp_lookups(stack: ExitStack, *, kinds=None, sites=None, equip=None) -> None:
+    stack.enter_context(patch(f"{AC}.set_campaign_sampling_point"))
     stack.enter_context(
         patch(
             f"{AC}.list_campaign_kinds",
