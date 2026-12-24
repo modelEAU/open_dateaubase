@@ -15,7 +15,6 @@ if _project_root not in sys.path:
 
 import pandas as pd
 import streamlit as st
-from streamlit_echarts import st_echarts
 
 from app.api_client import (
     APIError,
@@ -27,7 +26,7 @@ from app.api_client import (
     list_campaign_lab_series,
     list_campaigns,
 )
-from app.components import theme
+from app.components.echarts_render import render_echarts
 from app.components.explore_data import (
     VALUE_TYPE_IMAGE,
     VALUE_TYPE_MATRIX,
@@ -36,11 +35,14 @@ from app.components.explore_data import (
     _local_to_utc_iso,
     _utc_to_local,
 )
-from app.components.explore_echarts import build_scalar_echarts_option
 from app.components.explore_matrix import build_matrix_timeslice_option
 from app.components.explore_vector import build_vector_heatmap_option
 from app.components.kind_select import pick_id
 from app.components.moments import moment
+from app.components.timeseries_chart import (
+    build_scalar_timeseries_payload,
+    render_timeseries_chart,
+)
 from app.components.wording import words
 
 Trace = tuple[str, int]
@@ -212,18 +214,15 @@ def _images(trace: Trace, rows: list[dict]) -> None:
 
 scalars = [t for t in chosen if _value_kind(t) == VALUE_TYPE_SCALAR]
 if any((_load(t) or {}).get("data") for t in scalars):
-    option, _, _ = build_scalar_echarts_option(
+    payload = build_scalar_timeseries_payload(
         [i for kind, i in scalars if kind == "channel"],
         channels,
-        "viz",
         [i for kind, i in scalars if kind == "series"],
         lab_series,
         load=_load,
         overlays=False,
     )
-    option.pop("toolbox")
-    option.pop("brush")
-    st_echarts(theme=theme.CHART, options=option, height="480px", key=f"cd_scalar_{campaign_id}")
+    render_timeseries_chart(payload, height=480, key=f"cd_scalar_{campaign_id}")
 
 for trace in chosen:
     data = _load(trace)
@@ -237,10 +236,9 @@ for trace in chosen:
             continue
         value_kind = _value_kind(trace)
         if value_kind == VALUE_TYPE_VECTOR:
-            st_echarts(
-                theme=theme.CHART,
-                options=build_vector_heatmap_option(data),
-                height="440px",
+            render_echarts(
+                build_vector_heatmap_option(data),
+                height=440,
                 key=f"cd_vec_{trace[0]}_{trace[1]}",
             )
         elif value_kind == VALUE_TYPE_MATRIX:
@@ -250,10 +248,9 @@ for trace in chosen:
                 key=f"cd_at_{trace[0]}_{trace[1]}",
                 help="A matrix is measured whole at one time; choose which one to draw.",
             )
-            st_echarts(
-                theme=theme.CHART,
-                options=build_matrix_timeslice_option(data, str(at)),
-                height="440px",
+            render_echarts(
+                build_matrix_timeslice_option(data, str(at)),
+                height=440,
                 key=f"cd_mat_{trace[0]}_{trace[1]}",
             )
         elif value_kind == VALUE_TYPE_IMAGE:

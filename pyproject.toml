@@ -45,10 +45,8 @@ app = [
     # tests/e2e/test_explore_workspace.py green.
     "streamlit~=1.67.0",
     "pandas>=2.0",
+    "plotly>=6.0",
     "python-dotenv>=1.0.0",
-    # Pinned to the classic components.v1 release: 0.7.x switched to the
-    # bleeding-edge st.components.v2 API and fails to import on Streamlit 1.55.
-    "streamlit-echarts==0.4.0",
     "folium>=0.17",
     "streamlit-folium>=0.22",
     "streamlit-searchbox>=0.1.24",

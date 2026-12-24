@@ -134,7 +134,7 @@ not.
 | `theme.detent(state, label, note)` | one recording stage |
 | `theme.tag(label)` | a classification (kind, provenance, operation), outlined |
 | `theme.next_action(heading, body)` | the next action; the caller draws its button below |
-| `theme.CHART` | the ECharts theme: `st_echarts(option, theme=theme.CHART)` |
+| `theme.CHART` / `theme.apply_echarts_theme(option)` | ECharts tokens merged into option dicts for native `st.echarts_chart(..., theme=None)` |
 
 **Controls** are 36px high with a 1px outline. The primary button is solid accent and turns
 ink on hover; a disabled one is dashed. The chosen segment or nav item is accent text on the
@@ -148,8 +148,13 @@ Plain-language API errors come from `app/components/problems.py`; never print a 
 **Tables.** `st.dataframe` with `hide_index=True` for records to sort or select;
 `<table class="deau-table">` for short read-only facts.
 
-**Charts.** An ECharts chart draws in its own iframe, out of the stylesheet's reach, so give
-it `theme.CHART`. Quality codes differ by symbol as well as colour.
+**Charts.** 2D time-series plots use vendored uPlot (`app/components/workspace/` on Explore and
+`app/components/timeseries_chart/` on Campaign Story, Campaign Data, and Calibration & Fouling)
+with zero CDN assets. 2D heatmaps, matrices, image timelines, and non-timeseries diagnostic
+charts use native `st.echarts_chart` via `app/components/echarts_render.py`, which merges
+`theme.CHART` tokens via `theme.apply_echarts_theme(option)`. 3D surfaces use Plotly
+`go.Surface` (`st.plotly_chart(..., width="stretch")`) on the light canvas. Quality codes differ
+by symbol as well as colour.
 
 **Explore.** The one page where the graph is the page. It fills the window beside a 300px
 panel, and nothing scrolls but the panel.

@@ -1,4 +1,12 @@
-"""ECharts options for the Calibration & Fouling page. Pure: data in, option dict out."""
+"""Chart builders for the Calibration & Fouling page. Pure: data in, payload/option out.
+
+- 2D time-series charts (``error_over_time_payload``, ``parameters_payload``,
+  ``reconstruction_payload``) target the reusable vendored uPlot component
+  (``app/components/timeseries_chart``).
+- Non-timeseries diagnostic charts (``sensor_vs_reference_option``,
+  ``tukey_option``, ``fouling_option``) target native ``st.echarts_chart`` via
+  ``app.components.echarts_render.render_echarts``.
+"""
 
 from __future__ import annotations
 
@@ -15,6 +23,12 @@ from open_dateaubase.calibration.analysis import (
     summarize_errors,
 )
 from app.components import theme
+from app.components.timeseries_chart import (
+    ESTIMATE_BAND_COLOR,
+    build_multipanel_payload,
+    build_timeseries_payload,
+    series_color,
+)
 
 ESTIMATE_NOTE = "hollow markers: estimated from readings"
 _Y_NAME_GAP = 52
@@ -83,10 +97,6 @@ def _y_axis(name: str, **extra: Any) -> dict[str, Any]:
     }
 
 
-def _iso(when: datetime) -> str:
-    return when.isoformat()
-
-
 def _epoch_ms(when: datetime) -> int:
     return int(when.timestamp() * 1000)
 
@@ -109,7 +119,12 @@ def _tolerance_lines(tolerance: float | None) -> list[tuple[float, str, str]]:
     return [(tolerance, "+tol", theme.CRITICAL), (-tolerance, "-tol", theme.CRITICAL)]
 
 
-def error_over_time_option(
+# ---------------------------------------------------------------------------
+# Vendored uPlot 2D time-series payload builders
+# ---------------------------------------------------------------------------
+
+
+def error_over_time_payload(
     pairs: Sequence[Pair],
     adjustments: Sequence[Adjustment],
     unit: str,
@@ -117,50 +132,227 @@ def error_over_time_option(
     error_label: str = "error",
     total_label: str = "total adjustment",
 ) -> dict[str, Any]:
-    """Sensor minus reference per pair, with the running total of adjustments as a step plot
-    below (estimated from readings)."""
-    lines = [(0.0, "zero", theme.INK_2), *_tolerance_lines(tolerance)]
-    return {
-        "tooltip": {"trigger": "axis"},
-        "title": {
-            "subtext": f"{total_label}, cumulative: estimated from readings",
-            "top": "64%",
-            "left": "center",
-        },
-        "grid": [
-            {"left": _Y_GRID_LEFT, "right": 24, "top": 50, "height": "42%"},
-            {"left": _Y_GRID_LEFT, "right": 24, "top": "72%", "height": "16%"},
+    """Sensor minus reference per pair, with cumulative adjustments as a step plot below."""
+    hlines = [
+        {"value": 0.0, "label": "zero 0", "color": theme.INK_2, "dash": [4, 3]},
+        *[
+            {"value": v, "label": f"{lab} {v:.3g}", "color": col, "dash": [4, 3]}
+            for v, lab, col in _tolerance_lines(tolerance)
         ],
-        "xAxis": [
-            {"type": "time", "gridIndex": 0, "axisLabel": {"show": False}},
-            {"type": "time", "gridIndex": 1, "axisLabel": {"hideOverlap": True}},
-        ],
-        "yAxis": [
-            _y_axis(f"{error_label} ({unit})", gridIndex=0),
-            _y_axis(f"cumulative ({unit}), est.", gridIndex=1),
-        ],
-        "dataZoom": [{"type": "inside", "xAxisIndex": [0, 1]}],
-        "series": [
+    ]
+    error_axis = f"{error_label} ({unit})" if unit else error_label
+    cum_axis = f"cumulative ({unit}), est." if unit else "cumulative, est."
+    return build_multipanel_payload(
+        [
             {
-                "name": error_label.capitalize(),
-                "type": "scatter",
-                "xAxisIndex": 0,
-                "yAxisIndex": 0,
-                "symbolSize": 8,
-                "data": [[_iso(p.when), p.error] for p in pairs],
-                "markLine": _mark_lines(lines),
+                "height_weight": 0.68,
+                "y_label": error_axis,
+                "hlines": hlines,
+                "series": [
+                    {
+                        "name": error_label.capitalize(),
+                        "kind": "sensor",
+                        "style": "scatter",
+                        "color": theme.SERIES[0],
+                        "dash": False,
+                        "unit": unit,
+                        "axis_label": error_axis,
+                        "timestamps": [p.when for p in pairs],
+                        "values": [p.error for p in pairs],
+                        "break_gaps": False,
+                        "show_points": True,
+                        "markers": [{"symbol": "circle", "note": p.kind} for p in pairs],
+                    }
+                ],
             },
             {
-                "name": f"Cumulative {total_label.removeprefix('total ')}",
-                "type": "line",
-                "step": "end",
-                "xAxisIndex": 1,
-                "yAxisIndex": 1,
-                "showSymbol": True,
-                "data": [[_iso(a.when), a.total] for a in adjustments],
+                "title": f"{total_label}, cumulative: estimated from readings",
+                "height_weight": 0.32,
+                "y_label": cum_axis,
+                "series": [
+                    {
+                        "name": f"Cumulative {total_label.removeprefix('total ')}",
+                        "kind": "sensor",
+                        "style": "step",
+                        "color": theme.SERIES[1],
+                        "dash": False,
+                        "unit": unit,
+                        "axis_label": cum_axis,
+                        "timestamps": [a.when for a in adjustments],
+                        "values": [a.total for a in adjustments],
+                        "break_gaps": False,
+                        "show_points": True,
+                    }
+                ],
+            },
+        ]
+    )
+
+
+def parameters_payload(
+    histories: Mapping[str, Sequence[CurveParameters]],
+    unit: str,
+) -> dict[str, Any]:
+    """Offset and correction gain per calibration for each sensor (dual-panel uPlot).
+
+    Transfer-curve sensitivities are omitted from the dimensionless correction gain axis,
+    hollow markers show estimates from readings, diamonds mark assumed unit gain (1 reading),
+    and triangles mark degree >= 2 curves.
+    """
+    offset_series: list[dict[str, Any]] = []
+    gain_series: list[dict[str, Any]] = []
+    has_transfer = False
+    transfer_units: list[str] = []
+    has_assumed = False
+    has_higher_degree = False
+
+    offset_axis = f"offset ({unit})" if unit else "offset"
+    gain_axis = "correction gain"
+
+    for index, (name, history) in enumerate(histories.items()):
+        color, dash = series_color(index)
+        for field_name, target, axis_label, unit_label in (
+            ("offset", offset_series, offset_axis, unit),
+            ("slope", gain_series, gain_axis, ""),
+        ):
+            ts_list: list[datetime] = []
+            val_list: list[float] = []
+            markers: list[dict[str, Any]] = []
+            for params in history:
+                if params.is_transfer:
+                    has_transfer = True
+                    if params.input_unit_name and params.input_unit_name not in transfer_units:
+                        transfer_units.append(params.input_unit_name)
+                    if field_name == "slope":
+                        continue
+                value = getattr(params, field_name)
+                if value is None:
+                    continue
+                symbol = "circle"
+                notes: list[str] = []
+                if params.estimated:
+                    notes.append("estimated from readings")
+                if field_name == "slope" and params.gain_assumed:
+                    has_assumed = True
+                    symbol = "diamond"
+                    notes.append("assumed gain (1 reading)")
+                elif params.degree >= 2:
+                    has_higher_degree = True
+                    symbol = "triangle"
+                    notes.append(f"degree {params.degree}")
+                elif params.is_transfer:
+                    symbol = "square"
+                    notes.append("transfer curve")
+
+                marker: dict[str, Any] = {
+                    "symbol": symbol,
+                    "hollow": bool(params.estimated),
+                    "dashed": bool(params.estimated and field_name == "slope" and params.gain_assumed),
+                    "color": color,
+                }
+                if field_name == "slope" and params.gain_assumed:
+                    marker["gainAssumed"] = True
+                if params.degree >= 2:
+                    marker["degree"] = params.degree
+                if params.is_transfer:
+                    marker["isTransfer"] = True
+                if notes:
+                    marker["note"] = " · ".join(notes)
+
+                ts_list.append(params.when)
+                val_list.append(value)
+                markers.append(marker)
+
+            target.append(
+                {
+                    "name": name,
+                    "kind": "sensor",
+                    "style": "line",
+                    "color": color,
+                    "dash": dash,
+                    "unit": unit_label,
+                    "axis_label": axis_label,
+                    "timestamps": ts_list,
+                    "values": val_list,
+                    "break_gaps": False,
+                    "show_points": True,
+                    "markers": markers,
+                }
+            )
+
+    notes = [ESTIMATE_NOTE]
+    if has_assumed:
+        notes.append("diamonds: assumed gain (1 reading)")
+    if has_higher_degree:
+        notes.append("triangles: degree ≥ 2 (c0, c1 only)")
+    if has_transfer:
+        unit_hint = f" ({', '.join(transfer_units)})" if transfer_units else ""
+        notes.append(f"transfer-curve sensitivity{unit_hint} omitted from dimensionless gain")
+
+    return build_multipanel_payload(
+        [
+            {"height_weight": 0.55, "y_label": offset_axis, "series": offset_series},
+            {"height_weight": 0.45, "y_label": gain_axis, "series": gain_series},
+        ],
+        subtitle=" · ".join(notes),
+    )
+
+
+def reconstruction_payload(
+    recorded: Sequence[Mapping[str, Any]],
+    reconstructed: Sequence[Mapping[str, Any]],
+    estimated_spans: Sequence[tuple[datetime, datetime]],
+    unit: str,
+) -> dict[str, Any]:
+    """Recorded and reconstructed signal, with stretches resting on an estimate shaded."""
+    bands = [
+        {
+            "start": start,
+            "end": stop,
+            "color": ESTIMATE_BAND_COLOR,
+            "label": "Estimated from readings",
+        }
+        for start, stop in estimated_spans
+    ]
+    axis_label = unit or "Value"
+    return build_timeseries_payload(
+        [
+            {
+                "name": "Recorded",
+                "kind": "sensor",
+                "style": "line",
+                "color": theme.SERIES[0],
+                "dash": False,
+                "unit": unit,
+                "axis_label": axis_label,
+                "timestamps": [row["timestamp"] for row in recorded],
+                "values": [round(float(row["value"]), 3) for row in recorded],
+                "break_gaps": True,
+                "show_points": False,
+            },
+            {
+                "name": "Reconstructed",
+                "kind": "sensor",
+                "style": "line",
+                "color": theme.SERIES[1],
+                "dash": False,
+                "unit": unit,
+                "axis_label": axis_label,
+                "timestamps": [row["timestamp"] for row in reconstructed],
+                "values": [round(float(row["value"]), 3) for row in reconstructed],
+                "break_gaps": True,
+                "show_points": False,
             },
         ],
-    }
+        bands=bands,
+        subtitle="shaded: reconstruction rests on an estimate from readings" if bands else "",
+        y_label=axis_label,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Non-timeseries ECharts option builders (rendered via native st.echarts_chart)
+# ---------------------------------------------------------------------------
 
 
 def sensor_vs_reference_option(
@@ -287,146 +479,5 @@ def fouling_option(
         "xAxis": {"type": "value", "name": "days since previous cleaning",
                   "nameLocation": "middle", "nameGap": 28},
         "yAxis": _y_axis(f"fouling bias (before − after) ({unit})"),
-        "series": series,
-    }
-
-
-def parameters_option(
-    histories: Mapping[str, Sequence[CurveParameters]], unit: str
-) -> dict[str, Any]:
-    """Offset and correction gain per calibration for each sensor.
-
-    Transfer-curve sensitivities are omitted from the dimensionless correction gain axis,
-    hollow markers show estimates from readings, diamonds mark assumed unit gain (1 reading),
-    and triangles mark degree >= 2 curves.
-    """
-    series: list[dict[str, Any]] = []
-    has_transfer = False
-    transfer_units: list[str] = []
-    has_assumed = False
-    has_higher_degree = False
-
-    for index, (name, history) in enumerate(histories.items()):
-        color = theme.SERIES[index % len(theme.SERIES)]
-        for axis, field in ((0, "offset"), (1, "slope")):
-            data = []
-            for params in history:
-                if params.is_transfer:
-                    has_transfer = True
-                    if params.input_unit_name and params.input_unit_name not in transfer_units:
-                        transfer_units.append(params.input_unit_name)
-                    if field == "slope":
-                        continue
-                value = getattr(params, field)
-                if value is None:
-                    continue
-                item: dict[str, Any] = {"value": [_iso(params.when), value]}
-                if params.estimated:
-                    style: dict[str, Any] = {
-                        "color": "#ffffff",
-                        "borderColor": color,
-                        "borderWidth": 2,
-                    }
-                    if field == "slope" and params.gain_assumed:
-                        style["borderType"] = "dashed"
-                    item["itemStyle"] = style
-                if field == "slope" and params.gain_assumed:
-                    has_assumed = True
-                    item["symbol"] = "diamond"
-                    item["gainAssumed"] = True
-                elif params.degree >= 2:
-                    has_higher_degree = True
-                    item["symbol"] = "triangle"
-                    item["degree"] = params.degree
-                elif params.is_transfer:
-                    item["symbol"] = "rect"
-                    item["isTransfer"] = True
-                data.append(item)
-            series.append(
-                {
-                    "name": name,
-                    "type": "line",
-                    "xAxisIndex": axis,
-                    "yAxisIndex": axis,
-                    "symbol": "circle",
-                    "symbolSize": 9,
-                    "itemStyle": {"color": color},
-                    "lineStyle": {"color": color, "width": 1},
-                    "data": data,
-                }
-            )
-
-    notes = [ESTIMATE_NOTE]
-    if has_assumed:
-        notes.append("diamonds: assumed gain (1 reading)")
-    if has_higher_degree:
-        notes.append("triangles: degree ≥ 2 (c0, c1 only)")
-    if has_transfer:
-        unit_hint = f" ({', '.join(transfer_units)})" if transfer_units else ""
-        notes.append(f"transfer-curve sensitivity{unit_hint} omitted from dimensionless gain")
-
-    return {
-        "title": {"subtext": " · ".join(notes), "left": "center"},
-        "tooltip": {"trigger": "axis"},
-        "legend": {"data": list(histories), "top": 0, "left": 0},
-        "grid": [
-            {"left": _Y_GRID_LEFT, "right": 24, "top": 50, "height": "34%"},
-            {"left": _Y_GRID_LEFT, "right": 24, "top": "62%", "height": "26%"},
-        ],
-        "xAxis": [
-            {"type": "time", "gridIndex": 0, "axisLabel": {"show": False}},
-            {"type": "time", "gridIndex": 1, "axisLabel": {"hideOverlap": True}},
-        ],
-        "yAxis": [
-            _y_axis(f"offset ({unit})", gridIndex=0),
-            _y_axis("correction gain", gridIndex=1),
-        ],
-        "dataZoom": [{"type": "inside", "xAxisIndex": [0, 1]}],
-        "series": series,
-    }
-
-
-def reconstruction_option(
-    recorded: Sequence[Mapping[str, Any]],
-    reconstructed: Sequence[Mapping[str, Any]],
-    estimated_spans: Sequence[tuple[datetime, datetime]],
-    unit: str,
-) -> dict[str, Any]:
-    """Recorded and reconstructed signal, with the stretches resting on an estimate shaded."""
-    shading = [
-        [{"xAxis": _iso(start), "itemStyle": {"color": "rgba(138, 93, 18, 0.14)"}},
-         {"xAxis": _iso(stop)}]
-        for start, stop in estimated_spans
-    ]
-    lines = (
-        ("Recorded", recorded, theme.SERIES[0]),
-        ("Reconstructed", reconstructed, theme.SERIES[1]),
-    )
-    series: list[dict[str, Any]] = [
-        {
-            "name": name,
-            "type": "line",
-            "showSymbol": False,
-            "lineStyle": {"color": color, "width": 1},
-            "itemStyle": {"color": color},
-            "data": [[row["timestamp"], round(row["value"], 3)] for row in rows],
-        }
-        for name, rows, color in lines
-    ]
-    if shading:
-        series[0]["markArea"] = {"silent": True, "data": shading}
-    return {
-        "title": {
-            "subtext": "shaded: reconstruction rests on an estimate from readings"
-            if shading
-            else "",
-            "left": "center",
-        },
-        "tooltip": {"trigger": "axis"},
-        "legend": {"data": [name for name, _, _ in lines], "top": 0, "left": 0},
-        "grid": {"left": _Y_GRID_LEFT, "right": 24, "top": 50, "bottom": 60},
-        "xAxis": {"type": "time", "axisLabel": {"hideOverlap": True}},
-        "yAxis": _y_axis(unit),
-        "dataZoom": [{"type": "inside"}, {"type": "slider", "height": 18}],
         "series": series,
     }

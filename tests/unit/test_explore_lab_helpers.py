@@ -94,5 +94,5 @@ class TestKindOptions:
         assert ("series", 4) in set(opts_vec.values())
 
 
-# Scalar sensor+lab figure assembly is covered by test_explore_echarts.py
-# (build_scalar_echarts_option) since the Plotly builder was removed.
+# Scalar sensor+lab payload assembly is covered by test_timeseries_chart.py
+# (build_scalar_timeseries_payload).

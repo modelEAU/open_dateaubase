@@ -31,7 +31,6 @@ from app.api_client import (
     list_channels,
 )
 from app.auth import org_role
-from streamlit_echarts import st_echarts
 
 from app.components import entity_story as story
 from app.components import theme
@@ -40,9 +39,12 @@ from app.components.explore_data import (
     _local_to_utc_iso,
     _utc_to_local,
 )
-from app.components.explore_echarts import build_scalar_echarts_option
 from app.components.moments import day, span
 from app.components.problems import explain
+from app.components.timeseries_chart import (
+    build_scalar_timeseries_payload,
+    render_timeseries_chart,
+)
 
 _MAX_PLOT_CHANNELS = 12  # chart-noise ceiling; lab series added on top
 _MAX_PLOT_SERIES = 8
@@ -104,9 +106,9 @@ def _plot_window(
 
 
 def _seed_explore_state(start: date, end: date) -> None:
-    """Seed the session-state keys the reused Explore figure builder reads.
+    """Seed the session-state keys the reused Explore data loaders read.
 
-    ``build_scalar_echarts_option`` pulls data through explore_data's loaders,
+    ``build_scalar_timeseries_payload`` pulls data through explore_data's loaders,
     which read a time window and per-entity caches from session state. This page
     isn't Explore, so it must provide them; the window is the campaign's own span.
     """
@@ -323,25 +325,22 @@ with st.container(border=True):
                     row["timestamp"] = _utc_to_local(row["timestamp"])
                 return data
 
-            option, _, _ = build_scalar_echarts_option(
+            payload = build_scalar_timeseries_payload(
                 active_channels,
                 channel_meta,
-                "viz",
                 active_series,
                 series_meta,
                 load=_load,
                 overlays=False,
             )
-            option.pop("toolbox", None)
-            option.pop("brush", None)
         else:
-            # The reused Explore builder reads its time window + caches from session
-            # state; seed them to the streams' actual data span so series show.
+            # The reused explore_data loaders read their time window + caches from
+            # session state; seed them to the streams' data span so series show.
             _seed_explore_state(win_start, win_end)
-            option, _, _ = build_scalar_echarts_option(
-                active_channels, channel_meta, "viz", active_series, series_meta
+            payload = build_scalar_timeseries_payload(
+                active_channels, channel_meta, active_series, series_meta
             )
-        st_echarts(options=option, theme=theme.CHART, height="480px", key="campaign_story_scalar")
+        render_timeseries_chart(payload, height=480, key="campaign_story_scalar")
         if n_sensor > len(active_channels):
             st.caption(f"Showing {len(active_channels)} of {n_sensor} sensor streams (value channels).")
         if len(ov["lab_series"]) > len(active_series):

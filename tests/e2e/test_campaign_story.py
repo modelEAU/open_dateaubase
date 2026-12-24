@@ -2,7 +2,7 @@
 
 Regression for #91 (UX-01): navigating directly from Home to Campaign Report
 with an uninitialized Explore session state must not crash on
-``AttributeError: explore_ctx_events`` and must render the ECharts canvas.
+``AttributeError: explore_ctx_events`` and must render the vendored uPlot canvas.
 
 Run:  uv run pytest tests/e2e/test_campaign_story.py -m browser
 """
@@ -18,10 +18,10 @@ expect = playwright_sync.expect
 
 
 @pytest.mark.browser
-def test_campaign_story_fresh_session_renders_echarts(page: Page, app_url: str) -> None:
+def test_campaign_story_fresh_session_renders_timeseries_chart(page: Page, app_url: str) -> None:
     """Land on Home (dev auto-login), navigate to Campaign Report without
     visiting /explore, pick a seeded campaign with scalar series, and verify the
-    ECharts canvas renders with zero Streamlit exceptions."""
+    vendored uPlot canvas renders with zero Streamlit exceptions."""
     page.set_viewport_size({"width": 1400, "height": 2200})
     page.goto(f"{app_url}/", wait_until="networkidle")
     expect(page).to_have_title(re.compile("datEAUbase"), timeout=30_000)
@@ -46,9 +46,9 @@ def test_campaign_story_fresh_session_renders_echarts(page: Page, app_url: str) 
         "Streamlit raised an exception on Campaign Report"
     )
 
-    canvas = page.frame_locator("iframe").first.locator("canvas").first
+    canvas = page.locator(".ts-root canvas").first
     expect(canvas).to_be_visible(timeout=30_000)
     box = canvas.bounding_box()
     assert box is not None and box["width"] > 0 and box["height"] > 0, (
-        f"Expected visible ECharts canvas with non-zero bounding box, got {box}"
+        f"Expected visible uPlot canvas with non-zero bounding box, got {box}"
     )

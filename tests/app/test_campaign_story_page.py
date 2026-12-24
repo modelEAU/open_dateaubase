@@ -64,10 +64,10 @@ def _run(overview: dict = _OVERVIEW):
         patch("app.api_client.get_campaign_overview", return_value=overview),
         patch("app.api_client.list_channels", return_value=_CHANNELS),
         patch(
-            "app.components.explore_echarts.build_scalar_echarts_option",
-            return_value=({}, [], []),
+            "app.components.timeseries_chart.build_scalar_timeseries_payload",
+            return_value={"subtitle": "", "legend": [], "panels": []},
         ),
-        patch("streamlit_echarts.st_echarts", return_value=None),
+        patch("app.components.timeseries_chart.render_timeseries_chart", return_value=None),
     ):
         return AppTest.from_file(PAGE).run()
 
@@ -233,7 +233,7 @@ def _fake_api_client():
 
 def test_real_builder_runs_without_missing_session_state():
     """Regression (#91 / UX-01): running Campaign Report in a fresh session with
-    the real (unmocked) build_scalar_echarts_option and explore_data loaders
+    the real (unmocked) build_scalar_timeseries_payload and explore_data loaders
     must not fail with AttributeError on explore_ctx_events."""
     with patch("app.api_client._get_client", side_effect=_fake_api_client):
         at = AppTest.from_file(PAGE).run()
@@ -396,7 +396,7 @@ def test_guest_campaign_report_uses_only_campaign_scoped_routes():
             "app.api_client._get_client",
             side_effect=lambda: httpx.Client(transport=httpx.MockTransport(_handler), base_url="http://test"),
         ),
-        patch("streamlit_echarts.st_echarts", return_value=None) as chart_mock,
+        patch("app.components.timeseries_chart.render_timeseries_chart", return_value=None) as chart_mock,
     ):
         at = AppTest.from_file(PAGE)
         at.session_state["user"] = {"user_id": 9, "role": "guest", "full_name": "Gus"}
