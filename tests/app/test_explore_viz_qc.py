@@ -1,4 +1,4 @@
-"""Quality codes stay with their readings: in the thinned charts of the campaign pages, and
+"""Quality codes stay with their readings: in the campaign pages' uPlot charts, and
 on the way to the Explore graph, which is sent everything."""
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from streamlit.testing.v1 import AppTest
 
 from tests.app.explore_context import patch_empty_context
 
-from app.components import explore_data, explore_echarts
+from app.components import explore_data, timeseries_chart
 
 HARNESS = str(Path(__file__).parent / "explore_harness.py")
 MOD = "app.pages.explore"
@@ -82,36 +82,29 @@ def test_viz_builder_non_mocked_preserves_late_rejected_styling_and_iso_spike():
         patch(f"{DATA}.get_context_events", return_value=[]),
         patch("app.api_client.list_quality_codes", return_value=qc_rows),
     ):
-        option, smap, _ = explore_echarts.build_scalar_echarts_option(
-            [5], _CH_META, "viz", [], {}
+        uplot_payload = timeseries_chart.build_scalar_timeseries_payload(
+            [5], _CH_META, [], {}
         )
 
-    pts = smap[1]["points"]
-    markers = option["series"][1]["data"]
-    assert len(pts) == explore_data.VIZ_MAX_POINTS == 1000
-    assert len(markers) == 1000
+    series = uplot_payload["panels"][0]["series"][0]
+    values = series["v"]
+    markers = series["markers"]
+    # Vendored uPlot receives every reading without LTTB thinning
+    assert len(values) == 1200
+    assert len(markers) == 1200
 
     # Mid-bucket ISO spike preserved
-    spike_indices = [i for i, p in enumerate(pts) if p["y"] == 888.0]
-    assert spike_indices, "mid-bucket ISO spike must be preserved by LTTB"
-    assert pts[spike_indices[0]]["obs_id"] == 50_540
+    assert values[540] == 888.0
 
-    # Late Rejected points retain Rejected color, non-circle symbol, and label
-    late_indices = [i for i, p in enumerate(pts) if p["obs_id"] >= 50_900]
-    assert len(late_indices) > 10
-    for idx in late_indices:
-        assert markers[idx]["itemStyle"]["color"] == explore_data.QUALITY_COLORS[3]
-        assert markers[idx]["symbol"] != "circle"
-        assert markers[idx]["qc_label"] == "Rejected"
+    # Late Rejected points retain Rejected color, distinct square symbol, and label
+    for idx in range(900, 1200):
+        assert markers[idx]["color"] == explore_data.QUALITY_COLORS[3]
+        assert markers[idx]["symbol"] == "square"
+        assert markers[idx]["note"] == "Quality: Rejected"
 
-    # Early Accepted point retains Accepted styling
-    assert markers[0]["itemStyle"]["color"] == explore_data.QUALITY_COLORS[1]
-    assert markers[0]["symbol"] == "circle"
-    assert markers[0]["qc_label"] == "Accepted"
-
-    # qc-legend rendered without dummy series entries
-    assert [s["type"] for s in option["series"]] == ["line", "scatter"]
-    assert any(g.get("id") == "qc-legend" for g in option.get("graphic", []))
+    # Early Accepted point carries Accepted label without cluttering with a non-circle marker
+    assert markers[0]["note"] == "Quality: Accepted"
+    assert "symbol" not in markers[0]
 
 
 def test_the_page_sends_every_reading_with_its_quality_code():

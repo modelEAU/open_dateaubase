@@ -337,8 +337,6 @@ def _points() -> int:
 st.set_page_config(page_title="Explore", layout="wide")  # what Home.py does before every page
 if "app.pages.explore" not in sys.modules:
     _install()
-    # A component registers itself only when imported by a running script.
-    importlib.import_module("streamlit_echarts")
     # Imported off the script thread, where the page's own auto-run stays quiet.
     _t = threading.Thread(target=importlib.import_module, args=("app.pages.explore",))
     _t.start()
