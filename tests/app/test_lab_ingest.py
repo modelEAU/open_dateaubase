@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import json
 from contextlib import ExitStack
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import io
 from datetime import time
 from pathlib import Path
@@ -181,6 +181,7 @@ def _base_session(**overrides) -> dict:
         "name": "Test Exp",
         "campaign_id": 1,
         "datetime": datetime(2026, 1, 1, tzinfo=timezone.utc),
+        "typed_date": date(2026, 1, 1),
         "description": "",
         "created_by_person_id": 1,
         "series": [],
