@@ -25,10 +25,13 @@ from app.api_client import (
 )
 from app.components.moments import elapsed, moment
 from app.components.problems import explain
+from app.components.wizard_helpers import render_page_link
+from app.navigation import page
 
 _NEVER = "Never calibrated in this app"
 _NOT_RECORDED = "Not recorded"
 _ALL = None
+_SHARED_CONNECTION = "A calibration on a shared connection could not be tied to one sensor"
 
 
 def _row(sensor: dict) -> dict:
@@ -40,6 +43,8 @@ def _row(sensor: dict) -> dict:
         "Last calibration": moment(sensor["last_calibration_at"]) if calibrated else _NEVER,
         "Time since": elapsed(sensor.get("age_days")),
         "Done by": (sensor.get("performed_by_name") or _NOT_RECORDED) if calibrated else "—",
+        "Recorded on": (sensor.get("recorded_on_channel_tag") or "The sensor itself") if calibrated else "—",
+        "Note": _SHARED_CONNECTION if sensor.get("shared_connection_calibration") else "",
     }
 
 
@@ -53,10 +58,11 @@ def main() -> None:
     st.caption(
         "Sensors in use, longest without a calibration first. A sensor is in use when it is active, "
         "is an online sensor and is installed at a sampling point now; offline analyzers, samplers, "
-        "other equipment and sensors not installed anywhere are left out. Calibrations recorded on a "
-        "sensor or on its channels count. A sensor with no calibration "
-        "recorded in this app is listed first. No calibration interval is stored, so nothing here "
-        "says whether a sensor is due."
+        "other equipment and sensors not installed anywhere are left out, as is equipment whose model "
+        "is missing or has no recorded kind. Calibrations recorded on a sensor or on its channels count; "
+        "a calibration on a channel with no port that several sensors share is not counted for any of them. "
+        "A sensor with no calibration recorded in this app is listed first. No calibration interval is "
+        "stored, so nothing here says whether a sensor is due."
     )
 
     try:
@@ -85,10 +91,18 @@ def main() -> None:
     )
 
     try:
-        sensors = list_sensors_by_last_calibration(site_id=site_id, campaign_id=campaign_id)
+        listing = list_sensors_by_last_calibration(site_id=site_id, campaign_id=campaign_id)
     except APIError as exc:
         st.error(explain(exc, action="loaded"))
         st.stop()
+    sensors = listing["sensors"]
+
+    if listing["unclassified_count"]:
+        st.caption(
+            f"{listing['unclassified_count']} installed, active equipment left out here: "
+            "its model is missing or has no recorded kind."
+        )
+        render_page_link(page("data_health.py").path, label="Open Data Health")
 
     if not sensors:
         st.info("No sensor in use matches.")

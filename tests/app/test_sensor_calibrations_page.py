@@ -23,7 +23,8 @@ def _sensor(equipment_id: int, name: str, at: str | None, days: int | None, by: 
         "site_id": site, "site_name": _SITES[site - 1]["name"],
         "last_calibration_event_id": None if at is None else 100 + equipment_id,
         "last_calibration_at": at, "performed_by_person_id": None if by is None else 1,
-        "performed_by_name": by, "age_days": days,
+        "performed_by_name": by, "recorded_on_channel_id": None, "recorded_on_channel_tag": None,
+        "shared_connection_calibration": False, "age_days": days,
     }
 
 
@@ -32,12 +33,15 @@ OLD = _sensor(2, "NH4-old", "2026-01-05T09:30:00Z", 150, "Ada Lovelace")
 UNSIGNED = _sensor(3, "NH4-unsigned", "2026-05-20T08:00:00Z", 12, None)
 
 
-def _run(sensors: list[dict]):
+def _run(sensors: list[dict], unclassified: int = 0):
     calls: list[dict] = []
 
     def listed(site_id=None, campaign_id=None):
         calls.append({"site_id": site_id, "campaign_id": campaign_id})
-        return [s for s in sensors if site_id is None or s["site_id"] == site_id]
+        return {
+            "sensors": [s for s in sensors if site_id is None or s["site_id"] == site_id],
+            "unclassified_count": unclassified,
+        }
 
     with (
         patch("app.api_client.list_sites_lookup", return_value=_SITES),
@@ -85,11 +89,60 @@ def test_narrowing_to_a_site_or_campaign_asks_the_api_for_it() -> None:
     with patch("app.api_client.list_sensors_by_last_calibration") as listed, \
             patch("app.api_client.list_sites_lookup", return_value=_SITES), \
             patch("app.api_client.list_campaigns_lookup", return_value=_CAMPAIGNS):
-        listed.return_value = [NEVER]
+        listed.return_value = {"sensors": [NEVER], "unclassified_count": 0}
         at.selectbox(key="sensor_calibrations_site").select(2).run()
         assert listed.call_args.kwargs == {"site_id": 2, "campaign_id": None}
         at.selectbox(key="sensor_calibrations_campaign").select(5).run()
         assert listed.call_args.kwargs == {"site_id": 2, "campaign_id": 5}
+
+
+def test_the_row_says_where_the_calibration_was_recorded_and_flags_a_shared_connection() -> None:
+    on_channel = _sensor(2, "NH4-old", "2026-01-05T09:30:00Z", 150, "Ada Lovelace") | {
+        "recorded_on_channel_id": 7, "recorded_on_channel_tag": "nh4_raw",
+    }
+    shared = NEVER | {"shared_connection_calibration": True}
+    at, _ = _run([shared, on_channel, UNSIGNED])
+
+    flagged, channel, itself = _table(at)
+
+    assert flagged["Note"] == "A calibration on a shared connection could not be tied to one sensor"
+    assert (channel["Recorded on"], itself["Recorded on"], flagged["Recorded on"]) == (
+        "nh4_raw", "The sensor itself", "—",
+    )
+    assert channel["Note"] == itself["Note"] == ""
+
+
+def test_equipment_left_out_for_want_of_a_kind_is_counted_with_a_link_to_data_health() -> None:
+    at, _ = _run([NEVER], unclassified=4)
+
+    shown = " ".join(c.value for c in at.caption)
+
+    assert "4 installed, active equipment left out" in shown
+    assert "Open Data Health" in shown and "data_health.py" in shown
+
+
+def test_no_count_is_shown_when_nothing_is_left_out() -> None:
+    at, _ = _run([NEVER])
+    assert not any("left out here" in c.value for c in at.caption)
+
+
+def test_open_equipment_report_goes_to_the_picked_sensor() -> None:
+    sensors = [NEVER, OLD]
+    with (
+        patch("app.api_client.list_sites_lookup", return_value=_SITES),
+        patch("app.api_client.list_campaigns_lookup", return_value=_CAMPAIGNS),
+        patch(
+            "app.api_client.list_sensors_by_last_calibration",
+            return_value={"sensors": sensors, "unclassified_count": 0},
+        ),
+        patch("streamlit.switch_page") as switch,
+    ):
+        at = AppTest.from_file(PAGE, default_timeout=30).run()
+        at.selectbox(key="sensor_calibrations_pick").select(2).run()
+        at.button(key="sensor_calibrations_open").click().run()
+
+    assert at.session_state["equipment_story_target"] == 2
+    switch.assert_called_once_with("pages/equipment_story.py")
 
 
 def test_nothing_in_use_says_so() -> None:
