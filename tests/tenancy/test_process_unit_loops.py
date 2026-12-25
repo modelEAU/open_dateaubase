@@ -53,7 +53,7 @@ def plant(world):  # noqa: F811
         assert client.delete(f"/api/v1/sites/{site}").status_code == 204
 
 
-def _put(plant, unit_name: str, **changes) -> dict:
+def _put(plant, unit_name: str, **changes):
     url = f"/api/v1/process-units/{plant[unit_name]}"
     unit = plant["client"].get(url).json()
     body = {k: unit[k] for k in ("site_id", "tag", "name", "description", "process_unit_kind_id", "treatment_stage_id", "parent_id")}
