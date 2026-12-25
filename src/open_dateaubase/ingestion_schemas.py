@@ -17,7 +17,7 @@ class SampleCreateRequest(BaseModel):
     """Request to create a new sample."""
 
     sampling_point_id: int | None = None
-    identifier: str | None = None
+    identifier: str | None = Field(default=None, max_length=100)
     sampled_by_person_id: int | None = None
     campaign_id: int | None = None
     sample_datetime_start: UtcDatetime
@@ -27,7 +27,7 @@ class SampleCreateRequest(BaseModel):
     sample_material_kind_id: int | None = None
     sample_equipment_id: int | None = None
     replicate: int = 1
-    description: str | None = None
+    description: str | None = Field(default=None, max_length=500)
 
 
 class LabMeasurementItem(BaseModel):

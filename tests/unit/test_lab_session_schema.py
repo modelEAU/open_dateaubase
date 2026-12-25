@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -10,7 +11,12 @@ import pytest
 from api.config import settings
 from api.v1.repositories import ingestion_repository
 from api.v1.services import image_storage
-from api.v1.schemas.ingestion import LabIngestRequest, LabMeasurementItem, LabPictureItem
+from api.v1.schemas.ingestion import (
+    LabIngestRequest,
+    LabMeasurementItem,
+    LabPictureItem,
+    SampleCreateRequest,
+)
 from tests.fake_db import recording_cursor
 
 _TS = datetime(2026, 6, 3, 12, 0, tzinfo=timezone.utc)
@@ -95,6 +101,48 @@ def test_a_stored_picture_is_never_overwritten(uploads):
         _store(10, b"other")
 
     assert (uploads / path).read_bytes() == b"recorded"
+
+
+def test_a_write_that_fails_leaves_no_partial_file(uploads, monkeypatch):
+    real_open = Path.open
+
+    class HalfWritten:
+        def __init__(self, handle):
+            self._handle = handle
+
+        def __enter__(self):
+            self._handle.__enter__()
+            return self
+
+        def __exit__(self, *exc):
+            return self._handle.__exit__(*exc)
+
+        def write(self, data):
+            self._handle.write(data[:2])
+            self._handle.flush()
+            raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "open", lambda self, mode="r", *a, **k: HalfWritten(real_open(self, mode, *a, **k)))
+
+    with pytest.raises(OSError, match="disk full"):
+        _store(10, b"picture bytes")
+
+    assert [p for p in uploads.rglob("*") if p.is_file()] == []
+
+
+def test_a_sample_label_and_description_fit_their_columns():
+    def build(identifier: str, description: str) -> SampleCreateRequest:
+        return SampleCreateRequest(
+            sampling_point_id=1,
+            sample_datetime_start=_TS,
+            identifier=identifier,
+            description=description,
+        )
+
+    build("x" * 100, "y" * 500)
+    for identifier, description in (("x" * 101, "d"), ("x", "y" * 501)):
+        with pytest.raises(ValueError):
+            build(identifier, description)
 
 
 def _analysis_conn(series_lab: int | None):

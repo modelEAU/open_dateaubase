@@ -236,7 +236,13 @@ def save_lab_image(
     abs_path = resolve_safe_upload_path(Path(settings.upload_base_dir), rel_path)
     abs_path.parent.mkdir(parents=True, exist_ok=True)
     with abs_path.open("xb") as handle:
-        handle.write(image_bytes)
+        try:
+            handle.write(image_bytes)
+        except BaseException:
+            # "xb" created the file, so what is there is this write's partial
+            # copy; a file that already existed fails the open instead.
+            abs_path.unlink(missing_ok=True)
+            raise
     return rel_path
 
 
