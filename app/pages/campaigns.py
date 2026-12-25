@@ -17,7 +17,7 @@ import streamlit as st
 
 from app import api_client
 from app.api_client import APIError
-from app.auth import current_person_id
+from app.auth import current_person_id, get_current_user, org_role
 from app.components import entity_story as story
 from app.components.form_dialog import create_form_dialog, edit_form_dialog
 from app.components.form_specs import get_form_fields
@@ -27,7 +27,7 @@ from app.components.kind_select import kind_caption, kind_options
 from app.components.labels import ALL_LABEL, NONE_LABEL
 from app.components.moments import day, moment, span
 from app.components.problems import explain
-from app.components.schema_registry import describe, describe_table, max_length
+from app.components.schema_registry import describe, max_length
 from app.components.wizard_helpers import render_page_link, resolve_id
 
 
@@ -257,20 +257,59 @@ def _render_campaign_workspace(
         if camp.get("description"):
             st.write(camp["description"])
 
+        bound_channels: list[dict] = []
+        bound_lab: list[dict] = []
+        bound_streams_loaded = False
+        try:
+            bound_channels = api_client.list_campaign_channels(campaign_id)
+            bound_lab = api_client.list_campaign_lab_series(campaign_id)
+            bound_streams_loaded = True
+        except APIError:
+            pass
+
         if overview is not None:
             freshness = overview.get("freshness") or []
             sampling_points = overview.get("sampling_points") or []
             equipment = overview.get("equipment") or []
             lab_series = overview.get("lab_series") or []
             annotations = overview.get("annotations") or []
-            n_sensor_streams = sum(1 for f in freshness if f.get("kind") == "sensor")
+
+            freshness_sensor_ids = {
+                int(f["stream_id"])
+                for f in freshness
+                if f.get("kind") == "sensor" and f.get("stream_id") is not None
+            }
+            freshness_sensor_unkeyed = sum(
+                1 for f in freshness if f.get("kind") == "sensor" and f.get("stream_id") is None
+            )
+            bound_channel_ids = {
+                int(c["channel_id"])
+                for c in bound_channels
+                if c.get("channel_id") is not None
+            }
+            n_sensor_streams = (
+                len(freshness_sensor_ids | bound_channel_ids) + freshness_sensor_unkeyed
+            )
+
+            overview_lab_ids = {
+                int(s["stream_id"])
+                for s in lab_series
+                if s.get("stream_id") is not None
+            }
+            overview_lab_unkeyed = sum(1 for s in lab_series if s.get("stream_id") is None)
+            bound_lab_ids = {
+                int(s["analysis_series_id"])
+                for s in bound_lab
+                if s.get("linked", True) and s.get("analysis_series_id") is not None
+            }
+            n_lab_series = len(overview_lab_ids | bound_lab_ids) + overview_lab_unkeyed
 
             story.kpis(
                 [
                     ("Sampling points", len(sampling_points)),
                     ("Equipment", len(equipment)),
                     ("Sensor streams", n_sensor_streams),
-                    ("Lab series", len(lab_series)),
+                    ("Lab series", n_lab_series),
                 ]
             )
 
@@ -326,16 +365,12 @@ def _render_campaign_workspace(
         except APIError:
             access_bits.append("Organization members; collaborator details are visible to campaign admins.")
 
-        try:
-            bound_channels = api_client.list_campaign_channels(campaign_id)
-            bound_lab = api_client.list_campaign_lab_series(campaign_id)
+        if bound_streams_loaded:
             n_linked_lab = sum(1 for s in bound_lab if s.get("linked", True))
             access_bits.append(
                 f"Explicitly shared streams: **{len(bound_channels)} sensor channel{'s' if len(bound_channels) != 1 else ''}** "
                 f"and **{n_linked_lab} lab series**."
             )
-        except APIError:
-            pass
 
         for line in access_bits:
             st.markdown(f"- {line}")
@@ -412,8 +447,28 @@ def _render_campaign_workspace(
 
 def _load_all_places(sampling_points_lookup: list[dict]) -> dict[int, str]:
     """Return sampling_point_id -> readable place labels across all sites."""
+    rows: list[dict] = []
+    try:
+        rows = api_client.list_all_sampling_locations() or []
+    except APIError:
+        rows = []
+
+    if rows:
+        normalized = [
+            {
+                "sampling_point_id": (
+                    sp.get("id") if sp.get("id") is not None else sp.get("sampling_point_id")
+                ),
+                "label": sp.get("name") or sp.get("label") or "Sampling point",
+                "site_name": sp.get("site_name"),
+            }
+            for sp in rows
+        ]
+    else:
+        normalized = sampling_points_lookup
+
     return _unique_labels(
-        sampling_points_lookup,
+        normalized,
         "sampling_point_id",
         lambda sp: (
             f"{sp['site_name']} · {sp.get('label') or sp.get('name') or 'Sampling point'}"
@@ -628,12 +683,15 @@ def _render_start_campaign_tab(
             return
 
         binding_errors: list[str] = []
+        had_forbidden = False
         linked_places = 0
         for sp_id in selected_place_ids:
             try:
                 api_client.set_campaign_sampling_point(new_campaign_id, int(sp_id))
                 linked_places += 1
             except APIError as exc:
+                if exc.status_code == 403:
+                    had_forbidden = True
                 binding_errors.append(
                     f"Sampling point '{place_labels.get(sp_id, 'point')}': {explain(exc, action='linked')}"
                 )
@@ -644,6 +702,8 @@ def _render_start_campaign_tab(
                 api_client.add_campaign_channel(new_campaign_id, int(ch_id))
                 bound_channels += 1
             except APIError as exc:
+                if exc.status_code == 403:
+                    had_forbidden = True
                 binding_errors.append(f"Channel binding: {explain(exc, action='saved')}")
 
         bound_lab = 0
@@ -652,29 +712,59 @@ def _render_start_campaign_tab(
                 api_client.add_campaign_lab_series(new_campaign_id, int(sid))
                 bound_lab += 1
             except APIError as exc:
+                if exc.status_code == 403:
+                    had_forbidden = True
                 binding_errors.append(f"Lab series binding: {explain(exc, action='saved')}")
 
         if binding_errors:
             st.warning(
                 f"Campaign '{trimmed_name}' was created, with some binding issues below."
             )
+            if had_forbidden and (get_current_user() or {}).get("user_id") is None:
+                st.info(
+                    "You are signed in with a development service token without a personal user "
+                    "account, so you were not auto-enrolled as a campaign admin. Sign in as a "
+                    "user account or organization admin to bind places and streams."
+                )
+            elif had_forbidden:
+                st.info(
+                    "Binding places or streams requires campaign admin or organization admin "
+                    "access. You can update stream bindings from Campaign Access."
+                )
             for err in binding_errors:
                 st.error(err)
             return
 
-        st.success(
+        for key in [k for k in st.session_state if k.startswith("camp_new_")]:
+            del st.session_state[key]
+        try:
+            api_client.clear_lookup_caches()
+        except Exception:
+            pass
+        st.session_state["_camp_flash"] = (
             f"Campaign '{trimmed_name}' created with {linked_places} place(s), "
             f"{bound_channels} bound sensor channel(s), and {bound_lab} bound lab series."
         )
-        st.toast("Campaign created.")
+        st.rerun()
 
 
 # ---------------------------------------------------------------------------
 # Main page
 # ---------------------------------------------------------------------------
 
+if get_current_user() is not None and org_role() not in ("admin", "member"):
+    st.info("Campaign management is available to organization members and admins.")
+    st.stop()
+
 st.title("Campaigns")
-st.caption(describe_table("Campaign"))
+st.caption(
+    "Organize monitoring campaigns across sites, link sampling places, and choose "
+    "exactly which sensor and lab streams collaborators can see."
+)
+
+if _camp_flash := st.session_state.pop("_camp_flash", None):
+    st.success(_camp_flash)
+    st.toast("Campaign created.")
 
 try:
     with st.spinner("Loading..."):
@@ -687,15 +777,12 @@ except APIError as exc:
     st.error(explain(exc, action="loaded"))
     st.stop()
 
-_site_name_counts = Counter(s["name"] for s in sites)
+_site_label_map = _unique_labels(
+    sites, "site_id", lambda s: s.get("name") or "Unnamed site"
+)
 site_options = [
-    {
-        "id": s["site_id"],
-        "label": s["name"]
-        if _site_name_counts[s["name"]] == 1
-        else f"{s['name']} (#{s['site_id']})",
-    }
-    for s in sites
+    {"id": site_id, "label": label}
+    for site_id, label in _site_label_map.items()
 ]
 type_options = [
     {"id": t["campaign_kind_id"], "label": t["name"]} for t in campaign_types
@@ -769,9 +856,21 @@ with tab_list:
 
     selected_campaign = None
     if filtered_campaigns:
-        df = pd.DataFrame(display_order(filtered_campaigns, "campaign_id"))
+        ordered_campaigns = display_order(filtered_campaigns, "campaign_id")
+        table_rows = [
+            {
+                "Name": c.get("name") or "—",
+                "Campaign kind": c.get("campaign_kind_name") or "—",
+                "Status": _period_badge(c)[0],
+                "Sites": ", ".join(c.get("site_names") or []) or "—",
+                "Period": span(c.get("start_date"), c.get("end_date"), fmt=day),
+                "Lead": c.get("responsible_person_name") or "—",
+                "Description": c.get("description") or "",
+            }
+            for c in ordered_campaigns
+        ]
         selection = st.dataframe(
-            record_frame(df, pk_field="campaign_id"),
+            pd.DataFrame(table_rows),
             width="stretch",
             hide_index=True,
             on_select="rerun",
@@ -823,7 +922,7 @@ with tab_list:
             if selected_campaign:
                 confirm_delete_dialog(
                     title="Campaigns",
-                    item_label=selected_campaign.get("name") or str(selected_campaign["campaign_id"]),
+                    item_label=selected_campaign.get("name") or "this campaign",
                     on_confirm=lambda: handle_delete_campaign(selected_campaign["campaign_id"]),
                 )
 

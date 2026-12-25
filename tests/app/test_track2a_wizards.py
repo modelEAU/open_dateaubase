@@ -157,6 +157,15 @@ def test_site_wizard_summary_renders_clickable_page_links_via_home():
     with ExitStack() as stack:
         stack.enter_context(patch(f"{AC}.get_health", return_value={"api_version": "x", "db": "ok"}))
         stack.enter_context(patch(f"{AC}.list_campaigns", return_value=[]))
+        stack.enter_context(
+            patch(
+                f"{AC}.list_sensors_by_last_calibration",
+                return_value={"sensors": [], "unclassified_count": 0},
+            )
+        )
+        stack.enter_context(patch(f"{AC}.get_unclassified_equipment", return_value=[]))
+        stack.enter_context(patch(f"{AC}.get_unlinked_channels", return_value=[]))
+        stack.enter_context(patch(f"{AC}.get_inactive_parent_references", return_value=[]))
         stack.enter_context(patch("app.auth.list_my_orgs", return_value=[]))
         stack.enter_context(patch(f"{AC}.list_site_kinds", return_value=[]))
         stack.enter_context(patch(f"{AC}.list_process_unit_types", return_value=[]))

@@ -26,8 +26,8 @@ STAGE_ACTIONS = {
         "Create your first site.",
         "A site is the place your data comes from. Everything else — equipment, channels, "
         "campaigns and readings — belongs to one.",
-        "Open the site wizard",
-        "site_wizard.py",
+        "Open Plant",
+        "plant.py",
     ),
     "Sampling locations": (
         "Add a sampling location to this campaign.",
@@ -64,8 +64,8 @@ STAGE_ACTIONS = {
 ALL_DONE = (
     "Record your next measurement.",
     "Every stage is in place. Add a reading, or log something that happened at the plant.",
-    "Record a measurement",
-    "sensor_ingest.py",
+    "Open Add Results",
+    "add_results.py",
 )
 
 

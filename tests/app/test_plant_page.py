@@ -10,6 +10,7 @@ from streamlit.testing.v1 import AppTest
 
 from api.v1.schemas.calibration import EventRecordIn
 from api.v1.schemas.equipment_move import EquipmentRelocateRequest, EquipmentRewireRequest
+from api.v1.services.calibration_rules import check_references
 from app.api_client import APIError
 
 PAGE = str(Path(__file__).resolve().parents[2] / "app" / "pages" / "plant.py")
@@ -154,6 +155,8 @@ _CHANNELS = {
             "signal_interface_port_identifier": "Port-1",
             "tag_name": "DO_MG_L",
             "display_name": "DO_MG_L",
+            "parameter_id": 10,
+            "unit_id": 20,
             "equipment_id": 501,
             "equipment_identifier": "DO-Probe-A",
         },
@@ -165,6 +168,8 @@ _CHANNELS = {
             "signal_interface_port_identifier": "Port-1",
             "tag_name": "NH4_RAW",
             "display_name": "NH4_RAW",
+            "parameter_id": 11,
+            "unit_id": 20,
             "equipment_id": 502,
             "equipment_identifier": "NH4-Probe-B",
         },
@@ -173,6 +178,8 @@ _CHANNELS = {
 _EVENT_KINDS = [
     {"event_kind_id": 1, "name": "Calibration", "description": "Instrument calibration"},
     {"event_kind_id": 2, "name": "Cleaning", "description": "Sensor cleaning"},
+    {"event_kind_id": 3, "name": "Validation", "description": "Reference check"},
+    {"event_kind_id": 4, "name": "Maintenance", "description": "Routine maintenance"},
 ]
 _CAMPAIGNS = [{"campaign_id": 801, "name": "Spring Survey"}]
 
@@ -225,6 +232,8 @@ def _patch_plant(
     process_units=_PROCESS_UNITS,
     sampling_points=_SAMPLING_POINTS,
     last_cals=_LAST_CALS,
+    last_cals_side_effect=None,
+    location_side_effect=None,
     relocate_side_effect=None,
     rewire_side_effect=None,
     record_event_side_effect=None,
@@ -233,10 +242,14 @@ def _patch_plant(
     create_sp_side_effect=None,
 ) -> dict[str, MagicMock]:
     mocks: dict[str, MagicMock] = {}
-    stack.enter_context(patch(f"{MOD}.list_sites_lookup", return_value=sites))
+    mocks["list_sites_lookup"] = stack.enter_context(
+        patch(f"{MOD}.list_sites_lookup", return_value=sites)
+    )
     stack.enter_context(patch(f"{MOD}.list_site_kinds", return_value=_SITE_KINDS))
     stack.enter_context(patch(f"{MOD}.list_process_unit_types", return_value=_PU_KINDS))
-    stack.enter_context(patch(f"{MOD}.list_process_units", return_value=process_units))
+    mocks["list_process_units"] = stack.enter_context(
+        patch(f"{MOD}.list_process_units", return_value=process_units)
+    )
     stack.enter_context(patch(f"{MOD}.list_process_units_lookup", return_value=process_units))
     stack.enter_context(
         patch(
@@ -249,7 +262,11 @@ def _patch_plant(
     stack.enter_context(patch(f"{MOD}.list_equipment_lookup", return_value=_EQUIPMENT_LOOKUP))
     stack.enter_context(patch(f"{MOD}.list_equipment", return_value=_EQUIPMENT_LIST))
     mocks["list_sensors_by_last_calibration"] = stack.enter_context(
-        patch(f"{MOD}.list_sensors_by_last_calibration", return_value=last_cals)
+        patch(
+            f"{MOD}.list_sensors_by_last_calibration",
+            side_effect=last_cals_side_effect,
+            return_value=last_cals,
+        )
     )
     stack.enter_context(patch(f"{MOD}.list_das_lookup", return_value=_DAS))
     stack.enter_context(
@@ -262,13 +279,22 @@ def _patch_plant(
         patch(f"{MOD}.list_signal_interface_ports", side_effect=lambda sid: _PORTS.get(sid, []))
     )
     stack.enter_context(patch(f"{MOD}.list_channels", return_value=_CHANNELS))
+    channels_by_id = {c["channel_id"]: c for c in _CHANNELS["items"]}
+    stack.enter_context(
+        patch(f"{MOD}.get_channel", side_effect=lambda cid: channels_by_id.get(cid))
+    )
     stack.enter_context(
         patch(
             f"{MOD}.list_channel_lookup",
             return_value=[{"channel_id": 701, "name": "DO_MG_L"}],
         )
     )
-    stack.enter_context(patch(f"{MOD}.get_location_at_time", side_effect=_default_location))
+    stack.enter_context(
+        patch(
+            f"{MOD}.get_location_at_time",
+            side_effect=location_side_effect or _default_location,
+        )
+    )
     stack.enter_context(patch(f"{MOD}.get_wiring_at_time", side_effect=_default_wiring))
     stack.enter_context(patch(f"{MOD}.list_event_kinds_lookup", return_value=_EVENT_KINDS))
     stack.enter_context(patch(f"{MOD}.list_campaigns_lookup", return_value=_CAMPAIGNS))
@@ -453,7 +479,7 @@ def test_move_and_rewire_preview_submit_and_preserve_inputs_on_error() -> None:
 
 
 def test_site_event_supports_multiple_target_kinds_and_submits_via_record_event() -> None:
-    # Target: Process Unit
+    # Target: Process Unit (clears notes and flashes after rerun)
     with ExitStack() as stack:
         mocks = _patch_plant(stack)
         at = AppTest.from_file(PAGE, default_timeout=30).run()
@@ -469,8 +495,10 @@ def test_site_event_supports_multiple_target_kinds_and_submits_via_record_event(
         assert parsed.event.process_unit_id == 302
         assert parsed.event.is_instantaneous is True
         assert parsed.event.notes == "Diffuser inspection"
+        assert at.text_area(key="plant_ev_notes").value == ""
+        assert any("Event recorded" in s.value for s in at.success)
 
-    # Target: Channel with calibration readings (as_found + as_left)
+    # Target: Channel + Calibration with standard bottle reference
     with ExitStack() as stack:
         mocks = _patch_plant(stack)
         at = AppTest.from_file(PAGE, default_timeout=30).run()
@@ -478,16 +506,95 @@ def test_site_event_supports_multiple_target_kinds_and_submits_via_record_event(
         at.selectbox(key="plant_ev_target_channel_id").select(701).run()
         at.number_input(key="plant_ev_as_found").set_value(7.45).run()
         at.number_input(key="plant_ev_as_left").set_value(7.02).run()
+
+        # Submitting without bottle lot is blocked client-side (no 422 sent to API)
+        at.button(key="plant_ev_submit").click().run()
+        assert any("bottle lot" in e.value.lower() for e in at.error)
+        mocks["record_event"].assert_not_called()
+
+        at.text_input(key="plant_ev_ref_lot").input("STD-2026-A").run()
+        at.number_input(key="plant_ev_ref_certified_val").set_value(7.00).run()
         at.button(key="plant_ev_submit").click().run()
 
         assert not at.exception
         mocks["record_event"].assert_called_once()
         body = mocks["record_event"].call_args.args[0]
         parsed = EventRecordIn.model_validate(body)
+        check_references(parsed.event.event_kind_id, parsed.readings)
         assert parsed.event.channel_id == 701
         assert len(parsed.readings) == 1
         assert parsed.readings[0].as_found_value == 7.45
         assert parsed.readings[0].as_left_value == 7.02
+        assert parsed.readings[0].reference is not None
+        assert parsed.readings[0].reference.lot == "STD-2026-A"
+        assert parsed.readings[0].reference.value == 7.0
+        assert parsed.readings[0].reference.parameter_id == 10
+        assert parsed.readings[0].reference.unit_id == 20
+
+    # Target: Channel + Validation with field meter / lab check reference
+    with ExitStack() as stack:
+        mocks = _patch_plant(stack)
+        at = AppTest.from_file(PAGE, default_timeout=30).run()
+        at.selectbox(key="plant_ev_target_kind").select("Channel").run()
+        at.selectbox(key="plant_ev_target_channel_id").select(701).run()
+        at.selectbox(key="plant_ev_kind").select("Validation").run()
+        at.number_input(key="plant_ev_as_found").set_value(8.10).run()
+        at.radio(key="plant_ev_ref_source").set_value("Field meter / lab check").run()
+        at.selectbox(key="plant_ev_ref_sp").select(401).run()
+        at.number_input(key="plant_ev_ref_meter_val").set_value(8.05).run()
+        at.button(key="plant_ev_submit").click().run()
+
+        assert not at.exception
+        mocks["record_event"].assert_called_once()
+        body = mocks["record_event"].call_args.args[0]
+        parsed = EventRecordIn.model_validate(body)
+        check_references(parsed.event.event_kind_id, parsed.readings)
+        assert parsed.readings[0].reference is not None
+        assert parsed.readings[0].reference.sampling_point_id == 401
+        assert parsed.readings[0].reference.value == 8.05
+        assert parsed.readings[0].reference.lot is None
+
+    # Target: Channel + Cleaning allows readings without reference
+    with ExitStack() as stack:
+        mocks = _patch_plant(stack)
+        at = AppTest.from_file(PAGE, default_timeout=30).run()
+        at.selectbox(key="plant_ev_target_kind").select("Channel").run()
+        at.selectbox(key="plant_ev_target_channel_id").select(701).run()
+        at.selectbox(key="plant_ev_kind").select("Cleaning").run()
+        at.number_input(key="plant_ev_as_found").set_value(6.80).run()
+        at.number_input(key="plant_ev_as_left").set_value(7.00).run()
+        at.button(key="plant_ev_submit").click().run()
+
+        assert not at.exception
+        mocks["record_event"].assert_called_once()
+        body = mocks["record_event"].call_args.args[0]
+        parsed = EventRecordIn.model_validate(body)
+        assert parsed.readings[0].reference is None
+
+    # Target: Channel + Maintenance hides calibration readings expander entirely
+    with ExitStack() as stack:
+        _patch_plant(stack)
+        at = AppTest.from_file(PAGE, default_timeout=30).run()
+        at.selectbox(key="plant_ev_target_kind").select("Channel").run()
+        at.selectbox(key="plant_ev_kind").select("Maintenance").run()
+        assert not any(ni.key == "plant_ev_as_found" for ni in at.number_input)
+
+
+def test_site_event_just_now_with_end_time_submits_without_validation_error() -> None:
+    with ExitStack() as stack:
+        mocks = _patch_plant(stack)
+        at = AppTest.from_file(PAGE, default_timeout=30).run()
+        at.selectbox(key="plant_ev_target_kind").select("Site").run()
+        at.checkbox(key="plant_ev_has_end").check().run()
+        at.button(key="plant_ev_submit").click().run()
+
+        assert not at.exception
+        assert not at.error
+        mocks["record_event"].assert_called_once()
+        parsed = EventRecordIn.model_validate(mocks["record_event"].call_args.args[0])
+        assert parsed.event.is_instantaneous is False
+        assert parsed.event.end_datetime is not None
+        assert parsed.event.end_datetime >= parsed.event.start_datetime
 
 
 def test_add_to_plant_creates_new_site_with_two_column_grid_and_keeps_rows_on_error() -> None:
@@ -559,10 +666,17 @@ def test_last_calibrations_tab_renders_without_overdue_or_due_wording() -> None:
     assert not at.exception
     cal_df = at.dataframe[-1].value.to_dict("records")
     assert [r["Sensor"] for r in cal_df] == ["DO-Probe-A", "NH4-Probe-B"]
+    # Single-site view drops redundant site prefix from Place
+    assert cal_df[0]["Place"] == "Aerobic Basin Mid"
     assert cal_df[0]["Last calibration"] == "Never calibrated in this app"
     assert cal_df[0]["Note"] == "A calibration on a shared connection could not be tied to one sensor"
     assert cal_df[1]["Recorded on"] == "NH4_RAW"
     assert cal_df[1]["Done by"] == "Ada Lovelace"
+
+    # Signal interfaces metric has no misleading delta arrow; loggers shown in caption
+    sig_metric = next(m for m in at.metric if m.label == "Signal interfaces")
+    assert not sig_metric.delta
+    assert any("1 logger" in c.value for c in at.caption)
 
     all_text = " ".join(
         [c.value for c in at.caption]
@@ -576,7 +690,7 @@ def test_last_calibrations_tab_renders_without_overdue_or_due_wording() -> None:
     )
     assert any("2 installed, active equipment left out" in c.value for c in at.caption)
 
-    # Toggle all-sites checkbox requests site_id=None
+    # Toggle all-sites checkbox requests site_id=None and restores site prefix in Place
     with ExitStack() as stack:
         mocks = _patch_plant(stack)
         at.checkbox(key="plant_cal_all_sites").check().run()
@@ -584,3 +698,163 @@ def test_last_calibrations_tab_renders_without_overdue_or_due_wording() -> None:
             c.kwargs.get("site_id") is None
             for c in mocks["list_sensors_by_last_calibration"].call_args_list
         )
+        cal_df_all = at.dataframe[-1].value.to_dict("records")
+        assert cal_df_all[0]["Place"] == "North WRRF · Aerobic Basin Mid"
+
+
+def test_empty_site_does_not_leak_other_sites_interfaces_and_topology_is_cached() -> None:
+    with ExitStack() as stack:
+        mocks = _patch_plant(
+            stack,
+            sites=[{"site_id": 202, "name": "South Pilot"}],
+            process_units=[],
+            last_cals={"sensors": [], "unclassified_count": 0},
+            location_side_effect=lambda _eq, _at: {},
+        )
+        at = AppTest.from_file(PAGE, default_timeout=30).run()
+        assert not at.exception
+        all_md = "\n".join(m.value for m in at.markdown)
+        assert "PLC-North" not in all_md
+        assert "SC1000-Controller" not in all_md
+        assert "No loggers or signal interfaces linked to this site yet." in all_md
+        sig_metric = next(m for m in at.metric if m.label == "Signal interfaces")
+        assert sig_metric.value == "0"
+        assert mocks["list_process_units"].call_count == 1
+
+        # Interacting with an unrelated widget reuses session topology cache (no N+1 HTTP storm)
+        at.selectbox(key="plant_ev_target_kind").select("Site").run()
+        assert mocks["list_process_units"].call_count == 1
+
+
+def test_add_to_plant_skips_existing_points_isolates_ledger_and_shows_role_note() -> None:
+    # Existing point is skipped; only new point is POSTed; member sees ownership note
+    with ExitStack() as stack:
+        mocks = _patch_plant(stack)
+        at = AppTest.from_file(PAGE, default_timeout=30)
+        at.session_state["user"] = {"user_id": 10, "role": "member"}
+        at.session_state["plant_add_items_rows"] = [
+            {
+                "uid": 0,
+                "Process Unit": "Aerobic Zone",
+                "P&ID Tag": None,
+                "Unit Kind": None,
+                "Parent Unit": None,
+                "Sampling Point": "Aerobic Basin Mid",  # already exists at site 101
+                "Description": None,
+            },
+            {
+                "uid": 1,
+                "Process Unit": "Aerobic Zone",
+                "P&ID Tag": None,
+                "Unit Kind": None,
+                "Parent Unit": None,
+                "Sampling Point": "Aerobic Basin Effluent",  # new
+                "Description": "New grab point",
+            },
+        ]
+        at.run()
+        assert any("site ownership or organization admin access" in c.value for c in at.caption)
+        at.button(key="plant_add_save").click().run()
+
+        assert not at.exception
+        sp_calls = [c.args for c in mocks["create_sampling_location"].call_args_list]
+        assert len(sp_calls) == 1
+        assert sp_calls[0][1]["name"] == "Aerobic Basin Effluent"
+        assert any("Saved:" in s.value for s in at.success)
+
+    # Switching sites resets _plant_add_ledger so unit IDs never cross sites
+    with ExitStack() as stack:
+        _patch_plant(stack)
+        at = AppTest.from_file(PAGE, default_timeout=30)
+        at.run()
+        at.session_state["_plant_add_ledger"] = {
+            "site_id": 101,
+            "site_name": None,
+            "units": {(101, "Train A"): 999},
+            "points": {},
+        }
+        at.selectbox(key="plant_site_selector").select(202).run()
+        assert "_plant_add_ledger" not in at.session_state
+
+
+def test_map_deduplicates_matching_tag_and_escapes_multiline_descriptions() -> None:
+    units = [
+        {
+            "id": 310,
+            "site_id": 101,
+            "tag": "Return sludge line",
+            "name": "Return sludge line",
+            "description": None,
+            "process_unit_kind_id": 11,
+            "process_unit_kind_name": "Reactor",
+            "parent_id": None,
+            "parent_name": None,
+        }
+    ]
+    sps = {
+        101: [
+            {
+                "id": 410,
+                "name": "RAS Header",
+                "description": "Line one\n\nLine two",
+                "site_id": 101,
+                "site_name": "North WRRF",
+                "process_unit_id": 310,
+            }
+        ]
+    }
+    with ExitStack() as stack:
+        _patch_plant(stack, process_units=units, sampling_points=sps)
+        at = AppTest.from_file(PAGE, default_timeout=30).run()
+
+    assert not at.exception
+    map_md = next(m.value for m in at.markdown if "Return sludge line" in m.value)
+    assert map_md.count("Return sludge line") == 1
+    assert "Line one  Line two" in map_md or "Line one Line two" in map_md
+    assert "\n\n" not in map_md
+
+
+def test_move_and_rewire_clears_stale_preview_and_reports_partial_both_failure() -> None:
+    with ExitStack() as stack:
+        mocks = _patch_plant(
+            stack,
+            rewire_side_effect=APIError(409, "Port wiring conflict."),
+        )
+        at = AppTest.from_file(PAGE, default_timeout=30).run()
+        at.selectbox(key="plant_mr_dest_site").select(202).run()
+        at.button(key="plant_mr_preview_btn").click().run()
+        assert "1,240 stored readings" in "\n".join(m.value for m in at.markdown)
+
+        # Changing action clears the stale preview immediately
+        at.radio(key="plant_mr_action").set_value("Both").run()
+        assert "_plant_mr_preview" not in at.session_state
+
+        # Choose destination port, then submit Both where relocate succeeds and rewire fails
+        at.selectbox(key="plant_mr_dest_port_501_611").select(622).run()
+        at.button(key="plant_mr_save_btn").click().run()
+
+        mocks["relocate_equipment"].assert_called_once()
+        mocks["rewire_equipment"].assert_called_once()
+        assert any("already succeeded" in w.value for w in at.warning)
+        assert any("Port wiring conflict" in e.value for e in at.error)
+
+
+def test_target_tab_and_guest_rbac_guard() -> None:
+    # Target tab query/session handoff opens cleanly and pops _plant_target_tab
+    with ExitStack() as stack:
+        _patch_plant(stack)
+        at = AppTest.from_file(PAGE, default_timeout=30)
+        at.session_state["_plant_target_tab"] = "calibrations"
+        at.run()
+        assert not at.exception
+        assert "_plant_target_tab" not in at.session_state
+
+    # Guest user is stopped by RBAC guard without loading plant sites
+    with ExitStack() as stack:
+        mocks = _patch_plant(stack)
+        at = AppTest.from_file(PAGE, default_timeout=30)
+        at.session_state["user"] = {"user_id": 9, "role": "guest"}
+        at.run()
+        assert not at.exception
+        assert any("organization members and admins" in i.value for i in at.info)
+        mocks["list_sites_lookup"].assert_not_called()

@@ -29,6 +29,7 @@ def _patches(stack: ExitStack) -> None:
     stack.enter_context(patch(f"{MOD}.list_campaign_kinds", return_value=[]))
     stack.enter_context(patch(f"{MOD}.list_equipment_lookup", return_value=[]))
     stack.enter_context(patch(f"{MOD}.list_persons_lookup", return_value=[]))
+    stack.enter_context(patch(f"{MOD}.list_all_sampling_locations", return_value=[]))
     stack.enter_context(patch(f"{MOD}.list_sampling_points_lookup", return_value=[]))
 
 
@@ -40,8 +41,8 @@ def test_duplicate_site_names_get_unique_filter_labels():
 
         options = at.selectbox[0].options
         assert options.count("Iqaluit") == 0
-        assert "Iqaluit (#1)" in options
-        assert "Iqaluit (#7)" in options
+        assert "Iqaluit (1)" in options
+        assert "Iqaluit (2)" in options
         assert not at.exception
 
 
@@ -51,10 +52,10 @@ def test_selecting_the_right_duplicate_filters_to_its_campaign():
         at = AppTest.from_file(PAGE, default_timeout=30)
         at.run()
 
-        at.selectbox[0].set_value("Iqaluit (#7)").run()
+        at.selectbox[0].set_value("Iqaluit (2)").run()
         assert "No campaigns found" not in [w.value for w in at.info]
         assert not at.exception
 
-        at.selectbox[0].set_value("Iqaluit (#1)").run()
+        at.selectbox[0].set_value("Iqaluit (1)").run()
         assert any(w.value.startswith("No campaigns found") for w in at.info)
         assert not at.exception

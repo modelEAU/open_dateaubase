@@ -12,6 +12,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from html import escape
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 _project_root = str(Path(__file__).resolve().parents[2])
 if _project_root not in sys.path:
@@ -22,9 +23,8 @@ import streamlit as st
 from app.api_client import APIError, get_audit_logs
 from app.components.labels import ALL_LABEL
 from app.components.problems import explain
+from app.components.timezone_select import local_timezone_name
 from app.components.wording import words
-
-_LOCAL_TZ = datetime.now().astimezone().tzinfo  # type: ignore[attr-defined]
 
 _COMMON_RESOURCE_TYPES: frozenset[str] = frozenset(
     {
@@ -232,6 +232,8 @@ hdr[3].markdown("**Resource**")
 hdr[4].markdown("**Record ID**")
 st.divider()
 
+local_tz = ZoneInfo(local_timezone_name())
+
 for entry in items:
     ts: datetime | str = entry["timestamp"]
     if isinstance(ts, str):
@@ -239,7 +241,7 @@ for entry in items:
     if isinstance(ts, datetime):
         if ts.tzinfo is None:
             ts = ts.replace(tzinfo=timezone.utc)
-        ts = ts.astimezone(_LOCAL_TZ)
+        ts = ts.astimezone(local_tz)
 
     full_name = entry.get("full_name") or "—"
     email = entry.get("email") or ""
@@ -249,7 +251,7 @@ for entry in items:
     details = entry.get("details")
 
     row = st.columns([2, 2.5, 1.5, 1.8, 1.2])
-    row[0].write(ts.strftime("%Y-%m-%d %H:%M") if hasattr(ts, "strftime") else str(ts))
+    row[0].write(ts.strftime("%Y-%m-%d %H:%M %Z") if hasattr(ts, "strftime") else str(ts))
 
     row[1].write(f"**{full_name}**")
     if email:

@@ -138,23 +138,27 @@ def sidebar_for(role: str | None, platform_admin: bool = False) -> dict[str, tup
     del platform_admin
     if role == "guest":
         return {"Campaigns": (CAMPAIGN_REPORT, EQUIPMENT_REPORT, CAMPAIGN_DATA, CAMPAIGN_ACCESS)}
-    return dict(SIDEBAR)
+    if role in ("admin", "member"):
+        return dict(SIDEBAR)
+    return {}
 
 
 def hidden_for(role: str | None, platform_admin: bool = False) -> tuple[PageDef, ...]:
     """Pages an account may open via Settings or deep links that the sidebar does not list."""
     if role == "guest":
         return ()
-    pages: list[PageDef] = [
-        *(p for group in SETTINGS_GROUPS.values() for p in group),
-        *(p for group in CATALOGUE_GROUPS.values() for p in group),
-    ]
-    if role == "admin":
-        pages.append(AUDIT_LOG)
-    if platform_admin:
-        # Browse Tables shows the raw schema: it is no part of a researcher's work.
-        pages.append(BROWSE_TABLES)
-    return tuple(pages)
+    if role in ("admin", "member"):
+        pages: list[PageDef] = [
+            *(p for group in SETTINGS_GROUPS.values() for p in group),
+            *(p for group in CATALOGUE_GROUPS.values() for p in group),
+        ]
+        if role == "admin":
+            pages.append(AUDIT_LOG)
+        if platform_admin:
+            # Browse Tables shows the raw schema: it is no part of a researcher's work.
+            pages.append(BROWSE_TABLES)
+        return tuple(pages)
+    return (BROWSE_TABLES,) if platform_admin else ()
 
 
 _BY_FILE = {

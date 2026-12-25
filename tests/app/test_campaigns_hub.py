@@ -27,8 +27,12 @@ _PERSONS = [
     {"person_id": 32, "label": "Grace Hopper", "is_active": True},
 ]
 _SAMPLING_POINTS = [
-    {"sampling_point_id": 101, "label": "Influent", "site_name": "North WRRF"},
-    {"sampling_point_id": 102, "label": "Effluent", "site_name": "South Pilot"},
+    {"sampling_point_id": 101, "label": "Influent"},
+    {"sampling_point_id": 102, "label": "Effluent"},
+]
+_ALL_SAMPLING_LOCATIONS = [
+    {"id": 101, "name": "Influent", "site_id": 1, "site_name": "North WRRF"},
+    {"id": 102, "name": "Effluent", "site_id": 2, "site_name": "South Pilot"},
 ]
 _CAMPAIGNS = [
     {
@@ -126,20 +130,29 @@ _LAB_SERIES = [
 def _patch_hub(
     stack: ExitStack,
     *,
+    sites=_SITES,
+    overview=_OVERVIEW,
+    bound_channels=None,
     create_side_effect=None,
     members_side_effect=None,
+    add_channel_side_effect=None,
 ) -> dict[str, MagicMock]:
     mocks: dict[str, MagicMock] = {}
-    stack.enter_context(patch(f"{MOD}.list_sites_lookup", return_value=_SITES))
-    stack.enter_context(patch(f"{MOD}.list_campaigns", return_value=_CAMPAIGNS))
+    stack.enter_context(patch(f"{MOD}.list_sites_lookup", return_value=sites))
+    mocks["list_campaigns"] = stack.enter_context(
+        patch(f"{MOD}.list_campaigns", return_value=_CAMPAIGNS)
+    )
     stack.enter_context(patch(f"{MOD}.list_campaign_kinds", return_value=_CAMPAIGN_KINDS))
     stack.enter_context(patch(f"{MOD}.list_equipment_lookup", return_value=[]))
     stack.enter_context(patch(f"{MOD}.list_persons_lookup", return_value=_PERSONS))
     stack.enter_context(patch(f"{MOD}.list_sampling_points_lookup", return_value=_SAMPLING_POINTS))
+    stack.enter_context(
+        patch(f"{MOD}.list_all_sampling_locations", return_value=_ALL_SAMPLING_LOCATIONS)
+    )
     stack.enter_context(patch(f"{MOD}.list_deployment_traces_lookup", return_value=_TRACES))
     stack.enter_context(patch(f"{MOD}.list_analysis_series_lookup", return_value=_LAB_SERIES))
     mocks["get_campaign_overview"] = stack.enter_context(
-        patch(f"{MOD}.get_campaign_overview", return_value=_OVERVIEW)
+        patch(f"{MOD}.get_campaign_overview", return_value=overview)
     )
     stack.enter_context(
         patch(
@@ -164,8 +177,13 @@ def _patch_hub(
             ],
         )
     )
+    channels_ret = (
+        bound_channels
+        if bound_channels is not None
+        else [{"channel_id": 201, "display_name": "NH4_RAW"}]
+    )
     stack.enter_context(
-        patch(f"{MOD}.list_campaign_channels", return_value=[{"channel_id": 201, "display_name": "NH4_RAW"}])
+        patch(f"{MOD}.list_campaign_channels", return_value=channels_ret)
     )
     stack.enter_context(
         patch(f"{MOD}.list_campaign_lab_series", return_value=[{"analysis_series_id": 301, "linked": True}])
@@ -182,7 +200,11 @@ def _patch_hub(
         patch(f"{MOD}.set_campaign_sampling_point", return_value=None)
     )
     mocks["add_campaign_channel"] = stack.enter_context(
-        patch(f"{MOD}.add_campaign_channel", return_value=None)
+        patch(
+            f"{MOD}.add_campaign_channel",
+            side_effect=add_channel_side_effect,
+            return_value=None,
+        )
     )
     mocks["add_campaign_lab_series"] = stack.enter_context(
         patch(f"{MOD}.add_campaign_lab_series", return_value=None)
@@ -232,6 +254,14 @@ def test_start_campaign_requires_explicit_opt_in_for_stream_binding() -> None:
         mocks["add_campaign_channel"].assert_called_once_with(99, 201)
         mocks["add_campaign_lab_series"].assert_called_once_with(99, 301)
         assert any("Summer Tracer" in s.value for s in at.success)
+
+        # Form state and stream checkboxes were cleared on rerun (no checkbox persistence!)
+        assert at.text_input(key="camp_new_name").value == ""
+        assert "camp_new_bind_ch_201" not in at.session_state
+        assert "camp_new_bind_lab_301" not in at.session_state
+        at.multiselect(key="camp_new_places").select(101).run()
+        assert at.checkbox(key="camp_new_bind_ch_201").value is False
+        assert at.checkbox(key="camp_new_bind_lab_301").value is False
 
 
 def test_start_campaign_without_checking_streams_binds_zero_streams() -> None:
@@ -298,3 +328,90 @@ def test_campaign_workspace_summary_shows_overview_access_and_links() -> None:
         assert "Campaign Access" in all_captions_and_links
         assert "Campaign Report" in all_captions_and_links
         assert "Data" in all_captions_and_links
+
+
+def test_clean_table_plain_copy_ordinal_site_filter_and_multi_site_places() -> None:
+    dup_sites = [
+        {"site_id": 1, "name": "Iqaluit"},
+        {"site_id": 7, "name": "Iqaluit"},
+    ]
+    with ExitStack() as stack:
+        _patch_hub(stack, sites=dup_sites)
+        at = AppTest.from_file(PAGE, default_timeout=30).run()
+
+        assert not at.exception
+        # Plain-language subtitle without schema jargon
+        captions = " ".join(c.value for c in at.caption)
+        assert "CampaignSamplingLocation" not in captions
+        assert "defunct table" not in captions
+
+        # Site filter uses ordinal disambiguation, never raw DB IDs
+        filter_opts = at.selectbox[0].options
+        assert "Iqaluit (1)" in filter_opts
+        assert "Iqaluit (2)" in filter_opts
+        assert "Iqaluit (#1)" not in filter_opts
+        assert "Iqaluit (#7)" not in filter_opts
+
+        # Active & Past Campaigns table has no raw Site ids / Campaign ID / kind (id) suffixes
+        df = at.dataframe[0].value
+        assert "Site ids" not in df.columns
+        assert "Campaign ID" not in df.columns
+        row = df.to_dict("records")[0]
+        assert row["Campaign kind"] == "Experiment"
+        assert row["Sites"] == "North WRRF, South Pilot"
+        assert row["Lead"] == "Ada Lovelace"
+
+        # Multi-site places picker displays "Site · Sampling Point" via list_all_sampling_locations
+        places_widget = at.multiselect(key="camp_new_places")
+        assert places_widget.format_func(101) == "North WRRF · Influent"
+        assert places_widget.format_func(102) == "South Pilot · Effluent"
+
+
+def test_kpi_counts_explicitly_bound_sensor_channels_without_freshness_rows() -> None:
+    empty_freshness_overview = {
+        **_OVERVIEW,
+        "freshness": [],
+    }
+    with ExitStack() as stack:
+        _patch_hub(
+            stack,
+            overview=empty_freshness_overview,
+            bound_channels=[{"channel_id": 201, "display_name": "NH4_RAW"}],
+        )
+        at = AppTest.from_file(PAGE, default_timeout=30).run()
+        at.selectbox(key="camp_inspect_pick").select(50).run()
+
+        assert not at.exception
+        sensor_kpis = [m for m in at.metric if m.label == "Sensor streams"]
+        assert len(sensor_kpis) == 1
+        assert sensor_kpis[0].value == "1"
+
+
+def test_binding_403_with_service_token_explains_dev_token_and_guest_rbac_guard() -> None:
+    # Dev service token (user_id is None) hitting 403 on channel bind gets clear explanation
+    with ExitStack() as stack:
+        _patch_hub(
+            stack,
+            add_channel_side_effect=APIError(403, "Campaign admin access required."),
+        )
+        at = AppTest.from_file(PAGE, default_timeout=30)
+        at.session_state["user"] = {"user_id": None, "role": "admin"}
+        at.run()
+        at.text_input(key="camp_new_name").input("Service Token Study").run()
+        at.multiselect(key="camp_new_places").select(101).run()
+        at.checkbox(key="camp_new_bind_ch_201").check().run()
+        at.button(key="camp_new_submit").click().run()
+
+        assert not at.exception
+        assert any("development service token" in i.value for i in at.info)
+        assert any("Channel binding:" in e.value for e in at.error)
+
+    # Guest user is stopped by RBAC guard without loading campaigns
+    with ExitStack() as stack:
+        mocks = _patch_hub(stack)
+        at = AppTest.from_file(PAGE, default_timeout=30)
+        at.session_state["user"] = {"user_id": 9, "role": "guest"}
+        at.run()
+        assert not at.exception
+        assert any("organization members and admins" in i.value for i in at.info)
+        mocks["list_campaigns"].assert_not_called()

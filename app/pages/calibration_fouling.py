@@ -25,6 +25,7 @@ from app.api_client import (
     list_equipment_lookup,
     put_channel_reconstructed,
 )
+from app.auth import get_current_user, org_role
 from app.components import calibration_charts as charts
 from app.components.moments import span
 from app.components.problems import explain
@@ -180,12 +181,16 @@ def _save_reconstruction(
         st.toast(f"Saved {saved['rows_written']} values as derived channel {saved['channel_id']}.")
         st.success(
             f"Saved {saved['rows_written']} values{scope_note} as derived channel "
-            f"{saved['channel_id']} of {tag_name}. Find it in Explore's provenance panel.{left_note}"
+            f"{saved['channel_id']} of {tag_name}. Find it in Data's provenance panel.{left_note}"
         )
 
 
 def main() -> None:
     st.title("Calibration & Fouling")
+    user = get_current_user()
+    if user is not None and org_role() not in ("admin", "member"):
+        st.info("Calibration & Fouling is only available to organization members and administrators.")
+        st.stop()
     st.caption(
         "Check sensor drift, fouling bias, and signal reconstruction. "
         "To see which sensors have gone longest without a calibration, open Plant or Last Calibrations."
@@ -338,8 +343,12 @@ def main() -> None:
 
     st.subheader("Fouling bias vs days since previous cleaning")
     fouling = analysis.within(analysis.fouling_points(whole["events"]), *window)
+    fouling_opt = charts.fouling_option(fouling, analysis.fit_drift_rate(fouling), unit)
+    fouling_subtext = (fouling_opt.get("title") or {}).get("subtext")
+    if isinstance(fouling_subtext, str) and " +- " in fouling_subtext:
+        fouling_opt["title"]["subtext"] = fouling_subtext.replace(" +- ", " ± ")
     render_echarts(
-        charts.fouling_option(fouling, analysis.fit_drift_rate(fouling), unit),
+        fouling_opt,
         height=360,
         key="calfoul_fouling",
     )

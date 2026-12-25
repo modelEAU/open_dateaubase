@@ -70,6 +70,13 @@ def test_completed_setup_signs_the_admin_in():
         patch("app.auth.list_my_orgs", return_value=[]),
         patch("app.api_client.get_health", return_value={"api_version": "x"}),
         patch("app.api_client.list_campaigns", return_value=[]),
+        patch(
+            "app.api_client.list_sensors_by_last_calibration",
+            return_value={"sensors": [], "unclassified_count": 0},
+        ),
+        patch("app.api_client.get_unclassified_equipment", return_value=[]),
+        patch("app.api_client.get_unlinked_channels", return_value=[]),
+        patch("app.api_client.get_inactive_parent_references", return_value=[]),
     ):
         at = _signed_out()
         at.session_state["onboarding_dismissed"] = True  # Home's data panel would query the API
@@ -99,6 +106,13 @@ def test_setup_loads_the_demo_into_the_new_organization_only_when_asked():
             patch("app.auth.list_my_orgs", return_value=[]),
             patch("app.api_client.get_health", return_value={"api_version": "x"}),
             patch("app.api_client.list_campaigns", return_value=[]),
+            patch(
+                "app.api_client.list_sensors_by_last_calibration",
+                return_value={"sensors": [], "unclassified_count": 0},
+            ),
+            patch("app.api_client.get_unclassified_equipment", return_value=[]),
+            patch("app.api_client.get_unlinked_channels", return_value=[]),
+            patch("app.api_client.get_inactive_parent_references", return_value=[]),
         ):
             at = _signed_out()
             at.session_state["onboarding_dismissed"] = True

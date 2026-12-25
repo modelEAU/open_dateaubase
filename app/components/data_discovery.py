@@ -12,7 +12,7 @@ import io
 import math
 import re
 from collections.abc import Callable, Iterable
-from datetime import datetime, timezone
+from datetime import datetime, timezone, tzinfo
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -84,7 +84,12 @@ def _place_name(stream: dict[str, Any]) -> str:
     for field in ("sampling_point_label", "sampling_point_name", "place"):
         val = stream.get(field)
         if val:
-            return str(val).strip()
+            cleaned = str(val).strip()
+            if not cleaned:
+                continue
+            if cleaned.lower() == "point" and stream.get("sampling_point_id") is None:
+                continue
+            return cleaned
     return "No location"
 
 
@@ -302,13 +307,13 @@ def _lookup_stats(
     stats_by_key: dict[tuple[str, int], dict[str, Any]],
     kind: str,
     sid: int,
-) -> dict[str, Any]:
-    """Find stats for a stream under canonical or short kind aliases."""
+) -> dict[str, Any] | None:
+    """Find stats for a stream under canonical or short kind aliases; None if unfetched."""
     aliases = ("series", "s", "lab") if kind == "series" else ("channel", "ch", "sensor")
     for alias in aliases:
         if (alias, sid) in stats_by_key:
-            return stats_by_key[(alias, sid)] or {}
-    return {}
+            return stats_by_key[(alias, sid)]
+    return None
 
 
 def _parse_iso_utc(raw: Any) -> datetime | None:
@@ -329,13 +334,17 @@ def _parse_iso_utc(raw: Any) -> datetime | None:
     return dt.astimezone(timezone.utc)
 
 
-def _format_timestamp_short(raw: Any) -> str:
+def _format_timestamp_short(raw: Any, *, tz: ZoneInfo | tzinfo | None = None) -> str:
     dt = _parse_iso_utc(raw)
     if dt is None:
         return str(raw)[:16] if raw else ""
-    if dt.hour == 0 and dt.minute == 0 and dt.second == 0:
-        return dt.strftime("%Y-%m-%d")
-    return dt.strftime("%Y-%m-%d %H:%M")
+    target_tz = tz if tz is not None else timezone.utc
+    dt_local = dt.astimezone(target_tz)
+    tz_label = dt_local.tzname() or ""
+    suffix = f" {tz_label}" if tz_label else ""
+    if dt_local.hour == 0 and dt_local.minute == 0 and dt_local.second == 0:
+        return f"{dt_local:%Y-%m-%d}{suffix}"
+    return f"{dt_local:%b %d %H:%M}{suffix}"
 
 
 def _extract_latest_value(stats: dict[str, Any]) -> Any:
@@ -356,33 +365,44 @@ def _extract_latest_ts(stats: dict[str, Any]) -> Any:
     return None
 
 
-def _format_latest_cell(stats: dict[str, Any] | None) -> str:
+def _format_latest_cell(
+    stats: dict[str, Any] | None,
+    *,
+    tz: ZoneInfo | tzinfo | None = None,
+) -> str:
+    if stats is None:
+        return "—"
     if not stats:
         return "No data"
     val = _extract_latest_value(stats)
     ts_raw = _extract_latest_ts(stats)
-    ts_str = _format_timestamp_short(ts_raw) if ts_raw else ""
+    ts_str = _format_timestamp_short(ts_raw, tz=tz) if ts_raw else ""
     row_count = stats.get("row_count")
 
     if val is not None:
         val_str = f"{val:.4g}" if isinstance(val, (int, float)) and not isinstance(val, bool) else str(val)
-        return f"{val_str} ({ts_str})" if ts_str else val_str
+        return f"{val_str} · {ts_str}" if ts_str else val_str
     if ts_str:
         if isinstance(row_count, int) and row_count > 0:
-            return f"Last {ts_str} ({row_count:,} pts)"
-        return f"Last {ts_str}"
+            return f"{ts_str} ({row_count:,} pts)"
+        return ts_str
     return "No data"
 
 
-def _stats_sort_key(stats: dict[str, Any]) -> tuple[int, float]:
+def _stats_sort_key(stats: dict[str, Any] | None) -> tuple[int, int, float]:
+    if stats is None:
+        return (-1, -1, float("-inf"))
     dt = _parse_iso_utc(_extract_latest_ts(stats))
     has_val = 1 if _extract_latest_value(stats) is not None else 0
-    return (has_val, dt.timestamp() if dt is not None else float("-inf"))
+    has_ts = 1 if dt is not None else 0
+    return (has_val, has_ts, dt.timestamp() if dt is not None else float("-inf"))
 
 
 def build_latest_values_matrix(
     streams: list[dict[str, Any]],
     stats_by_key: dict[tuple[str, int], dict[str, Any]],
+    *,
+    tz: ZoneInfo | tzinfo | None = None,
 ) -> list[dict[str, Any]]:
     """Group streams by ``(Place, Parameter)`` with separate Lab and Sensor columns.
 
@@ -390,7 +410,10 @@ def build_latest_values_matrix(
     columns and never merged or overwritten by each other. Place and parameter names are
     preserved in full without truncation.
     """
-    grouped: dict[tuple[str, str], dict[str, list[tuple[tuple[str, int], dict[str, Any], dict[str, Any]]]]] = {}
+    grouped: dict[
+        tuple[str, str],
+        dict[str, list[tuple[tuple[str, int], dict[str, Any], dict[str, Any] | None]]],
+    ] = {}
 
     for stream in streams:
         key = stream_key(stream)
@@ -414,7 +437,7 @@ def build_latest_values_matrix(
         units: list[str] = []
         for chosen in (best_lab, best_sensor):
             if chosen is not None:
-                unit = _unit_name(chosen[1]) or str(chosen[2].get("unit") or "").strip()
+                unit = _unit_name(chosen[1]) or str((chosen[2] or {}).get("unit") or "").strip()
                 if unit and unit != "-" and unit not in units:
                     units.append(unit)
 
@@ -422,8 +445,8 @@ def build_latest_values_matrix(
             {
                 "Place": place,
                 "Parameter": param,
-                "Latest Lab": _format_latest_cell(best_lab[2]) if best_lab is not None else "—",
-                "Latest Sensor": _format_latest_cell(best_sensor[2]) if best_sensor is not None else "—",
+                "Latest Lab": _format_latest_cell(best_lab[2], tz=tz) if best_lab is not None else "—",
+                "Latest Sensor": _format_latest_cell(best_sensor[2], tz=tz) if best_sensor is not None else "—",
                 "Unit": " / ".join(units),
                 "Lab key": best_lab[0] if best_lab is not None else None,
                 "Sensor key": best_sensor[0] if best_sensor is not None else None,
@@ -438,6 +461,20 @@ def _normalize_source_label(raw: Any) -> str:
     if text in ("lab", "series", "s", "laboratory"):
         return "Lab"
     return "Sensor"
+
+
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@")
+
+
+def _neutralize_csv_cell(value: Any) -> Any:
+    """Prevent spreadsheet formula execution on string cells while keeping numbers numeric."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value
+    if not isinstance(value, str) or not value:
+        return value
+    if value[0] in ("\t", "\r") or value.lstrip(" \t\r\n").startswith(_CSV_FORMULA_PREFIXES):
+        return f"'{value}"
+    return value
 
 
 def build_quick_csv(
@@ -504,11 +541,11 @@ def build_quick_csv(
                     label,
                     {
                         "timestamp": ts_utc.astimezone(target_tz).isoformat(),
-                        "stream": label,
-                        "source": source,
-                        "value": value_out,
-                        "unit": unit,
-                        "quality": str(quality),
+                        "stream": _neutralize_csv_cell(label),
+                        "source": _neutralize_csv_cell(source),
+                        "value": _neutralize_csv_cell(value_out),
+                        "unit": _neutralize_csv_cell(unit),
+                        "quality": _neutralize_csv_cell(str(quality)),
                     },
                 )
             )
@@ -556,6 +593,7 @@ def render_discovery_bar(
     campaign_stream_ids: set[int] | None = None,
     max_stats_fetch: int = 25,
     key_prefix: str = "discovery",
+    tz: ZoneInfo | tzinfo | None = None,
 ) -> list[tuple[str, int]]:
     """Render plain-language search + Lab-vs-Sensor latest values matrix and return chosen stream keys."""
     active = active_keys or set()
@@ -601,7 +639,9 @@ def render_discovery_bar(
         for stream in matched[:max_stats_fetch]:
             key = stream_key(stream)
             if key is not None and key not in stats_by_key:
-                stats_by_key[key] = stats_fetcher(key) or {}
+                fetched = stats_fetcher(key)
+                if fetched is not None:
+                    stats_by_key[key] = fetched
 
     tab_search, tab_matrix = st.tabs(["Search measurements", "Latest values by place"])
 
@@ -616,9 +656,9 @@ def render_discovery_bar(
                 key = stream_key(stream)
                 if key is None:
                     continue
-                kind, _sid = key
-                stats = stats_by_key.get(key)
-                latest_text = _format_latest_cell(stats) if key in stats_by_key else "—"
+                kind, sid = key
+                stats = _lookup_stats(stats_by_key, kind, sid)
+                latest_text = _format_latest_cell(stats, tz=tz)
                 search_rows.append(
                     {
                         "Place": _place_name(stream),
@@ -639,7 +679,32 @@ def render_discovery_bar(
                 on_select="rerun",
                 selection_mode="multi-row",
                 key=f"{key_prefix}_search_table",
+                column_config={
+                    "Place": st.column_config.TextColumn(
+                        "Place", width=190, help="Sampling point or site where this stream is recorded."
+                    ),
+                    "Parameter": st.column_config.TextColumn(
+                        "Parameter", width=125, help="Measured parameter name."
+                    ),
+                    "Source": st.column_config.TextColumn(
+                        "Source", width=72, help="Whether values come from a Lab analysis or online Sensor."
+                    ),
+                    "Sensor / Lab": st.column_config.TextColumn(
+                        "Sensor / Lab", width=155, help="Equipment tag or laboratory producing this stream."
+                    ),
+                    "Unit": st.column_config.TextColumn(
+                        "Unit", width=72, help="Unit of measurement for this stream."
+                    ),
+                    "Latest value": st.column_config.TextColumn(
+                        "Latest value", width=215, help="Most recent scalar value and timestamp in your timezone."
+                    ),
+                },
             )
+            if stats_fetcher is not None and len(matched) > max_stats_fetch:
+                st.caption(
+                    f"Showing latest values for the first {max_stats_fetch} of {len(matched)} matches. "
+                    "Narrow your search to load others."
+                )
             selected_indices = _selected_rows_from_event(table_event)
             table_selected_keys = [row_keys[i] for i in selected_indices if 0 <= i < len(row_keys)]
 
@@ -665,7 +730,7 @@ def render_discovery_bar(
                     chosen_to_plot.extend(combined_search)
 
     with tab_matrix:
-        matrix_rows = build_latest_values_matrix(matched, stats_by_key)
+        matrix_rows = build_latest_values_matrix(matched, stats_by_key, tz=tz)
         if not matrix_rows:
             st.caption("No measurements match your search.")
         else:
@@ -677,7 +742,29 @@ def render_discovery_bar(
                 on_select="rerun",
                 selection_mode="multi-row",
                 key=f"{key_prefix}_matrix_table",
+                column_config={
+                    "Place": st.column_config.TextColumn(
+                        "Place", width=210, help="Sampling location where readings were taken."
+                    ),
+                    "Parameter": st.column_config.TextColumn(
+                        "Parameter", width=130, help="Measured parameter name."
+                    ),
+                    "Latest Lab": st.column_config.TextColumn(
+                        "Latest Lab", width=215, help="Most recent laboratory value and sample timestamp."
+                    ),
+                    "Latest Sensor": st.column_config.TextColumn(
+                        "Latest Sensor", width=215, help="Most recent sensor value and timestamp."
+                    ),
+                    "Unit": st.column_config.TextColumn(
+                        "Unit", width=78, help="Unit of measurement."
+                    ),
+                },
             )
+            if stats_fetcher is not None and len(matched) > max_stats_fetch:
+                st.caption(
+                    f"Showing latest values for the first {max_stats_fetch} of {len(matched)} matches. "
+                    "Narrow your search to load others."
+                )
             selected_matrix_indices = _selected_rows_from_event(matrix_event)
             matrix_table_keys: list[tuple[str, int]] = []
             for idx in selected_matrix_indices:

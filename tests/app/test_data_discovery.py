@@ -8,17 +8,20 @@ from contextlib import ExitStack
 from datetime import date, datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from streamlit.testing.v1 import AppTest
 
 from app.api_client import APIError
 from app.components.labels import NONE_LABEL
 from app.components.data_discovery import (
+    _format_latest_cell,
     build_latest_values_matrix,
     build_quick_csv,
     normalize_stream_catalog,
     search_streams,
 )
+from app.pages import explore
 from tests.app.explore_context import patch_empty_context, select
 
 HARNESS = str(Path(__file__).parent / "explore_harness.py")
@@ -193,8 +196,8 @@ def test_build_latest_values_matrix_separates_lab_and_sensor_at_same_place():
         if r["Place"] == "Final effluent — North polishing basin outlet weir"
         and r["Parameter"] == "NH4-N"
     )
-    assert nh4_row["Latest Lab"] == "1.72 (2026-06-15 09:30)"
-    assert nh4_row["Latest Sensor"] == "1.85 (2026-06-16 12:15)"
+    assert nh4_row["Latest Lab"] == "1.72 · Jun 15 09:30 UTC"
+    assert nh4_row["Latest Sensor"] == "1.85 · Jun 16 12:15 UTC"
     assert nh4_row["Unit"] == "mg/L"
     assert nh4_row["Lab key"] == ("series", 201)
     assert nh4_row["Sensor key"] == ("channel", 10)
@@ -205,15 +208,68 @@ def test_build_latest_values_matrix_separates_lab_and_sensor_at_same_place():
         if r["Place"] == "Final effluent — North polishing basin outlet weir"
         and r["Parameter"] == "COD"
     )
-    assert cod_eff_row["Latest Lab"] == "34.5 (2026-06-14)"
+    assert cod_eff_row["Latest Lab"] == "34.5 · 2026-06-14 UTC"
     assert cod_eff_row["Latest Sensor"] == "—"
     assert cod_eff_row["Lab key"] == ("series", 202)
     assert cod_eff_row["Sensor key"] is None
 
     do_row = next(r for r in matrix if r["Parameter"] == "DO")
     assert do_row["Latest Lab"] == "—"
-    assert "2026-06-16 12:00" in do_row["Latest Sensor"]
+    assert "Jun 16 12:00 UTC" in do_row["Latest Sensor"]
     assert "88 pts" in do_row["Latest Sensor"]
+
+
+def test_build_latest_values_matrix_local_tz_and_unfetched_vs_empty():
+    catalog = normalize_stream_catalog(
+        [
+            {
+                "channel_id": 10,
+                "sampling_point_id": 1,
+                "sampling_point_label": "Final effluent",
+                "parameter_name": "NH4-N",
+                "unit_name": "mg/L",
+            },
+            {
+                "channel_id": 11,
+                "sampling_point_id": 2,
+                "sampling_point_label": "Influent",
+                "parameter_name": "COD",
+                "unit_name": "mg/L",
+            },
+            {
+                "channel_id": 12,
+                "sampling_point_id": None,
+                "sampling_point_label": "Point ",
+                "parameter_name": "DO",
+                "unit_name": "mg/L",
+            },
+        ],
+        [],
+    )
+    stats_by_key = {
+        ("channel", 10): {
+            "latest_value": 24.5,
+            "max_timestamp": "2026-12-25T14:30:00Z",
+            "row_count": 10,
+        },
+        ("channel", 11): {
+            "latest_value": None,
+            "max_timestamp": None,
+            "row_count": 0,
+        },
+        # ("channel", 12) intentionally omitted to simulate unfetched stream (>25 cap)
+    }
+
+    toronto = ZoneInfo("America/Toronto")
+    matrix = build_latest_values_matrix(catalog, stats_by_key, tz=toronto)
+    by_param = {r["Parameter"]: r for r in matrix}
+
+    assert by_param["NH4-N"]["Latest Sensor"] == "24.5 · Dec 25 09:30 EST"
+    assert by_param["COD"]["Latest Sensor"] == "No data"
+    assert by_param["DO"]["Place"] == "No location"
+    assert by_param["DO"]["Latest Sensor"] == "—"
+    assert _format_latest_cell(None, tz=toronto) == "—"
+    assert _format_latest_cell({"row_count": 0}, tz=toronto) == "No data"
 
 
 # ---------------------------------------------------------------------------
@@ -292,6 +348,39 @@ def test_build_quick_csv_strict_window_and_local_iso_offset():
     assert winter_rows[0]["timestamp"] == "2026-01-16T08:15:00-05:00"
     assert not winter_rows[0]["timestamp"].endswith("Z")
     assert "+00:00" not in winter_rows[0]["timestamp"]
+
+
+def test_build_quick_csv_neutralizes_formula_injection_but_preserves_negative_numbers():
+    frames = [
+        {
+            "label": "=CMD|'/C calc'!A0",
+            "source": "Sensor",
+            "unit": "+mg/L",
+            "rows": [
+                {"timestamp": "2026-06-16T12:00:00Z", "value": -3.4, "quality": "@SUM(A1)"},
+                {"timestamp": "2026-06-16T12:05:00Z", "value": -5, "quality": "-2+3"},
+                {"timestamp": "2026-06-16T12:10:00Z", "value": "  =HYPERLINK()", "quality": "\tInjected"},
+                {"timestamp": "2026-06-16T12:15:00Z", "value": 4.2, "quality": "\rLeadingCR"},
+            ],
+        }
+    ]
+    blob = build_quick_csv(
+        frames,
+        start_utc=datetime(2026, 6, 16, 0, 0, 0, tzinfo=timezone.utc),
+        end_utc=datetime(2026, 6, 16, 23, 59, 59, tzinfo=timezone.utc),
+        tz_name="UTC",
+    )
+    rows = list(csv.DictReader(io.StringIO(blob.decode("utf-8"))))
+    assert len(rows) == 4
+    assert rows[0]["stream"] == "'=CMD|'/C calc'!A0"
+    assert rows[0]["unit"] == "'+mg/L"
+    assert rows[0]["value"] == "-3.4"  # negative float stays numeric
+    assert rows[0]["quality"] == "'@SUM(A1)"
+    assert rows[1]["value"] == "-5"  # negative int stays numeric
+    assert rows[1]["quality"] == "'-2+3"
+    assert rows[2]["value"] == "'  =HYPERLINK()"
+    assert rows[2]["quality"] == "'\tInjected"
+    assert rows[3]["quality"] == "'\rLeadingCR"
 
 
 # ---------------------------------------------------------------------------
@@ -548,3 +637,124 @@ def test_calibration_fouling_keeps_title_and_links_plant_and_last_calibrations()
     captions = " ".join(c.value for c in at.caption)
     assert "Plant" in captions
     assert "Last Calibrations" in captions
+
+
+def test_format_event_option_includes_equipment_and_local_tz_and_sorts_matching_first():
+    toronto = ZoneInfo("America/Toronto")
+    ev = {
+        "event_id": 101,
+        "event_kind_name": "Cleaning",
+        "equipment_identifier": "TEST_Turb-001",
+        "start_datetime": "2026-12-25T14:36:00Z",
+        "notes": "Cleaned optical window with soft brush",
+    }
+    label = explore._format_event_option(ev, tz=toronto)
+    assert label.startswith("Cleaning · TEST_Turb-001 · Dec 25 09:36 EST — ")
+    assert "101" not in label
+
+    # Sorting puts matching stream's equipment/sampling point events first and caps at 30.
+    target_stream = explore.Stream(
+        "ch",
+        10,
+        {"channel_id": 10, "equipment_id": 100, "sampling_point_id": 1},
+    )
+    events = [
+        {"event_id": i, "event_kind_name": "Note", "equipment_id": 999, "start_datetime": "2026-12-20T12:00:00Z"}
+        for i in range(1, 35)
+    ]
+    events.append(
+        {"event_id": 500, "event_kind_name": "Cleaning", "equipment_id": 100, "start_datetime": "2026-12-10T12:00:00Z"}
+    )
+    ordered = explore._ordered_operational_events(events, stream=target_stream)
+    assert len(ordered) == 30
+    assert ordered[0]["event_id"] == 500
+
+
+def test_discovery_hydrates_unit_and_site_filter_from_channels_and_locations():
+    raw_trace = {
+        "equipment_location_history_id": 10,
+        "channel_id": 10,
+        "equipment_id": 100,
+        "equipment_identifier": "ISE-NH4-EFF-01",
+        "tag_name": "NH4-EFF-SENSOR",
+        "sampling_point_id": 1,
+        "sampling_point_label": "Final effluent",
+        "parameter_id": 20,
+        "parameter_name": "NH4-N",
+        "value_kind_id": 1,
+        "valid_from": "2026-01-01T00:00:00",
+        "valid_to": None,
+    }
+    raw_series = {
+        "analysis_series_id": 201,
+        "name": "NH4-N at Final effluent",
+        "parameter_id": 20,
+        "parameter_name": "NH4-N",
+        "sampling_point_id": 1,
+        "sampling_point_label": "Final effluent",
+        "unit_name": "mg/L",
+        "value_kind_id": 1,
+        "laboratory_name": "CentrEau Lab",
+        "campaigns": [],
+    }
+    with ExitStack() as stack:
+        _patch_explore(stack)
+        stack.enter_context(patch(f"{MOD}.list_deployment_traces_lookup", return_value=[raw_trace]))
+        stack.enter_context(patch(f"{MOD}.list_analysis_series_lookup", return_value=[raw_series]))
+        stack.enter_context(
+            patch(f"{MOD}.list_channels", return_value={"items": [{"channel_id": 10, "unit_name": "mg/L"}]})
+        )
+        stack.enter_context(
+            patch(
+                f"{MOD}.list_all_sampling_locations",
+                return_value=[{"id": 1, "name": "Final effluent", "site_name": "Beauport WWTP"}],
+            )
+        )
+        at = AppTest.from_file(HARNESS).run()
+        assert not at.exception
+        # Site filter selectbox is populated from hydrated site_name
+        site_box = at.selectbox(key="discovery_site")
+        assert "Beauport WWTP" in site_box.options
+        # Search table has hydrated Sensor Unit
+        search_df = next(
+            d.value for d in at.dataframe if {"Place", "Parameter", "Source", "Unit"}.issubset(d.value.columns)
+        )
+        sensor_row = search_df[search_df["Source"] == "Sensor"].iloc[0]
+        assert sensor_row["Unit"] == "mg/L"
+
+
+def test_quick_csv_disabled_when_only_non_scalar_stream_plotted():
+    vec_trace = {**_TRACE_NH4, "channel_id": 30, "value_kind_id": 2}
+    with ExitStack() as stack:
+        _patch_explore(stack)
+        stack.enter_context(patch(f"{MOD}.list_deployment_traces_lookup", return_value=[vec_trace]))
+        stack.enter_context(patch(f"{MOD}.list_analysis_series_lookup", return_value=[]))
+        stack.enter_context(
+            patch(f"{DATA}.get_channel_timeseries", return_value={"channel_id": 30, "data": []})
+        )
+        quick_csv = stack.enter_context(patch(f"{MOD}._quick_csv_bytes"))
+
+        at = AppTest.from_file(HARNESS)
+        at.session_state["explore_active_channels"] = [30]
+        at.session_state["explore_channel_meta"] = {30: vec_trace}
+        at.session_state["explore_start"] = date(2026, 6, 16)
+        at.session_state["explore_end"] = date(2026, 6, 16)
+        at.run()
+
+        assert not at.exception
+        quick_csv.assert_not_called()
+        captions = [c.value for c in at.caption]
+        assert any("Research bundle (.zip)" in c for c in captions)
+
+
+def test_explore_rbac_guard_blocks_guest_users():
+    with ExitStack() as stack:
+        _patch_explore(stack)
+        at = AppTest.from_file(HARNESS)
+        at.session_state["user"] = {"user_id": 9, "role": "guest"}
+        at.session_state["authenticated"] = True
+        at.run()
+
+        assert not at.exception
+        assert any("members and administrators" in i.value for i in at.info)
+        assert not any("<h1>Data</h1>" in h.value for h in at.html)

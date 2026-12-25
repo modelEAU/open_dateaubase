@@ -50,15 +50,18 @@ from app.api_client import (
     get_stream_pedigree,
     get_stream_provenance,
     get_stream_story,
+    list_all_sampling_locations,
     list_analysis_series_lookup,
     list_annotation_kinds,
     list_campaigns_lookup,
+    list_channels,
     list_deployment_traces_lookup,
     list_event_kinds,
     list_events,
     list_quality_codes,
     update_annotation,
 )
+from app.auth import get_current_user
 from app.components import entity_story as story
 from app.components import explore_export as export
 from app.components import theme, workspace
@@ -1083,6 +1086,9 @@ def _observation(s: Stream, sel: dict) -> int | None:
     return points.obs[i] if points and i is not None and i < len(points.obs) else None
 
 
+_EVENT_DROPDOWN_LIMIT = 30
+
+
 def _load_operational_events() -> list[dict]:
     """Load operational events for optional annotation linking; falls back cleanly on API error."""
     cache = st.session_state.explore_lookups
@@ -1094,16 +1100,123 @@ def _load_operational_events() -> list[dict]:
     return cache["operational_events"]
 
 
-def _format_event_option(ev: dict) -> str:
+def _event_target_name(
+    ev: dict,
+    target_names: dict[str, dict[int, str]] | None = None,
+) -> str:
+    """Resolve a human-readable target name for an event without exposing raw database IDs."""
+    for attr in (
+        "equipment_identifier",
+        "equipment_name",
+        "sampling_point_name",
+        "sampling_point_label",
+        "site_name",
+        "campaign_name",
+        "target_name",
+    ):
+        val = ev.get(attr)
+        if val and str(val).strip():
+            return str(val).strip()
+    names = target_names
+    if names is None:
+        lookups = getattr(st.session_state, "explore_lookups", None)
+        if isinstance(lookups, dict):
+            names = lookups.get("event_target_names")
+    if isinstance(names, dict):
+        for attr, bucket in (
+            ("equipment_id", "equipment"),
+            ("sampling_point_id", "sampling_point"),
+            ("channel_id", "channel"),
+            ("campaign_id", "campaign"),
+        ):
+            raw_id = ev.get(attr)
+            if raw_id is not None:
+                found = names.get(bucket, {}).get(int(raw_id))
+                if found:
+                    return found
+    return ""
+
+
+def _format_event_time(raw: Any, tz: tzinfo) -> str:
+    if raw in (None, ""):
+        return ""
+    if isinstance(raw, datetime):
+        dt = raw
+    else:
+        try:
+            dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        except ValueError:
+            return str(raw)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    dt_local = dt.astimezone(tz)
+    tz_label = dt_local.tzname() or ""
+    suffix = f" {tz_label}" if tz_label else ""
+    return f"{dt_local:%b %d %H:%M}{suffix}"
+
+
+def _format_event_option(
+    ev: dict,
+    *,
+    tz: tzinfo | None = None,
+    target_names: dict[str, dict[int, str]] | None = None,
+) -> str:
     """Human-readable label for an operational event without raw database IDs."""
     kind = ev.get("event_kind_name") or "Operational event"
-    when = moment(ev.get("start_datetime")) if ev.get("start_datetime") else ""
+    target = _event_target_name(ev, target_names)
+    when = _format_event_time(ev.get("start_datetime"), tz or _tz()) if ev.get("start_datetime") else ""
     notes = _short(str(ev.get("notes") or "").strip(), 40)
-    parts = [kind]
-    if when and when != "—":
-        parts.append(when)
+    parts = [p for p in (kind, target, when) if p]
     base = " · ".join(parts)
     return f"{base} — {notes}" if notes else base
+
+
+def _ordered_operational_events(
+    events: list[dict],
+    *,
+    stream: Stream | None = None,
+    current_event_id: int | None = None,
+    limit: int = _EVENT_DROPDOWN_LIMIT,
+) -> list[dict]:
+    """Order events matching the targeted stream first and cap the dropdown list."""
+    valid = [ev for ev in events if ev.get("event_id") is not None]
+    if not valid:
+        return []
+
+    eq_ids: set[int] = set()
+    sp_ids: set[int] = set()
+    ch_id: int | None = None
+    if stream is not None:
+        if stream.kind == "ch":
+            ch_id = stream.sid
+        if stream.meta.get("equipment_id") is not None:
+            eq_ids.add(int(stream.meta["equipment_id"]))
+        if stream.meta.get("sampling_point_id") is not None:
+            sp_ids.add(int(stream.meta["sampling_point_id"]))
+        for dep in stream.meta.get("deployments") or ():
+            if dep.get("equipment_id") is not None:
+                eq_ids.add(int(dep["equipment_id"]))
+            if dep.get("sampling_point_id") is not None:
+                sp_ids.add(int(dep["sampling_point_id"]))
+
+    def _matches_stream(ev: dict) -> bool:
+        if ch_id is not None and ev.get("channel_id") == ch_id:
+            return True
+        if eq_ids and ev.get("equipment_id") in eq_ids:
+            return True
+        if sp_ids and ev.get("sampling_point_id") in sp_ids:
+            return True
+        return False
+
+    matching = [ev for ev in valid if _matches_stream(ev)]
+    others = [ev for ev in valid if not _matches_stream(ev)]
+    ordered = [*matching, *others]
+    selected = ordered[:limit]
+    if current_event_id is not None and all(ev["event_id"] != current_event_id for ev in selected):
+        current = next((ev for ev in ordered if ev["event_id"] == current_event_id), None)
+        if current is not None:
+            selected = [*selected, current]
+    return selected
 
 
 def _save(where: str, streams: list[Stream] | None, arc: tuple[str, int] | None, kind_id: int, obs: int | None) -> None:
@@ -1234,10 +1347,8 @@ def _render_annotate_form(s: Stream, streams: list[Stream], sel: dict) -> None:
     ):
         obs = None
     if on_data:
-        op_events = _load_operational_events()
-        event_by_id = {
-            ev["event_id"]: ev for ev in op_events if ev.get("event_id") is not None
-        }
+        op_events = _ordered_operational_events(_load_operational_events(), stream=s)
+        event_by_id = {ev["event_id"]: ev for ev in op_events}
         if ss.get("rec_event_id") not in event_by_id:
             ss.pop("rec_event_id", None)
         st.selectbox(
@@ -1480,12 +1591,18 @@ def _render_annotation_controls(note: dict, *, key_prefix: str) -> None:
             help="Explanation or context for this annotation.",
         )
 
-        op_events = _load_operational_events()
-        event_by_id = {
-            ev["event_id"]: ev for ev in op_events if ev.get("event_id") is not None
-        }
-        event_choices: list[int | None] = [None, *event_by_id]
         current_event_id = note.get("event_id")
+        note_stream = next(
+            (o for o in _active() if o.key == note.get("stream_key")),
+            None,
+        )
+        op_events = _ordered_operational_events(
+            _load_operational_events(),
+            stream=note_stream,
+            current_event_id=current_event_id,
+        )
+        event_by_id = {ev["event_id"]: ev for ev in op_events}
+        event_choices: list[int | None] = [None, *event_by_id]
         event_idx = event_choices.index(current_event_id) if current_event_id in event_choices else 0
         picked_event_id = st.selectbox(
             "Linked operational event (optional)",
@@ -2047,17 +2164,40 @@ def _render_export(campaigns: list[dict]) -> None:
     active = ss.explore_active_channels, ss.explore_active_series
     if ss.get("explore_export_zip") and ss.get("explore_export_signature") != _export_signature(*active):
         _invalidate_export_cache()
-    csv_bytes, tz_name = _quick_csv_bytes()
-    st.caption(
-        f"Quick CSV in {tz_name} (ISO 8601 with offset) for {ss.explore_start} to {ss.explore_end}."
-    )
-    st.download_button(
-        "Quick CSV (ISO 8601)",
-        data=csv_bytes,
-        file_name=f"dateaubase_{ss.explore_start}_{ss.explore_end}.csv",
-        mime="text/csv",
-        key="btn_quick_csv_download",
-    )
+    has_scalar = any(s.shape == VALUE_TYPE_SCALAR for s in _active())
+    tz_name = local_timezone_name()
+    start_utc = datetime.fromisoformat(_local_to_utc_iso(ss.explore_start))
+    end_utc = datetime.fromisoformat(_local_to_utc_iso(ss.explore_end, end_of_day=True))
+    try:
+        display_tz: tzinfo = ZoneInfo(tz_name)
+    except Exception:  # noqa: BLE001
+        display_tz = timezone.utc
+    start_local_day = start_utc.astimezone(display_tz).date()
+    end_local_day = end_utc.astimezone(display_tz).date()
+    if has_scalar:
+        csv_bytes, tz_name = _quick_csv_bytes()
+        st.caption(
+            f"Quick CSV in {tz_name} (ISO 8601 with offset) for {start_local_day} to {end_local_day}."
+        )
+        st.download_button(
+            "Quick CSV (ISO 8601)",
+            data=csv_bytes,
+            file_name=f"dateaubase_{start_local_day}_{end_local_day}.csv",
+            mime="text/csv",
+            key="btn_quick_csv_download",
+        )
+    else:
+        st.caption(
+            "Quick CSV exports scalar streams only. Use Research bundle (.zip) below for vector, matrix, or image streams."
+        )
+        st.download_button(
+            "Quick CSV (ISO 8601)",
+            data=b"",
+            file_name=f"dateaubase_{start_local_day}_{end_local_day}.csv",
+            mime="text/csv",
+            key="btn_quick_csv_download",
+            disabled=True,
+        )
     st.divider()
     st.caption(
         f"Research bundle: all {len(active[0]) + len(active[1])} stream(s) from {ss.explore_start} to "
@@ -2120,6 +2260,7 @@ def _notes(streams: list[Stream]) -> list[dict]:
                 annotation_id=a["annotation_id"],
                 kind_id=kind.get("id"),
                 event_id=a.get("event_id"),
+                stream_key=s.key,
                 raw_title=title or "",
                 raw_comment=comment or "")
         for equipment, name in _equipment(s).items():
@@ -2215,11 +2356,111 @@ def _render_canvas(drawn: list[Stream], names: dict[str, tuple[str, str]]) -> No
     )
 
 
+def _hydrate_discovery_metadata(
+    traces: list[dict], series: list[dict]
+) -> tuple[list[dict], list[dict]]:
+    """Populate unit_name on sensor traces and site_name on traces + lab series for discovery."""
+    needs_units = any(
+        row.get("channel_id") is not None and not (row.get("unit_name") or row.get("unit"))
+        for row in traces
+    )
+    needs_sites = any(
+        row.get("sampling_point_id") is not None and not row.get("site_name")
+        for row in (*traces, *series)
+    )
+    unit_by_channel: dict[int, str] = {}
+    if needs_units:
+        try:
+            raw_channels = _lookup("discovery_channels", lambda: list_channels(page_size=1000))
+        except (APIError, TypeError, AttributeError):
+            raw_channels = []
+        items = raw_channels.get("items", []) if isinstance(raw_channels, dict) else (raw_channels or [])
+        for ch in items:
+            cid = ch.get("channel_id")
+            unit = ch.get("unit_name") or ch.get("unit_symbol")
+            if cid is not None and unit:
+                unit_by_channel[int(cid)] = str(unit).strip()
+
+    site_by_sp: dict[int, str] = {}
+    if needs_sites:
+        try:
+            raw_locs = _lookup("discovery_sampling_locations", list_all_sampling_locations)
+        except (APIError, TypeError, AttributeError):
+            raw_locs = []
+        for loc in raw_locs or []:
+            sp_id = (
+                loc.get("sampling_point_id")
+                if loc.get("sampling_point_id") is not None
+                else loc.get("id")
+            )
+            site = loc.get("site_name")
+            if sp_id is not None and site:
+                site_by_sp[int(sp_id)] = str(site).strip()
+
+    if not unit_by_channel and not site_by_sp:
+        return traces, series
+
+    hydrated_traces: list[dict] = []
+    for row in traces:
+        updates: dict[str, Any] = {}
+        cid = row.get("channel_id")
+        if cid is not None and not (row.get("unit_name") or row.get("unit")):
+            if int(cid) in unit_by_channel:
+                updates["unit_name"] = unit_by_channel[int(cid)]
+        sp_id = row.get("sampling_point_id")
+        if sp_id is not None and not row.get("site_name"):
+            if int(sp_id) in site_by_sp:
+                updates["site_name"] = site_by_sp[int(sp_id)]
+        hydrated_traces.append({**row, **updates} if updates else row)
+
+    hydrated_series: list[dict] = []
+    for row in series:
+        sp_id = row.get("sampling_point_id")
+        if sp_id is not None and not row.get("site_name") and int(sp_id) in site_by_sp:
+            hydrated_series.append({**row, "site_name": site_by_sp[int(sp_id)]})
+        else:
+            hydrated_series.append(row)
+
+    return hydrated_traces, hydrated_series
+
+
+def _seed_event_target_names(
+    traces: list[dict], series: list[dict], campaigns: list[dict]
+) -> None:
+    """Cache target ID -> display label maps from already-loaded lookups for event dropdown labels."""
+    eq_map: dict[int, str] = {}
+    sp_map: dict[int, str] = {}
+    ch_map: dict[int, str] = {}
+    camp_map: dict[int, str] = {}
+    for row in traces:
+        if row.get("equipment_id") is not None and row.get("equipment_identifier"):
+            eq_map[int(row["equipment_id"])] = str(row["equipment_identifier"]).strip()
+        if row.get("sampling_point_id") is not None and row.get("sampling_point_label"):
+            sp_map[int(row["sampling_point_id"])] = str(row["sampling_point_label"]).strip()
+        if row.get("channel_id") is not None:
+            label = row.get("tag_name") or row.get("parameter_name")
+            if label:
+                ch_map[int(row["channel_id"])] = str(label).strip()
+    for row in series:
+        if row.get("sampling_point_id") is not None and row.get("sampling_point_label"):
+            sp_map.setdefault(int(row["sampling_point_id"]), str(row["sampling_point_label"]).strip())
+    for camp in campaigns:
+        if camp.get("campaign_id") is not None and camp.get("name"):
+            camp_map[int(camp["campaign_id"])] = str(camp["name"]).strip()
+    st.session_state.explore_lookups["event_target_names"] = {
+        "equipment": eq_map,
+        "sampling_point": sp_map,
+        "channel": ch_map,
+        "campaign": camp_map,
+    }
+
+
 def _render_page_body(
     traces: list[dict], series: list[dict], campaigns: list[dict],
     load_error: str | None = None, campaigns_failed: bool = False,
 ) -> None:
     ss = st.session_state
+    _seed_event_target_names(traces, series, campaigns)
     streams = _settle([*_streams("ch", traces), *_streams("s", series)])
     names = _names(streams)
     scalars = [s for s in streams if s.shape == VALUE_TYPE_SCALAR]
@@ -2237,6 +2478,9 @@ def _render_page_body(
                     scoped_traces, scoped_series = _scope_to_campaign(
                         traces, series, ss.explore_campaign_filter_id
                     )
+                    scoped_traces, scoped_series = _hydrate_discovery_metadata(
+                        scoped_traces, scoped_series
+                    )
                     catalog = normalize_stream_catalog(scoped_traces, scoped_series)
                     raw_by_key = {
                         (item["kind"], item["stream_id"]): item["raw"] for item in catalog
@@ -2252,6 +2496,7 @@ def _render_page_body(
                         catalog,
                         stats_fetcher=_fetch_discovery_stats,
                         active_keys={s.trace for s in streams},
+                        tz=_tz(),
                     )
                     if picked:
                         for kind, sid in picked:
@@ -2322,6 +2567,14 @@ def _render_page_body(
 
 def main() -> None:
     st.set_page_config(initial_sidebar_state="collapsed")
+    user = get_current_user()
+    if (
+        user is not None
+        and not user.get("is_platform_admin")
+        and user.get("role") not in ("admin", "member")
+    ):
+        st.info("Data explorer is available to organization members and administrators.")
+        st.stop()
     _init_state()
     _keep_drafts()
     workspace.page_css()

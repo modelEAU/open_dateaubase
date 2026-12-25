@@ -14,6 +14,7 @@ from __future__ import annotations
 import sys
 from datetime import datetime, time, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 _project_root = str(Path(__file__).resolve().parent.parent.parent)
 if _project_root not in sys.path:
@@ -45,7 +46,7 @@ from app.api_client import (
     list_sampling_points_lookup,
     list_units_lookup,
 )
-from app.auth import current_person_id
+from app.auth import current_person_id, get_current_user, org_role
 from app.components.ingest_common import (
     auto_series_name,
     bottle_of_row,
@@ -69,12 +70,110 @@ from app.components.ingest_common import (
 )
 from app.components.kind_select import select_or_none
 from app.components.labels import NONE_LABEL
-from app.components.moments import moment
 from app.components.param_unit import unit_select
 from app.components.problems import explain
 from app.components.schema_registry import describe, max_length
 from app.components.timezone_select import local_now, local_timezone_name, timezone_selector
 from app.navigation import page
+
+
+def _ordinal_labels(items: list[tuple[int, str]]) -> dict[int, str]:
+    """Map IDs to unique display labels using (1), (2), ... only when names collide."""
+    counts: dict[str, int] = {}
+    for _, label in items:
+        counts[label] = counts.get(label, 0) + 1
+    seen: dict[str, int] = {}
+    labels: dict[int, str] = {}
+    for item_id, label in items:
+        if counts[label] == 1:
+            labels[item_id] = label
+        else:
+            seen[label] = seen.get(label, 0) + 1
+            labels[item_id] = f"{label} ({seen[label]})"
+    return labels
+
+
+def _active_timezone_name() -> str:
+    return str(st.session_state.get("ar_tz") or local_timezone_name())
+
+
+def _format_local_timestamp(value: object, tz_name: str) -> str:
+    """Format an ISO timestamp or datetime in ``tz_name`` with explicit zone label."""
+    if value in (None, ""):
+        return "—"
+    try:
+        ts = (
+            value
+            if isinstance(value, datetime)
+            else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        )
+    except ValueError:
+        return str(value)
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    local_ts = ts.astimezone(ZoneInfo(tz_name))
+    return f"{local_ts:%Y-%m-%d %H:%M %Z}"
+
+
+def _default_sample_time(tz_name: str) -> datetime:
+    """Current wall-clock time in ``tz_name`` truncated to minute precision."""
+    return (
+        datetime.now(timezone.utc)
+        .astimezone(ZoneInfo(tz_name))
+        .replace(tzinfo=None, second=0, microsecond=0)
+    )
+
+
+def _ordered_grid_dtypes(value_cols: dict[str, dict]) -> dict[str, str]:
+    """Place Sample label, Sample time, and measurement columns ahead of optional metadata."""
+    base = grid_dtypes(value_cols)
+    priority = [
+        "sample_label",
+        "start",
+        *value_cols.keys(),
+        "sample_kind",
+        "sample_material",
+        "end",
+        "collection_kind",
+        "equipment",
+        "quality_code",
+        "notes",
+    ]
+    ordered: dict[str, str] = {}
+    for col in priority:
+        if col in base:
+            ordered[col] = base[col]
+    for col, dt in base.items():
+        if col not in ordered:
+            ordered[col] = dt
+    return ordered
+
+
+def _proposed_defaults_with_series_fallback(
+    latest_session: dict | None, series: list[dict] | None
+) -> dict[str, int | None]:
+    """Propose session metadata, also extracting laboratory from pinned/image-only panel series."""
+    proposed = proposed_session_defaults(latest_session, series)
+    if proposed.get("laboratory_id") is None and series:
+        unpinned = [s for s in series if s.get("laboratory_id") is None]
+        if not unpinned or all(s.get("value_kind_id") == 4 for s in series):
+            counts: dict[int, int] = {}
+            for s in series:
+                lid = s.get("laboratory_id")
+                if lid is not None:
+                    counts[int(lid)] = counts.get(int(lid), 0) + 1
+            if counts:
+                proposed["laboratory_id"] = max(counts, key=counts.__getitem__)
+    return proposed
+
+
+def _clear_grid_and_image_state() -> None:
+    """Drop all unsaved grid rows and uploaded picture widget state."""
+    for key in list(st.session_state.keys()):
+        key_str = str(key)
+        if key_str.startswith(("ar_grid_", "ar_img_")):
+            del st.session_state[key]
+    st.session_state["ar_upload_gen"] = int(st.session_state.get("ar_upload_gen", 0)) + 1
 
 
 def _load_lookups() -> dict:
@@ -129,14 +228,12 @@ def _load_lookups() -> dict:
     all_eq_label_to_id = {label: eid for eid, label in all_eq_id_to_label.items()}
     lab_name_to_id = {lab["name"]: lab["laboratory_id"] for lab in laboratories}
     lab_id_to_name = {lab["laboratory_id"]: lab["name"] for lab in laboratories}
-    proc_id_to_name = unique_labels(
-        {p["procedure_id"]: p["procedure_name"] for p in procedures},
-        lambda pid: f"({pid})",
+    proc_id_to_name = _ordinal_labels(
+        [(p["procedure_id"], p["procedure_name"]) for p in procedures]
     )
     proc_name_to_id = {label: pid for pid, label in proc_id_to_name.items()}
-    person_id_to_label = unique_labels(
-        {p["person_id"]: p["label"] for p in persons},
-        lambda pid: f"({pid})",
+    person_id_to_label = _ordinal_labels(
+        [(p["person_id"], p["label"]) for p in persons]
     )
     person_label_to_id = {label: pid for pid, label in person_id_to_label.items()}
 
@@ -199,10 +296,67 @@ def _new_session(default_person_id: int | None) -> dict:
 
 
 def _reset_session(default_person_id: int | None) -> None:
+    next_gen = int(st.session_state.get("ar_upload_gen", 0)) + 1
     st.session_state["ar_session"] = _new_session(default_person_id)
     for key in list(st.session_state.keys()):
         if str(key).startswith("ar_") and key != "ar_session":
             del st.session_state[key]
+    st.session_state["ar_upload_gen"] = next_gen
+
+
+def _refresh_after_save(sess: dict, lk: dict) -> None:
+    """Keep the active sheet/series ready for the next batch with fresh grids and refreshed history."""
+    _clear_grid_and_image_state()
+    now = local_now()
+    sess["datetime"] = now.astimezone(timezone.utc)
+    sess["typed_date"] = now.date()
+    sess["typed_time"] = time(now.hour, now.minute)
+    sess["analysis_datetime"] = now.astimezone(timezone.utc)
+    sess["analysis_edited"] = False
+    sess["description"] = ""
+    st.session_state.pop("ar_exp_desc", None)
+    st.session_state.pop("ar_exp_date", None)
+    st.session_state.pop("ar_exp_time", None)
+
+    panel_id = sess.get("selected_panel_id")
+    if sess.get("mode") == "panel" and panel_id is not None:
+        panel_name = next(
+            (p["name"] for p in lk["panels"] if p["lab_panel_id"] == panel_id),
+            None,
+        )
+        try:
+            detail = get_lab_panel(panel_id)
+            sess["series"] = list(detail.get("series", []))
+            sess["default_sample_collection_kind_id"] = detail.get("default_sample_collection_kind_id")
+            sess["default_sample_equipment_id"] = detail.get("default_sample_equipment_id")
+            sess["default_sample_kind_id"] = detail.get("default_sample_kind_id")
+            sess["default_sample_material_kind_id"] = detail.get("default_sample_material_kind_id")
+            if detail.get("last_entered_at"):
+                sess["panel_last_entered_at"] = detail["last_entered_at"]
+            panel_name = detail.get("name") or panel_name
+        except APIError:
+            pass
+        latest_session: dict | None = st.session_state.get("ar_latest_session")
+        try:
+            history = list_lab_panel_sessions(panel_id, limit=1, offset=0)
+            sessions = history.get("sessions") or []
+            if sessions:
+                latest_session = sessions[0]
+        except APIError:
+            pass
+        st.session_state["ar_latest_session"] = latest_session
+        if latest_session is not None and latest_session.get("experiment_datetime"):
+            sess["panel_last_entered_at"] = latest_session["experiment_datetime"]
+        elif not sess.get("panel_last_entered_at"):
+            sess["panel_last_entered_at"] = sess["datetime"].isoformat()
+        _seed_defaults(
+            sess,
+            _proposed_defaults_with_series_fallback(latest_session, sess.get("series")),
+            lk,
+        )
+        if panel_name:
+            sess["name"] = f"{panel_name} — {now.strftime('%Y-%m-%d')}"
+            st.session_state["ar_exp_name"] = sess["name"]
 
 
 def _seed_defaults(sess: dict, proposed: dict[str, int | None], lk: dict) -> None:
@@ -275,16 +429,21 @@ def _render_sheet_or_series_picker(sess: dict, lk: dict) -> dict | None:
         camp_opts = [{"id": None, "label": NONE_LABEL}] + [
             {"id": c["campaign_id"], "label": c["name"]} for c in lk["campaigns"]
         ]
+        prev_camp_id = sess.get("campaign_id")
         sel_camp = st.selectbox(
             "Campaign",
             options=[o["label"] for o in camp_opts],
-            index=next((i for i, o in enumerate(camp_opts) if o["id"] == sess.get("campaign_id")), 0),
+            index=next((i for i, o in enumerate(camp_opts) if o["id"] == prev_camp_id), 0),
             key="ar_campaign",
             help=describe("LabExperiment", "campaign_id"),
         )
-        sess["campaign_id"] = next((o["id"] for o in camp_opts if o["label"] == sel_camp), None)
+        new_camp_id = next((o["id"] for o in camp_opts if o["label"] == sel_camp), None)
+        if new_camp_id != prev_camp_id:
+            sess["campaign_id"] = new_camp_id
+            st.rerun()
 
     latest_session: dict | None = st.session_state.get("ar_latest_session")
+    active_tz = _active_timezone_name()
     with col_pick:
         if new_mode == "panel":
             panels = lk["panels"]
@@ -295,9 +454,12 @@ def _render_sheet_or_series_picker(sess: dict, lk: dict) -> dict | None:
                 }
                 for p in panels
             ]
+            panel_labels = [o["label"] for o in panel_opts]
+            if st.session_state.get("ar_panel_select") not in panel_labels:
+                st.session_state.pop("ar_panel_select", None)
             sel_panel = st.selectbox(
                 "Lab sheet",
-                options=[o["label"] for o in panel_opts],
+                options=panel_labels,
                 index=next(
                     (i for i, o in enumerate(panel_opts) if o["id"] == sess.get("selected_panel_id")),
                     0,
@@ -319,6 +481,7 @@ def _render_sheet_or_series_picker(sess: dict, lk: dict) -> dict | None:
             panel_meta = next((p for p in panels if p["lab_panel_id"] == panel_id), None) if panel_id else None
 
             if panel_id and panel_id != sess.get("selected_panel_id"):
+                _clear_grid_and_image_state()
                 sess["selected_panel_id"] = panel_id
                 sess["template_id"] = panel_id
                 try:
@@ -342,18 +505,23 @@ def _render_sheet_or_series_picker(sess: dict, lk: dict) -> dict | None:
                 st.session_state["ar_latest_session"] = latest_session
                 if sess.get("panel_last_entered_at") is None and latest_session is not None:
                     sess["panel_last_entered_at"] = latest_session.get("experiment_datetime")
-                _seed_defaults(sess, proposed_session_defaults(latest_session, sess.get("series")), lk)
+                _seed_defaults(
+                    sess,
+                    _proposed_defaults_with_series_fallback(latest_session, sess.get("series")),
+                    lk,
+                )
                 panel_name = panel_meta["name"] if panel_meta else "Lab sheet"
                 sess["name"] = f"{panel_name} — {local_now().strftime('%Y-%m-%d')}"
                 st.session_state["ar_exp_name"] = sess["name"]
             elif panel_id is None and sess.get("selected_panel_id") is not None:
+                _clear_grid_and_image_state()
                 sess["selected_panel_id"] = None
                 sess["template_id"] = None
                 sess["panel_last_entered_at"] = None
                 sess["series"] = []
                 latest_session = None
                 st.session_state.pop("ar_latest_session", None)
-                _seed_defaults(sess, proposed_session_defaults(None), lk)
+                _seed_defaults(sess, _proposed_defaults_with_series_fallback(None, None), lk)
 
             if panel_id is not None:
                 last_entered = (
@@ -362,17 +530,18 @@ def _render_sheet_or_series_picker(sess: dict, lk: dict) -> dict | None:
                     or (latest_session.get("experiment_datetime") if latest_session else None)
                 )
                 if last_entered:
-                    st.caption(f"Last entered: **{moment(last_entered)}**")
+                    st.caption(f"Last entered: **{_format_local_timestamp(last_entered, active_tz)}**")
                 else:
                     st.caption("Never entered yet.")
         else:
             if prev_mode == "panel" and sess.get("selected_panel_id") is not None:
+                _clear_grid_and_image_state()
                 sess["selected_panel_id"] = None
                 sess["template_id"] = None
                 sess["panel_last_entered_at"] = None
                 latest_session = None
                 st.session_state.pop("ar_latest_session", None)
-                _seed_defaults(sess, proposed_session_defaults(None), lk)
+                _seed_defaults(sess, _proposed_defaults_with_series_fallback(None, None), lk)
             _render_quick_series_picker(sess, lk)
 
     return latest_session if sess["mode"] == "panel" and sess.get("template_id") else None
@@ -496,7 +665,7 @@ def _render_quick_series_picker(sess: dict, lk: dict) -> None:
 
 
 def _render_lab_details_expander(sess: dict, lk: dict) -> None:
-    st.caption(_details_summary(sess, lk))
+    summary_slot = st.empty()
     with st.expander(
         "Lab details (laboratory, procedure, analyst, instrument, timezone)",
         expanded=False,
@@ -597,7 +766,7 @@ def _render_lab_details_expander(sess: dict, lk: dict) -> None:
             )
         with col_by:
             person_opts = [{"id": None, "label": NONE_LABEL}] + [
-                {"id": p["person_id"], "label": p["label"]} for p in lk["persons"]
+                {"id": pid, "label": label} for pid, label in lk["person_id_to_label"].items()
             ]
             sel_by = st.selectbox(
                 "Recorded by",
@@ -626,6 +795,7 @@ def _render_lab_details_expander(sess: dict, lk: dict) -> None:
             key="ar_exp_desc",
             help="Optional remarks about this lab session.",
         )
+    summary_slot.caption(_details_summary(sess, lk))
 
 
 def _render_sp_grid(sess: dict, sp_id: int, series_list: list[dict], lk: dict) -> pd.DataFrame:
@@ -636,21 +806,6 @@ def _render_sp_grid(sess: dict, sp_id: int, series_list: list[dict], lk: dict) -
     rows_key = f"ar_grid_rows_{sp_id}"
     ids_key = f"ar_grid_ids_{sp_id}"
     next_key = f"ar_grid_next_{sp_id}"
-
-    dtypes = grid_dtypes(value_cols)
-    col_sig = tuple(dtypes)
-    if st.session_state.get(sig_key) != col_sig:
-        typed = st.session_state.get(rows_key)
-        if typed is None:
-            typed = st.session_state.get(seed_key, pd.DataFrame())
-        st.session_state[seed_key] = coerce_grid_df(typed, dtypes)
-        st.session_state[sig_key] = col_sig
-        st.session_state.pop(editor_key, None)
-        st.session_state[ids_key] = []
-    seed: pd.DataFrame = st.session_state[seed_key]
-    st.session_state[next_key] = max(
-        st.session_state.get(next_key, 0), *(int(label) + 1 for label in seed.index), 0
-    )
 
     default_ck_label = next(
         (
@@ -685,6 +840,36 @@ def _render_sp_grid(sess: dict, sp_id: int, series_list: list[dict], lk: dict) -
         ),
         None,
     )
+    default_start = _default_sample_time(_active_timezone_name())
+
+    dtypes = _ordered_grid_dtypes(value_cols)
+    col_sig = tuple(dtypes)
+    if st.session_state.get(sig_key) != col_sig:
+        typed = st.session_state.get(rows_key)
+        if typed is None:
+            typed = st.session_state.get(seed_key)
+        if typed is None or (isinstance(typed, pd.DataFrame) and typed.empty):
+            typed = pd.DataFrame(
+                [
+                    {
+                        "sample_label": None,
+                        "start": default_start,
+                        "sample_kind": default_sk_label,
+                        "sample_material": default_material_label,
+                        "end": pd.NaT,
+                        "collection_kind": default_ck_label,
+                        "equipment": default_eq_label,
+                    }
+                ]
+            )
+        st.session_state[seed_key] = coerce_grid_df(typed, dtypes)
+        st.session_state[sig_key] = col_sig
+        st.session_state.pop(editor_key, None)
+        st.session_state[ids_key] = []
+    seed: pd.DataFrame = st.session_state[seed_key]
+    st.session_state[next_key] = max(
+        st.session_state.get(next_key, 0), *(int(label) + 1 for label in seed.index), 0
+    )
 
     replicate_slot = st.container()
     grid_config: dict = {
@@ -692,6 +877,11 @@ def _render_sp_grid(sess: dict, sp_id: int, series_list: list[dict], lk: dict) -
             "Sample label",
             max_chars=max_length("Sample", "identifier"),
             help="Bottle or tube label from your bench notes. Reuse the same label on another row for a replicate.",
+        ),
+        "start": st.column_config.DatetimeColumn(
+            "Sample time *",
+            default=default_start,
+            help=describe("Sample", "sample_date_time_start"),
         ),
         "sample_kind": st.column_config.SelectboxColumn(
             "Sample kind",
@@ -704,10 +894,6 @@ def _render_sp_grid(sess: dict, sp_id: int, series_list: list[dict], lk: dict) -
             options=[m.get("name", "") for m in lk["material_kinds"]],
             default=default_material_label,
             help=describe("Sample", "sample_material_kind_id"),
-        ),
-        "start": st.column_config.DatetimeColumn(
-            "Sample time *",
-            help=describe("Sample", "sample_date_time_start"),
         ),
         "end": st.column_config.DatetimeColumn(
             "End time",
@@ -752,6 +938,7 @@ def _render_sp_grid(sess: dict, sp_id: int, series_list: list[dict], lk: dict) -
     edited = st.data_editor(
         seed,
         column_config=grid_config,
+        column_order=list(dtypes.keys()),
         width="stretch",
         num_rows="dynamic",
         hide_index=True,
@@ -791,8 +978,11 @@ def _render_sp_grid(sess: dict, sp_id: int, series_list: list[dict], lk: dict) -
 def _render_previous_panel(
     latest_session: dict, sp_id: int, series_list: list[dict], lk: dict
 ) -> None:
+    active_tz = _active_timezone_name()
     with st.container(border=True):
-        st.markdown(f"**Previous entry** — {moment(latest_session.get('experiment_datetime'))}")
+        st.markdown(
+            f"**Previous entry** — {_format_local_timestamp(latest_session.get('experiment_datetime'), active_tz)}"
+        )
         summary = format_session_metadata_summary(latest_session)
         if summary:
             st.caption(summary)
@@ -805,6 +995,16 @@ def _render_previous_panel(
             lk["units"],
         )
         if not prev_df.empty:
+            if "Sampled" in prev_df.columns:
+                prev_df = prev_df.copy()
+                prev_df["Sampled"] = prev_df["Sampled"].map(
+                    lambda val: _format_local_timestamp(
+                        val[:-4].replace(" ", "T") + "+00:00"
+                        if isinstance(val, str) and val.endswith(" UTC")
+                        else val,
+                        active_tz,
+                    )
+                )
             st.dataframe(prev_df, width="stretch", hide_index=True)
         else:
             st.caption("No values recorded at this place in the previous entry.")
@@ -820,6 +1020,7 @@ def _render_pictures(
     st.subheader("Microscope & bench pictures")
     st.caption("Attach pictures to a bottle from the grid above or to a recorded sample. Original filenames are kept in the picture notes.")
     remembered: dict[tuple, tuple] = st.session_state.setdefault("ar_img_targets", {})
+    upload_gen = int(st.session_state.get("ar_upload_gen", 0))
     chosen: list[dict] = []
 
     for series_item in img_series:
@@ -837,7 +1038,7 @@ def _render_pictures(
             "Upload microscope or bench pictures",
             type=["jpg", "jpeg", "png", "tif", "tiff", "bmp"],
             accept_multiple_files=True,
-            key=f"ar_img_upload_{series_id}",
+            key=f"ar_img_upload_{series_id}_{upload_gen}",
             help="Attach images to a bottle in this session; original filenames are kept in the picture note.",
         )
         if not uploaded:
@@ -877,6 +1078,12 @@ def _render_pictures(
                     key=widget_key,
                     help="Choose which bottle this picture belongs to.",
                 )
+                pic_note = st.text_input(
+                    "Magnification / notes (optional)",
+                    key=f"ar_img_note_{series_id}_{uploaded_file.file_id}",
+                    placeholder="e.g. 40x brightfield",
+                    help="Optional magnification or bench notes saved with this picture.",
+                )
             if picked is None:
                 remembered.pop(slot, None)
             else:
@@ -889,6 +1096,7 @@ def _render_pictures(
                     "content": uploaded_file.getvalue(),
                     "row_uid": picked[1] if picked and picked[0] == "row" else None,
                     "sample_id": picked[1] if picked and picked[0] == "sample" else None,
+                    "notes": pic_note.strip() or None,
                 }
             )
     return chosen
@@ -903,7 +1111,7 @@ def _submit_lab_entry(
     samples, measurements, picture_items, errors = build_grid_samples_and_measurements(
         sess,
         grid_state,
-        tz_name=st.session_state.get("ar_tz") or local_timezone_name(),
+        tz_name=_active_timezone_name(),
         ck_label_to_id=lk["ck_label_to_id"],
         sk_name_to_id=lk["sk_name_to_id"],
         mk_name_to_id=lk["mk_name_to_id"],
@@ -921,8 +1129,10 @@ def _submit_lab_entry(
 
     for pic_item, uploaded in zip(picture_items, pictures):
         file_note = f"Original file: {uploaded['file_name']}"
-        existing_note = pic_item.get("notes")
-        pic_item["notes"] = f"{existing_note} · {file_note}" if existing_note else file_note
+        user_note = (uploaded.get("notes") or "").strip()
+        combined = f"{file_note} — {user_note}" if user_note else file_note
+        existing_note = (pic_item.get("notes") or "").strip()
+        pic_item["notes"] = f"{existing_note} · {combined}" if existing_note else combined
 
     payload = build_lab_ingest_payload(
         sess, measurements, samples=samples, pictures=picture_items
@@ -942,15 +1152,19 @@ def _submit_lab_entry(
         msg = f"Saved {rows_written} observation(s) and {pic_count} picture(s)."
     else:
         msg = f"Saved {rows_written} observation(s)."
-    _reset_session(lk["default_person_id"])
+    st.session_state["_ar_post_save_refresh"] = True
     st.session_state["_ar_feedback"] = msg
     st.rerun()
 
 
 def _render_lab_tab(lk: dict) -> None:
+    if st.session_state.pop("_ar_pending_reset", False):
+        _reset_session(lk["default_person_id"])
     if "ar_session" not in st.session_state:
         st.session_state["ar_session"] = _new_session(lk["default_person_id"])
     sess = st.session_state["ar_session"]
+    if st.session_state.pop("_ar_post_save_refresh", False):
+        _refresh_after_save(sess, lk)
 
     if feedback := st.session_state.pop("_ar_feedback", None):
         st.success(feedback)
@@ -998,7 +1212,7 @@ def _render_lab_tab(lk: dict) -> None:
             _submit_lab_entry(sess, grid_state, pictures, lk)
     with col_clear:
         if st.button("Reset", width="stretch", key="ar_reset_btn"):
-            _reset_session(lk["default_person_id"])
+            st.session_state["_ar_pending_reset"] = True
             st.rerun()
     with col_full:
         st.page_link(
@@ -1044,6 +1258,10 @@ def _render_spectral_tab() -> None:
 
 def main() -> None:
     st.title("Add Results")
+    user = get_current_user()
+    if user is not None and org_role() not in ("admin", "member"):
+        st.info("Add Results is only available to organization members and administrators.")
+        st.stop()
     st.caption(
         "Three ways to record data: enter routine lab sheets and bench pictures directly, "
         "import Excel or CSV spreadsheets, or upload spectra, matrices, and sensor files."

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import sys
+import time
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,6 +20,7 @@ import streamlit as st
 
 from app import api_client
 from app.api_client import APIError
+from app.auth import get_current_user, org_role
 from app.components import theme
 from app.components.kind_select import kind_caption, kind_options
 from app.components.labels import NONE_LABEL
@@ -37,6 +39,9 @@ _NO_CAMPAIGN_LABEL = "No campaign"
 _NEVER_CALIBRATED = "Never calibrated in this app"
 _NOT_RECORDED = "Not recorded"
 _SHARED_CONNECTION_NOTE = "A calibration on a shared connection could not be tied to one sensor"
+_TOPO_CACHE_TTL_SECONDS = 15.0
+_READING_EVENT_KINDS = frozenset({"calibration", "validation", "cleaning"})
+_REFERENCE_REQUIRED_EVENT_KINDS = frozenset({"calibration", "validation"})
 
 _ADD_GRID_COLUMNS = [
     "Process Unit",
@@ -131,7 +136,14 @@ _PLANT_MAP_STYLE = """
 
 
 def _esc(value: object) -> str:
-    return html.escape(str(value)) if value is not None else ""
+    if value is None:
+        return ""
+    cleaned = " ".join(str(value).splitlines())
+    return html.escape(cleaned)
+
+
+def _safe_tag(text: object) -> str:
+    return theme.tag(" ".join(str(text).splitlines()))
 
 
 def _unique_labels(items: list[dict], id_key: str, label_fn) -> dict[int, str]:
@@ -247,12 +259,14 @@ def _render_unit_node_html(
     sensors_by_sp: dict[int, list[dict]],
 ) -> str:
     uid = int(node["_uid"])
-    name = _esc(node.get("name") or "Unnamed unit")
+    raw_name = str(node.get("name") or "Unnamed unit")
+    name = _esc(raw_name)
     tags_html = ""
-    if node.get("tag"):
-        tags_html += theme.tag(str(node["tag"]))
+    raw_tag = str(node.get("tag") or "").strip()
+    if raw_tag and raw_tag.lower() != raw_name.strip().lower():
+        tags_html += _safe_tag(raw_tag)
     if node.get("process_unit_kind_name"):
-        tags_html += theme.tag(str(node["process_unit_kind_name"]))
+        tags_html += _safe_tag(str(node["process_unit_kind_name"]))
 
     parts = [
         "<div class='deau-plant-unit'>",
@@ -301,7 +315,7 @@ def render_where_sensors_sit_html(
         _PLANT_MAP_STYLE,
         "<div class='deau-plant-box'>",
         f"<div class='deau-plant-hdr'><span class='deau-plant-title'>{_esc(site_name)}</span>"
-        f"{theme.tag('Site')}</div>",
+        f"{_safe_tag('Site')}</div>",
     ]
 
     if not forest and not unassigned_sps:
@@ -342,17 +356,17 @@ def render_cables_html(
         parts.append("<div class='deau-plant-box'>")
         parts.append(
             f"<div class='deau-plant-hdr'><span class='deau-plant-title'>{das_name}</span>"
-            f"{theme.tag('Logger')}</div>"
+            f"{_safe_tag('Logger')}</div>"
         )
         for iface in group["interfaces"]:
             si_id = int(iface["signal_interface_id"])
             si_name = _esc(iface.get("name") or "Unnamed interface")
             model_bits = [b for b in (iface.get("manufacturer"), iface.get("model")) if b]
-            model_tag = theme.tag(" ".join(model_bits)) if model_bits else ""
+            model_tag = _safe_tag(" ".join(model_bits)) if model_bits else ""
             parts.append("<div class='deau-plant-unit'>")
             parts.append(
                 f"<div class='deau-plant-hdr'><span class='deau-plant-title'>{si_name}</span>"
-                f"{theme.tag('Interface')}{model_tag}</div>"
+                f"{_safe_tag('Interface')}{model_tag}</div>"
             )
 
             ports = ports_by_si.get(si_id, [])
@@ -388,7 +402,7 @@ def _render_port_slot_html(
     channel_tags: list[str],
 ) -> str:
     mux_tag = (
-        theme.tag(f"{len(wired_sensors)} sensors shared")
+        _safe_tag(f"{len(wired_sensors)} sensors shared")
         if len(wired_sensors) > 1
         else ""
     )
@@ -692,7 +706,7 @@ def _load_site_topology(
             )
         ]
     else:
-        visible_interfaces = list(interfaces)
+        visible_interfaces = []
 
     visible_si_ids = {int(i["signal_interface_id"]) for i in visible_interfaces}
     channels_by_si_port: dict[tuple[int, int | None], list[str]] = {}
@@ -749,6 +763,40 @@ def _load_site_topology(
         "channels_by_si_port": channels_by_si_port,
         "channels": channels,
     }
+
+
+def _bump_topology_cache() -> None:
+    st.session_state["_plant_cache_bust"] = int(st.session_state.get("_plant_cache_bust", 0)) + 1
+    st.session_state.pop("_plant_topo_cache", None)
+    try:
+        api_client.clear_lookup_caches()
+    except Exception:
+        pass
+
+
+def _token_fingerprint() -> str:
+    token = st.session_state.get("access_token") or ""
+    user = st.session_state.get("user") or {}
+    return f"{hash(token)}:{user.get('org_id')}:{user.get('user_id')}"
+
+
+def _get_site_topology(site_id: int, equipment_lookup: list[dict]) -> dict[str, Any]:
+    """Return site topology cached briefly in session state per site, bust counter, and auth."""
+    bust = int(st.session_state.get("_plant_cache_bust", 0))
+    cache_key = (int(site_id), bust, _token_fingerprint())
+    cache: dict[tuple[int, int, str], tuple[float, dict[str, Any]]] = st.session_state.setdefault(
+        "_plant_topo_cache", {}
+    )
+    now = time.monotonic()
+    entry = cache.get(cache_key)
+    if entry is not None:
+        ts, cached_topo = entry
+        if (now - ts) < _TOPO_CACHE_TTL_SECONDS:
+            return cached_topo
+    topo = _load_site_topology(int(site_id), equipment_lookup)
+    cache.clear()
+    cache[cache_key] = (now, topo)
+    return topo
 
 
 # ---------------------------------------------------------------------------
@@ -826,11 +874,6 @@ def _render_move_rewire_panel(
     )
     if selected_eq_id is None:
         return
-
-    # Clear previous preview when switching sensors.
-    if st.session_state.get("_plant_mr_preview_eq") != selected_eq_id:
-        st.session_state.pop("_plant_mr_preview", None)
-        st.session_state["_plant_mr_preview_eq"] = selected_eq_id
 
     now_iso = datetime.now(timezone.utc).isoformat()
     try:
@@ -1050,6 +1093,19 @@ def _render_move_rewire_panel(
             errs.append("Choose an event kind or uncheck the event option.")
         return errs
 
+    preview_sig = (
+        selected_eq_id,
+        action,
+        dest_sp_id if do_move else None,
+        dest_si_id if do_rewire else None,
+        dest_port_id if do_rewire else None,
+        when_mode,
+        eff_utc.isoformat() if when_mode == "Another time" else None,
+    )
+    if st.session_state.get("_plant_mr_preview_sig") != preview_sig:
+        st.session_state.pop("_plant_mr_preview", None)
+        st.session_state["_plant_mr_preview_sig"] = preview_sig
+
     btn_row = st.container(horizontal=True)
     with btn_row:
         preview_clicked = st.button("Preview impact", key="plant_mr_preview_btn")
@@ -1097,6 +1153,7 @@ def _render_move_rewire_panel(
                 "curves": [],
             }
 
+        relocated = False
         try:
             if do_move and dest_sp_id is not None:
                 relocate_body: dict[str, Any] = {
@@ -1111,6 +1168,7 @@ def _render_move_rewire_panel(
                     relocate_body["event"] = event_payload
                     event_payload = None
                 api_client.relocate_equipment(selected_eq_id, relocate_body)
+                relocated = True
 
             if do_rewire and dest_si_id is not None:
                 rewire_body: dict[str, Any] = {
@@ -1125,12 +1183,20 @@ def _render_move_rewire_panel(
                     rewire_body["event"] = event_payload
                 api_client.rewire_equipment(selected_eq_id, rewire_body)
         except APIError as exc:
+            if relocated:
+                _bump_topology_cache()
+                st.warning(
+                    f"Relocation for {eq_labels[selected_eq_id]} already succeeded, "
+                    "but the rewire failed. Switch the change type to 'Rewire to another "
+                    "interface / port' to retry only the rewire."
+                )
             st.error(explain(exc, action="saved"))
             return
 
         st.session_state.pop("_plant_mr_preview", None)
-        st.success(f"Saved change for {eq_labels[selected_eq_id]}.")
-        st.toast("Sensor change saved.")
+        _bump_topology_cache()
+        st.session_state["_plant_flash"] = f"Saved change for {eq_labels[selected_eq_id]}."
+        st.rerun()
 
 
 def _load_event_targets(
@@ -1181,7 +1247,12 @@ def _load_event_targets(
         labels = _unique_labels(
             units,
             "id",
-            lambda u: f"{u['name']} ({u['tag']})" if u.get("tag") else u.get("name", "Process unit"),
+            lambda u: (
+                f"{u['name']} ({u['tag']})"
+                if u.get("tag")
+                and str(u["tag"]).strip().lower() != str(u.get("name") or "").strip().lower()
+                else u.get("name", "Process unit")
+            ),
         )
         site_unit = next(
             (int(u["id"]) for u in topology["process_units"] if u.get("id") in labels),
@@ -1275,6 +1346,7 @@ def _render_site_event_panel(
         st.info(f"No {chosen_target_kind.lower()} records available yet.")
 
     event_kind_id: int | None = None
+    event_kind_name = ""
     if event_kinds:
         ek_opts = kind_options(event_kinds, "event_kind_id")
         ek_labels = [o["label"] for o in ek_opts]
@@ -1286,8 +1358,27 @@ def _render_site_event_panel(
         )
         kind_caption(ek_opts, chosen_ek)
         event_kind_id = resolve_id(chosen_ek, ek_opts)
+        if event_kind_id is not None:
+            matched_ek = next(
+                (
+                    k
+                    for k in event_kinds
+                    if (
+                        k.get("event_kind_id")
+                        if k.get("event_kind_id") is not None
+                        else k.get("id")
+                    )
+                    == event_kind_id
+                ),
+                None,
+            )
+            event_kind_name = str((matched_ek or {}).get("name") or "")
     else:
         st.warning("No event kinds available.")
+
+    ek_name_lower = event_kind_name.strip().lower()
+    supports_readings = ek_name_lower in _READING_EVENT_KINDS
+    requires_reference = ek_name_lower in _REFERENCE_REQUIRED_EVENT_KINDS
 
     when_mode = st.radio(
         "When did it happen?",
@@ -1323,7 +1414,7 @@ def _render_site_event_panel(
             )
         start_utc = datetime.combine(start_d, start_t, tzinfo=tz).astimezone(timezone.utc)
     else:
-        start_utc = datetime.now(timezone.utc)
+        start_utc = datetime.now(timezone.utc).replace(second=0, microsecond=0)
         tz = now_local.tzinfo if isinstance(now_local.tzinfo, ZoneInfo) else ZoneInfo("UTC")
 
     has_end = st.checkbox(
@@ -1362,14 +1453,27 @@ def _render_site_event_panel(
         help=describe("Event", "notes"),
     )
 
-    # Optional collapsible calibration readings when targeting a sensor or channel.
+    # Optional collapsible calibration readings when targeting a sensor or channel
+    # on Calibration, Validation, or Cleaning events.
     cal_channel_id: int | None = None
+    cal_channel_meta: dict[str, Any] | None = None
     as_found_val: float | None = None
     as_left_val: float | None = None
-    if arc_field in ("equipment_id", "channel_id") and target_id is not None:
+    ref_source: str = "Standard bottle"
+    ref_lot: str = ""
+    ref_val: float | None = None
+    ref_sp_id: int | None = None
+
+    if arc_field in ("equipment_id", "channel_id") and target_id is not None and supports_readings:
+        channels_by_id = {
+            int(c["channel_id"]): c
+            for c in topology["channels"]
+            if c.get("channel_id") is not None
+        }
         with st.expander("Calibration readings (optional)", expanded=False):
             if arc_field == "channel_id":
                 cal_channel_id = target_id
+                cal_channel_meta = channels_by_id.get(int(target_id))
             else:
                 eq_channels = [
                     c
@@ -1396,6 +1500,11 @@ def _render_site_event_panel(
                         key=f"plant_ev_cal_ch_{target_id}",
                         help="Select the sensor channel whose as-found / as-left values were read.",
                     )
+                    if cal_channel_id is not None:
+                        cal_channel_meta = next(
+                            (c for c in eq_channels if int(c["channel_id"]) == int(cal_channel_id)),
+                            channels_by_id.get(int(cal_channel_id)),
+                        )
                 else:
                     st.caption("No channels are linked to this sensor yet.")
 
@@ -1418,6 +1527,96 @@ def _render_site_event_panel(
                         help="Sensor reading after cleaning or adjustment (optional).",
                     )
 
+                if requires_reference:
+                    ref_source = st.radio(
+                        "Reference source",
+                        ["Standard bottle", "Field meter / lab check"],
+                        horizontal=True,
+                        key="plant_ev_ref_source",
+                        help="Calibration and validation readings require a reference standard or field/lab check.",
+                    )
+                    if ref_source == "Standard bottle":
+                        rb1, rb2 = st.columns(2)
+                        with rb1:
+                            ref_lot = st.text_input(
+                                "Bottle lot",
+                                key="plant_ev_ref_lot",
+                                help="Lot number of the calibration standard bottle.",
+                            )
+                        with rb2:
+                            ref_val = st.number_input(
+                                "Certified value",
+                                value=None,
+                                format="%.4f",
+                                key="plant_ev_ref_certified_val",
+                                help="Certified concentration or value of the standard bottle in the channel's unit.",
+                            )
+                    else:
+                        try:
+                            ref_sps = api_client.list_all_sampling_locations()
+                        except APIError:
+                            ref_sps = list(topology["sampling_points"])
+                        ref_sp_labels = _unique_labels(
+                            ref_sps,
+                            "id",
+                            lambda sp: (
+                                f"{sp['site_name']} · {sp['name']}"
+                                if sp.get("site_name")
+                                else sp.get("name", "Sampling point")
+                            ),
+                        )
+                        default_ref_sp: int | None = None
+                        if arc_field == "equipment_id":
+                            sensor_row = next(
+                                (
+                                    s
+                                    for s in topology["site_sensors"]
+                                    if int(s["equipment_id"]) == int(target_id)
+                                ),
+                                None,
+                            )
+                            if sensor_row and sensor_row.get("sampling_point_id") in ref_sp_labels:
+                                default_ref_sp = int(sensor_row["sampling_point_id"])
+                        if default_ref_sp is None:
+                            default_ref_sp = next(
+                                (
+                                    int(sp["id"])
+                                    for sp in topology["sampling_points"]
+                                    if int(sp["id"]) in ref_sp_labels
+                                ),
+                                next(iter(ref_sp_labels), None),
+                            )
+                        rm1, rm2 = st.columns(2)
+                        with rm1:
+                            if ref_sp_labels:
+                                ref_sp_ids = list(ref_sp_labels)
+                                ref_sp_idx = (
+                                    ref_sp_ids.index(default_ref_sp)
+                                    if default_ref_sp in ref_sp_ids
+                                    else 0
+                                )
+                                ref_sp_id = st.selectbox(
+                                    "Sampling point",
+                                    options=ref_sp_ids,
+                                    index=ref_sp_idx,
+                                    format_func=lambda sid: ref_sp_labels[sid],
+                                    key="plant_ev_ref_sp",
+                                    help="Sampling point where the reference meter or lab check was taken.",
+                                )
+                            else:
+                                st.caption("No sampling points available for reference checks.")
+                        with rm2:
+                            ref_val = st.number_input(
+                                "Reference value",
+                                value=None,
+                                format="%.4f",
+                                key="plant_ev_ref_meter_val",
+                                help="Value reported by the field meter or laboratory check in the channel's unit.",
+                            )
+
+            st.caption("Need a multi-point calibration curve or lab sample lookup?")
+            render_page_link("pages/events.py", label="Open full Events & Calibration Curves")
+
     if st.button("Record event", type="primary", key="plant_ev_submit"):
         if event_kind_id is None or target_id is None:
             st.error("Event kind and target are required.")
@@ -1425,7 +1624,7 @@ def _render_site_event_panel(
         if end_utc is not None and end_utc < start_utc:
             st.error("End time must be at or after start time.")
             return
-        if as_left_val is not None and as_found_val is None:
+        if supports_readings and as_left_val is not None and as_found_val is None:
             st.error("Enter an as-found reading before recording an as-left reading.")
             return
 
@@ -1441,13 +1640,63 @@ def _render_site_event_panel(
             event_body["notes"] = notes.strip()
 
         readings: list[dict[str, Any]] = []
-        if cal_channel_id is not None and as_found_val is not None:
+        if supports_readings and cal_channel_id is not None and as_found_val is not None:
             reading: dict[str, Any] = {
                 "channel_id": int(cal_channel_id),
                 "as_found_value": float(as_found_val),
             }
             if as_left_val is not None:
                 reading["as_left_value"] = float(as_left_val)
+
+            if requires_reference:
+                ch_info = cal_channel_meta
+                if (
+                    ch_info is None
+                    or ch_info.get("parameter_id") is None
+                    or ch_info.get("unit_id") is None
+                ):
+                    try:
+                        fetched = api_client.get_channel(int(cal_channel_id))
+                        if isinstance(fetched, dict):
+                            ch_info = fetched
+                    except APIError:
+                        pass
+                param_id = (ch_info or {}).get("parameter_id")
+                unit_id = (ch_info or {}).get("unit_id")
+                if param_id is None or unit_id is None:
+                    st.error(
+                        "This channel is missing a configured parameter or unit, so a "
+                        "calibration reference cannot be recorded here."
+                    )
+                    return
+                if ref_source == "Standard bottle":
+                    trimmed_lot = ref_lot.strip()
+                    if not trimmed_lot:
+                        st.error("Enter the standard bottle lot before saving this calibration reading.")
+                        return
+                    if ref_val is None:
+                        st.error("Enter the certified value for the standard bottle.")
+                        return
+                    reading["reference"] = {
+                        "parameter_id": int(param_id),
+                        "unit_id": int(unit_id),
+                        "value": float(ref_val),
+                        "lot": trimmed_lot,
+                    }
+                else:
+                    if ref_sp_id is None:
+                        st.error("Choose a sampling point for the field meter / lab check.")
+                        return
+                    if ref_val is None:
+                        st.error("Enter the reference value for the field meter / lab check.")
+                        return
+                    reading["reference"] = {
+                        "parameter_id": int(param_id),
+                        "unit_id": int(unit_id),
+                        "value": float(ref_val),
+                        "sampling_point_id": int(ref_sp_id),
+                    }
+
             readings.append(reading)
 
         try:
@@ -1456,8 +1705,18 @@ def _render_site_event_panel(
             st.error(explain(exc, action="recorded"))
             return
 
-        st.success("Event recorded.")
-        st.toast("Event recorded.")
+        for key in (
+            "plant_ev_notes",
+            "plant_ev_as_found",
+            "plant_ev_as_left",
+            "plant_ev_ref_lot",
+            "plant_ev_ref_certified_val",
+            "plant_ev_ref_meter_val",
+        ):
+            st.session_state.pop(key, None)
+        _bump_topology_cache()
+        st.session_state["_plant_flash"] = "Event recorded."
+        st.rerun()
 
 
 def _render_map_and_cables_tab(
@@ -1557,6 +1816,17 @@ def _render_add_to_plant_tab(
     )
 
     creating_site = mode == "Create a new site"
+    ledger_scope = (
+        mode,
+        int(current_site["site_id"]) if (not creating_site and current_site is not None) else None,
+    )
+    if st.session_state.get("_plant_add_ledger_scope") != ledger_scope:
+        st.session_state.pop("_plant_add_ledger", None)
+        st.session_state["_plant_add_ledger_scope"] = ledger_scope
+
+    for prev_err in st.session_state.pop("_plant_add_errors", []):
+        st.error(prev_err)
+
     new_site_name = ""
     new_site_kind_id: int | None = None
     new_site_city = ""
@@ -1590,6 +1860,11 @@ def _render_add_to_plant_tab(
             )
     elif current_site is not None:
         st.caption(f"Adding process units and sampling points to **{current_site['name']}**.")
+        if org_role() != "admin":
+            st.caption(
+                "Note: adding sampling points to a site owned by someone else requires site "
+                "ownership or organization admin access."
+            )
 
     pu_kind_opts = kind_options(pu_kinds, "process_unit_kind_id")
     pu_kind_labels = [o["label"] for o in pu_kind_opts]
@@ -1755,7 +2030,9 @@ def _render_add_to_plant_tab(
         unit_id_by_name: dict[str, int] = {
             u["name"]: int(u["id"]) for u in base_units if u.get("name") and u.get("id") is not None
         }
-        unit_id_by_name.update(ledger.get("units", {}))
+        for u_key, u_val in ledger.get("units", {}).items():
+            if isinstance(u_key, tuple) and len(u_key) == 2 and u_key[0] == target_site_id:
+                unit_id_by_name[str(u_key[1])] = int(u_val)
         used_tags = {str(u["tag"]) for u in base_units if u.get("tag")}
 
         for unit_name in _topological_unit_order(new_unit_specs):
@@ -1779,7 +2056,7 @@ def _render_add_to_plant_tab(
                     raw_uid if raw_uid is not None else created_unit["process_unit_id"]
                 )
                 unit_id_by_name[unit_name] = uid
-                ledger["units"][unit_name] = uid
+                ledger["units"][(target_site_id, unit_name)] = uid
                 created_summary.append(f"Process unit: {unit_name}")
             except APIError as exc:
                 errors.append(f"Process unit '{unit_name}': {explain(exc, action='created')}")
@@ -1787,6 +2064,8 @@ def _render_add_to_plant_tab(
         # 3. Create sampling points linked to their resolved process unit ID.
         for pspec in new_point_specs:
             sp_name = pspec["name"]
+            if not creating_site and sp_name in existing_point_names:
+                continue
             point_key = (target_site_id, sp_name)
             if point_key in ledger["points"]:
                 continue
@@ -1813,21 +2092,29 @@ def _render_add_to_plant_tab(
                 errors.append(f"Sampling point '{sp_name}': {explain(exc, action='created')}")
 
         if errors:
+            if created_summary:
+                _bump_topology_cache()
+                st.session_state["_plant_add_errors"] = errors
+                st.session_state["_plant_flash"] = (
+                    "Saved so far: "
+                    + ", ".join(created_summary)
+                    + ". Fix the errors below and click Save to plant again."
+                )
+                st.rerun()
             for err in errors:
                 st.error(err)
-            if created_summary:
-                st.info("Saved so far: " + ", ".join(created_summary) + ". Fix the error above and click Save to plant again.")
             return
 
         # Clear grid and retry ledger only once everything succeeded.
         for key in [k for k in st.session_state if k.startswith("plant_add_items_")]:
             del st.session_state[key]
         st.session_state.pop("_plant_add_ledger", None)
+        _bump_topology_cache()
         if created_summary:
-            st.success("Saved: " + ", ".join(created_summary) + ".")
+            st.session_state["_plant_flash"] = "Saved: " + ", ".join(created_summary) + "."
         else:
-            st.success("Plant updated.")
-        st.toast("Plant updated.")
+            st.session_state["_plant_flash"] = "Plant updated."
+        st.rerun()
 
 
 # ---------------------------------------------------------------------------
@@ -1835,12 +2122,15 @@ def _render_add_to_plant_tab(
 # ---------------------------------------------------------------------------
 
 
-def _calibration_row(sensor: dict) -> dict:
+def _calibration_row(sensor: dict, *, include_site: bool = True) -> dict:
     calibrated = sensor.get("last_calibration_at") is not None
+    sp_name = sensor.get("sampling_point_name") or "—"
+    site_name = sensor.get("site_name")
+    place = f"{site_name} · {sp_name}" if (include_site and site_name) else sp_name
     return {
         "Sensor": sensor["identifier"],
         "Model": sensor.get("model_name") or "—",
-        "Place": f"{sensor['site_name']} · {sensor['sampling_point_name']}",
+        "Place": place,
         "Last calibration": moment(sensor["last_calibration_at"]) if calibrated else _NEVER_CALIBRATED,
         "Time since": elapsed(sensor.get("age_days")),
         "Done by": (sensor.get("performed_by_name") or _NOT_RECORDED) if calibrated else "—",
@@ -1881,9 +2171,29 @@ def _render_last_calibrations_tab(selected_site_id: int | None) -> None:
     sensors = listing.get("sensors") or []
     if sensors:
         st.dataframe(
-            pd.DataFrame([_calibration_row(s) for s in sensors]),
+            pd.DataFrame([_calibration_row(s, include_site=all_sites) for s in sensors]),
             width="stretch",
             hide_index=True,
+            column_config={
+                "Sensor": st.column_config.TextColumn("Sensor", width=110, help="Installed sensor identifier."),
+                "Model": st.column_config.TextColumn("Model", width=110, help="Equipment model name."),
+                "Place": st.column_config.TextColumn("Place", width=150, help="Current sampling location."),
+                "Last calibration": st.column_config.TextColumn(
+                    "Last calibration", width=150, help="Timestamp of the latest recorded calibration event."
+                ),
+                "Time since": st.column_config.TextColumn(
+                    "Time since", width=90, help="Elapsed time since the last recorded calibration."
+                ),
+                "Done by": st.column_config.TextColumn(
+                    "Done by", width=110, help="Person who recorded or performed the calibration."
+                ),
+                "Recorded on": st.column_config.TextColumn(
+                    "Recorded on", width=115, help="Whether the calibration was recorded on the sensor or a channel."
+                ),
+                "Note": st.column_config.TextColumn(
+                    "Note", width=170, help="Notes attached to the calibration or shared wiring."
+                ),
+            },
         )
     else:
         st.info("No active installed sensors match.")
@@ -1897,11 +2207,19 @@ def _render_last_calibrations_tab(selected_site_id: int | None) -> None:
 
 
 def main() -> None:
+    if get_current_user() is not None and org_role() not in ("admin", "member"):
+        st.info("Plant management is available to organization members and admins.")
+        st.stop()
+
     st.title("Plant")
     st.caption(
         "Inspect where sensors sit and what they plug into, move or rewire equipment, "
         "log site events, add plant structure, and review recent calibrations."
     )
+
+    if flash := st.session_state.pop("_plant_flash", None):
+        st.success(flash)
+        st.toast(flash)
 
     try:
         sites = api_client.list_sites_lookup()
@@ -1939,7 +2257,7 @@ def main() -> None:
     except APIError:
         equipment_lookup = []
 
-    topology = _load_site_topology(int(selected_site_id), equipment_lookup)
+    topology = _get_site_topology(int(selected_site_id), equipment_lookup)
 
     with m1:
         st.metric("Process units", len(topology["process_units"]))
@@ -1949,14 +2267,15 @@ def main() -> None:
         st.metric("Installed sensors", len(topology["site_sensors"]))
     with m4:
         n_loggers = len(topology["das_groups"])
-        st.metric(
-            "Signal interfaces",
-            len(topology["visible_interfaces"]),
-            delta=f"{n_loggers} logger{'s' if n_loggers != 1 else ''}",
-            delta_color="off",
-        )
+        st.metric("Signal interfaces", len(topology["visible_interfaces"]))
+        st.caption(f"{n_loggers} logger{'s' if n_loggers != 1 else ''}")
 
-    tab_map, tab_add, tab_cal = st.tabs(["Map & Cables", "Add to the plant", "Last Calibrations"])
+    target_tab = st.session_state.pop("_plant_target_tab", None) or st.query_params.get("tab")
+    default_tab = "Last Calibrations" if target_tab == "calibrations" else "Map & Cables"
+    tab_map, tab_add, tab_cal = st.tabs(
+        ["Map & Cables", "Add to the plant", "Last Calibrations"],
+        default=default_tab,
+    )
 
     with tab_map:
         _render_map_and_cables_tab(

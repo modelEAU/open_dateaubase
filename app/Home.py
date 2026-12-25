@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import html
 import sys
+from datetime import date, datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 _project_root = str(Path(__file__).resolve().parent.parent)
 if _project_root not in sys.path:
@@ -22,6 +24,9 @@ from app.api_client import (
     APIError,
     get_campaign_overview,
     get_health,
+    get_inactive_parent_references,
+    get_unclassified_equipment,
+    get_unlinked_channels,
     list_campaigns,
     list_sensors_by_last_calibration,
 )
@@ -32,6 +37,7 @@ from app.components import theme
 from app.components.moments import day, elapsed, moment, span
 from app.components.problems import explain
 from app.components.recording import STAGE_ACTIONS, age_state, next_action, stages
+from app.components.timezone_select import local_timezone_name
 from app.config import settings
 from app.navigation import (
     CAMPAIGN_ACCESS,
@@ -57,10 +63,56 @@ _EVERYDAY_SURFACES = (
     "settings.py",
 )
 _TOP_ACTIONS = (
-    ("Add results", "add_results.py"),
+    ("Add Results", "add_results.py"),
     ("Open Plant", "plant.py"),
     ("Explore Data", "explore.py"),
 )
+
+
+def _format_local_moment(value: object, tz_name: str | None = None) -> str:
+    """Format a timestamp in the user's browser timezone with an explicit zone label."""
+    if value in (None, ""):
+        return "—"
+    try:
+        ts = (
+            value
+            if isinstance(value, datetime)
+            else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        )
+    except ValueError:
+        return str(value)
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    local_ts = ts.astimezone(ZoneInfo(tz_name or local_timezone_name()))
+    return f"{local_ts:%Y-%m-%d %H:%M %Z}"
+
+
+def _is_active_campaign(campaign: dict, now: datetime | None = None) -> bool:
+    """True when a campaign has no end date or ends at or after ``now``."""
+    raw_end = campaign.get("end_date")
+    if raw_end in (None, ""):
+        return True
+    ref = now or datetime.now(timezone.utc)
+    if isinstance(raw_end, datetime):
+        end_dt = raw_end if raw_end.tzinfo is not None else raw_end.replace(tzinfo=timezone.utc)
+        return end_dt >= ref
+    if isinstance(raw_end, date):
+        return raw_end >= ref.date()
+    text = str(raw_end).strip()
+    if not text:
+        return True
+    if len(text) == 10:
+        try:
+            return date.fromisoformat(text) >= ref.date()
+        except ValueError:
+            return False
+    try:
+        end_dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if end_dt.tzinfo is None:
+        end_dt = end_dt.replace(tzinfo=timezone.utc)
+    return end_dt >= ref
 
 
 def _esc(v) -> str:
@@ -110,6 +162,7 @@ def _oldest_calibrations_panel(cal_listing: dict | None) -> None:
         return
 
     st.markdown("### Oldest sensor calibrations")
+    tz_name = local_timezone_name()
     body = []
     for sensor in sensors:
         calibrated = sensor.get("last_calibration_at") is not None
@@ -118,7 +171,11 @@ def _oldest_calibrations_panel(cal_listing: dict | None) -> None:
             for part in (sensor.get("site_name"), sensor.get("sampling_point_name"))
             if part
         ) or "—"
-        last_cal = moment(sensor.get("last_calibration_at")) if calibrated else _NEVER_CALIBRATED
+        last_cal = (
+            _format_local_moment(sensor.get("last_calibration_at"), tz_name)
+            if calibrated
+            else _NEVER_CALIBRATED
+        )
         since = elapsed(sensor.get("age_days"))
         body.append(
             f"<tr><td>{_esc(sensor.get('identifier') or '—')}</td>"
@@ -135,19 +192,66 @@ def _oldest_calibrations_panel(cal_listing: dict | None) -> None:
     links = st.container(horizontal=True)
     with links:
         plant = page("plant.py")
-        cals = page("sensor_calibrations.py")
         st.page_link(plant.path, label=plant.title, icon=plant.icon)
-        st.page_link(cals.path, label=cals.title, icon=cals.icon)
+        if st.button(
+            "Last Calibrations",
+            icon=":material/event_available:",
+            type="tertiary",
+            key="home_last_calibrations_btn",
+        ):
+            st.session_state["_plant_target_tab"] = "calibrations"
+            st.switch_page(plant.path, query_params={"tab": "calibrations"})
 
 
-def _quick_doors(cal_listing: dict | None) -> None:
-    """Direct doors into the everyday surfaces plus a quiet structural check link."""
+def _load_data_health_counts(cal_listing: dict | None) -> dict[str, int]:
+    """Load structural warning counts from Data Health endpoints, failing soft on outage."""
     unclassified = int((cal_listing or {}).get("unclassified_count") or 0)
-    if unclassified > 0:
-        st.markdown('<div class="deau-apparatus">Structural check</div>', unsafe_allow_html=True)
-        st.caption(
-            f"{unclassified} installed active equipment item(s) missing a model classification."
+    try:
+        unclassified_rows = get_unclassified_equipment()
+        if isinstance(unclassified_rows, list):
+            unclassified = max(unclassified, len(unclassified_rows))
+    except (APIError, AttributeError, TypeError):
+        pass
+
+    unlinked = 0
+    try:
+        unlinked_rows = get_unlinked_channels()
+        if isinstance(unlinked_rows, list):
+            unlinked = len(unlinked_rows)
+    except (APIError, AttributeError, TypeError):
+        pass
+
+    inactive_parents = 0
+    try:
+        inactive_rows = get_inactive_parent_references()
+        if isinstance(inactive_rows, list):
+            inactive_parents = len(inactive_rows)
+    except (APIError, AttributeError, TypeError):
+        pass
+
+    return {
+        "unclassified": unclassified,
+        "unlinked": unlinked,
+        "inactive_parents": inactive_parents,
+    }
+
+
+def _quick_doors(health_counts: dict[str, int]) -> None:
+    """Direct doors into the everyday surfaces plus a quiet structural check link."""
+    warnings: list[str] = []
+    if health_counts.get("unclassified", 0) > 0:
+        warnings.append(
+            f"{health_counts['unclassified']} equipment item(s) missing a model classification"
         )
+    if health_counts.get("unlinked", 0) > 0:
+        warnings.append(f"{health_counts['unlinked']} unlinked channel(s) carrying data")
+    if health_counts.get("inactive_parents", 0) > 0:
+        warnings.append(
+            f"{health_counts['inactive_parents']} active wiring link(s) to deactivated parents"
+        )
+    if warnings:
+        st.markdown('<div class="deau-apparatus">Structural check</div>', unsafe_allow_html=True)
+        st.caption(" · ".join(warnings) + ".")
         health_page = page("data_health.py")
         st.page_link(health_page.path, label=health_page.title, icon=health_page.icon)
 
@@ -230,7 +334,7 @@ def _infrastructure_footer() -> None:
 def _load_calibration_summary() -> dict | None:
     try:
         listing = list_sensors_by_last_calibration()
-    except APIError:
+    except (APIError, AttributeError, TypeError):
         return None
     return listing if isinstance(listing, dict) else None
 
@@ -241,6 +345,27 @@ def _home() -> None:
         unsafe_allow_html=True,
     )
 
+    role = org_role()
+    if role == "guest":
+        try:
+            campaigns = list_campaigns()
+        except APIError as exc:
+            # A load failure must never read as "no data".
+            st.error(explain(exc, action="loaded"))
+            _infrastructure_footer()
+            return
+        _guest_sheet(campaigns)
+        _infrastructure_footer()
+        return
+
+    if role not in ("admin", "member"):
+        st.info(
+            "You do not have an active role in this organization yet. "
+            "Ask an administrator to assign you a role or switch organizations."
+        )
+        _infrastructure_footer()
+        return
+
     try:
         campaigns = list_campaigns()
     except APIError as exc:
@@ -249,13 +374,9 @@ def _home() -> None:
         _infrastructure_footer()
         return
 
-    if org_role() == "guest":
-        _guest_sheet(campaigns)
-        _infrastructure_footer()
-        return
-
     _top_header()
-    cal_listing = _load_calibration_summary() if campaigns else None
+    cal_listing = _load_calibration_summary()
+    health_counts = _load_data_health_counts(cal_listing)
 
     left, right = st.columns([2.35, 1], gap="large")
     overview: dict | None = None
@@ -270,7 +391,7 @@ def _home() -> None:
         _infrastructure_footer()
 
     with right:
-        _quick_doors(cal_listing)
+        _quick_doors(health_counts)
         if overview is not None:
             _margin(overview)
 
@@ -294,8 +415,12 @@ def _guest_sheet(campaigns: list[dict]) -> None:
 
 
 def _campaign_in_view(campaigns: list[dict]) -> dict | None:
-    """Let the reader pick a campaign, the latest to start by default; returns its overview."""
-    ordered = sorted(campaigns, key=lambda c: str(c.get("start_date") or ""), reverse=True)
+    """Let the reader pick a campaign, preferring the latest active one; returns its overview."""
+    ordered = sorted(
+        campaigns,
+        key=lambda c: (1 if _is_active_campaign(c) else 0, str(c.get("start_date") or "")),
+        reverse=True,
+    )
     names = {c["campaign_id"]: c["name"] for c in ordered}
     if st.session_state.get("home_campaign") not in names:
         st.session_state["home_campaign"] = ordered[0]["campaign_id"]
