@@ -6,7 +6,7 @@ import html
 import sys
 import time
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import date, datetime, time as dt_time, timezone
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -27,7 +27,7 @@ from app.components.labels import NONE_LABEL
 from app.components.moments import elapsed, moment, span
 from app.components.problems import explain
 from app.components.schema_registry import describe, max_length
-from app.components.timezone_select import local_now, timezone_selector
+from app.components.timezone_select import local_now, local_timezone_name, timezone_selector
 from app.components.wizard_helpers import edit_rows, render_page_link, resolve_id
 
 # ---------------------------------------------------------------------------
@@ -1461,6 +1461,7 @@ def _render_site_event_panel(
     as_left_val: float | None = None
     ref_source: str = "Standard bottle"
     ref_lot: str = ""
+    ref_cert_date: date | None = None
     ref_val: float | None = None
     ref_sp_id: int | None = None
 
@@ -1536,7 +1537,7 @@ def _render_site_event_panel(
                         help="Calibration and validation readings require a reference standard or field/lab check.",
                     )
                     if ref_source == "Standard bottle":
-                        rb1, rb2 = st.columns(2)
+                        rb1, rb2, rb3 = st.columns(3)
                         with rb1:
                             ref_lot = st.text_input(
                                 "Bottle lot",
@@ -1550,6 +1551,13 @@ def _render_site_event_panel(
                                 format="%.4f",
                                 key="plant_ev_ref_certified_val",
                                 help="Certified concentration or value of the standard bottle in the channel's unit.",
+                            )
+                        with rb3:
+                            ref_cert_date = st.date_input(
+                                "Certificate date",
+                                value=local_now().date(),
+                                key="plant_ev_ref_cert_date",
+                                help="Date printed on the standard bottle certificate (required for new lots).",
                             )
                     else:
                         try:
@@ -1677,12 +1685,17 @@ def _render_site_event_panel(
                     if ref_val is None:
                         st.error("Enter the certified value for the standard bottle.")
                         return
-                    reading["reference"] = {
+                    ref_payload: dict[str, Any] = {
                         "parameter_id": int(param_id),
                         "unit_id": int(unit_id),
                         "value": float(ref_val),
                         "lot": trimmed_lot,
                     }
+                    if ref_cert_date is not None:
+                        ref_payload["certificate_date"] = datetime.combine(
+                            ref_cert_date, dt_time.min, tzinfo=timezone.utc
+                        ).isoformat()
+                    reading["reference"] = ref_payload
                 else:
                     if ref_sp_id is None:
                         st.error("Choose a sampling point for the field meter / lab check.")
@@ -1710,6 +1723,7 @@ def _render_site_event_panel(
             "plant_ev_as_found",
             "plant_ev_as_left",
             "plant_ev_ref_lot",
+            "plant_ev_ref_cert_date",
             "plant_ev_ref_certified_val",
             "plant_ev_ref_meter_val",
         ):
@@ -2122,6 +2136,19 @@ def _render_add_to_plant_tab(
 # ---------------------------------------------------------------------------
 
 
+def _format_local_calibration(value: Any) -> str:
+    if value is None:
+        return _NEVER_CALIBRATED
+    try:
+        dt = value if isinstance(value, datetime) else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        tz = ZoneInfo(local_timezone_name())
+        return dt.astimezone(tz).strftime("%Y-%m-%d %H:%M %Z")
+    except Exception:
+        return moment(value)
+
+
 def _calibration_row(sensor: dict, *, include_site: bool = True) -> dict:
     calibrated = sensor.get("last_calibration_at") is not None
     sp_name = sensor.get("sampling_point_name") or "—"
@@ -2131,7 +2158,7 @@ def _calibration_row(sensor: dict, *, include_site: bool = True) -> dict:
         "Sensor": sensor["identifier"],
         "Model": sensor.get("model_name") or "—",
         "Place": place,
-        "Last calibration": moment(sensor["last_calibration_at"]) if calibrated else _NEVER_CALIBRATED,
+        "Last calibration": _format_local_calibration(sensor["last_calibration_at"]) if calibrated else _NEVER_CALIBRATED,
         "Time since": elapsed(sensor.get("age_days")),
         "Done by": (sensor.get("performed_by_name") or _NOT_RECORDED) if calibrated else "—",
         "Recorded on": (sensor.get("recorded_on_channel_tag") or "The sensor itself") if calibrated else "—",
@@ -2176,10 +2203,10 @@ def _render_last_calibrations_tab(selected_site_id: int | None) -> None:
             hide_index=True,
             column_config={
                 "Sensor": st.column_config.TextColumn("Sensor", width=110, help="Installed sensor identifier."),
-                "Model": st.column_config.TextColumn("Model", width=110, help="Equipment model name."),
-                "Place": st.column_config.TextColumn("Place", width=150, help="Current sampling location."),
+                "Model": st.column_config.TextColumn("Model", width=115, help="Equipment model name."),
+                "Place": st.column_config.TextColumn("Place", width=185, help="Current sampling location."),
                 "Last calibration": st.column_config.TextColumn(
-                    "Last calibration", width=150, help="Timestamp of the latest recorded calibration event."
+                    "Last calibration", width=185, help="Timestamp of the latest recorded calibration event in your timezone."
                 ),
                 "Time since": st.column_config.TextColumn(
                     "Time since", width=90, help="Elapsed time since the last recorded calibration."
@@ -2188,10 +2215,10 @@ def _render_last_calibrations_tab(selected_site_id: int | None) -> None:
                     "Done by", width=110, help="Person who recorded or performed the calibration."
                 ),
                 "Recorded on": st.column_config.TextColumn(
-                    "Recorded on", width=115, help="Whether the calibration was recorded on the sensor or a channel."
+                    "Recorded on", width=125, help="Whether the calibration was recorded on the sensor or a channel."
                 ),
                 "Note": st.column_config.TextColumn(
-                    "Note", width=170, help="Notes attached to the calibration or shared wiring."
+                    "Note", width=155, help="Notes attached to the calibration or shared wiring."
                 ),
             },
         )

@@ -528,6 +528,7 @@ def test_site_event_supports_multiple_target_kinds_and_submits_via_record_event(
         assert parsed.readings[0].reference is not None
         assert parsed.readings[0].reference.lot == "STD-2026-A"
         assert parsed.readings[0].reference.value == 7.0
+        assert parsed.readings[0].reference.certificate_date is not None
         assert parsed.readings[0].reference.parameter_id == 10
         assert parsed.readings[0].reference.unit_id == 20
 

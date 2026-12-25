@@ -800,8 +800,9 @@ def _render_lab_details_expander(sess: dict, lk: dict) -> None:
 
 def _render_sp_grid(sess: dict, sp_id: int, series_list: list[dict], lk: dict) -> pd.DataFrame:
     value_cols = grid_value_columns(series_list)
+    grid_gen = int(st.session_state.get("ar_upload_gen", 0))
     seed_key = f"ar_grid_seed_{sp_id}"
-    editor_key = f"ar_grid_editor_{sp_id}"
+    editor_key = f"ar_grid_editor_{sp_id}_{grid_gen}"
     sig_key = f"ar_grid_sig_{sp_id}"
     rows_key = f"ar_grid_rows_{sp_id}"
     ids_key = f"ar_grid_ids_{sp_id}"
