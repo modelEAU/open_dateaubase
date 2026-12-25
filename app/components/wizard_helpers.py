@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any
 
+import pandas as pd
 import streamlit as st
 from streamlit.errors import StreamlitPageNotFoundError
 
@@ -12,6 +14,80 @@ from app.components.labels import NONE_LABEL
 
 _SUBMIT_KEYWORDS = ("confirm", "create", "submit", "move", "rewire")
 _DEFAULT_SENTINELS = {NONE_LABEL, "None", "Select existing", "Existing"}
+
+
+def is_blank(value: object) -> bool:
+    """Whether a grid cell holds nothing: ``None``, NaN, ``pd.NA`` or only whitespace."""
+    if isinstance(value, str):
+        return not value.strip()
+    return bool(pd.api.types.is_scalar(value) and pd.isna(value))
+
+
+def cell(value: object) -> Any:
+    """A grid cell as plain Python: ``None`` when blank, text stripped, numbers unboxed."""
+    if is_blank(value):
+        return None
+    if isinstance(value, str):
+        return value.strip()
+    item = getattr(value, "item", None)
+    return item() if callable(item) else value
+
+
+def edit_rows(
+    wiz_id: str,
+    name: str,
+    columns: Sequence[str],
+    column_config: Callable[[pd.DataFrame], Mapping[str, Any]],
+) -> list[dict]:
+    """Draw a grid of rows to type or paste into, and return its rows in order.
+
+    Each row maps the column names to plain values (``None`` where blank) and
+    carries ``uid``, a number that stays with the row when it is edited or
+    when other rows are deleted, and is never given to another row. Rows left
+    blank are dropped.
+
+    The grid is drawn from a seed that does not change while the grid is on
+    screen; what the user edits flows forward as the returned rows, kept in
+    ``{wiz_id}_{name}_rows``. The seed is rebuilt from those rows when the grid
+    is drawn again after another step. ``column_config`` receives the seed and
+    returns the grid's column settings.
+    """
+    base = f"{wiz_id}_{name}"
+    rows_key, seed_key, editor_key = f"{base}_rows", f"{base}_seed", f"{base}_editor"
+    seed_uids_key, next_key = f"{base}_seed_uids", f"{base}_next"
+    if editor_key not in st.session_state:
+        stored: list[dict] = st.session_state.get(rows_key, [])
+        st.session_state[next_key] = max([st.session_state.get(next_key, 0), *(r["uid"] + 1 for r in stored)])
+        st.session_state[seed_uids_key] = [r["uid"] for r in stored]
+        st.session_state[seed_key] = pd.DataFrame(
+            [{c: r.get(c) for c in columns} for r in stored], columns=pd.Index(list(columns))
+        ).astype(object)
+    seed: pd.DataFrame = st.session_state[seed_key]
+    seed_uids: list[int] = st.session_state[seed_uids_key]
+    edited = st.data_editor(
+        seed,
+        num_rows="dynamic",
+        width="stretch",
+        hide_index=True,
+        key=editor_key,
+        column_config=dict(column_config(seed)),
+    )
+
+    deleted = (st.session_state.get(editor_key) or {}).get("deleted_rows", [])
+    removed = {seed.index[i] for i in deleted if i < len(seed)}
+    next_uid = st.session_state[next_key]
+    rows: list[dict] = []
+    for label, record in zip(edited.index, edited.to_dict("records"), strict=True):
+        values = {c: cell(record.get(c)) for c in columns}
+        if all(v is None for v in values.values()):
+            continue
+        if label in seed.index and label not in removed:
+            uid = seed_uids[label]
+        else:
+            uid, next_uid = next_uid, next_uid + 1
+        rows.append({**values, "uid": uid})
+    st.session_state[rows_key] = rows
+    return rows
 
 
 def render_page_link(path: str, label: str) -> None:
