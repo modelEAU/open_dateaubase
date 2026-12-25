@@ -268,8 +268,7 @@ def test_no_series_submit_disabled(mocked_lookups):
 
 def test_add_existing_series_appends_to_session(mocked_lookups):
     at = _at(_base_session()).run()
-    label = f"{_GRID_SERIES_ITEM['name']} — {_GRID_SERIES_ITEM['parameter_name']} @ {_GRID_SERIES_ITEM['sampling_point_label']}"
-    at.selectbox(key="lab_add_series_sel").set_value(label).run()
+    at.selectbox(key="lab_add_series_sel").set_value(_GRID_SERIES_ITEM["analysis_series_id"]).run()
     series = at.session_state.lab_session["series"]
     assert len(series) == 1
     assert series[0]["analysis_series_id"] == 1
@@ -511,9 +510,7 @@ def test_results_are_stored_in_the_series_on_screen_with_laboratory_and_time(moc
     _seed_grid(at, 1, [_row(val_1=12.0, val_3=7.0)], val_cols=("val_1", "val_3"))
     at.run()
     at.selectbox(key="lab_session_laboratory").set_value("Main lab").run()
-    next(t for t in at.time_input if (t.key or "").startswith("lab_an_time_")).set_value(
-        time(9, 30)
-    ).run()
+    at.time_input(key="lab_an_time").set_value(time(9, 30)).run()
     _submit(at)
 
     assert not _errors(at)
@@ -528,10 +525,10 @@ def test_analysis_time_follows_the_experiment_time_until_edited(mock_apis):
     _seed_grid(at, 1, [_row()])
     at.run()
     assert at.time_input(key="lab_exp_time").value == time(12, 0)
-    assert next(t for t in at.time_input if (t.key or "").startswith("lab_an_time_")).value == time(12, 0)
+    assert at.time_input(key="lab_an_time").value == time(12, 0)
 
     at.time_input(key="lab_exp_time").set_value(time(15, 45)).run()
-    assert next(t for t in at.time_input if (t.key or "").startswith("lab_an_time_")).value == time(15, 45)
+    assert at.time_input(key="lab_an_time").value == time(15, 45)
     _submit(at)
     assert _sent(mock_apis)["measurements"][0]["analysis_datetime"] == "2026-01-01T15:45:00+00:00"
 
@@ -541,8 +538,8 @@ def test_laboratory_and_analysis_time_show_in_every_mode(mocked_lookups):
     for mode in ("New", "From panel", "Add to existing"):
         at.radio(key="lab_mode").set_value(mode).run()
         assert at.selectbox(key="lab_session_laboratory") is not None, mode
-        assert any((d.key or "").startswith("lab_an_date_") for d in at.date_input), mode
-        assert any((t.key or "").startswith("lab_an_time_") for t in at.time_input), mode
+        assert at.date_input(key="lab_an_date") is not None, mode
+        assert at.time_input(key="lab_an_time") is not None, mode
 
 
 def test_existing_mode_analysis_time_starts_from_the_experiments(mock_apis):
@@ -587,6 +584,17 @@ def _upload(at: AppTest, *names: str, series_id: int = 2) -> None:
     at.run()
 
 
+def _targets(at: AppTest, series_id: int = 2) -> list:
+    return [sb for sb in at.selectbox if (sb.key or "").startswith(f"lab_img_target_{series_id}_")]
+
+
+def _assign(at: AppTest, *row_ids: int, series_id: int = 2) -> None:
+    """Choose, for each uploaded file in turn, the bottle whose row has this id."""
+    for target, row_id in zip(_targets(at, series_id), row_ids, strict=True):
+        target.set_value(("row", row_id))
+    at.run()
+
+
 def test_picture_only_sampling_point_has_a_bottle_list(mocked_lookups):
     at = _at(_picture_session()).run()
     assert not at.exception
@@ -609,9 +617,10 @@ def test_pictures_go_to_the_chosen_bottles_in_one_request(mock_apis):
     )
     at.run()
     _upload(at, "a.png", "b.png")
-    targets = [sb for sb in at.selectbox if (sb.key or "").startswith("lab_img_target_2_")]
-    assert [list(sb.options)[:2] for sb in targets] == [["Bottle: A (2026-01-01 08:00)", "Bottle: B (2026-01-01 08:00)"]] * 2
-    targets[1].set_value("Bottle: B (2026-01-01 08:00)").run()
+    assert [list(sb.options)[:2] for sb in _targets(at)] == [
+        ["Bottle: A (2026-01-01 08:00)", "Bottle: B (2026-01-01 08:00)"]
+    ] * 2
+    _assign(at, 0, 1)
     _submit(at)
 
     assert not _errors(at)
@@ -662,6 +671,7 @@ def test_a_removed_file_or_series_is_not_sent(mock_apis):
     at.run()
     _upload(at, "a.png", "b.png")
     at.file_uploader(key="lab_img_upload_2").clear().upload("b.png", _png(), "image/png").run()
+    _assign(at, 0)
     _submit(at)
     files = mock_apis["ingest_lab_session"].call_args[0][1]
     assert [name for name, _ in files] == ["b.png"]
@@ -674,6 +684,7 @@ def test_a_removed_file_or_series_is_not_sent(mock_apis):
     _seed_grid(at, 2, [_row(sample_label="A", val_1=None)], val_cols=())
     at.run()
     _upload(at, "a.png")
+    _assign(at, 0)
     next(b for b in at.button if b.key == "lab_remove_series_1").click().run()
     _submit(at)
     payload = _sent(mock_apis)
@@ -698,6 +709,7 @@ def test_a_failed_submit_keeps_everything_typed(mock_apis):
     _seed_grid(at, 2, [_row(sample_label="A", val_1=None)], val_cols=())
     at.run()
     _upload(at, "a.png")
+    _assign(at, 0)
     _submit(at)
 
     assert _errors(at)
@@ -798,3 +810,229 @@ def test_equipment_pickers_offer_only_samplers(mocked_lookups):
 
     grid_cols = json.loads(at.dataframe[0].proto.columns)
     assert grid_cols["equipment"]["type_config"]["options"] == ["Bottle-1"]
+
+
+# ---------------------------------------------------------------------------
+# A file stays with its bottle; series that differ by laboratory read differently
+# ---------------------------------------------------------------------------
+
+
+def _bottles_on_screen(*rows: dict) -> pd.DataFrame:
+    return _on_screen([_row(val_1=None, **r) for r in rows], val_cols=("val_1",))
+
+
+def _with_editor_showing(holder: dict):
+    """``st.data_editor`` as a browser would answer it: the rows ``holder['rows']`` now holds."""
+    return patch(
+        "streamlit.data_editor",
+        side_effect=lambda seed, **kwargs: holder["rows"].reindex(columns=seed.columns),
+    )
+
+
+def _picture_page(rows: pd.DataFrame, holder: dict) -> AppTest:
+    at = _at(_picture_session())
+    _seed_grid(at, 2, rows.to_dict("records"), val_cols=())
+    holder["rows"] = rows
+    return at
+
+
+def _the_picture_goes_to(mock_apis) -> str:
+    payload = _sent(mock_apis)
+    return payload["samples"][payload["pictures"][0]["sample_index"]]["identifier"]
+
+
+def test_a_picture_follows_its_bottle_when_the_row_is_relabelled_or_earlier_rows_go(mock_apis):
+    shown = {}
+    two = _bottles_on_screen(
+        {"sample_label": "A"}, {"sample_label": "B", "start": _ROW_START.replace(hour=9)}
+    )
+    at = _picture_page(two, shown)
+    with _with_editor_showing(shown):
+        at.run()
+        _upload(at, "a.png")
+        _assign(at, 1)
+
+        relabelled = two.copy()
+        relabelled.loc[1, "sample_label"] = "B2"
+        shown["rows"] = relabelled
+        at.run()
+        assert _targets(at)[0].value == ("row", 1)
+
+        shown["rows"] = relabelled.drop(index=0)
+        at.run()
+        assert _targets(at)[0].value == ("row", 1)
+        _submit(at)
+
+    assert not _errors(at)
+    assert _the_picture_goes_to(mock_apis) == "B2"
+
+
+def test_a_picture_follows_an_unlabelled_bottle_when_an_earlier_row_is_deleted(mock_apis):
+    shown = {}
+    three = _bottles_on_screen(
+        {"sample_label": None},
+        {"sample_label": None, "start": _ROW_START.replace(hour=9)},
+        {"sample_label": None, "start": _ROW_START.replace(hour=10)},
+    )
+    at = _picture_page(three, shown)
+    with _with_editor_showing(shown):
+        at.run()
+        _upload(at, "a.png")
+        _assign(at, 2)
+        shown["rows"] = three.drop(index=0)
+        at.run()
+        _submit(at)
+
+    payload = _sent(mock_apis)
+    assert [s["sample_datetime_start"] for s in payload["samples"]] == ["2026-01-01T10:00:00+00:00"]
+
+
+def test_a_picture_whose_bottle_was_deleted_waits_for_a_new_choice(mock_apis):
+    shown = {}
+    two = _bottles_on_screen({"sample_label": "A"}, {"sample_label": "B"})
+    at = _picture_page(two, shown)
+    with _with_editor_showing(shown):
+        at.run()
+        _upload(at, "a.png")
+        _assign(at, 1)
+        shown["rows"] = two.drop(index=1)
+        at.run()
+        assert _targets(at)[0].value is None
+        _submit(at)
+
+    assert any("Choose a bottle" in e for e in _errors(at))
+    mock_apis["ingest_lab_session"].assert_not_called()
+
+
+def test_several_bottles_offer_no_default_but_one_bottle_is_taken(mock_apis):
+    at = _picture_page(_bottles_on_screen({"sample_label": "A"}, {"sample_label": "B"}), {})
+    at.run()
+    _upload(at, "a.png")
+    assert _targets(at)[0].value is None
+    _submit(at)
+    assert any("Choose a bottle" in e for e in _errors(at))
+
+    only_one = _at(_base_session(series=[{**_IMAGE_SERIES_ITEM, "sampling_point_id": 1}]))
+    _seed_grid(only_one, 1, [_row(sample_label="A", val_1=None)], val_cols=())
+    only_one.run()
+    _upload(only_one, "a.png")
+    assert _targets(only_one)[0].value == ("row", 0)
+
+
+_SECOND_LAB = {
+    **_GRID_SERIES_ITEM,
+    "analysis_series_id": 3,
+    "laboratory_id": 4,
+    "laboratory_name": "Other lab",
+}
+
+
+def test_series_that_differ_only_by_laboratory_are_told_apart_and_all_on_offer(mocked_lookups):
+    with patch(
+        f"{MOD}.list_analysis_series_lookup", return_value=[_GRID_SERIES_ITEM, _SECOND_LAB]
+    ):
+        at = _at(_base_session()).run()
+        offered = list(at.selectbox(key="lab_add_series_sel").options)
+        assert len(offered) == 3 and len(set(offered)) == 3
+        assert any("Other lab" in o for o in offered) and any("no laboratory" in o for o in offered)
+        at.selectbox(key="lab_add_series_sel").set_value(3).run()
+        assert [s["analysis_series_id"] for s in at.session_state.lab_session["series"]] == [3]
+        assert [o for o in at.selectbox(key="lab_add_series_sel").options][1:] == [offered[1]]
+
+
+def test_grid_headings_and_picture_headers_name_the_laboratory(mocked_lookups):
+    at = _at(
+        _base_session(
+            series=[
+                dict(_GRID_SERIES_ITEM),
+                dict(_SECOND_LAB),
+                {**_IMAGE_SERIES_ITEM, "laboratory_id": 4, "laboratory_name": "Other lab"},
+            ]
+        )
+    ).run()
+    headings = [c["label"] for c in json.loads(at.dataframe[0].proto.columns).values() if "label" in c]
+    assert "COD (mg/L) · no laboratory" in headings and "COD (mg/L) · Other lab" in headings
+    assert any("Floc@Effluent" in m.value and "Other lab" in m.value for m in at.markdown)
+
+
+def test_a_single_laboratory_heading_stays_short(mocked_lookups):
+    at = _at(_base_session(series=[dict(_SECOND_LAB)])).run()
+    columns = json.loads(at.dataframe[0].proto.columns)
+    assert "COD (mg/L)" in [c.get("title") or c.get("label") for c in columns.values()]
+
+
+# ---------------------------------------------------------------------------
+# What was typed survives
+# ---------------------------------------------------------------------------
+
+
+def test_an_analysis_time_that_was_typed_stays_when_the_experiment_time_changes(mock_apis):
+    at = _at(_base_session(series=[dict(_GRID_SERIES_ITEM)]))
+    at.session_state["lab_exp_tz"] = "UTC"
+    _seed_grid(at, 1, [_row()])
+    at.run()
+    at.date_input(key="lab_an_date").set_value(date(2026, 1, 5)).run()
+    at.time_input(key="lab_an_time").set_value(time(9, 30)).run()
+
+    at.time_input(key="lab_exp_time").set_value(time(15, 45)).run()
+    at.date_input(key="lab_exp_date").set_value(date(2026, 2, 2)).run()
+    at.radio(key="lab_mode").set_value("From panel").run()
+    at.radio(key="lab_mode").set_value("New").run()
+
+    assert (at.date_input(key="lab_an_date").value, at.time_input(key="lab_an_time").value) == (
+        date(2026, 1, 5),
+        time(9, 30),
+    )
+    _submit(at)
+    assert _sent(mock_apis)["measurements"][0]["analysis_datetime"] == "2026-01-05T09:30:00+00:00"
+
+
+def test_an_analysis_time_that_was_typed_stays_when_the_timezone_changes(mock_apis):
+    at = _at(_base_session(mode="existing", series=[dict(_GRID_SERIES_ITEM)]))
+    at.session_state["lab_exp_tz"] = "UTC"
+    _seed_grid(at, 1, [_row()])
+    at.run()
+    at.selectbox(key="lab_existing_exp_sel").set_value("Exp 1 (2026-01-01)").run()
+    at.time_input(key="lab_an_time").set_value(time(9, 30)).run()
+
+    at.selectbox(key="lab_exp_tz").set_value("America/Toronto").run()
+
+    assert at.time_input(key="lab_an_time").value == time(9, 30)
+
+
+def test_the_next_session_follows_the_experiment_time_again(mock_apis):
+    at = _at(_base_session(series=[dict(_GRID_SERIES_ITEM)]))
+    _seed_grid(at, 1, [_row()])
+    at.run()
+    at.time_input(key="lab_an_time").set_value(time(9, 30)).run()
+    _submit(at)
+    assert at.session_state.lab_session["analysis_edited"] is False
+    at.time_input(key="lab_exp_time").set_value(time(18, 0)).run()
+    assert at.time_input(key="lab_an_time").value == time(18, 0)
+
+
+def test_a_label_longer_than_the_column_is_stopped_at_the_grid(mocked_lookups):
+    with patch("streamlit.data_editor", return_value=_on_screen([])) as editor:
+        _at(_base_session(series=[dict(_GRID_SERIES_ITEM)])).run()
+    assert editor.call_args.kwargs["column_config"]["sample_label"]["type_config"]["max_chars"] == 100
+
+
+def test_adding_or_removing_a_series_keeps_the_bottles_typed(mocked_lookups):
+    typed = _on_screen(
+        [_row(sample_label="A", val_1=1.0), _row(sample_label="B", val_1=2.0)],
+        val_cols=("val_1",),
+    )
+    shown = {"rows": typed}
+    with patch(f"{MOD}.list_analysis_series_lookup", return_value=[_GRID_SERIES_ITEM, _SECOND_LAB]):
+        at = _at(_base_session(series=[dict(_GRID_SERIES_ITEM)]))
+        with _with_editor_showing(shown):
+            at.run()
+            at.selectbox(key="lab_add_series_sel").set_value(3).run()
+            assert list(at.session_state["lab_grid_seed_1"]["sample_label"]) == ["A", "B"]
+            assert list(at.session_state["lab_grid_seed_1"]["val_1"]) == [1.0, 2.0]
+            assert "val_3" in at.session_state["lab_grid_seed_1"]
+
+            shown["rows"] = at.session_state["lab_grid_seed_1"]
+            next(b for b in at.button if b.key == "lab_remove_series_0").click().run()
+    assert list(at.session_state["lab_grid_seed_1"]["sample_label"]) == ["A", "B"]
+    assert "val_1" not in at.session_state["lab_grid_seed_1"]

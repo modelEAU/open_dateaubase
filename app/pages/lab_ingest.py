@@ -31,17 +31,22 @@ from app.components.ingest_common import (
     VALUE_KIND_LABELS,
     auto_series_name as _auto_series_name,
     build_grid_samples_and_measurements,
+    bottle_of_row,
     build_lab_ingest_payload,
     coerce_grid_df as _coerce,
     grid_bottles,
+    grid_column_labels,
     grid_dtypes as _grid_dtypes,
     grid_groups as _grid_groups,
     grid_value_columns as _grid_value_columns,
     has_lab_form_content,
     image_series as _image_series,
+    laboratory_label,
     lookup_series_parts,
     resolve_quick_series_name,
+    row_ids,
     series_short_label,
+    unique_labels,
 )
 from app.components.kind_select import select_or_none
 from app.components.labels import NONE_LABEL
@@ -160,6 +165,7 @@ def _new_session() -> dict:
         "created_by_person_id": _default_person_id,
         "laboratory_id": None,
         "analysis_datetime": None,
+        "analysis_edited": False,
         "series": [],
     }
 
@@ -237,8 +243,17 @@ def _default_analysis_time(sess: dict, tz: zoneinfo.ZoneInfo) -> datetime:
     return parsed.astimezone(tz).replace(second=0, microsecond=0)
 
 
+def _mark_analysis_time_edited() -> None:
+    """From now on the analysis date and time are what the user typed."""
+    st.session_state.lab_session["analysis_edited"] = True
+
+
 def _render_session_fields(sess: dict) -> None:
-    """Laboratory and analysis time that every result of this session is stored with."""
+    """Laboratory and analysis time that every result of this session is stored with.
+
+    The analysis date and time follow the experiment's until the user edits
+    either; what was typed is kept after that, as typed on the user's clock.
+    """
     tz = zoneinfo.ZoneInfo(st.session_state.get("lab_exp_tz") or "UTC")
     col_lab, col_date, col_time = st.columns([2, 1, 1])
     with col_lab:
@@ -250,18 +265,24 @@ def _render_session_fields(sess: dict) -> None:
             "a laboratory keeps its own.",
         )
         sess["laboratory_id"] = _lab_name_to_id.get(picked or "")
-    default = _default_analysis_time(sess, tz)
-    # The widgets restart from the experiment's time whenever it changes, and
-    # keep what was typed while it does not.
-    suffix = default.strftime("%Y%m%d%H%M")
+    if not sess.get("analysis_edited"):
+        default = _default_analysis_time(sess, tz)
+        st.session_state["lab_an_date"] = default.date()
+        st.session_state["lab_an_time"] = default.time()
     help_text = describe("LabAnalysis", "analysis_date_time")
     with col_date:
         analysis_date = st.date_input(
-            "Analysis date *", value=default.date(), key=f"lab_an_date_{suffix}", help=help_text
+            "Analysis date *",
+            key="lab_an_date",
+            help=help_text,
+            on_change=_mark_analysis_time_edited,
         )
     with col_time:
         analysis_time = st.time_input(
-            "Analysis time *", value=default.time(), key=f"lab_an_time_{suffix}", help=help_text
+            "Analysis time *",
+            key="lab_an_time",
+            help=help_text,
+            on_change=_mark_analysis_time_edited,
         )
     sess["analysis_datetime"] = (
         datetime.combine(analysis_date, analysis_time).replace(tzinfo=tz).astimezone(timezone.utc)
@@ -670,21 +691,26 @@ def _render_add_series_row(sess: dict) -> None:
     available = [o for o in _all_series if o["analysis_series_id"] not in already_ids]
     if not available:
         return
-    series_ids = {
-        f"{a.get('name', '')} — {a.get('parameter_name', '')} @ {a.get('sampling_point_label') or 'no location'}": a[
-            "analysis_series_id"
-        ]
-        for a in available
-    }
-    sel = select_or_none(
+    labels = unique_labels(
+        {
+            a["analysis_series_id"]: (
+                f"{a.get('name', '')} — {a.get('parameter_name', '')} @ "
+                f"{a.get('sampling_point_label') or 'no location'} · {laboratory_label(a)}"
+            )
+            for a in available
+        },
+        lambda series_id: f"[series {series_id}]",
+    )
+    if st.session_state.get("lab_add_series_sel") not in (None, *labels):
+        st.session_state.pop("lab_add_series_sel", None)
+    s_id = st.selectbox(
         "Add existing series",
-        list(series_ids),
+        options=[None, *labels],
+        format_func=lambda series_id: NONE_LABEL if series_id is None else labels[series_id],
         key="lab_add_series_sel",
         help=describe_table("AnalysisSeries"),
     )
-    s_id = series_ids.get(sel or "")
-    if s_id:
-        # Find full dict
+    if s_id is not None:
         found = next((a for a in _all_series if a["analysis_series_id"] == s_id), None)
         if found and s_id not in already_ids:
             sess["series"].append(dict(found))
@@ -735,19 +761,31 @@ def _render_wide_grid() -> dict[int, pd.DataFrame]:
 
 
 def _render_sp_grid(sess: dict, sp_id: int, series_list: list[dict]) -> pd.DataFrame:
+    """One sampling point's bottle list; returns the rows on screen, indexed by row id."""
     value_cols = _grid_value_columns(series_list)
 
     seed_key = f"lab_grid_seed_{sp_id}"
     editor_key = f"lab_grid_editor_{sp_id}"
     sig_key = f"lab_grid_sig_{sp_id}"
+    rows_key = f"lab_grid_rows_{sp_id}"
+    ids_key = f"lab_grid_ids_{sp_id}"
+    next_key = f"lab_grid_next_{sp_id}"
     dtypes = _grid_dtypes(value_cols)
     col_sig = tuple(dtypes)
-    if seed_key not in st.session_state or st.session_state.get(sig_key) != col_sig:
-        old = st.session_state.get(seed_key)
-        st.session_state[seed_key] = _coerce(
-            old if old is not None else pd.DataFrame(), dtypes
-        )
+    if st.session_state.get(sig_key) != col_sig:
+        # The columns changed: what is on screen carries over, whichever series
+        # came or went.
+        typed = st.session_state.get(rows_key)
+        if typed is None:
+            typed = st.session_state.get(seed_key, pd.DataFrame())
+        st.session_state[seed_key] = _coerce(typed, dtypes)
         st.session_state[sig_key] = col_sig
+        st.session_state.pop(editor_key, None)
+        st.session_state[ids_key] = []
+    seed: pd.DataFrame = st.session_state[seed_key]
+    st.session_state[next_key] = max(
+        st.session_state.get(next_key, 0), *(int(label) + 1 for label in seed.index), 0
+    )
 
     default_ck_label = next(
         (
@@ -797,6 +835,7 @@ def _render_sp_grid(sess: dict, sp_id: int, series_list: list[dict]) -> pd.DataF
     grid_config = {
         "sample_label": st.column_config.TextColumn(
             "Sample label",
+            max_chars=max_length("Sample", "identifier"),
             help="Your name for this sample (the bottle or tube ID from your notes). "
             "Reuse the same name on another row to record a replicate of it.",
         ),
@@ -831,9 +870,10 @@ def _render_sp_grid(sess: dict, sp_id: int, series_list: list[dict]) -> pd.DataF
             help=describe("Sample", "sample_equipment_id"),
         ),
     }
+    headings = grid_column_labels(value_cols, _parameters, _sp, _units)
     for col_key, s in value_cols.items():
         pk, _, unit, _ = lookup_series_parts(s, _parameters, _sp, _units)
-        label = f"{pk} ({unit})"
+        label = headings[col_key]
         col_help = f"{describe('Value', 'value')} for {pk}, in {unit}."
         grid_config[col_key] = (
             st.column_config.NumberColumn(label, help=col_help)
@@ -851,13 +891,27 @@ def _render_sp_grid(sess: dict, sp_id: int, series_list: list[dict]) -> pd.DataF
             "Notes", help="Free-text remarks about this result (e.g. dilution, re-run)."
         )
 
-    grid = st.data_editor(
-        st.session_state[seed_key],
+    edited = st.data_editor(
+        seed,
         column_config=grid_config,
         width="stretch",
         num_rows="dynamic",
+        hide_index=True,
         key=editor_key,
     )
+    deleted = (st.session_state.get(editor_key) or {}).get("deleted_rows", [])
+    ids, added_ids, next_id = row_ids(
+        seed.index,
+        edited.index,
+        deleted,
+        st.session_state.get(ids_key, []),
+        st.session_state[next_key],
+    )
+    grid = edited.copy()
+    grid.index = pd.Index(ids, dtype="int64")
+    st.session_state[rows_key] = grid
+    st.session_state[ids_key] = added_ids
+    st.session_state[next_key] = next_id
 
     # Sits above the grid but runs after it: only the editor's return value holds
     # the rows as they stand on screen.
@@ -870,11 +924,12 @@ def _render_sp_grid(sess: dict, sp_id: int, series_list: list[dict]) -> pd.DataF
     ):
         last = grid.iloc[[-1]].copy()
         last[[*value_cols, "quality_code", "notes"]] = None
-        st.session_state[seed_key] = _coerce(
-            pd.concat([grid, last], ignore_index=True), dtypes
-        )
+        last.index = pd.Index([st.session_state[next_key]], dtype="int64")
+        st.session_state[next_key] += 1
+        st.session_state[seed_key] = _coerce(pd.concat([grid, last]), dtypes)
         # The new seed already holds the typed edits; replaying them would double them.
         st.session_state.pop(editor_key, None)
+        st.session_state[ids_key] = []
         st.rerun()
 
     return grid
@@ -890,8 +945,11 @@ def _render_pictures(grid_state: dict[int, pd.DataFrame]) -> list[dict]:
     """Render one uploader per image series and return the files on screen now.
 
     Each returned dict names its series, the file, and where it goes (a
-    ``bottle_key`` of the grid or a ``sample_id``); like the grids, the state
-    flows forward to submit rather than being kept in ``lab_session``.
+    ``row_uid`` of the grid or a ``sample_id``); like the grids, the state
+    flows forward to submit rather than being kept in ``lab_session``. The
+    bottle of a file is remembered by the id of its row, so it follows the row
+    through relabelling and deleting other rows; when the row is gone nothing is
+    chosen until the user picks another.
     """
     sess = st.session_state.lab_session
     image_series = _image_series(sess)
@@ -899,12 +957,16 @@ def _render_pictures(grid_state: dict[int, pd.DataFrame]) -> list[dict]:
         return []
 
     st.subheader("Pictures")
+    remembered: dict[tuple, tuple] = st.session_state.setdefault("lab_img_targets", {})
     chosen: list[dict] = []
     for series_item in image_series:
         series_id = series_item["analysis_series_id"]
         sp_id = series_item.get("sampling_point_id")
         pk, sp_label, unit, _ = lookup_series_parts(series_item, _parameters, _sp, _units)
-        st.markdown(f"**{series_item.get('name', '')}** — {pk} @ {sp_label} ({unit})")
+        st.markdown(
+            f"**{series_item.get('name', '')}** — {pk} @ {sp_label} ({unit}) "
+            f"· {laboratory_label(series_item)}"
+        )
         if sp_id is None:
             st.error("This series has no sampling point, so its pictures have no sample to join.")
             continue
@@ -920,45 +982,73 @@ def _render_pictures(grid_state: dict[int, pd.DataFrame]) -> list[dict]:
         if not uploaded:
             continue
 
-        targets: dict[str, tuple[str, object]] = {
-            f"Bottle: {label}": ("bottle", key)
-            for key, label in grid_bottles(grid_state.get(sp_id, pd.DataFrame()))
-        }
+        grid = grid_state.get(sp_id, pd.DataFrame())
+        labels = {("row", uid): f"Bottle: {label}" for uid, label in grid_bottles(grid)}
         for s in _samples:
             if s.get("sampling_point_id") == sp_id:
-                targets[f"On record: {s['label']} (sample {s['sample_id']})"] = (
-                    "sample",
-                    s["sample_id"],
+                labels[("sample", s["sample_id"])] = (
+                    f"On record: {s['label']} (sample {s['sample_id']})"
                 )
-        if not targets:
+        if not labels:
             st.warning(
                 f"Add a row for the bottle to the **{sp_label}** grid above, "
                 "then assign the pictures to it."
             )
             continue
+        labels = unique_labels(labels, lambda target: f"[{target[0]} {target[1]}]")
         for f_ in uploaded:
+            slot = (series_id, f_.file_id)
+            target = _bottle_now(remembered.get(slot), grid, labels)
+            if target is None and len(labels) == 1 and slot not in remembered:
+                target = next(iter(labels))
+            widget_key = f"lab_img_target_{series_id}_{f_.file_id}"
+            if st.session_state.get(widget_key) not in (None, *labels):
+                st.session_state.pop(widget_key, None)
             col_img, col_target = st.columns([1, 3])
             with col_img:
                 st.image(f_, caption=f_.name, width=120)
             with col_target:
                 picked = st.selectbox(
                     f"Bottle for {f_.name}",
-                    options=list(targets),
-                    key=f"lab_img_target_{series_id}_{f_.file_id}",
+                    options=list(labels),
+                    index=list(labels).index(target) if target is not None else None,
+                    format_func=labels.__getitem__,
+                    placeholder="Choose a bottle",
+                    key=widget_key,
                     help="The sample this picture shows.",
                 )
-                kind, ref = targets[picked]
+                if picked is None:
+                    st.caption("Choose the bottle this picture shows before submitting.")
+            if picked is None:
+                remembered.pop(slot, None)
+            else:
+                remembered[slot] = picked
             chosen.append(
                 {
                     "analysis_series_id": series_id,
                     "sampling_point_id": sp_id,
                     "file_name": f_.name,
                     "content": f_.getvalue(),
-                    "bottle_key": ref if kind == "bottle" else None,
-                    "sample_id": ref if kind == "sample" else None,
+                    "row_uid": picked[1] if picked and picked[0] == "row" else None,
+                    "sample_id": picked[1] if picked and picked[0] == "sample" else None,
                 }
             )
     return chosen
+
+
+def _bottle_now(
+    remembered: tuple | None, grid: pd.DataFrame, offered: dict[tuple, str]
+) -> tuple | None:
+    """What a file was assigned to, as it is offered now; None when that is gone.
+
+    A bottle is remembered by any row of it: it is offered by its first row.
+    """
+    if remembered is None:
+        return None
+    if remembered[0] == "row":
+        first = bottle_of_row(grid, remembered[1])
+        remembered = ("row", first) if first is not None else None
+    return remembered if remembered in offered else None
 
 
 # ---------------------------------------------------------------------------

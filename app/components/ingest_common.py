@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import csv
 import zoneinfo
+from collections.abc import Callable
 from datetime import datetime, timezone
 from io import StringIO
 from typing import Any
@@ -514,12 +515,12 @@ def grid_dtypes(value_cols: dict[str, dict]) -> dict[str, str]:
     return d
 
 
-def sample_key(row: dict, idx: int) -> Any:
-    """Group rows into physical samples by non-blank label (else per-row key)."""
+def sample_key(row: dict, uid: int) -> Any:
+    """Group rows into physical samples by non-blank label (else the row's own id)."""
     label = row.get("sample_label")
     if has_value(label) and str(label).strip():
         return str(label).strip()
-    return ("__row__", idx)
+    return ("__row__", uid)
 
 
 def unique_sps_from_series(
@@ -602,23 +603,108 @@ def build_lab_ingest_payload(
     return payload
 
 
-def grid_bottles(df: pd.DataFrame) -> list[tuple[object, str]]:
-    """The bottles a sampling-point grid describes, as ``(sample_key, label)``.
+def row_ids(
+    seed_index: pd.Index,
+    edited_index: pd.Index,
+    deleted_positions: list[int],
+    added_ids: list[int],
+    next_id: int,
+) -> tuple[list[int], list[int], int]:
+    """The stable id of each row a grid shows, as ``(ids, added_ids, next_id)``.
+
+    A row of the seed keeps the id it was seeded with (the seed's index),
+    whatever is typed in it and whichever rows around it are deleted. A row
+    added on screen takes a new id, never one a row has had: ``next_id`` only
+    grows. The ids of added rows carry over from one render to the next
+    (``added_ids``) while their number holds; when it drops, a row was
+    deleted, and every added row takes a new id so that nothing which pointed
+    at one of them now points at another.
+    """
+    removed = {seed_index[i] for i in deleted_positions if i < len(seed_index)}
+    is_added = [label not in seed_index or label in removed for label in edited_index]
+    wanted = sum(is_added)
+    if wanted != len(added_ids):
+        kept = added_ids if wanted > len(added_ids) else []
+        added_ids = kept + list(range(next_id, next_id + wanted - len(kept)))
+        next_id += wanted - len(kept)
+    fresh = iter(added_ids)
+    ids = [next(fresh) if added else int(label) for label, added in zip(edited_index, is_added)]
+    return ids, added_ids, next_id
+
+
+def _bottles(df: pd.DataFrame) -> dict[object, dict[str, Any]]:
+    """The bottles a sampling-point grid describes, by sample key, in row order.
 
     A row with a label or a start time is a bottle; rows sharing a label are
-    one bottle. Rows with neither are still blank.
+    one bottle. Rows with neither are still blank. The grid's index holds each
+    row's stable id.
     """
-    bottles: dict[object, str] = {}
-    for idx, row in enumerate(df.to_dict("records")):
+    bottles: dict[object, dict[str, Any]] = {}
+    for position, (uid, row) in enumerate(zip(df.index, df.to_dict("records"))):
         label, start = row.get("sample_label"), row.get("start")
         if not (has_value(label) or has_value(start)):
             continue
-        key = sample_key(row, idx)
+        key = sample_key(row, uid)
         if key in bottles:
+            bottles[key]["uids"].append(uid)
             continue
-        name = str(label).strip() if has_value(label) else f"row {idx + 1}"
-        bottles[key] = f"{name} ({start:%Y-%m-%d %H:%M})" if has_value(start) else name
-    return list(bottles.items())
+        name = str(label).strip() if has_value(label) else f"row {position + 1}"
+        bottles[key] = {
+            "uid": uid,
+            "uids": [uid],
+            "label": f"{name} ({start:%Y-%m-%d %H:%M})" if has_value(start) else name,
+        }
+    return bottles
+
+
+def grid_bottles(df: pd.DataFrame) -> list[tuple[int, str]]:
+    """The bottles of a sampling-point grid, as ``(row id of its first row, label)``."""
+    return [(b["uid"], b["label"]) for b in _bottles(df).values()]
+
+
+def bottle_of_row(df: pd.DataFrame, uid: object) -> int | None:
+    """The bottle the row with this id belongs to, as its first row's id.
+
+    None when the row is gone or no longer describes a bottle.
+    """
+    return next((b["uid"] for b in _bottles(df).values() if uid in b["uids"]), None)
+
+
+def unique_labels(labels: dict[Any, str], tell_apart: Callable[[Any], str]) -> dict[Any, str]:
+    """``labels`` with every text different: a repeated one gets ``tell_apart(id)`` appended."""
+    counts: dict[str, int] = {}
+    for text in labels.values():
+        counts[text] = counts.get(text, 0) + 1
+    return {
+        key: text if counts[text] == 1 else f"{text} {tell_apart(key)}"
+        for key, text in labels.items()
+    }
+
+
+def laboratory_label(series: dict) -> str:
+    """The laboratory a series is recorded under, in words."""
+    return series.get("laboratory_name") or "no laboratory"
+
+
+def grid_column_labels(
+    value_cols: dict[str, dict],
+    parameters: list[dict],
+    sampling_points: list[dict],
+    units: list[dict],
+) -> dict[str, str]:
+    """Heading of each value column: parameter and unit, with the laboratory when two would read alike."""
+    base: dict[str, str] = {}
+    for col, series in value_cols.items():
+        name, _, unit, _ = lookup_series_parts(series, parameters, sampling_points, units)
+        base[col] = f"{name} ({unit})"
+    shared = {text for text in base.values() if list(base.values()).count(text) > 1}
+    return unique_labels(
+        {
+            col: f"{text} · {laboratory_label(value_cols[col])}" if text in shared else text
+            for col, text in base.items()
+        },
+        lambda col: f"· {value_cols[col].get('name', col)}",
+    )
 
 
 def build_grid_samples_and_measurements(
@@ -638,9 +724,10 @@ def build_grid_samples_and_measurements(
     One sample per bottle: a grid row that holds a value, or that a picture is
     assigned to, makes its sample; rows sharing a label are replicates of one
     bottle. Each picture in ``pictures`` is a dict with its series
-    (``analysis_series_id``, ``sampling_point_id``) and either the bottle it
-    shows (``bottle_key``, a key from :func:`grid_bottles`) or a sample already
-    on record (``sample_id``); its ``image_index`` is its position in that list.
+    (``analysis_series_id``, ``sampling_point_id``), its ``file_name`` and either
+    the bottle it shows (``row_uid``, the id of a row of that grid) or a sample
+    already on record (``sample_id``); its ``image_index`` is its position in
+    that list. A picture with neither, or whose row is gone, is an error.
 
     Results are stored in the series the page shows (``analysis_series_id``),
     with the series' laboratory, or the session's for a series that names none,
@@ -655,6 +742,7 @@ def build_grid_samples_and_measurements(
     analysis_iso = analysis_dt.isoformat() if analysis_dt else None
     session_lab = sess.get("laboratory_id")
     sample_index_of: dict[tuple[int, object], int] = {}
+    bottle_key_of_row: dict[int, dict[object, object]] = {}
 
     for sp_id, series_list in grid_groups(sess).items():
         value_cols = grid_value_columns(series_list)
@@ -662,24 +750,27 @@ def build_grid_samples_and_measurements(
         if df is None:
             continue
 
+        rows = list(zip(df.index, df.to_dict("records")))
+        bottle_key_of_row[sp_id] = {uid: sample_key(row, uid) for uid, row in rows}
         pictured = {
-            p["bottle_key"]
+            bottle_key_of_row[sp_id][p["row_uid"]]
             for p in pictures
-            if p.get("sampling_point_id") == sp_id and p.get("bottle_key") is not None
+            if p.get("sampling_point_id") == sp_id
+            and p.get("row_uid") in bottle_key_of_row[sp_id]
         }
         replicates: dict[object, int] = {}
         blocked: set[object] = set()
         identities: dict[tuple, str] = {}
 
-        for idx, row in enumerate(df.to_dict("records")):
+        for position, (uid, row) in enumerate(rows):
             populated = {k: row.get(k) for k in value_cols if has_value(row.get(k))}
-            key = sample_key(row, idx)
+            key = bottle_key_of_row[sp_id][uid]
             if not populated and key not in pictured:
                 continue
             if key in blocked:
                 continue
             label = row.get("sample_label")
-            name = str(label).strip() if has_value(label) else f"row {idx + 1}"
+            name = str(label).strip() if has_value(label) else f"row {position + 1}"
             if (sp_id, key) not in sample_index_of:
                 start_iso = localize_to_utc(row.get("start"), tz_name)
                 if not start_iso:
@@ -765,13 +856,16 @@ def build_grid_samples_and_measurements(
         if pic.get("sample_id") is not None:
             item["sample_id"] = pic["sample_id"]
         else:
-            index = sample_index_of.get((pic["sampling_point_id"], pic.get("bottle_key")))
+            key = bottle_key_of_row.get(pic["sampling_point_id"], {}).get(pic.get("row_uid"))
+            if pic.get("row_uid") is None:
+                errors.append(f"Choose a bottle for picture '{pic['file_name']}'.")
+                continue
+            index = sample_index_of.get((pic["sampling_point_id"], key))
             if index is None:
-                if not errors:
-                    errors.append(
-                        f"Picture '{pic['file_name']}' is assigned to a bottle that is "
-                        "not in the grid. Choose another bottle."
-                    )
+                errors.append(
+                    f"The bottle chosen for picture '{pic['file_name']}' is no longer in the "
+                    "grid. Choose another bottle."
+                )
                 continue
             item["sample_index"] = index
         picture_items.append(item)

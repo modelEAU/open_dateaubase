@@ -13,6 +13,7 @@ from app.components.ingest_common import (
     MATRIX_PREVIEW_MAX_OBS,
     MATRIX_PREVIEW_MAX_ROW_BINS,
     auto_series_name,
+    bottle_of_row,
     build_grid_samples_and_measurements,
     build_lab_ingest_payload,
     build_matrix_observations_payload,
@@ -25,6 +26,7 @@ from app.components.ingest_common import (
     coerce_grid_df,
     format_utc_preview,
     grid_bottles,
+    grid_column_labels,
     grid_dtypes,
     grid_groups,
     grid_value_columns,
@@ -34,7 +36,9 @@ from app.components.ingest_common import (
     parse_scalar_csv,
     parse_vector_csv,
     resolve_quick_series_name,
+    row_ids,
     sample_key,
+    unique_labels,
 )
 
 
@@ -318,7 +322,7 @@ def test_grid_bottles_lists_one_bottle_per_label() -> None:
         {"sample_label": None, "start": datetime(2026, 1, 15, 9, 0)},
         {"sample_label": None, "start": None},
     )
-    assert [key for key, _ in grid_bottles(df)] == ["A", ("__row__", 2)]
+    assert [uid for uid, _ in grid_bottles(df)] == [0, 2]
 
 
 def test_picture_assigned_to_a_row_without_a_number_makes_its_sample() -> None:
@@ -328,8 +332,8 @@ def test_picture_assigned_to_a_row_without_a_number_makes_its_sample() -> None:
         {"sample_label": "B", "start": datetime(2026, 1, 15, 8, 0)},
     )
     pictures = [
-        {"analysis_series_id": 11, "sampling_point_id": 3, "file_name": "b.png", "bottle_key": "B"},
-        {"analysis_series_id": 11, "sampling_point_id": 3, "file_name": "a.png", "bottle_key": "A"},
+        {"analysis_series_id": 11, "sampling_point_id": 3, "file_name": "b.png", "row_uid": 1},
+        {"analysis_series_id": 11, "sampling_point_id": 3, "file_name": "a.png", "row_uid": 0},
     ]
     samples, measurements, picture_items, errors = build_grid_samples_and_measurements(
         sess, {3: df}, pictures=pictures, **_TZ_ARGS
@@ -391,10 +395,94 @@ def test_picture_for_a_bottle_without_a_start_time_is_refused() -> None:
     sess = _session([_PICTURE_SERIES])
     df = _bottles({"sample_label": "A", "start": None})
     pictures = [
-        {"analysis_series_id": 11, "sampling_point_id": 3, "file_name": "a.png", "bottle_key": "A"}
+        {"analysis_series_id": 11, "sampling_point_id": 3, "file_name": "a.png", "row_uid": 0}
     ]
     _, _, picture_items, errors = build_grid_samples_and_measurements(
         sess, {3: df}, pictures=pictures, **_TZ_ARGS
     )
     assert any("no start time" in e for e in errors)
     assert picture_items == []
+
+
+def test_a_bottle_is_found_by_any_row_of_it_and_by_nothing_else() -> None:
+    df = _bottles(
+        {"sample_label": "A", "start": datetime(2026, 1, 15, 8, 0)},
+        {"sample_label": "A", "start": datetime(2026, 1, 15, 8, 0)},
+        {"sample_label": None, "start": None},
+    )
+    df.index = pd.Index([4, 7, 9])
+    assert [bottle_of_row(df, uid) for uid in (4, 7, 9, 5)] == [4, 4, None, None]
+
+
+def test_bottles_are_keyed_by_row_id_not_position() -> None:
+    df = _bottles(
+        {"sample_label": None, "start": datetime(2026, 1, 15, 8, 0)},
+        {"sample_label": None, "start": datetime(2026, 1, 15, 9, 0)},
+    )
+    df.index = pd.Index([3, 8])
+    assert [uid for uid, _ in grid_bottles(df)] == [3, 8]
+    assert bottle_of_row(df.drop(index=3), 8) == 8
+
+
+def test_a_picture_without_a_bottle_or_whose_row_is_gone_is_refused() -> None:
+    sess = _session([_PICTURE_SERIES])
+    df = _bottles({"sample_label": "A", "start": datetime(2026, 1, 15, 8, 0)})
+    base = {"analysis_series_id": 11, "sampling_point_id": 3, "file_name": "a.png"}
+    for picture in ({**base, "row_uid": None}, {**base, "row_uid": 5}):
+        _, _, picture_items, errors = build_grid_samples_and_measurements(
+            sess, {3: df}, pictures=[picture], **_TZ_ARGS
+        )
+        assert picture_items == [] and len(errors) == 1 and "a.png" in errors[0]
+
+
+def test_row_ids_keep_seeded_rows_and_never_reuse_an_id() -> None:
+    seed = pd.Index([0, 1, 2])
+    # nothing changed
+    assert row_ids(seed, seed, [], [], 3) == ([0, 1, 2], [], 3)
+    # row 0 deleted: the others keep their ids
+    assert row_ids(seed, pd.Index([1, 2]), [0], [], 3) == ([1, 2], [], 3)
+    # a row added: it takes a new id, and keeps it on the next render
+    ids, added, next_id = row_ids(seed, pd.Index([0, 1, 2, 3]), [], [], 3)
+    assert (ids, added, next_id) == ([0, 1, 2, 3], [3], 4)
+    assert row_ids(seed, pd.Index([0, 1, 2, 3]), [], added, next_id) == ([0, 1, 2, 3], [3], 4)
+    # the last row deleted and another added: the new row does not take the old id
+    ids, added, next_id = row_ids(seed, pd.Index([0, 1, 2]), [2], [], 3)
+    assert ids == [0, 1, 3] and next_id == 4
+
+
+def test_row_ids_of_added_rows_all_change_when_one_of_them_is_deleted() -> None:
+    seed = pd.Index([0])
+    ids, added, next_id = row_ids(seed, pd.Index([0, 1, 2, 3]), [], [], 1)
+    assert ids == [0, 1, 2, 3]
+    ids, added, next_id = row_ids(seed, pd.Index([0, 1, 2]), [], added, next_id)
+    assert ids[0] == 0 and not set(ids[1:]) & {1, 2, 3} and next_id == 6
+
+
+def test_column_headings_name_the_laboratory_only_when_two_would_read_alike() -> None:
+    parameters = [{"parameter_id": 1, "parameter_name": "COD"}]
+    points = [{"sampling_point_id": 1, "label": "In"}]
+    units = [{"unit_id": 1, "unit": "mg/L"}]
+    base = {"parameter_id": 1, "sampling_point_id": 1, "unit_id": 1}
+    alone = {"val_1": {**base, "analysis_series_id": 1}}
+    assert grid_column_labels(alone, parameters, points, units) == {"val_1": "COD (mg/L)"}
+    pair = {
+        "val_1": {**base, "analysis_series_id": 1},
+        "val_2": {**base, "analysis_series_id": 2, "laboratory_name": "Lab B"},
+    }
+    assert grid_column_labels(pair, parameters, points, units) == {
+        "val_1": "COD (mg/L) · no laboratory",
+        "val_2": "COD (mg/L) · Lab B",
+    }
+    same = {
+        "val_1": {**base, "analysis_series_id": 1, "name": "x"},
+        "val_2": {**base, "analysis_series_id": 2, "name": "y"},
+    }
+    assert len(set(grid_column_labels(same, parameters, points, units).values())) == 2
+
+
+def test_unique_labels_tell_equal_texts_apart_and_leave_others() -> None:
+    assert unique_labels({1: "a", 2: "a", 3: "b"}, lambda i: f"[{i}]") == {
+        1: "a [1]",
+        2: "a [2]",
+        3: "b",
+    }

@@ -5,13 +5,15 @@ A lab session is one experiment: its samples (one per bottle), the numbers measu
 ## On the Insert Lab Data page
 
 1. Choose how to start: **New**, **From panel** (the panel's series are filled in) or **Add to existing** (results are appended to an experiment already recorded).
-2. Set the **Laboratory** and the **Analysis date and time**. They are stored on every result of the session. The analysis time starts from the experiment's date and time, in the timezone you picked. A series that already names a laboratory keeps its own; the session laboratory covers the series that name none.
+2. Set the **Laboratory** and the **Analysis date and time**. They are stored on every result of the session. The analysis time follows the experiment's date and time, in the timezone you picked, until you type your own; after that it stays as typed. A series that already names a laboratory keeps its own; the session laboratory covers the series that name none.
 3. Assign lab series. The table shows each series with its laboratory. **Add Lab Series** creates a series, optionally with a laboratory. Results are stored in exactly the series shown here.
 4. Fill in the bottle list of each sampling point. A row is a bottle: give it a label and a start time. Rows with the same label are replicates of one sample. Type the measured values in the series columns. A sampling point that only has picture series has just the sample-description columns.
-5. For each picture series, upload the image files and pick the bottle each one shows: a row of that sampling point's list, or a sample already on record. A row that has a description and a picture but no number still creates its sample.
+5. For each picture series, upload the image files and pick the bottle each one shows: a row of that sampling point's list, or a sample already on record. With several bottles on offer nothing is chosen for you, and a picture whose bottle was removed from the list waits for a new choice; submitting is blocked until every picture has a bottle. Series that differ only by laboratory show the laboratory in their names. A row that has a description and a picture but no number still creates its sample.
 6. Submit. Everything on screen is sent in one request. If it fails, nothing is recorded and everything you typed stays. Submitting the same session again records nothing and tells you it is already recorded.
 
-Bottles that start at the same time need their own labels; the page asks for them.
+Bottles that start at the same time need their own labels; the page asks for them. A label is at most 100 characters.
+
+Sending a bottle that is already recorded is refused with a message naming the bottle (label and start time) and saying nothing was added. A bottle that was recorded earlier with its label only in the description counts as the same bottle.
 
 ## API endpoints
 
