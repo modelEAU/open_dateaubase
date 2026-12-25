@@ -469,6 +469,13 @@ def list_equipment_lookup() -> list[dict]:
     return _api.equipment.lookup()
 
 
+def list_sensors_by_last_calibration(
+    site_id: int | None = None, campaign_id: int | None = None
+) -> list[dict]:
+    """Sensors in use with their last calibration, longest without one first."""
+    return _api.equipment.list_last_calibrations(site_id=site_id, campaign_id=campaign_id)
+
+
 @_cached_lookup
 def list_sampler_equipment_lookup() -> list[dict]:
     """Return only the equipment whose model is classified as a sampler."""
