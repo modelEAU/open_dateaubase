@@ -384,6 +384,15 @@ def laboratory_exists(conn: Connection, laboratory_id: int) -> bool:
     return cursor.fetchone() is not None
 
 
+def lab_panel_exists(conn: Connection, lab_panel_id: int) -> bool:
+    """Return True if the caller's organization can see a LabPanel with this ID."""
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT 1 FROM [dbo].[LabPanel] WHERE [LabPanel_ID] = ?", lab_panel_id
+    )
+    return cursor.fetchone() is not None
+
+
 def insert_lab_experiment(
     conn: Connection,
     *,
@@ -1148,7 +1157,7 @@ def create_analysis_series(
 def list_lab_panels(
     conn: Connection, campaign_id: int | None = None
 ) -> list[dict]:
-    """Return templates with series count.
+    """Return panels with series count and most recent entry timestamp.
 
     When ``campaign_id`` is given, only panels *relevant to that campaign* are
     returned — a panel is relevant if any of its series sit at a sampling point
@@ -1169,7 +1178,9 @@ def list_lab_panels(
             t.[DefaultSampleKind_ID],
             t.[DefaultSampleMaterialKind_ID],
             (SELECT COUNT(*) FROM [dbo].[LabPanelSeries] ts
-             WHERE ts.[LabPanel_ID] = t.[LabPanel_ID]) AS [SeriesCount]
+             WHERE ts.[LabPanel_ID] = t.[LabPanel_ID]) AS [SeriesCount],
+            (SELECT MAX(le.[ExperimentDateTime]) FROM [dbo].[LabExperiment] le
+             WHERE le.[LabPanel_ID] = t.[LabPanel_ID]) AS [LastEnteredAt]
         FROM [dbo].[LabPanel] t
         WHERE (CAST(? AS int) IS NULL) OR EXISTS (
             SELECT 1
@@ -1195,9 +1206,289 @@ def list_lab_panels(
             "default_sample_kind_id": r[6],
             "default_sample_material_kind_id": r[7],
             "series_count": r[8],
+            "last_entered_at": r[9],
         }
         for r in cursor.fetchall()
     ]
+
+
+def _format_person_name(first: str | None, last: str | None) -> str | None:
+    full = f"{first or ''} {last or ''}".strip()
+    return full or None
+
+
+def _batch_payload_counts(
+    cursor: Cursor, table_name: str, obs_ids: list[int]
+) -> dict[int, int]:
+    """Count payload rows per Observation_ID in a single batch query."""
+    if not obs_ids:
+        return {}
+    placeholders = ", ".join("?" for _ in obs_ids)
+    cursor.execute(
+        f"""
+        SELECT [Observation_ID], COUNT(*)
+        FROM [dbo].[{table_name}]
+        WHERE [Observation_ID] IN ({placeholders})
+        GROUP BY [Observation_ID]
+        """,
+        *obs_ids,
+    )
+    return {int(r[0]): int(r[1]) for r in cursor.fetchall()}
+
+
+def list_lab_panel_sessions(
+    conn: Connection,
+    lab_panel_id: int,
+    *,
+    limit: int = 20,
+    offset: int = 0,
+) -> dict | None:
+    """Return a page of sessions for one LabPanel, newest first, or None if not found.
+
+    Each session includes its campaign, samples, and analytical results with
+    scalar values or non-scalar payload summaries, fetched in bounded batch
+    queries without N+1 round-trips.
+    """
+    if not lab_panel_exists(conn, lab_panel_id):
+        return None
+
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT COUNT(*)
+        FROM [dbo].[LabExperiment] le
+        WHERE le.[LabPanel_ID] = ?
+        """,
+        lab_panel_id,
+    )
+    total = int(cursor.fetchone()[0])
+
+    cursor.execute(
+        """
+        SELECT
+            le.[LabExperiment_ID],
+            le.[LabPanel_ID],
+            le.[Name],
+            le.[ExperimentDateTime],
+            le.[Campaign_ID],
+            c.[Name] AS [CampaignName],
+            le.[CreatedByPerson_ID],
+            p.[FirstName],
+            p.[LastName],
+            le.[Description]
+        FROM [dbo].[LabExperiment] le
+        LEFT JOIN [dbo].[Campaign] c ON c.[Campaign_ID] = le.[Campaign_ID]
+        LEFT JOIN [dbo].[Person] p ON p.[Person_ID] = le.[CreatedByPerson_ID]
+        WHERE le.[LabPanel_ID] = ?
+        ORDER BY le.[ExperimentDateTime] DESC, le.[LabExperiment_ID] DESC
+        OFFSET ? ROWS FETCH NEXT ? ROWS ONLY
+        """,
+        lab_panel_id,
+        offset,
+        limit,
+    )
+    exp_rows = cursor.fetchall()
+    if not exp_rows:
+        return {
+            "lab_panel_id": lab_panel_id,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "sessions": [],
+        }
+
+    sessions_by_id: dict[int, dict] = {}
+    session_order: list[int] = []
+    for r in exp_rows:
+        exp_id = int(r[0])
+        session_order.append(exp_id)
+        sessions_by_id[exp_id] = {
+            "lab_experiment_id": exp_id,
+            "lab_panel_id": int(r[1]),
+            "name": r[2],
+            "experiment_datetime": r[3],
+            "campaign_id": r[4],
+            "campaign_name": r[5],
+            "created_by_person_id": r[6],
+            "created_by_name": _format_person_name(r[7], r[8]),
+            "description": r[9],
+            "samples": [],
+        }
+
+    placeholders = ", ".join("?" for _ in session_order)
+    cursor.execute(
+        f"""
+        SELECT
+            la.[LabExperiment_ID],
+            s.[Sample_ID],
+            s.[SamplingPoint_ID],
+            CASE WHEN s.[SamplingPoint_ID] IS NULL THEN NULL
+                 ELSE COALESCE(sp.[SamplingPoint], CONCAT('Point ', sp.[SamplingPoint_ID]))
+            END AS [SamplingPointName],
+            s.[Identifier],
+            s.[Description],
+            s.[SampleDateTimeStart],
+            s.[SampleDateTimeEnd],
+            s.[SampleKind_ID],
+            sk.[Name] AS [SampleKindName],
+            s.[SampleMaterialKind_ID],
+            smk.[Name] AS [SampleMaterialKindName],
+            s.[SampleCollectionKind_ID],
+            sck.[Name] AS [SampleCollectionKindName],
+            s.[SampleEquipment_ID],
+            seq.[Identifier] AS [SampleEquipmentName],
+            la.[LabAnalysis_ID],
+            la.[AnalysisSeries_ID],
+            as_.[Name] AS [SeriesName],
+            as_.[Parameter_ID],
+            prm.[Parameter] AS [ParameterName],
+            as_.[Unit_ID],
+            u.[Unit] AS [UnitSymbol],
+            as_.[ValueKind_ID],
+            la.[Replicate],
+            v.[Value] AS [ScalarValue],
+            la.[QualityCode_ID],
+            qc.[Name] AS [QualityCodeName],
+            la.[Laboratory_ID],
+            lab.[Name] AS [LaboratoryName],
+            la.[Procedure_ID],
+            proc_.[ProcedureName] AS [ProcedureName],
+            la.[AnalystPerson_ID],
+            an.[FirstName] AS [AnalystFirstName],
+            an.[LastName] AS [AnalystLastName],
+            la.[Equipment_ID],
+            eq.[Identifier] AS [EquipmentName],
+            la.[AnalysisDateTime],
+            la.[Notes],
+            obs.[Observation_ID]
+        FROM [dbo].[LabAnalysis] la
+        JOIN [dbo].[Sample] s ON s.[Sample_ID] = la.[Sample_ID]
+        LEFT JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = s.[SamplingPoint_ID]
+        LEFT JOIN [dbo].[SampleKind] sk ON sk.[SampleKind_ID] = s.[SampleKind_ID]
+        LEFT JOIN [dbo].[SampleMaterialKind] smk ON smk.[SampleMaterialKind_ID] = s.[SampleMaterialKind_ID]
+        LEFT JOIN [dbo].[SampleCollectionKind] sck ON sck.[SampleCollectionKind_ID] = s.[SampleCollectionKind_ID]
+        LEFT JOIN [dbo].[Equipment] seq ON seq.[Equipment_ID] = s.[SampleEquipment_ID]
+        JOIN [dbo].[AnalysisSeries] as_ ON as_.[Stream_ID] = la.[AnalysisSeries_ID]
+        JOIN [dbo].[Parameter] prm ON prm.[Parameter_ID] = as_.[Parameter_ID]
+        JOIN [dbo].[Unit] u ON u.[Unit_ID] = as_.[Unit_ID]
+        LEFT JOIN [dbo].[Observation] obs ON obs.[LabAnalysis_ID] = la.[LabAnalysis_ID]
+        LEFT JOIN [dbo].[Value] v ON v.[Observation_ID] = obs.[Observation_ID]
+        LEFT JOIN [dbo].[QualityCode] qc ON qc.[QualityCode_ID] = la.[QualityCode_ID]
+        LEFT JOIN [dbo].[Laboratory] lab ON lab.[Laboratory_ID] = la.[Laboratory_ID]
+        LEFT JOIN [dbo].[Procedures] proc_ ON proc_.[Procedure_ID] = la.[Procedure_ID]
+        LEFT JOIN [dbo].[Person] an ON an.[Person_ID] = la.[AnalystPerson_ID]
+        LEFT JOIN [dbo].[Equipment] eq ON eq.[Equipment_ID] = la.[Equipment_ID]
+        WHERE la.[LabExperiment_ID] IN ({placeholders})
+        ORDER BY
+            la.[LabExperiment_ID],
+            s.[SampleDateTimeStart],
+            s.[Sample_ID],
+            la.[AnalysisSeries_ID],
+            la.[Replicate],
+            la.[LabAnalysis_ID]
+        """,
+        *session_order,
+    )
+    analysis_rows = cursor.fetchall()
+
+    vector_obs_ids: list[int] = []
+    matrix_obs_ids: list[int] = []
+    image_obs_ids: list[int] = []
+    for r in analysis_rows:
+        obs_id = r[39]
+        if obs_id is None:
+            continue
+        vk = int(r[23])
+        if vk == 2:
+            vector_obs_ids.append(int(obs_id))
+        elif vk == 3:
+            matrix_obs_ids.append(int(obs_id))
+        elif vk == 4:
+            image_obs_ids.append(int(obs_id))
+
+    vector_counts = _batch_payload_counts(cursor, "ValueVector", vector_obs_ids)
+    matrix_counts = _batch_payload_counts(cursor, "ValueMatrix", matrix_obs_ids)
+    image_counts = _batch_payload_counts(cursor, "ValueImage", image_obs_ids)
+
+    samples_by_key: dict[tuple[int, int], dict] = {}
+    for r in analysis_rows:
+        exp_id = int(r[0])
+        sample_id = int(r[1])
+        key = (exp_id, sample_id)
+        if key not in samples_by_key:
+            sample_dict = {
+                "sample_id": sample_id,
+                "sampling_point_id": r[2],
+                "sampling_point_name": r[3],
+                "identifier": r[4],
+                "description": r[5],
+                "sample_datetime_start": r[6],
+                "sample_datetime_end": r[7],
+                "sample_kind_id": r[8],
+                "sample_kind_name": r[9],
+                "sample_material_kind_id": r[10],
+                "sample_material_kind_name": r[11],
+                "sample_collection_kind_id": r[12],
+                "sample_collection_kind_name": r[13],
+                "sample_equipment_id": r[14],
+                "sample_equipment_name": r[15],
+                "results": [],
+            }
+            samples_by_key[key] = sample_dict
+            sessions_by_id[exp_id]["samples"].append(sample_dict)
+
+        vk = int(r[23])
+        obs_id = int(r[39]) if r[39] is not None else None
+        image_count = 0
+        value_summary: str | None = None
+        if vk == 2 and obs_id is not None:
+            n_bins = vector_counts.get(obs_id, 0)
+            value_summary = f"{n_bins} bin" if n_bins == 1 else f"{n_bins} bins"
+        elif vk == 3 and obs_id is not None:
+            n_cells = matrix_counts.get(obs_id, 0)
+            value_summary = f"{n_cells} cell" if n_cells == 1 else f"{n_cells} cells"
+        elif vk == 4 and obs_id is not None:
+            image_count = image_counts.get(obs_id, 0)
+            value_summary = (
+                f"{image_count} image" if image_count == 1 else f"{image_count} images"
+            )
+
+        samples_by_key[key]["results"].append(
+            {
+                "lab_analysis_id": int(r[16]),
+                "analysis_series_id": int(r[17]),
+                "series_name": r[18],
+                "parameter_id": int(r[19]),
+                "parameter_name": r[20],
+                "unit_id": int(r[21]),
+                "unit_symbol": r[22],
+                "value_kind_id": vk,
+                "replicate": int(r[24]),
+                "value": float(r[25]) if r[25] is not None else None,
+                "value_summary": value_summary,
+                "image_count": image_count,
+                "quality_code_id": r[26],
+                "quality_code_name": r[27],
+                "laboratory_id": r[28],
+                "laboratory_name": r[29],
+                "procedure_id": r[30],
+                "procedure_name": r[31],
+                "analyst_person_id": r[32],
+                "analyst_name": _format_person_name(r[33], r[34]),
+                "equipment_id": r[35],
+                "equipment_name": r[36],
+                "analysis_datetime": r[37],
+                "notes": r[38],
+            }
+        )
+
+    return {
+        "lab_panel_id": lab_panel_id,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "sessions": [sessions_by_id[eid] for eid in session_order],
+    }
 
 
 def get_template_series(

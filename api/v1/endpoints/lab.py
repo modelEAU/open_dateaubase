@@ -6,7 +6,7 @@ by providing the lookup and management endpoints the UI needs.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from api.database import get_db
 from ..dependencies import get_current_user, owner_or_admin
@@ -21,6 +21,7 @@ from ..schemas.ingestion import (
     LabPanelPatchRequest,
     LabPanelResponse,
     LabPanelSeriesAddRequest,
+    LabPanelSessionsResponse,
 )
 
 router = APIRouter()
@@ -128,32 +129,7 @@ def list_lab_panels(campaign_id: int | None = None, conn=Depends(get_db, scope="
 def get_lab_panel(
     template_id: int, conn=Depends(get_db, scope="function")
 ):
-    """Return a template with its full series list."""
-    series = ingestion_repository.get_template_series(conn, template_id)
-    if not series:
-        # Check if the template itself exists
-        templates = ingestion_repository.list_lab_panels(conn)
-        t = next(
-            (t for t in templates if t["lab_panel_id"] == template_id),
-            None,
-        )
-        if t is None:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Template {template_id} not found.",
-            )
-        # Template exists but has no series yet
-        return LabPanelDetailResponse(
-            lab_panel_id=template_id,
-            name=t["name"],
-            description=t["description"],
-            default_sample_collection_kind_id=t.get("default_sample_collection_kind_id"),
-            default_sample_equipment_id=t.get("default_sample_equipment_id"),
-            default_sample_kind_id=t.get("default_sample_kind_id"),
-            default_sample_material_kind_id=t.get("default_sample_material_kind_id"),
-            series=[],
-        )
-    # Reconstruct template metadata from first series lookup
+    """Return a panel with its full series list and last entry timestamp."""
     templates = ingestion_repository.list_lab_panels(conn)
     t = next(
         (t for t in templates if t["lab_panel_id"] == template_id),
@@ -164,14 +140,40 @@ def get_lab_panel(
             status_code=404,
             detail=f"Template {template_id} not found.",
         )
+    series = ingestion_repository.get_template_series(conn, template_id)
     return LabPanelDetailResponse(
         lab_panel_id=template_id,
         name=t["name"],
         description=t["description"],
         default_sample_collection_kind_id=t.get("default_sample_collection_kind_id"),
         default_sample_equipment_id=t.get("default_sample_equipment_id"),
+        default_sample_kind_id=t.get("default_sample_kind_id"),
+        default_sample_material_kind_id=t.get("default_sample_material_kind_id"),
+        last_entered_at=t.get("last_entered_at"),
         series=[AnalysisSeriesLookupItem(**s) for s in series],
     )
+
+
+@router.get(
+    "/templates/{template_id}/sessions",
+    response_model=LabPanelSessionsResponse,
+)
+def list_lab_panel_sessions(
+    template_id: int,
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    conn=Depends(get_db, scope="function"),
+):
+    """Return paginated sessions recorded for one lab panel, newest first."""
+    page = ingestion_repository.list_lab_panel_sessions(
+        conn, template_id, limit=limit, offset=offset
+    )
+    if page is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Panel {template_id} not found.",
+        )
+    return page
 
 
 @router.patch("/templates/{template_id}", response_model=LabPanelResponse, dependencies=[Depends(_panel_owner)])

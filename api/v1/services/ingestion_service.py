@@ -483,6 +483,11 @@ def ingest_lab(
     ):
         raise EntityNotFoundError(f"LabExperiment {data.experiment_id} not found.")
 
+    if data.lab_panel_id is not None and not ingestion_repository.lab_panel_exists(
+        conn, data.lab_panel_id
+    ):
+        raise EntityNotFoundError(f"LabPanel {data.lab_panel_id} not found.")
+
     pictures = _validated_pictures(data, images or [])
     series_by_id = _chosen_series(conn, data)
     _check_laboratories_visible(conn, data)
