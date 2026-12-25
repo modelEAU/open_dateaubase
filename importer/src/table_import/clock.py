@@ -9,18 +9,26 @@ back) or none (the hour skipped when they go forward). ``wall_clock_to_utc``
 settles each case from the rows of one file or one query, in the order the
 source gives them:
 
-* Repeated hour. Where the source's own order steps back in time by more than a
-  minute, rows before the largest step are daylight time and rows after it are
-  standard time. Else, if every repeated wall time occurs exactly twice, the
-  first occurrence is daylight time and the second standard time. Else the
-  rows are standard time, unless that would put the last of them more than 30
-  minutes after the moment the data was read: then they are daylight time.
+* Repeated hour, settled for each clock change on its own, from the rows that
+  fall on its date:
+
+  1. Where the source's own order steps back in time by more than a minute,
+     rows before the largest step are daylight time and rows after it are
+     standard time.
+  2. Else, comparing the times to the second: if at least half of the distinct
+     repeated times occur exactly twice, the first occurrence is daylight time
+     and the second standard time; a time that occurs once is standard time.
+  3. Else the source holds one pass through the hour. Its rows are daylight
+     time when the standard reading of the last of them lies more than a few
+     minutes after the moment the data was read (it cannot be from the
+     future), or when the resume time lies in the daylight pass of that hour
+     (that pass was already being read, and rows stored from it hold the
+     instants they were stored at). Otherwise they are standard time.
 * Skipped hour: the reading with the standard offset.
 
-Each clock change is settled on its own, from the rows that fall on its date.
-The inference needs both passes through the hour to be in the source. A file
-that holds only one of them is read as standard time (or daylight time while it
-is being written), and the hour's rows are then an hour off if that was wrong.
+Nothing in a source that holds one pass only tells which pass it is when the
+rules above do not decide; such rows are read as standard time and are an hour
+off if that was wrong.
 """
 
 from __future__ import annotations
@@ -37,7 +45,7 @@ UTC = timezone.utc
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 _BACKWARD_STEP = timedelta(minutes=1)
-_FUTURE_TOLERANCE = timedelta(minutes=30)
+_CLOCK_SKEW = timedelta(minutes=5)
 
 
 def parse_instant(text: str) -> datetime:
@@ -115,8 +123,16 @@ def _repeats(wall: datetime, zone: ZoneInfo) -> bool:
     return first.astimezone(UTC).astimezone(zone).replace(tzinfo=None) == wall
 
 
+def _in_daylight_pass(resume: datetime, zone: ZoneInfo, day: date) -> bool:
+    """Whether an instant lies in the first pass through the repeated hour of the clock change on ``day``."""
+    local = resume.astimezone(zone)
+    wall = local.replace(tzinfo=None)
+    offsets = {wall.replace(tzinfo=zone, fold=fold).utcoffset() for fold in (0, 1)}
+    return len(offsets) == 2 and local.fold == 0 and wall.date() == day
+
+
 def _daylight_rows(
-    walls: list[datetime], zone: ZoneInfo, bound: datetime
+    walls: list[datetime], zone: ZoneInfo, bound: datetime, resume: datetime
 ) -> list[bool]:
     """Which rows of one repeated hour are read as daylight time."""
     backward = [
@@ -127,18 +143,23 @@ def _daylight_rows(
     if backward:
         _, step = min(backward)
         return [i < step for i in range(len(walls))]
-    if all(count == 2 for count in Counter(walls).values()):
+    seconds = [wall.replace(microsecond=0) for wall in walls]
+    counts = Counter(seconds)
+    if 2 * sum(count == 2 for count in counts.values()) >= len(counts):
         seen: set[datetime] = set()
         daylight = []
-        for wall in walls:
-            daylight.append(wall not in seen)
-            seen.add(wall)
+        for second in seconds:
+            daylight.append(counts[second] == 2 and second not in seen)
+            seen.add(second)
         return daylight
-    return [_standard(walls[-1], zone) > bound + _FUTURE_TOLERANCE] * len(walls)
+    one_pass_is_daylight = _standard(walls[-1], zone) > bound + _CLOCK_SKEW or _in_daylight_pass(
+        resume, zone, walls[0].date()
+    )
+    return [one_pass_is_daylight] * len(walls)
 
 
 def _resolve(
-    walls: list[datetime], zone: ZoneInfo, bound: datetime
+    walls: list[datetime], zone: ZoneInfo, bound: datetime, resume: datetime
 ) -> list[datetime]:
     resolved: list[datetime | None] = [None] * len(walls)
     repeated: dict[date, list[int]] = {}
@@ -150,32 +171,39 @@ def _resolve(
     for positions in repeated.values():
         rows = [walls[p] for p in positions]
         for position, wall, daylight in zip(
-            positions, rows, _daylight_rows(rows, zone, bound)
+            positions, rows, _daylight_rows(rows, zone, bound, resume)
         ):
             resolved[position] = _readings(wall, zone)[0 if daylight else 1]
     return [instant for instant in resolved if instant is not None]
 
 
-def wall_clock_to_utc(walls: pd.Series, zone: str, bound: datetime) -> pd.Series:
+def wall_clock_to_utc(
+    walls: pd.Series, zone: str, bound: datetime, resume: datetime = EPOCH
+) -> pd.Series:
     """The UTC instants of wall-clock times given in ``zone``, in the source's own order.
 
     ``walls`` holds naive datetimes; ``bound`` is the latest moment the source
-    can contain (see ``read_bound``). Missing values stay missing.
+    can contain (see ``read_bound``); ``resume`` is the last instant already
+    loaded. Missing values stay missing.
     """
     tz = ZoneInfo(zone)
     local = walls.dt.tz_localize(tz, ambiguous="NaT", nonexistent="NaT")
     instants = local.dt.tz_convert("UTC")
     unclear = (local.isna() & walls.notna()).to_numpy().nonzero()[0]
     if len(unclear):
-        resolved = _resolve([walls.iloc[p].to_pydatetime() for p in unclear], tz, bound)
+        resolved = _resolve(
+            [walls.iloc[p].to_pydatetime() for p in unclear], tz, bound, resume
+        )
         instants = instants.copy()
         instants.iloc[unclear] = pd.Series(resolved, dtype=instants.dtype).to_numpy()
     return instants
 
 
-def wall_time_to_utc(wall: datetime, zone: str, bound: datetime) -> datetime:
+def wall_time_to_utc(
+    wall: datetime, zone: str, bound: datetime, resume: datetime = EPOCH
+) -> datetime:
     """The UTC instant of one wall-clock time given in ``zone``."""
-    return wall_clock_to_utc(pd.Series([wall]), zone, bound).iloc[0].to_pydatetime()
+    return wall_clock_to_utc(pd.Series([wall]), zone, bound, resume).iloc[0].to_pydatetime()
 
 
 def to_wall_clock(instant: datetime, zone: str) -> datetime:

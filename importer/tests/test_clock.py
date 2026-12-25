@@ -122,3 +122,69 @@ def test_a_window_is_open_below_after_and_above_end(machine_tz):
     stamps = pd.Series(pd.to_datetime([start, start + timedelta(hours=1), start + timedelta(hours=2)], utc=True))
     assert window.select(stamps).tolist() == [False, True, False]
     assert [window.contains(t.to_pydatetime()) for t in stamps] == [False, True, False]
+
+
+def _single_pass(bound: datetime, resume: datetime | None = None) -> list[str]:
+    series = pd.Series(pd.to_datetime(["2024-11-03 01:20:00", "2024-11-03 01:40:00"]))
+    args = () if resume is None else (resume,)
+    return [t.isoformat() for t in wall_clock_to_utc(series, ZONE, bound, *args)]
+
+
+DAYLIGHT_PASS = ["2024-11-03T05:20:00+00:00", "2024-11-03T05:40:00+00:00"]
+STANDARD_PASS = ["2024-11-03T06:20:00+00:00", "2024-11-03T06:40:00+00:00"]
+
+
+def test_a_single_pass_is_daylight_time_when_its_standard_reading_is_in_the_future(machine_tz):
+    # the last row's standard reading is 06:40; the source cannot hold a time that is still to come,
+    # allowing five minutes of clock skew
+    assert _single_pass(datetime(2024, 11, 3, 6, 36, tzinfo=timezone.utc)) == STANDARD_PASS
+    assert _single_pass(datetime(2024, 11, 3, 6, 34, tzinfo=timezone.utc)) == DAYLIGHT_PASS
+
+
+@pytest.mark.parametrize(
+    ("resume", "expected"),
+    [
+        ("2024-11-03T04:59:59", STANDARD_PASS),  # before the repeated hour
+        ("2024-11-03T05:00:00", DAYLIGHT_PASS),  # the first instant of the daylight pass
+        ("2024-11-03T05:59:59", DAYLIGHT_PASS),
+        ("2024-11-03T06:00:00", STANDARD_PASS),  # the clock change itself
+        ("2024-11-03T07:30:00", STANDARD_PASS),
+        ("2024-11-02T05:30:00", STANDARD_PASS),  # the same wall time on another day
+    ],
+)
+def test_a_single_pass_is_daylight_time_when_the_resume_time_is_in_the_daylight_pass(machine_tz, resume, expected):
+    assert _single_pass(LONG_AGO, parse_instant(resume)) == expected
+
+
+def test_a_repeated_hour_with_most_times_twice_reads_the_times_that_occur_once_as_standard(machine_tz):
+    walls = [
+        "2024-11-03 01:00:00",
+        "2024-11-03 01:00:00",
+        "2024-11-03 01:20:00",
+        "2024-11-03 01:20:00",
+        "2024-11-03 01:40:00",
+    ]
+    assert _convert(walls) == [
+        "2024-11-03T05:00:00+00:00",
+        "2024-11-03T06:00:00+00:00",
+        "2024-11-03T05:20:00+00:00",
+        "2024-11-03T06:20:00+00:00",
+        "2024-11-03T06:40:00+00:00",
+    ]
+
+
+def test_a_repeated_hour_with_few_times_twice_is_read_as_one_pass(machine_tz):
+    walls = ["2024-11-03 01:00:00", "2024-11-03 01:20:00", "2024-11-03 01:40:00", "2024-11-03 01:40:00"]
+    # one time in three occurs twice: not enough to say the source holds both passes
+    assert _convert(walls) == [
+        "2024-11-03T06:00:00+00:00",
+        "2024-11-03T06:20:00+00:00",
+        "2024-11-03T06:40:00+00:00",
+        "2024-11-03T06:40:00+00:00",
+    ]
+
+
+def test_times_are_compared_to_the_second_when_counting_repeats(machine_tz):
+    walls = pd.Series(pd.to_datetime(["2024-11-03 01:00:00.000", "2024-11-03 01:00:00.500"]))
+    out = [t.isoformat() for t in wall_clock_to_utc(walls, ZONE, LONG_AGO)]
+    assert out == ["2024-11-03T05:00:00+00:00", "2024-11-03T06:00:00.500000+00:00"]
