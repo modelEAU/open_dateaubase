@@ -882,20 +882,46 @@ def build_grid_samples_and_measurements(
     return samples, measurements, picture_items, errors
 
 
-def proposed_session_defaults(session: dict | None) -> dict[str, int | None]:
+def proposed_session_defaults(
+    session: dict | None, series: list[dict] | None = None
+) -> dict[str, int | None]:
     """Propose laboratory, procedure, analyst, and instrument IDs from a previous session.
 
     Picks the most common non-null ID for each field across the session's results,
-    breaking ties by first appearance. Returns None for any field absent from the
-    previous session.
+    breaking ties by first appearance. When ``series`` contains at least one series
+    without a pinned laboratory, ``laboratory_id`` is computed from those unpinned
+    series only so a pinned series's laboratory does not bleed onto unpinned ones;
+    when all assigned series are pinned (or ``series`` is omitted), all results are
+    considered. Returns None for any field absent from the previous session.
     """
     fields = ("laboratory_id", "procedure_id", "analyst_person_id", "equipment_id")
     if not session:
         return {field: None for field in fields}
+
+    unpinned_series_ids: set[int] | None = None
+    if series:
+        unpinned = {
+            int(s["analysis_series_id"])
+            for s in series
+            if s.get("analysis_series_id") is not None and s.get("laboratory_id") is None
+        }
+        if unpinned:
+            unpinned_series_ids = unpinned
+
     counts: dict[str, dict[int, int]] = {field: {} for field in fields}
     for sample in session.get("samples") or []:
         for result in sample.get("results") or []:
+            res_series_id = result.get("analysis_series_id")
             for field in fields:
+                if (
+                    field == "laboratory_id"
+                    and unpinned_series_ids is not None
+                    and (
+                        res_series_id is None
+                        or int(res_series_id) not in unpinned_series_ids
+                    )
+                ):
+                    continue
                 val = result.get(field)
                 if val is not None:
                     counts[field][int(val)] = counts[field].get(int(val), 0) + 1

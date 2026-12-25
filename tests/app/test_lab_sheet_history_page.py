@@ -465,3 +465,237 @@ def test_new_mode_save_as_panel_links_submitted_session():
         payload = mocks["ingest_lab_session"].call_args[0][0]
         LabIngestRequest.model_validate(payload)
         assert payload["lab_panel_id"] == 77
+
+
+def test_panel_mode_save_as_panel_preserves_edited_series_and_links_new_panel():
+    series_2 = {
+        "analysis_series_id": 2,
+        "name": "COD@Effluent",
+        "parameter_id": 1,
+        "parameter_name": "COD",
+        "sampling_point_id": 2,
+        "sampling_point_label": "Effluent",
+        "unit_id": 1,
+        "unit_name": "mg/L",
+        "value_kind_id": 1,
+    }
+    stack, mocks = _lab_ingest_stack(
+        {
+            f"{MOD}.list_analysis_series_lookup": [_SERIES_1, series_2],
+            f"{MOD}.get_lab_panel": {
+                "lab_panel_id": 1,
+                "name": "Weekly COD",
+                "description": "Routine sheet",
+                "last_entered_at": "2026-06-15T10:30:00Z",
+                "series": [_SERIES_1],
+            },
+            f"{MOD}.list_lab_panel_sessions": {
+                "lab_panel_id": 1,
+                "total": 1,
+                "limit": 10,
+                "offset": 0,
+                "sessions": [_LATEST_SESSION],
+            },
+            f"{MOD}.create_lab_panel": {"lab_panel_id": 88},
+        }
+    )
+    stack.enter_context(patch("streamlit.page_link"))
+    with stack:
+        at = AppTest.from_file(LAB_INGEST_PAGE, default_timeout=10).run()
+        at.radio(key="lab_mode").set_value("From panel").run()
+        at.selectbox(key="lab_template_sel").set_value("Weekly COD (1 series)").run()
+
+        # Add a second series and customise experiment name
+        at.selectbox(key="lab_add_series_sel").set_value(2).run()
+        at.text_input(key="lab_exp_name").set_value("Custom Run").run()
+        assert [s["analysis_series_id"] for s in at.session_state.lab_session["series"]] == [1, 2]
+
+        # Save modified panel as a new panel (ID 88)
+        at.text_input(key="lab_save_panel_name").set_value("Weekly COD Extended").run()
+        next(b for b in at.button if b.key == "lab_save_panel_btn").click().run()
+        assert at.session_state.lab_session["template_id"] == 88
+
+        # Seed rows for both series and rerun — panel dropdown must NOT revert or clobber edits!
+        _seed_grid_row(at, sp_id=1, value=310.0)
+        at.session_state["lab_grid_seed_2"] = pd.DataFrame(
+            [
+                {
+                    "sample_label": "EFF-01",
+                    "sample_kind": "Field",
+                    "sample_material": "mixed liquor",
+                    "start": pd.Timestamp("2026-06-22 08:15:00"),
+                    "end": pd.NaT,
+                    "collection_kind": "Grab",
+                    "equipment": "Bottle-1",
+                    "val_2": 42.0,
+                    "quality_code": None,
+                    "notes": None,
+                }
+            ]
+        )
+        at.run()
+
+        assert at.session_state.lab_session["template_id"] == 88
+        assert at.session_state.lab_session["name"] == "Custom Run"
+        assert [s["analysis_series_id"] for s in at.session_state.lab_session["series"]] == [1, 2]
+
+        next(b for b in at.button if b.label == "Submit Experiment").click().run()
+        assert not [e.value for e in at.error]
+        payload = mocks["ingest_lab_session"].call_args[0][0]
+        LabIngestRequest.model_validate(payload)
+        assert payload["lab_panel_id"] == 88
+        assert payload["name"] == "Custom Run"
+        assert {m["analysis_series_id"] for m in payload["measurements"]} == {1, 2}
+
+
+def test_existing_mode_save_as_panel_does_not_claim_linking():
+    stack, mocks = _lab_ingest_stack(
+        {
+            f"{MOD}.list_lab_experiments_lookup": [
+                {
+                    "lab_experiment_id": 12,
+                    "name": "Existing Run",
+                    "experiment_datetime": "2026-06-10T10:00:00Z",
+                }
+            ],
+            f"{MOD}.get_lab_experiment_series": [_SERIES_1],
+            f"{MOD}.create_lab_panel": {"lab_panel_id": 91},
+        }
+    )
+    stack.enter_context(patch("streamlit.page_link"))
+    with stack:
+        at = AppTest.from_file(LAB_INGEST_PAGE, default_timeout=10).run()
+        at.radio(key="lab_mode").set_value("Add to existing").run()
+        at.selectbox(key="lab_existing_exp_sel").set_value("Existing Run (2026-06-10)").run()
+        at.text_input(key="lab_save_panel_name").set_value("Panel From Existing").run()
+        next(b for b in at.button if b.key == "lab_save_panel_btn").click().run()
+
+        mocks["create_lab_panel"].assert_called_once()
+        success_msgs = " ".join(s.value for s in at.success)
+        assert "Panel saved (ID 91)." in success_msgs
+        assert "link it to the new panel" not in success_msgs
+        assert at.session_state.lab_session["template_id"] is None
+
+
+def test_navigating_away_from_panel_resets_proposed_metadata():
+    stack, _ = _lab_ingest_stack(
+        {
+            f"{MOD}.get_lab_panel": {
+                "lab_panel_id": 1,
+                "name": "Weekly COD",
+                "description": "Routine sheet",
+                "last_entered_at": "2026-06-15T10:30:00Z",
+                "series": [_SERIES_1],
+            },
+            f"{MOD}.list_lab_panel_sessions": {
+                "lab_panel_id": 1,
+                "total": 1,
+                "limit": 10,
+                "offset": 0,
+                "sessions": [_LATEST_SESSION],
+            },
+        }
+    )
+    with stack:
+        for target_action in ("none_panel", "new_mode", "existing_mode"):
+            at = AppTest.from_file(LAB_INGEST_PAGE, default_timeout=10).run()
+            at.radio(key="lab_mode").set_value("From panel").run()
+            at.selectbox(key="lab_template_sel").set_value("Weekly COD (1 series)").run()
+            assert at.selectbox(key="lab_session_laboratory").value == "Main lab"
+            assert at.selectbox(key="lab_session_procedure").value == "APHA 5220"
+            assert at.selectbox(key="lab_session_analyst").value == "Bob Jones"
+            assert at.selectbox(key="lab_session_equipment").value == "DR3900"
+
+            if target_action == "none_panel":
+                at.selectbox(key="lab_template_sel").set_value("— none —").run()
+            elif target_action == "new_mode":
+                at.radio(key="lab_mode").set_value("New").run()
+            else:
+                at.radio(key="lab_mode").set_value("Add to existing").run()
+
+            assert at.selectbox(key="lab_session_laboratory").value == "— none —", target_action
+            assert at.selectbox(key="lab_session_procedure").value == "— none —", target_action
+            assert at.selectbox(key="lab_session_analyst").value == "— none —", target_action
+            assert at.selectbox(key="lab_session_equipment").value == "— none —", target_action
+
+
+def test_proposed_laboratory_respects_pinned_vs_unpinned_series():
+    pinned_series = {**_SERIES_1, "analysis_series_id": 1, "laboratory_id": 3, "laboratory_name": "Main lab"}
+    unpinned_series = {**_SERIES_1, "analysis_series_id": 2, "laboratory_id": None, "laboratory_name": None}
+    mixed_session = {
+        "samples": [
+            {
+                "results": [
+                    {"analysis_series_id": 1, "laboratory_id": 3, "procedure_id": 10, "analyst_person_id": 2, "equipment_id": 5},
+                    {"analysis_series_id": 1, "laboratory_id": 3, "procedure_id": 10, "analyst_person_id": 2, "equipment_id": 5},
+                    {"analysis_series_id": 2, "laboratory_id": 4, "procedure_id": 10, "analyst_person_id": 2, "equipment_id": 5},
+                ]
+            }
+        ]
+    }
+    # Mixed panel: laboratory_id comes from the unpinned series (4), not the 2 pinned results (3)
+    assert proposed_session_defaults(mixed_session, [pinned_series, unpinned_series])["laboratory_id"] == 4
+    # All-pinned panel: falls back to all results (3)
+    assert proposed_session_defaults(mixed_session, [pinned_series])["laboratory_id"] == 3
+
+    # UI shows inline caption directly under Laboratory when every assigned series is pinned
+    stack, _ = _lab_ingest_stack(
+        {
+            f"{MOD}.get_lab_panel": {
+                "lab_panel_id": 1,
+                "name": "Weekly COD",
+                "description": "Routine sheet",
+                "last_entered_at": "2026-06-15T10:30:00Z",
+                "series": [pinned_series],
+            },
+            f"{MOD}.list_lab_panel_sessions": {
+                "lab_panel_id": 1,
+                "total": 1,
+                "limit": 10,
+                "offset": 0,
+                "sessions": [_LATEST_SESSION],
+            },
+        }
+    )
+    with stack:
+        at = AppTest.from_file(LAB_INGEST_PAGE, default_timeout=10).run()
+        at.radio(key="lab_mode").set_value("From panel").run()
+        at.selectbox(key="lab_template_sel").set_value("Weekly COD (1 series)").run()
+        assert any(
+            "already specify their own laboratory" in c.value for c in at.caption
+        )
+
+
+def test_duplicate_procedure_names_and_empty_history_page_caption():
+    dup_procs = [
+        {"procedure_id": 10, "procedure_name": "APHA 5220"},
+        {"procedure_id": 20, "procedure_name": "APHA 5220"},
+    ]
+    stack, _ = _lab_ingest_stack(
+        {
+            f"{MOD}.list_procedures_lookup": dup_procs,
+            f"{MOD}.get_lab_panel": {
+                "lab_panel_id": 1,
+                "name": "Weekly COD",
+                "description": "Routine sheet",
+                "last_entered_at": "2026-06-15T10:30:00Z",
+                "series": [_SERIES_1],
+            },
+            f"{MOD}.list_lab_panel_sessions": {
+                "lab_panel_id": 1,
+                "total": 5,
+                "limit": 10,
+                "offset": 10,
+                "sessions": [],
+            },
+        }
+    )
+    with stack:
+        at = AppTest.from_file(LAB_INGEST_PAGE, default_timeout=10).run()
+        at.radio(key="lab_mode").set_value("From panel").run()
+        at.selectbox(key="lab_template_sel").set_value("Weekly COD (1 series)").run()
+
+        proc_options = list(at.selectbox(key="lab_session_procedure").options)
+        assert "APHA 5220 (10)" in proc_options
+        assert "APHA 5220 (20)" in proc_options
+        assert any("Showing 0–0 of 5 sessions" in c.value for c in at.caption)

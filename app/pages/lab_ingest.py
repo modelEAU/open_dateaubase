@@ -158,8 +158,11 @@ try:
         _all_eq_label_to_id = {label: eid for eid, label in _all_eq_id_to_label.items()}
         _lab_name_to_id = {lab["name"]: lab["laboratory_id"] for lab in _laboratories}
         _lab_id_to_name = {lab["laboratory_id"]: lab["name"] for lab in _laboratories}
-        _proc_name_to_id = {p["procedure_name"]: p["procedure_id"] for p in _procedures}
-        _proc_id_to_name = {p["procedure_id"]: p["procedure_name"] for p in _procedures}
+        _proc_id_to_name = unique_labels(
+            {p["procedure_id"]: p["procedure_name"] for p in _procedures},
+            lambda pid: f"({pid})",
+        )
+        _proc_name_to_id = {label: pid for pid, label in _proc_id_to_name.items()}
         _person_id_to_label = unique_labels(
             {p["person_id"]: p["label"] for p in _persons},
             lambda pid: f"({pid})",
@@ -184,6 +187,7 @@ def _new_session() -> dict:
         "mode": "new",
         "_prev_mode": "new",
         "template_id": None,
+        "selected_panel_id": None,
         "saved_panel_name": None,
         "panel_last_entered_at": None,
         "experiment_id": None,
@@ -333,6 +337,9 @@ def _render_session_fields(sess: dict) -> None:
     """
     tz = zoneinfo.ZoneInfo(st.session_state.get("lab_exp_tz") or "UTC")
     col_lab, col_proc, col_analyst, col_inst = st.columns(4)
+    all_series_pinned = bool(sess.get("series")) and all(
+        s.get("laboratory_id") is not None for s in sess["series"]
+    )
     with col_lab:
         picked_lab = select_or_none(
             "Laboratory",
@@ -342,6 +349,8 @@ def _render_session_fields(sess: dict) -> None:
             "a laboratory keeps its own.",
         )
         sess["laboratory_id"] = _lab_name_to_id.get(picked_lab or "")
+        if all_series_pinned:
+            st.caption("All assigned series already specify their own laboratory.")
     with col_proc:
         picked_proc = select_or_none(
             "Procedure",
@@ -476,7 +485,9 @@ def _render_header() -> None:
                 (t for t in _templates if t["lab_panel_id"] == t_id), None
             ) if t_id else None
             panel_name = panel_meta["name"] if panel_meta else ""
-            if t_id and t_id != sess.get("template_id"):
+            selected_panel = sess.get("selected_panel_id", sess.get("template_id"))
+            if t_id and t_id != selected_panel:
+                sess["selected_panel_id"] = t_id
                 sess["template_id"] = t_id
                 sess["saved_panel_name"] = None
                 # Load template series, defaults, and latest entry timestamp
@@ -508,14 +519,19 @@ def _render_header() -> None:
                 st.session_state["lab_panel_latest_session"] = latest
                 if sess.get("panel_last_entered_at") is None and latest is not None:
                     sess["panel_last_entered_at"] = latest.get("experiment_datetime")
-                _seed_session_defaults(sess, proposed_session_defaults(latest))
+                _seed_session_defaults(
+                    sess, proposed_session_defaults(latest, sess.get("series"))
+                )
                 # Auto-populate name from panel + today's date
                 sess["name"] = f"{panel_name} — {local_now().strftime('%Y-%m-%d')}"
                 st.session_state["lab_exp_name"] = sess["name"]
-            elif t_id is None and sess.get("template_id") is not None:
+            elif t_id is None and selected_panel is not None:
+                sess["selected_panel_id"] = None
                 sess["template_id"] = None
+                sess["saved_panel_name"] = None
                 sess["panel_last_entered_at"] = None
                 _clear_panel_history_state()
+                _seed_session_defaults(sess, proposed_session_defaults(None))
 
             if sess.get("template_id") is not None:
                 active_panel_id = sess["template_id"]
@@ -530,24 +546,32 @@ def _render_header() -> None:
                             if history and history.get("sessions")
                             else None
                         )
-                latest_sess = st.session_state.get("lab_panel_latest_session")
-                last_entered = (
-                    sess.get("panel_last_entered_at")
-                    or (panel_meta.get("last_entered_at") if panel_meta else None)
-                    or (latest_sess.get("experiment_datetime") if latest_sess else None)
-                )
-                if last_entered:
-                    campaign_note = (
-                        f" · Campaign: {latest_sess['campaign_name']}"
-                        if latest_sess and latest_sess.get("campaign_name")
-                        else ""
-                    )
-                    st.caption(f"Last entered: **{moment(last_entered)}**{campaign_note}")
+                if sess.get("saved_panel_name"):
+                    st.caption(f"Linked to saved panel: **{sess['saved_panel_name']}**")
                 else:
-                    st.caption("Never entered yet.")
+                    latest_sess = st.session_state.get("lab_panel_latest_session")
+                    last_entered = (
+                        sess.get("panel_last_entered_at")
+                        or (panel_meta.get("last_entered_at") if panel_meta else None)
+                        or (latest_sess.get("experiment_datetime") if latest_sess else None)
+                    )
+                    if last_entered:
+                        campaign_note = (
+                            f" · Campaign: {latest_sess['campaign_name']}"
+                            if latest_sess and latest_sess.get("campaign_name")
+                            else ""
+                        )
+                        st.caption(f"Last entered: **{moment(last_entered)}**{campaign_note}")
+                    else:
+                        st.caption("Never entered yet.")
             sess["experiment_id"] = None
 
         elif sess["mode"] == "existing":
+            if prev_mode == "panel" and (
+                sess.get("template_id") is not None
+                or sess.get("selected_panel_id") is not None
+            ):
+                _seed_session_defaults(sess, proposed_session_defaults(None))
             _clear_panel_history_state()
             opts = [{"id": None, "label": NONE_LABEL}] + [
                 {
@@ -576,6 +600,9 @@ def _render_header() -> None:
             elif not e_id:
                 sess["experiment_id"] = None
             sess["template_id"] = None
+            sess["selected_panel_id"] = None
+            sess["saved_panel_name"] = None
+            sess["panel_last_entered_at"] = None
 
             # Show a read-only summary of the selected experiment
             if sess.get("experiment_id"):
@@ -598,10 +625,17 @@ def _render_header() -> None:
 
         else:  # "new"
             if prev_mode != "new":
+                had_panel = (
+                    sess.get("template_id") is not None
+                    or sess.get("selected_panel_id") is not None
+                )
                 sess["template_id"] = None
+                sess["selected_panel_id"] = None
                 sess["saved_panel_name"] = None
                 sess["panel_last_entered_at"] = None
                 _clear_panel_history_state()
+                if prev_mode == "panel" and had_panel:
+                    _seed_session_defaults(sess, proposed_session_defaults(None))
             sess["experiment_id"] = None
             if sess.get("template_id") is not None:
                 linked_name = sess.get("saved_panel_name") or f"Panel {sess['template_id']}"
@@ -718,12 +752,26 @@ def _render_header() -> None:
                                 "series_ids": series_ids,
                             }
                         )
-                        sess["template_id"] = result["lab_panel_id"]
-                        sess["saved_panel_name"] = _panel_name
-                        st.success(
-                            f"Panel saved (ID {result['lab_panel_id']}). "
-                            "Submitting this session will link it to the new panel."
-                        )
+                        new_panel_id = result["lab_panel_id"]
+                        if sess["mode"] == "existing":
+                            st.success(f"Panel saved (ID {new_panel_id}).")
+                        else:
+                            sess["template_id"] = new_panel_id
+                            sess["saved_panel_name"] = _panel_name
+                            if sess["mode"] == "panel":
+                                st.session_state["lab_panel_history_panel_id"] = new_panel_id
+                                st.session_state["lab_panel_history_offset"] = 0
+                                st.session_state["lab_panel_history"] = {
+                                    "lab_panel_id": new_panel_id,
+                                    "total": 0,
+                                    "limit": _HISTORY_PAGE_SIZE,
+                                    "offset": 0,
+                                    "sessions": [],
+                                }
+                            st.success(
+                                f"Panel saved (ID {new_panel_id}). "
+                                "Submitting this session will link it to the new panel."
+                            )
                         st.page_link(page("lab_panels.py").path, label="Manage Lab Panels")
                     except APIError as e:
                         st.error(explain(e, action="saved"))
@@ -989,7 +1037,7 @@ def _render_panel_history(sess: dict) -> None:
             return
 
         start_n = offset + 1 if sessions else 0
-        end_n = offset + len(sessions)
+        end_n = offset + len(sessions) if sessions else 0
         col_info, col_prev, col_next = st.columns([4, 1, 1])
         with col_info:
             st.caption(f"Showing {start_n}–{end_n} of {total} sessions (newest first)")
