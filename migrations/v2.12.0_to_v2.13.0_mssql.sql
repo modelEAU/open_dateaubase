@@ -22,7 +22,12 @@ SET XACT_ABORT ON;
 BEGIN TRANSACTION;
 GO
 
+-- An error rolls everything back, but some clients go on to the next batch: the
+-- check after each one stops the rest from running outside the transaction.
+
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = OFF);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 CREATE TABLE [dbo].[ImportRecipe] (
@@ -71,6 +76,8 @@ CREATE TABLE [dbo].[CampaignWorkbook] (
     CONSTRAINT [CK_CampaignWorkbook_TargetKind] CHECK ([TargetKind] IN ('lab', 'sensor', 'event', 'calibration'))
 );
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 CREATE UNIQUE INDEX [UQ_ImportRecipe_Name] ON [dbo].[ImportRecipe] ([OrgId], [Name]);
 CREATE INDEX [IX_ImportRecipe_OrgId] ON [dbo].[ImportRecipe] ([OrgId]);
@@ -84,6 +91,8 @@ CREATE INDEX [IX_CampaignWorkbook_OrgId] ON [dbo].[CampaignWorkbook] ([OrgId]);
 CREATE INDEX [IX_CampaignWorkbook_Campaign_ID] ON [dbo].[CampaignWorkbook] ([Campaign_ID]);
 CREATE INDEX [IX_CampaignWorkbook_ImportRecipe_ID] ON [dbo].[CampaignWorkbook] ([ImportRecipe_ID]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[ImportRecipe] ADD CONSTRAINT [FK_ImportRecipe_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
 ALTER TABLE [dbo].[ImportRecipe] ADD CONSTRAINT [FK_ImportRecipe_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
@@ -94,6 +103,8 @@ ALTER TABLE [dbo].[CampaignWorkbook] ADD CONSTRAINT [FK_CampaignWorkbook_OwnerAc
 ALTER TABLE [dbo].[CampaignWorkbook] ADD CONSTRAINT [FK_CampaignWorkbook_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
 ALTER TABLE [dbo].[CampaignWorkbook] ADD CONSTRAINT [FK_CampaignWorkbook_Campaign_ID] FOREIGN KEY ([OrgId], [Campaign_ID]) REFERENCES [dbo].[Campaign] ([OrgId], [Campaign_ID]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 CREATE FUNCTION rls.fn_read_ImportRecipe(@OrgId int, @ImportRecipe_ID INT, @Visibility NVARCHAR(30))
 RETURNS TABLE
@@ -103,6 +114,8 @@ AS RETURN
     WHERE @OrgId = CAST(SESSION_CONTEXT(N'OrgId') AS int)
        OR EXISTS (SELECT 1 WHERE @Visibility = N'public_template' AND CAST(SESSION_CONTEXT(N'OrgId') AS int) IS NOT NULL UNION ALL SELECT 1 FROM dbo.[ImportRecipeShare] AS s WHERE @Visibility = N'shared_orgs' AND s.[ImportRecipe_ID] = @ImportRecipe_ID AND s.[OrgId] = @OrgId AND s.[Organization_ID] = CAST(SESSION_CONTEXT(N'OrgId') AS int));
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 CREATE FUNCTION rls.fn_read_ImportRecipeShare(@OrgId int, @Organization_ID INT)
 RETURNS TABLE
@@ -111,6 +124,8 @@ AS RETURN
     SELECT 1 AS allowed
     WHERE @OrgId = CAST(SESSION_CONTEXT(N'OrgId') AS int)
        OR EXISTS (SELECT 1 WHERE @Organization_ID = CAST(SESSION_CONTEXT(N'OrgId') AS int));
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 -- EXEC: NOEXEC still compiles a predicate change, which fails once it has been made.
@@ -129,6 +144,8 @@ EXEC(N'ALTER SECURITY POLICY rls.OrgPolicy
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[ImportRecipeShare] BEFORE UPDATE,
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[ImportRecipeShare] BEFORE DELETE');
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 CREATE TABLE [dbo].[CampaignStream] (
     [CampaignStream_ID] INT IDENTITY(1,1) NOT NULL,
@@ -142,6 +159,8 @@ CREATE INDEX [IX_CampaignStream_OrgId] ON [dbo].[CampaignStream] ([OrgId]);
 ALTER TABLE [dbo].[CampaignStream] ADD CONSTRAINT [FK_CampaignStream_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
 ALTER TABLE [dbo].[CampaignStream] ADD CONSTRAINT [FK_CampaignStream_Campaign_ID] FOREIGN KEY ([OrgId], [Campaign_ID]) REFERENCES [dbo].[Campaign] ([OrgId], [Campaign_ID]);
 ALTER TABLE [dbo].[CampaignStream] ADD CONSTRAINT [FK_CampaignStream_Stream_ID] FOREIGN KEY ([OrgId], [Stream_ID]) REFERENCES [dbo].[Stream] ([OrgId], [Stream_ID]);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 -- The policy is off, so every organization's rows are copied.
@@ -161,12 +180,18 @@ EXEC(N'DROP TABLE [dbo].[CampaignChannel]');
 EXEC(N'ALTER TABLE [dbo].[AnalysisSeries] DROP CONSTRAINT [FK_AnalysisSeries_Campaign_ID]');
 EXEC(N'ALTER TABLE [dbo].[AnalysisSeries] DROP COLUMN [Campaign_ID]');
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 INSERT INTO [dbo].[SchemaVersion] ([Version], [Description])
 VALUES (N'2.13.0', N'Add CampaignWorkbook, ImportRecipe, and ImportRecipeShare tables with row-level security for campaign workbooks and portable cross-org import recipes. Campaigns link to streams (CampaignStream) in place of channels only; lab series belong to no campaign.');
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 COMMIT TRANSACTION;
