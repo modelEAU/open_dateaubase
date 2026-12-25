@@ -1218,20 +1218,22 @@ def _format_person_name(first: str | None, last: str | None) -> str | None:
 
 
 def _batch_payload_counts(
-    cursor: Cursor, table_name: str, obs_ids: list[int]
+    cursor: Cursor, table_name: str, experiment_ids: list[int]
 ) -> dict[int, int]:
-    """Count payload rows per Observation_ID in a single batch query."""
-    if not obs_ids:
+    """Count payload rows per Observation_ID for the page's experiments."""
+    if not experiment_ids:
         return {}
-    placeholders = ", ".join("?" for _ in obs_ids)
+    placeholders = ", ".join("?" for _ in experiment_ids)
     cursor.execute(
         f"""
-        SELECT [Observation_ID], COUNT(*)
-        FROM [dbo].[{table_name}]
-        WHERE [Observation_ID] IN ({placeholders})
-        GROUP BY [Observation_ID]
+        SELECT p.[Observation_ID], COUNT(*)
+        FROM [dbo].[{table_name}] p
+        JOIN [dbo].[Observation] o ON o.[Observation_ID] = p.[Observation_ID]
+        JOIN [dbo].[LabAnalysis] la ON la.[LabAnalysis_ID] = o.[LabAnalysis_ID]
+        WHERE la.[LabExperiment_ID] IN ({placeholders})
+        GROUP BY p.[Observation_ID]
         """,
-        *obs_ids,
+        *experiment_ids,
     )
     return {int(r[0]): int(r[1]) for r in cursor.fetchall()}
 
@@ -1323,7 +1325,7 @@ def list_lab_panel_sessions(
             s.[Sample_ID],
             s.[SamplingPoint_ID],
             CASE WHEN s.[SamplingPoint_ID] IS NULL THEN NULL
-                 ELSE COALESCE(sp.[SamplingPoint], CONCAT('Point ', sp.[SamplingPoint_ID]))
+                 ELSE COALESCE(sp.[SamplingPoint], CONCAT('Point ', s.[SamplingPoint_ID]))
             END AS [SamplingPointName],
             s.[Identifier],
             s.[Description],
@@ -1391,24 +1393,29 @@ def list_lab_panel_sessions(
     )
     analysis_rows = cursor.fetchall()
 
-    vector_obs_ids: list[int] = []
-    matrix_obs_ids: list[int] = []
-    image_obs_ids: list[int] = []
+    has_vector = False
+    has_matrix = False
+    has_image = False
     for r in analysis_rows:
-        obs_id = r[39]
-        if obs_id is None:
+        if r[39] is None:
             continue
         vk = int(r[23])
         if vk == 2:
-            vector_obs_ids.append(int(obs_id))
+            has_vector = True
         elif vk == 3:
-            matrix_obs_ids.append(int(obs_id))
+            has_matrix = True
         elif vk == 4:
-            image_obs_ids.append(int(obs_id))
+            has_image = True
 
-    vector_counts = _batch_payload_counts(cursor, "ValueVector", vector_obs_ids)
-    matrix_counts = _batch_payload_counts(cursor, "ValueMatrix", matrix_obs_ids)
-    image_counts = _batch_payload_counts(cursor, "ValueImage", image_obs_ids)
+    vector_counts = (
+        _batch_payload_counts(cursor, "ValueVector", session_order) if has_vector else {}
+    )
+    matrix_counts = (
+        _batch_payload_counts(cursor, "ValueMatrix", session_order) if has_matrix else {}
+    )
+    image_counts = (
+        _batch_payload_counts(cursor, "ValueImage", session_order) if has_image else {}
+    )
 
     samples_by_key: dict[tuple[int, int], dict] = {}
     for r in analysis_rows:

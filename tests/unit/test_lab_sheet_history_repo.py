@@ -156,6 +156,18 @@ def test_list_lab_panel_sessions_batches_queries_and_translates_for_both_dialect
         page_sql, "postgres"
     )
 
+    detail_sql = executed[3]
+    assert "CONCAT('Point ', s.[SamplingPoint_ID])" in translate(detail_sql, "mssql")
+    assert 'CONCAT(\'Point \', s."SamplingPoint_ID")' in translate(detail_sql, "postgres")
+
+    # Payload count batch queries filter by LabExperiment_ID IN (...) (bounded by page limit),
+    # never by Observation_ID IN (...) which could exceed SQL Server's 2,100-parameter cap.
+    for count_call in cursor.execute.call_args_list[4:]:
+        count_sql = count_call.args[0]
+        assert "la.[LabExperiment_ID] IN (" in translate(count_sql, "mssql")
+        assert 'la."LabExperiment_ID" IN (' in translate(count_sql, "postgres")
+        assert count_call.args[1:] == (20, 19)
+
 
 def test_list_lab_panel_sessions_empty_page_skips_detail_queries():
     conn, cursor = _mock_conn([(1,), (0,)], [[]])
