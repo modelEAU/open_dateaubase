@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import threading
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -24,6 +25,9 @@ from streamlit.testing.v1 import AppTest
 from api import database
 from api.config import settings
 from api.main import app
+from api.v1.schemas.ingestion import LabIngestRequest
+from api.v1.repositories import value_repository
+from api.v1.services import ingestion_service
 from tests.demo_install import DEMO_ADMIN
 from tests.paths import REPO_ROOT
 
@@ -279,10 +283,13 @@ def test_sending_the_same_results_and_pictures_into_a_session_twice_adds_nothing
     before = {t: lab.count(t) for t in ("Sample", "LabAnalysis", "Observation", "ValueImage")}
     files = lab.files()
 
+    start = datetime.fromisoformat(append["samples"][0]["sample_datetime_start"])
     for _ in range(2):
         again = lab.send(append, [_png(70)])
         assert again.status_code == 409
-        assert again.json()["detail"]
+        detail = again.json()["detail"]
+        assert "'B'" in detail and f"{start:%Y-%m-%d %H:%M}" in detail and "nothing was added" in detail
+        assert "replicate" not in detail
 
     assert {t: lab.count(t) for t in before} == before
     assert lab.files() == files
@@ -299,9 +306,15 @@ def test_the_same_picture_for_a_sample_on_record_is_refused_in_plain_words(lab):
     again = lab.send(pictures, [_png(90)])
 
     assert again.status_code == 409
-    assert "already recorded" in again.json()["detail"]
+    assert f"lab experiment {experiment}" in again.json()["detail"], "it says where the picture is recorded"
     assert lab.files() == files
     assert lab.count("ValueImage", "Sample_ID = ?", sample) == 1
+
+    elsewhere = lab.send(lab.session(pictures=[lab.picture(0, sample_id=sample)]), [_png(90)])
+
+    assert elsewhere.status_code == 409
+    assert f"lab experiment {experiment}" in elsewhere.json()["detail"]
+    assert lab.files() == files
 
 
 def test_results_land_in_the_chosen_series_without_making_another(lab):
@@ -346,7 +359,6 @@ def test_a_series_without_laboratory_keeps_the_laboratory_the_user_states(lab):
         {"unit_id": 2},
         {"sampling_point_id": -1},
         {"value_kind_id": 2},
-        {"laboratory_id": -1},
     ],
 )
 def test_a_measurement_that_contradicts_its_series_is_refused(lab, contradiction):
@@ -403,6 +415,118 @@ def test_a_series_of_another_organization_is_refused(lab, foreign_series):
     )
     assert lab.send(picture, [_png(1)]).status_code == 404
     assert lab.files() == []
+
+
+def test_a_bottle_recorded_with_its_label_only_in_the_description_is_not_recorded_again(lab):
+    label, at = f"old-{lab.tag}", lab.time()
+    db = lab.db()
+    old = db.cursor().execute(
+        "INSERT INTO dbo.Sample (SamplingPoint_ID, SampleDateTimeStart, Description)"
+        " OUTPUT INSERTED.Sample_ID VALUES (?, ?, ?)",
+        lab.point,
+        datetime.fromisoformat(at).replace(tzinfo=None),
+        label,
+    ).fetchone()[0]
+    db.commit()
+    db.close()
+    request = lab.session(
+        samples=[{"sampling_point_id": lab.point, "sample_datetime_start": at, "identifier": label}],
+        measurements=[lab.number(lab.numbers, 0)],
+    )
+    before = {t: lab.count(t) for t in ("LabExperiment", "Sample", "LabAnalysis")}
+
+    again = lab.send(request)
+
+    assert again.status_code == 409, again.text
+    assert f"already recorded as sample {old}" in again.json()["detail"]
+    assert {t: lab.count(t) for t in before} == before
+
+    other_time = {**request["samples"][0], "sample_datetime_start": lab.time()}
+    other_label = {**request["samples"][0], "identifier": f"new-{lab.tag}"}
+    for sample in (other_time, other_label):
+        assert lab.send(lab.session(samples=[sample], measurements=[lab.number(lab.numbers, 0)])).status_code == 201
+
+
+def test_a_laboratory_the_caller_cannot_see_is_not_found(lab, two_orgs):
+    org_b, _ = two_orgs["b"]
+    conn = database.get_connection(org_b)
+    foreign = conn.cursor().execute(
+        "INSERT INTO dbo.Laboratory (Name) OUTPUT INSERTED.Laboratory_ID VALUES (?)", f"foreign-{lab.tag}"
+    ).fetchone()[0]
+    conn.commit()
+    try:
+        before = {t: lab.count(t) for t in ("LabExperiment", "Sample", "LabAnalysis")}
+        for item in (
+            {"measurements": [lab.number(lab.numbers, 0, laboratory_id=foreign)]},
+            {"pictures": [lab.picture(0, laboratory_id=foreign)]},
+        ):
+            reply = lab.send(lab.session(samples=[lab.sample("A")], **item), [_png(2)] if "pictures" in item else None)
+
+            assert reply.status_code == 404, reply.text
+            assert reply.json()["detail"] == f"Laboratory {foreign} not found."
+        assert {t: lab.count(t) for t in before} == before
+        assert lab.files() == []
+    finally:
+        conn.cursor().execute("DELETE FROM dbo.Laboratory WHERE Laboratory_ID = ?", foreign)
+        conn.commit()
+        conn.close()
+
+
+def test_a_visible_laboratory_other_than_the_series_is_a_contradiction(lab):
+    other = lab._post("/api/v1/ingest/lookup/laboratories", {"name": f"lab2-{lab.tag}"})["laboratory_id"]
+    request = lab.session(samples=[lab.sample("A")], measurements=[lab.number(lab.numbers, 0, laboratory_id=other)])
+
+    reply = lab.send(request)
+
+    assert reply.status_code == 422 and "does not match" in reply.json()["detail"]
+
+
+def test_two_pictures_of_one_sample_sent_at_once_are_both_stored(lab, monkeypatch):
+    opened = lab.send(lab.session(samples=[lab.sample("A")], measurements=[lab.number(lab.numbers, 0)]))
+    experiment = opened.json()["lab_experiment_id"]
+    (sample,) = lab.experiment_samples(experiment)
+    first, second = lab.db(), lab.db()
+    first_has_read, second_has_read = threading.Event(), threading.Event()
+    real = value_repository.list_lab_replicates
+
+    def read_then_meet(conn, **kwargs):
+        """Each session reads the numbers taken, then waits for the other to have read them."""
+        taken = real(conn, **kwargs)
+        mine, other = (first_has_read, second_has_read) if conn is first else (second_has_read, first_has_read)
+        mine.set()
+        other.wait(timeout=2)
+        return taken
+
+    monkeypatch.setattr(value_repository, "list_lab_replicates", read_then_meet)
+    outcome: dict[str, BaseException | None] = {}
+
+    def append(name: str, conn, shade: int) -> None:
+        request = LabIngestRequest(experiment_id=experiment, pictures=[lab.picture(0, sample_id=sample)])
+        try:
+            ingestion_service.ingest_lab(conn, request, [(f"{name}.png", _png(shade))])
+            conn.commit()
+            outcome[name] = None
+        except BaseException as exc:  # noqa: BLE001 - reported to the test below
+            conn.rollback()
+            outcome[name] = exc
+
+    threads = [threading.Thread(target=append, args=("a", first, 150))]
+    threads[0].start()
+    assert first_has_read.wait(timeout=30)
+    threads.append(threading.Thread(target=append, args=("b", second, 160)))
+    threads[1].start()
+    for thread in threads:
+        thread.join(timeout=60)
+    first.close()
+    second.close()
+
+    assert outcome == {"a": None, "b": None}
+    assert lab.rows(
+        "SELECT Replicate FROM dbo.LabAnalysis WHERE LabExperiment_ID = ? AND AnalysisSeries_ID = ? ORDER BY Replicate",
+        experiment,
+        lab.pictures,
+    ) == [(1,), (2,)]
+    assert len(lab.files()) == 2
 
 
 def test_pictures_and_results_can_be_added_to_a_session_one_after_the_other(lab):

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 
-from api.dialect import Connection, Cursor
+from api.dialect import Connection, Cursor, IntegrityViolation
 from api.v1.errors import ConflictError, EntityNotFoundError
 from api.v1.repositories import value_repository
 from open_dateaubase.datetime_utils import attach_utc, to_utc_naive
@@ -362,12 +362,24 @@ def find_or_create_analysis_series(
     return stream_id
 
 
-def lab_experiment_exists(conn: Connection, experiment_id: int) -> bool:
-    """Return True if a LabExperiment row with the given ID exists."""
+def lock_lab_experiment(conn: Connection, experiment_id: int) -> bool:
+    """Lock a LabExperiment row until the transaction ends; False when there is none.
+
+    Sessions appending to one experiment queue behind the lock, so each reads
+    what the one before it recorded before it numbers its own pictures.
+    """
+    cursor = conn.cursor()
+    cursor.select_for_update(
+        "LabExperiment", ["LabExperiment_ID"], {"LabExperiment_ID": experiment_id}
+    )
+    return cursor.fetchone() is not None
+
+
+def laboratory_exists(conn: Connection, laboratory_id: int) -> bool:
+    """Return True if the caller's organization can see a Laboratory with this ID."""
     cursor = conn.cursor()
     cursor.execute(
-        "SELECT 1 FROM [dbo].[LabExperiment] WHERE [LabExperiment_ID] = ?",
-        experiment_id,
+        "SELECT 1 FROM [dbo].[Laboratory] WHERE [Laboratory_ID] = ?", laboratory_id
     )
     return cursor.fetchone() is not None
 
@@ -783,14 +795,43 @@ def insert_sample(
     return new_id
 
 
+def _sample_labelled_in_description(
+    cursor: Cursor, sample: dict, start: datetime, label: str
+) -> int | None:
+    """The sample on record that holds ``label`` as its description and has no identifier.
+
+    A bottle recorded with its label only in the description is the same bottle
+    as one now recorded with that label as identifier: same sampling point,
+    start time and kind. Rows of other organizations are not visible.
+    """
+    where = ["[SampleDateTimeStart] = ?", "[Identifier] IS NULL", "[Description] = ?"]
+    params: list[object] = [start, label]
+    for column, value in (
+        ("SamplingPoint_ID", sample["sampling_point_id"]),
+        ("SampleKind_ID", sample.get("sample_kind_id")),
+    ):
+        if value is None:
+            where.append(f"[{column}] IS NULL")
+        else:
+            where.append(f"[{column}] = ?")
+            params.append(value)
+    cursor.execute(
+        f"SELECT [Sample_ID] FROM [dbo].[Sample] WHERE {' AND '.join(where)} ORDER BY [Sample_ID]",
+        *params,
+    )
+    row = cursor.fetchone()
+    return int(row[0]) if row else None
+
+
 def insert_samples(conn: Connection, samples: list[dict]) -> list[int]:
     """Insert many Sample rows. Returns their IDs, in order.
 
     Samples repeating an identity within the batch are inserted once and share
     the returned ID — several source rows may describe one physical sample. An
-    identity already on record is *not* reused: UQ_Sample_Identity rejects it
-    and the whole batch fails, which is what stops a
-    sheet being imported twice.
+    identity already on record is *not* reused: it is refused with a
+    ``ConflictError`` naming the sample, which is what stops a sheet being
+    imported twice. So is a sample whose identifier is the description of a
+    recorded sample that has none.
     """
     cursor = conn.cursor()
     ids: list[int] = []
@@ -806,24 +847,41 @@ def insert_samples(conn: Connection, samples: list[dict]) -> list[int]:
             s.get("identifier"),
         )
         if key not in seen:
-            cursor.insert(
-                "Sample",
-                {
-                    "SamplingPoint_ID": s["sampling_point_id"],
-                    "SampledByPerson_ID": s.get("sampled_by_person_id"),
-                    "Campaign_ID": s.get("campaign_id"),
-                    "SampleDateTimeStart": start_dt,
-                    "SampleDateTimeEnd": end_dt,
-                    "SampleCollectionKind_ID": s.get("sample_collection_kind_id"),
-                    "SampleKind_ID": s.get("sample_kind_id"),
-                    "SampleMaterialKind_ID": s.get("sample_material_kind_id"),
-                    "SampleEquipment_ID": s.get("sample_equipment_id"),
-                    "Replicate": s.get("replicate", 1),
-                    "Identifier": s.get("identifier"),
-                    "Description": s.get("description"),
-                },
-                returning=["Sample_ID"],
-            )
+            identifier = s.get("identifier")
+            if identifier is not None:
+                recorded = _sample_labelled_in_description(cursor, s, start_dt, identifier)
+                if recorded is not None:
+                    raise ConflictError(
+                        f"Sample '{identifier}' starting {start_dt:%Y-%m-%d %H:%M} UTC is "
+                        f"already recorded as sample {recorded}; nothing was added."
+                    )
+            try:
+                cursor.insert(
+                    "Sample",
+                    {
+                        "SamplingPoint_ID": s["sampling_point_id"],
+                        "SampledByPerson_ID": s.get("sampled_by_person_id"),
+                        "Campaign_ID": s.get("campaign_id"),
+                        "SampleDateTimeStart": start_dt,
+                        "SampleDateTimeEnd": end_dt,
+                        "SampleCollectionKind_ID": s.get("sample_collection_kind_id"),
+                        "SampleKind_ID": s.get("sample_kind_id"),
+                        "SampleMaterialKind_ID": s.get("sample_material_kind_id"),
+                        "SampleEquipment_ID": s.get("sample_equipment_id"),
+                        "Replicate": s.get("replicate", 1),
+                        "Identifier": identifier,
+                        "Description": s.get("description"),
+                    },
+                    returning=["Sample_ID"],
+                )
+            except IntegrityViolation as exc:
+                if exc.constraint != "UQ_Sample_Identity":
+                    raise
+                what = f"Sample '{identifier}'" if identifier else "A sample without a label"
+                raise ConflictError(
+                    f"{what} starting {start_dt:%Y-%m-%d %H:%M} UTC is already recorded; "
+                    "nothing was added."
+                ) from exc
             seen[key] = int(cursor.fetchone()[0])
         ids.append(seen[key])
     return ids

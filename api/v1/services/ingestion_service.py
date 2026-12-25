@@ -474,15 +474,18 @@ def ingest_lab(
     ``images`` are the uploaded files the request's pictures point at through
     ``image_index``. Every image is validated before anything is written, and
     the files written are removed again if the session cannot be recorded.
+    Appending to an experiment locks it, so sessions appending at once are
+    numbered one after the other.
     Returns the experiment, the observations written and the stored file paths.
     """
-    if data.experiment_id is not None and not ingestion_repository.lab_experiment_exists(
+    if data.experiment_id is not None and not ingestion_repository.lock_lab_experiment(
         conn, data.experiment_id
     ):
         raise EntityNotFoundError(f"LabExperiment {data.experiment_id} not found.")
 
     pictures = _validated_pictures(data, images or [])
     series_by_id = _chosen_series(conn, data)
+    _check_laboratories_visible(conn, data)
 
     sample_sp_by_id: dict[int, int | None] = {}
 
@@ -708,6 +711,18 @@ def _chosen_series(conn: Connection, data: LabIngestRequest) -> dict[int, dict]:
             raise EntityNotFoundError(f"AnalysisSeries {series_id} not found.")
         series[series_id] = found
     return series
+
+
+def _check_laboratories_visible(conn: Connection, data: LabIngestRequest) -> None:
+    """Refuse a laboratory the caller's organization cannot see, as not found."""
+    ids = {
+        item.laboratory_id
+        for item in (*data.measurements, *data.pictures)
+        if item.laboratory_id is not None
+    }
+    for laboratory_id in sorted(ids):
+        if not ingestion_repository.laboratory_exists(conn, laboratory_id):
+            raise EntityNotFoundError(f"Laboratory {laboratory_id} not found.")
 
 
 def _check_laboratory_matches_series(laboratory_id: int | None, series: dict) -> None:
