@@ -5,7 +5,7 @@ Covers:
     - Site-scoped destination sampling points
     - Campaign optional: no campaigns → advance allowed, no campaign sent
     - Plain explanation (and nothing saved) when the preview refuses the date
-    - Same-destination guard: fires when dest == current SP
+    - The destination the sensor is at now is left to the preview, which refuses a true repeat
     - Timezone conversion to UTC on submit + UTC preview
     - Review step shows From → To and calibration summary
     - Happy path confirm: relocate_equipment called with campaign_id in payload
@@ -15,10 +15,13 @@ Covers:
     - The review counts the stored readings that change place
 
   Rewire (Change Wiring tab, 0-indexed steps 0..4):
-    - Same-wiring guard: fires when dest SI/port == current wiring
+    - The wiring the sensor has now is left to the preview, which refuses a true repeat
     - Happy path confirm: rewire_equipment called with the notes as ``note``
     - No port is preselected when the interface has ports; none is asked when it has none
     - The current port is shown and offered back for the same interface
+    - A port, event or readings kept from another sensor or interface are not offered back
+    - A refused save keeps the review open, with what was entered and the server's sentence
+    - The channels readings can be given for come from the preview
     - The review counts the stored readings that leave and join
     - The captured payloads validate against the API request schemas
 """
@@ -98,17 +101,20 @@ _EMPTY_PREVIEW = {
     "undetermined": [],
     "event_channels": [],
 }
+_OFFER_TEMP = {"channel_id": 5, "name": "TEMP_01", "parameter_id": 1, "unit_id": 1}
+_OFFER_PH = {"channel_id": 6, "name": "PH_01", "parameter_id": 2, "unit_id": 2}
 _MOVE_PREVIEW = {
     **_EMPTY_PREVIEW,
     "kind": "move",
     "changing_place": [{"channel_id": 5, "name": "TEMP_01", "observations": 1200}],
+    "event_channels": [_OFFER_TEMP],
 }
 _REWIRE_PREVIEW = {
     **_EMPTY_PREVIEW,
     "kind": "rewire",
     "leaving": [{"channel_id": 5, "name": "TEMP_01", "observations": 40}],
     "joining": [{"channel_id": 6, "name": "PH_01", "observations": 7}],
-    "event_channels": [{"channel_id": 6, "name": "PH_01"}],
+    "event_channels": [_OFFER_PH],
 }
 
 
@@ -234,14 +240,18 @@ class TestRelocateStep1Validation:
         assert campaign.value == "No campaign"
         assert campaign.options == ["No campaign", "Summer 2024"]
 
-    def test_same_destination_blocks_advance(self, mocked_lookups):
-        """Selecting the same sampling point as the current location must be
-        rejected. _LOCATION_RESPONSE returns SP-Alpha (id=1); Plant North's
-        SP selectbox defaults to index 0 which is also SP-Alpha."""
+    def test_the_place_the_sensor_is_at_now_is_left_to_the_preview(self, mocked_lookups):
+        """A move back to the current place can be valid (a move away may be on record
+        for a later date), so only the server's check, through the preview, refuses it."""
+        from app import api_client
+
         at = _at_relocate(1, _MV_SEED)
         at.run()
+        assert next(s for s in at.selectbox if s.label == "Destination sampling point *").value == "SP-Alpha"
         at.button(key="mv_next_1").click().run()
-        assert any("same as the current sampling point" in e for e in _errors(at))
+        api_client.preview_relocate.assert_called_once()
+        assert not _errors(at)
+        assert at.session_state["mv_step"] == 2
 
     def test_destination_sampling_points_are_scoped_to_selected_site(self, mocked_lookups):
         """Switching Destination site changes the Sampling Point options to only
@@ -290,10 +300,13 @@ class TestRelocateStep1Validation:
         )
         assert at.session_state["mv_step"] == 1
 
-    def test_a_date_in_the_future_is_said_to_take_effect_then(self, mocked_lookups):
+    def test_a_date_in_the_future_is_said_to_be_saved_now_and_to_count_from_then(self, mocked_lookups):
         at = _at_relocate(1, {**_MV_SEED, "mv_date": date(2999, 1, 1), "mv_time": time(10, 0), "mv_tz": "UTC"})
         at.run()
-        assert any("in the future" in i.value for i in at.info)
+        said = " ".join(i.value for i in at.info)
+        assert "in the future" in said
+        assert "saved now and counts for readings from that date on" in said
+        assert "stays where it is" not in said
 
 
 # ---------------------------------------------------------------------------
@@ -382,16 +395,22 @@ class TestRelocateConfirm:
         at.button(key="mv_next_3").click().run()
         assert at.session_state["mv_step"] == 4
 
-    def test_api_error_surfaces_in_summary(self, mock_apis):
+    def test_a_refused_move_keeps_the_review_open_with_the_servers_sentence(self, mock_apis):
         from app.api_client import APIError
 
-        mock_apis["relocate_equipment"].side_effect = APIError(500, "DB constraint")
+        mock_apis["relocate_equipment"].side_effect = APIError(
+            409, "This sensor is at SP-Beta since 2024-06-20 10:00 UTC, so a change must be dated after that."
+        )
         at = _at_relocate(3, dict(self._STATE))
         at.run()
         at.button(key="mv_next_3").click().run()
 
-        assert at.session_state["mv_step"] == 4
-        assert any("Move failed" in e for e in _errors(at))
+        assert at.session_state["mv_step"] == 3
+        assert _errors(at) == [
+            "Nothing was saved: This sensor is at SP-Beta since 2024-06-20 10:00 UTC, so a change must be dated after that."
+        ]
+        assert "_mv_created" not in at.session_state
+        assert at.session_state["mv_dest_sp_id"] == 2
 
     def test_the_event_travels_inside_the_one_request(self, mock_apis):
         payload = self._confirm(
@@ -497,8 +516,10 @@ class TestRelocateConfirm:
         at.run()
         at.button(key="mv_next_3").click().run()
 
-        assert any("Move failed" in e and "Nothing was saved" in e for e in _errors(at))
+        assert at.session_state["mv_step"] == 3
+        assert _errors(at) == ["Nothing was saved: unit mismatch"]
         assert "mv_readings_entry" in at.session_state
+        assert at.session_state["mv_event_type_id"] == 1
 
 
 # ---------------------------------------------------------------------------
@@ -539,14 +560,15 @@ class TestRewireStep0:
 
 
 class TestRewireStep1Validation:
-    def test_same_wiring_blocks_advance(self, mocked_lookups):
-        """Selecting the same SI/port as the current wiring must be rejected.
-        _WIRING_RESPONSE returns SI=5/port=None; the interface has no ports, so the
-        destination is the interface as a whole."""
+    def test_the_wiring_the_sensor_has_now_is_left_to_the_preview(self, mocked_lookups):
+        from app import api_client
+
         at = _at_rewire(1, _MW_SEED)
         at.run()
         at.button(key="mw_next_1").click().run()
-        assert any("same as current wiring" in e for e in _errors(at))
+        api_client.preview_rewire.assert_called_once()
+        assert not _errors(at)
+        assert at.session_state["mw_step"] == 2
 
     def test_no_port_is_preselected_when_the_interface_has_ports(self):
         with ExitStack() as stack:
@@ -685,16 +707,17 @@ class TestRewireEventStep:
         assert at.session_state["mw_step"] == 3
         assert at.session_state["mw_event_timing"] == "until"
 
-    def test_readings_are_offered_for_the_channels_of_the_new_wiring(self, mocked_lookups):
+    def test_readings_are_offered_for_the_channels_the_preview_lists(self, mocked_lookups):
         from app import api_client
 
         with patch("app.components.calibration_readings.render_readings") as render:
             at = _at_rewire(2, self._STATE)
             at.run()
             at.checkbox(key="mw_add_event_widget").check().run()
-        offered = render.call_args.kwargs["channels"]
-        assert [c["tag_name"] for c in offered] == ["PH_01"]
-        api_client.list_channels.assert_called_with(signal_interface_id=5, page_size=1000)
+        assert render.call_args.kwargs["channels"] == [
+            {"channel_id": 6, "tag_name": "PH_01", "parameter_id": 2, "unit_id": 2}
+        ]
+        api_client.list_channels.assert_not_called()
         assert any("connected to the new interface and port" in c.value for c in at.caption)
 
 
@@ -771,16 +794,36 @@ class TestRewireConfirm:
         at.button(key="mw_next_3").click().run()
         assert at.session_state["mw_step"] == 4
 
-    def test_api_error_surfaces_in_summary(self, mock_apis):
+    def test_a_refused_rewire_keeps_the_review_open_with_what_was_entered(self, mock_apis):
         from app.api_client import APIError
 
-        mock_apis["rewire_equipment"].side_effect = APIError(422, "Invalid interface")
-        at = _at_rewire(3, dict(self._STATE))
+        mock_apis["rewire_equipment"].side_effect = APIError(422, "Readings can only be given for the new wiring's channels.")
+        reading = {
+            "channel_id": 6,
+            "reference": None,
+            "as_found_value": 7.0,
+            "as_left_value": None,
+            "raw_signal": None,
+            "raw_signal_unit_id": None,
+        }
+        at = _at_rewire(
+            3,
+            {
+                **self._STATE,
+                "mw_notes": "Probe swapped",
+                "mw_add_event": True,
+                "mw_event_type_id": 1,
+                "mw_readings_entry": {"readings": [reading], "curve": None},
+            },
+        )
         at.run()
         at.button(key="mw_next_3").click().run()
 
-        assert at.session_state["mw_step"] == 4
-        assert any("Rewire failed" in e for e in _errors(at))
+        assert at.session_state["mw_step"] == 3
+        assert _errors(at) == ["Nothing was saved: Readings can only be given for the new wiring's channels."]
+        assert at.session_state["mw_notes"] == "Probe swapped"
+        assert at.session_state["mw_readings_entry"]["readings"] == [reading]
+        assert "_mw_created" not in at.session_state
 
     def test_the_event_and_its_readings_travel_inside_the_one_request(self, mock_apis):
         reading = {
@@ -804,3 +847,141 @@ class TestRewireConfirm:
         assert payload["event"]["readings"][0]["as_found_value"] == 7.0
         assert "end_datetime" not in payload["event"]
         EquipmentRewireRequest.model_validate(payload)
+
+
+# ---------------------------------------------------------------------------
+# What was chosen for one sensor, interface or moment is not offered back for another
+# ---------------------------------------------------------------------------
+
+_A_READING = {
+    "channel_id": 6,
+    "reference": None,
+    "as_found_value": 7.0,
+    "as_left_value": None,
+    "raw_signal": None,
+    "raw_signal_unit_id": None,
+}
+
+
+class TestChoicesDoNotCarryOver:
+    def _ports_at(self, state: dict) -> AppTest:
+        with ExitStack() as stack:
+            _apply_lookup_patches(stack, ports=_PORTS, wiring=_ELSEWHERE)
+            at = _at_rewire(1, state)
+            at.run()
+            return at
+
+    def test_no_port_chosen_for_this_sensor_and_interface_is_offered_back(self):
+        at = self._ports_at(
+            {**_MW_SEED, "mw_dest_port_label": "No port", "mw_dest_port_owner": (1, 5)}
+        )
+        assert _port_box(at).value == "No port"
+
+    def test_no_port_chosen_for_another_sensor_is_not_offered_back(self):
+        at = self._ports_at(
+            {**_MW_SEED, "mw_dest_port_label": "No port", "mw_dest_port_owner": (2, 5)}
+        )
+        assert _port_box(at).value is None
+
+    def test_no_port_chosen_for_another_interface_is_not_offered_back(self):
+        at = self._ports_at(
+            {**_MW_SEED, "mw_dest_port_label": "No port", "mw_dest_port_owner": (1, 9)}
+        )
+        assert _port_box(at).value is None
+
+    def test_a_port_selection_restored_with_another_sensors_step_is_dropped(self):
+        at = self._ports_at(
+            {
+                **_MW_SEED,
+                "_mw_snap_1": {
+                    "mw_dest_port_label_widget_5": "slot6/Ch1",
+                    "mw_dest_port_label": "slot6/Ch1",
+                    "mw_dest_port_owner": (2, 5),
+                },
+            }
+        )
+        assert _port_box(at).value is None
+
+    def test_changing_the_sensor_drops_its_port_event_and_readings(self, mocked_lookups):
+        at = _at_rewire(
+            0,
+            {
+                "mw_equipment_id": 2,
+                "mw_dest_port_label": "No port",
+                "mw_dest_port_owner": (2, 5),
+                "_mw_snap_1": {"mw_dest_port_label_widget_5": "No port"},
+                "mw_add_event": True,
+                "mw_event_type_id": 1,
+                "mw_event_notes": "swapped probe",
+                "mw_readings_entry": {"readings": [_A_READING], "curve": None},
+            },
+        )
+        at.run()
+        at.button(key="mw_next_0").click().run()
+        assert at.session_state["mw_equipment_id"] == 1
+        for gone in ("mw_dest_port_label", "mw_add_event", "mw_event_notes", "mw_readings_entry"):
+            assert gone not in at.session_state
+        assert at.session_state["mw_dest_port_owner"] == (1, 5)
+        assert "mw_dest_port_label_widget_5" not in at.session_state["_mw_snap_1"]
+        assert "_mw_snap_2" not in at.session_state
+
+    def test_keeping_the_sensor_keeps_its_event(self, mocked_lookups):
+        at = _at_relocate(
+            0,
+            {
+                "mv_equipment_id": 1,
+                "mv_add_event": True,
+                "mv_event_type_id": 1,
+                "mv_readings_entry": {"readings": [_A_READING], "curve": None},
+            },
+        )
+        at.run()
+        at.button(key="mv_next_0").click().run()
+        assert at.session_state["mv_add_event"] is True
+        assert at.session_state["mv_readings_entry"]["readings"] == [_A_READING]
+
+    def test_readings_entered_for_other_channels_are_dropped_when_the_choice_changes(self, mocked_lookups):
+        with patch("app.components.calibration_readings.clear_readings") as clear:
+            at = _at_rewire(1, {**_MW_SEED, "mw_offered_channels": [9]})
+            at.run()
+            at.button(key="mw_next_1").click().run()
+        clear.assert_called_once_with("mw_readings")
+        assert at.session_state["mw_step"] == 2
+        assert at.session_state["mw_offered_channels"] == [6]
+
+    def test_readings_stay_when_the_same_channels_are_offered(self, mocked_lookups):
+        with patch("app.components.calibration_readings.clear_readings") as clear:
+            at = _at_rewire(1, {**_MW_SEED, "mw_offered_channels": [6]})
+            at.run()
+            at.button(key="mw_next_1").click().run()
+        clear.assert_not_called()
+        assert at.session_state["mw_step"] == 2
+
+
+class TestChannelsOfAMoveComeFromThePreview:
+    def test_a_move_dated_before_a_later_rewire_offers_the_channels_of_that_time(self, mocked_lookups):
+        """The sensor's channels now (TEMP_01, PH_01 in the channel list) are not those at
+        the time of the move: only what the preview lists is offered, whatever the list says."""
+        earlier = {**_MOVE_PREVIEW, "event_channels": [{"channel_id": 40, "name": "OLD_01", "parameter_id": 3, "unit_id": 4}]}
+        with patch("app.components.calibration_readings.render_readings") as render:
+            at = _at_relocate(2, {**_MV_SEED, "mv_dest_preview": earlier})
+            at.run()
+            at.checkbox(key="mv_add_event_widget").check().run()
+        assert render.call_args.kwargs["channels"] == [
+            {"channel_id": 40, "tag_name": "OLD_01", "parameter_id": 3, "unit_id": 4}
+        ]
+        assert any("at the time of the move" in c.value for c in at.caption)
+
+
+class TestTheReviewSaysWhatItDoesNotCount:
+    def test_processed_series_that_follow_the_sensor_are_said_not_to_be_counted(self, mock_apis):
+        at = _at_rewire(3, dict(TestRewireConfirm._STATE))
+        at.run()
+        assert any("Processed series derived from this sensor's channels follow it too and are not counted" in m.value for m in at.markdown)
+
+    def test_a_future_rewire_is_said_to_be_saved_now(self, mocked_lookups):
+        at = _at_rewire(1, {**_MW_SEED, "mw_date": date(2999, 1, 1), "mw_time": time(10, 0), "mw_tz": "UTC"})
+        at.run()
+        said = " ".join(i.value for i in at.info)
+        assert "saved now and counts for readings from that date on" in said
+        assert "stays as it is" not in said

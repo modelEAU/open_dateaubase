@@ -40,7 +40,6 @@ from app.api_client import (
     get_wiring_at_time,
     list_all_sampling_locations,
     list_campaigns_lookup,
-    list_channels,
     list_equipment_lookup,
     list_event_kinds_lookup,
     list_signal_interface_ports,
@@ -147,6 +146,39 @@ def _reset(prefix: str) -> None:
     st.session_state.pop(f"_{prefix}_created", None)
     st.session_state.pop(f"_{prefix}_errors", None)
     st.session_state[f"{prefix}_step"] = 0
+
+
+def _forget_event(prefix: str, step_prefixes: dict[int, list[str]]) -> None:
+    """Drop the event and the readings entered for the change.
+
+    Readings are entered for the channels of one sensor at one moment; they do
+    not carry over to another sensor.
+    """
+    clear_readings(f"{prefix}_readings")
+    st.session_state.pop(f"{prefix}_offered_channels", None)
+    st.session_state.pop(f"_{prefix}_snap_2", None)
+    for key in [
+        k
+        for k in st.session_state
+        if isinstance(k, str) and any(k.startswith(p) for p in step_prefixes[2])
+    ]:
+        del st.session_state[key]
+
+
+def _forget_port(prefix: str) -> None:
+    """Drop the destination port chosen for another sensor, with what remembers it."""
+    snapshot = st.session_state.get(f"_{prefix}_snap_1", {})
+    for key in [k for k in (*st.session_state, *snapshot) if isinstance(k, str) and k.startswith(f"{prefix}_dest_port_")]:
+        st.session_state.pop(key, None)
+        snapshot.pop(key, None)
+
+
+def _drop_readings_for_other_channels(prefix: str, preview: dict) -> None:
+    """Drop the readings entered earlier when the change now offers other channels."""
+    offered = sorted(c["channel_id"] for c in preview["event_channels"])
+    if st.session_state.get(f"{prefix}_offered_channels") != offered:
+        clear_readings(f"{prefix}_readings")
+    st.session_state[f"{prefix}_offered_channels"] = offered
 
 
 def _state_val(prefix: str, step: int, key: str, default=None):
@@ -258,28 +290,28 @@ def _render_effect_on_readings(preview: dict | None) -> None:
             f"({_channel_counts(undetermined)}) cannot be tied to one sensor: the interface is shared and the "
             "channel has no port. They are not counted above."
         )
-    lines.append("The readings themselves are not rewritten; the histories decide whose and where they are.")
+    lines.append(
+        "The readings themselves are not rewritten; the histories decide whose and where they are. "
+        "Processed series derived from this sensor's channels follow it too and are not counted here."
+    )
     with st.container(border=True):
         st.markdown("**Effect on stored readings**")
         for line in lines:
             st.markdown(f"- {line}")
 
 
-def _offered_channels(prefix: str, *, interface_id: int | None = None) -> list[dict]:
-    """The channels readings recorded with the change can be given for."""
+def _offered_channels(prefix: str) -> list[dict]:
+    """The channels readings recorded with the change can be given for, as the preview lists them."""
     preview = st.session_state.get(f"{prefix}_dest_preview") or {}
-    wanted = {c["channel_id"] for c in preview.get("event_channels", [])}
-    if not wanted:
-        return []
-    equipment_id = _state_val(prefix, 0, f"{prefix}_equipment_id")
-    try:
-        if interface_id is not None:
-            rows = list_channels(signal_interface_id=interface_id, page_size=1000).get("items", [])
-        else:
-            rows = list_channels(equipment_id=equipment_id, page_size=1000).get("items", [])
-    except APIError:
-        return []
-    return [c for c in rows if c["channel_id"] in wanted]
+    return [
+        {
+            "channel_id": c["channel_id"],
+            "tag_name": c["name"] or f"Channel #{c['channel_id']}",
+            "parameter_id": c["parameter_id"],
+            "unit_id": c["unit_id"],
+        }
+        for c in preview.get("event_channels", [])
+    ]
 
 
 def _render_readings_summary(readings_prefix: str, *, channel_names: dict[int, str] | None = None) -> None:
@@ -434,6 +466,10 @@ def _step_select_equipment(
         _render_equipment_wiring_info(wiring)
 
     def on_next() -> list[str]:
+        previous_id = st.session_state.get(f"{prefix}_equipment_id")
+        if previous_id is not None and previous_id != selected_eq_id:
+            _forget_event(prefix, step_prefixes)
+            _forget_port(prefix)
         st.session_state[f"{prefix}_equipment_id"] = selected_eq_id
         st.session_state[equipment_label_key] = selected_label
         st.session_state[f"{prefix}_origin_sp_id"] = origin_sp_id
@@ -584,7 +620,10 @@ def _step_move_details(sites: list[dict], campaign_opts: list[dict]) -> None:
     preview_utc = datetime.combine(move_date, move_time, tzinfo=tz).astimezone(timezone.utc)
     st.caption(f"Will be recorded as **{moment(preview_utc)}**")
     if preview_utc > _now_utc():
-        st.info("This date is in the future. The sensor stays where it is until then.")
+        st.info(
+            "This date is in the future. The move is saved now and counts for readings from that date on. "
+            "Lists that show where a sensor is now already show the new place."
+        )
 
     notes = st.text_area(
         "Notes (optional)",
@@ -599,23 +638,12 @@ def _step_move_details(sites: list[dict], campaign_opts: list[dict]) -> None:
         if dest_sp_id is None:
             return ["Select a destination sampling point."]
 
-        now_str = _now_utc().isoformat()
-        try:
-            current_loc = get_location_at_time(eq_id, now_str)
-        except APIError:
-            current_loc = {}
-        current_sp_id = current_loc.get("sampling_point_id")
-        if current_sp_id is not None and current_sp_id == dest_sp_id:
-            return [
-                "Destination is the same as the current sampling point. "
-                "Choose a different destination."
-            ]
-
         try:
             preview = preview_relocate(eq_id, dest_sp_id, preview_utc.isoformat())
         except APIError as e:
             return [explain(e, action="saved")]
 
+        _drop_readings_for_other_channels("mv", preview)
         st.session_state["mv_dest_preview"] = preview
         st.session_state["mv_dest_site_id"] = dest_site_id
         st.session_state["mv_dest_site_name"] = dest_site_name
@@ -700,8 +728,15 @@ def _step_mw_wiring_details(si_opts: list[dict]) -> None:
     port_labels = [*port_map, _NO_PORT_LABEL]
     port_map_with_none: dict[str, int | None] = {**port_map, _NO_PORT_LABEL: None}
 
-    # The sensor's own port is offered back when the interface stays the same;
-    # otherwise the choice is left to the user.
+    # A port chosen earlier is offered back only for the same sensor and interface;
+    # a sensor that stays on its interface is offered its own port; otherwise the
+    # choice is left to the user.
+    port_widget_key = f"mw_dest_port_label_widget_{dest_si_id}"
+    port_owner = (eq_id, dest_si_id)
+    if st.session_state.get("mw_dest_port_owner") != port_owner:
+        st.session_state.pop(port_widget_key, None)
+        st.session_state.pop("mw_dest_port_label", None)
+    st.session_state["mw_dest_port_owner"] = port_owner
     origin_si_id = _state_val("mw", 0, "mw_origin_si_id")
     origin_port_id = _state_val("mw", 0, "mw_origin_port_id")
     default_port_label: str | None = st.session_state.get("mw_dest_port_label")
@@ -720,7 +755,7 @@ def _step_mw_wiring_details(si_opts: list[dict]) -> None:
             port_labels,
             index=port_labels.index(default_port_label) if default_port_label else None,
             placeholder="Choose a port",
-            key=f"mw_dest_port_label_widget_{dest_si_id}",
+            key=port_widget_key,
             help="The port on the interface this sensor is connected to (e.g. 'slot6/Ch0', 'ProbeA').",
         )
         st.caption(
@@ -759,7 +794,10 @@ def _step_mw_wiring_details(si_opts: list[dict]) -> None:
     preview_utc = datetime.combine(rewire_date, rewire_time, tzinfo=tz).astimezone(timezone.utc)
     st.caption(f"Will be recorded as **{moment(preview_utc)}**")
     if preview_utc > _now_utc():
-        st.info("This date is in the future. The wiring stays as it is until then.")
+        st.info(
+            "This date is in the future. The change is saved now and counts for readings from that date on. "
+            "Lists that show how a sensor is wired now, such as the channel list, already show the new wiring."
+        )
 
     notes = st.text_area(
         "Notes (optional)",
@@ -777,24 +815,12 @@ def _step_mw_wiring_details(si_opts: list[dict]) -> None:
         if has_ports and dest_port_label is None:
             return [f"Choose a destination port, or '{_NO_PORT_LABEL}' if the sensor is wired to the interface as a whole."]
 
-        now_str = _now_utc().isoformat()
-        try:
-            current_wiring = get_wiring_at_time(eq_id, now_str)
-        except APIError:
-            current_wiring = {}
-        current_si_id = current_wiring.get("signal_interface_id")
-        current_port_id = current_wiring.get("signal_interface_port_id")
-        if current_si_id == dest_si_id and current_port_id == dest_port_id:
-            return [
-                "Destination wiring is the same as current wiring. "
-                "Choose a different destination."
-            ]
-
         try:
             preview = preview_rewire(eq_id, dest_si_id, preview_utc.isoformat(), dest_port_id)
         except APIError as e:
             return [explain(e, action="saved")]
 
+        _drop_readings_for_other_channels("mw", preview)
         st.session_state["mw_dest_preview"] = preview
         st.session_state["mw_dest_si_id"] = dest_si_id
         st.session_state["mw_dest_si_label"] = dest_si_label
@@ -921,14 +947,17 @@ def _step_equipment_event(
     readings_prefix = f"{prefix}_readings"
     channels: list[dict] = []
     if add_event:
+        channels = _offered_channels(prefix)
         if prefix == "mw":
-            channels = _offered_channels(prefix, interface_id=_state_val("mw", 1, "mw_dest_si_id"))
             st.caption(
                 "Readings recorded here belong to the sensor as wired after this change, "
                 "so only the channels connected to the new interface and port are offered."
             )
         else:
-            channels = _offered_channels(prefix)
+            st.caption(
+                "Readings recorded here are given for the channels connected to this sensor "
+                "at the time of the move."
+            )
     render_readings(
         readings_prefix,
         kind_name=et_label if add_event and et_labels else None,
@@ -1085,30 +1114,27 @@ def _step_mv_review() -> None:
         if (event := _event_body("mv")) is not None:
             payload["event"] = event
 
-        created: list[dict] = []
-        errors: list[str] = []
-
         try:
             relocate_equipment(eq_id, payload)
+        except APIError as e:
+            return [explain(e, action="saved")]
+
+        created: list[dict] = [
+            {
+                "label": f"{eq_label} moved: {origin_display} → {dest_display}",
+                "detail": moment(utc_dt),
+            }
+        ]
+        if event is not None:
             created.append(
                 {
-                    "label": f"{eq_label} moved: {origin_display} → {dest_display}",
-                    "detail": moment(utc_dt),
+                    "label": f"Equipment event: {_state_val('mv', 2, 'mv_event_type_label') or 'event'}",
+                    "detail": None,
                 }
             )
-            if event is not None:
-                created.append(
-                    {
-                        "label": f"Equipment event: {_state_val('mv', 2, 'mv_event_type_label') or 'event'}",
-                        "detail": None,
-                    }
-                )
-            clear_readings("mv_readings")
-        except APIError as e:
-            errors.append(f"Move failed for {eq_label}: {explain(e, action='saved')}")
-
+        clear_readings("mv_readings")
         st.session_state["_mv_created"] = created
-        st.session_state["_mv_errors"] = errors
+        st.session_state["_mv_errors"] = []
         return []
 
     nav(
@@ -1196,30 +1222,27 @@ def _step_mw_review() -> None:
         if (event := _event_body("mw")) is not None:
             payload["event"] = event
 
-        created: list[dict] = []
-        errors: list[str] = []
-
         try:
             rewire_equipment(eq_id, payload)
+        except APIError as e:
+            return [explain(e, action="saved")]
+
+        created: list[dict] = [
+            {
+                "label": f"{eq_label} rewired: {origin_display} → {dest_display}",
+                "detail": moment(utc_dt),
+            }
+        ]
+        if event is not None:
             created.append(
                 {
-                    "label": f"{eq_label} rewired: {origin_display} → {dest_display}",
-                    "detail": moment(utc_dt),
+                    "label": f"Equipment event: {_state_val('mw', 2, 'mw_event_type_label') or 'event'}",
+                    "detail": None,
                 }
             )
-            if event is not None:
-                created.append(
-                    {
-                        "label": f"Equipment event: {_state_val('mw', 2, 'mw_event_type_label') or 'event'}",
-                        "detail": None,
-                    }
-                )
-            clear_readings("mw_readings")
-        except APIError as e:
-            errors.append(f"Rewire failed for {eq_label}: {explain(e, action='saved')}")
-
+        clear_readings("mw_readings")
         st.session_state["_mw_created"] = created
-        st.session_state["_mw_errors"] = errors
+        st.session_state["_mw_errors"] = []
         return []
 
     nav(

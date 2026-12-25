@@ -46,7 +46,7 @@ discrete lab measurements, and data processing lineage. The current schema is **
 | [Authenticate with the API](how-to/authenticate_with_the_api.md) | Get and use bearer tokens |
 | [Ingest Sensor CSV](how-to/ingest_sensor_csv.md) | Post scalar data via the API |
 | [Ingest Lab Results](how-to/ingest_lab_results.md) | Bulk lab result ingestion |
-| [Move or Swap a Sensor](operations/equipment_move_checklist.md) | Keep history intact during equipment changes |
+| [Move or Rewire a Sensor](how-to/move_or_rewire_a_sensor.md) | Keep history intact during equipment changes |
 | [Share a Campaign Report](how-to/share_a_campaign_story.md) | Generate and export campaign summaries |
 
 ## About
