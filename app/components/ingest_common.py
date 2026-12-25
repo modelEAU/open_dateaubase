@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import csv
 import zoneinfo
-from collections.abc import Callable
 from datetime import datetime, timezone
 from io import StringIO
 from typing import Any
@@ -19,7 +18,6 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-from app.api_client import APIError
 from app.components.kind_select import select_or_none
 from app.components.schema_registry import describe, max_length
 from app.components.sheet_block import decode_text
@@ -462,15 +460,14 @@ def image_series(sess: dict) -> list[dict]:
     return [s for s in sess.get("series", []) if s.get("value_kind_id") == 4]
 
 
-def grid_series(sess: dict) -> list[dict]:
-    """Return non-image series assigned to the lab session."""
-    return [s for s in sess.get("series", []) if s.get("value_kind_id") != 4]
-
-
 def grid_groups(sess: dict) -> dict[int, list[dict]]:
-    """Non-image series grouped by sampling point, in first-seen order."""
+    """All assigned series grouped by sampling point, in first-seen order.
+
+    Every sampling point of the session gets one bottle list, whatever kind of
+    result its series record.
+    """
     groups: dict[int, list[dict]] = {}
-    for s in grid_series(sess):
+    for s in sess.get("series", []):
         sp_id = s.get("sampling_point_id")
         if sp_id is not None:
             groups.setdefault(sp_id, []).append(s)
@@ -478,8 +475,15 @@ def grid_groups(sess: dict) -> dict[int, list[dict]]:
 
 
 def grid_value_columns(series_list: list[dict]) -> dict[str, dict]:
-    """Map data_editor column key -> series dict, for a group's value columns."""
-    return {f"val_{s['analysis_series_id']}": s for s in series_list}
+    """Map data_editor column key -> series dict, for a group's typed-in value columns.
+
+    Image series have no column: their pictures are uploaded and assigned to a bottle.
+    """
+    return {
+        f"val_{s['analysis_series_id']}": s
+        for s in series_list
+        if s.get("value_kind_id") != 4
+    }
 
 
 def coerce_grid_df(df: pd.DataFrame, dtypes: dict[str, str]) -> pd.DataFrame:
@@ -496,12 +500,17 @@ def coerce_grid_df(df: pd.DataFrame, dtypes: dict[str, str]) -> pd.DataFrame:
 
 
 def grid_dtypes(value_cols: dict[str, dict]) -> dict[str, str]:
-    """Build per-column dtype mapping for a sampling-point results grid."""
+    """Build per-column dtype mapping for a sampling-point grid.
+
+    A grid with no value column only describes bottles, so it has no quality
+    code or notes column.
+    """
     d: dict[str, str] = dict(SAMPLE_META_DTYPES)
     for col_key, s in value_cols.items():
         d[col_key] = "float64" if s.get("value_kind_id", 1) == 1 else "object"
-    d["quality_code"] = "object"
-    d["notes"] = "object"
+    if value_cols:
+        d["quality_code"] = "object"
+        d["notes"] = "object"
     return d
 
 
@@ -555,10 +564,6 @@ def has_lab_form_content(sess: dict, grid_state: dict[int, pd.DataFrame]) -> boo
         return True
     if sess.get("series"):
         return True
-    if any(e.get("sample_id") is not None for e in sess.get("samples", [])):
-        return True
-    if any(bool(rows) for rows in sess.get("measurements", {}).values()):
-        return True
     if any(df is not None and not df.empty for df in grid_state.values()):
         return True
     return False
@@ -569,6 +574,7 @@ def build_lab_ingest_payload(
     measurements: list[dict],
     *,
     samples: list[dict] | None = None,
+    pictures: list[dict] | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Build the LabIngestRequest payload for existing vs new/panel mode."""
@@ -577,68 +583,42 @@ def build_lab_ingest_payload(
             "experiment_id": sess["experiment_id"],
             "measurements": measurements,
         }
-        if samples:
-            payload["samples"] = list(samples)
-        return payload
-    ts = now or datetime.now(timezone.utc)
-    exp_name = sess.get("name", "")
-    payload = {
-        "name": exp_name or f"Lab-{ts.strftime('%Y%m%d-%H%M%S')}",
-        "experiment_datetime": sess.get("datetime", ts).isoformat(),
-        "campaign_id": sess.get("campaign_id"),
-        "description": sess.get("description") or None,
-        "created_by_person_id": sess.get("created_by_person_id"),
-        "lab_panel_id": sess.get("template_id") if sess["mode"] == "panel" else None,
-        "measurements": measurements,
-    }
+    else:
+        ts = now or datetime.now(timezone.utc)
+        exp_name = sess.get("name", "")
+        payload = {
+            "name": exp_name or f"Lab-{ts.strftime('%Y%m%d-%H%M%S')}",
+            "experiment_datetime": sess.get("datetime", ts).isoformat(),
+            "campaign_id": sess.get("campaign_id"),
+            "description": sess.get("description") or None,
+            "created_by_person_id": sess.get("created_by_person_id"),
+            "lab_panel_id": sess.get("template_id") if sess["mode"] == "panel" else None,
+            "measurements": measurements,
+        }
     if samples:
         payload["samples"] = list(samples)
+    if pictures:
+        payload["pictures"] = list(pictures)
     return payload
 
 
-def resolve_lab_image_experiment_meta(
-    sess: dict,
-    payload: dict[str, Any],
-    experiments: list[dict],
-    *,
-    now: datetime | None = None,
-) -> tuple[str, str]:
-    """Resolve ``(name, experiment_datetime_utc_iso)`` for ``ingest_lab_image``.
+def grid_bottles(df: pd.DataFrame) -> list[tuple[object, str]]:
+    """The bottles a sampling-point grid describes, as ``(sample_key, label)``.
 
-    In ``"new"`` / ``"panel"`` mode the values come directly from ``payload``.
-    In ``"existing"`` mode ``payload`` only carries ``experiment_id``, so the
-    metadata is resolved from ``experiments`` (never raising ``KeyError``) and
-    normalized to an explicit UTC ISO-8601 timestamp.
+    A row with a label or a start time is a bottle; rows sharing a label are
+    one bottle. Rows with neither are still blank.
     """
-    if "name" in payload and "experiment_datetime" in payload:
-        return str(payload["name"]), str(payload["experiment_datetime"])
-
-    exp_id = sess.get("experiment_id")
-    exp_meta = next(
-        (e for e in experiments if e.get("lab_experiment_id") == exp_id),
-        None,
-    )
-    ts = now or datetime.now(timezone.utc)
-    name = (
-        str(exp_meta["name"])
-        if exp_meta and exp_meta.get("name")
-        else (sess.get("name") or f"LabExperiment-{exp_id}")
-    )
-    raw_dt = exp_meta.get("experiment_datetime") if exp_meta else None
-    if raw_dt:
-        try:
-            parsed = (
-                raw_dt
-                if isinstance(raw_dt, datetime)
-                else datetime.fromisoformat(str(raw_dt).replace("Z", "+00:00"))
-            )
-            dt_iso = to_utc_iso(parsed, timezone.utc)
-        except ValueError:
-            dt_iso = str(raw_dt)
-    else:
-        dt_val = sess.get("datetime", ts)
-        dt_iso = to_utc_iso(dt_val, timezone.utc) if isinstance(dt_val, datetime) else ts.isoformat()
-    return name, dt_iso
+    bottles: dict[object, str] = {}
+    for idx, row in enumerate(df.to_dict("records")):
+        label, start = row.get("sample_label"), row.get("start")
+        if not (has_value(label) or has_value(start)):
+            continue
+        key = sample_key(row, idx)
+        if key in bottles:
+            continue
+        name = str(label).strip() if has_value(label) else f"row {idx + 1}"
+        bottles[key] = f"{name} ({start:%Y-%m-%d %H:%M})" if has_value(start) else name
+    return list(bottles.items())
 
 
 def build_grid_samples_and_measurements(
@@ -651,16 +631,30 @@ def build_grid_samples_and_measurements(
     mk_name_to_id: dict[Any, Any],
     eq_label_to_id: dict[Any, Any],
     qc_label_to_id: dict[Any, Any],
-) -> tuple[list[dict], list[dict], list[str]]:
-    """Build inline ``SampleCreateRequest`` dicts and ``LabMeasurementItem`` dicts.
+    pictures: list[dict] | None = None,
+) -> tuple[list[dict], list[dict], list[dict], list[str]]:
+    """Build the ``samples``, ``measurements`` and ``pictures`` of a lab session.
 
-    Samples are bundled inline in ``LabIngestRequest.samples`` and referenced
-    by ``sample_index`` so the API persists samples and measurements in one
-    atomic transaction (zero orphaned samples if measurement ingest fails).
+    One sample per bottle: a grid row that holds a value, or that a picture is
+    assigned to, makes its sample; rows sharing a label are replicates of one
+    bottle. Each picture in ``pictures`` is a dict with its series
+    (``analysis_series_id``, ``sampling_point_id``) and either the bottle it
+    shows (``bottle_key``, a key from :func:`grid_bottles`) or a sample already
+    on record (``sample_id``); its ``image_index`` is its position in that list.
+
+    Results are stored in the series the page shows (``analysis_series_id``),
+    with the series' laboratory, or the session's for a series that names none,
+    and the session's analysis time.
     """
     samples: list[dict] = []
     measurements: list[dict] = []
+    picture_items: list[dict] = []
     errors: list[str] = []
+    pictures = pictures or []
+    analysis_dt = sess.get("analysis_datetime")
+    analysis_iso = analysis_dt.isoformat() if analysis_dt else None
+    session_lab = sess.get("laboratory_id")
+    sample_index_of: dict[tuple[int, object], int] = {}
 
     for sp_id, series_list in grid_groups(sess).items():
         value_cols = grid_value_columns(series_list)
@@ -668,20 +662,25 @@ def build_grid_samples_and_measurements(
         if df is None:
             continue
 
-        sample_indices: dict[object, int] = {}
+        pictured = {
+            p["bottle_key"]
+            for p in pictures
+            if p.get("sampling_point_id") == sp_id and p.get("bottle_key") is not None
+        }
         replicates: dict[object, int] = {}
         blocked: set[object] = set()
+        identities: dict[tuple, str] = {}
 
         for idx, row in enumerate(df.to_dict("records")):
             populated = {k: row.get(k) for k in value_cols if has_value(row.get(k))}
-            if not populated:
-                continue
             key = sample_key(row, idx)
+            if not populated and key not in pictured:
+                continue
             if key in blocked:
                 continue
             label = row.get("sample_label")
             name = str(label).strip() if has_value(label) else f"row {idx + 1}"
-            if key not in sample_indices:
+            if (sp_id, key) not in sample_index_of:
                 start_iso = localize_to_utc(row.get("start"), tz_name)
                 if not start_iso:
                     errors.append(
@@ -691,29 +690,41 @@ def build_grid_samples_and_measurements(
                     continue
                 kind_label = row.get("sample_kind")
                 material_label = row.get("sample_material")
-                sample_indices[key] = len(samples)
+                kind_id = sk_name_to_id.get(kind_label) if has_value(kind_label) else None
+                identifier = str(label).strip() if has_value(label) else None
+                identity = (start_iso, kind_id, identifier)
+                if identity in identities:
+                    errors.append(
+                        f"'{identities[identity]}' and '{name}' have the same start time "
+                        f"and no label (sampling point {sp_id}). Give each bottle its own label."
+                    )
+                    blocked.add(key)
+                    continue
+                identities[identity] = name
+                sample_index_of[(sp_id, key)] = len(samples)
                 samples.append(
                     {
                         "sampling_point_id": sp_id,
                         "campaign_id": sess.get("campaign_id"),
+                        "identifier": identifier,
                         "sample_datetime_start": start_iso,
                         "sample_datetime_end": localize_to_utc(row.get("end"), tz_name),
                         "sample_collection_kind_id": ck_label_to_id.get(
                             row.get("collection_kind")
                         ),
-                        "sample_kind_id": sk_name_to_id.get(kind_label)
-                        if has_value(kind_label)
-                        else None,
+                        "sample_kind_id": kind_id,
                         "sample_material_kind_id": mk_name_to_id.get(material_label)
                         if has_value(material_label)
                         else None,
                         "sample_equipment_id": eq_label_to_id.get(row.get("equipment")),
-                        "description": str(label).strip() if has_value(label) else None,
+                        "description": identifier,
                         "sampled_by_person_id": sess.get("created_by_person_id"),
                     }
                 )
-            sample_idx = sample_indices[key]
+            sample_idx = sample_index_of[(sp_id, key)]
 
+            if not populated:
+                continue
             replicate = replicates[key] = replicates.get(key, 0) + 1
             qc_label = row.get("quality_code")
             quality_code_id = (
@@ -726,11 +737,14 @@ def build_grid_samples_and_measurements(
                 s = value_cols[col_key]
                 measurements.append(
                     {
+                        "analysis_series_id": s["analysis_series_id"],
                         "parameter_id": s["parameter_id"],
                         "sampling_point_id": sp_id,
                         "unit_id": s["unit_id"],
                         "value_kind_id": s.get("value_kind_id", 1),
                         "series_name": s.get("name", ""),
+                        "laboratory_id": s.get("laboratory_id") or session_lab,
+                        "analysis_datetime": analysis_iso,
                         "sample_index": sample_idx,
                         "value": value,
                         "replicate": replicate,
@@ -738,104 +752,30 @@ def build_grid_samples_and_measurements(
                         "notes": notes,
                     }
                 )
-    return samples, measurements, errors
 
-
-def build_grid_measurements_pure(
-    sess: dict,
-    grid_state: dict[int, pd.DataFrame],
-    *,
-    tz_name: str | None,
-    ck_label_to_id: dict[Any, Any],
-    sk_name_to_id: dict[Any, Any],
-    mk_name_to_id: dict[Any, Any],
-    eq_label_to_id: dict[Any, Any],
-    qc_label_to_id: dict[Any, Any],
-    create_sample_fn: Callable[[dict], dict],
-    on_error: Callable[[str], Any],
-) -> list[dict]:
-    """Create one Sample per populated row group and return LabMeasurementItem dicts."""
-    measurements: list[dict] = []
-    for sp_id, series_list in grid_groups(sess).items():
-        value_cols = grid_value_columns(series_list)
-        df = grid_state.get(sp_id)
-        if df is None:
-            continue
-
-        created: dict[object, int] = {}
-        replicates: dict[object, int] = {}
-        blocked: set[object] = set()
-
-        for idx, row in enumerate(df.to_dict("records")):
-            populated = {k: row.get(k) for k in value_cols if has_value(row.get(k))}
-            if not populated:
-                continue
-            key = sample_key(row, idx)
-            if key in blocked:
-                continue
-            label = row.get("sample_label")
-            name = str(label).strip() if has_value(label) else f"row {idx + 1}"
-            if key not in created:
-                start_iso = localize_to_utc(row.get("start"), tz_name)
-                if not start_iso:
-                    on_error(f"Sample '{name}' has no start time (sampling point {sp_id}).")
-                    blocked.add(key)
-                    continue
-                kind_label = row.get("sample_kind")
-                material_label = row.get("sample_material")
-                try:
-                    result = create_sample_fn(
-                        {
-                            "sampling_point_id": sp_id,
-                            "campaign_id": sess.get("campaign_id"),
-                            "sample_datetime_start": start_iso,
-                            "sample_datetime_end": localize_to_utc(row.get("end"), tz_name),
-                            "sample_collection_kind_id": ck_label_to_id.get(
-                                row.get("collection_kind")
-                            ),
-                            "sample_kind_id": sk_name_to_id.get(kind_label)
-                            if has_value(kind_label)
-                            else None,
-                            "sample_material_kind_id": mk_name_to_id.get(material_label)
-                            if has_value(material_label)
-                            else None,
-                            "sample_equipment_id": eq_label_to_id.get(row.get("equipment")),
-                            "description": label if has_value(label) else None,
-                            "sampled_by_person_id": sess.get("created_by_person_id"),
-                        }
+    series_by_id = {s["analysis_series_id"]: s for s in sess.get("series", [])}
+    for image_index, pic in enumerate(pictures):
+        series = series_by_id.get(pic["analysis_series_id"], {})
+        item: dict[str, Any] = {
+            "analysis_series_id": pic["analysis_series_id"],
+            "image_index": image_index,
+            "laboratory_id": series.get("laboratory_id") or session_lab,
+            "analysis_datetime": analysis_iso,
+        }
+        if pic.get("sample_id") is not None:
+            item["sample_id"] = pic["sample_id"]
+        else:
+            index = sample_index_of.get((pic["sampling_point_id"], pic.get("bottle_key")))
+            if index is None:
+                if not errors:
+                    errors.append(
+                        f"Picture '{pic['file_name']}' is assigned to a bottle that is "
+                        "not in the grid. Choose another bottle."
                     )
-                except APIError as e:
-                    on_error(f"Failed to create sample '{name}': {e.message}")
-                    blocked.add(key)
-                    continue
-                created[key] = result["sample_id"]
-            sample_id = created[key]
-
-            replicate = replicates[key] = replicates.get(key, 0) + 1
-            qc_label = row.get("quality_code")
-            quality_code_id = (
-                qc_label_to_id.get(str(qc_label))
-                if has_value(qc_label) and qc_label is not None
-                else None
-            )
-            notes = row.get("notes") if has_value(row.get("notes")) else None
-            for col_key, value in populated.items():
-                s = value_cols[col_key]
-                measurements.append(
-                    {
-                        "parameter_id": s["parameter_id"],
-                        "sampling_point_id": sp_id,
-                        "unit_id": s["unit_id"],
-                        "value_kind_id": s.get("value_kind_id", 1),
-                        "series_name": s.get("name", ""),
-                        "sample_id": sample_id,
-                        "value": value,
-                        "replicate": replicate,
-                        "quality_code_id": quality_code_id,
-                        "notes": notes,
-                    }
-                )
-    return measurements
+                continue
+            item["sample_index"] = index
+        picture_items.append(item)
+    return samples, measurements, picture_items, errors
 
 
 # ---------------------------------------------------------------------------

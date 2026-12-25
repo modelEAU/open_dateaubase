@@ -30,6 +30,7 @@ from unittest.mock import patch
 
 import pandas as pd
 import pytest
+from PIL import Image
 from streamlit.testing.v1 import AppTest
 
 from api.v1.schemas.ingestion import LabIngestRequest
@@ -96,7 +97,10 @@ _LAB_QC = [{"quality_code_id": 1, "name": "Good", "description": "OK", "is_usabl
 def _lab_stack(extra_patches: dict | None = None) -> ExitStack:
     stack = ExitStack()
     specs = {
-        f"{MOD}.list_samples_lookup": [{"sample_id": 5, "label": "Sample #5"}],
+        f"{MOD}.list_samples_lookup": [
+            {"sample_id": 5, "label": "Sample #5", "sampling_point_id": 2}
+        ],
+        f"{MOD}.list_laboratories_lookup": [{"laboratory_id": 3, "name": "Main lab"}],
         f"{MOD}.list_sampling_points_lookup": _LAB_SP,
         f"{MOD}.list_campaigns_lookup": _LAB_CAMPAIGNS,
         f"{MOD}.list_parameters_lookup": _LAB_PARAMS,
@@ -166,6 +170,15 @@ def _sample_row(**overrides) -> dict:
     return row
 
 
+def _png(colour: str = "red") -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", (4, 4), colour).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+_PNG = _png()
+
+
 class _FakeUpload(io.BytesIO):
     def __init__(self, name: str, data: bytes):
         super().__init__(data)
@@ -177,12 +190,12 @@ class _FakeUpload(io.BytesIO):
 # ---------------------------------------------------------------------------
 
 
-def test_add_to_existing_image_upload_no_keyerror():
-    """F9: Submitting an image in 'Add to existing' mode must not raise KeyError."""
+def test_add_to_existing_picture_upload_goes_to_the_sample_on_record():
+    """Pictures added to an existing experiment go in one request to a recorded sample."""
     with _lab_stack() as stack:
-        img_mock = stack.enter_context(
+        session_mock = stack.enter_context(
             patch(
-                f"{MOD}.ingest_lab_image",
+                f"{MOD}.ingest_lab_session",
                 return_value={
                     "lab_experiment_id": 11,
                     "rows_written": 1,
@@ -205,37 +218,42 @@ def test_add_to_existing_image_upload_no_keyerror():
             "description": "",
             "created_by_person_id": 1,
             "series": [dict(_LAB_IMAGE_SERIES)],
-            "samples": [{"sampling_point_id": 2, "label": "Effluent", "sample_id": 5}],
-            "measurements": {
-                "0": [{"file": _FakeUpload("floc.png", b"\x89PNG\r\n\x1a\n"), "replicate": 1}]
-            },
         }
         at.session_state["lab_existing_exp_sel"] = "Existing Lab Run (2026-02-01)"
         at.run()
         assert not at.exception
+
+        at.file_uploader(key="lab_img_upload_2").upload("floc.png", _PNG)
+        at.run()
+        target = next(sb for sb in at.selectbox if (sb.key or "").startswith("lab_img_target_2_"))
+        assert list(target.options) == ["On record: Sample #5 (sample 5)"]
 
         submit_btn = next(b for b in at.button if b.label == "Submit Experiment")
         submit_btn.click().run()
 
         assert not at.exception
         assert not at.error
-        img_mock.assert_called_once()
-        kwargs = img_mock.call_args.kwargs
-        assert kwargs["name"] == "Existing Lab Run"
-        assert kwargs["experiment_datetime"] == "2026-02-01T10:30:00+00:00"
-        assert kwargs["sample_id"] == 5
-        assert kwargs["image_files"] == [("floc.png", b"\x89PNG\r\n\x1a\n")]
+        session_mock.assert_called_once()
+        payload, files = session_mock.call_args[0]
+        req = LabIngestRequest.model_validate(payload)
+        assert req.experiment_id == 11
+        assert [(p.analysis_series_id, p.sample_id, p.image_index) for p in req.pictures] == [
+            (2, 5, 0)
+        ]
+        assert files == [("floc.png", _PNG)]
         # Clean reset + toast on success
         assert at.session_state.lab_session["series"] == []
-        assert any("1 image(s) stored" in t.value for t in at.toast)
+        assert any("Experiment 11 updated" in t.value for t in at.toast)
 
 
 def test_atomic_inline_samples_and_double_submit_reset():
     """F9: Grid samples go inline in LabIngestRequest; success resets & toasts."""
     with _lab_stack() as stack:
-        create_sample_mock = stack.enter_context(patch(f"{MOD}.create_sample"))
         ingest_mock = stack.enter_context(
-            patch(f"{MOD}.ingest_lab", return_value={"lab_experiment_id": 77, "rows_written": 1})
+            patch(
+                f"{MOD}.ingest_lab_session",
+                return_value={"lab_experiment_id": 77, "rows_written": 1, "storage_paths": []},
+            )
         )
 
         at = AppTest.from_file(LAB_PAGE, default_timeout=10)
@@ -249,8 +267,6 @@ def test_atomic_inline_samples_and_double_submit_reset():
             "description": "",
             "created_by_person_id": 1,
             "series": [dict(_LAB_GRID_SERIES)],
-            "samples": [],
-            "measurements": {},
         }
         _seed_lab_grid(at, 1, [_sample_row()])
         at.run()
@@ -258,7 +274,6 @@ def test_atomic_inline_samples_and_double_submit_reset():
         submit_btn = next(b for b in at.button if b.label == "Submit Experiment")
         submit_btn.click().run()
 
-        create_sample_mock.assert_not_called()
         ingest_mock.assert_called_once()
         payload = ingest_mock.call_args[0][0]
         # Payload strictly satisfies the Pydantic LabIngestRequest schema
@@ -281,8 +296,7 @@ def test_lab_ingest_failure_preserves_state_and_explains_error():
         "[{'loc': ['body', 'measurements', 0, 'value'], 'msg': 'invalid', 'type': 'float_parsing'}]",
     )
     with _lab_stack() as stack:
-        create_sample_mock = stack.enter_context(patch(f"{MOD}.create_sample"))
-        stack.enter_context(patch(f"{MOD}.ingest_lab", side_effect=err))
+        stack.enter_context(patch(f"{MOD}.ingest_lab_session", side_effect=err))
 
         at = AppTest.from_file(LAB_PAGE, default_timeout=10)
         at.session_state["lab_session"] = {
@@ -295,8 +309,6 @@ def test_lab_ingest_failure_preserves_state_and_explains_error():
             "description": "keep me",
             "created_by_person_id": 1,
             "series": [dict(_LAB_GRID_SERIES)],
-            "samples": [],
-            "measurements": {},
         }
         _seed_lab_grid(at, 1, [_sample_row()])
         at.run()
@@ -304,7 +316,6 @@ def test_lab_ingest_failure_preserves_state_and_explains_error():
         submit_btn = next(b for b in at.button if b.label == "Submit Experiment")
         submit_btn.click().run()
 
-        create_sample_mock.assert_not_called()
         assert at.error
         # Plain-language problems.explain() output — never raw FastAPI detail
         assert "Nothing was recorded" in at.error[0].value
@@ -428,8 +439,6 @@ def test_lab_ingest_uses_page_link_for_data_health_and_empty_panels():
             "created_by_person_id": 1,
             "default_sample_equipment_id": 999,  # not in Sampler list -> triggers Data Health link
             "series": [dict(_LAB_GRID_SERIES)],
-            "samples": [],
-            "measurements": {},
         }
         at.run()
         assert not at.exception
@@ -642,7 +651,7 @@ def test_sensor_image_upload_preview_shows_utc_timestamp_column():
         "das": [{"das_id": 1, "name": "DAS-1"}],
         "signal_interfaces": [{"signal_interface_id": 1, "name": "SI-1", "das_name": "DAS-1"}],
     }
-    fake_file = _FakeUpload("cam.png", b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+    fake_file = _FakeUpload("cam.png", _PNG + b"\x00" * 32)
     captured_dfs: list[pd.DataFrame] = []
 
     def _run_script(lookups_arg):

@@ -1,12 +1,8 @@
-"""AppTest regression suite for the Insert Lab Data page's wide-grid flow.
+"""AppTest suite for the Insert Lab Data page.
 
-Phase 4 of the wide-table redesign (.tasks/lab_wide_table_plan.md). This
-replaces the Phase 0 safety-net suite, which pinned the old per-series
-accordion (Step 2 "Sample" + Step 3 "Measurement Values" for every value
-kind) that Phases 1-3 removed. Non-image series (scalar/vector/matrix) now
-create their sample automatically at submit time from a populated grid row;
-only image-kind series still go through the old per-sample-then-upload path
-(D3).
+The page sends everything on screen as one ``LabIngestRequest`` through
+``ingest_lab_session``; the stubbed API client captures that payload and every
+test validates it with the real request model.
 
 Coverage map:
   Header — no series: Submit disabled
@@ -19,8 +15,10 @@ Coverage map:
   Grid — row with a value but no start time blocks with an error, no ingest
   Grid — empty row is skipped, "no measurements" blocks submit
   Grid — append-to-existing-experiment minimal payload (experiment_id + measurements)
-  Image — sample creation still uses the old per-sampling-point flow (D3)
-  Submit — blocked until image sampling points have a resolved sample
+  Laboratory + analysis time — stored on every result; series keep their own lab
+  Pictures — a picture-only sampling point has a bottle list; files go to bottles
+             or to samples on record; removed files / series are not sent
+  Submit — one call; a failed submit keeps what was typed
 
 `st.data_editor` isn't drivable via AppTest widget interactions (no
 `at.data_editor` accessor), so grid rows are seeded directly into the stable
@@ -33,12 +31,18 @@ from __future__ import annotations
 import json
 from contextlib import ExitStack
 from datetime import datetime, timezone
+import io
+from datetime import time
 from pathlib import Path
 from unittest.mock import patch
 
 import pandas as pd
 import pytest
+from PIL import Image
 from streamlit.testing.v1 import AppTest
+
+from api.v1.schemas.ingestion import LabIngestRequest
+from app.api_client import APIError
 
 PAGE = str(Path(__file__).parent.parent.parent / "app" / "pages" / "lab_ingest.py")
 # Patch app.api_client directly: lab_ingest.py re-executes its
@@ -99,13 +103,15 @@ _ALL_SERIES = [_GRID_SERIES_ITEM, _IMAGE_SERIES_ITEM]
 _EXPERIMENTS = [
     {"lab_experiment_id": 1, "name": "Exp 1", "experiment_datetime": "2026-01-01T00:00:00"}
 ]
-_SAMPLES = [{"sample_id": 5, "label": "Sample #5"}]
+_SAMPLES = [{"sample_id": 5, "label": "Sample #5", "sampling_point_id": 2}]
+_LABS = [{"laboratory_id": 3, "name": "Main lab"}, {"laboratory_id": 4, "name": "Other lab"}]
 _QUALITY_CODES = [
     {"quality_code_id": 1, "name": "Good", "description": "No issues", "is_usable": True}
 ]
 
 _LOOKUP_SPECS = [
     (f"{MOD}.list_samples_lookup", _SAMPLES),
+    (f"{MOD}.list_laboratories_lookup", _LABS),
     (f"{MOD}.list_sampling_points_lookup", _SP),
     (f"{MOD}.list_campaigns_lookup", _CAMPAIGNS),
     (f"{MOD}.list_parameters_lookup", _PARAMETERS),
@@ -122,8 +128,10 @@ _LOOKUP_SPECS = [
 ]
 
 _MUTATION_SPECS = [
-    (f"{MOD}.create_sample", {"sample_id": 42}),
-    (f"{MOD}.ingest_lab", {"lab_experiment_id": 99, "rows_written": 3}),
+    (
+        f"{MOD}.ingest_lab_session",
+        {"lab_experiment_id": 99, "rows_written": 3, "storage_paths": []},
+    ),
     (
         f"{MOD}.get_lab_panel",
         {
@@ -176,8 +184,6 @@ def _base_session(**overrides) -> dict:
         "description": "",
         "created_by_person_id": 1,
         "series": [],
-        "samples": [],
-        "measurements": {},
     }
     sess.update(overrides)
     return sess
@@ -207,6 +213,23 @@ def _seed_grid(at, sp_id, rows, val_cols=("val_1",)):
 
 def _errors(at: AppTest) -> list[str]:
     return [e.value for e in at.error]
+
+
+def _sent(mock_apis, call: int = -1) -> dict:
+    """The payload the page sent, which the real request model must accept."""
+    payload = mock_apis["ingest_lab_session"].call_args_list[call][0][0]
+    LabIngestRequest.model_validate(payload)
+    return payload
+
+
+def _png(colour: str = "red") -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", (4, 4), colour).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def _submit(at: AppTest) -> None:
+    next(b for b in at.button if b.label == "Submit Experiment").click().run()
 
 
 _ROW_START = datetime(2026, 1, 1, 8, 0, tzinfo=timezone.utc)
@@ -302,11 +325,8 @@ def test_grid_row_creates_sample_and_submits(mock_apis):
     submit_btn.click().run()
 
     assert not _errors(at)
-    # Samples are submitted atomically inline inside LabIngestRequest.samples —
-    # never created out-of-band before ingest_lab (prevents orphaned samples).
-    mock_apis["create_sample"].assert_not_called()
-    mock_apis["ingest_lab"].assert_called_once()
-    ingest_payload = mock_apis["ingest_lab"].call_args[0][0]
+    mock_apis["ingest_lab_session"].assert_called_once()
+    ingest_payload = _sent(mock_apis)
     assert len(ingest_payload["samples"]) == 1
     sample_payload = ingest_payload["samples"][0]
     assert sample_payload["sampling_point_id"] == 1
@@ -346,8 +366,7 @@ def test_grid_same_sample_name_is_one_sample_with_replicates(mock_apis):
     submit_btn.click().run()
 
     assert not _errors(at)
-    mock_apis["create_sample"].assert_not_called()
-    payload = mock_apis["ingest_lab"].call_args[0][0]
+    payload = _sent(mock_apis)
     assert len(payload["samples"]) == 1
     assert [m["sample_index"] for m in payload["measurements"]] == [0, 0]
     assert [m["value"] for m in payload["measurements"]] == [12.3, 12.9]
@@ -365,8 +384,7 @@ def test_grid_two_samples_create_two_samples(mock_apis):
     submit_btn = next(b for b in at.button if b.label == "Submit Experiment")
     submit_btn.click().run()
 
-    mock_apis["create_sample"].assert_not_called()
-    payload = mock_apis["ingest_lab"].call_args[0][0]
+    payload = _sent(mock_apis)
     assert len(payload["samples"]) == 2
     assert [m["sample_index"] for m in payload["measurements"]] == [0, 1]
     assert [m["replicate"] for m in payload["measurements"]] == [1, 1]
@@ -379,14 +397,16 @@ def test_grid_blank_sample_names_stand_alone(mock_apis):
     _seed_grid(
         at,
         1,
-        [_row(sample_label=None, val_1=12.3), _row(sample_label=None, val_1=15.0)],
+        [
+            _row(sample_label=None, val_1=12.3),
+            _row(sample_label=None, val_1=15.0, start=_ROW_START.replace(hour=9)),
+        ],
     )
     at.run()
     submit_btn = next(b for b in at.button if b.label == "Submit Experiment")
     submit_btn.click().run()
 
-    mock_apis["create_sample"].assert_not_called()
-    payload = mock_apis["ingest_lab"].call_args[0][0]
+    payload = _sent(mock_apis)
     assert len(payload["samples"]) == 2
     assert [m["sample_index"] for m in payload["measurements"]] == [0, 1]
     assert [m["replicate"] for m in payload["measurements"]] == [1, 1]
@@ -401,7 +421,7 @@ def test_grid_row_quality_code_and_notes_pass_through(mock_apis):
     submit_btn = next(b for b in at.button if b.label == "Submit Experiment")
     submit_btn.click().run()
 
-    payload = mock_apis["ingest_lab"].call_args[0][0]
+    payload = _sent(mock_apis)
     m = payload["measurements"][0]
     assert m["quality_code_id"] == 1
     assert m["notes"] == "split sample"
@@ -414,7 +434,7 @@ def test_grid_row_quality_code_and_notes_default_when_blank(mock_apis):
     submit_btn = next(b for b in at.button if b.label == "Submit Experiment")
     submit_btn.click().run()
 
-    payload = mock_apis["ingest_lab"].call_args[0][0]
+    payload = _sent(mock_apis)
     m = payload["measurements"][0]
     assert m["replicate"] == 1
     assert m["quality_code_id"] is None
@@ -429,8 +449,7 @@ def test_sample_missing_start_blocks_with_error(mock_apis):
     submit_btn.click().run()
 
     assert any("no start time" in e for e in _errors(at))
-    mock_apis["create_sample"].assert_not_called()
-    mock_apis["ingest_lab"].assert_not_called()
+    mock_apis["ingest_lab_session"].assert_not_called()
 
 
 def test_grid_empty_measurements_no_measurements_error(mock_apis):
@@ -440,9 +459,8 @@ def test_grid_empty_measurements_no_measurements_error(mock_apis):
     submit_btn = next(b for b in at.button if b.label == "Submit Experiment")
     submit_btn.click().run()
 
-    assert any("No measurements to submit" in e for e in _errors(at))
-    mock_apis["create_sample"].assert_not_called()
-    mock_apis["ingest_lab"].assert_not_called()
+    assert any("Nothing to submit" in e for e in _errors(at))
+    mock_apis["ingest_lab_session"].assert_not_called()
 
 
 def test_grid_submit_append_existing_minimal_payload(mock_apis):
@@ -455,35 +473,247 @@ def test_grid_submit_append_existing_minimal_payload(mock_apis):
     submit_btn = next(b for b in at.button if b.label == "Submit Experiment")
     submit_btn.click().run()
 
-    mock_apis["ingest_lab"].assert_called_once()
-    payload = mock_apis["ingest_lab"].call_args[0][0]
+    mock_apis["ingest_lab_session"].assert_called_once()
+    payload = _sent(mock_apis)
     assert set(payload.keys()) == {"experiment_id", "samples", "measurements"}
     assert payload["experiment_id"] == 1
+    assert payload["samples"][0]["identifier"] == "S1"
     assert len(payload["samples"]) == 1
     assert payload["measurements"][0]["sample_index"] == 0
 
 
-# ---------------------------------------------------------------------------
-# Image series — still resolved via the old per-sampling-point flow (D3)
-# ---------------------------------------------------------------------------
+_LAB_SERIES_WITH_LAB = {
+    **_GRID_SERIES_ITEM,
+    "analysis_series_id": 3,
+    "name": "COD@Influent (Other lab)",
+    "laboratory_id": 4,
+    "laboratory_name": "Other lab",
+}
 
 
-def test_image_sample_creation_uses_old_flow(mock_apis):
-    at = _at(_base_session(series=[dict(_IMAGE_SERIES_ITEM)])).run()
-    at.button(key="lab_sp_create_0").click().run()
+def test_series_table_shows_the_laboratory_of_each_series(mocked_lookups):
+    at = _at(
+        _base_session(series=[dict(_GRID_SERIES_ITEM), dict(_LAB_SERIES_WITH_LAB)])
+    ).run()
+    captions = " ".join(c.value for c in at.caption)
+    assert "no laboratory" in captions
+    assert "Other lab" in captions
+
+
+def test_results_are_stored_in_the_series_on_screen_with_laboratory_and_time(mock_apis):
+    """A series that names a laboratory keeps it; the session's laboratory covers the
+    others; every result carries the session's analysis time."""
+    at = _at(
+        _base_session(series=[dict(_GRID_SERIES_ITEM), dict(_LAB_SERIES_WITH_LAB)])
+    )
+    at.session_state["lab_exp_tz"] = "UTC"
+    _seed_grid(at, 1, [_row(val_1=12.0, val_3=7.0)], val_cols=("val_1", "val_3"))
+    at.run()
+    at.selectbox(key="lab_session_laboratory").set_value("Main lab").run()
+    next(t for t in at.time_input if (t.key or "").startswith("lab_an_time_")).set_value(
+        time(9, 30)
+    ).run()
+    _submit(at)
 
     assert not _errors(at)
-    mock_apis["create_sample"].assert_called_once()
-    payload = mock_apis["create_sample"].call_args[0][0]
-    assert payload["sampling_point_id"] == 2
-    sess = at.session_state.lab_session
-    assert sess["samples"][0]["sample_id"] == 42
+    measurements = _sent(mock_apis)["measurements"]
+    assert {m["analysis_series_id"]: m["laboratory_id"] for m in measurements} == {1: 3, 3: 4}
+    assert {m["analysis_datetime"] for m in measurements} == {"2026-01-01T09:30:00+00:00"}
 
 
-def test_submit_blocked_until_image_sample_resolved(mock_apis):
-    at = _at(_base_session(series=[dict(_IMAGE_SERIES_ITEM)])).run()
-    submit_btn = next(b for b in at.button if b.label == "Submit")
-    assert submit_btn.disabled is True
+def test_analysis_time_follows_the_experiment_time_until_edited(mock_apis):
+    at = _at(_base_session(series=[dict(_GRID_SERIES_ITEM)]))
+    at.session_state["lab_exp_tz"] = "UTC"
+    _seed_grid(at, 1, [_row()])
+    at.run()
+    assert at.time_input(key="lab_exp_time").value == time(12, 0)
+    assert next(t for t in at.time_input if (t.key or "").startswith("lab_an_time_")).value == time(12, 0)
+
+    at.time_input(key="lab_exp_time").set_value(time(15, 45)).run()
+    assert next(t for t in at.time_input if (t.key or "").startswith("lab_an_time_")).value == time(15, 45)
+    _submit(at)
+    assert _sent(mock_apis)["measurements"][0]["analysis_datetime"] == "2026-01-01T15:45:00+00:00"
+
+
+def test_laboratory_and_analysis_time_show_in_every_mode(mocked_lookups):
+    at = _at(_base_session()).run()
+    for mode in ("New", "From panel", "Add to existing"):
+        at.radio(key="lab_mode").set_value(mode).run()
+        assert at.selectbox(key="lab_session_laboratory") is not None, mode
+        assert any((d.key or "").startswith("lab_an_date_") for d in at.date_input), mode
+        assert any((t.key or "").startswith("lab_an_time_") for t in at.time_input), mode
+
+
+def test_existing_mode_analysis_time_starts_from_the_experiments(mock_apis):
+    at = _at(_base_session(mode="existing", series=[dict(_GRID_SERIES_ITEM)]))
+    at.session_state["lab_exp_tz"] = "UTC"
+    _seed_grid(at, 1, [_row()])
+    at.run()
+    at.selectbox(key="lab_existing_exp_sel").set_value("Exp 1 (2026-01-01)").run()
+    _submit(at)
+    assert _sent(mock_apis)["measurements"][0]["analysis_datetime"] == "2026-01-01T00:00:00+00:00"
+
+
+def test_quick_series_creation_can_name_a_laboratory(mock_apis):
+    with patch("app.components.param_unit.list_parameter_units_lookup", return_value=[]):
+        at = _at(_base_session()).run()
+        at.selectbox(key="lab_quick_param").set_value("COD")
+        at.selectbox(key="lab_quick_sp").set_value("Influent")
+        at.selectbox(key="lab_quick_laboratory").set_value("Other lab")
+        at.selectbox(key="lab_quick_unit").set_value("mg/L").run()
+        with patch(
+            f"{MOD}.create_analysis_series", return_value={"analysis_series_id": 8}
+        ) as create:
+            at.button(key="lab_quick_create").click().run()
+    assert create.call_args[0][0]["laboratory_id"] == 4
+    added = at.session_state.lab_session["series"][0]
+    assert (added["analysis_series_id"], added["laboratory_name"]) == (8, "Other lab")
+
+
+# ---------------------------------------------------------------------------
+# Pictures
+# ---------------------------------------------------------------------------
+
+
+def _picture_session(**overrides) -> dict:
+    return _base_session(series=[dict(_IMAGE_SERIES_ITEM)], **overrides)
+
+
+def _upload(at: AppTest, *names: str, series_id: int = 2) -> None:
+    uploader = at.file_uploader(key=f"lab_img_upload_{series_id}")
+    for name in names:
+        uploader.upload(name, _png(), "image/png")
+    at.run()
+
+
+def test_picture_only_sampling_point_has_a_bottle_list(mocked_lookups):
+    at = _at(_picture_session()).run()
+    assert not at.exception
+    columns = json.loads(at.dataframe[0].proto.columns)
+    assert "val_2" not in columns
+    assert "quality_code" not in columns
+    assert "sample_label" in columns
+
+
+def test_pictures_go_to_the_chosen_bottles_in_one_request(mock_apis):
+    at = _at(_picture_session())
+    _seed_grid(
+        at,
+        2,
+        [
+            _row(sample_label="A", val_1=None),
+            _row(sample_label="B", val_1=None),
+        ],
+        val_cols=(),
+    )
+    at.run()
+    _upload(at, "a.png", "b.png")
+    targets = [sb for sb in at.selectbox if (sb.key or "").startswith("lab_img_target_2_")]
+    assert [list(sb.options)[:2] for sb in targets] == [["Bottle: A (2026-01-01 08:00)", "Bottle: B (2026-01-01 08:00)"]] * 2
+    targets[1].set_value("Bottle: B (2026-01-01 08:00)").run()
+    _submit(at)
+
+    assert not _errors(at)
+    mock_apis["ingest_lab_session"].assert_called_once()
+    payload = _sent(mock_apis)
+    files = mock_apis["ingest_lab_session"].call_args[0][1]
+    assert [name for name, _ in files] == ["a.png", "b.png"]
+    assert [s["identifier"] for s in payload["samples"]] == ["A", "B"]
+    assert payload["measurements"] == []
+    assert [(p["image_index"], p["sample_index"]) for p in payload["pictures"]] == [(0, 0), (1, 1)]
+    assert {p["analysis_series_id"] for p in payload["pictures"]} == {2}
+
+
+def test_picture_can_join_a_sample_on_record(mock_apis):
+    at = _at(_picture_session())
+    at.run()
+    _upload(at, "a.png")
+    target = next(sb for sb in at.selectbox if (sb.key or "").startswith("lab_img_target_2_"))
+    assert list(target.options) == ["On record: Sample #5 (sample 5)"]
+    _submit(at)
+
+    payload = _sent(mock_apis)
+    assert "samples" not in payload
+    assert [(p["sample_id"], "sample_index" in p) for p in payload["pictures"]] == [(5, False)]
+
+
+def test_numbers_and_pictures_share_one_session_and_one_sample_per_bottle(mock_apis):
+    at = _at(
+        _base_session(series=[dict(_GRID_SERIES_ITEM), {**_IMAGE_SERIES_ITEM, "sampling_point_id": 1}])
+    )
+    _seed_grid(at, 1, [_row(sample_label="A", val_1=4.0)])
+    at.run()
+    _upload(at, "a.png")
+    _submit(at)
+
+    payload = _sent(mock_apis)
+    assert len(payload["samples"]) == 1
+    assert payload["measurements"][0]["sample_index"] == 0
+    assert payload["pictures"][0]["sample_index"] == 0
+
+
+def test_a_removed_file_or_series_is_not_sent(mock_apis):
+    at = _at(
+        _base_session(series=[dict(_GRID_SERIES_ITEM), dict(_IMAGE_SERIES_ITEM)])
+    )
+    _seed_grid(at, 1, [_row()])
+    _seed_grid(at, 2, [_row(sample_label="A", val_1=None)], val_cols=())
+    at.run()
+    _upload(at, "a.png", "b.png")
+    at.file_uploader(key="lab_img_upload_2").clear().upload("b.png", _png(), "image/png").run()
+    _submit(at)
+    files = mock_apis["ingest_lab_session"].call_args[0][1]
+    assert [name for name, _ in files] == ["b.png"]
+    assert len(_sent(mock_apis)["pictures"]) == 1
+
+    at = _at(
+        _base_session(series=[dict(_GRID_SERIES_ITEM), dict(_IMAGE_SERIES_ITEM)])
+    )
+    _seed_grid(at, 1, [_row()])
+    _seed_grid(at, 2, [_row(sample_label="A", val_1=None)], val_cols=())
+    at.run()
+    _upload(at, "a.png")
+    next(b for b in at.button if b.key == "lab_remove_series_1").click().run()
+    _submit(at)
+    payload = _sent(mock_apis)
+    assert "pictures" not in payload
+    assert mock_apis["ingest_lab_session"].call_args[0][1] == []
+    assert len(payload["samples"]) == 1
+
+
+def test_bottle_started_at_the_same_time_without_labels_is_refused(mock_apis):
+    at = _at(_base_session(series=[dict(_GRID_SERIES_ITEM)]))
+    _seed_grid(at, 1, [_row(sample_label=None), _row(sample_label=None, val_1=9.0)])
+    at.run()
+    _submit(at)
+    assert any("own label" in e for e in _errors(at))
+    mock_apis["ingest_lab_session"].assert_not_called()
+
+
+def test_a_failed_submit_keeps_everything_typed(mock_apis):
+    mock_apis["ingest_lab_session"].side_effect = APIError(409, "already recorded")
+    at = _at(_base_session(series=[dict(_GRID_SERIES_ITEM), dict(_IMAGE_SERIES_ITEM)]))
+    _seed_grid(at, 1, [_row()])
+    _seed_grid(at, 2, [_row(sample_label="A", val_1=None)], val_cols=())
+    at.run()
+    _upload(at, "a.png")
+    _submit(at)
+
+    assert _errors(at)
+    assert len(at.session_state.lab_session["series"]) == 2
+    assert len(at.session_state["lab_grid_seed_1"]) == 1
+    assert at.file_uploader(key="lab_img_upload_2").value
+    mock_apis["ingest_lab_session"].assert_called_once()
+
+
+def test_the_next_session_starts_empty_after_a_submit(mock_apis):
+    at = _at(_base_session(series=[dict(_GRID_SERIES_ITEM)]))
+    _seed_grid(at, 1, [_row()])
+    at.run()
+    _submit(at)
+    assert at.session_state.lab_session["series"] == []
+    assert "lab_grid_seed_1" not in at.session_state
+
 
 
 # ---------------------------------------------------------------------------
@@ -562,11 +792,8 @@ def test_clear_form_resets_header_and_grid(mocked_lookups):
 
 def test_equipment_pickers_offer_only_samplers(mocked_lookups):
     """Equipment that isn't classified as a Sampler has no business collecting
-    a lab sample, so neither the per-location picker nor the grid column
-    offers it."""
-    at = _at(_base_session(series=[dict(_GRID_SERIES_ITEM), dict(_IMAGE_SERIES_ITEM)])).run()
-
-    assert list(at.selectbox(key="lab_sp_eq_0").options) == ["— none —", "Bottle-1"]
+    a lab sample, so the grid column doesn't offer it."""
+    at = _at(_base_session(series=[dict(_GRID_SERIES_ITEM)])).run()
 
     grid_cols = json.loads(at.dataframe[0].proto.columns)
     assert grid_cols["equipment"]["type_config"]["options"] == ["Bottle-1"]

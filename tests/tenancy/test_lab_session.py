@@ -6,21 +6,26 @@ so what one test writes never touches the series or samples of another.
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
+import pandas as pd
 from fastapi.testclient import TestClient
 from PIL import Image
+from streamlit.testing.v1 import AppTest
 
 from api import database
 from api.config import settings
 from api.main import app
 from tests.demo_install import DEMO_ADMIN
+from tests.paths import REPO_ROOT
 
 pytestmark = pytest.mark.no_auth_override
 
@@ -492,3 +497,130 @@ def test_the_split_query_lists_series_that_differ_only_in_laboratory(lab):
     assert mine[0]["unlabelled_first_analysis"] is not None and mine[0]["labelled_last_analysis"] is not None
     assert all(r["unlabelled_series_id"] != lab.numbers for r in found)
     assert before == after, "the query repairs nothing"
+
+
+class _PageClient:
+    """What the page's API client talks through: the real API, in process."""
+
+    def __init__(self, client: TestClient, headers: dict) -> None:
+        self.client, self.headers = client, headers
+
+    def __enter__(self) -> "_PageClient":
+        return self
+
+    def __exit__(self, *_) -> None:
+        return None
+
+    def request(self, method: str, path: str, **kwargs):
+        return self.client.request(method, f"/api/v1{path}", headers=self.headers, **kwargs)
+
+
+def _fill_and_submit_the_page(lab: Lab, name: str, when: datetime) -> AppTest:
+    """Open the lab page on the real API, fill in one bottle's number and picture, submit."""
+    numbers = {
+        "analysis_series_id": lab.numbers,
+        "name": "numbers",
+        "parameter_id": AMMONIUM,
+        "sampling_point_id": lab.point,
+        "unit_id": MG_PER_L,
+        "value_kind_id": 1,
+        "laboratory_id": lab.laboratory,
+        "laboratory_name": f"lab-{lab.tag}",
+    }
+    pictures = {
+        **numbers,
+        "analysis_series_id": lab.pictures,
+        "name": "pictures",
+        "parameter_id": FLOC_MORPHOLOGY,
+        "unit_id": lab.picture_unit,
+        "value_kind_id": 4,
+    }
+    lookups = {
+        "list_samples_lookup": [],
+        "list_sampling_points_lookup": [{"sampling_point_id": lab.point, "label": "point"}],
+        "list_campaigns_lookup": [],
+        "list_parameters_lookup": [
+            {"parameter_id": AMMONIUM, "parameter_name": "Ammonium", "value_kind_id": 1},
+            {"parameter_id": FLOC_MORPHOLOGY, "parameter_name": "Floc", "value_kind_id": 4},
+        ],
+        "list_units_lookup": [
+            {"unit_id": MG_PER_L, "unit": "mg/L"},
+            {"unit_id": lab.picture_unit, "unit": "-"},
+        ],
+        "list_persons": [],
+        "list_sample_collection_kinds": [],
+        "list_sample_kind_lookup": [],
+        "list_sample_material_kind_lookup": [],
+        "list_equipment_lookup": [],
+        "list_lab_panels": [],
+        "list_analysis_series_lookup": [numbers, pictures],
+        "list_lab_experiments_lookup": [],
+        "list_quality_codes": [],
+        "list_laboratories_lookup": [{"laboratory_id": lab.laboratory, "name": f"lab-{lab.tag}"}],
+    }
+    with patch("app.api_client._get_client", return_value=_PageClient(lab.client, lab.headers)):
+        with contextlib.ExitStack() as stack:
+            for fn, value in lookups.items():
+                stack.enter_context(patch(f"app.api_client.{fn}", return_value=value))
+            at = AppTest.from_file(str(REPO_ROOT / "app" / "pages" / "lab_ingest.py"), default_timeout=20)
+            at.session_state["lab_session"] = {
+                "mode": "new",
+                "template_id": None,
+                "experiment_id": None,
+                "name": name,
+                "campaign_id": None,
+                "datetime": when,
+                "description": "",
+                "created_by_person_id": None,
+                "laboratory_id": None,
+                "analysis_datetime": None,
+                "series": [numbers, pictures],
+            }
+            at.session_state["lab_exp_tz"] = "UTC"
+            at.session_state[f"lab_grid_seed_{lab.point}"] = pd.DataFrame(
+                [
+                    {
+                        "sample_label": "bottle-A",
+                        "sample_kind": None,
+                        "sample_material": None,
+                        "start": pd.Timestamp(when).tz_localize(None),
+                        "end": pd.NaT,
+                        "collection_kind": None,
+                        "equipment": None,
+                        f"val_{lab.numbers}": 4.2,
+                        "quality_code": None,
+                        "notes": None,
+                    }
+                ]
+            )
+            at.run()
+            at.file_uploader(key=f"lab_img_upload_{lab.pictures}").upload("a.png", _png(90), "image/png")
+            at.run()
+            next(b for b in at.button if b.label == "Submit Experiment").click().run()
+    return at
+
+
+def test_what_the_page_sends_is_recorded_whole_and_only_once(lab):
+    name = f"page-{lab.tag}"
+    when = datetime.fromisoformat(lab.time())
+
+    first = _fill_and_submit_the_page(lab, name, when)
+
+    assert not first.exception
+    assert not first.error, [e.value for e in first.error]
+    experiment = lab.rows("SELECT LabExperiment_ID FROM dbo.LabExperiment WHERE Name = ?", name)
+    assert len(experiment) == 1
+    exp = experiment[0][0]
+    assert len(lab.experiment_samples(exp)) == 1, "the number and the picture of a bottle share its sample"
+    assert lab.rows(
+        "SELECT AnalysisSeries_ID, Laboratory_ID FROM dbo.LabAnalysis WHERE LabExperiment_ID = ? ORDER BY AnalysisSeries_ID",
+        exp,
+    ) == sorted([(lab.numbers, lab.laboratory), (lab.pictures, lab.laboratory)])
+    assert len(lab.files()) == 1
+    before = {t: lab.count(t) for t in ("LabExperiment", "Sample", "LabAnalysis", "Observation", "ValueImage")}
+
+    again = _fill_and_submit_the_page(lab, name, when)
+
+    assert any("already" in e.value for e in again.error), [e.value for e in again.error]
+    assert {t: lab.count(t) for t in before} == before
+    assert len(lab.files()) == 1
