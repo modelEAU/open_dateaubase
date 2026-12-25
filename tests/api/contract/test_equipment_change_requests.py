@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from api.database import get_db
 from api.main import app
-from api.v1.errors import ConflictError
+from api.v1.errors import ConflictError, ValidationError
 
 WHEN = "2026-01-01T00:00:00Z"
 _REPOS = "api.v1.repositories."
@@ -54,6 +54,61 @@ def test_an_event_with_an_unknown_field_is_refused(client):
     )
     assert response.status_code == 422
     assert "start_datetime" in response.text
+
+
+_READING = {
+    "channel_id": 1,
+    "as_found_value": 1.0,
+    "reference": {"parameter_id": 1, "unit_id": 1, "value": 1.0, "lot": "L1"},
+}
+_CURVE = {"channel_id": 1, "input_unit_id": 1, "coefficients": [{"power": 1, "value": 1.0}]}
+
+
+def _event_with(**changes):
+    return {"event_kind_id": 1, "readings": [_READING], "curves": [_CURVE], **changes}
+
+
+@pytest.mark.parametrize(
+    ("event", "unknown"),
+    [
+        (_event_with(readings=[{**_READING, "as_lefft_value": 3}]), "as_lefft_value"),
+        (_event_with(readings=[{**_READING, "reference": {**_READING["reference"], "lott": "x"}}]), "lott"),
+        (_event_with(curves=[{**_CURVE, "input_unitt": 2}]), "input_unitt"),
+        (_event_with(curves=[{**_CURVE, "coefficients": [{"power": 1, "value": 1.0, "weight": 2}]}]), "weight"),
+    ],
+    ids=["reading", "reference", "curve", "coefficient"],
+)
+@pytest.mark.parametrize(
+    ("path", "body"), REQUESTS[:2], ids=["rewire", "relocate"]
+)
+def test_an_unknown_field_inside_an_events_readings_or_curves_is_refused(client, path, body, event, unknown):
+    response = client.post("/api/v1" + path, json={**body, "event": event})
+    assert response.status_code == 422
+    assert unknown in response.text
+
+
+def test_the_known_fields_of_readings_and_curves_are_accepted(client):
+    with patch(_REPOS + "temporal_history_repository.rewire_equipment", return_value=(1, None)), patch(
+        "api.v1.endpoints.equipment_move.event_recording.record_event"
+    ) as record:
+        client.post("/api/v1/equipment/1/rewire", json={**REQUESTS[0][1], "event": _event_with()})
+    sent = record.call_args.args[1]
+    assert [r.channel_id for r in sent.readings] == [1] and [c.channel_id for c in sent.curves] == [1]
+
+
+@pytest.mark.parametrize(
+    ("write", "path", "body"),
+    [
+        ("rewire_equipment", "/equipment/1/rewire", REQUESTS[0][1]),
+        ("relocate_equipment", "/equipment/1/relocate", REQUESTS[1][1]),
+    ],
+)
+def test_an_interface_or_sampling_point_that_does_not_exist_is_a_422_with_the_explanation(client, write, path, body):
+    refusal = ValidationError("Signal interface 1 does not exist.")
+    with patch(_REPOS + f"temporal_history_repository.{write}", side_effect=refusal):
+        response = client.post("/api/v1" + path, json=body)
+    assert response.status_code == 422
+    assert response.json()["detail"] == str(refusal)
 
 
 def test_an_event_cannot_end_before_the_change_it_goes_with(client):

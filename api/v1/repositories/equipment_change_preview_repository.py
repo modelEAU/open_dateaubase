@@ -7,10 +7,12 @@ rule to the stored histories and to the histories as they would be after the
 change, over the stretch of time the change affects, and count readings with
 ``COUNT(*)`` per channel and stretch, never reading the readings themselves.
 
-The rule: a channel on a signal interface belongs, at a moment, to the
-equipment whose wiring period covers the moment on that interface and either
-has the channel's port at that moment or the channel has none. More than one
-such equipment leaves the reading undetermined.
+The rule: a channel on a signal interface belongs, at a moment, to an equipment
+whose wiring period covers the moment on that interface. A channel with a port
+at that moment belongs to the equipment wired to that port, the one whose
+wiring began last when an earlier one is still recorded there. A channel
+without a port belongs to the equipment on the interface, and to none in
+particular when several are: those readings are undetermined.
 """
 
 from __future__ import annotations
@@ -45,13 +47,19 @@ def _covers(start: datetime, end: datetime | None, at: datetime) -> bool:
 
 
 def _owners(wirings: list[_Wiring], ports: list[_Port], at: datetime) -> frozenset[int]:
-    """The equipment a channel belongs to at ``at``, by the rule in the module docstring."""
+    """The equipment a channel belongs to at ``at``, by the rule in the module docstring.
+
+    More than one equipment is returned only when the channel has no port and
+    the interface is shared, or when two wirings of the channel's port began at
+    the same moment.
+    """
     channel_port = next((p.port_id for p in ports if _covers(p.start, p.end, at)), None)
-    return frozenset(
-        w.equipment_id
-        for w in wirings
-        if _covers(w.start, w.end, at) and (channel_port is None or w.port_id == channel_port)
-    )
+    covering = [w for w in wirings if _covers(w.start, w.end, at)]
+    if channel_port is None:
+        return frozenset(w.equipment_id for w in covering)
+    on_port = [w for w in covering if w.port_id == channel_port]
+    latest = max((w.start for w in on_port), default=None)
+    return frozenset(w.equipment_id for w in on_port if w.start == latest)
 
 
 def _stretches(
@@ -176,12 +184,18 @@ def _merge(into: dict[str, list[dict]], tally: dict[str, list[dict]]) -> None:
 
 
 def _offer(cursor: Cursor, channel_ids: set[int]) -> list[dict]:
-    """The channels with their tag names, by id."""
+    """The channels, by id, with what a reading entered for them needs: tag name, parameter and unit."""
     offered: list[dict] = []
     for channel_id in sorted(channel_ids):
-        cursor.execute("SELECT [TagName] FROM [dbo].[Channel] WHERE [Stream_ID] = ?", channel_id)
+        cursor.execute(
+            "SELECT [TagName], [Parameter_ID], [Unit_ID] FROM [dbo].[Channel] WHERE [Stream_ID] = ?",
+            channel_id,
+        )
         row = cursor.fetchone()
-        offered.append({"channel_id": channel_id, "name": row[0] if row else None})
+        if row is not None:
+            offered.append(
+                {"channel_id": channel_id, "name": row[0], "parameter_id": row[1], "unit_id": row[2]}
+            )
     return offered
 
 

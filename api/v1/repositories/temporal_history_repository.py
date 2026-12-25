@@ -14,17 +14,39 @@ Provides:
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from api.dialect import Connection, Cursor, NOW_UTC
 from open_dateaubase.datetime_utils import to_utc_naive
 
-from ..errors import ConflictError
+from ..errors import ConflictError, EntityNotFoundError, ValidationError
 
 
 def _utc_text(moment: datetime) -> str:
     """A UTC moment as plain text for a message."""
     return to_utc_naive(moment).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def _standing(subject: str, what: str, start: datetime) -> str:
+    """Where something stands, from when: "This sensor is at Pond 1 since …".
+
+    A period that starts at a date still to come reads "will be … from …".
+    """
+    if to_utc_naive(start) > to_utc_naive(datetime.now(timezone.utc)):
+        return f"{subject} will be {what} from {_utc_text(start)}"
+    return f"{subject} is {what} since {_utc_text(start)}"
+
+
+def _lock_equipment(conn: Connection, equipment_id: int) -> None:
+    """Hold the equipment's row until the transaction ends.
+
+    Two changes to one equipment then run one after the other, the second
+    checking the history the first left.
+    """
+    cursor = conn.cursor()
+    row = cursor.select_for_update("Equipment", ["Equipment_ID"], {"Equipment_ID": equipment_id}).fetchone()
+    if row is None:
+        raise EntityNotFoundError(f"Equipment {equipment_id} not found.")
 
 
 def _period_conflict(
@@ -100,8 +122,8 @@ def _assert_period_free(
 ) -> None:
     """Raise ConflictError, saying what the history holds, unless a period can start at ``valid_from``.
 
-    ``current`` describes the entity's open period ("This sensor is at Pond 1");
-    it is quoted when that period is the one the date clashes with.
+    ``current`` says where the entity stands ("This sensor is at Pond 1 since …");
+    it is quoted when its open period is the one the date clashes with.
     """
     conflict = _period_conflict(cursor, table, entity_col, entity_id, valid_from)
     if conflict is None:
@@ -109,8 +131,7 @@ def _assert_period_free(
     start, end = conflict
     if end is None and current is not None:
         raise ConflictError(
-            f"{current} since {_utc_text(start)}, so a change must be dated after that. "
-            f"{_utc_text(valid_from)} is not."
+            f"{current}, so a change must be dated after that. {_utc_text(valid_from)} is not."
         )
     raise ConflictError(
         f"The history already holds a period from {_utc_text(start)}"
@@ -177,6 +198,30 @@ def _wiring_text(active: dict) -> str:
     return text
 
 
+def _check_interface_and_port(
+    conn: Connection, signal_interface_id: int, signal_interface_port_id: int | None
+) -> None:
+    """Raise ValidationError unless the interface exists and the port, when given, is one of its ports."""
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT 1 FROM [dbo].[SignalInterface] WHERE [SignalInterface_ID] = ?", signal_interface_id
+    )
+    if cursor.fetchone() is None:
+        raise ValidationError(f"Signal interface {signal_interface_id} does not exist.")
+    if signal_interface_port_id is None:
+        return
+    cursor.execute(
+        "SELECT 1 FROM [dbo].[SignalInterfacePort]"
+        " WHERE [SignalInterfacePort_ID] = ? AND [SignalInterface_ID] = ?",
+        signal_interface_port_id,
+        signal_interface_id,
+    )
+    if cursor.fetchone() is None:
+        raise ValidationError(
+            f"Port {signal_interface_port_id} is not a port of signal interface {signal_interface_id}."
+        )
+
+
 def check_rewire(
     conn: Connection,
     equipment_id: int,
@@ -184,22 +229,25 @@ def check_rewire(
     new_signal_interface_port_id: int | None,
     swap_time: datetime,
 ) -> dict | None:
-    """Refuse a rewire that repeats the current wiring or cannot be dated at ``swap_time``.
+    """Refuse a rewire to an interface or port that does not exist, one that repeats the current wiring, or one that cannot be dated at ``swap_time``.
 
-    Raises ConflictError saying what the history holds. Returns the active
-    wiring row, or None when the equipment has none.
+    Raises ValidationError for an interface or port the caller cannot use, and
+    ConflictError saying what the history holds. Returns the active wiring
+    row, or None when the equipment has none.
     """
+    _check_interface_and_port(conn, new_signal_interface_id, new_signal_interface_port_id)
     active = get_active_wiring_for_equipment(conn, equipment_id)
-    current = None if active is None else f"This sensor is {_wiring_text(active)}"
+    current = (
+        None
+        if active is None
+        else _standing("This sensor", _wiring_text(active), active["valid_from"])
+    )
     if (
         active is not None
         and active["signal_interface_id"] == new_signal_interface_id
         and active["signal_interface_port_id"] == new_signal_interface_port_id
     ):
-        raise ConflictError(
-            f"{current} since {_utc_text(active['valid_from'])}; "
-            "there is nothing to change."
-        )
+        raise ConflictError(f"{current}; there is nothing to change.")
     _assert_period_free(
         conn.cursor(),
         "EquipmentWiringHistory",
@@ -225,9 +273,12 @@ def rewire_equipment(
     ``None`` when there was no active row to close (first registration case).
 
     Raises ConflictError, changing nothing, when the wiring is already the
-    requested one or ``swap_time`` is not after the history it would extend.
-    The swap is atomic within a single transaction.
+    requested one or ``swap_time`` is not after the history it would extend,
+    and ValidationError when the interface or port is not usable. The equipment's
+    row is held until the transaction ends, so two changes at once cannot both
+    pass the check. The swap is atomic within a single transaction.
     """
+    _lock_equipment(conn, equipment_id)
     check_rewire(
         conn, equipment_id, new_signal_interface_id, new_signal_interface_port_id, swap_time
     )
@@ -285,12 +336,11 @@ def register_equipment_at_interface(
 
     Returns ``EquipmentWiringHistory_ID``.
     """
+    _check_interface_and_port(conn, signal_interface_id, signal_interface_port_id)
     active = get_active_wiring_for_equipment(conn, equipment_id)
     if active is not None:
-        raise ConflictError(
-            f"This sensor is {_wiring_text(active)} since {_utc_text(active['valid_from'])}. "
-            "Change its wiring instead of registering it again."
-        )
+        standing = _standing("This sensor", _wiring_text(active), active["valid_from"])
+        raise ConflictError(f"{standing}. Change its wiring instead of registering it again.")
 
     cursor = conn.cursor()
     if start_time is None:
@@ -413,27 +463,34 @@ def get_active_location_for_equipment(
     }
 
 
+def _check_sampling_point(conn: Connection, sampling_point_id: int) -> None:
+    """Raise ValidationError unless the sampling point exists."""
+    cursor = conn.cursor()
+    cursor.execute("SELECT 1 FROM [dbo].[SamplingPoint] WHERE [SamplingPoint_ID] = ?", sampling_point_id)
+    if cursor.fetchone() is None:
+        raise ValidationError(f"Sampling point {sampling_point_id} does not exist.")
+
+
 def check_relocate(
     conn: Connection,
     equipment_id: int,
     new_sampling_point_id: int,
     start_time: datetime,
 ) -> dict | None:
-    """Refuse a move that repeats the current location or cannot be dated at ``start_time``.
+    """Refuse a move to a sampling point that does not exist, one that repeats the current location, or one that cannot be dated at ``start_time``.
 
-    Raises ConflictError saying what the history holds. Returns the active
-    location row, or None when the equipment has none.
+    Raises ValidationError for a sampling point the caller cannot use, and
+    ConflictError saying what the history holds. Returns the active location
+    row, or None when the equipment has none.
     """
+    _check_sampling_point(conn, new_sampling_point_id)
     active = get_active_location_for_equipment(conn, equipment_id)
     current = None
     if active is not None:
         place = active["sampling_point_name"] or f"sampling point {active['sampling_point_id']}"
-        current = f"This sensor is at {place}"
+        current = _standing("This sensor", f"at {place}", active["valid_from"])
         if active["sampling_point_id"] == new_sampling_point_id:
-            raise ConflictError(
-                f"{current} since {_utc_text(active['valid_from'])}; "
-                "there is nothing to move."
-            )
+            raise ConflictError(f"{current}; there is nothing to move.")
     _assert_period_free(
         conn.cursor(),
         "EquipmentLocationHistory",
@@ -462,8 +519,12 @@ def relocate_equipment(
     ``campaign_id`` is optional: a move need not belong to a campaign.
 
     Raises ConflictError, changing nothing, when the equipment is already at
-    the sampling point or ``start_time`` is not after the history it would extend.
+    the sampling point or ``start_time`` is not after the history it would extend,
+    and ValidationError when the sampling point is not usable. The equipment's
+    row is held until the transaction ends, so two changes at once cannot both
+    pass the check.
     """
+    _lock_equipment(conn, equipment_id)
     check_relocate(conn, equipment_id, new_sampling_point_id, start_time)
     cursor = conn.cursor()
     closed_id: int | None = None
@@ -690,12 +751,9 @@ def deploy_das(
     current = None
     if active is not None:
         site = active["site_name"] or f"site {active['site_id']}"
-        current = f"This acquisition system is at {site}"
+        current = _standing("This acquisition system", f"at {site}", active["valid_from"])
         if active["site_id"] == site_id:
-            raise ConflictError(
-                f"{current} since {_utc_text(active['valid_from'])}; "
-                "there is nothing to move."
-            )
+            raise ConflictError(f"{current}; there is nothing to move.")
 
     cursor = conn.cursor()
     closed_id: int | None = None

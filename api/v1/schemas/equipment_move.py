@@ -192,8 +192,12 @@ class ChangedChannel(BaseModel):
 
 
 class ChannelOffer(BaseModel):
+    """A channel readings recorded with the change can be given for."""
+
     channel_id: int
     name: str | None
+    parameter_id: int | None
+    unit_id: int | None
 
 
 class EquipmentChangePreview(BaseModel):
@@ -209,7 +213,8 @@ class EquipmentChangePreview(BaseModel):
     and ``joining`` start to be. ``undetermined`` are readings that the stored
     wiring does not tie to one sensor, before or after the change (the interface
     is shared and the channel has no port); they are in none of the other
-    counts. ``event_channels`` are the channels readings
+    counts. Processed series derived from these channels follow the sensor
+    but are not counted. ``event_channels`` are the channels readings
     recorded with the change can be given for: the ones connected to the sensor
     from the moment of the change.
     """

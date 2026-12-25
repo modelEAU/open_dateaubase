@@ -26,6 +26,14 @@ WIRING = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _no_database_checks(monkeypatch):
+    """The checks that read the database are covered against a database; these tests are about the guard."""
+    monkeypatch.setattr(thr, "_lock_equipment", lambda *a, **k: None)
+    monkeypatch.setattr(thr, "_check_interface_and_port", lambda *a, **k: None)
+    monkeypatch.setattr(thr, "_check_sampling_point", lambda *a, **k: None)
+
+
 def _conn_that_must_not_execute(monkeypatch, helper_name, active_row):
     """Patch the active-row helper and return a conn whose .cursor() blows up if
     the guard fails to short-circuit (proving no DB writes happen)."""

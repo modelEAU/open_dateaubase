@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import threading
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 import pytest
 
@@ -11,10 +14,10 @@ pyodbc = pytest.importorskip("pyodbc")
 
 from fastapi import HTTPException  # noqa: E402
 
-from api.dialect import IntegrityViolation  # noqa: E402
+from api.dialect import Connection, IntegrityViolation  # noqa: E402
 from api.v1.endpoints import das_move, equipment_move  # noqa: E402
-from api.v1.errors import ConflictError, EntityNotFoundError  # noqa: E402
-from api.v1.repositories import ingestion_repository  # noqa: E402
+from api.v1.errors import ConflictError, EntityNotFoundError, ValidationError  # noqa: E402
+from api.v1.repositories import ingestion_repository, temporal_history_repository  # noqa: E402
 from api.v1.schemas.calibration import CalibrationReadingIn  # noqa: E402
 from api.v1.schemas.das_move import DASDeployRequest  # noqa: E402
 from api.v1.schemas.equipment_move import (  # noqa: E402
@@ -495,3 +498,325 @@ def test_another_organizations_equipment_is_not_found(db, world) -> None:
         _rewire_preview(db, foreign, world.interface_b, at(6))
     with pytest.raises(EntityNotFoundError):
         _move_preview(db, foreign, world.outlet, at(6))
+
+
+# ---------------------------------------------------------------------------
+# A sensor that takes a port on which another is still on record
+# ---------------------------------------------------------------------------
+
+
+def _owners_by_view(db, channel: int, since: datetime) -> dict[int | None, int]:
+    """Who the readings of the channel from ``since`` on belong to, as the read model says."""
+    rows = (
+        db.cursor()
+        .execute(
+            "SELECT EquipmentID, COUNT(*) FROM dbo.vw_ChannelEquipmentAtTime"
+            " WHERE ChannelID = ? AND [Timestamp] >= ? GROUP BY EquipmentID",
+            channel,
+            since.replace(tzinfo=None),
+        )
+        .fetchall()
+    )
+    return {row[0]: row[1] for row in rows}
+
+
+def test_taking_a_port_another_sensor_is_still_on_hands_over_its_channels_as_the_read_model_does(db, world) -> None:
+    _wire(db, world, world.e2, world.interface_a, world.port["P1"], at(1))
+    _wire(db, world, world.e1, world.interface_b, when=at(1))
+    assert _owners_by_view(db, world.channel_tied, at(6)) == {world.e2: 5}
+
+    preview = _rewire_preview(db, world.e1, world.interface_a, at(6), world.port["P1"])
+    # the channel tied to P1 goes to the sensor whose wiring began last, the other stays on record
+    assert _by_channel(preview.joining) == {world.channel_tied: 5}
+    assert _by_channel(preview.leaving) == {world.channel_plain: 5}
+    # a channel without a port is shared by the two sensors from then on
+    assert _by_channel(preview.undetermined) == {world.channel_free: 5}
+
+    _request(
+        db,
+        equipment_move.rewire_equipment_endpoint,
+        world.e1,
+        EquipmentRewireRequest(
+            signal_interface_id=world.interface_a, signal_interface_port_id=world.port["P1"], valid_from=at(6)
+        ),
+    )
+    assert _owners_by_view(db, world.channel_tied, at(6)) == {world.e1: 5}
+    assert _owners_by_view(db, world.channel_free, at(6)) == {None: 5}
+
+
+# ---------------------------------------------------------------------------
+# What readings can be recorded with a change
+# ---------------------------------------------------------------------------
+
+
+def test_a_move_dated_before_a_later_rewire_offers_the_channels_of_that_time_with_what_a_reading_needs(db, world) -> None:
+    _wire(db, world, world.e1, world.interface_a, when=at(1))
+    _request(
+        db,
+        equipment_move.rewire_equipment_endpoint,
+        world.e1,
+        EquipmentRewireRequest(signal_interface_id=world.interface_b, valid_from=at(8)),
+    )
+    preview = _move_preview(db, world.e1, world.outlet, at(3))
+    assert [(c.channel_id, c.parameter_id, c.unit_id) for c in preview.event_channels] == [
+        (world.channel_free, AMMONIUM, MG_PER_L)
+    ]
+    assert preview.event_channels[0].name == f"free-{world.name}"
+
+    body = EquipmentRelocateRequest(
+        sampling_point_id=world.outlet,
+        valid_from=at(3),
+        event=EquipmentChangeEventIn(
+            event_kind_id=CALIBRATION, is_instantaneous=True, readings=[_calibration(world.channel_free)]
+        ),
+    )
+    out = _request(db, equipment_move.relocate_equipment_endpoint, world.e1, body)
+    assert out.event is not None and len(out.event.readings) == 1
+
+
+def test_the_channels_a_rewire_offers_are_those_the_server_then_accepts(db, world) -> None:
+    _wire(db, world, world.e1, world.interface_a, when=at(1))
+    offered = [c.channel_id for c in _rewire_preview(db, world.e1, world.interface_b, at(5)).event_channels]
+    assert offered == [world.channel_plain]
+    body = EquipmentRewireRequest(
+        signal_interface_id=world.interface_b,
+        valid_from=at(5),
+        event=EquipmentChangeEventIn(
+            event_kind_id=CALIBRATION, is_instantaneous=True, readings=[_calibration(offered[0])]
+        ),
+    )
+    assert _request(db, equipment_move.rewire_equipment_endpoint, world.e1, body).event is not None
+
+
+# ---------------------------------------------------------------------------
+# The previews refuse what the save refuses
+# ---------------------------------------------------------------------------
+
+
+def _foreign(db, world) -> dict[str, int]:
+    """A site, sampling point and signal interface of another organization."""
+    other = _scalar(db, "INSERT INTO dbo.Organization (Name) OUTPUT INSERTED.Organization_ID VALUES (?)", f"Foreign-{world.name}")
+    db.execute("EXEC sp_set_session_context N'OrgId', ?", other)
+    cur = db.cursor()
+    site = cur.execute("INSERT INTO dbo.Site (Name) OUTPUT INSERTED.Site_ID VALUES (?)", f"FS-{world.name}").fetchone()[0]
+    point = cur.execute(
+        "INSERT INTO dbo.SamplingPoint (Site_ID, SamplingPoint) OUTPUT INSERTED.SamplingPoint_ID VALUES (?, ?)",
+        site, f"FP-{world.name}",
+    ).fetchone()[0]
+    das = cur.execute(
+        "INSERT INTO dbo.DataAcquisitionSystem (Name) OUTPUT INSERTED.DataAcquisitionSystem_ID VALUES (?)",
+        f"FD-{world.name}",
+    ).fetchone()[0]
+    interface = cur.execute(
+        "INSERT INTO dbo.SignalInterface (DataAcquisitionSystem_ID, Name) OUTPUT INSERTED.SignalInterface_ID VALUES (?, ?)",
+        das, f"FI-{world.name}",
+    ).fetchone()[0]
+    port = cur.execute(
+        "INSERT INTO dbo.SignalInterfacePort (SignalInterface_ID, PortIdentifier) OUTPUT INSERTED.SignalInterfacePort_ID VALUES (?, ?)",
+        interface, "FP1",
+    ).fetchone()[0]
+    db.commit()
+    db.execute("EXEC sp_set_session_context N'OrgId', 1")
+    db.commit()
+    return {"point": point, "interface": interface, "port": port}
+
+
+def _rewire_refusals(db, world, interface: int, port: int | None) -> None:
+    with pytest.raises(ValidationError) as previewed:
+        _rewire_preview(db, world.e1, interface, at(6), port)
+    with pytest.raises(ValidationError) as saved:
+        _request(
+            db,
+            equipment_move.rewire_equipment_endpoint,
+            world.e1,
+            EquipmentRewireRequest(signal_interface_id=interface, signal_interface_port_id=port, valid_from=at(6)),
+        )
+    assert str(previewed.value) == str(saved.value)
+
+
+def test_an_interface_that_does_not_exist_is_refused_by_the_preview_and_the_save(db, world) -> None:
+    _wire(db, world, world.e1, world.interface_b)
+    _rewire_refusals(db, world, 999_999, None)
+    assert _count(db, "EquipmentWiringHistory", "Equipment_ID = ?", world.e1) == 1
+
+
+def test_a_port_of_another_interface_is_refused_by_the_preview_and_the_save(db, world) -> None:
+    _wire(db, world, world.e1, world.interface_a)
+    _rewire_refusals(db, world, world.interface_b, world.port["P1"])
+    assert _count(db, "EquipmentWiringHistory", "Equipment_ID = ?", world.e1) == 1
+
+
+def test_another_organizations_interface_is_refused_as_missing(db, world) -> None:
+    foreign = _foreign(db, world)
+    _wire(db, world, world.e1, world.interface_b)
+    _rewire_refusals(db, world, foreign["interface"], foreign["port"])
+
+
+def test_a_sampling_point_that_does_not_exist_is_refused_by_the_preview_and_the_save(db, world) -> None:
+    _place(db, world, world.e1, world.inlet, at(1))
+    with pytest.raises(ValidationError) as previewed:
+        _move_preview(db, world.e1, 999_999, at(6))
+    with pytest.raises(ValidationError) as saved:
+        _request(
+            db,
+            equipment_move.relocate_equipment_endpoint,
+            world.e1,
+            EquipmentRelocateRequest(sampling_point_id=999_999, valid_from=at(6)),
+        )
+    assert str(previewed.value) == str(saved.value)
+    assert _count(db, "EquipmentLocationHistory", "Equipment_ID = ?", world.e1) == 1
+
+
+def test_another_organizations_sampling_point_is_refused_as_missing(db, world) -> None:
+    foreign = _foreign(db, world)
+    _place(db, world, world.e1, world.inlet, at(1))
+    with pytest.raises(ValidationError):
+        _move_preview(db, world.e1, foreign["point"], at(6))
+    with pytest.raises(ValidationError):
+        _request(
+            db,
+            equipment_move.relocate_equipment_endpoint,
+            world.e1,
+            EquipmentRelocateRequest(sampling_point_id=foreign["point"], valid_from=at(6)),
+        )
+
+
+def test_registering_with_a_port_of_another_interface_is_refused(db, world) -> None:
+    with pytest.raises(ValidationError):
+        _request(
+            db,
+            equipment_move.register_equipment_interface_endpoint,
+            world.e1,
+            equipment_move.EquipmentRegisterInterfaceRequest(
+                signal_interface_id=world.interface_b, signal_interface_port_id=world.port["P1"], valid_from=at(1)
+            ),
+        )
+    assert _count(db, "EquipmentWiringHistory", "Equipment_ID = ?", world.e1) == 0
+
+
+# ---------------------------------------------------------------------------
+# A date still to come
+# ---------------------------------------------------------------------------
+
+
+def test_a_period_that_has_not_begun_is_said_to_begin_not_to_have_begun(db, world) -> None:
+    later = datetime.now(timezone.utc) + timedelta(days=30)
+    _place(db, world, world.e1, world.inlet, at(2))
+    _request(
+        db,
+        equipment_move.relocate_equipment_endpoint,
+        world.e1,
+        EquipmentRelocateRequest(sampling_point_id=world.outlet, valid_from=later),
+    )
+    for point, when in ((world.inlet, later - timedelta(days=1)), (world.outlet, later + timedelta(days=1))):
+        with pytest.raises(ConflictError) as refused:
+            _request(
+                db,
+                equipment_move.relocate_equipment_endpoint,
+                world.e1,
+                EquipmentRelocateRequest(sampling_point_id=point, valid_from=when),
+            )
+        said = str(refused.value)
+        assert f"will be at Outlet-{world.name} from {later.strftime('%Y-%m-%d %H:%M')} UTC" in said
+        assert " since " not in said
+
+
+# ---------------------------------------------------------------------------
+# Two changes to one sensor at the same time
+# ---------------------------------------------------------------------------
+
+
+def _at_the_same_time(db, repository_check: str, first, second) -> list[str]:
+    """Run two changes on connections of their own, both held just after their check.
+
+    The first to finish its write commits after a pause; returns what each came to,
+    ``"saved"`` or the refusal's class and words.
+    """
+    engine = db.sa_connection.engine
+    barrier = threading.Barrier(2)
+    check = getattr(temporal_history_repository, repository_check)
+
+    def held_after_check(*args, **kwargs):
+        out = check(*args, **kwargs)
+        try:
+            barrier.wait(3)
+        except threading.BrokenBarrierError:
+            pass
+        return out
+
+    outcomes: dict[int, str] = {}
+
+    def run(index: int, change) -> None:
+        conn = Connection(engine.connect(), "mssql")
+        try:
+            conn.execute("EXEC sp_set_session_context N'OrgId', 1")
+            conn.execute("SET LOCK_TIMEOUT 60000")
+            conn.commit()
+            change(conn)
+            time.sleep(0.5)
+            conn.commit()
+            outcomes[index] = "saved"
+        except Exception as exc:  # noqa: BLE001 - the outcome is what is asserted
+            conn.rollback()
+            outcomes[index] = f"{type(exc).__name__}: {exc}"
+        finally:
+            conn.close()
+
+    with patch.object(temporal_history_repository, repository_check, held_after_check):
+        threads = [threading.Thread(target=run, args=(i, change)) for i, change in enumerate((first, second))]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+    return [outcomes[0], outcomes[1]]
+
+
+def _exactly_one_saved(outcomes: list[str]) -> str:
+    assert sorted(o == "saved" for o in outcomes) == [False, True], outcomes
+    refusal = next(o for o in outcomes if o != "saved")
+    assert refusal.startswith("ConflictError: "), refusal
+    for internal in ("UQ_", "constraint", "IX_", "database rejected"):
+        assert internal not in refusal
+    return refusal
+
+
+def test_two_moves_of_one_sensor_at_once_save_one_and_refuse_the_other_in_plain_words(db, world) -> None:
+    _place(db, world, world.e1, world.inlet, at(1))
+
+    def move(conn):
+        equipment_move.relocate_equipment_endpoint(
+            world.e1,
+            EquipmentRelocateRequest(
+                sampling_point_id=world.outlet,
+                valid_from=at(5),
+                event=EquipmentChangeEventIn(event_kind_id=MAINTENANCE, is_instantaneous=True),
+            ),
+            conn=conn,
+        )
+
+    refusal = _exactly_one_saved(_at_the_same_time(db, "check_relocate", move, move))
+    assert "nothing to move" in refusal
+    assert _count(db, "EquipmentLocationHistory", "Equipment_ID = ?", world.e1) == 2
+    assert _count(db, "EquipmentLocationHistory", "Equipment_ID = ? AND ValidTo IS NULL", world.e1) == 1
+    assert _events(db, world.e1) == 1
+
+
+def test_two_rewires_of_one_sensor_to_different_places_at_once_save_one_and_refuse_the_other(db, world) -> None:
+    _wire(db, world, world.e1, world.interface_a, when=at(1))
+
+    def rewire_to(interface: int):
+        def change(conn):
+            equipment_move.rewire_equipment_endpoint(
+                world.e1,
+                EquipmentRewireRequest(signal_interface_id=interface, valid_from=at(5)),
+                conn=conn,
+            )
+
+        return change
+
+    refusal = _exactly_one_saved(
+        _at_the_same_time(db, "check_rewire", rewire_to(world.interface_b), rewire_to(world.interface_b))
+    )
+    assert "nothing to change" in refusal
+    assert _count(db, "EquipmentWiringHistory", "Equipment_ID = ?", world.e1) == 2
+    assert _count(db, "EquipmentWiringHistory", "Equipment_ID = ? AND ValidTo IS NULL", world.e1) == 1

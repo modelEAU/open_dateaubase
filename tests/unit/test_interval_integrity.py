@@ -51,10 +51,14 @@ def test_guard_sql_shape_and_params():
 
 def test_relocate_rejects_backdated_overlap_before_any_write():
     """F8 passes (different SP) → F7 guard finds a conflict → no close/insert/commit."""
-    with patch.object(
-        thr,
-        "get_active_location_for_equipment",
-        return_value={"sampling_point_id": 99, "sampling_point_name": "Inlet", "valid_from": NOW},
+    with (
+        patch.object(thr, "_lock_equipment"),
+        patch.object(thr, "_check_sampling_point"),
+        patch.object(
+            thr,
+            "get_active_location_for_equipment",
+            return_value={"sampling_point_id": 99, "sampling_point_name": "Inlet", "valid_from": NOW},
+        ),
     ):
         conn = MagicMock()
         cursor = MagicMock()
