@@ -244,14 +244,20 @@ def _refuse_a_loop(conn: Connection, process_unit_id: int, site_id: int, parent_
     """Refuse to put a unit inside itself or inside any of its own sub-units.
 
     The site's units are read under a lock held until the transaction ends, so
-    two writes that would only form a loop together are checked one after the other.
+    two writes that would only form a loop together are checked one after the
+    other, each against the parents the other left. A unit whose parent is not
+    changing is not moved and is left alone.
     """
     cursor = conn.cursor()
     cursor.execute(
-        f"SELECT [ProcessUnit_ID], [Parent_ID] FROM {conn.locked('ProcessUnit')} WHERE [Site_ID]=?",
+        f"SELECT [ProcessUnit_ID], [Parent_ID] FROM {conn.locked('ProcessUnit')} "
+        "WHERE [Site_ID]=? OR [ProcessUnit_ID]=?",
         site_id,
+        process_unit_id,
     )
     parents = {row[0]: row[1] for row in cursor.fetchall()}
+    if parents.get(process_unit_id) == parent_id:
+        return
     seen: set[int] = set()
     unit: int | None = parent_id
     while unit is not None and unit not in seen:
@@ -290,9 +296,8 @@ def update_process_unit(
     existing = get_process_unit_by_id(conn, process_unit_id)
     if existing is None:
         return None
-    new_parent = data.get("parent_id")
-    if new_parent is not None and new_parent != existing["parent_id"]:
-        _refuse_a_loop(conn, process_unit_id, data["site_id"], new_parent)
+    if data.get("parent_id") is not None:
+        _refuse_a_loop(conn, process_unit_id, data["site_id"], data["parent_id"])
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -321,9 +326,8 @@ def patch_process_unit(
         return None
     if not data:
         return existing
-    new_parent = data.get("parent_id")
-    if new_parent is not None and new_parent != existing["parent_id"]:
-        _refuse_a_loop(conn, process_unit_id, existing["site_id"], new_parent)
+    if data.get("parent_id") is not None:
+        _refuse_a_loop(conn, process_unit_id, existing["site_id"], data["parent_id"])
 
     column_map = {
         "tag": "[Tag]",

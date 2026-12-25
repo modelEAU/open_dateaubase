@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -152,3 +153,39 @@ def test_two_writes_that_form_a_loop_only_together_are_checked_one_after_the_oth
         second.close()
     parents = {u["id"]: u["parent_id"] for u in plant["client"].get("/api/v1/process-units", params={"site_id": plant["site"]}).json()}
     assert parents[left] == right and parents[right] is None
+
+
+@pytest.mark.parametrize("write", ["put", "patch"])
+def test_a_write_that_looks_like_leaving_the_parent_alone_is_checked_against_the_parent_found_under_the_lock(
+    plant, write
+):
+    """Sending the parent a unit has is not a move, unless another write changed it meanwhile."""
+    org, top, middle = plant["org"], plant["top"], plant["middle"]
+    first, other = database.get_connection(org), database.get_connection(org)
+    real = process_unit_repository.get_process_unit_by_id
+    interleaved: list[bool] = []
+
+    def read_then_let_the_other_write_in(conn, process_unit_id):
+        unit = real(conn, process_unit_id)
+        if conn is first and not interleaved:
+            interleaved.append(True)
+            process_unit_repository.patch_process_unit(other, middle, {"parent_id": None})
+            process_unit_repository.patch_process_unit(other, top, {"parent_id": middle})
+            other.commit()
+        return unit
+
+    try:
+        other.cursor().execute(f"SET LOCK_TIMEOUT {_LOCK_TIMEOUT_MS}")
+        with patch.object(process_unit_repository, "get_process_unit_by_id", read_then_let_the_other_write_in):
+            with pytest.raises(ConflictError):
+                if write == "put":
+                    body = {"site_id": plant["site"], "tag": "middle", "name": "Middle", "parent_id": top}
+                    process_unit_repository.update_process_unit(first, middle, body)
+                else:
+                    process_unit_repository.patch_process_unit(first, middle, {"name": "Middle", "parent_id": top})
+        first.rollback()
+    finally:
+        first.close()
+        other.close()
+    parents = {u["id"]: u["parent_id"] for u in plant["client"].get("/api/v1/process-units", params={"site_id": plant["site"]}).json()}
+    assert parents[middle] is None and parents[top] == middle
