@@ -377,13 +377,16 @@ def _render_header() -> None:
         with col_c:
             d = st.date_input(
                 "Date *",
-                value=sess.get("datetime", local_now()),
+                value=sess.get("typed_date", local_now()),
                 key="lab_exp_date",
                 help=_exp_dt_help,
             )
         with col_d:
             t = st.time_input(
-                "Time *", value=time(12, 0), key="lab_exp_time", help=_exp_dt_help
+                "Time *",
+                value=sess.get("typed_time", time(12, 0)),
+                key="lab_exp_time",
+                help=_exp_dt_help,
             )
         with col_tz:
             lab_source_tz = timezone_selector(
@@ -391,6 +394,9 @@ def _render_header() -> None:
                 label="Timezone",
                 help="Timezone for the experiment and sample timestamps. Converted to UTC on submit.",
             )
+        # These fields are not drawn in "Add to existing" mode and lose their state
+        # there; what was typed is kept as typed, on the user's clock.
+        sess["typed_date"], sess["typed_time"] = d, t
         sess["datetime"] = datetime.combine(d, t).replace(tzinfo=lab_source_tz).astimezone(timezone.utc)
         st.caption(f"UTC preview: {moment(sess['datetime'])}")
 

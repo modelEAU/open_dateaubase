@@ -147,3 +147,21 @@ def test_the_lab_page_opens_on_the_users_date(browser_zone, zone):
     today = datetime.now(zoneinfo.ZoneInfo(zone)).date()
     assert at.date_input(key="lab_exp_date").value == today
     assert at.time_input(key="lab_exp_time").value == time(12, 0)
+
+
+@pytest.mark.parametrize("zone", ZONES)
+@pytest.mark.parametrize("typed", [False, True])
+def test_the_lab_date_survives_a_look_at_another_mode(browser_zone, zone, typed):
+    browser_zone.return_value = zone
+    with _lab_stack():
+        at = AppTest.from_file(LAB_PAGE, default_timeout=10).run()
+        if typed:
+            at.date_input(key="lab_exp_date").set_value(date(2026, 3, 4)).run()
+            at.time_input(key="lab_exp_time").set_value(time(21, 0)).run()
+        before = _chosen(at, "lab_exp_date", "lab_exp_time", zone)
+        for _ in range(3):
+            at.radio(key="lab_mode").set_value("Add to existing").run()
+            at.radio(key="lab_mode").set_value("New").run()
+    assert not at.exception
+    assert _chosen(at, "lab_exp_date", "lab_exp_time", zone) == before
+    assert at.session_state["lab_session"]["datetime"] == before
