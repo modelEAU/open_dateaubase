@@ -39,3 +39,15 @@ def test_a_reload_time_without_an_offset_is_refused(monkeypatch, capsys, text):
         _run(monkeypatch, "--reload-from", text)
 
     assert stopped.value.code == 2
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [("2024-06-02T00:00:00Z", "2024-06-01T00:00:00Z"), ("2024-06-01T00:00:00Z", "2024-05-31T20:00:00-04:00")],
+    ids=["reversed", "equal-once-converted"],
+)
+def test_a_reload_period_that_ends_before_it_starts_is_refused(monkeypatch, start, end):
+    with pytest.raises(SystemExit) as stopped:
+        _run(monkeypatch, "--reload-from", start, "--reload-to", end)
+
+    assert "earlier than --reload-to" in str(stopped.value)

@@ -43,6 +43,8 @@ def _instant_with_offset(text: str) -> datetime:
 
 
 def _cmd_import(args: argparse.Namespace) -> None:
+    if args.reload_from is not None and args.reload_to is not None and args.reload_from >= args.reload_to:
+        raise SystemExit("error: --reload-from must be earlier than --reload-to")
     configuration = _read_configuration(args)
     if args.min_timestamp is not None:
         configuration.api_config.min_timestamp = args.min_timestamp
