@@ -8,9 +8,11 @@ Thin HTTP router delegating ingestion orchestration to
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
+from pydantic import ValidationError as PydanticValidationError
 
-from api.database import get_db
+from api.database import get_db, transaction
 from ..dependencies import PLATFORM_ADMIN_ONLY, owner_or_admin
+from ..errors import ValidationError
 from ..repositories import lookup_repository
 from ..schemas.channel import UnitIn
 from ..schemas.ingestion import (
@@ -221,8 +223,50 @@ def ingest_sensor_tagless(data: TaglessSensorIngestRequest, conn=Depends(get_db,
 
 @router.post("/lab", response_model=LabIngestResponse, status_code=201)
 def ingest_lab(data: LabIngestRequest, conn=Depends(get_db, scope="function")):
-    """Ingest one LabExperiment session worth of lab measurements."""
+    """Ingest one LabExperiment session worth of lab measurements.
+
+    Pictures need their files, so a session with pictures goes to ``/lab-session``.
+    """
+    if data.pictures:
+        raise ValidationError(
+            "This endpoint takes no files. Send a session with pictures to /ingest/lab-session."
+        )
     return LabIngestResponse(**ingestion_service.ingest_lab(conn, data))
+
+
+@router.post("/lab-session", response_model=LabIngestResponse, status_code=201)
+def ingest_lab_session(
+    payload: str = Form(...),
+    images: list[UploadFile] = File(default=[]),
+    conn=Depends(get_db, scope="function"),
+):
+    """Ingest one LabExperiment session: measurements and pictures, whole or not at all.
+
+    ``payload`` is the JSON of a lab ingest request; ``images`` are the files its
+    pictures name through ``image_index``. One transaction holds the experiment,
+    its samples, results and pictures. The files written are removed again when
+    anything fails, the final commit included.
+    """
+    try:
+        data = LabIngestRequest.model_validate_json(payload)
+    except PydanticValidationError as exc:
+        raise ValidationError(
+            "; ".join(f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors())
+        ) from exc
+    image_payloads = [
+        (img.filename, image_storage.read_upload_stream(img.file)) for img in images
+    ]
+    result: dict | None = None
+    try:
+        # Committed here rather than when the request ends, so a commit that
+        # fails is seen while the files can still be removed.
+        with transaction(conn):
+            result = ingestion_service.ingest_lab(conn, data, image_payloads)
+    except BaseException:
+        if result is not None:
+            ingestion_service.discard_stored_images(result["storage_paths"])
+        raise
+    return LabIngestResponse(**result)
 
 
 @router.post("/lab-image", response_model=LabImageIngestResponse, status_code=201)

@@ -27,7 +27,7 @@ Panels are used when you create a **Lab Analysis**. Pick the campaign on the **O
 
 ## 3. Report results with the panel
 
-Go to **Operations → Insert Lab Data**. Select the campaign and sample, then choose the panel. The panel pre-fills the AnalysisSeries rows. Enter the measured values, quality codes, and replicate numbers, then submit.
+Go to **Operations → Insert Lab Data**. Choose **From panel**, select the campaign and the panel; the panel pre-fills the lab series. Set the laboratory and the analysis date and time, which are stored with every result. Then fill in one row per bottle: label, start time and the measured values. Pictures are uploaded under their series and each one is assigned to a bottle. Submit once: the experiment, its samples, results and pictures are recorded together.
 
 ## 4. Verify in Explore
 

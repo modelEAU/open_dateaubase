@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from .transport import _Resource
@@ -343,6 +344,15 @@ class IngestResource(_Resource):
     def lab(self, data: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/ingest/lab", json=data)
 
+    def lab_session(
+        self, data: dict[str, Any], image_files: list[tuple[str, bytes]]
+    ) -> dict[str, Any]:
+        """POST a lab session with the files its pictures name by ``image_index``."""
+        files = [("images", (fname, content)) for fname, content in image_files]
+        return self._request(
+            "POST", "/ingest/lab-session", data={"payload": json.dumps(data)}, files=files or None
+        )
+
     def processed(self, data: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/ingest/processed", json=data)
 
@@ -415,6 +425,19 @@ class LabResource(_Resource):
 
     def get_panel(self, template_id: int) -> dict[str, Any]:
         return self._request("GET", f"/ingest/lab/templates/{template_id}")
+
+    def list_panel_sessions(
+        self,
+        template_id: int,
+        *,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        return self._request(
+            "GET",
+            f"/ingest/lab/templates/{template_id}/sessions",
+            params={"limit": limit, "offset": offset},
+        )
 
     def create_panel(self, data: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/ingest/lab/templates", json=data)

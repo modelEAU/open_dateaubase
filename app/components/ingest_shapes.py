@@ -54,7 +54,7 @@ from app.components.kind_select import select_or_none
 from app.components.param_unit import units_for_parameter
 from app.components.problems import explain
 from app.components.schema_registry import describe
-from app.components.timezone_select import timezone_selector
+from app.components.timezone_select import local_now, timezone_selector
 
 Context = Literal["sensor", "lab"]
 
@@ -583,12 +583,14 @@ def image_ingest_block(
         with col1:
             img_date = st.date_input(
                 "Measurement date",
+                value=local_now().date(),
                 key=f"{key_prefix}_date",
                 help=describe("Observation", "timestamp"),
             )
         with col2:
             img_time = st.time_input(
                 "Measurement time",
+                value=local_now().time().replace(second=0, microsecond=0),
                 key=f"{key_prefix}_time",
                 help=describe("Observation", "timestamp"),
             )

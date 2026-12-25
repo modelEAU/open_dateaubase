@@ -310,7 +310,8 @@ def get_samples_lookup(conn: Connection) -> list[dict]:
         """
         SELECT s.[Sample_ID],
                COALESCE(s.[Description], CONCAT('Sample ', s.[Sample_ID])) AS [Label],
-               s.[SampleDateTimeStart]
+               s.[SampleDateTimeStart],
+               s.[SamplingPoint_ID]
         FROM [dbo].[Sample] s
         ORDER BY s.[SampleDateTimeStart] DESC
         """
@@ -320,6 +321,7 @@ def get_samples_lookup(conn: Connection) -> list[dict]:
             "sample_id": row[0],
             "label": row[1],
             "sample_date": str(row[2]) if row[2] else None,
+            "sampling_point_id": row[3],
         }
         for row in cursor.fetchall()
     ]

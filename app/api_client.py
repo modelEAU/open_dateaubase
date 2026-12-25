@@ -874,6 +874,11 @@ def ingest_lab(data: dict) -> dict:
     return _api.ingest.lab(data)
 
 
+def ingest_lab_session(data: dict, image_files: list[tuple[str, bytes]]) -> dict:
+    """POST /ingest/lab-session: a lab session with its pictures, recorded whole."""
+    return _api.ingest.lab_session(data, image_files)
+
+
 def ingest_lab_image(
     name: str,
     experiment_datetime: str,
@@ -1854,6 +1859,13 @@ def list_lab_panels(campaign_id: int | None = None) -> list[dict]:
 def get_lab_panel(template_id: int) -> dict:
     """Return template with its series list."""
     return _api.lab.get_panel(template_id)
+
+
+def list_lab_panel_sessions(
+    template_id: int, *, limit: int = 20, offset: int = 0
+) -> dict:
+    """Return a page of sessions recorded for one lab panel, newest first."""
+    return _api.lab.list_panel_sessions(template_id, limit=limit, offset=offset)
 
 
 def create_lab_panel(data: dict) -> dict:

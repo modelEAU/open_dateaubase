@@ -281,8 +281,10 @@ _SOURCES = (
         namespace="batch",
         scope="file",
         table="LabExperiment",
-        # the page owns the experiment id, the panel link and the list itself
-        exclude=frozenset({"experiment_id", "measurements", "lab_panel_id"}),
+        # the page owns the experiment id, the panel link and the lists itself
+        exclude=frozenset(
+            {"experiment_id", "measurements", "lab_panel_id", "samples", "pictures"}
+        ),
     ),
     CatalogueSource(
         model=SampleCreateRequest,
@@ -296,9 +298,9 @@ _SOURCES = (
         scope="measurement",
         table=None,
         field_tables=_MEASUREMENT_TABLES,
-        # the builder resolves the sample and composes the series name; the
-        # value shape is scalar-only until the vector slice
-        exclude=frozenset({"sample_id", "series_name", "value_kind_id"}),
+        # the builder resolves the sample and the series and composes the
+        # series name; the value shape is scalar-only until the vector slice
+        exclude=frozenset({"sample_id", "series_name", "value_kind_id", "analysis_series_id"}),
     ),
 )
 

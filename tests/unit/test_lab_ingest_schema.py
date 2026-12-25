@@ -51,7 +51,7 @@ class TestLabIngestRequestNewMode:
             )
 
     def test_empty_measurements_raises(self):
-        with pytest.raises(ValueError, match="measurements list must not be empty"):
+        with pytest.raises(ValueError, match="give at least one measurement or picture"):
             LabIngestRequest(
                 name="Test run",
                 experiment_datetime=_TS,
@@ -78,7 +78,7 @@ class TestLabIngestRequestExistingMode:
         assert req.experiment_id == 7
 
     def test_empty_measurements_still_raises_for_existing_mode(self):
-        with pytest.raises(ValueError, match="measurements list must not be empty"):
+        with pytest.raises(ValueError, match="give at least one measurement or picture"):
             LabIngestRequest(
                 experiment_id=42,
                 measurements=[],
