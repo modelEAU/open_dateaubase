@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from api.dialect import Connection
 
+from ..errors import ConflictError
+
 
 # ---------------------------------------------------------------------------
 # ProcessUnitKind
@@ -204,16 +206,61 @@ def get_process_units_lookup(
 
 
 def get_process_unit_tree(conn: Connection, site_id: int) -> list[dict]:
-    """Return the process unit hierarchy for a site as a nested tree."""
+    """Return the process unit hierarchy for a site as a nested tree.
+
+    Every unit appears once. Units whose parent chain loops back on itself have
+    no root above them, so the lowest-numbered one not yet placed stands at the top.
+    """
     flat = get_all_process_units(conn, site_id=site_id)
     nodes: dict[int, dict] = {row["id"]: {**row, "children": []} for row in flat}
-    roots: list[dict] = []
+    children_of: dict[int | None, list[dict]] = {}
     for node in nodes.values():
-        if node["parent_id"] and node["parent_id"] in nodes:
-            nodes[node["parent_id"]]["children"].append(node)
-        else:
-            roots.append(node)
+        children_of.setdefault(node["parent_id"], []).append(node)
+    roots: list[dict] = []
+    placed: set[int] = set()
+
+    def grow(root: dict) -> None:
+        roots.append(root)
+        placed.add(root["id"])
+        pending = [root]
+        while pending:
+            node = pending.pop()
+            for child in children_of.get(node["id"], []):
+                if child["id"] not in placed:
+                    placed.add(child["id"])
+                    node["children"].append(child)
+                    pending.append(child)
+
+    for node in nodes.values():
+        if node["parent_id"] not in nodes:
+            grow(node)
+    for node in nodes.values():
+        if node["id"] not in placed:
+            grow(node)
     return roots
+
+
+def _refuse_a_loop(conn: Connection, process_unit_id: int, site_id: int, parent_id: int) -> None:
+    """Refuse to put a unit inside itself or inside any of its own sub-units.
+
+    The site's units are read under a lock held until the transaction ends, so
+    two writes that would only form a loop together are checked one after the other.
+    """
+    cursor = conn.cursor()
+    cursor.execute(
+        f"SELECT [ProcessUnit_ID], [Parent_ID] FROM {conn.locked('ProcessUnit')} WHERE [Site_ID]=?",
+        site_id,
+    )
+    parents = {row[0]: row[1] for row in cursor.fetchall()}
+    seen: set[int] = set()
+    unit: int | None = parent_id
+    while unit is not None and unit not in seen:
+        if unit == process_unit_id:
+            raise ConflictError(
+                "A process unit cannot be placed inside itself or inside one of its own sub-units."
+            )
+        seen.add(unit)
+        unit = parents.get(unit)
 
 
 def insert_process_unit(conn: Connection, data: dict) -> dict | None:
@@ -243,6 +290,9 @@ def update_process_unit(
     existing = get_process_unit_by_id(conn, process_unit_id)
     if existing is None:
         return None
+    new_parent = data.get("parent_id")
+    if new_parent is not None and new_parent != existing["parent_id"]:
+        _refuse_a_loop(conn, process_unit_id, data["site_id"], new_parent)
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -271,6 +321,9 @@ def patch_process_unit(
         return None
     if not data:
         return existing
+    new_parent = data.get("parent_id")
+    if new_parent is not None and new_parent != existing["parent_id"]:
+        _refuse_a_loop(conn, process_unit_id, existing["site_id"], new_parent)
 
     column_map = {
         "tag": "[Tag]",
