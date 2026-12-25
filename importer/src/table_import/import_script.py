@@ -344,16 +344,24 @@ class _Run:
             try:
                 prov_id, warning = client.resolve_data_provenance(variable.data_provenance)
             except ConfigValidationError as exc:
-                raise ConfigValidationError(f"{label}: {exc}") from exc
+                raise ConfigValidationError(f"{label}: {exc}") from None
             if warning:
                 _warn(label, warning)
             self.provenance_ids[key] = prov_id
         return self.provenance_ids[key]
 
-    def resolved_status_map(self, status_map: config.StatusMap | None) -> ResolvedStatusMap | None:
+    def resolved_status_map(
+        self,
+        client: DateaubaseClient,
+        status_map: config.StatusMap | None,
+        source_name: str,
+    ) -> ResolvedStatusMap | None:
         if status_map is None:
             return None
-        return self.status_maps[id(status_map)]
+        key = id(status_map)
+        if key not in self.status_maps:
+            self.status_maps[key] = _resolve_status_map(client, status_map, source_name)
+        return self.status_maps[key]
 
     def window(self, client: DateaubaseClient, channel_id: int) -> Window:
         """The instants this run may send for a channel.
@@ -395,7 +403,7 @@ def _resolve_status_map(
         try:
             code_id, warning = client.resolve_quality_code(code_ref)
         except ConfigValidationError as exc:
-            raise ConfigValidationError(f"{field_label}: {exc}") from exc
+            raise ConfigValidationError(f"{field_label}: {exc}") from None
         if warning:
             _warn(field_label, warning)
         resolved_map[status_key] = code_id
@@ -403,7 +411,7 @@ def _resolve_status_map(
     try:
         default_id, default_warning = client.resolve_quality_code(status_map.default_quality_code)
     except ConfigValidationError as exc:
-        raise ConfigValidationError(f"{default_label}: {exc}") from exc
+        raise ConfigValidationError(f"{default_label}: {exc}") from None
     if default_warning:
         _warn(default_label, default_warning)
     return ResolvedStatusMap(
@@ -562,7 +570,9 @@ def main(
         for file_cfg in settings.file_configs:
             file_structure = file_cfg.file_structure
             file_reader_class = get_file_reader(file_cfg.file_reader_type or file_cfg.name)
-            resolved_status_map = run.resolved_status_map(file_structure.status_map)
+            resolved_status_map = run.resolved_status_map(
+                client, file_structure.status_map, file_cfg.name
+            )
 
             for variable in file_cfg.variables:
                 label = f"{file_cfg.name}/{variable.name}"
@@ -770,7 +780,9 @@ def _ingest_vector_variable(
     files = [SpectroFile(fp, vec_cfg.file_structure) for fp in filepaths]
     ordered = _in_time_order(files, lambda file: file.get_first_date())
 
-    resolved_status_map = run.resolved_status_map(vec_cfg.file_structure.status_map)
+    resolved_status_map = run.resolved_status_map(
+        client, vec_cfg.file_structure.status_map, vec_cfg.name
+    )
     batches, unread_from = _read_until_budget(
         ordered,
         lambda file: file.observations(

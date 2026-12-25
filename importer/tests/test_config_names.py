@@ -17,14 +17,19 @@ import respx
 from httpx import Response
 from pydantic import BaseModel, ValidationError
 
+from table_import import config as config_module
 from table_import.api_client import ConfigValidationError, DateaubaseClient
+from table_import.clock import Window
 from table_import.config import (
+    BinConfig,
     Config,
     FileStructure,
     StatusMap,
     TaggedFileVariable,
+    VectorFileStructure,
 )
-from table_import.data_file import RodtoxFile
+from table_import.data_file import RodtoxFile, SpectroFile
+from table_import.file_base import _apply_status_map
 from table_import.import_script import main
 
 from .fake_api import FakeApi
@@ -77,9 +82,23 @@ _SOURCE_LAYOUT_INTEGER_FIELDS: set[tuple[str, str]] = {
 
 
 def test_no_config_model_field_asks_for_a_database_id():
-    models = _reachable_models(Config)
+    defined_models = {
+        obj
+        for obj in vars(config_module).values()
+        if isinstance(obj, type)
+        and issubclass(obj, BaseModel)
+        and obj.__module__ == config_module.__name__
+    }
+    models = _reachable_models(Config) | defined_models
     names = {m.__name__ for m in models}
-    assert {"Config", "StatusMap", "TaggedFileVariable", "TaglessFileVariable", "AxisConfig"} <= names
+    assert {
+        "Config",
+        "BaseVariable",
+        "StatusMap",
+        "TaggedFileVariable",
+        "TaglessFileVariable",
+        "AxisConfig",
+    } <= names
 
     bad_fields: list[str] = []
     for model in sorted(models, key=lambda m: m.__name__):
@@ -182,6 +201,32 @@ def test_reader_refuses_unresolved_status_map(tmp_path):
         _ = RodtoxFile(filepath=str(csv_path), file_structure=structure, variable=variable).values
 
 
+def test_spectro_file_and_apply_status_map_guard_unresolved_status_map(tmp_path):
+    fp_path = tmp_path / "scan.fp"
+    fp_path.write_text("when\tStatus\tb1\n2024-06-01 10:00:00\tWarn\t1.5\n", encoding="utf-8")
+    unresolved = StatusMap(column="Status", map={"OK": None, "Warn": "Suspect"})
+    structure = VectorFileStructure(
+        extension=".fp",
+        dt_column="when",
+        dt_format="%Y-%m-%d %H:%M:%S",
+        timezone="UTC",
+        metadata_rows=0,
+        header_row_idx=0,
+        status_map=unresolved,
+    )
+    bins = [BinConfig(source_column="b1", nominal_value=200.0)]
+    spectro = SpectroFile(str(fp_path), structure)
+
+    with pytest.raises(RuntimeError, match="resolved against the API"):
+        spectro.observations(Window(), bins, status_map=None)
+
+    with pytest.raises(TypeError, match="ResolvedStatusMap"):
+        spectro.observations(Window(), bins, status_map=unresolved)  # type: ignore[arg-type]
+
+    with pytest.raises(TypeError, match="ResolvedStatusMap"):
+        _apply_status_map("Warn", unresolved)  # type: ignore[arg-type]
+
+
 # ---------------------------------------------------------------------------
 # DateaubaseClient lookup caching and name / legacy ID resolution
 # ---------------------------------------------------------------------------
@@ -262,6 +307,35 @@ def test_client_refuses_unknown_quality_code_name_and_id_listing_valid_names():
             client.resolve_quality_code("Suspct")
         with pytest.raises(ConfigValidationError, match="Accepted, Suspect"):
             client.resolve_quality_code(42)
+
+
+@respx.mock
+def test_client_handles_ambiguous_case_only_and_duplicate_lookup_names():
+    respx.get(f"{BASE}/api/v1/quality-codes").mock(
+        return_value=Response(
+            200,
+            json=[
+                {"quality_code_id": 2, "name": "Suspect", "description": None, "is_usable": True},
+                {"quality_code_id": 9, "name": "suspect", "description": None, "is_usable": True},
+            ],
+        )
+    )
+    respx.get(f"{BASE}/api/v1/ingest/lookup/data-provenance").mock(
+        return_value=Response(
+            200,
+            json=[
+                {"data_provenance_kind_id": 1, "name": "Sensor", "description": None},
+                {"data_provenance_kind_id": 8, "name": "Sensor", "description": None},
+            ],
+        )
+    )
+    with DateaubaseClient(BASE) as client:
+        assert client.resolve_quality_code("Suspect") == (2, None)
+        assert client.resolve_quality_code("suspect") == (9, None)
+        with pytest.raises(ConfigValidationError, match="Ambiguous quality code 'SUSPECT'"):
+            client.resolve_quality_code("SUSPECT")
+        with pytest.raises(ConfigValidationError, match="Ambiguous data provenance 'Sensor'"):
+            client.resolve_data_provenance("Sensor")
 
 
 # ---------------------------------------------------------------------------

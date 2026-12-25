@@ -36,6 +36,10 @@ def _apply_status_map(
 
     Returns (True, code) if the row should be ingested, (False, None) to skip.
     """
+    if not isinstance(status_map, ResolvedStatusMap):
+        raise TypeError(
+            "status_map must be a ResolvedStatusMap (resolve quality codes against the API first)"
+        )
     if status_value in status_map.map:
         return True, status_map.map[status_value]
     if status_map.default_quality_code is not None:

@@ -312,6 +312,14 @@ class SpectroFile:
         Each observation: {timestamp: ISO 8601 UTC str, bin_values: list[float|None],
                            quality_code: int|None}
         """
+        if status_map is None and self.structure.status_map is not None:
+            raise RuntimeError(
+                "VectorFileStructure.status_map must be resolved against the API before reading observations"
+            )
+        if status_map is not None and not isinstance(status_map, ResolvedStatusMap):
+            raise TypeError(
+                "status_map must be a ResolvedStatusMap (resolve quality codes against the API first)"
+            )
         df, _ = self._frame()
         positions, walls = self._walls(df)
         instants = wall_clock_to_utc(

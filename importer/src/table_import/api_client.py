@@ -27,6 +27,29 @@ def _same_name(a: str | None, b: str) -> bool:
     return a is not None and a.strip().lower() == b.strip().lower()
 
 
+def _match_by_name(
+    rows: list[dict[str, Any]],
+    value: str,
+    *,
+    kind: str,
+    valid_names: str,
+) -> dict[str, Any]:
+    """Match a single lookup row by trimmed name, ignoring case unless ambiguous."""
+    matches = [r for r in rows if _same_name(r["name"], value)]
+    if not matches:
+        raise ConfigValidationError(f"Unknown {kind} {value!r}. Valid names: {valid_names}.")
+    if len(matches) > 1:
+        exact = [r for r in matches if r["name"] == value.strip()]
+        if len(exact) == 1:
+            return exact[0]
+        matched_names = ", ".join(repr(r["name"]) for r in matches)
+        raise ConfigValidationError(
+            f"Ambiguous {kind} {value!r} matches multiple entries ({matched_names}). "
+            f"Valid names: {valid_names}."
+        )
+    return matches[0]
+
+
 class ConfigValidationError(Exception):
     """Raised when an import configuration does not match what the API accepts."""
 
@@ -646,11 +669,7 @@ class DateaubaseClient:
                 int(match["data_provenance_kind_id"]),
                 f"numeric data provenance {value} is deprecated; use 'data_provenance: {name}' instead",
             )
-        match = next((r for r in rows if _same_name(r["name"], value)), None)
-        if match is None:
-            raise ConfigValidationError(
-                f"Unknown data provenance {value!r}. Valid names: {valid_names}."
-            )
+        match = _match_by_name(rows, value, kind="data provenance", valid_names=valid_names)
         return int(match["data_provenance_kind_id"]), None
 
     def resolve_quality_code(self, value: str | int | None) -> tuple[int | None, str | None]:
@@ -674,11 +693,7 @@ class DateaubaseClient:
                 int(match["quality_code_id"]),
                 f"numeric quality code {value} is deprecated; use '{name}' instead",
             )
-        match = next((r for r in rows if _same_name(r["name"], value)), None)
-        if match is None:
-            raise ConfigValidationError(
-                f"Unknown quality code {value!r}. Valid names: {valid_names}."
-            )
+        match = _match_by_name(rows, value, kind="quality code", valid_names=valid_names)
         return int(match["quality_code_id"]), None
 
     def validate_parameter_unit_pair(self, *, parameter_name: str, unit_name: str) -> None:

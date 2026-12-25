@@ -14,22 +14,22 @@ from table_import.api_client import DateaubaseClient
 from table_import.clock import parse_instant
 
 _DEFAULT_PROVENANCES = [
-    {"data_provenance_kind_id": 1, "name": "Sensor"},
-    {"data_provenance_kind_id": 2, "name": "Laboratory"},
-    {"data_provenance_kind_id": 3, "name": "Controller Output"},
-    {"data_provenance_kind_id": 4, "name": "Model Output"},
-    {"data_provenance_kind_id": 5, "name": "External Source"},
-    {"data_provenance_kind_id": 6, "name": "Forecast"},
-    {"data_provenance_kind_id": 7, "name": "Derived"},
+    {"data_provenance_kind_id": 1, "name": "Sensor", "description": None},
+    {"data_provenance_kind_id": 2, "name": "Laboratory", "description": None},
+    {"data_provenance_kind_id": 3, "name": "Controller Output", "description": None},
+    {"data_provenance_kind_id": 4, "name": "Model Output", "description": None},
+    {"data_provenance_kind_id": 5, "name": "External Source", "description": None},
+    {"data_provenance_kind_id": 6, "name": "Forecast", "description": None},
+    {"data_provenance_kind_id": 7, "name": "Derived", "description": None},
 ]
 
 _DEFAULT_QUALITY_CODES = [
-    {"quality_code_id": 1, "name": "Accepted", "is_usable": True},
-    {"quality_code_id": 2, "name": "Suspect", "is_usable": True},
-    {"quality_code_id": 3, "name": "Rejected", "is_usable": False},
-    {"quality_code_id": 4, "name": "BelowLoD", "is_usable": False},
-    {"quality_code_id": 5, "name": "AboveLoQ", "is_usable": False},
-    {"quality_code_id": 6, "name": "Outlier", "is_usable": True},
+    {"quality_code_id": 1, "name": "Accepted", "description": None, "is_usable": True},
+    {"quality_code_id": 2, "name": "Suspect", "description": None, "is_usable": True},
+    {"quality_code_id": 3, "name": "Rejected", "description": None, "is_usable": False},
+    {"quality_code_id": 4, "name": "BelowLoD", "description": None, "is_usable": False},
+    {"quality_code_id": 5, "name": "AboveLoQ", "description": None, "is_usable": False},
+    {"quality_code_id": 6, "name": "Outlier", "description": None, "is_usable": True},
 ]
 
 
