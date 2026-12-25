@@ -1,15 +1,16 @@
 from __future__ import annotations
 
-import csv
+import io
+import itertools
 import math
 import os
 from datetime import datetime as dt
 from datetime import timezone
-from typing import List
 
 import pandas as pd
 
 from table_import.clock import (
+    EPOCH,
     Window,
     earliest_utc,
     read_bound,
@@ -41,42 +42,60 @@ def _empty_values() -> ValueTable:
 # ---------------------------------------------------------------------------
 
 
-class TextDBFile(DataFile):
-    def _head(self, count: int) -> List[List[str]]:
-        """The first ``count`` rows of the file, without reading the rest."""
-        structure = self.file_structure
-        rows: List[List[str]] = []
-        with open(self.filepath, "rb") as f:
-            for line in f:
-                text = line.replace(b"\x00", b"").decode(structure.encoding, errors="ignore")
-                rows.extend(csv.reader([text], delimiter=structure.separator))
-                if len(rows) >= count:
-                    break
-        return rows
+_HEAD_ROWS = 64
 
-    @property
-    def raw_data(self) -> pd.DataFrame:
+
+class TextDBFile(DataFile):
+    def _read(self, **options) -> pd.DataFrame:
+        structure = self.file_structure
         try:
             return pd.read_csv(
                 self.filepath,
-                sep=self.file_structure.separator,
-                encoding=self.file_structure.encoding,
+                sep=structure.separator,
+                encoding=structure.encoding,
                 on_bad_lines="skip",
-                header=self.file_structure.header_row_idx,
+                header=structure.header_row_idx,
+                **options,
             )
         except pd.errors.EmptyDataError:
             return pd.DataFrame()
 
-    def get_first_date(self) -> dt | None:
+    @property
+    def raw_data(self) -> pd.DataFrame:
+        return self._read()
+
+    def _times(self, frame: pd.DataFrame) -> pd.Series:
+        """The readable wall-clock times of the rows of ``frame``, in file order."""
         structure = self.file_structure
-        rows = self._head(max(structure.header_row_idx, structure.first_valid_row_idx) + 1)
-        if len(rows) <= structure.first_valid_row_idx:
-            return None
-        time_col_pos = rows[structure.header_row_idx].index(structure.time_column)
-        wall = pd.to_datetime(
-            rows[structure.first_valid_row_idx][time_col_pos], format=structure.dt_format
-        )
-        return earliest_utc(wall.to_pydatetime(), structure.timezone)
+        if frame.empty:
+            return pd.Series([], dtype="datetime64[ns]")
+        if structure.time_column not in frame.columns:
+            raise ValueError(f"{self.filepath}: no column {structure.time_column!r}")
+        times = pd.to_datetime(frame[structure.time_column], format=structure.dt_format, errors="coerce")
+        return times.dropna()
+
+    def get_first_date(self) -> dt | None:
+        """The earliest instant the first row with a readable time can mean.
+
+        A file that holds several variables is read in full, for the earliest
+        time of the selected variable; any other file is taken to start with its
+        earliest row, and only its first rows are read.
+        """
+        structure = self.file_structure
+        if structure.variable_column and self.variable.source_variable_name:
+            frame = self._read(usecols=[structure.time_column, structure.variable_column])
+            frame = frame.loc[frame[structure.variable_column] == self.variable.source_variable_name]
+            walls = self._times(frame)
+            return earliest_utc(walls.min().to_pydatetime(), structure.timezone) if len(walls) else None
+        rows = _HEAD_ROWS
+        while True:
+            frame = self._read(nrows=rows)
+            walls = self._times(frame)
+            if len(walls):
+                return earliest_utc(walls.iloc[0].to_pydatetime(), structure.timezone)
+            if len(frame) < rows:
+                return None
+            rows *= 8
 
 
 class RodtoxFile(TextDBFile):
@@ -114,7 +133,7 @@ class RodtoxFile(TextDBFile):
         )
         df = df.dropna(subset=[structure.time_column]).copy()
         df[structure.time_column] = wall_clock_to_utc(
-            df[structure.time_column], structure.timezone, read_bound(self.filepath)
+            df[structure.time_column], structure.timezone, read_bound(self.filepath), self.resume
         )
 
         # Quality codes via status_map
@@ -163,7 +182,7 @@ class AnaproFile(TextDBFile):
         )
         df = df.dropna(subset=[structure.time_column]).copy()
         df[structure.time_column] = wall_clock_to_utc(
-            df[structure.time_column], structure.timezone, read_bound(self.filepath)
+            df[structure.time_column], structure.timezone, read_bound(self.filepath), self.resume
         )
 
         # Quality codes via status_map
@@ -217,17 +236,21 @@ class SpectroFile:
     def __init__(self, filepath: str, structure: VectorFileStructure) -> None:
         self.filepath = filepath
         self.structure = structure
-        self._df: pd.DataFrame | None = None
 
-    def _load(self) -> pd.DataFrame:
-        if self._df is not None:
-            return self._df
+    def _frame(self, max_lines: int | None = None) -> tuple[pd.DataFrame, bool]:
+        """The file, or its first ``max_lines`` lines, as a table; and whether that is all of it."""
         with open(self.filepath, "rb") as f:
-            raw = f.read().replace(b"\x00", b"")
-        decoded = raw.decode(self.structure.encoding, errors="ignore")
+            if max_lines is None:
+                lines = f.readlines()
+            else:
+                lines = list(itertools.islice(f, max_lines + 1))
+        complete = max_lines is None or len(lines) <= max_lines
+        decoded = b"".join(lines[:max_lines]).replace(b"\x00", b"").decode(
+            self.structure.encoding, errors="ignore"
+        )
         try:
-            self._df = pd.read_csv(
-                pd.io.common.StringIO(decoded),
+            frame = pd.read_csv(
+                io.StringIO(decoded),
                 sep=self.structure.separator,
                 header=self.structure.header_row_idx,
                 skiprows=list(range(self.structure.metadata_rows))
@@ -235,12 +258,11 @@ class SpectroFile:
                 else None,
             )
         except pd.errors.EmptyDataError:
-            self._df = pd.DataFrame()
-        return self._df
+            frame = pd.DataFrame()
+        return frame, complete
 
-    def _walls(self) -> tuple[list[int], pd.Series]:
+    def _walls(self, df: pd.DataFrame) -> tuple[list[int], pd.Series]:
         """Row positions and wall-clock times of the rows whose time can be read."""
-        df = self._load()
         positions: list[int] = []
         walls: list[dt] = []
         if df.empty:
@@ -254,11 +276,20 @@ class SpectroFile:
         return positions, pd.Series(walls, dtype="datetime64[us]")
 
     def get_first_date(self) -> dt | None:
-        """The earliest instant the first readable row can mean, in UTC."""
-        _, walls = self._walls()
-        if walls.empty:
-            return None
-        return earliest_utc(walls.iloc[0].to_pydatetime(), self.structure.timezone)
+        """The earliest instant the first readable row can mean, in UTC.
+
+        Only the first rows are read; the file is taken to start with its earliest row.
+        """
+        prefix = self.structure.metadata_rows + self.structure.header_row_idx + 1
+        rows = _HEAD_ROWS
+        while True:
+            df, complete = self._frame(prefix + rows)
+            _, walls = self._walls(df)
+            if not walls.empty:
+                return earliest_utc(walls.iloc[0].to_pydatetime(), self.structure.timezone)
+            if complete:
+                return None
+            rows *= 8
 
     def observations(
         self,
@@ -271,9 +302,11 @@ class SpectroFile:
         Each observation: {timestamp: ISO 8601 UTC str, bin_values: list[float|None],
                            quality_code: int|None}
         """
-        df = self._load()
-        positions, walls = self._walls()
-        instants = wall_clock_to_utc(walls, self.structure.timezone, read_bound(self.filepath))
+        df, _ = self._frame()
+        positions, walls = self._walls(df)
+        instants = wall_clock_to_utc(
+            walls, self.structure.timezone, read_bound(self.filepath), window.after
+        )
         results = []
 
         for position, instant in zip(positions, instants):
@@ -322,8 +355,11 @@ class SpectroFile:
 def extract_image_timestamp(
     filepath: str,
     structure: ImageFolderStructure,
+    resume: dt = EPOCH,
 ) -> dt | None:
     """Extract a UTC-aware datetime from an image file.
+
+    ``resume`` is the last instant already loaded (see ``wall_clock_to_utc``).
 
     Strategy:
     1. EXIF ``DateTimeOriginal`` (or ``DateTime``) via Pillow.
@@ -346,7 +382,7 @@ def extract_image_timestamp(
                     if tag_id and tag_id in exif_data:
                         raw = exif_data[tag_id]
                         ts_naive = dt.strptime(raw, "%Y:%m:%d %H:%M:%S")
-                        return wall_time_to_utc(ts_naive, structure.timezone, bound)
+                        return wall_time_to_utc(ts_naive, structure.timezone, bound, resume)
     except Exception:
         pass
 
@@ -355,7 +391,7 @@ def extract_image_timestamp(
         stem = os.path.splitext(os.path.basename(filepath))[0]
         try:
             ts_naive = dt.strptime(stem, structure.filename_format)
-            return wall_time_to_utc(ts_naive, structure.timezone, bound)
+            return wall_time_to_utc(ts_naive, structure.timezone, bound, resume)
         except ValueError:
             pass
 

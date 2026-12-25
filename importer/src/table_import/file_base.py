@@ -9,6 +9,7 @@ from typing import Any
 
 import pandas as pd
 
+from table_import.clock import EPOCH
 from table_import.config import BaseVariable, StatusMap
 from table_import.tables import ValueTable
 
@@ -41,6 +42,7 @@ class DataFile(ABC):
     filepath: str
     file_structure: Any  # FileStructure or TsdbFileStructure
     variable: BaseVariable
+    resume: datetime = EPOCH  # the last instant already loaded; settles times that fit two instants
 
     @abstractproperty
     def raw_data(self) -> pd.DataFrame:

@@ -53,6 +53,25 @@ def build_api_payload(df: ValueTable, conversion_factor: float) -> list[dict]:
     ]
 
 
+def distinct_instants(rows: pd.DataFrame, label: str) -> pd.DataFrame:
+    """The rows with a value, oldest first, one per instant: the first one in the order given.
+
+    Rows left out that hold another value than the one kept are reported.
+    """
+    rows = rows.dropna(subset=["Value"]).sort_values("Timestamp", kind="stable")
+    repeated = rows["Timestamp"].duplicated()
+    if repeated.any():
+        kept = rows[~repeated].set_index("Timestamp")["Value"]
+        dropped = rows[repeated]
+        differs = dropped["Value"].to_numpy() != kept.reindex(dropped["Timestamp"]).to_numpy()
+        if differs.any():
+            print(
+                f"[WARNING] {label}: {int(differs.sum())} rows share an instant with an earlier row "
+                f"but hold another value, and are left out (first at {dropped['Timestamp'][differs].iloc[0]})"
+            )
+    return rows[~repeated]
+
+
 _INGEST_CHUNK_SIZE = 5_000
 _VECTOR_CHUNK_SIZE = 100  # vector observations are large (221 bins each)
 
@@ -215,7 +234,7 @@ def _get_file_values(
     *,
     skip_stale: bool = True,
 ) -> ValueTable:
-    """The rows of every file of a variable that lie in the window, oldest first, one per instant."""
+    """The rows with a value of every file of a variable that lie in the window, oldest first."""
     filepaths = _list_candidate_files(
         str(PurePath(variable.directory_path)),
         file_structure.extension,
@@ -223,14 +242,16 @@ def _get_file_values(
         window.lower if skip_stale else None,
     )
     files = [
-        file_reader_class(filepath=filepath, file_structure=file_structure, variable=variable)
+        file_reader_class(
+            filepath=filepath, file_structure=file_structure, variable=variable, resume=window.after
+        )
         for filepath in filepaths
     ]
     ordered = _in_time_order(files, lambda file: file.get_first_date())
 
     def read(file: DataFile) -> pd.DataFrame:
         values = file.values
-        return values[window.select(values["Timestamp"])]
+        return values[window.select(values["Timestamp"])].dropna(subset=["Value"])
 
     frames, unread_from = _read_until_budget(
         ordered,
@@ -243,8 +264,7 @@ def _get_file_values(
     rows = pd.concat(frames, axis=0)
     if unread_from is not None:
         rows = rows[rows["Timestamp"] < unread_from]
-    rows = rows.sort_values("Timestamp", kind="stable").drop_duplicates(subset=["Timestamp"])
-    return ValueTable(rows.reset_index(drop=True))
+    return ValueTable(rows.sort_values("Timestamp", kind="stable").reset_index(drop=True))
 
 
 def _service_token() -> str | None:
@@ -373,7 +393,7 @@ def _send_values(
     label: str,
     data: ValueTable,
 ) -> None:
-    payload = build_api_payload(data, variable.conversion_factor)
+    payload = build_api_payload(distinct_instants(data, label), variable.conversion_factor)
     if not payload:
         print(f"No new data for {label}")
         return
@@ -596,6 +616,38 @@ def _ingest_vector_source(
             _ingest_vector_variable(client, vec_cfg, variable, run, label)
 
 
+def _when(observation: dict) -> datetime:
+    return datetime.fromisoformat(observation["timestamp"])
+
+
+def _distinct_observations(observations: list[dict], label: str) -> list[dict]:
+    """The observations oldest first, one per instant: the first one with a value in any bin.
+
+    Observations left out that hold other values than the one kept are reported.
+    """
+
+    def has_value(observation: dict) -> bool:
+        return any(value is not None for value in observation["bin_values"])
+
+    at: dict[datetime, list[dict]] = {}
+    for observation in sorted(observations, key=_when):
+        at.setdefault(_when(observation), []).append(observation)
+    kept: list[dict] = []
+    differing: list[datetime] = []
+    for instant, group in at.items():
+        chosen = next((o for o in group if has_value(o)), group[0])
+        kept.append(chosen)
+        differing += [
+            instant for o in group if o is not chosen and has_value(o) and o["bin_values"] != chosen["bin_values"]
+        ]
+    if differing:
+        print(
+            f"[WARNING] {label}: {len(differing)} observations share an instant with an earlier one "
+            f"but hold other values, and are left out (first at {differing[0].isoformat()})"
+        )
+    return kept
+
+
 def _ingest_vector_variable(
     client: DateaubaseClient,
     vec_cfg: config.TaggedVectorFileConfig | config.TaglessVectorFileConfig,
@@ -628,9 +680,6 @@ def _ingest_vector_variable(
     files = [SpectroFile(fp, vec_cfg.file_structure) for fp in filepaths]
     ordered = _in_time_order(files, lambda file: file.get_first_date())
 
-    def when(observation: dict) -> datetime:
-        return datetime.fromisoformat(observation["timestamp"])
-
     batches, unread_from = _read_until_budget(
         ordered,
         lambda file: file.observations(
@@ -639,27 +688,21 @@ def _ingest_vector_variable(
             status_map=vec_cfg.file_structure.status_map,
         ),
         lambda batches, cutoff: sum(
-            1 for batch in batches for observation in batch if when(observation) < cutoff
+            1 for batch in batches for observation in batch if _when(observation) < cutoff
         ),
     )
     all_observations = [
         observation
         for batch in batches
         for observation in batch
-        if unread_from is None or when(observation) < unread_from
+        if unread_from is None or _when(observation) < unread_from
     ]
 
     if not all_observations:
         print(f"No new data for {label}")
         return
 
-    # Oldest first, one observation per instant (the first one read)
-    seen: set[datetime] = set()
-    deduped: list[dict] = []
-    for obs in sorted(all_observations, key=when):
-        if when(obs) not in seen:
-            seen.add(when(obs))
-            deduped.append(obs)
+    deduped = _distinct_observations(all_observations, label)
 
     total_written = 0
     final_channel_id = None
@@ -744,7 +787,7 @@ def _ingest_image_variable(
     ]
     dated: list[tuple[datetime, str]] = []
     for fp in filepaths:
-        ts_utc = extract_image_timestamp(fp, structure)
+        ts_utc = extract_image_timestamp(fp, structure, window.after)
         if ts_utc is None:
             print(f"[WARNING] {label}: could not extract timestamp from {fp} — skipped")
             continue

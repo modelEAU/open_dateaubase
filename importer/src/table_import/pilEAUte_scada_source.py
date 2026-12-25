@@ -99,7 +99,7 @@ class PilEAUteSCADASource:
 
         df = pd.DataFrame(rows, columns=col_names)
         wall = pd.to_datetime(df[_DATETIME_COL]) + pd.to_timedelta(df[_MILLITM_COL], unit="ms")
-        df["Timestamp"] = wall_clock_to_utc(wall, zone, datetime.now(timezone.utc))
+        df["Timestamp"] = wall_clock_to_utc(wall, zone, datetime.now(timezone.utc), window.after)
         df = df[window.select(df["Timestamp"])].copy()
         df["Value"] = pd.to_numeric(df[_VALUE_COL])
         df["QualityCode"] = None

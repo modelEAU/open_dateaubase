@@ -700,3 +700,373 @@ def test_a_reload_is_not_cut_short_by_the_time_limit(api, monkeypatch, tmp_path)
     main(configuration, reload_from=_utc("2024-06-01T00:00:00"))
 
     assert len(api.values()) == 10
+
+
+# ---------------------------------------------------------------------------
+# A source read all through the night the clocks go back
+# ---------------------------------------------------------------------------
+
+_NIGHT_START = _utc("2024-11-03T03:00:00")  # 23:00 on the 2nd, local time
+_NIGHT_END = _utc("2024-11-03T09:00:00")
+_POLL_EVERY = timedelta(minutes=7)
+_SECOND_PASS = (_utc("2024-11-03T06:00:00"), _utc("2024-11-03T07:00:00"))
+
+
+def _readings(every: timedelta, *, quiet_in_second_pass: bool) -> list[tuple[datetime, str, int]]:
+    """The readings a logger makes through the night: their true instant and the wall time it writes."""
+    readings = []
+    instant = _NIGHT_START
+    while instant < _NIGHT_END:
+        if not (quiet_in_second_pass and _SECOND_PASS[0] <= instant < _SECOND_PASS[1]):
+            wall = instant.astimezone(MONTREAL).strftime("%Y-%m-%d %H:%M:%S")
+            readings.append((instant, wall, len(readings)))
+        instant += every
+    return readings
+
+
+def _polls() -> list[datetime]:
+    polls, instant = [], _NIGHT_START
+    while instant <= _NIGHT_END + timedelta(hours=1):
+        polls.append(instant)
+        instant += _POLL_EVERY
+    return polls
+
+
+_SAMPLING = [timedelta(hours=1), timedelta(minutes=20), timedelta(minutes=1)]
+_SAMPLING_IDS = ["hourly", "every-20-minutes", "every-minute"]
+
+
+@pytest.mark.parametrize("every", _SAMPLING, ids=_SAMPLING_IDS)
+@pytest.mark.parametrize("quiet", [False, True], ids=["logging-all-night", "quiet-in-the-second-pass"])
+def test_a_text_file_that_grows_through_the_clock_change_stores_each_reading_at_its_true_instant_once(
+    api, tmp_path, every, quiet
+):
+    readings = _readings(every, quiet_in_second_pass=quiet)
+    log = tmp_path / "log.csv"
+    configuration = _text_config([_variable("probe", tmp_path)])
+
+    for poll in _polls():
+        written = [(wall, value) for instant, wall, value in readings if instant <= poll]
+        if not written:
+            continue
+        _write_rows(log, written)
+        last = max(instant for instant, _, _ in readings if instant <= poll)
+        os.utime(log, (last.timestamp(), last.timestamp()))
+        main(configuration)
+
+    assert api.values() == {instant: float(value) for instant, _, value in readings}
+    assert api.sent_instants() == [instant for instant, _, _ in readings]
+
+
+@pytest.mark.parametrize("every", _SAMPLING, ids=_SAMPLING_IDS)
+@pytest.mark.parametrize("quiet", [False, True], ids=["logging-all-night", "quiet-in-the-second-pass"])
+def test_a_scada_table_polled_through_the_clock_change_stores_each_reading_at_its_true_instant_once(
+    api, monkeypatch, tmp_path, every, quiet
+):
+    import table_import.pilEAUte_scada_source as source
+
+    readings = _readings(every, quiet_in_second_pass=quiet)
+    db = _scada_db(tmp_path / "scada.db", [])
+    configuration = _scada_config(db)
+    inserted = 0
+
+    class Clock(datetime):
+        now_is = _NIGHT_START
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.now_is
+
+    monkeypatch.setattr(source, "datetime", Clock)
+    for poll in _polls():
+        Clock.now_is = poll
+        due = [(f"{wall}.000", 0, float(value)) for instant, wall, value in readings if instant <= poll]
+        with sqlite3.connect(db) as connection:
+            connection.executemany("INSERT INTO FloatTable_hedi VALUES (?, ?, 1, ?)", due[inserted:])
+        inserted = len(due)
+        main(configuration)
+
+    assert api.values() == {instant: float(value) for instant, _, value in readings}
+    assert api.sent_instants() == [instant for instant, _, _ in readings]
+
+
+def test_two_files_that_split_at_the_clock_change_are_each_read_for_their_own_pass(api, tmp_path):
+    readings = _readings(timedelta(minutes=20), quiet_in_second_pass=False)
+    before = [(wall, value) for instant, wall, value in readings if instant < _SECOND_PASS[0]]
+    after = [(wall, value) for instant, wall, value in readings if instant >= _SECOND_PASS[0]]
+    for name, rows in (("a", before), ("b", after)):
+        _write_rows(tmp_path / f"{name}.csv", rows)
+        last = _utc("2024-11-03T05:40:00") if name == "a" else _NIGHT_END
+        os.utime(tmp_path / f"{name}.csv", (last.timestamp(), last.timestamp()))
+
+    main(_text_config([_variable("probe", tmp_path)]))
+
+    assert api.values() == {instant: float(value) for instant, _, value in readings}
+
+
+# ---------------------------------------------------------------------------
+# Rows are counted, cut and listed after blanks and repeats are gone
+# ---------------------------------------------------------------------------
+
+
+def _hours(start: str, count: int, *, minute: int = 0) -> list[tuple[str, float]]:
+    first = _utc(start) + timedelta(minutes=minute)
+    return [((first + timedelta(hours=i)).strftime("%Y-%m-%d %H:%M:%S"), float(i)) for i in range(count)]
+
+
+def _stop_after(monkeypatch, files: int) -> _TimeBudget:
+    return _TimeBudget(monkeypatch, files)
+
+
+def _run_until_quiet(configuration: Config, budget: _TimeBudget, api: FakeApi, limit: int = 8) -> None:
+    for _ in range(limit):
+        budget.new_run()
+        before = len(api.sent)
+        main(configuration)
+        if len(api.sent) == before:
+            return
+    pytest.fail("the repeated runs never finished")
+
+
+def test_rows_without_a_value_do_not_hold_back_a_run_stopped_by_the_time_limit(
+    api, monkeypatch, newest_file_first, tmp_path
+):
+    _write_rows(tmp_path / "a.csv", [("2024-06-01 10:00:00", ""), ("2024-06-01 11:00:00", "")])
+    _write_rows(tmp_path / "b.csv", [("2024-06-01 12:00:00", 1.0), ("2024-06-01 13:00:00", 2.0)])
+    _write_rows(tmp_path / "c.csv", [("2024-06-01 14:00:00", 3.0)])
+    budget = _stop_after(monkeypatch, 0)
+
+    _run_until_quiet(_text_config([_variable("probe", tmp_path)]), budget, api)
+
+    assert list(api.values().values()) == [1.0, 2.0, 3.0]
+
+
+def test_a_reading_is_not_hidden_by_a_blank_at_the_same_instant_in_another_file(api, tmp_path):
+    _write_rows(tmp_path / "a.csv", [("2024-06-01 10:00:00", 1.0), ("2024-06-01 11:00:00", "")])
+    _write_rows(tmp_path / "b.csv", [("2024-06-01 11:00:00", 7.0), ("2024-06-01 12:00:00", 8.0)])
+
+    main(_text_config([_variable("probe", tmp_path)], zone="UTC"))
+
+    assert api.values() == {
+        _utc("2024-06-01T10:00:00"): 1.0,
+        _utc("2024-06-01T11:00:00"): 7.0,
+        _utc("2024-06-01T12:00:00"): 8.0,
+    }
+
+
+def test_files_that_overlap_send_each_instant_once_and_report_a_different_value(api, tmp_path, capsys):
+    _write_rows(tmp_path / "a.csv", [("2024-06-01 10:00:00", 1.0), ("2024-06-01 11:00:00", 2.0), ("2024-06-01 12:00:00", 3.0)])
+    _write_rows(tmp_path / "b.csv", [("2024-06-01 11:00:00", 2.0), ("2024-06-01 12:00:00", 9.0), ("2024-06-01 13:00:00", 4.0)])
+
+    main(_text_config([_variable("probe", tmp_path)], zone="UTC"))
+
+    assert api.sent_instants() == [_utc(f"2024-06-01T{h}:00:00") for h in (10, 11, 12, 13)]
+    assert list(api.values().values()) == [1.0, 2.0, 3.0, 4.0]
+    warning = [line for line in capsys.readouterr().out.splitlines() if "[WARNING]" in line]
+    assert len(warning) == 1
+    assert "1 rows share an instant" in warning[0] and "2024-06-01 12:00:00" in warning[0]
+
+
+def test_a_scada_table_with_two_rows_at_one_instant_sends_the_first_with_a_value(api, tmp_path, capsys):
+    rows = [
+        ("2024-06-01 10:00:00.000", 0, 1.0),
+        ("2024-06-01 11:00:00.000", 0, None),
+        ("2024-06-01 11:00:00.000", 0, 5.0),
+        ("2024-06-01 12:00:00.000", 0, 3.0),
+        ("2024-06-01 12:00:00.000", 0, 4.0),
+    ]
+    db = _scada_db(tmp_path / "scada.db", rows)
+
+    main(_scada_config(db, zone="UTC"))
+
+    assert api.values() == {
+        _utc("2024-06-01T10:00:00"): 1.0,
+        _utc("2024-06-01T11:00:00"): 5.0,
+        _utc("2024-06-01T12:00:00"): 3.0,
+    }
+    assert "1 rows share an instant" in capsys.readouterr().out
+
+
+def test_vector_files_that_overlap_send_each_instant_once_and_report_a_different_value(api, tmp_path, capsys):
+    _write_vectors(tmp_path / "a.fp", [("2024-06-01 10:00:00", 1.0), ("2024-06-01 11:00:00", 2.0)])
+    _write_vectors(tmp_path / "b.fp", [("2024-06-01 11:00:00", 8.0), ("2024-06-01 12:00:00", 3.0)])
+
+    main(_vector_config(tmp_path, zone="UTC"))
+
+    assert api.sent_instants() == [_utc(f"2024-06-01T{h}:00:00") for h in (10, 11, 12)]
+    assert list(api.values().values()) == [[1.0], [2.0], [3.0]]
+    assert "1 observations share an instant" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("files_per_run", [0, 1, 2])
+def test_a_run_stopped_by_the_time_limit_keeps_the_rows_between_the_times_of_overlapping_files(
+    api, monkeypatch, newest_file_first, tmp_path, files_per_run
+):
+    # the first file runs past the start of the second; the second holds other instants inside it
+    _write_rows(tmp_path / "a.csv", _hours("2024-06-01T00:00:00", 10))
+    _write_rows(tmp_path / "b.csv", _hours("2024-06-01T05:00:00", 3, minute=30))
+    _write_rows(tmp_path / "c.csv", _hours("2024-06-01T11:00:00", 3))
+    budget = _stop_after(monkeypatch, files_per_run)
+
+    _run_until_quiet(_text_config([_variable("probe", tmp_path)], zone="UTC"), budget, api)
+
+    expected = {_utc("2024-06-01T00:00:00") + timedelta(hours=h) for h in range(10)}
+    expected |= {_utc("2024-06-01T05:30:00") + timedelta(hours=h) for h in range(3)}
+    expected |= {_utc("2024-06-01T11:00:00") + timedelta(hours=h) for h in range(3)}
+    assert set(api.values()) == expected
+    assert api.sent_instants() == sorted(expected)
+
+
+def test_a_file_that_starts_with_another_variable_is_ordered_by_the_time_of_the_selected_one(
+    api, monkeypatch, newest_file_first, tmp_path
+):
+    configuration = _text_config([_variable("probe", tmp_path, source_variable_name="X")], zone="UTC")
+    configuration.file_configs[0].file_structure.variable_column = "var"
+    (tmp_path / "a.csv").write_text(
+        "var,when,v\nX,2024-06-01 10:00:00,1\nX,2024-06-01 13:00:00,4\nX,2024-06-01 14:00:00,5\n"
+    )
+    (tmp_path / "b.csv").write_text(
+        "var,when,v\nY,2024-06-01 15:00:00,0\nX,2024-06-01 11:00:00,2\nX,2024-06-01 12:00:00,3\n"
+    )
+    budget = _stop_after(monkeypatch, 0)
+
+    _run_until_quiet(configuration, budget, api)
+
+    assert list(api.values().values()) == [1.0, 2.0, 3.0, 4.0, 5.0]
+    assert api.sent_instants() == sorted(api.values())
+
+
+@pytest.mark.parametrize("files_per_run", [0, 1])
+def test_vector_files_that_overlap_are_cut_at_the_time_of_the_first_unread_one(
+    api, monkeypatch, newest_file_first, tmp_path, files_per_run
+):
+    _write_vectors(tmp_path / "a.fp", [(f"2024-06-01 {h:02d}:00:00", h) for h in range(10)])
+    _write_vectors(tmp_path / "b.fp", [(f"2024-06-01 {h:02d}:30:00", h) for h in range(5, 8)])
+    budget = _stop_after(monkeypatch, files_per_run)
+
+    _run_until_quiet(_vector_config(tmp_path, zone="UTC"), budget, api)
+
+    assert len(api.values()) == 13
+    assert api.sent_instants() == sorted(api.values())
+
+
+# ---------------------------------------------------------------------------
+# Files that are odd at their head
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "when,v\n\n2024-06-01 10:00:00,1\n2024-06-01 11:00:00,2\n",
+        "\ufeffwhen,v\n2024-06-01 10:00:00,1\n2024-06-01 11:00:00,2\n",
+        "when,v\n,5\n2024-06-01 10:00:00,1\n2024-06-01 11:00:00,2\n",
+        "when,v\nnot a time,5\n2024-06-01 10:00:00,1\n2024-06-01 11:00:00,2\n",
+    ],
+    ids=["blank-line", "byte-order-mark", "blank-time", "unreadable-time"],
+)
+def test_a_file_whose_first_rows_are_odd_is_dated_by_its_first_readable_row(tmp_path, text):
+    from table_import.config import FileStructure
+    from table_import.data_file import RodtoxFile
+
+    path = tmp_path / "a.csv"
+    path.write_text(text, encoding="utf-8")
+    configuration = _text_config([_variable("probe", tmp_path)], zone="UTC")
+    structure = configuration.file_configs[0].file_structure
+    assert isinstance(structure, FileStructure)
+    variable = configuration.file_configs[0].variables[0]
+
+    head = RodtoxFile(filepath=str(path), file_structure=structure, variable=variable).get_first_date()
+
+    assert head == _utc("2024-06-01T10:00:00")
+
+
+def test_a_file_whose_first_readable_row_is_far_down_is_dated_by_it(tmp_path):
+    from table_import.data_file import RodtoxFile
+
+    path = tmp_path / "a.csv"
+    rows = ["when,v"] + ["junk,1"] * 700 + ["2024-06-01 10:00:00,1"]
+    path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    configuration = _text_config([_variable("probe", tmp_path)], zone="UTC")
+
+    head = RodtoxFile(
+        filepath=str(path),
+        file_structure=configuration.file_configs[0].file_structure,
+        variable=configuration.file_configs[0].variables[0],
+    ).get_first_date()
+
+    assert head == _utc("2024-06-01T10:00:00")
+
+
+def test_a_vector_file_is_dated_from_its_head_and_holds_nothing_afterwards(tmp_path):
+    import pandas as pd
+
+    from table_import.data_file import SpectroFile
+
+    path = _write_vectors(tmp_path / "a.fp", [("junk", 0)] * 200 + [("2024-06-01 10:00:00", 1)])
+    structure = _vector_config(tmp_path, zone="UTC").vector_file_configs[0].file_structure
+    lines_read: list[int] = []
+    real_frame = SpectroFile._frame
+
+    def frame(self, max_lines=None):
+        lines_read.append(-1 if max_lines is None else max_lines)
+        return real_frame(self, max_lines)
+
+    spectro = SpectroFile(str(path), structure)
+    SpectroFile._frame = frame  # type: ignore[method-assign]
+    try:
+        head = spectro.get_first_date()
+    finally:
+        SpectroFile._frame = real_frame  # type: ignore[method-assign]
+
+    assert head == _utc("2024-06-01T10:00:00")
+    assert -1 not in lines_read
+    assert not any(isinstance(held, pd.DataFrame) for held in vars(spectro).values())
+
+
+# ---------------------------------------------------------------------------
+# Loading a period again is not limited by time, images go oldest first
+# ---------------------------------------------------------------------------
+
+
+def test_a_reload_is_not_cut_short_by_the_time_limit_a_run_has_when_it_is_not_a_reload(
+    api, monkeypatch, newest_file_first, tmp_path
+):
+    import itertools
+
+    _hourly_files(tmp_path, [f"log{n}" for n in range(6)], per_file=4)
+    configuration = _text_config([_variable("probe", tmp_path)], zone="UTC")
+    ticks = itertools.count(step=100)
+    monkeypatch.setattr("table_import.import_script.time.monotonic", lambda: float(next(ticks)))
+    monkeypatch.setenv("IMPORTER_MAX_SECONDS", "1")
+
+    main(configuration)
+    assert 0 < len(api.values()) < 24
+
+    api.rows.clear(), api.channels.clear(), api.sent.clear()
+    main(configuration, reload_from=_utc("2024-06-01T00:00:00"))
+
+    assert len(api.values()) == 24
+
+
+def test_images_are_listed_in_any_order_and_sent_oldest_first(api, monkeypatch, tmp_path):
+    names = ["03-12-2023 10-00-00", "02-01-2024 10-00-00", "01-02-2024 10-00-00"]
+    for name in names:
+        (tmp_path / f"{name}.jpg").write_bytes(b"x")
+    # the listing puts the newest first
+    monkeypatch.setattr(os, "listdir", lambda path: [f"{n}.jpg" for n in reversed(names)])
+    configuration = _image_config(tmp_path, filename_format="%d-%m-%Y %H-%M-%S")
+
+    main(configuration)
+
+    assert api.sent_instants() == sorted(api.sent_instants())
+    assert len(api.sent) == 3
+
+
+def test_a_vector_observation_with_values_is_not_hidden_by_a_blank_one_at_the_same_instant(api, tmp_path):
+    (tmp_path / "a.fp").write_text("when\tb1\n2024-06-01 10:00:00\t1\n2024-06-01 11:00:00\t\n", encoding="utf-8")
+    _write_vectors(tmp_path / "b.fp", [("2024-06-01 11:00:00", 8.0), ("2024-06-01 12:00:00", 3.0)])
+
+    main(_vector_config(tmp_path, zone="UTC"))
+
+    assert list(api.values().values()) == [[1.0], [8.0], [3.0]]

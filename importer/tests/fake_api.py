@@ -17,6 +17,10 @@ class SendFailed(Exception):
     pass
 
 
+class DuplicateInstant(Exception):
+    """Two rows of one call hold the same instant, which the database refuses."""
+
+
 @dataclass
 class FakeApi:
     initial_last: datetime | None = None  # what a channel with no rows reports
@@ -39,6 +43,9 @@ class FakeApi:
         self.writes += 1
         if self.fail_on_call == self.writes:
             raise SendFailed(f"write {self.writes} failed")
+        instants = [instant for instant, _ in items]
+        if len(set(instants)) != len(instants):
+            raise DuplicateInstant(f"a call sent one instant twice: {sorted(instants)}")
         stored = self.rows[channel_id]
         written = 0
         for instant, value in items:

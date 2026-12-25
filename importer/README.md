@@ -41,25 +41,53 @@ config names, whatever the clock of the machine running the importer.  `.tsdb` t
 UTC; the `timezone` field of `tsdb_structure` is not used.
 
 - **Order.** Files are read oldest first, by the first time they hold (the name breaks ties).
-  Rows are sent oldest first.  A file with no rows is skipped; a file that cannot be read fails
-  its variable, and the rows after it are not sent, so the next run reads it again.
+  A file is taken to start with its earliest row, and only its first rows are read to date it: the
+  first row with a readable time counts, so a blank line, a byte-order mark or a blank time at the
+  head does not matter.  A file that holds several variables (`variable_column`) is read in full
+  for the earliest time of the selected variable.  A file whose rows are not in time order
+  otherwise can lose rows when a run is cut short by the time limit.  Rows are sent oldest first.
+  A file with no rows is skipped; a file that cannot be read fails its variable, nothing of that
+  variable is sent, and the next run reads the file again.
 - **Time limit.** When `IMPORTER_MAX_SECONDS` has passed, the run stops reading, and sends only the
   rows earlier than the first time of the oldest file it has not read.  Run again, it carries on
   from there: runs cut short and repeated load the same rows as one run that is not cut short.
+  The limit is checked between files, and reading goes on past it until some new rows can be
+  sent, so every run makes progress.  A variable with nothing new to send therefore still reads
+  its candidate files after the limit.  SCADA and image sources do not use the limit.
 - **A variable that fails** (a missing folder, an unreadable file, a refused write) is reported
   with its reason, and the variables after it still run.  The command then exits with code 1.
   A config that does not validate stops the run before anything is loaded.
 - **Blank readings** are not loaded.  A reading of 0 is a reading.
 - **Conversion factor.** `conversion_factor` multiplies the values once, just before they are sent.
   Vector files do not use it.
-- **Clock changes.** A wall-clock time can mean two instants when clocks go back, and none when they
-  go forward.  Rows in the repeated hour are all kept: where the source's order steps back in
-  time by more than a minute, the rows before the step are daylight time and the rows after it
-  standard time; otherwise, if each repeated time occurs twice, the first is daylight time and the
-  second standard time; otherwise the rows are standard time (daylight time while the file is
-  still being written).  A file or query that holds only one pass through the hour, in no
-  particular order, can be read an hour off.  A time in the skipped hour is read with the
-  standard offset.  Text files drop lines they cannot parse (`on_bad_lines="skip"`).
+- **One row per instant.** Where several rows hold one instant (overlapping files, a table that
+  holds a time twice), the first one that has a value is sent, never two.  Rows left out that
+  hold another value than the one sent are reported as a warning, with their number and the
+  first time.  Text files drop lines they cannot parse (`on_bad_lines="skip"`).
+- **Clock changes.** A wall-clock time can mean two instants when clocks go back, and none when
+  they go forward.  Each clock change is settled on its own, from the rows of the selected
+  variable in the order the source gives them (for a SCADA table, in the order the server
+  returns them; the time includes `Millitm`):
+    1. Where the order steps back in time by more than a minute, the rows before the largest step
+       are daylight time and the rows after it standard time.
+    2. Else, comparing the times to the second: if at least half of the distinct repeated times
+       occur exactly twice, the first occurrence is daylight time and the second standard time;
+       a time that occurs once is standard time.  When a table is sorted by time, the passes are
+       interleaved and two rows hold the same second: which of them came first is not known, so
+       the first one the server returns is read as daylight time.
+    3. Else the source holds one pass through the hour.  Its rows are daylight time if the
+       standard reading of the last of them is more than 5 minutes later than the moment the
+       source was read (its modification time, or now for a SCADA table), or if the last row
+       already loaded lies in the daylight pass of that hour (that pass was already being read,
+       and the rows stored from it keep the instants they were stored at).  Otherwise they are
+       standard time.
+  Polled through the night, a source is stored at the true instants.  What no rule can tell is
+  read as standard time and can be an hour off: a source first read after both passes where one
+  pass is missing (the logger was quiet) and nothing was loaded during the first pass; a new
+  file that starts with the second pass, read while the last row loaded lies in the first pass
+  (its rows are taken for the first pass and are not loaded); and a reload of a one-pass hour,
+  which has no last row loaded to go by.  A time in the skipped hour is read with the standard
+  offset.
 
 #### Loading a period again
 
@@ -72,7 +100,8 @@ period is from `--reload-from` included to `--reload-to` excluded; either may be
   reload fills gaps and does not correct values already stored.  Run it twice and the second run
   changes nothing.
 - The API skips numeric and vector rows it already holds, and keeps the stored row of an image
-  already held at that time.
+  already held at that time, with its file; a different image sent for the same time is not stored.
+- `--reload-from` must be earlier than `--reload-to`; otherwise the command refuses to run.
 
 ### paths — list what a config names
 
