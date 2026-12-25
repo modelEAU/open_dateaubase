@@ -725,6 +725,25 @@ def insert_image_value(
     return obs_id
 
 
+def get_image_at(conn: Connection, *, channel_id: int, timestamp: datetime) -> dict:
+    """The storage path and SHA-256 (hex) of the image a channel holds at an instant."""
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT vi.[StoragePath], vi.[ImageSha256]
+        FROM [dbo].[ValueImage] vi
+        JOIN [dbo].[Observation] o ON o.[Observation_ID] = vi.[Observation_ID]
+        WHERE o.[Channel_ID] = ? AND o.[Timestamp] = ? AND o.[ValueKind_ID] = 4
+        """,
+        channel_id,
+        _utc_naive(timestamp),
+    )
+    row = cursor.fetchone()
+    if row is None:
+        raise LookupError(f"channel {channel_id} holds no image at {timestamp.isoformat()}")
+    return {"storage_path": row[0], "sha256": bytes(row[1]).hex()}
+
+
 def insert_lab_image_value(
     conn: Connection,
     *,
