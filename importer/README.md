@@ -19,6 +19,8 @@ The entry point exposes three subcommands.
 uv run table-import import --config /path/to/config.yaml
 uv run table-import import --config /path/to/config.yaml --dry-run
 uv run table-import import --config /path/to/config.yaml --min-timestamp 2024-01-01T00:00:00
+uv run table-import import --config /path/to/config.yaml \
+    --reload-from 2024-03-01T00:00:00Z --reload-to 2024-03-08T00:00:00Z
 ```
 
 `--dry-run` writes nothing: it only sends read requests to the API and does not open the data
@@ -27,6 +29,50 @@ each DAS, SignalInterface, Equipment, Channel or binning axis that a real import
 a misspelled name shows up.  It stops with an error on a config the API would refuse: an unknown
 parameter, unit or `signal_port_type`, equipment wired to another interface, or a channel or
 binning axis stored with a different definition.
+
+#### What a run loads
+
+A run loads, for each variable, the rows later than the last row the API holds for its channel
+(all rows for a new channel), and not before `min_timestamp`.  A time in `min_timestamp` without
+an offset is read as UTC; one with an offset is converted.
+
+Every time read from a source is converted to UTC in one place (`clock.py`) from the zone the
+config names, whatever the clock of the machine running the importer.  `.tsdb` times are read as
+UTC; the `timezone` field of `tsdb_structure` is not used.
+
+- **Order.** Files are read oldest first, by the first time they hold (the name breaks ties).
+  Rows are sent oldest first.  A file with no rows is skipped; a file that cannot be read fails
+  its variable, and the rows after it are not sent, so the next run reads it again.
+- **Time limit.** When `IMPORTER_MAX_SECONDS` has passed, the run stops reading, and sends only the
+  rows earlier than the first time of the oldest file it has not read.  Run again, it carries on
+  from there: runs cut short and repeated load the same rows as one run that is not cut short.
+- **A variable that fails** (a missing folder, an unreadable file, a refused write) is reported
+  with its reason, and the variables after it still run.  The command then exits with code 1.
+  A config that does not validate stops the run before anything is loaded.
+- **Blank readings** are not loaded.  A reading of 0 is a reading.
+- **Conversion factor.** `conversion_factor` multiplies the values once, just before they are sent.
+  Vector files do not use it.
+- **Clock changes.** A wall-clock time can mean two instants when clocks go back, and none when they
+  go forward.  Rows in the repeated hour are all kept: where the source's order steps back in
+  time by more than a minute, the rows before the step are daylight time and the rows after it
+  standard time; otherwise, if each repeated time occurs twice, the first is daylight time and the
+  second standard time; otherwise the rows are standard time (daylight time while the file is
+  still being written).  A file or query that holds only one pass through the hour, in no
+  particular order, can be read an hour off.  A time in the skipped hour is read with the
+  standard offset.  Text files drop lines they cannot parse (`on_bad_lines="skip"`).
+
+#### Loading a period again
+
+`--reload-from` and `--reload-to` load a period again whatever the API already holds.  Each
+takes an ISO 8601 time with its offset (`Z` or `+hh:mm`); a time without one is refused.  The
+period is from `--reload-from` included to `--reload-to` excluded; either may be left out.
+`min_timestamp` still applies as a floor, and the time limit does not.
+
+- Rows the API already holds for a channel and time are **kept as they are**, not replaced; a
+  reload fills gaps and does not correct values already stored.  Run it twice and the second run
+  changes nothing.
+- The API skips numeric and vector rows it already holds, and keeps the stored row of an image
+  already held at that time.
 
 ### paths — list what a config names
 
