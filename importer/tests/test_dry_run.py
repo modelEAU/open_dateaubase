@@ -77,6 +77,16 @@ class FakeApi:
         self.equipment: list[dict] = []
         self.channels: list[dict] = []
         self.axes: list[dict] = []
+        self.provenances: list[dict] = [
+            {"data_provenance_kind_id": 1, "name": "Sensor", "description": None},
+            {"data_provenance_kind_id": 2, "name": "Laboratory", "description": None},
+            {"data_provenance_kind_id": 3, "name": "Controller Output", "description": None},
+        ]
+        self.quality_codes: list[dict] = [
+            {"quality_code_id": 1, "name": "Accepted", "description": None, "is_usable": True},
+            {"quality_code_id": 2, "name": "Suspect", "description": None, "is_usable": True},
+            {"quality_code_id": 3, "name": "Rejected", "description": None, "is_usable": False},
+        ]
         self.wired_to: int | None = None
         self.requests: list[tuple[str, str]] = []
 
@@ -111,6 +121,10 @@ class FakeApi:
             body = {"parameter_id": 9}
         elif path in ("/units/valid-for/9", "/ingest/lookup/units"):
             body = [{"unit": "mg/L"}, {"unit": "nm"}]
+        elif path == "/ingest/lookup/data-provenance":
+            body = self.provenances
+        elif path == "/quality-codes":
+            body = self.quality_codes
         elif path == "/channels/lookup/channel-kinds":
             body = [{"name": "value"}, {"name": "status"}]
         elif path == "/signal-interfaces/das/lookup":
@@ -211,3 +225,109 @@ def test_dry_run_reports_what_the_api_would_refuse(api, kind, mode, variable, da
     with pytest.raises(ConfigValidationError, match=message):
         main(_config(kind, mode, **variable), dry_run=True)
     assert _writes(api) == []
+
+
+@pytest.mark.parametrize(
+    ("variable", "status_map", "expected_names"),
+    [
+        ({"data_provenance": "NoSuchProvenance"}, None, "Sensor, Laboratory, Controller Output"),
+        ({"data_provenance_id": 99}, None, "Sensor, Laboratory, Controller Output"),
+        (
+            {},
+            {"column": "Status", "map": {"OK": None, "Warn": "NoSuchQC"}},
+            "Accepted, Suspect, Rejected",
+        ),
+        (
+            {},
+            {"column": "Status", "map": {"OK": None, "Warn": 99}},
+            "Accepted, Suspect, Rejected",
+        ),
+        (
+            {},
+            {"column": "Status", "map": {"OK": None}, "default_quality_code": "NoSuchDefault"},
+            "Accepted, Suspect, Rejected",
+        ),
+        (
+            {},
+            {"column": "Status", "map": {"OK": None}, "default_quality_code": 99},
+            "Accepted, Suspect, Rejected",
+        ),
+    ],
+)
+def test_dry_run_refuses_unknown_provenance_or_quality_code(
+    api, variable, status_map, expected_names
+):
+    cfg = _config("file_configs", "tagged", **variable)
+    if status_map is not None:
+        cfg.file_configs[0].file_structure.status_map = (
+            cfg.file_configs[0].file_structure.model_validate(
+                {**cfg.file_configs[0].file_structure.model_dump(), "status_map": status_map}
+            ).status_map
+        )
+
+    with pytest.raises(ConfigValidationError, match=expected_names):
+        main(cfg, dry_run=True)
+    assert _writes(api) == []
+
+
+def test_dry_run_resolves_non_default_provenance_by_name(api, capsys):
+    api.populate("file_configs", "tagged")
+    api.channels[0]["data_provenance_kind_id"] = 2
+
+    main(_config("file_configs", "tagged", data_provenance="Laboratory"), dry_run=True)
+
+    out = capsys.readouterr().out
+    assert "channel_id=42" in out
+    assert "[WARNING]" not in out
+    assert _writes(api) == []
+
+
+def test_dry_run_warns_with_api_names_on_legacy_numeric_ids(api, capsys):
+    api.populate("file_configs", "tagged")
+    api.channels[0]["data_provenance_kind_id"] = 2
+    cfg = _config("file_configs", "tagged", data_provenance_id=2)
+    cfg.file_configs[0].file_structure.status_map = (
+        cfg.file_configs[0].file_structure.model_validate(
+            {
+                **cfg.file_configs[0].file_structure.model_dump(),
+                "status_map": {
+                    "column": "Status",
+                    "map": {"OK": None, "Warning": 2},
+                    "default_quality_code": 3,
+                },
+            }
+        ).status_map
+    )
+
+    main(cfg, dry_run=True)
+
+    out = capsys.readouterr().out
+    assert "channel_id=42" in out
+    assert "data_provenance: Laboratory" in out
+    assert "Suspect" in out
+    assert "Rejected" in out
+    assert _writes(api) == []
+
+
+def test_dry_run_fetches_lookup_tables_once_per_run(api):
+    api.populate("file_configs", "tagged")
+    cfg = _config("file_configs", "tagged")
+    cfg.file_configs[0].file_structure.status_map = (
+        cfg.file_configs[0].file_structure.model_validate(
+            {
+                **cfg.file_configs[0].file_structure.model_dump(),
+                "status_map": {
+                    "column": "Status",
+                    "map": {"OK": None, "Warning": "Suspect"},
+                    "default_quality_code": "Rejected",
+                },
+            }
+        ).status_map
+    )
+    cfg.file_configs[0].variables.append(cfg.file_configs[0].variables[0].model_copy())
+
+    main(cfg, dry_run=True)
+
+    paths = [path for _, path in api.requests]
+    assert paths.count("/ingest/lookup/data-provenance") == 1
+    assert paths.count("/quality-codes") == 1

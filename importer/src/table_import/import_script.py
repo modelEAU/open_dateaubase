@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import logging
 import os
 import time
@@ -12,7 +14,7 @@ import pandas as pd
 import yaml
 
 from table_import import config
-from table_import.api_client import DateaubaseClient
+from table_import.api_client import ConfigValidationError, DateaubaseClient
 from table_import.clock import EPOCH, UTC, Window, parse_instant
 from table_import.data_file import (
     DataFile,
@@ -20,6 +22,7 @@ from table_import.data_file import (
     extract_image_timestamp,
     get_file_reader,
 )
+from table_import.file_base import ResolvedStatusMap
 from table_import.pilEAUte_scada_source import PilEAUteSCADASource, _build_scada_engine
 from table_import.tables import ValueTable
 
@@ -233,6 +236,7 @@ def _get_file_values(
     window: Window,
     *,
     skip_stale: bool = True,
+    status_map: ResolvedStatusMap | None = None,
 ) -> ValueTable:
     """The rows with a value of every file of a variable that lie in the window, oldest first."""
     filepaths = _list_candidate_files(
@@ -243,7 +247,11 @@ def _get_file_values(
     )
     files = [
         file_reader_class(
-            filepath=filepath, file_structure=file_structure, variable=variable, resume=window.after
+            filepath=filepath,
+            file_structure=file_structure,
+            variable=variable,
+            resume=window.after,
+            status_map=status_map,
         )
         for filepath in filepaths
     ]
@@ -278,8 +286,14 @@ def _service_token() -> str | None:
     return None
 
 
+def _warn(label: str, message: str) -> None:
+    print(f"[WARNING] {label}: {message}")
+    logger.warning("%s: %s", label, message)
+
+
 def _print_dry_run(
     client: DateaubaseClient,
+    run: _Run,
     label: str,
     source_cfg,
     variable,
@@ -296,7 +310,7 @@ def _print_dry_run(
         parent_tag=getattr(variable, "parent_tag", None),
         parameter_name=variable.parameter_name,
         unit_name=variable.destination_unit_name,
-        data_provenance_id=variable.data_provenance_id,
+        data_provenance_id=run.provenance_id(client, variable, label),
         value_type_id=value_type_id,
     )
     for note in notes:
@@ -315,10 +329,31 @@ class _Run:
     reload_to: datetime | None = None
     dry_run: bool = False
     failed: list[str] = field(default_factory=list)
+    provenance_ids: dict[int, int] = field(default_factory=dict)
+    status_maps: dict[int, ResolvedStatusMap] = field(default_factory=dict)
 
     @property
     def reloading(self) -> bool:
         return self.reload_from is not None or self.reload_to is not None
+
+    def provenance_id(
+        self, client: DateaubaseClient, variable: config.BaseVariable, label: str
+    ) -> int:
+        key = id(variable)
+        if key not in self.provenance_ids:
+            try:
+                prov_id, warning = client.resolve_data_provenance(variable.data_provenance)
+            except ConfigValidationError as exc:
+                raise ConfigValidationError(f"{label}: {exc}") from exc
+            if warning:
+                _warn(label, warning)
+            self.provenance_ids[key] = prov_id
+        return self.provenance_ids[key]
+
+    def resolved_status_map(self, status_map: config.StatusMap | None) -> ResolvedStatusMap | None:
+        if status_map is None:
+            return None
+        return self.status_maps[id(status_map)]
 
     def window(self, client: DateaubaseClient, channel_id: int) -> Window:
         """The instants this run may send for a channel.
@@ -348,6 +383,60 @@ class _Run:
             self.fail(label, error)
 
 
+def _resolve_status_map(
+    client: DateaubaseClient,
+    status_map: config.StatusMap,
+    source_name: str,
+) -> ResolvedStatusMap:
+    """Resolve every quality code name (or legacy numeric ID) in a StatusMap."""
+    resolved_map: dict[str, int | None] = {}
+    for status_key, code_ref in status_map.map.items():
+        field_label = f"{source_name} (status_map.map[{status_key!r}])"
+        try:
+            code_id, warning = client.resolve_quality_code(code_ref)
+        except ConfigValidationError as exc:
+            raise ConfigValidationError(f"{field_label}: {exc}") from exc
+        if warning:
+            _warn(field_label, warning)
+        resolved_map[status_key] = code_id
+    default_label = f"{source_name} (status_map.default_quality_code)"
+    try:
+        default_id, default_warning = client.resolve_quality_code(status_map.default_quality_code)
+    except ConfigValidationError as exc:
+        raise ConfigValidationError(f"{default_label}: {exc}") from exc
+    if default_warning:
+        _warn(default_label, default_warning)
+    return ResolvedStatusMap(
+        column=status_map.column,
+        map=resolved_map,
+        default_quality_code=default_id,
+    )
+
+
+def _preflight(client: DateaubaseClient, settings: config.Config, run: _Run) -> None:
+    """Validate and resolve every configured name against the API before any loading."""
+    all_sources: list = (
+        list(settings.file_configs)
+        + list(settings.tsdb_configs)
+        + list(settings.scada_sql_configs)
+        + list(settings.vector_file_configs)
+        + list(settings.image_folder_configs)
+        + list(settings.matrix_file_configs)
+    )
+    for src in all_sources:
+        file_structure = getattr(src, "file_structure", None)
+        status_map = getattr(file_structure, "status_map", None)
+        if status_map is not None:
+            run.status_maps[id(status_map)] = _resolve_status_map(client, status_map, src.name)
+        for variable in src.variables:
+            label = f"{src.name}/{variable.name}"
+            client.validate_parameter_unit_pair(
+                parameter_name=variable.parameter_name,
+                unit_name=variable.destination_unit_name,
+            )
+            run.provenance_id(client, variable, label)
+
+
 def _resolve_channel(
     client: DateaubaseClient,
     run: _Run,
@@ -357,6 +446,7 @@ def _resolve_channel(
     value_type_id: int = 1,
 ) -> int:
     """The channel a variable loads into, created if it does not exist."""
+    provenance_id = run.provenance_id(client, variable, label)
     if source_cfg.mode == "tagged":
         channel_id, warnings = client.resolve_channel(
             das_name=source_cfg.das_name,
@@ -365,7 +455,7 @@ def _resolve_channel(
             parent_tag=variable.parent_tag,
             parameter_name=variable.parameter_name,
             unit_name=variable.destination_unit_name,
-            data_provenance_id=variable.data_provenance_id,
+            data_provenance_id=provenance_id,
             value_type_id=value_type_id,
             signal_interface_name=source_cfg.signal_interface_name,
         )
@@ -375,7 +465,7 @@ def _resolve_channel(
             equipment_name=variable.equipment_name,
             parameter_name=variable.parameter_name,
             unit_name=variable.destination_unit_name,
-            data_provenance_id=variable.data_provenance_id,
+            data_provenance_id=provenance_id,
             value_type_id=value_type_id,
             signal_interface_name=source_cfg.signal_interface_name,
             wiring_valid_from=run.wiring_valid_from,
@@ -408,7 +498,7 @@ def _send_values(
         equipment_name=None if tagged else variable.equipment_name,
         parameter_name=variable.parameter_name,
         unit_name=variable.destination_unit_name,
-        data_provenance_id=variable.data_provenance_id,
+        data_provenance_id=run.provenance_id(client, variable, label),
         payload=payload,
         label=label,
         dry_run=run.dry_run,
@@ -461,37 +551,30 @@ def main(
     _max_seconds = float(os.environ.get("IMPORTER_MAX_SECONDS", "0") or 0)
     _DEADLINE = (time.monotonic() + _max_seconds) if _max_seconds > 0 and not run.reloading else None
 
-    # Pre-flight: validate every (parameter_name, destination_unit_name) pair before
-    # any data is ingested. Raises ConfigValidationError on first invalid pair.
-    with DateaubaseClient(api_conf.api_url, token=api_token) as preflight_client:
-        all_sources: list = (
-            list(settings.file_configs)
-            + list(settings.tsdb_configs)
-            + list(settings.scada_sql_configs)
-            + list(settings.vector_file_configs)
-            + list(settings.image_folder_configs)
-        )
-        for src in all_sources:
-            for variable in src.variables:
-                preflight_client.validate_parameter_unit_pair(
-                    parameter_name=variable.parameter_name,
-                    unit_name=variable.destination_unit_name,
-                )
-
     with DateaubaseClient(api_conf.api_url, token=api_token) as client:
+        # Pre-flight: validate every (parameter, unit) pair and resolve every
+        # data provenance and quality code name before anything is loaded.
+        _preflight(client, settings, run)
+
         # ------------------------------------------------------------------
         # File-based sources
         # ------------------------------------------------------------------
         for file_cfg in settings.file_configs:
             file_structure = file_cfg.file_structure
             file_reader_class = get_file_reader(file_cfg.file_reader_type or file_cfg.name)
+            resolved_status_map = run.resolved_status_map(file_structure.status_map)
 
             for variable in file_cfg.variables:
                 label = f"{file_cfg.name}/{variable.name}"
 
                 if dry_run:
                     _print_dry_run(
-                        client, label, file_cfg, variable, f"load from {variable.directory_path!r}"
+                        client,
+                        run,
+                        label,
+                        file_cfg,
+                        variable,
+                        f"load from {variable.directory_path!r}",
                     )
                     continue
 
@@ -503,6 +586,7 @@ def main(
                         file_reader_class,
                         run.window(client, channel_id),
                         skip_stale=not run.reloading,
+                        status_map=resolved_status_map,
                     )
                     _send_values(client, run, file_cfg, variable, label, data)
 
@@ -517,7 +601,12 @@ def main(
 
                 if dry_run:
                     _print_dry_run(
-                        client, label, tsdb_cfg, variable, f"load from {variable.directory_path!r}"
+                        client,
+                        run,
+                        label,
+                        tsdb_cfg,
+                        variable,
+                        f"load from {variable.directory_path!r}",
                     )
                     continue
 
@@ -549,7 +638,7 @@ def main(
                 label = f"{scada_cfg.name}/{variable.name}"
 
                 if dry_run:
-                    _print_dry_run(client, label, scada_cfg, variable, "query SCADA SQL")
+                    _print_dry_run(client, run, label, scada_cfg, variable, "query SCADA SQL")
                     continue
 
                 with run.variable(label):
@@ -604,6 +693,7 @@ def _ingest_vector_source(
                 )
             _print_dry_run(
                 client,
+                run,
                 label,
                 vec_cfg,
                 variable,
@@ -680,12 +770,13 @@ def _ingest_vector_variable(
     files = [SpectroFile(fp, vec_cfg.file_structure) for fp in filepaths]
     ordered = _in_time_order(files, lambda file: file.get_first_date())
 
+    resolved_status_map = run.resolved_status_map(vec_cfg.file_structure.status_map)
     batches, unread_from = _read_until_budget(
         ordered,
         lambda file: file.observations(
             window,
             bins=variable.axis.bins,
-            status_map=vec_cfg.file_structure.status_map,
+            status_map=resolved_status_map,
         ),
         lambda batches, cutoff: sum(
             1 for batch in batches for observation in batch if _when(observation) < cutoff
@@ -704,6 +795,7 @@ def _ingest_vector_variable(
 
     deduped = _distinct_observations(all_observations, label)
 
+    provenance_id = run.provenance_id(client, variable, label)
     total_written = 0
     final_channel_id = None
     for i in range(0, len(deduped), _VECTOR_CHUNK_SIZE):
@@ -716,7 +808,7 @@ def _ingest_vector_variable(
                 parameter_name=variable.parameter_name,
                 unit_name=variable.destination_unit_name,
                 binning_axis_id=axis_id,
-                data_provenance_id=variable.data_provenance_id,
+                data_provenance_id=provenance_id,
                 observations=chunk,
                 signal_interface_name=vec_cfg.signal_interface_name,
             )
@@ -727,7 +819,7 @@ def _ingest_vector_variable(
                 parameter_name=variable.parameter_name,
                 unit_name=variable.destination_unit_name,
                 binning_axis_id=axis_id,
-                data_provenance_id=variable.data_provenance_id,
+                data_provenance_id=provenance_id,
                 observations=chunk,
                 signal_interface_name=vec_cfg.signal_interface_name,
             )
@@ -750,6 +842,7 @@ def _ingest_image_source(
         if run.dry_run:
             _print_dry_run(
                 client,
+                run,
                 label,
                 img_cfg,
                 variable,
@@ -794,6 +887,7 @@ def _ingest_image_variable(
         dated.append((ts_utc, fp))
 
     # 4. Send them oldest first, so a failure leaves only older images stored
+    provenance_id = run.provenance_id(client, variable, label)
     sent = 0
     for ts_utc, fp in sorted(dated):
         if not window.contains(ts_utc):
@@ -806,7 +900,7 @@ def _ingest_image_variable(
             parameter_name=variable.parameter_name,
             unit_name=variable.destination_unit_name,
             timestamp=ts_utc.isoformat(),
-            data_provenance_id=variable.data_provenance_id,
+            data_provenance_id=provenance_id,
             image_path=fp,
             signal_interface_name=img_cfg.signal_interface_name,
         )

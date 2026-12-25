@@ -152,6 +152,7 @@ def test_a_vector_source_sends_its_parent_tag(tmp_path):
         }],
     })
     client = MagicMock()
+    client.resolve_data_provenance.return_value = (1, None)
     client.resolve_binning_axis.return_value = (5, False, [])
     client.resolve_channel.return_value = (42, [])
     client.get_last_timestamp.return_value = None
