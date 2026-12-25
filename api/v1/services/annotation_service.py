@@ -9,6 +9,7 @@ from ..errors import EntityNotFoundError, ValidationError
 from ..repositories import (
     annotation_repository,
     channel_repository,
+    event_repository,
     ingestion_repository,
 )
 from ..repositories.audit_repository import AuditRepository, audit_actor_kwargs
@@ -29,6 +30,14 @@ def _resolve_annotation_type(conn: Connection, annotation_type: str | int) -> di
     if at is None:
         raise EntityNotFoundError(f"AnnotationKind '{annotation_type}' not found.")
     return at
+
+
+def _require_event(conn: Connection, event_id: int) -> dict:
+    """Resolve an Event in the active organization or raise 404."""
+    event = event_repository.get_event_by_id(conn, event_id)
+    if event is None:
+        raise EntityNotFoundError(f"Event {event_id} not found.")
+    return event
 
 
 def _assert_pin_in_anchor(
@@ -144,6 +153,8 @@ def create_annotation(
     anchor = {"kind": "channel", "id": channel_id}
     if data.observation_id is not None:
         _assert_pin_in_anchor(conn, data.observation_id, channel_id)
+    if data.event_id is not None:
+        _require_event(conn, data.event_id)
 
     created = annotation_repository.create_annotation(
         conn,
@@ -221,6 +232,8 @@ def create_annotation_for_series(
     anchor = {"kind": "series", "id": series_id}
     if data.observation_id is not None:
         _assert_pin_in_anchor(conn, data.observation_id, series_id)
+    if data.event_id is not None:
+        _require_event(conn, data.event_id)
 
     created = annotation_repository.create_annotation(
         conn,
@@ -263,12 +276,15 @@ def update_annotation(
     if existing is None:
         raise EntityNotFoundError(f"Annotation {annotation_id} not found.")
 
+    fields = data.model_fields_set
     annotation_kind_id: int | None = None
     if data.annotation_type is not None:
         at = _resolve_annotation_type(conn, data.annotation_type)
         annotation_kind_id = at["annotation_kind_id"]
+    if "event_id" in fields and data.event_id is not None:
+        _require_event(conn, data.event_id)
 
-    changed_fields = sorted(data.model_dump(exclude_unset=True).keys())
+    changed_fields = sorted(fields)
     updated = annotation_repository.update_annotation(
         conn,
         annotation_id,
@@ -277,6 +293,10 @@ def update_annotation(
         end_time=data.end_time,
         title=data.title,
         comment=data.comment,
+        event_id=data.event_id,
+        update_event_id="event_id" in fields,
+        update_title="title" in fields,
+        update_comment="comment" in fields,
     )
     if updated is None:
         raise EntityNotFoundError(f"Annotation {annotation_id} not found after update.")

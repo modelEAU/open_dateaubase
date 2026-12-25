@@ -955,21 +955,56 @@ def _stats_by_source(
     return (min_ts, max_ts, row[2] or 0)
 
 
+def _latest_scalar_value_by_source(
+    conn: Connection,
+    source_join: str,
+    source_where: str,
+    params: list,
+) -> float | None:
+    cursor = conn.cursor()
+    cursor.execute(
+        f"""
+        SELECT v.[Value]
+        FROM [dbo].[Value] v
+        JOIN [dbo].[Observation] o ON o.[Observation_ID] = v.[Observation_ID]
+        {source_join}
+        WHERE {source_where}
+        ORDER BY o.[Timestamp] DESC, o.[Observation_ID] DESC
+        OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY
+        """,
+        *params,
+    )
+    row = cursor.fetchone()
+    if not row or row[0] is None:
+        return None
+    try:
+        return float(row[0])
+    except (TypeError, ValueError):
+        return None
+
+
 def get_channel_stats(
     conn: Connection,
     channel_id: int,
     value_kind_id: int,
 ) -> dict:
-    """Return min/max timestamp and observation count for a channel without loading data."""
+    """Return min/max timestamp, observation count, and latest scalar value for a channel."""
     join, where, params = _channel_source(channel_id)
     min_ts, max_ts, count = _stats_by_source(
         conn, value_kind_id, join, where, params
+    )
+    vt = value_kind_id if value_kind_id in _STATS_TABLE else _VALUE_TYPE_SCALAR
+    latest_value = (
+        _latest_scalar_value_by_source(conn, join, where, params)
+        if vt == _VALUE_TYPE_SCALAR and count > 0
+        else None
     )
     return {
         "channel_id": channel_id,
         "min_timestamp": min_ts,
         "max_timestamp": max_ts,
         "row_count": count,
+        "latest_value": latest_value,
     }
 
 
@@ -978,16 +1013,23 @@ def get_analysis_series_stats(
     analysis_series_id: int,
     value_kind_id: int,
 ) -> dict:
-    """min/max sample-collection time + measurement count for a lab series."""
+    """min/max sample-collection time, measurement count, and latest scalar value for a lab series."""
     join, where, params = _analysis_series_source(analysis_series_id)
     min_ts, max_ts, count = _stats_by_source(
         conn, value_kind_id, join, where, params
+    )
+    vt = value_kind_id if value_kind_id in _STATS_TABLE else _VALUE_TYPE_SCALAR
+    latest_value = (
+        _latest_scalar_value_by_source(conn, join, where, params)
+        if vt == _VALUE_TYPE_SCALAR and count > 0
+        else None
     )
     return {
         "analysis_series_id": analysis_series_id,
         "min_timestamp": min_ts,
         "max_timestamp": max_ts,
         "row_count": count,
+        "latest_value": latest_value,
     }
 
 

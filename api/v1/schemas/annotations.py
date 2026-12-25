@@ -89,6 +89,7 @@ class AnnotationUpdate(BaseModel):
     end_time: Optional[UtcDatetime] = None
     title: Optional[str] = Field(default=None, max_length=200)
     comment: Optional[str] = None
+    event_id: Optional[int] = None
 
     @field_validator("end_time")
     @classmethod

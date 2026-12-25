@@ -466,6 +466,10 @@ def update_annotation(
     end_time: datetime | None,
     title: str | None,
     comment: str | None,
+    event_id: int | None = None,
+    update_event_id: bool = False,
+    update_title: bool = False,
+    update_comment: bool = False,
 ) -> dict | None:
     set_parts = [f"[ModifiedDateTime] = {conn.now_utc}"]
     params: list = []
@@ -479,12 +483,15 @@ def update_annotation(
     if end_time is not None:
         set_parts.append("[EndTime] = ?")
         params.append(to_utc_naive(end_time))
-    if title is not None:
+    if update_title or title is not None:
         set_parts.append("[Title] = ?")
         params.append(title)
-    if comment is not None:
+    if update_comment or comment is not None:
         set_parts.append("[Comment] = ?")
         params.append(comment)
+    if update_event_id or event_id is not None:
+        set_parts.append("[Event_ID] = ?")
+        params.append(event_id)
 
     params.append(annotation_id)
     cursor = conn.cursor()
