@@ -13,7 +13,7 @@ view:
     empty.
   columns:
     - name: Observation_ID
-      sql_data_type: INT
+      sql_data_type: BIGINT
       description: "Observation the value belongs to"
     - name: AxisRole
       sql_data_type: INT
