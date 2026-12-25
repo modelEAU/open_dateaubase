@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Callable
+from typing import Any
 
 import folium
 import pandas as pd
@@ -35,7 +37,6 @@ from app.components.problems import explain
 from app.components.schema_registry import describe, max_length
 from app.components.sheet_block import decode_text
 from app.components.wizard_helpers import (
-    cell,
     clear_wizard,
     edit_rows,
     nav,
@@ -326,52 +327,70 @@ def _unit_labels(unit_rows: list[dict]) -> dict[int, str]:
     return labels
 
 
-def _removed_units(sl_rows: list[dict], units: dict[int, str]) -> list[int]:
-    """The units sampling locations still name that are no longer in the list."""
-    named = {cell(r.get("Process Unit")) for r in sl_rows} - {None}
-    return sorted(named - units.keys())
+def _unit_problem(row: dict, unit_rows: list[dict]) -> str | None:
+    """Why a sampling location's process unit cannot be used, or ``None`` when it can."""
+    unit = row["Process Unit"]
+    if unit is None:
+        return None
+    if isinstance(unit, int) and any(r["uid"] == unit for r in unit_rows):
+        return None
+    if isinstance(unit, int) or unit == _REMOVED_UNIT:
+        return "its process unit was removed. Choose a process unit again."
+    return f"“{unit}” is not one of this site's process units. Choose one from the list."
 
 
 def _step_sampling_locations(_lookups: dict) -> None:
     # Only process units created earlier in this wizard — this site doesn't
     # exist yet, so no other site's process units apply.
-    units = _unit_labels(st.session_state.get(f"{_WIZ}_pu_rows") or [])
+    unit_rows = st.session_state.get(f"{_WIZ}_pu_rows") or []
+    units = _unit_labels(unit_rows)
 
     st.info(
         "Add sampling locations at this site (optional — click Next to skip). "
         "Paste rows from a spreadsheet, or add/remove them below."
     )
+    st.caption(
+        "Choose a process unit from the list, or paste it exactly as the list shows it, for example "
+        "“1. Tank (T-1)”. The grid drops any other text and leaves the cell empty, which files the "
+        "location with no process unit."
+    )
+
+    def show(column: str, value: Any) -> Any:
+        if column == "Process Unit" and isinstance(value, int):
+            return units.get(value, _REMOVED_UNIT)
+        return value
+
+    by_label = {label: uid for uid, label in units.items()}
+
+    def read(column: str, text: Any) -> Any:
+        return by_label.get(text, text) if column == "Process Unit" else text
 
     def columns(seed: pd.DataFrame) -> dict:
-        gone = _removed_units(seed.to_dict("records"), units)
+        # What the seed holds beyond the units' labels (a removed unit, a text that fits none) stays choosable.
+        extra = [v for v in dict.fromkeys(seed["Process Unit"].dropna()) if v not in units.values()]
         return {
             "Name": st.column_config.TextColumn("Name *", help=describe("SamplingPoint", "sampling_point")),
             "Description": st.column_config.TextColumn("Description", help=describe("SamplingPoint", "description")),
             "Process Unit": st.column_config.SelectboxColumn(
                 "Process Unit",
-                options=[*units, *gone],
-                format_func=lambda uid: units.get(int(uid), _REMOVED_UNIT),
+                options=[*units.values(), *extra],
                 help=describe("SamplingPoint", "process_unit_id"),
             ),
         }
 
-    rows = edit_rows(_WIZ, "sl", _SL_COLUMNS, columns)
-    for row in rows:
-        if row["Process Unit"] is not None and row["Process Unit"] not in units:
-            st.warning(
-                f"“{row['Name'] or 'A sampling location'}” was placed in a process unit that has since "
-                "been removed. Choose a process unit again, or clear the cell."
-            )
+    rows = edit_rows(_WIZ, "sl", _SL_COLUMNS, columns, show=show, read=read)
+    problems = [(i, row, _unit_problem(row, unit_rows)) for i, row in enumerate(rows, start=1)]
+    for _, row, problem in problems:
+        if problem:
+            st.warning(f"“{row['Name'] or 'A sampling location'}”: {problem}")
 
     def on_next() -> list[str]:
         errors: list[str] = []
-        for i, row in enumerate(rows, start=1):
+        for i, row, problem in problems:
             if not row["Name"]:
                 errors.append(f"Sampling Location row {i}: name is required.")
-            if row["Process Unit"] is not None and row["Process Unit"] not in units:
-                errors.append(
-                    f"Sampling Location row {i}: its process unit was removed. Choose a process unit again."
-                )
+            if problem:
+                errors.append(f"Sampling Location row {i}: {problem}")
         return errors
 
     nav(
@@ -424,8 +443,9 @@ def _step_review(lookups: dict) -> None:
     if sl_rows:
         st.markdown("### Sampling Locations")
         for row in sl_rows:
-            unit = units.get(row["Process Unit"], _REMOVED_UNIT) if row["Process Unit"] is not None else NONE_LABEL
-            st.write(f"- **{row['Name']}** → process unit: {unit}")
+            unit = row["Process Unit"]
+            shown = NONE_LABEL if unit is None else units.get(unit, _REMOVED_UNIT) if isinstance(unit, int) else unit
+            st.write(f"- **{row['Name']}** → process unit: {shown}")
 
     for line in _left_behind(pu_rows, sl_rows):
         st.info(line)
@@ -470,9 +490,17 @@ def _step_summary(_lookups: dict) -> None:
 
 _MADE = f"{_WIZ}_made"
 _TITLES = {"watershed": "Watershed", "site": "Site", "unit": "Process unit", "point": "Sampling location"}
-_SITE_FIELDS = ("name", "site_kind_id", "description", "lat_wgs84", "long_wgs84", "city", "province", "country")
+_SITE_FIELDS = (
+    "name", "site_kind_id", "watershed_id", "description", "lat_wgs84", "long_wgs84", "city", "province", "country",
+)
 _WATERSHED_FIELDS = (
     "name", "description", "surface_area", "concentration_time", "impervious_surface", "geometry_geojson",
+)
+# Real numbers are stored in single precision, so a figure read back differs from the one sent in its last digits.
+_SINGLE_PRECISION = 1e-6
+_TAG_SWAP_HINT = (
+    " If you swapped the tags of two units, give one of them a temporary tag, confirm, "
+    "then put the final tags and confirm again."
 )
 
 
@@ -481,10 +509,10 @@ def _made() -> dict:
 
     Each entry keeps the record's id, a label, and the payload last sent for it,
     so a second attempt reuses the record, sends what changed since, and creates
-    only what is missing. ``doubt`` holds the entries whose creation went
-    unanswered.
+    only what is missing. ``doubt`` maps the entries whose creation went unanswered
+    to the payload that was sent.
     """
-    return st.session_state.setdefault(_MADE, {"watershed": {}, "site": {}, "unit": {}, "point": {}, "doubt": set()})
+    return st.session_state.setdefault(_MADE, {"watershed": {}, "site": {}, "unit": {}, "point": {}, "doubt": {}})
 
 
 def _made_any() -> bool:
@@ -519,6 +547,17 @@ def _in_doubt(exc: APIError) -> bool:
     return exc.status_code == 504 or "may have been saved" in exc.message
 
 
+def _same_value(sent: object, found: object) -> bool:
+    numbers = (int, float)
+    if isinstance(sent, numbers) and isinstance(found, numbers):
+        return math.isclose(sent, found, rel_tol=_SINGLE_PRECISION)
+    return sent == found
+
+
+def _same(payload: dict, found: dict, fields: tuple[str, ...]) -> bool:
+    return all(_same_value(payload.get(f), found.get(f)) for f in fields)
+
+
 def _file(
     kind: str,
     uid: int,
@@ -533,34 +572,44 @@ def _file(
 
     A record made earlier is reused, and updated when its entry changed since.
     One whose creation went unanswered is first looked for by its unique key and
-    taken as its own only when every field matches; otherwise creating it reports
-    that it already exists.
+    taken as its own only when every field matches what was sent then; it is then
+    updated to the entry as it stands. When it is not there, or is someone else's
+    record, the entry is created, and creating reports that it already exists.
     """
     made = _made()
     done = made[kind].get(uid)
+    if done is None and (kind, uid) in made["doubt"]:
+        sent = made["doubt"][(kind, uid)]
+        found = find(sent)
+        del made["doubt"][(kind, uid)]
+        if found is not None:
+            done = made[kind][uid] = {"id": found, "sent": sent, "label": label}
     if done is not None:
         if done["sent"] != payload:
             update(done["id"], payload)
             done["sent"] = payload
         done["label"] = label
         return done["id"]
-    record_id = None
-    if (kind, uid) in made["doubt"]:
-        made["doubt"].discard((kind, uid))
-        record_id = find(payload)
-    if record_id is None:
-        try:
-            record_id = create(payload)
-        except APIError as exc:
-            if _in_doubt(exc):
-                made["doubt"].add((kind, uid))
-            raise
+    try:
+        record_id = create(payload)
+    except APIError as exc:
+        if _in_doubt(exc):
+            made["doubt"][(kind, uid)] = payload
+        raise
     made[kind][uid] = {"id": record_id, "sent": payload, "label": label}
     return record_id
 
 
-def _same(payload: dict, found: dict, fields: tuple[str, ...]) -> bool:
-    return all(found.get(f) == payload.get(f) for f in fields)
+def _report(kind: str, uid: int, what: str, exc: APIError, *, hint: str = "") -> str:
+    """One plain message for a record that could not be made or brought up to date."""
+    made = _made()
+    if (kind, uid) in made["doubt"]:
+        return (
+            f"{what}: no answer came back, so it may have been saved. Press Confirm again: "
+            "it is looked for first and will not be created twice."
+        )
+    done = uid in made[kind]
+    return f"{what}: {explain(exc, action='updated' if done else 'created')}{hint if done and exc.status_code == 409 else ''}"
 
 
 def _find_watershed(payload: dict) -> int | None:
@@ -575,31 +624,32 @@ def _find_watershed(payload: dict) -> int | None:
 
 
 def _find_site(payload: dict) -> int | None:
-    page_size, number = 100, 1
-    while True:
-        items = list_sites(page=number, page_size=page_size).get("items", [])
-        for site in items:
-            if site["name"] == payload["name"]:
-                return site["id"] if _same(payload, site, _SITE_FIELDS) else None
-        if len(items) < page_size:
-            return None
-        number += 1
+    return next(
+        (s["id"] for s in list_sites() if s["name"] == payload["name"] and _same(payload, s, _SITE_FIELDS)),
+        None,
+    )
 
 
 def _find_unit(payload: dict) -> int | None:
-    for unit in list_process_units(site_id=payload["site_id"]):
-        if unit["tag"] == payload["tag"]:
-            same = _same(payload, unit, ("name", "process_unit_kind_id"))
-            return unit["id"] if same else None
-    return None
+    return next(
+        (
+            u["id"]
+            for u in list_process_units(site_id=payload["site_id"])
+            if u["tag"] == payload["tag"] and _same(payload, u, ("name", "process_unit_kind_id"))
+        ),
+        None,
+    )
 
 
 def _find_point(site_id: int, payload: dict) -> int | None:
-    for point in list_site_sampling_locations(site_id):
-        if point["name"] == payload["name"]:
-            same = _same(payload, point, ("description", "process_unit_id"))
-            return point["id"] if same else None
-    return None
+    return next(
+        (
+            p["id"]
+            for p in list_site_sampling_locations(site_id)
+            if p["name"] == payload["name"] and _same(payload, p, ("description", "process_unit_id"))
+        ),
+        None,
+    )
 
 
 def _execute_creates(lookups: dict) -> list[str]:
@@ -641,7 +691,7 @@ def _execute_creates(lookups: dict) -> list[str]:
                 find=_find_watershed,
             )
         except APIError as e:
-            return [f"Watershed: {explain(e, action='created')}"]
+            return [_report("watershed", 0, "Watershed", e)]
     elif ws_mode == "Select existing":
         ws_label = st.session_state.get(f"{_WIZ}_ws_select") or None
         if ws_label and ws_label != NONE_LABEL:
@@ -675,7 +725,7 @@ def _execute_creates(lookups: dict) -> list[str]:
             find=_find_site,
         )
     except APIError as e:
-        return [f"Site: {explain(e, action='created')}"]
+        return [_report("site", 0, "Site", e)]
 
     # 3. Create process units; a row that fails does not hold back the others.
     pu_rows = st.session_state.get(f"{_WIZ}_pu_rows") or []
@@ -697,15 +747,15 @@ def _execute_creates(lookups: dict) -> list[str]:
                 find=_find_unit,
             )
         except APIError as e:
-            errors.append(f"Process unit '{row['Name']}': {explain(e, action='created')}")
+            errors.append(_report("unit", row["uid"], f"Process unit '{row['Name']}'", e, hint=_TAG_SWAP_HINT))
 
     # 4. Create sampling locations, each in the unit its row names.
     unit_names = {row["uid"]: row["Name"] for row in pu_rows}
     for row in st.session_state.get(f"{_WIZ}_sl_rows") or []:
-        unit_uid = row["Process Unit"]
-        if unit_uid is not None and unit_uid not in unit_names:
-            errors.append(f"Sampling location '{row['Name']}': its process unit was removed. Choose one again.")
+        if problem := _unit_problem(row, pu_rows):
+            errors.append(f"Sampling location '{row['Name']}': {problem}")
             continue
+        unit_uid = row["Process Unit"]
         if unit_uid is not None and unit_uid not in unit_ids:
             errors.append(
                 f"Sampling location '{row['Name']}': waits for process unit '{unit_names[unit_uid]}', "
@@ -727,7 +777,7 @@ def _execute_creates(lookups: dict) -> list[str]:
                 find=lambda p: _find_point(site_id, p),
             )
         except APIError as e:
-            errors.append(f"Sampling location '{row['Name']}': {explain(e, action='created')}")
+            errors.append(_report("point", row["uid"], f"Sampling location '{row['Name']}'", e))
 
     return errors
 

@@ -59,5 +59,6 @@ if "synthetic_ready" not in st.session_state:  # a new browser session starts wi
 _install()
 runpy.run_path(str(Path(_root) / "app" / "pages" / "site_wizard.py"), run_name="__page__")
 _held = {k: st.session_state.get(f"site_wiz_{k}_rows", []) for k in ("pu", "sl")}
-st.html(f'<pre id="rows">{html.escape(json.dumps(_held))}</pre>')
-st.html(f'<pre id="sent">{html.escape(json.dumps(_sent()))}</pre>')
+_WRAP = "white-space: pre-wrap; overflow-wrap: anywhere; font-size: 6px"  # long lines must not widen the page
+st.html(f'<pre id="rows" style="{_WRAP}">{html.escape(json.dumps(_held))}</pre>')
+st.html(f'<pre id="sent" style="{_WRAP}">{html.escape(json.dumps(_sent()))}</pre>')

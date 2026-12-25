@@ -38,6 +38,9 @@ def edit_rows(
     name: str,
     columns: Sequence[str],
     column_config: Callable[[pd.DataFrame], Mapping[str, Any]],
+    *,
+    show: Callable[[str, Any], Any] | None = None,
+    read: Callable[[str, Any], Any] | None = None,
 ) -> list[dict]:
     """Draw a grid of rows to type or paste into, and return its rows in order.
 
@@ -51,8 +54,15 @@ def edit_rows(
     ``{wiz_id}_{name}_rows``. The seed is rebuilt from those rows when the grid
     is drawn again after another step. ``column_config`` receives the seed and
     returns the grid's column settings.
+
+    A column may hold something other than what it displays: ``show(column,
+    value)`` turns a kept value into the cell text when the seed is built, and
+    ``read(column, text)`` turns a cell's text, already blank-cleaned, back into
+    the value kept.
     """
     base = f"{wiz_id}_{name}"
+    shown = show or (lambda _column, value: value)
+    kept = read or (lambda _column, text: text)
     rows_key, seed_key, editor_key = f"{base}_rows", f"{base}_seed", f"{base}_editor"
     seed_uids_key, next_key = f"{base}_seed_uids", f"{base}_next"
     if editor_key not in st.session_state:
@@ -60,7 +70,7 @@ def edit_rows(
         st.session_state[next_key] = max([st.session_state.get(next_key, 0), *(r["uid"] + 1 for r in stored)])
         st.session_state[seed_uids_key] = [r["uid"] for r in stored]
         st.session_state[seed_key] = pd.DataFrame(
-            [{c: r.get(c) for c in columns} for r in stored], columns=pd.Index(list(columns))
+            [{c: shown(c, r.get(c)) for c in columns} for r in stored], columns=pd.Index(list(columns))
         ).astype(object)
     seed: pd.DataFrame = st.session_state[seed_key]
     seed_uids: list[int] = st.session_state[seed_uids_key]
@@ -78,7 +88,7 @@ def edit_rows(
     next_uid = st.session_state[next_key]
     rows: list[dict] = []
     for label, record in zip(edited.index, edited.to_dict("records"), strict=True):
-        values = {c: cell(record.get(c)) for c in columns}
+        values = {c: kept(c, cell(record.get(c))) for c in columns}
         if all(v is None for v in values.values()):
             continue
         if label in seed.index and label not in removed:

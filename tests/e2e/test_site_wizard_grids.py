@@ -74,14 +74,24 @@ class Wizard:
             self.page.get_by_role("button", name="Add row").click()
             self.idle()
 
-    def edit(self, grid: str, row: int, column: int, text: str, held: dict) -> None:
-        """Type ``text`` into a cell and wait until the page holds it."""
+    def cell(self, row: int, column: int) -> tuple[float, float]:
+        """Where a cell of the grid on screen is, in page coordinates (the grid is drawn on a canvas)."""
         box = self.page.locator("[data-testid=stDataFrame]").first.bounding_box()
         assert box is not None
-        x = box["x"] + box["width"] * (0.22, 0.53, 0.85)[column]
-        y = box["y"] + 35 + 33 * row + 17
-        self.page.wait_for_timeout(300)  # the grid is drawn on a canvas that settles after a run
-        self.page.mouse.dblclick(x, y)
+        self.page.wait_for_timeout(300)  # the canvas settles after a run
+        return box["x"] + box["width"] * (0.22, 0.53, 0.85)[column], box["y"] + 35 + 33 * row + 17
+
+    def paste(self, row: int, column: int, text: str) -> None:
+        """Paste ``text`` (tab- and line-separated) into the grid from its cell ``row``, ``column``."""
+        self.page.mouse.click(*self.cell(row, column))
+        self.page.evaluate("text => navigator.clipboard.writeText(text)", text)
+        self.page.keyboard.press("ControlOrMeta+v")
+        self.page.wait_for_timeout(800)
+        self.idle()
+
+    def edit(self, grid: str, row: int, column: int, text: str, held: dict) -> None:
+        """Type ``text`` into a cell and wait until the page holds it."""
+        self.page.mouse.dblclick(*self.cell(row, column))
         self.page.locator("textarea.gdg-input").fill(text)
         self.page.keyboard.press("Tab")
         self.page.wait_for_function(
@@ -98,6 +108,7 @@ class Wizard:
 @pytest.fixture
 def wizard(page, server):
     page.set_default_timeout(15_000)
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
     w = Wizard(page, server)
     w.page.get_by_role("textbox", name="Site name *").fill("Plant")
     w.page.get_by_role("textbox", name="Site name *").press("Enter")
@@ -159,10 +170,7 @@ def test_a_point_keeps_its_unit_among_same_named_units_after_a_rename(wizard):
     wizard.next()
     wizard.add_rows(1)
     wizard.edit("sl", 0, 0, "Outlet", typed)
-    box = wizard.page.locator("[data-testid=stDataFrame]").first.bounding_box()
-    assert box is not None
-    x, y = box["x"] + box["width"] * 0.85, box["y"] + 35 + 17
-    wizard.page.wait_for_timeout(300)
+    x, y = wizard.cell(0, 2)
     wizard.page.mouse.click(x, y)  # select the cell, then open its list
     wizard.page.wait_for_timeout(700)
     wizard.page.mouse.click(x, y)
@@ -182,3 +190,30 @@ def test_a_point_keeps_its_unit_among_same_named_units_after_a_rename(wizard):
     (point,) = [c["payload"] for c in sent if c["call"] == "create_point"]
     assert [u["name"] for u in units] == ["Tank", "Settler"]
     assert point["process_unit_id"] == 102  # the second unit, renamed after it was chosen
+
+
+def test_a_pasted_unit_label_chooses_that_unit_and_other_text_is_not_filed_under_any(wizard):
+    typed: dict[str, list[str]] = {}
+    wizard.next()
+    wizard.add_rows(1)
+    wizard.paste(0, 0, "Tank\tT-1\nTank\tT-2\nMixer\tM-1")
+    wizard.next()
+    wizard.add_rows(1)
+    wizard.paste(
+        0, 0, "P1\tfirst\t1. Tank (T-1)\nP2\tsecond\t2. Tank (T-2)\nP3\tthird\t3. Mixer (M-1)\nP4\tfourth\tNowhere"
+    )
+    chosen = [r["Process Unit"] for r in wizard.held()["sl"]]
+    assert chosen == [0, 1, 2, None]  # the units' rows, and nothing for text that is not in the list
+
+    wizard.page.get_by_role("button", name="Back").click()
+    wizard.idle()
+    wizard.edit("pu", 1, 0, "Settler", typed)  # a unit renamed after the points were placed
+    wizard.next()
+    assert [r["Process Unit"] for r in wizard.held()["sl"]] == [0, 1, 2, None]
+    wizard.next()
+    wizard.page.get_by_role("button", name="Confirm & Create").click()
+    wizard.idle()
+    sent = wizard.sent()
+    unit_ids = {c["payload"]["tag"]: 101 + i for i, c in enumerate(x for x in sent if x["call"] == "create_unit")}
+    placed = {c["payload"]["name"]: c["payload"]["process_unit_id"] for c in sent if c["call"] == "create_point"}
+    assert placed == {"P1": unit_ids["T-1"], "P2": unit_ids["T-2"], "P3": unit_ids["M-1"], "P4": None}
