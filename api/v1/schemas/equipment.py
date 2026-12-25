@@ -21,7 +21,12 @@ class EquipmentOut(BaseModel):
 
 
 class SensorLastCalibrationOut(BaseModel):
-    """A sensor in use, with its most recent calibration; the calibration fields are null when none is recorded."""
+    """A sensor in use, with its most recent calibration; the calibration fields are null when none is recorded.
+
+    ``recorded_on_channel_*`` name the channel the calibration was recorded on, and are null when
+    it was recorded on the sensor itself. ``shared_connection_calibration`` is true when a more
+    recent calibration was recorded on a channel shared by several sensors and could not be tied to one.
+    """
 
     equipment_id: int
     identifier: str
@@ -34,7 +39,17 @@ class SensorLastCalibrationOut(BaseModel):
     last_calibration_at: UtcDatetimeOut | None
     performed_by_person_id: int | None
     performed_by_name: str | None
+    recorded_on_channel_id: int | None
+    recorded_on_channel_tag: str | None
+    shared_connection_calibration: bool
     age_days: int | None
+
+
+class SensorsLastCalibrationOut(BaseModel):
+    """The sensors in use, and how many installed equipment are left out for want of a recorded kind."""
+
+    sensors: list[SensorLastCalibrationOut]
+    unclassified_count: int
 
 
 class EquipmentEventOut(BaseModel):

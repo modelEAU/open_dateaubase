@@ -471,8 +471,8 @@ def list_equipment_lookup() -> list[dict]:
 
 def list_sensors_by_last_calibration(
     site_id: int | None = None, campaign_id: int | None = None
-) -> list[dict]:
-    """Sensors in use with their last calibration, longest without one first."""
+) -> dict:
+    """Sensors in use with their last calibration, longest without one first, and the count left out."""
     return _api.equipment.list_last_calibrations(site_id=site_id, campaign_id=campaign_id)
 
 

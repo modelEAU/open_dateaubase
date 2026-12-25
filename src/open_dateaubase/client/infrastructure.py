@@ -168,7 +168,7 @@ class EquipmentResource(_Resource):
 
     def list_last_calibrations(
         self, site_id: int | None = None, campaign_id: int | None = None
-    ) -> list[dict[str, Any]]:
+    ) -> dict[str, Any]:
         params = {k: v for k, v in {"site_id": site_id, "campaign_id": campaign_id}.items() if v is not None}
         return self._request("GET", "/equipment/last-calibrations", params=params or None)
 

@@ -38,7 +38,7 @@ from ..schemas.equipment import (
     EquipmentEventCreate,
     EquipmentEventOut,
     InstallationOut,
-    SensorLastCalibrationOut,
+    SensorsLastCalibrationOut,
 )
 from ..schemas.metadata import EquipmentEventKindIn
 
@@ -211,7 +211,7 @@ def remove_model_procedure(model_id: int, procedure_id: int, conn=Depends(get_db
 
 @router.get(
     "/last-calibrations",
-    response_model=list[SensorLastCalibrationOut],
+    response_model=SensorsLastCalibrationOut,
     summary="Sensors in use with the date of their last calibration, oldest first",
 )
 def list_sensors_by_last_calibration(
@@ -222,17 +222,24 @@ def list_sensors_by_last_calibration(
     """Every sensor in use with its most recent calibration, longest without one first.
 
     A sensor is in use when its equipment is active, its model is of the online
-    sensor kind and it is installed at a sampling point now. Offline analyzers,
-    samplers, other equipment, equipment of no recorded kind, sensors not
-    installed anywhere and decommissioned equipment are left out. Calibrations
-    recorded on the sensor and on its channels both count; a channel's
-    calibration counts for the sensor wired to it when the calibration took
-    place. Calibrations dated in the future are ignored. A sensor with none
-    recorded here comes first and has no calibration fields. `age_days` is the
-    time since the last calibration, with no interval or deadline implied.
+    sensor kind and it is installed at a sampling point now (the installation
+    has begun and not ended). Offline analyzers, samplers, other equipment,
+    sensors not installed anywhere and decommissioned equipment are left out;
+    `unclassified_count` says how many installed, active equipment are left out
+    because their model is missing or has no kind. Calibrations recorded on the
+    sensor and on its channels both count; a channel's calibration counts for
+    the sensor wired to it when the calibration took place, on the channel's
+    port when it has one. A channel with no port then and several sensors on its
+    interface counts for none of them; those sensors carry
+    `shared_connection_calibration` while such a calibration is more recent than
+    their last counted one. Calibrations dated in the future are ignored. A
+    sensor with none recorded here comes first and has no calibration fields.
+    `age_days` is the time since the last calibration, with no interval or
+    deadline implied.
     Narrow with `site_id` (sensor installed at a sampling point of that site)
     or `campaign_id` (equipment of the campaign, installed at one of its
-    sampling locations, or deployed under it).
+    sampling locations, deployed under it, or wired now to a channel the
+    campaign uses).
     """
     return calibration_repository.list_sensors_by_last_calibration(
         conn, now=datetime.now(timezone.utc), site_id=site_id, campaign_id=campaign_id

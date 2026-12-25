@@ -21,7 +21,8 @@ _NEVER = {
     "equipment_id": 1, "identifier": "NH4-A", "model_name": None, "sampling_point_id": 4,
     "sampling_point_name": "Inlet", "site_id": 2, "site_name": "Plant",
     "last_calibration_event_id": None, "last_calibration_at": None,
-    "performed_by_person_id": None, "performed_by_name": None, "age_days": None,
+    "performed_by_person_id": None, "performed_by_name": None, "recorded_on_channel_id": None,
+    "recorded_on_channel_tag": None, "shared_connection_calibration": False, "age_days": None,
 }
 _DONE = _NEVER | {
     "equipment_id": 2, "identifier": "NH4-B", "last_calibration_event_id": 9,
@@ -42,11 +43,12 @@ def client():
 
 
 def test_the_route_is_not_taken_for_an_equipment_id(client) -> None:
-    with patch(_REPO, return_value=[_NEVER, _DONE]) as listed:
+    with patch(_REPO, return_value={"sensors": [_NEVER, _DONE], "unclassified_count": 3}) as listed:
         response = client.get("/api/v1/equipment/last-calibrations")
 
     assert response.status_code == 200
-    never, done = response.json()
+    never, done = response.json()["sensors"]
+    assert response.json()["unclassified_count"] == 3
     assert never["last_calibration_at"] is None and never["age_days"] is None
     assert done["last_calibration_at"] == "2026-01-05T09:30:00Z" and done["performed_by_name"] == "Ada Lovelace"
     kwargs = listed.call_args.kwargs
@@ -55,8 +57,8 @@ def test_the_route_is_not_taken_for_an_equipment_id(client) -> None:
 
 
 def test_site_and_campaign_narrow_the_list(client) -> None:
-    with patch(_REPO, return_value=[]) as listed:
+    with patch(_REPO, return_value={"sensors": [], "unclassified_count": 0}) as listed:
         response = client.get("/api/v1/equipment/last-calibrations", params={"site_id": 7, "campaign_id": 5})
 
-    assert response.json() == []
+    assert response.json() == {"sensors": [], "unclassified_count": 0}
     assert (listed.call_args.kwargs["site_id"], listed.call_args.kwargs["campaign_id"]) == (7, 5)

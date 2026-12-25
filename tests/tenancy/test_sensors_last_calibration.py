@@ -136,10 +136,13 @@ class Plant:
         self.db.commit()
         return event["event_id"]
 
-    def listed(self, **narrow) -> list[dict]:
+    def result(self, **narrow) -> dict:
         return calibration_repository.list_sensors_by_last_calibration(
             self.db, now=NOW, **({"site_id": self.site} | narrow)
         )
+
+    def listed(self, **narrow) -> list[dict]:
+        return self.result(**narrow)["sensors"]
 
     def by_name(self, **narrow) -> dict[str, dict]:
         suffix = f"-{self.tag}"
@@ -281,7 +284,7 @@ def test_a_channel_on_its_own_port_counts_only_for_the_sensor_on_that_port(plant
     assert rows["on-b"]["last_calibration_at"] is None
 
 
-def test_an_event_on_the_sensor_and_on_its_channel_is_one_calibration(plant) -> None:
+def test_a_calibration_on_the_sensor_and_one_on_its_channel_at_the_same_moment_give_one_row(plant) -> None:
     sensor = plant.sensor("probe")
     plant.wire(sensor, _day(500))
     channel = plant.channel("nh4")
@@ -420,7 +423,7 @@ def test_another_organization_neither_sees_nor_counts_towards_the_list(db, plant
         their_sensor = theirs.sensor("theirs")
         theirs.calibrate(equipment=their_sensor, when=_day(1))
         their_rows = theirs.by_name()
-        seen_by_them = calibration_repository.list_sensors_by_last_calibration(db, now=NOW, site_id=plant.site)
+        seen_by_them = calibration_repository.list_sensors_by_last_calibration(db, now=NOW, site_id=plant.site)["sensors"]
     finally:
         db.execute("EXEC sp_set_session_context N'OrgId', 1")
         db.commit()
@@ -428,4 +431,161 @@ def test_another_organization_neither_sees_nor_counts_towards_the_list(db, plant
     assert set(their_rows) == {"theirs"} and their_rows["theirs"]["age_days"] == 1
     assert seen_by_them == []
     assert set(plant.by_name()) == {"mine"} and plant.by_name()["mine"]["age_days"] == 60
-    assert calibration_repository.list_sensors_by_last_calibration(db, now=NOW, site_id=theirs.site) == []
+    assert calibration_repository.list_sensors_by_last_calibration(db, now=NOW, site_id=theirs.site)["sensors"] == []
+
+
+def test_a_channel_with_no_port_and_one_sensor_on_its_interface_counts_for_that_sensor(plant) -> None:
+    sensor = plant.sensor("alone")
+    plant.wire(sensor, _day(500))
+    plant.calibrate(channel=plant.channel("nh4"), when=_day(9))
+
+    row = plant.by_name()["alone"]
+
+    assert (row["age_days"], row["shared_connection_calibration"]) == (9, False)
+
+
+def test_a_channel_with_no_port_and_several_sensors_on_its_interface_counts_for_none(plant) -> None:
+    port_a, port_b = plant.port("A"), plant.port("B")
+    on_a, on_b, bare = plant.sensor("on-a"), plant.sensor("on-b"), plant.sensor("bare")
+    plant.wire(on_a, _day(500), port=port_a)
+    plant.wire(on_b, _day(500), port=port_b)
+    plant.wire(bare, _day(500))
+    plant.calibrate(equipment=on_b, when=_day(300))
+    plant.calibrate(channel=plant.channel("nh4"), when=_day(7))
+
+    rows = plant.by_name()
+
+    assert rows["on-a"]["last_calibration_at"] is None
+    assert rows["bare"]["last_calibration_at"] is None
+    assert rows["on-b"]["age_days"] == 300
+    assert {n: r["shared_connection_calibration"] for n, r in rows.items()} == {
+        "on-a": True, "on-b": True, "bare": True,
+    }
+
+
+def test_the_shared_connection_flag_clears_once_a_later_calibration_is_counted(plant) -> None:
+    first, second = plant.sensor("first"), plant.sensor("second")
+    plant.wire(first, _day(500))
+    plant.wire(second, _day(500))
+    plant.calibrate(channel=plant.channel("nh4"), when=_day(30))
+    plant.calibrate(equipment=first, when=_day(10))
+
+    rows = plant.by_name()
+
+    assert rows["first"]["shared_connection_calibration"] is False
+    assert rows["second"]["shared_connection_calibration"] is True
+
+
+def test_a_calibration_at_the_moment_of_a_rewire_counts_for_the_new_sensor_only(plant) -> None:
+    before, after = plant.sensor("before"), plant.sensor("after")
+    plant.wire(before, _day(500), _day(100))
+    plant.wire(after, _day(100))
+    plant.calibrate(channel=plant.channel("nh4"), when=_day(100))
+
+    rows = plant.by_name()
+
+    assert rows["after"]["age_days"] == 100
+    assert rows["before"]["last_calibration_at"] is None
+
+
+def test_the_row_says_whether_the_calibration_was_recorded_on_the_sensor_or_a_channel(plant) -> None:
+    on_channel, on_sensor = plant.sensor("on-channel"), plant.sensor("on-sensor")
+    plant.wire(on_channel, _day(500))
+    channel = plant.channel("nh4")
+    plant.calibrate(channel=channel, when=_day(20))
+    plant.calibrate(equipment=on_sensor, when=_day(20))
+
+    rows = plant.by_name()
+
+    assert (rows["on-channel"]["recorded_on_channel_id"], rows["on-channel"]["recorded_on_channel_tag"]) == (
+        channel, f"nh4-{plant.tag}",
+    )
+    assert (rows["on-sensor"]["recorded_on_channel_id"], rows["on-sensor"]["recorded_on_channel_tag"]) == (None, None)
+
+
+def test_equipment_installed_in_the_future_or_removed_in_the_future_is_judged_by_its_dates(plant) -> None:
+    future = plant.sensor("future")
+    leaving = plant.sensor("leaving")
+    plant.cur.execute(
+        "UPDATE dbo.EquipmentLocationHistory SET ValidFrom = ? WHERE Equipment_ID = ?", NOW + timedelta(days=30), future
+    )
+    plant.cur.execute(
+        "UPDATE dbo.EquipmentLocationHistory SET ValidTo = ? WHERE Equipment_ID = ?", NOW + timedelta(days=30), leaving
+    )
+    plant.db.commit()
+
+    assert set(plant.by_name()) == {"leaving"}
+
+
+def test_equipment_with_no_model_or_no_kind_is_counted_as_left_out(plant) -> None:
+    plant.sensor("listed")
+    plant.sensor("no-model", kind=None)
+    no_kind_model = plant._one(
+        "INSERT INTO dbo.EquipmentModel (EquipmentModel, Manufacturer) OUTPUT INSERTED.EquipmentModel_ID VALUES (?, ?)",
+        f"plain-{plant.tag}", "Maker",
+    )
+    equipment = plant._one(
+        "INSERT INTO dbo.Equipment (Identifier, EquipmentModel_ID, IsActive) OUTPUT INSERTED.Equipment_ID VALUES (?, ?, 1)",
+        f"no-kind-{plant.tag}", no_kind_model,
+    )
+    plant.cur.execute(
+        "INSERT INTO dbo.EquipmentLocationHistory (Equipment_ID, SamplingPoint_ID, ValidFrom) VALUES (?, ?, ?)",
+        equipment, plant.point, _day(1000),
+    )
+    plant.sensor("shelved", kind=None, installed=False)
+    plant.sensor("retired", kind=None, active=False)
+    plant.sensor("analyzer", kind=OFFLINE_ANALYZER)
+    plant.db.commit()
+
+    result = plant.result()
+
+    assert {r["identifier"].removesuffix(f"-{plant.tag}") for r in result["sensors"]} == {"listed"}
+    assert result["unclassified_count"] == 2
+
+
+def test_the_left_out_count_follows_the_campaign(plant) -> None:
+    campaign = _campaign(plant)
+    plant.sensor("no-model", kind=None, campaign=campaign)
+    plant.sensor("elsewhere", kind=None)
+
+    assert plant.result(campaign_id=campaign)["unclassified_count"] == 1
+    assert plant.result()["unclassified_count"] == 2
+
+
+def test_narrowing_to_a_campaign_includes_sensors_wired_to_a_channel_it_uses(plant) -> None:
+    campaign = _campaign(plant)
+    wired = plant.sensor("wired")
+    plant.wire(wired, _day(500))
+    plant.sensor("outside")
+    plant.cur.execute(
+        "INSERT INTO dbo.CampaignStream (Campaign_ID, Stream_ID) VALUES (?, ?)", campaign, plant.channel("nh4")
+    )
+    plant.db.commit()
+
+    assert set(plant.by_name(campaign_id=campaign)) == {"wired"}
+
+
+def test_a_campaign_channel_shared_without_a_port_brings_in_none_of_its_sensors(plant) -> None:
+    campaign = _campaign(plant)
+    plant.wire(plant.sensor("one"), _day(500))
+    plant.wire(plant.sensor("two"), _day(500))
+    plant.cur.execute(
+        "INSERT INTO dbo.CampaignStream (Campaign_ID, Stream_ID) VALUES (?, ?)", campaign, plant.channel("nh4")
+    )
+    plant.db.commit()
+
+    assert plant.by_name(campaign_id=campaign) == {}
+
+
+def test_a_campaign_channel_with_a_port_brings_in_the_sensor_on_that_port(plant) -> None:
+    campaign = _campaign(plant)
+    port_a, port_b = plant.port("A"), plant.port("B")
+    plant.wire(plant.sensor("on-a"), _day(500), port=port_a)
+    plant.wire(plant.sensor("on-b"), _day(500), port=port_b)
+    plant.cur.execute(
+        "INSERT INTO dbo.CampaignStream (Campaign_ID, Stream_ID) VALUES (?, ?)",
+        campaign, plant.channel("nh4", port=port_a),
+    )
+    plant.db.commit()
+
+    assert set(plant.by_name(campaign_id=campaign)) == {"on-a"}
