@@ -373,6 +373,7 @@ def _render_header() -> None:
         )
 
         _exp_dt_help = describe("LabExperiment", "experiment_date_time")
+        typed_time: time = sess.get("typed_time", time(12, 0))
         col_c, col_d, col_tz = st.columns([3, 3, 4])
         with col_c:
             d = st.date_input(
@@ -384,7 +385,7 @@ def _render_header() -> None:
         with col_d:
             t = st.time_input(
                 "Time *",
-                value=sess.get("typed_time", time(12, 0)),
+                value=typed_time,
                 key="lab_exp_time",
                 help=_exp_dt_help,
             )
