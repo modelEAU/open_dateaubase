@@ -53,6 +53,28 @@ def get_equipment_channel_ids(
     return {row[0] for row in cursor.fetchall()}
 
 
+def get_channel_ids_on_wiring(
+    conn: Connection, signal_interface_id: int, signal_interface_port_id: int | None
+) -> set[int]:
+    """Channels an equipment wired to this interface and port is matched with.
+
+    The same match as :func:`get_equipment_channel_ids`, for a wiring that is
+    not stored yet: the interface's channels that have no port, or the port.
+    """
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT c.[Stream_ID]
+        FROM [dbo].[vw_ChannelResolved] c
+        WHERE c.[SignalInterface_ID] = ?
+          AND (c.[SignalInterfacePort_ID] IS NULL OR c.[SignalInterfacePort_ID] = ?)
+        """,
+        signal_interface_id,
+        signal_interface_port_id,
+    )
+    return {row[0] for row in cursor.fetchall()}
+
+
 # ---------------------------------------------------------------------------
 # Readings
 # ---------------------------------------------------------------------------

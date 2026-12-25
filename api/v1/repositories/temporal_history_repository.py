@@ -19,22 +19,29 @@ from datetime import datetime
 from api.dialect import Connection, Cursor, NOW_UTC
 from open_dateaubase.datetime_utils import to_utc_naive
 
+from ..errors import ConflictError
 
-def _assert_valid_from_ok(
+
+def _utc_text(moment: datetime) -> str:
+    """A UTC moment as plain text for a message."""
+    return to_utc_naive(moment).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def _period_conflict(
     cursor: Cursor,
     table: str,
     entity_col: str,
     entity_id: int,
     valid_from: datetime,
-) -> None:
-    """Reject a backdated ``valid_from`` that would overlap existing history (F7).
+) -> tuple[datetime, datetime | None] | None:
+    """The latest period of the entity that a new period starting at ``valid_from`` would clash with.
 
-    The swap helpers open the new active row at ``valid_from`` (ValidTo NULL) and
-    close the prior active row at ``valid_from``. That is only coherent when
-    ``valid_from`` falls strictly after the active row's start and outside every
-    closed ``[ValidFrom, ValidTo)`` interval. A unique filtered index already
-    guarantees one *open* row, but nothing stops a backdated insert from inverting
-    the row it closes or landing inside an old interval — this is that guard.
+    A new open period at ``valid_from`` closes the entity's open period there,
+    so it is only coherent when ``valid_from`` falls strictly after that
+    period's start, after the end of every closed period that began earlier,
+    and before none that begins later. Returns ``(valid_from, valid_to)`` of the
+    clashing period (``valid_to`` is None for the open one), or None when the
+    start is free.
 
     ``table``/``entity_col`` are fixed internal identifiers (never user input).
     """
@@ -45,10 +52,10 @@ def _assert_valid_from_ok(
         FROM [dbo].[{table}]
         WHERE [{entity_col}] = ?
           AND (
-                ([ValidTo] IS NULL AND [ValidFrom] >= ?)
+                [ValidFrom] >= ?
              OR ([ValidTo] IS NOT NULL AND [ValidFrom] <= ? AND ? < [ValidTo])
               )
-        ORDER BY [ValidFrom]
+        ORDER BY [ValidFrom] DESC
         OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY
         """,
         entity_id,
@@ -57,13 +64,60 @@ def _assert_valid_from_ok(
         valid_from_naive,
     )
     row = cursor.fetchone()
-    if row is not None:
+    return None if row is None else (row[0], row[1])
+
+
+def _assert_valid_from_ok(
+    cursor: Cursor,
+    table: str,
+    entity_col: str,
+    entity_id: int,
+    valid_from: datetime,
+) -> None:
+    """Reject a ``valid_from`` that would overlap or invert the entity's history.
+
+    Raises ValueError; the callers that answer a user name the period
+    themselves with :func:`_assert_period_free`.
+    """
+    conflict = _period_conflict(cursor, table, entity_col, entity_id, valid_from)
+    if conflict is not None:
         raise ValueError(
             f"valid_from {valid_from} conflicts with an existing {table} interval "
-            f"[{row[0]}, {row[1]}) for {entity_col}={entity_id}: the new active row "
+            f"[{conflict[0]}, {conflict[1]}) for {entity_col}={entity_id}: the new active row "
             "would overlap or invert history. Use a timestamp strictly after the "
             "current active row's start and outside any past interval."
         )
+
+
+def _assert_period_free(
+    cursor: Cursor,
+    table: str,
+    entity_col: str,
+    entity_id: int,
+    valid_from: datetime,
+    *,
+    current: str | None,
+) -> None:
+    """Raise ConflictError, saying what the history holds, unless a period can start at ``valid_from``.
+
+    ``current`` describes the entity's open period ("This sensor is at Pond 1");
+    it is quoted when that period is the one the date clashes with.
+    """
+    conflict = _period_conflict(cursor, table, entity_col, entity_id, valid_from)
+    if conflict is None:
+        return
+    start, end = conflict
+    if end is None and current is not None:
+        raise ConflictError(
+            f"{current} since {_utc_text(start)}, so a change must be dated after that. "
+            f"{_utc_text(valid_from)} is not."
+        )
+    raise ConflictError(
+        f"The history already holds a period from {_utc_text(start)}"
+        f"{'' if end is None else f' to {_utc_text(end)}'}, "
+        f"and {_utc_text(valid_from)} falls inside it or before it. "
+        "Date the change after the end of the latest period."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -87,9 +141,12 @@ def get_active_wiring_for_equipment(
             ewh.[ValidTo],
             ewh.[Note],
             si.[Name] AS [signal_interface_name],
-            e.[Identifier] AS [equipment_identifier]
+            e.[Identifier] AS [equipment_identifier],
+            sip.[PortIdentifier] AS [signal_interface_port_identifier]
         FROM [dbo].[EquipmentWiringHistory] ewh
         JOIN [dbo].[SignalInterface] si ON si.[SignalInterface_ID] = ewh.[SignalInterface_ID]
+        LEFT JOIN [dbo].[SignalInterfacePort] sip
+            ON sip.[SignalInterfacePort_ID] = ewh.[SignalInterfacePort_ID]
         LEFT JOIN [dbo].[Equipment] e ON e.[Equipment_ID] = ewh.[Equipment_ID]
         WHERE ewh.[Equipment_ID] = ? AND ewh.[ValidTo] IS NULL
         """,
@@ -108,7 +165,50 @@ def get_active_wiring_for_equipment(
         "note": row[6],
         "signal_interface_name": row[7],
         "equipment_identifier": row[8],
+        "signal_interface_port_identifier": row[9],
     }
+
+
+def _wiring_text(active: dict) -> str:
+    """Where a wiring row connects: the interface, and the port when there is one."""
+    text = f"connected to interface {active['signal_interface_name']}"
+    if active.get("signal_interface_port_identifier"):
+        text += f", port {active['signal_interface_port_identifier']}"
+    return text
+
+
+def check_rewire(
+    conn: Connection,
+    equipment_id: int,
+    new_signal_interface_id: int,
+    new_signal_interface_port_id: int | None,
+    swap_time: datetime,
+) -> dict | None:
+    """Refuse a rewire that repeats the current wiring or cannot be dated at ``swap_time``.
+
+    Raises ConflictError saying what the history holds. Returns the active
+    wiring row, or None when the equipment has none.
+    """
+    active = get_active_wiring_for_equipment(conn, equipment_id)
+    current = None if active is None else f"This sensor is {_wiring_text(active)}"
+    if (
+        active is not None
+        and active["signal_interface_id"] == new_signal_interface_id
+        and active["signal_interface_port_id"] == new_signal_interface_port_id
+    ):
+        raise ConflictError(
+            f"{current} since {_utc_text(active['valid_from'])}; "
+            "there is nothing to change."
+        )
+    _assert_period_free(
+        conn.cursor(),
+        "EquipmentWiringHistory",
+        "Equipment_ID",
+        equipment_id,
+        to_utc_naive(swap_time),
+        current=current,
+    )
+    return active
 
 
 def rewire_equipment(
@@ -124,30 +224,16 @@ def rewire_equipment(
     Returns ``(new_history_id, closed_history_id)``.  ``closed_history_id`` is
     ``None`` when there was no active row to close (first registration case).
 
+    Raises ConflictError, changing nothing, when the wiring is already the
+    requested one or ``swap_time`` is not after the history it would extend.
     The swap is atomic within a single transaction.
     """
-    # F8: reject a rewire to the interface+port already active — no churn row.
-    active = get_active_wiring_for_equipment(conn, equipment_id)
-    if (
-        active is not None
-        and active["signal_interface_id"] == new_signal_interface_id
-        and active["signal_interface_port_id"] == new_signal_interface_port_id
-    ):
-        raise ValueError(
-            f"Equipment {equipment_id} is already wired to SignalInterface "
-            f"{new_signal_interface_id} (port {new_signal_interface_port_id}); "
-            "nothing to rewire."
-        )
-
+    check_rewire(
+        conn, equipment_id, new_signal_interface_id, new_signal_interface_port_id, swap_time
+    )
     cursor = conn.cursor()
     closed_id: int | None = None
-
     swap_naive = to_utc_naive(swap_time)
-
-    # F7: a backdated swap_time must not overlap or invert existing history.
-    _assert_valid_from_ok(
-        cursor, "EquipmentWiringHistory", "Equipment_ID", equipment_id, swap_naive
-    )
 
     # Close the active row, if any.
     cursor.update(
@@ -193,17 +279,17 @@ def register_equipment_at_interface(
 
     If ``start_time`` is None, uses SYSUTCDATETIME().
 
-    Raises ``ValueError`` if an active row already exists — callers should use
-    ``rewire_equipment`` instead.
+    Raises ``ConflictError`` if an active row already exists — callers should use
+    ``rewire_equipment`` instead — or when ``start_time`` falls inside the
+    history.
 
     Returns ``EquipmentWiringHistory_ID``.
     """
     active = get_active_wiring_for_equipment(conn, equipment_id)
     if active is not None:
-        raise ValueError(
-            f"Equipment {equipment_id} already has an active wiring history row "
-            f"(ID={active['history_id']}, SignalInterface_ID={active['signal_interface_id']}). "
-            "Use rewire_equipment to replace the current wiring."
+        raise ConflictError(
+            f"This sensor is {_wiring_text(active)} since {_utc_text(active['valid_from'])}. "
+            "Change its wiring instead of registering it again."
         )
 
     cursor = conn.cursor()
@@ -222,9 +308,8 @@ def register_equipment_at_interface(
         )
     else:
         start_naive = to_utc_naive(start_time)
-        # F7: a backdated first row must not land inside any closed interval.
-        _assert_valid_from_ok(
-            cursor, "EquipmentWiringHistory", "Equipment_ID", equipment_id, start_naive
+        _assert_period_free(
+            cursor, "EquipmentWiringHistory", "Equipment_ID", equipment_id, start_naive, current=None
         )
         cursor.insert(
             "EquipmentWiringHistory",
@@ -257,9 +342,12 @@ def get_wiring_at_time(
             ewh.[ValidFrom],
             ewh.[ValidTo],
             si.[Name] AS [signal_interface_name],
-            e.[Identifier] AS [equipment_identifier]
+            e.[Identifier] AS [equipment_identifier],
+            sip.[PortIdentifier] AS [signal_interface_port_identifier]
         FROM [dbo].[EquipmentWiringHistory] ewh
         JOIN [dbo].[SignalInterface] si ON si.[SignalInterface_ID] = ewh.[SignalInterface_ID]
+        LEFT JOIN [dbo].[SignalInterfacePort] sip
+            ON sip.[SignalInterfacePort_ID] = ewh.[SignalInterfacePort_ID]
         LEFT JOIN [dbo].[Equipment] e ON e.[Equipment_ID] = ewh.[Equipment_ID]
         WHERE ewh.[Equipment_ID] = ?
           AND ewh.[ValidFrom] <= ?
@@ -281,6 +369,7 @@ def get_wiring_at_time(
         "valid_to": row[5],
         "signal_interface_name": row[6],
         "equipment_identifier": row[7],
+        "signal_interface_port_identifier": row[8],
     }
 
 
@@ -324,6 +413,38 @@ def get_active_location_for_equipment(
     }
 
 
+def check_relocate(
+    conn: Connection,
+    equipment_id: int,
+    new_sampling_point_id: int,
+    start_time: datetime,
+) -> dict | None:
+    """Refuse a move that repeats the current location or cannot be dated at ``start_time``.
+
+    Raises ConflictError saying what the history holds. Returns the active
+    location row, or None when the equipment has none.
+    """
+    active = get_active_location_for_equipment(conn, equipment_id)
+    current = None
+    if active is not None:
+        place = active["sampling_point_name"] or f"sampling point {active['sampling_point_id']}"
+        current = f"This sensor is at {place}"
+        if active["sampling_point_id"] == new_sampling_point_id:
+            raise ConflictError(
+                f"{current} since {_utc_text(active['valid_from'])}; "
+                "there is nothing to move."
+            )
+    _assert_period_free(
+        conn.cursor(),
+        "EquipmentLocationHistory",
+        "Equipment_ID",
+        equipment_id,
+        to_utc_naive(start_time),
+        current=current,
+    )
+    return active
+
+
 def relocate_equipment(
     conn: Connection,
     equipment_id: int,
@@ -338,25 +459,15 @@ def relocate_equipment(
     ``None`` when there was no active row to close.
 
     ``start_time`` is required and must equal the physical move time.
-    ``campaign_id`` is required by the schema (Campaign_ID NOT NULL).
-    """
-    # F8: reject a relocate to the SamplingPoint already active — no churn row.
-    active = get_active_location_for_equipment(conn, equipment_id)
-    if active is not None and active["sampling_point_id"] == new_sampling_point_id:
-        raise ValueError(
-            f"Equipment {equipment_id} is already located at SamplingPoint "
-            f"{new_sampling_point_id}; nothing to relocate."
-        )
+    ``campaign_id`` is optional: a move need not belong to a campaign.
 
+    Raises ConflictError, changing nothing, when the equipment is already at
+    the sampling point or ``start_time`` is not after the history it would extend.
+    """
+    check_relocate(conn, equipment_id, new_sampling_point_id, start_time)
     cursor = conn.cursor()
     closed_id: int | None = None
-
     start_naive = to_utc_naive(start_time)
-
-    # F7: a backdated start_time must not overlap or invert existing history.
-    _assert_valid_from_ok(
-        cursor, "EquipmentLocationHistory", "Equipment_ID", equipment_id, start_naive
-    )
 
     # Close the active row, if any.
     cursor.update(
@@ -393,7 +504,7 @@ def relocate_equipment(
 def end_active_period(conn: Connection, table: str, equipment_id: int, end_time: datetime) -> int:
     """Close the equipment's open ``EquipmentWiringHistory`` or ``EquipmentLocationHistory`` row.
 
-    Returns the closed row's id. Raises ValueError when no row is open or when
+    Returns the closed row's id. Raises ConflictError when no row is open or when
     ``end_time`` does not fall after the open row's start.
     """
     assert table in ("EquipmentWiringHistory", "EquipmentLocationHistory")
@@ -405,10 +516,11 @@ def end_active_period(conn: Connection, table: str, equipment_id: int, end_time:
         equipment_id,
     ).fetchone()
     if row is None:
-        raise ValueError(f"Equipment {equipment_id} has no open {table} period to end.")
+        raise ConflictError("This sensor has no open period to end.")
     if end_naive <= row[1]:
-        raise ValueError(
-            f"valid_to {end_time} does not fall after the open period's start {row[1]}."
+        raise ConflictError(
+            f"The open period started {_utc_text(row[1])}; it can only end after that, "
+            f"not at {_utc_text(end_time)}."
         )
     cursor.execute(f"UPDATE [dbo].[{table}] SET [ValidTo] = ? WHERE [{table}_ID] = ?", end_naive, row[0])
     return int(row[0])
@@ -570,24 +682,32 @@ def deploy_das(
     Returns ``(new_history_id, closed_history_id)``.  ``closed_history_id``
     is ``None`` when there was no active row (first deployment).
 
+    Raises ConflictError, changing nothing, when the DAS is already at the site
+    or ``valid_from`` is not after the history it would extend.
     The swap is atomic within a single transaction.
     """
-    # F8: reject a redeploy to the Site already active — no churn row.
     active = get_active_das_deployment(conn, das_id)
-    if active is not None and active["site_id"] == site_id:
-        raise ValueError(
-            f"DAS {das_id} is already deployed at Site {site_id}; "
-            "nothing to redeploy."
-        )
+    current = None
+    if active is not None:
+        site = active["site_name"] or f"site {active['site_id']}"
+        current = f"This acquisition system is at {site}"
+        if active["site_id"] == site_id:
+            raise ConflictError(
+                f"{current} since {_utc_text(active['valid_from'])}; "
+                "there is nothing to move."
+            )
 
     cursor = conn.cursor()
     closed_id: int | None = None
 
     valid_from_naive = to_utc_naive(valid_from)
-
-    # F7: a backdated valid_from must not overlap or invert existing history.
-    _assert_valid_from_ok(
-        cursor, "DASLocationHistory", "DataAcquisitionSystem_ID", das_id, valid_from_naive
+    _assert_period_free(
+        cursor,
+        "DASLocationHistory",
+        "DataAcquisitionSystem_ID",
+        das_id,
+        valid_from_naive,
+        current=current,
     )
 
     # Close the active row, if any.

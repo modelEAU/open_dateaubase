@@ -216,6 +216,29 @@ class EquipmentResource(_Resource):
     def relocate(self, equipment_id: int, data: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", f"/equipment/{equipment_id}/relocate", json=data)
 
+    def rewire_preview(
+        self,
+        equipment_id: int,
+        signal_interface_id: int,
+        valid_from: str,
+        signal_interface_port_id: int | None = None,
+    ) -> dict[str, Any]:
+        """Stored readings a rewire at ``valid_from`` would hand over or take."""
+        params: dict[str, Any] = {"signal_interface_id": signal_interface_id, "valid_from": valid_from}
+        if signal_interface_port_id is not None:
+            params["signal_interface_port_id"] = signal_interface_port_id
+        return self._request("GET", f"/equipment/{equipment_id}/rewire-preview", params=params)
+
+    def relocate_preview(
+        self, equipment_id: int, sampling_point_id: int, valid_from: str
+    ) -> dict[str, Any]:
+        """Stored readings a move at ``valid_from`` would put in another place."""
+        return self._request(
+            "GET",
+            f"/equipment/{equipment_id}/relocate-preview",
+            params={"sampling_point_id": sampling_point_id, "valid_from": valid_from},
+        )
+
     def end_wiring(self, equipment_id: int, valid_to: str) -> dict[str, Any]:
         return self._request(
             "POST", f"/equipment/{equipment_id}/end-wiring", json={"valid_to": valid_to}

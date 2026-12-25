@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from api.v1.errors import ConflictError
 from api.v1.repositories import temporal_history_repository as thr
 
 NOW = datetime(2026, 6, 29)
@@ -43,7 +44,7 @@ def test_guard_sql_shape_and_params():
     )
     sql = cursor.execute.call_args.args[0]
     assert "[DataAcquisitionSystem_ID] = ?" in sql
-    assert "[ValidTo] IS NULL AND [ValidFrom] >= ?" in sql
+    assert "[ValidFrom] >= ?" in sql
     assert "[ValidFrom] <= ? AND ? < [ValidTo]" in sql
     assert cursor.execute.call_args.args[1:] == (7, NOW, NOW, NOW)
 
@@ -51,14 +52,16 @@ def test_guard_sql_shape_and_params():
 def test_relocate_rejects_backdated_overlap_before_any_write():
     """F8 passes (different SP) → F7 guard finds a conflict → no close/insert/commit."""
     with patch.object(
-        thr, "get_active_location_for_equipment", return_value={"sampling_point_id": 99}
+        thr,
+        "get_active_location_for_equipment",
+        return_value={"sampling_point_id": 99, "sampling_point_name": "Inlet", "valid_from": NOW},
     ):
         conn = MagicMock()
         cursor = MagicMock()
         cursor.fetchone.return_value = (datetime(2025, 1, 1), datetime(2027, 1, 1))
         conn.cursor.return_value = cursor
 
-        with pytest.raises(ValueError, match="overlap or invert"):
+        with pytest.raises(ConflictError, match="Date the change after"):
             thr.relocate_equipment(
                 conn,
                 equipment_id=1,
