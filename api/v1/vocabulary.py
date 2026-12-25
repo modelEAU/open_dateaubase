@@ -10,6 +10,7 @@ from __future__ import annotations
 EVENT_KIND_CALIBRATION = 1
 EVENT_KIND_CLEANING = 2
 EVENT_KIND_VALIDATION = 7
+EQUIPMENT_KIND_ONLINE_SENSOR = 1
 SAMPLE_KIND_FIELD = 1
 SAMPLE_KIND_MASTER_STANDARD = 3
 SAMPLE_COLLECTION_KIND_IN_SITU = 6
@@ -23,6 +24,7 @@ EXPECTED_NAMES = {
     "EVENT_KIND_CALIBRATION": ("EventKind", "Name", "Calibration"),
     "EVENT_KIND_CLEANING": ("EventKind", "Name", "Cleaning"),
     "EVENT_KIND_VALIDATION": ("EventKind", "Name", "Validation"),
+    "EQUIPMENT_KIND_ONLINE_SENSOR": ("EquipmentKind", "Name", "Online sensor"),
     "SAMPLE_KIND_FIELD": ("SampleKind", "Name", "Field"),
     "SAMPLE_KIND_MASTER_STANDARD": ("SampleKind", "Name", "Master Standard"),
     "SAMPLE_COLLECTION_KIND_IN_SITU": ("SampleCollectionKind", "Name", "In situ"),

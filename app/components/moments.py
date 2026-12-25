@@ -41,3 +41,16 @@ def day(value: object) -> str:
 def span(start: object, end: object, *, fmt: Callable[[object], str] = moment, open_end: str = "ongoing") -> str:
     """``start → end``; an open interval ends in ``open_end``."""
     return f"{fmt(start)} → {fmt(end) if end else open_end}"
+
+
+_DAYS_PER_MONTH = 30.44
+_MONTHS_FROM_DAYS = 60
+
+
+def elapsed(days: int | None) -> str:
+    """``12 days`` or ``5 months`` — how long ago something was, counted from whole days."""
+    if days is None:
+        return _MISSING
+    if days < _MONTHS_FROM_DAYS:
+        return f"{days} day" if days == 1 else f"{days} days"
+    return f"{round(days / _DAYS_PER_MONTH)} months"
