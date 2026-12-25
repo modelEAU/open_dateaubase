@@ -412,12 +412,13 @@ def _details_summary(sess: dict, lk: dict) -> str:
 
 
 def _render_sheet_or_series_picker(sess: dict, lk: dict) -> dict | None:
-    col_mode, col_camp, col_pick = st.columns([1.2, 1.2, 2.2])
+    col_mode, col_camp, col_pick = st.columns([1.45, 1.35, 2.2], gap="medium")
     with col_mode:
         entry_mode = st.radio(
             "Entry source",
             options=["Lab sheet", "Quick series"],
             index=0 if sess.get("mode", "panel") == "panel" else 1,
+            horizontal=True,
             key="ar_entry_mode",
             help="Use a saved lab sheet for routine rounds, or pick a single parameter and place for ad-hoc bench results.",
         )
@@ -665,8 +666,9 @@ def _render_quick_series_picker(sess: dict, lk: dict) -> None:
 
 
 def _render_lab_details_expander(sess: dict, lk: dict) -> None:
-    summary_slot = st.empty()
-    with st.expander(
+    details_box = st.container(gap=None)
+    summary_slot = details_box.empty()
+    with details_box.expander(
         "Lab details (laboratory, procedure, analyst, instrument, timezone)",
         expanded=False,
     ):
@@ -980,9 +982,11 @@ def _render_previous_panel(
     latest_session: dict, sp_id: int, series_list: list[dict], lk: dict
 ) -> None:
     active_tz = _active_timezone_name()
+    prev_when = _format_local_timestamp(latest_session.get("experiment_datetime"), active_tz)
     with st.container(border=True):
         st.markdown(
-            f"**Previous entry** — {_format_local_timestamp(latest_session.get('experiment_datetime'), active_tz)}"
+            f"**Previous entry** · <span class='deau-num'>{prev_when}</span>",
+            unsafe_allow_html=True,
         )
         summary = format_session_metadata_summary(latest_session)
         if summary:
@@ -996,8 +1000,13 @@ def _render_previous_panel(
             lk["units"],
         )
         if not prev_df.empty:
+            prev_df = prev_df.copy()
+            if "Sample" in prev_df.columns and "Sampled" in prev_df.columns:
+                # When a previous bottle had no label, build_previous_values_frame falls back
+                # to the raw UTC sample timestamp — avoid duplicating Sampled next to it.
+                duplicate_ts = prev_df["Sample"].astype(str) == prev_df["Sampled"].astype(str)
+                prev_df.loc[duplicate_ts, "Sample"] = "Unlabeled"
             if "Sampled" in prev_df.columns:
-                prev_df = prev_df.copy()
                 prev_df["Sampled"] = prev_df["Sampled"].map(
                     lambda val: _format_local_timestamp(
                         val[:-4].replace(" ", "T") + "+00:00"
@@ -1006,7 +1015,37 @@ def _render_previous_panel(
                         active_tz,
                     )
                 )
-            st.dataframe(prev_df, width="stretch", hide_index=True)
+            prev_col_cfg: dict = {}
+            for col_name in prev_df.columns:
+                if col_name == "Sample":
+                    prev_col_cfg[col_name] = st.column_config.TextColumn(
+                        "Sample", width=92, help="Bottle or sample label from the previous entry."
+                    )
+                elif col_name == "Sampled":
+                    prev_col_cfg[col_name] = st.column_config.TextColumn(
+                        "Sampled", width=162, help="Sample timestamp in your selected timezone."
+                    )
+                elif col_name == "Rep":
+                    prev_col_cfg[col_name] = st.column_config.TextColumn(
+                        "Rep", width=52, help="Replicate number for this sample."
+                    )
+                elif col_name == "Notes":
+                    prev_col_cfg[col_name] = st.column_config.TextColumn(
+                        "Notes", width=140, help="Bench notes recorded on the previous entry."
+                    )
+                else:
+                    col_w = max(125, min(230, len(str(col_name)) * 8 + 26))
+                    prev_col_cfg[col_name] = st.column_config.TextColumn(
+                        str(col_name),
+                        width=col_w,
+                        help=f"Previous recorded value for {col_name}.",
+                    )
+            st.dataframe(
+                prev_df,
+                width="stretch",
+                hide_index=True,
+                column_config=prev_col_cfg,
+            )
         else:
             st.caption("No values recorded at this place in the previous entry.")
 
@@ -1066,9 +1105,11 @@ def _render_pictures(
             if st.session_state.get(widget_key) not in (None, *labels):
                 st.session_state.pop(widget_key, None)
 
-            col_img, col_target = st.columns([1, 3])
+            col_img, col_target = st.columns([1.25, 3], gap="medium")
             with col_img:
-                st.image(uploaded_file, caption=uploaded_file.name, width=120)
+                with st.container(gap=None):
+                    st.image(uploaded_file, width=156)
+                    st.caption(uploaded_file.name)
             with col_target:
                 bottle_opts: list[tuple | None] = [None, *labels]
                 picked = st.selectbox(
@@ -1188,9 +1229,9 @@ def _render_lab_tab(lk: dict) -> None:
                 (sp["label"] for sp in lk["sampling_points"] if sp["sampling_point_id"] == sp_id),
                 "Sampling point",
             )
-            st.markdown(f"##### {sp_label}")
+            st.markdown(f"#### {sp_label}")
             if latest_session is not None:
-                col_entry, col_prev = st.columns([3, 2])
+                col_entry, col_prev = st.columns([2.4, 2.6], gap="medium")
                 with col_entry:
                     grid_state[sp_id] = _render_sp_grid(sess, sp_id, series_list, lk)
                 with col_prev:
@@ -1201,21 +1242,18 @@ def _render_lab_tab(lk: dict) -> None:
     pictures = _render_pictures(sess, grid_state, lk)
 
     st.divider()
-    col_save, col_clear, col_full = st.columns([2, 1, 2])
-    with col_save:
+    with st.container(horizontal=True, vertical_alignment="center", gap="medium"):
         if st.button(
             "Save results",
             type="primary",
-            width="stretch",
             disabled=not bool(sess.get("series")),
             key="ar_submit_btn",
         ):
             _submit_lab_entry(sess, grid_state, pictures, lk)
-    with col_clear:
-        if st.button("Reset", width="stretch", key="ar_reset_btn"):
+        if st.button("Reset", key="ar_reset_btn"):
             st.session_state["_ar_pending_reset"] = True
             st.rerun()
-    with col_full:
+        st.space("stretch")
         st.page_link(
             page("lab_ingest.py").path,
             label="Open full lab form (with multi-page sheet history)",

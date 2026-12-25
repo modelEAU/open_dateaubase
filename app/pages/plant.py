@@ -69,62 +69,115 @@ _PLANT_MAP_STYLE = """
   background: #FFFFFF;
   border: 1px solid #8A8A8A;
   border-radius: 2px;
-  padding: 12px 14px;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+}
+.deau-plant-box > .deau-plant-hdr {
+  padding-bottom: 8px;
   margin-bottom: 10px;
+  border-bottom: 1px solid #DEDEDE;
 }
 .deau-plant-unit {
   background: #FAFAF9;
   border: 1px solid #DEDEDE;
-  border-left: 3px solid #8A8A8A;
   border-radius: 2px;
   padding: 10px 12px;
-  margin-top: 8px;
+  margin-top: 10px;
+}
+.deau-plant-unit .deau-plant-unit {
+  background: #FFFFFF;
+  margin-left: 4px;
 }
 .deau-plant-point {
   background: #FFFFFF;
   border: 1px solid #DEDEDE;
   border-radius: 2px;
-  padding: 8px 10px;
-  margin-top: 6px;
+  padding: 9px 11px;
+  margin-top: 8px;
+}
+.deau-plant-unit .deau-plant-unit .deau-plant-point {
+  background: #FAFAF9;
 }
 .deau-plant-sensor {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 4px 12px;
-  padding: 5px 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 2px 10px;
+  padding: 6px 0;
   border-top: 1px solid #DEDEDE;
   font-size: 13px;
   color: #111111;
 }
 .deau-plant-sensor:first-of-type {
   border-top: 0;
+  padding-top: 2px;
+}
+.deau-plant-sensor:last-of-type {
+  padding-bottom: 0;
+}
+.deau-plant-sensor-id {
+  min-width: 0;
+  line-height: 1.4;
+}
+.deau-plant-code {
+  font-family: "Deau Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 500;
+  color: #111111;
+  white-space: nowrap;
+}
+.deau-plant-cal {
+  font-family: "Deau Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: #555555;
+  white-space: nowrap;
+  text-align: right;
 }
 .deau-plant-hdr {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px 8px;
+  align-items: center;
+  gap: 4px 8px;
   margin-bottom: 4px;
 }
 .deau-plant-title {
   font-size: 15px;
-  font-weight: 500;
+  font-weight: 600;
   color: #111111;
+  line-height: 1.35;
 }
 .deau-plant-sub {
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
   color: #111111;
+  line-height: 1.35;
+}
+.deau-plant-desc {
+  font-size: 12px;
+  color: #555555;
+  margin: 0 0 6px;
+  line-height: 1.4;
 }
 .deau-plant-muted {
   font-size: 12px;
   color: #555555;
+  line-height: 1.4;
 }
 .deau-plant-mono {
   font-family: "Deau Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
   color: #555555;
+  line-height: 1.45;
+}
+.deau-plant-channels {
+  font-family: "Deau Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: #555555;
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px solid #DEDEDE;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 </style>
 """
@@ -232,15 +285,19 @@ def _render_sensor_item_html(sensor: dict) -> str:
     ident = _esc(sensor.get("identifier") or "Unnamed sensor")
     model = sensor.get("model_name")
     model_html = f" <span class='deau-plant-muted'>· {_esc(model)}</span>" if model else ""
-    cal_html = f"<span class='deau-plant-mono'>{_esc(_calibration_age_text(sensor))}</span>"
-    return f"<div class='deau-plant-sensor'><span><strong>{ident}</strong>{model_html}</span>{cal_html}</div>"
+    cal_html = f"<span class='deau-plant-cal'>{_esc(_calibration_age_text(sensor))}</span>"
+    return (
+        "<div class='deau-plant-sensor'>"
+        f"<span class='deau-plant-sensor-id'><strong class='deau-plant-code'>{ident}</strong>{model_html}</span>"
+        f"{cal_html}</div>"
+    )
 
 
 def _render_sampling_point_html(sp: dict, sensors_by_sp: dict[int, list[dict]]) -> str:
     sp_id = int(sp["id"])
     name = _esc(sp.get("name") or "Unnamed point")
     desc = sp.get("description")
-    desc_html = f"<div class='deau-plant-muted'>{_esc(desc)}</div>" if desc else ""
+    desc_html = f"<div class='deau-plant-desc'>{_esc(desc)}</div>" if desc else ""
     sensors = sensors_by_sp.get(sp_id, [])
     if sensors:
         body = "".join(_render_sensor_item_html(s) for s in sensors)
@@ -408,7 +465,7 @@ def _render_port_slot_html(
     )
     if wired_sensors:
         sensors_html = "".join(
-            f"<div class='deau-plant-sensor'><strong>{_esc(s)}</strong></div>"
+            f"<div class='deau-plant-sensor'><strong class='deau-plant-code'>{_esc(s)}</strong></div>"
             for s in wired_sensors
         )
     else:
@@ -427,7 +484,7 @@ def _render_port_slot_html(
         "<div class='deau-plant-point'>"
         f"<div class='deau-plant-hdr'><span class='deau-plant-sub'>{port_label_escaped}</span>{mux_tag}</div>"
         f"{sensors_html}"
-        f"<div class='deau-plant-mono'>{_esc(ch_label)}</div>"
+        f"<div class='deau-plant-channels'>{_esc(ch_label)}</div>"
         "</div>"
     )
 
@@ -847,7 +904,27 @@ def _render_sensor_table_mirror(topology: dict[str, Any]) -> None:
             }
         )
 
-    st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
+    st.dataframe(
+        pd.DataFrame(rows),
+        width="stretch",
+        hide_index=True,
+        column_config={
+            "Sensor": st.column_config.TextColumn("Sensor", width=122, help="Installed sensor identifier."),
+            "Model": st.column_config.TextColumn("Model", width=148, help="Equipment model name."),
+            "Place": st.column_config.TextColumn("Place", width=210, help="Sampling point and parent process unit."),
+            "Logger / Signal Interface": st.column_config.TextColumn(
+                "Logger / Signal Interface",
+                width=215,
+                help="Data acquisition logger and signal interface the sensor is wired to.",
+            ),
+            "Current Port": st.column_config.TextColumn(
+                "Current Port", width=88, help="Active port on the signal interface, or No port."
+            ),
+            "Last Calibration": st.column_config.TextColumn(
+                "Last Calibration", width=245, help="Latest recorded calibration timestamp and elapsed age."
+            ),
+        },
+    )
 
 
 def _render_move_rewire_panel(
@@ -2202,23 +2279,23 @@ def _render_last_calibrations_tab(selected_site_id: int | None) -> None:
             width="stretch",
             hide_index=True,
             column_config={
-                "Sensor": st.column_config.TextColumn("Sensor", width=110, help="Installed sensor identifier."),
-                "Model": st.column_config.TextColumn("Model", width=115, help="Equipment model name."),
-                "Place": st.column_config.TextColumn("Place", width=185, help="Current sampling location."),
+                "Sensor": st.column_config.TextColumn("Sensor", width=128, help="Installed sensor identifier."),
+                "Model": st.column_config.TextColumn("Model", width=160, help="Equipment model name."),
+                "Place": st.column_config.TextColumn("Place", width=190, help="Current sampling location."),
                 "Last calibration": st.column_config.TextColumn(
-                    "Last calibration", width=185, help="Timestamp of the latest recorded calibration event in your timezone."
+                    "Last calibration", width=190, help="Timestamp of the latest recorded calibration event in your timezone."
                 ),
                 "Time since": st.column_config.TextColumn(
                     "Time since", width=90, help="Elapsed time since the last recorded calibration."
                 ),
                 "Done by": st.column_config.TextColumn(
-                    "Done by", width=110, help="Person who recorded or performed the calibration."
+                    "Done by", width=122, help="Person who recorded or performed the calibration."
                 ),
                 "Recorded on": st.column_config.TextColumn(
-                    "Recorded on", width=125, help="Whether the calibration was recorded on the sensor or a channel."
+                    "Recorded on", width=128, help="Whether the calibration was recorded on the sensor or a channel."
                 ),
                 "Note": st.column_config.TextColumn(
-                    "Note", width=155, help="Notes attached to the calibration or shared wiring."
+                    "Note", width=145, help="Notes attached to the calibration or shared wiring."
                 ),
             },
         )
@@ -2294,8 +2371,9 @@ def main() -> None:
         st.metric("Installed sensors", len(topology["site_sensors"]))
     with m4:
         n_loggers = len(topology["das_groups"])
-        st.metric("Signal interfaces", len(topology["visible_interfaces"]))
-        st.caption(f"{n_loggers} logger{'s' if n_loggers != 1 else ''}")
+        with st.container(gap=None):
+            st.metric("Signal interfaces", len(topology["visible_interfaces"]))
+            st.caption(f"{n_loggers} logger{'s' if n_loggers != 1 else ''}")
 
     target_tab = st.session_state.pop("_plant_target_tab", None) or st.query_params.get("tab")
     default_tab = "Last Calibrations" if target_tab == "calibrations" else "Map & Cables"

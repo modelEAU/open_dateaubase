@@ -92,14 +92,20 @@ def _description(entry: PageDef, fallback: str) -> str:
     return ""
 
 
+def _render_link_row(entry: PageDef, desc: str, *, show_seam: bool) -> None:
+    if show_seam:
+        st.markdown('<hr class="deau-row-seam">', unsafe_allow_html=True)
+    link_col, desc_col = st.columns([1.05, 2.55], gap="medium", vertical_alignment="top")
+    link_col.page_link(entry.path, label=entry.title, icon=entry.icon)
+    if desc:
+        desc_col.caption(desc)
+
+
 def _render_links(items: tuple[tuple[str, str], ...]) -> None:
-    for file_name, fallback in items:
-        entry = page(file_name)
-        link_col, desc_col = st.columns([1.2, 2.4], gap="medium")
-        link_col.page_link(entry.path, label=entry.title, icon=entry.icon)
-        desc = _description(entry, fallback)
-        if desc:
-            desc_col.caption(desc)
+    with st.container(gap="small"):
+        for idx, (file_name, fallback) in enumerate(items):
+            entry = page(file_name)
+            _render_link_row(entry, _description(entry, fallback), show_seam=idx > 0)
 
 
 def main() -> None:
@@ -144,14 +150,24 @@ def main() -> None:
 
     if show_admin:
         with tabs[4]:
+            admin_rows: list[tuple[PageDef, str]] = []
             if is_org_admin:
-                link_col, desc_col = st.columns([1.2, 2.4], gap="medium")
-                link_col.page_link(AUDIT_LOG.path, label=AUDIT_LOG.title, icon=AUDIT_LOG.icon)
-                desc_col.caption("Inspect who created, changed, or deleted records in your organization.")
+                admin_rows.append(
+                    (
+                        AUDIT_LOG,
+                        "Inspect who created, changed, or deleted records in your organization.",
+                    )
+                )
             if is_plat_admin:
-                link_col, desc_col = st.columns([1.2, 2.4], gap="medium")
-                link_col.page_link(BROWSE_TABLES.path, label=BROWSE_TABLES.title, icon=BROWSE_TABLES.icon)
-                desc_col.caption("Direct read-only view of raw database tables for platform administration.")
+                admin_rows.append(
+                    (
+                        BROWSE_TABLES,
+                        "Direct read-only view of raw database tables for platform administration.",
+                    )
+                )
+            with st.container(gap="small"):
+                for idx, (entry, desc) in enumerate(admin_rows):
+                    _render_link_row(entry, desc, show_seam=idx > 0)
 
 
 main()

@@ -26,13 +26,15 @@
 
 /* --- bar --- */
 .st-key-bar {
-  height: 44px !important; padding: 0 10px 0 52px; gap: 14px !important; align-items: center;
+  height: 44px !important; padding: 0 10px 0 52px; gap: 10px !important; align-items: center;
   flex-wrap: nowrap !important; border-bottom: 1px solid rgba(17, 17, 17, .22);
 }
 .stApp:has([data-testid="stSidebar"][aria-expanded="true"]) .st-key-bar { padding-left: 16px; }
 .st-key-bar h1 { font-size: 15px; font-weight: 600; padding: 0; margin: 0; }
-.st-key-bar button { white-space: nowrap; padding: 0 8px; }
-.st-key-bar [data-testid="stSelectbox"] { width: 170px; }
+.st-key-bar button { white-space: nowrap; padding: 0 7px; }
+.st-key-bar > :has([data-testid="stSelectbox"]) { flex: 0 0 152px !important; width: 152px !important; }
+.st-key-bar > :has(.st-key-explore_view) { flex: 0 0 auto !important; }
+.st-key-bar [data-testid="stSelectbox"] { width: 152px; }
 .st-key-bar [data-baseweb="select"] > div {
   height: 30px; min-height: 30px; font-size: 13px; border-color: transparent; background: none;
 }
@@ -77,6 +79,10 @@
 .st-key-dock :is(h2, h3, h4) { font-size: 14px; padding: 0; margin: 4px 0 0; overflow-wrap: anywhere; }
 .st-key-dock [data-testid="stCaptionContainer"] :is(p, li) { font-size: 12px; }
 .st-key-dock [data-testid^="stBaseButton"] { min-width: 0; }
+.st-key-dock [data-testid="stSelectbox"] { width: 100%; min-width: 0; }
+.st-key-dock [data-baseweb="select"] > div { min-width: 0; }
+.st-key-dock [data-baseweb="select"] > div > div:first-child { min-width: 0; overflow: hidden; }
+.st-key-dock [data-testid="stExpander"] details > div { padding: 8px 10px 12px; }
 .st-key-explore_panel { width: 100%; }
 .st-key-explore_panel [role="radiogroup"] { width: 100%; gap: 0; border-bottom: 1px solid rgba(17, 17, 17, .22); }
 .stApp .st-key-explore_panel button {
@@ -109,16 +115,16 @@
 [class*="st-key-row_"] [data-testid="stPopover"] button [data-testid="stIconMaterial"] ~ *,
 [class*="st-key-row_"] [data-testid="stPopover"] button > div > :last-child:not(:first-child) { display: none; }
 
-/* notes, newest first */
-[class*="st-key-note_"], [class*="st-key-note_"] > div { width: 100% !important; }
-.stApp [class*="st-key-note_"] button {
+/* notes, newest first (scoped to .st-key-notes so note_detail_* controls in Inspect keep native widget styles) */
+.st-key-notes [class*="st-key-note_"], .st-key-notes [class*="st-key-note_"] > div { width: 100% !important; }
+.stApp .st-key-notes [class*="st-key-note_"] button {
   width: 100%; min-width: 0; text-align: left; white-space: normal; padding: 7px 4px; background: none; color: var(--ink);
   border: 0; border-bottom: 1px solid rgba(17, 17, 17, .10); border-radius: 0;
 }
-[class*="st-key-note_"] button > div { justify-content: flex-start; }
-[class*="st-key-note_"] button p { white-space: normal; line-height: 1.35; font-weight: 400; overflow-wrap: anywhere; }
-.stApp [class*="st-key-note_"] button:hover { background: #fafaf9; }
-.stApp [class*="st-key-note_"] button[kind="primary"] { background: #e8e0ff; color: #2a10a5; }
+.st-key-notes [class*="st-key-note_"] button > div { justify-content: flex-start; }
+.st-key-notes [class*="st-key-note_"] button p { white-space: normal; line-height: 1.35; font-weight: 400; overflow-wrap: anywhere; }
+.stApp .st-key-notes [class*="st-key-note_"] button:hover { background: #fafaf9; }
+.stApp .st-key-notes [class*="st-key-note_"] button[kind="primary"] { background: #e8e0ff; color: #2a10a5; }
 
 .stApp table.facts { width: 100%; font-size: 12px; }
 .stApp .facts :is(td, th) {

@@ -178,18 +178,19 @@ def _oldest_calibrations_panel(cal_listing: dict | None) -> None:
         )
         since = elapsed(sensor.get("age_days"))
         body.append(
-            f"<tr><td>{_esc(sensor.get('identifier') or '—')}</td>"
+            f"<tr><td class='deau-code'>{_esc(sensor.get('identifier') or '—')}</td>"
             f"<td class='deau-stale'>{_esc(place)}</td>"
             f"<td class='deau-num'>{_esc(last_cal)}</td>"
-            f"<td class='deau-num'>{_esc(since)}</td></tr>"
+            f"<td class='deau-num-r'>{_esc(since)}</td></tr>"
         )
     st.markdown(
         "<table class='deau-table'>"
-        "<thead><tr><th>Sensor</th><th>Place</th><th>Last calibration</th><th>Time since</th></tr></thead>"
+        "<thead><tr><th>Sensor</th><th>Place</th><th>Last calibration</th>"
+        "<th class='deau-th-r'>Time since</th></tr></thead>"
         f"<tbody>{''.join(body)}</tbody></table>",
         unsafe_allow_html=True,
     )
-    links = st.container(horizontal=True)
+    links = st.container(horizontal=True, vertical_alignment="center", gap="medium")
     with links:
         plant = page("plant.py")
         st.page_link(plant.path, label=plant.title, icon=plant.icon)
@@ -236,8 +237,8 @@ def _load_data_health_counts(cal_listing: dict | None) -> dict[str, int]:
     }
 
 
-def _quick_doors(health_counts: dict[str, int]) -> None:
-    """Direct doors into the everyday surfaces plus a quiet structural check link."""
+def _structural_check(health_counts: dict[str, int]) -> None:
+    """Quiet structural integrity callout when Data Health flags issues."""
     warnings: list[str] = []
     if health_counts.get("unclassified", 0) > 0:
         warnings.append(
@@ -250,16 +251,24 @@ def _quick_doors(health_counts: dict[str, int]) -> None:
             f"{health_counts['inactive_parents']} active wiring link(s) to deactivated parents"
         )
     if warnings:
-        st.markdown('<div class="deau-apparatus">Structural check</div>', unsafe_allow_html=True)
-        st.caption(" · ".join(warnings) + ".")
-        health_page = page("data_health.py")
-        st.page_link(health_page.path, label=health_page.title, icon=health_page.icon)
+        with st.container(border=True):
+            st.markdown('<div class="deau-apparatus">Structural check</div>', unsafe_allow_html=True)
+            st.caption(" · ".join(warnings) + ".")
+            health_page = page("data_health.py")
+            st.page_link(health_page.path, label=health_page.title, icon=health_page.icon)
 
-    st.markdown('<div class="deau-apparatus">Workspace</div>', unsafe_allow_html=True)
-    with st.container(gap=None):
-        for file in _EVERYDAY_SURFACES:
-            entry = page(file)
-            st.page_link(entry.path, label=entry.title, icon=entry.icon)
+
+def _quick_doors() -> None:
+    """Compact inline jump directory for everyday surfaces at the foot of the right rail."""
+    st.markdown(
+        '<div class="deau-rail-sec"><div class="deau-apparatus">Workspace</div></div>',
+        unsafe_allow_html=True,
+    )
+    with st.container(border=True):
+        with st.container(horizontal=True, gap="small"):
+            for file in _EVERYDAY_SURFACES:
+                entry = page(file)
+                st.page_link(entry.path, label=entry.title, icon=entry.icon)
 
 
 def _top_header() -> None:
@@ -268,7 +277,7 @@ def _top_header() -> None:
         '<span class="deau-stage-note">operational summary</span></div>',
         unsafe_allow_html=True,
     )
-    actions = st.container(horizontal=True)
+    actions = st.container(horizontal=True, vertical_alignment="center", gap="medium")
     with actions:
         for label, file in _TOP_ACTIONS:
             entry = page(file)
@@ -340,11 +349,6 @@ def _load_calibration_summary() -> dict | None:
 
 
 def _home() -> None:
-    st.markdown(
-        f'<div class="deau-apparatus">{_esc(settings.APP_TITLE)}</div>',
-        unsafe_allow_html=True,
-    )
-
     role = org_role()
     if role == "guest":
         try:
@@ -378,7 +382,7 @@ def _home() -> None:
     cal_listing = _load_calibration_summary()
     health_counts = _load_data_health_counts(cal_listing)
 
-    left, right = st.columns([2.35, 1], gap="large")
+    left, right = st.columns([2.15, 1], gap="large")
     overview: dict | None = None
     with left:
         if not campaigns:
@@ -391,9 +395,10 @@ def _home() -> None:
         _infrastructure_footer()
 
     with right:
-        _quick_doors(health_counts)
+        _structural_check(health_counts)
         if overview is not None:
             _margin(overview)
+        _quick_doors()
 
 
 def _guest_sheet(campaigns: list[dict]) -> None:
@@ -445,24 +450,26 @@ def _period(campaign: dict) -> str:
 
 
 def _margin(overview: dict) -> None:
-    """The campaign's latest annotations and its identifying facts."""
-    st.markdown(
-        '<div class="deau-apparatus">Recent context</div>',
-        unsafe_allow_html=True,
-    )
-    story.annotation_feed((overview.get("annotations") or [])[:6])
+    """The campaign's identifying facts and latest annotations."""
     campaign = overview.get("campaign") or {}
+    lead = str(campaign.get("responsible_person_name") or "").strip() or "—"
+    sites = ", ".join(campaign.get("site_names") or []) or "—"
     facts = [
-        ("Campaign", str(campaign.get("name") or "—")),
+        ("Campaign", str(campaign.get("name") or "").strip() or "—"),
         ("Period", _period(campaign)),
-        ("Sites", ", ".join(campaign.get("site_names") or []) or "—"),
-        ("Lead", str(campaign.get("responsible_person_name") or "—")),
+        ("Sites", sites),
+        ("Lead", lead),
     ]
     st.markdown(
         '<div class="deau-apparatus">This sheet</div>'
         + "".join(f'<div class="deau-fact"><span>{_esc(k)}</span><b>{_esc(v)}</b></div>' for k, v in facts),
         unsafe_allow_html=True,
     )
+    st.markdown(
+        '<div class="deau-rail-sec"><div class="deau-apparatus">Recent context</div></div>',
+        unsafe_allow_html=True,
+    )
+    story.annotation_feed((overview.get("annotations") or [])[:6])
 
 
 # ---------------------------------------------------------------------------

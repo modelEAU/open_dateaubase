@@ -313,7 +313,8 @@ def _render_campaign_workspace(
                 ]
             )
 
-            col_places, col_streams = st.columns(2)
+            st.divider()
+            col_places, col_streams = st.columns(2, gap="large")
             with col_places:
                 st.markdown("#### Sites & sampling points")
                 if sampling_points:
@@ -331,6 +332,7 @@ def _render_campaign_workspace(
                 else:
                     st.caption("No sensor or lab streams bound to this campaign yet.")
 
+            st.divider()
             st.markdown("#### Recent events & annotations")
             try:
                 recent_events = api_client.list_events(campaign_id=campaign_id)
@@ -375,11 +377,12 @@ def _render_campaign_workspace(
         for line in access_bits:
             st.markdown(f"- {line}")
 
-        nav_row = st.container(horizontal=True)
+        st.divider()
+        nav_row = st.container(horizontal=True, vertical_alignment="center", gap="medium")
         with nav_row:
-            render_page_link("pages/campaign_access.py", label="Campaign Access")
-            render_page_link("pages/campaign_story.py", label="Campaign Report")
-            render_page_link("pages/explore.py", label="Data")
+            render_page_link("pages/campaign_access.py", label="Campaign Access", icon=":material/key:")
+            render_page_link("pages/campaign_story.py", label="Campaign Report", icon=":material/menu_book:")
+            render_page_link("pages/explore.py", label="Data", icon=":material/query_stats:")
 
     # Preserve existing Deployments management panel.
     with st.expander("Deployments", expanded=False):
@@ -821,7 +824,7 @@ def _campaign_fields() -> list[dict]:
 tab_list, tab_create = st.tabs(["Active & Past Campaigns", "Start a campaign"])
 
 with tab_list:
-    site_filter_col, _ = st.columns([2, 8])
+    site_filter_col, toolbar_col = st.columns([2.6, 7.4], gap="medium", vertical_alignment="bottom")
     with site_filter_col:
         filter_options = [{"id": None, "label": ALL_LABEL}] + site_options
         selected_site_filter = st.selectbox(
@@ -842,14 +845,15 @@ with tab_list:
     else:
         filtered_campaigns = campaigns
 
-    actions = st.container(horizontal=True)
-    with actions:
-        if st.button("New", type="primary"):
-            create_form_dialog(
-                fields=_campaign_fields(),
-                on_submit=lambda data: handle_create_campaign(data),
-                title="Create New Campaign",
-            )
+    with toolbar_col:
+        actions = st.container(horizontal=True, vertical_alignment="center", gap="small")
+        with actions:
+            if st.button("New", type="primary"):
+                create_form_dialog(
+                    fields=_campaign_fields(),
+                    on_submit=lambda data: handle_create_campaign(data),
+                    title="Create New Campaign",
+                )
 
     if "selected_campaign_id" not in st.session_state:
         st.session_state.selected_campaign_id = None
@@ -875,6 +879,29 @@ with tab_list:
             hide_index=True,
             on_select="rerun",
             selection_mode="single-row",
+            column_config={
+                "Name": st.column_config.TextColumn(
+                    "Name", width=292, help="Monitoring campaign name."
+                ),
+                "Campaign kind": st.column_config.TextColumn(
+                    "Campaign kind", width=120, help="Classification of this campaign."
+                ),
+                "Status": st.column_config.TextColumn(
+                    "Status", width=74, help="Whether the campaign is upcoming, ongoing, or ended."
+                ),
+                "Sites": st.column_config.TextColumn(
+                    "Sites", width=155, help="Sites covered by this campaign."
+                ),
+                "Period": st.column_config.TextColumn(
+                    "Period", width=192, help="Start and end dates of this campaign."
+                ),
+                "Lead": st.column_config.TextColumn(
+                    "Lead", width=132, help="Responsible person for this campaign."
+                ),
+                "Description": st.column_config.TextColumn(
+                    "Description", width=220, help="Campaign objectives and scope."
+                ),
+            },
         )
         rows = (selection or {}).get("selection", {}).get("rows", [])
         selected_campaign = selected_row(filtered_campaigns, "campaign_id", rows)
@@ -885,14 +912,16 @@ with tab_list:
         )
         camp_ids = list(camp_labels)
         if selected_campaign is None:
-            picked_id = st.selectbox(
-                "Inspect campaign workspace",
-                options=[None, *camp_ids],
-                index=0,
-                format_func=lambda cid: NONE_LABEL if cid is None else camp_labels[cid],
-                key="camp_inspect_pick",
-                help="Open a campaign's summary, streams, freshness, recent events, access, and deployments.",
-            )
+            pick_col, _ = st.columns([4, 6])
+            with pick_col:
+                picked_id = st.selectbox(
+                    "Inspect campaign workspace",
+                    options=[None, *camp_ids],
+                    index=0,
+                    format_func=lambda cid: NONE_LABEL if cid is None else camp_labels[cid],
+                    key="camp_inspect_pick",
+                    help="Open a campaign's summary, streams, freshness, recent events, access, and deployments.",
+                )
             if picked_id is not None:
                 selected_campaign = next(
                     (c for c in filtered_campaigns if int(c["campaign_id"]) == int(picked_id)),

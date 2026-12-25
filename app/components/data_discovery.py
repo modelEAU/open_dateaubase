@@ -261,13 +261,14 @@ def _searchable_haystack(stream: dict[str, Any]) -> str:
         "lab laboratory analysis" if kind == "series" else "sensor channel online",
     ]
     base = " ".join(part for part in fields if part)
+    spaced = base.replace("_", " ")
     alias_text = _expand_aliases(
         " ".join(
             str(stream.get(k) or "")
             for k in ("parameter_name", "parameter", "name", "label", "series_label", "tag_name")
         )
     )
-    return f"{base} {alias_text}".lower()
+    return f"{base} {spaced} {alias_text}".lower()
 
 
 def search_streams(
@@ -563,11 +564,18 @@ def build_quick_csv(
     return buf.getvalue().encode("utf-8")
 
 
+def _display_parameter(name: str) -> str:
+    """Humanize pure lowercase snake_case parameter names (e.g. 'floc_morphology' -> 'Floc morphology')."""
+    if "_" in name and name == name.lower():
+        return name.replace("_", " ").capitalize()
+    return name
+
+
 def _option_label(stream: dict[str, Any]) -> str:
     kind = _canonical_kind(stream)
     source = "Lab" if kind == "series" else "Sensor"
     place = _place_name(stream)
-    param = _parameter_name(stream)
+    param = _display_parameter(_parameter_name(stream))
     detail = _source_detail(stream, kind)
     unit = _unit_name(stream)
     unit_part = f" [{unit}]" if unit else ""
@@ -604,18 +612,20 @@ def render_discovery_bar(
     )
     selected_site = site_name
     if site_names and site_name is None:
-        left, right = st.columns([3, 1])
+        left, right = st.columns([3.2, 1], gap="small")
         query = left.text_input(
             "Find a measurement",
             placeholder="Find a measurement (e.g. effluent ammonium, COD, DO)...",
             key=f"{key_prefix}_query",
             label_visibility="collapsed",
+            help="Search measurements by sampling point, parameter, sensor, or laboratory name.",
         )
         picked_site = right.selectbox(
             "Site",
             options=["All sites", *site_names],
             key=f"{key_prefix}_site",
             label_visibility="collapsed",
+            help="Limit search results and latest values to one site.",
         )
         selected_site = None if picked_site == "All sites" else picked_site
     else:
@@ -662,7 +672,7 @@ def render_discovery_bar(
                 search_rows.append(
                     {
                         "Place": _place_name(stream),
-                        "Parameter": _parameter_name(stream),
+                        "Parameter": _display_parameter(_parameter_name(stream)),
                         "Source": "Lab" if kind == "series" else "Sensor",
                         "Sensor / Lab": _source_detail(stream, kind),
                         "Unit": _unit_name(stream),
@@ -681,22 +691,22 @@ def render_discovery_bar(
                 key=f"{key_prefix}_search_table",
                 column_config={
                     "Place": st.column_config.TextColumn(
-                        "Place", width=190, help="Sampling point or site where this stream is recorded."
+                        "Place", width=195, help="Sampling point or site where this stream is recorded."
                     ),
                     "Parameter": st.column_config.TextColumn(
-                        "Parameter", width=125, help="Measured parameter name."
+                        "Parameter", width=215, help="Measured parameter name."
                     ),
                     "Source": st.column_config.TextColumn(
-                        "Source", width=72, help="Whether values come from a Lab analysis or online Sensor."
+                        "Source", width=76, help="Whether values come from a Lab analysis or online Sensor."
                     ),
                     "Sensor / Lab": st.column_config.TextColumn(
-                        "Sensor / Lab", width=155, help="Equipment tag or laboratory producing this stream."
+                        "Sensor / Lab", width=205, help="Equipment tag or laboratory producing this stream."
                     ),
                     "Unit": st.column_config.TextColumn(
-                        "Unit", width=72, help="Unit of measurement for this stream."
+                        "Unit", width=76, help="Unit of measurement for this stream."
                     ),
                     "Latest value": st.column_config.TextColumn(
-                        "Latest value", width=215, help="Most recent scalar value and timestamp in your timezone."
+                        "Latest value", width=205, help="Most recent scalar value and timestamp in your timezone."
                     ),
                 },
             )
@@ -735,8 +745,17 @@ def render_discovery_bar(
             st.caption("No measurements match your search.")
         else:
             display_cols = ["Place", "Parameter", "Latest Lab", "Latest Sensor", "Unit"]
+            matrix_display_df = pd.DataFrame(
+                [
+                    {
+                        **{col: row[col] for col in display_cols},
+                        "Parameter": _display_parameter(str(row["Parameter"])),
+                    }
+                    for row in matrix_rows
+                ]
+            )
             matrix_event = st.dataframe(
-                pd.DataFrame(matrix_rows)[display_cols],
+                matrix_display_df,
                 width="stretch",
                 hide_index=True,
                 on_select="rerun",
@@ -744,16 +763,16 @@ def render_discovery_bar(
                 key=f"{key_prefix}_matrix_table",
                 column_config={
                     "Place": st.column_config.TextColumn(
-                        "Place", width=210, help="Sampling location where readings were taken."
+                        "Place", width=200, help="Sampling location where readings were taken."
                     ),
                     "Parameter": st.column_config.TextColumn(
-                        "Parameter", width=130, help="Measured parameter name."
+                        "Parameter", width=215, help="Measured parameter name."
                     ),
                     "Latest Lab": st.column_config.TextColumn(
-                        "Latest Lab", width=215, help="Most recent laboratory value and sample timestamp."
+                        "Latest Lab", width=210, help="Most recent laboratory value and sample timestamp."
                     ),
                     "Latest Sensor": st.column_config.TextColumn(
-                        "Latest Sensor", width=215, help="Most recent sensor value and timestamp."
+                        "Latest Sensor", width=210, help="Most recent sensor value and timestamp."
                     ),
                     "Unit": st.column_config.TextColumn(
                         "Unit", width=78, help="Unit of measurement."
