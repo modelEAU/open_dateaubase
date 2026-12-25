@@ -88,6 +88,8 @@ def _run(*, campaigns=None, raise_error: bool = False) -> AppTest:
         stack.enter_context(patch("app.auth.list_my_orgs", return_value=[]))
         stack.enter_context(patch("app.api_client.get_health",
                                   return_value={"api_version": "x", "db": "ok"}))
+        stack.enter_context(patch("app.api_client.list_sensors_by_last_calibration",
+                                  return_value={"sensors": [], "unclassified_count": 0}))
         if raise_error:
             stack.enter_context(patch("app.api_client.list_campaigns",
                                       side_effect=APIError(503, "boom")))

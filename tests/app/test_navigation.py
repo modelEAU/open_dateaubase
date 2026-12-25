@@ -28,13 +28,14 @@ OVERVIEW = {
     "sampling_points": [], "equipment": [], "data_acquisition_systems": [],
     "freshness": [], "lab_series": [], "lab_panels": [], "annotations": [],
 }
+EMPTY_CAL_LISTING = {"sensors": [], "unclassified_count": 0}
 
 
 def _files(sections: dict) -> set[str]:
     return {p.file for pages in sections.values() for p in pages}
 
 
-def _home(role: str, *, campaigns=CAMPAIGNS, overview=None) -> tuple[AppTest, list[int]]:
+def _home(role: str, *, campaigns=CAMPAIGNS, overview=None, cal_listing=EMPTY_CAL_LISTING) -> tuple[AppTest, list[int]]:
     """Run Home signed in as ``role``; returns the page and the campaigns it asked about."""
     asked: list[int] = []
 
@@ -48,6 +49,7 @@ def _home(role: str, *, campaigns=CAMPAIGNS, overview=None) -> tuple[AppTest, li
         patch("app.api_client.get_health", return_value={"api_version": "x", "db": "ok"}),
         patch("app.api_client.list_campaigns", return_value=campaigns),
         patch("app.api_client.get_campaign_overview", side_effect=get_overview),
+        patch("app.api_client.list_sensors_by_last_calibration", return_value=cal_listing),
         patch("app.auth.list_my_orgs", return_value=[]),
     ):
         at = AppTest.from_file(HOME, default_timeout=30)
@@ -69,7 +71,12 @@ def test_every_page_file_is_registered():
 
 
 def test_every_page_is_listed_once():
-    listed = [p.file for g in (navigation.SIDEBAR, navigation.CATALOGUE_GROUPS) for ps in g.values() for p in ps]
+    listed = [
+        p.file
+        for g in (navigation.SIDEBAR, navigation.SETTINGS_GROUPS, navigation.CATALOGUE_GROUPS)
+        for ps in g.values()
+        for p in ps
+    ] + [navigation.AUDIT_LOG.file, navigation.BROWSE_TABLES.file]
     assert len(listed) == len(set(listed))
 
 
@@ -104,12 +111,17 @@ def test_every_catalogue_entry_has_a_dictionary_definition():
 
 
 def test_admin_pages_are_offered_only_to_the_accounts_that_may_use_them():
-    member = _files(navigation.sidebar_for("member", False))
-    admin = _files(navigation.sidebar_for("admin", False))
-    platform = _files(navigation.sidebar_for("member", True))
-    assert not member & {"Audit_Log.py", "browse_tables.py"}
-    assert "Audit_Log.py" in admin and "browse_tables.py" not in admin
-    assert "browse_tables.py" in platform and "Audit_Log.py" not in platform
+    member_sidebar = _files(navigation.sidebar_for("member", False))
+    member_hidden = {p.file for p in navigation.hidden_for("member", False)}
+    admin_hidden = {p.file for p in navigation.hidden_for("admin", False)}
+    platform_hidden = {p.file for p in navigation.hidden_for("member", True)}
+    both_hidden = {p.file for p in navigation.hidden_for("admin", True)}
+
+    assert not member_sidebar & {"Audit_Log.py", "browse_tables.py"}
+    assert not member_hidden & {"Audit_Log.py", "browse_tables.py"}
+    assert "Audit_Log.py" in admin_hidden and "browse_tables.py" not in admin_hidden
+    assert "browse_tables.py" in platform_hidden and "Audit_Log.py" not in platform_hidden
+    assert {"Audit_Log.py", "browse_tables.py"} <= both_hidden
 
 
 def test_a_guest_is_offered_only_their_campaigns_pages():
@@ -144,11 +156,15 @@ def test_every_next_action_leads_to_a_registered_page(action):
 def test_home_links_to_the_pages_it_names():
     at, _ = _home("member")
     assert {
-        "Insert Sensor Data",
-        "Sampling Locations",
-        "Catalogue",
-        "Visualize Data",
-        "Campaign Report",
+        "Add results",
+        "Open Plant",
+        "Explore Data",
+        "Add Results",
+        "Plant",
+        "Data",
+        "Calibration & Fouling",
+        "Campaigns",
+        "Settings",
     } <= _links(at)
 
 
@@ -165,6 +181,7 @@ def test_the_next_action_opens_its_page():
         patch("app.api_client.get_health", return_value={}),
         patch("app.api_client.list_campaigns", return_value=CAMPAIGNS),
         patch("app.api_client.get_campaign_overview", return_value=OVERVIEW),
+        patch("app.api_client.list_sensors_by_last_calibration", return_value=EMPTY_CAL_LISTING),
         patch("app.auth.list_my_orgs", return_value=[]),
         patch("streamlit.switch_page") as switch,
     ):
@@ -188,7 +205,7 @@ def test_a_guest_sees_their_campaigns_and_no_refused_request():
 def test_a_campaign_that_fails_to_load_is_reported_beside_the_links():
     at, _ = _home("member", overview=APIError(503, "down"))
     assert any("Nothing was loaded" in e.value for e in at.error)
-    assert "Insert Sensor Data" in _links(at)
+    assert "Add Results" in _links(at)
 
 
 def test_every_page_carries_the_stylesheet_exactly_once():
@@ -202,6 +219,7 @@ def test_the_catalogue_links_to_every_entry():
     with (
         patch("app.api_client.get_health", return_value={}),
         patch("app.api_client.list_campaigns", return_value=[]),
+        patch("app.api_client.list_sensors_by_last_calibration", return_value=EMPTY_CAL_LISTING),
         patch("app.auth.list_my_orgs", return_value=[]),
     ):
         at = AppTest.from_file(HOME, default_timeout=30)

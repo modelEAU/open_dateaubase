@@ -1,8 +1,7 @@
-"""Home — the recording sheet.
+"""Today — the operational landing page and recording sheet.
 
-This is the reference page for the app's look (see DESIGN.md). Its first job is to
-say where the current campaign stands, what to record next, and
-how fresh and trustworthy its data is — never to lead with server plumbing.
+Shows where the active campaign stands, what to record next, which active sensors
+have gone longest without a calibration, and direct doors into the everyday surfaces.
 
 Run with: uv run streamlit run app/Home.py
 """
@@ -24,12 +23,13 @@ from app.api_client import (
     get_campaign_overview,
     get_health,
     list_campaigns,
+    list_sensors_by_last_calibration,
 )
 from app.auth import get_current_user, is_platform_admin, logout, org_role, render_org_sidebar
 from app.auth import _show_auth_page as _login
 from app.components import entity_story as story
 from app.components import theme
-from app.components.moments import day, moment, span
+from app.components.moments import day, elapsed, moment, span
 from app.components.problems import explain
 from app.components.recording import STAGE_ACTIONS, age_state, next_action, stages
 from app.config import settings
@@ -46,6 +46,21 @@ from app.navigation import (
 
 st.set_page_config(page_title=settings.APP_TITLE, layout="wide")
 theme.inject_css()  # this script runs before every page, so each one inherits the stylesheet
+
+_NEVER_CALIBRATED = "Never calibrated in this app"
+_EVERYDAY_SURFACES = (
+    "add_results.py",
+    "plant.py",
+    "explore.py",
+    "calibration_fouling.py",
+    "campaigns.py",
+    "settings.py",
+)
+_TOP_ACTIONS = (
+    ("Add results", "add_results.py"),
+    ("Open Plant", "plant.py"),
+    ("Explore Data", "explore.py"),
+)
 
 
 def _esc(v) -> str:
@@ -86,22 +101,74 @@ def _streams_panel(ov: dict) -> None:
     )
 
 
-# What people come to Home to do, and the pages that do it.
-_WHERE_TO_GO = {
-    "Record more data": ("sensor_ingest.py", "lab_ingest.py", "import_data.py"),
-    "Change the setup": ("campaigns.py", "sampling_locations.py", "channels.py", "catalogue.py"),
-    "Record context": ("events.py", "calibration_fouling.py"),
-    "Review the data": ("explore.py", "campaign_story.py", "data_health.py"),
-}
+def _oldest_calibrations_panel(cal_listing: dict | None) -> None:
+    """Compact summary of the five active sensors longest without a calibration."""
+    if not cal_listing:
+        return
+    sensors = (cal_listing.get("sensors") or [])[:5]
+    if not sensors:
+        return
+
+    st.markdown("### Oldest sensor calibrations")
+    body = []
+    for sensor in sensors:
+        calibrated = sensor.get("last_calibration_at") is not None
+        place = " · ".join(
+            part
+            for part in (sensor.get("site_name"), sensor.get("sampling_point_name"))
+            if part
+        ) or "—"
+        last_cal = moment(sensor.get("last_calibration_at")) if calibrated else _NEVER_CALIBRATED
+        since = elapsed(sensor.get("age_days"))
+        body.append(
+            f"<tr><td>{_esc(sensor.get('identifier') or '—')}</td>"
+            f"<td class='deau-stale'>{_esc(place)}</td>"
+            f"<td class='deau-num'>{_esc(last_cal)}</td>"
+            f"<td class='deau-num'>{_esc(since)}</td></tr>"
+        )
+    st.markdown(
+        "<table class='deau-table'>"
+        "<thead><tr><th>Sensor</th><th>Place</th><th>Last calibration</th><th>Time since</th></tr></thead>"
+        f"<tbody>{''.join(body)}</tbody></table>",
+        unsafe_allow_html=True,
+    )
+    links = st.container(horizontal=True)
+    with links:
+        plant = page("plant.py")
+        cals = page("sensor_calibrations.py")
+        st.page_link(plant.path, label=plant.title, icon=plant.icon)
+        st.page_link(cals.path, label=cals.title, icon=cals.icon)
 
 
-def _where_to_go() -> None:
-    for purpose, files in _WHERE_TO_GO.items():
-        st.markdown(f'<div class="deau-apparatus">{_esc(purpose)}</div>', unsafe_allow_html=True)
-        with st.container(gap=None):
-            for file in files:
-                entry = page(file)
-                st.page_link(entry.path, label=entry.title)
+def _quick_doors(cal_listing: dict | None) -> None:
+    """Direct doors into the everyday surfaces plus a quiet structural check link."""
+    unclassified = int((cal_listing or {}).get("unclassified_count") or 0)
+    if unclassified > 0:
+        st.markdown('<div class="deau-apparatus">Structural check</div>', unsafe_allow_html=True)
+        st.caption(
+            f"{unclassified} installed active equipment item(s) missing a model classification."
+        )
+        health_page = page("data_health.py")
+        st.page_link(health_page.path, label=health_page.title, icon=health_page.icon)
+
+    st.markdown('<div class="deau-apparatus">Workspace</div>', unsafe_allow_html=True)
+    with st.container(gap=None):
+        for file in _EVERYDAY_SURFACES:
+            entry = page(file)
+            st.page_link(entry.path, label=entry.title, icon=entry.icon)
+
+
+def _top_header() -> None:
+    st.markdown(
+        '<div class="deau-hd"><h1>Today</h1>'
+        '<span class="deau-stage-note">operational summary</span></div>',
+        unsafe_allow_html=True,
+    )
+    actions = st.container(horizontal=True)
+    with actions:
+        for label, file in _TOP_ACTIONS:
+            entry = page(file)
+            st.page_link(entry.path, label=label, icon=entry.icon)
 
 
 def _next_action(heading: str, body: str, cta: str, file: str) -> None:
@@ -116,7 +183,7 @@ def _sheet(camp: dict, ov: dict) -> None:
     ongoing = camp.get("end_date") is None
 
     st.markdown(
-        '<div class="deau-hd"><h1>' + _esc(camp.get("name") or "Campaign") + "</h1>"
+        '<div class="deau-hd"><h2>' + _esc(camp.get("name") or "Campaign") + "</h2>"
         f'<span class="deau-stage-note">{done} of {len(stage_rows)} stages complete · '
         f'{"ongoing" if ongoing else "ended"}</span></div>',
         unsafe_allow_html=True,
@@ -135,7 +202,7 @@ def _sheet(camp: dict, ov: dict) -> None:
 
 def _sheet_empty() -> None:
     st.markdown(
-        '<div class="deau-hd"><h1>Nothing recorded yet</h1>'
+        '<div class="deau-hd"><h2>Nothing recorded yet</h2>'
         '<span class="deau-stage-note">start here</span></div>',
         unsafe_allow_html=True,
     )
@@ -160,6 +227,14 @@ def _infrastructure_footer() -> None:
     st.markdown('<div class="deau-foot">' + " · ".join(parts) + "</div>", unsafe_allow_html=True)
 
 
+def _load_calibration_summary() -> dict | None:
+    try:
+        listing = list_sensors_by_last_calibration()
+    except APIError:
+        return None
+    return listing if isinstance(listing, dict) else None
+
+
 def _home() -> None:
     st.markdown(
         f'<div class="deau-apparatus">{_esc(settings.APP_TITLE)}</div>',
@@ -179,6 +254,9 @@ def _home() -> None:
         _infrastructure_footer()
         return
 
+    _top_header()
+    cal_listing = _load_calibration_summary() if campaigns else None
+
     left, right = st.columns([2.35, 1], gap="large")
     overview: dict | None = None
     with left:
@@ -188,10 +266,11 @@ def _home() -> None:
             overview = _campaign_in_view(campaigns)
             if overview is not None:
                 _sheet(overview.get("campaign") or {}, overview)
+        _oldest_calibrations_panel(cal_listing)
         _infrastructure_footer()
 
     with right:
-        _where_to_go()
+        _quick_doors(cal_listing)
         if overview is not None:
             _margin(overview)
 
@@ -281,8 +360,8 @@ def _st_page(entry: PageDef, visible: bool = True):
 def _navigation(role: str | None, platform_admin: bool) -> dict:
     return {
         "": [
-            st.Page(_home, title="Home", icon=":material/home:"),
-            *(_st_page(p, visible=False) for p in hidden_for(role)),
+            st.Page(_home, title="Today", icon=":material/today:"),
+            *(_st_page(p, visible=False) for p in hidden_for(role, platform_admin)),
         ],
         **{
             section: [_st_page(p) for p in pages]
