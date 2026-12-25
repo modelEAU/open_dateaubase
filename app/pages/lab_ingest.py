@@ -31,9 +31,12 @@ from app.components.ingest_common import (
     VALUE_KIND_LABELS,
     auto_series_name as _auto_series_name,
     build_grid_samples_and_measurements,
+    build_previous_values_frame,
+    build_session_history_frame,
     bottle_of_row,
     build_lab_ingest_payload,
     coerce_grid_df as _coerce,
+    format_session_metadata_summary,
     grid_bottles,
     grid_column_labels,
     grid_dtypes as _grid_dtypes,
@@ -43,6 +46,7 @@ from app.components.ingest_common import (
     image_series as _image_series,
     laboratory_label,
     lookup_series_parts,
+    proposed_session_defaults,
     resolve_quick_series_name,
     row_ids,
     series_short_label,
@@ -65,11 +69,14 @@ from app.api_client import (
     ingest_lab_session,
     list_analysis_series_lookup,
     list_campaigns_lookup,
+    list_equipment_lookup,
     list_laboratories_lookup,
     list_lab_experiments_lookup,
+    list_lab_panel_sessions,
     list_lab_panels,
     list_parameters_lookup,
     list_persons,
+    list_procedures_lookup,
     list_quality_codes,
     list_sample_collection_kinds,
     list_sample_kind_lookup,
@@ -104,6 +111,8 @@ try:
         _sample_kinds = list_sample_kind_lookup()
         _material_kinds = list_sample_material_kind_lookup()
         _equipment = list_sampler_equipment_lookup()
+        _all_equipment = list_equipment_lookup()
+        _procedures = list_procedures_lookup()
         # Panels are scoped to the selected campaign's sampling locations
         # (derived — panels have no Campaign_ID). Read the persisted campaign
         # here at fetch time; the campaign selectbox triggers a rerun, so the
@@ -141,7 +150,21 @@ try:
             e.get("identifier", ""): (e.get("equipment_id") or e.get("id"))
             for e in _equipment
         }
+        _all_eq_id_to_label = {
+            (e.get("equipment_id") or e.get("id")): e.get("identifier", "")
+            for e in _all_equipment
+            if e.get("identifier") and (e.get("equipment_id") or e.get("id")) is not None
+        }
+        _all_eq_label_to_id = {label: eid for eid, label in _all_eq_id_to_label.items()}
         _lab_name_to_id = {lab["name"]: lab["laboratory_id"] for lab in _laboratories}
+        _lab_id_to_name = {lab["laboratory_id"]: lab["name"] for lab in _laboratories}
+        _proc_name_to_id = {p["procedure_name"]: p["procedure_id"] for p in _procedures}
+        _proc_id_to_name = {p["procedure_id"]: p["procedure_name"] for p in _procedures}
+        _person_id_to_label = unique_labels(
+            {p["person_id"]: p["label"] for p in _persons},
+            lambda pid: f"({pid})",
+        )
+        _person_label_to_id = {label: pid for pid, label in _person_id_to_label.items()}
         _default_person_id = current_person_id(_persons_full)
 except APIError as e:
     st.error(explain(e, action="loaded"))
@@ -152,11 +175,17 @@ except APIError as e:
 # Session state
 # ---------------------------------------------------------------------------
 
+_HISTORY_PAGE_SIZE = 10
+
+
 def _new_session() -> dict:
     """A blank session; its series list is its own, never shared with an earlier one."""
     return {
         "mode": "new",
+        "_prev_mode": "new",
         "template_id": None,
+        "saved_panel_name": None,
+        "panel_last_entered_at": None,
         "experiment_id": None,
         "name": "",
         "campaign_id": None,
@@ -164,6 +193,9 @@ def _new_session() -> dict:
         "description": "",
         "created_by_person_id": _default_person_id,
         "laboratory_id": None,
+        "procedure_id": None,
+        "analyst_person_id": None,
+        "equipment_id": None,
         "analysis_datetime": None,
         "analysis_edited": False,
         "series": [],
@@ -248,28 +280,99 @@ def _mark_analysis_time_edited() -> None:
     st.session_state.lab_session["analysis_edited"] = True
 
 
-def _render_session_fields(sess: dict) -> None:
-    """Laboratory and analysis time that every result of this session is stored with.
+def _seed_session_defaults(sess: dict, proposed: dict[str, int | None]) -> None:
+    """Seed laboratory, procedure, analyst, and instrument selectors from a previous entry."""
+    lab_id = proposed.get("laboratory_id")
+    lab_label = _lab_id_to_name.get(lab_id) if lab_id is not None else None
+    sess["laboratory_id"] = lab_id if lab_label else None
+    st.session_state["lab_session_laboratory"] = lab_label or NONE_LABEL
 
-    The analysis date and time follow the experiment's until the user edits
-    either; what was typed is kept after that, as typed on the user's clock.
+    proc_id = proposed.get("procedure_id")
+    proc_label = _proc_id_to_name.get(proc_id) if proc_id is not None else None
+    sess["procedure_id"] = proc_id if proc_label else None
+    st.session_state["lab_session_procedure"] = proc_label or NONE_LABEL
+
+    analyst_id = proposed.get("analyst_person_id")
+    analyst_label = _person_id_to_label.get(analyst_id) if analyst_id is not None else None
+    sess["analyst_person_id"] = analyst_id if analyst_label else None
+    st.session_state["lab_session_analyst"] = analyst_label or NONE_LABEL
+
+    eq_id = proposed.get("equipment_id")
+    eq_label = _all_eq_id_to_label.get(eq_id) if eq_id is not None else None
+    sess["equipment_id"] = eq_id if eq_label else None
+    st.session_state["lab_session_equipment"] = eq_label or NONE_LABEL
+
+
+def _clear_panel_history_state() -> None:
+    for key in (
+        "lab_panel_history",
+        "lab_panel_history_panel_id",
+        "lab_panel_history_offset",
+        "lab_panel_latest_session",
+    ):
+        st.session_state.pop(key, None)
+
+
+def _fetch_panel_history_page(panel_id: int, offset: int) -> dict | None:
+    try:
+        return list_lab_panel_sessions(
+            panel_id, limit=_HISTORY_PAGE_SIZE, offset=offset
+        )
+    except APIError as e:
+        st.warning(explain(e, action="loaded"))
+        return None
+
+
+def _render_session_fields(sess: dict) -> None:
+    """Analytical metadata and analysis time stored with every result of this session.
+
+    When a panel is selected, laboratory, procedure, analyst, and instrument are
+    proposed from its most recent entry and stay editable. The analysis date and
+    time follow the experiment's until the user edits either; what was typed is
+    kept after that, as typed on the user's clock.
     """
     tz = zoneinfo.ZoneInfo(st.session_state.get("lab_exp_tz") or "UTC")
-    col_lab, col_date, col_time = st.columns([2, 1, 1])
+    col_lab, col_proc, col_analyst, col_inst = st.columns(4)
     with col_lab:
-        picked = select_or_none(
+        picked_lab = select_or_none(
             "Laboratory",
             list(_lab_name_to_id),
             key="lab_session_laboratory",
             help="The laboratory that ran the analyses. A series that already names "
             "a laboratory keeps its own.",
         )
-        sess["laboratory_id"] = _lab_name_to_id.get(picked or "")
+        sess["laboratory_id"] = _lab_name_to_id.get(picked_lab or "")
+    with col_proc:
+        picked_proc = select_or_none(
+            "Procedure",
+            list(_proc_name_to_id),
+            key="lab_session_procedure",
+            help=describe("LabAnalysis", "procedure_id"),
+        )
+        sess["procedure_id"] = _proc_name_to_id.get(picked_proc or "")
+    with col_analyst:
+        picked_analyst = select_or_none(
+            "Analyst",
+            list(_person_label_to_id),
+            key="lab_session_analyst",
+            help=describe("LabAnalysis", "analyst_person_id"),
+        )
+        sess["analyst_person_id"] = _person_label_to_id.get(picked_analyst or "")
+    with col_inst:
+        picked_inst = select_or_none(
+            "Instrument",
+            list(_all_eq_label_to_id),
+            key="lab_session_equipment",
+            help=describe("LabAnalysis", "equipment_id"),
+        )
+        sess["equipment_id"] = _all_eq_label_to_id.get(picked_inst or "")
+
     if not sess.get("analysis_edited"):
         default = _default_analysis_time(sess, tz)
         st.session_state["lab_an_date"] = default.date()
         st.session_state["lab_an_time"] = default.time()
     help_text = describe("LabAnalysis", "analysis_date_time")
+    col_date, col_time, _spacer = st.columns([1, 1, 2])
     with col_date:
         analysis_date = st.date_input(
             "Analysis date *",
@@ -317,7 +420,9 @@ def _render_header() -> None:
         "From panel": "panel",
         "Add to existing": "existing",
     }
+    prev_mode = sess.get("_prev_mode", sess.get("mode", "new"))
     sess["mode"] = _mode_map.get(mode, "new")
+    sess["_prev_mode"] = sess["mode"]
 
     with col_camp:
         if sess["mode"] != "existing":
@@ -367,12 +472,14 @@ def _render_header() -> None:
                 st.page_link(page("lab_panels.py").path, label="Manage Lab Panels")
 
             t_id = next((o["id"] for o in opts if o["label"] == sel), None)
-            panel_name = next(
-                (t["name"] for t in _templates if t["lab_panel_id"] == t_id), ""
-            ) if t_id else ""
+            panel_meta = next(
+                (t for t in _templates if t["lab_panel_id"] == t_id), None
+            ) if t_id else None
+            panel_name = panel_meta["name"] if panel_meta else ""
             if t_id and t_id != sess.get("template_id"):
                 sess["template_id"] = t_id
-                # Load template series and defaults
+                sess["saved_panel_name"] = None
+                # Load template series, defaults, and latest entry timestamp
                 try:
                     detail = get_lab_panel(t_id)
                     sess["series"] = list(detail.get("series", []))
@@ -380,14 +487,68 @@ def _render_header() -> None:
                     sess["default_sample_equipment_id"] = detail.get("default_sample_equipment_id")
                     sess["default_sample_kind_id"] = detail.get("default_sample_kind_id")
                     sess["default_sample_material_kind_id"] = detail.get("default_sample_material_kind_id")
+                    sess["panel_last_entered_at"] = detail.get("last_entered_at") or (
+                        panel_meta.get("last_entered_at") if panel_meta else None
+                    )
                 except APIError as e:
                     st.warning(explain(e, action="loaded"))
+                    sess["panel_last_entered_at"] = (
+                        panel_meta.get("last_entered_at") if panel_meta else None
+                    )
+                # Load page 1 of the panel's history and propose metadata from the last entry
+                history = _fetch_panel_history_page(t_id, 0)
+                st.session_state["lab_panel_history"] = history
+                st.session_state["lab_panel_history_panel_id"] = t_id
+                st.session_state["lab_panel_history_offset"] = 0
+                latest = (
+                    history["sessions"][0]
+                    if history and history.get("sessions")
+                    else None
+                )
+                st.session_state["lab_panel_latest_session"] = latest
+                if sess.get("panel_last_entered_at") is None and latest is not None:
+                    sess["panel_last_entered_at"] = latest.get("experiment_datetime")
+                _seed_session_defaults(sess, proposed_session_defaults(latest))
                 # Auto-populate name from panel + today's date
                 sess["name"] = f"{panel_name} — {local_now().strftime('%Y-%m-%d')}"
                 st.session_state["lab_exp_name"] = sess["name"]
+            elif t_id is None and sess.get("template_id") is not None:
+                sess["template_id"] = None
+                sess["panel_last_entered_at"] = None
+                _clear_panel_history_state()
+
+            if sess.get("template_id") is not None:
+                active_panel_id = sess["template_id"]
+                if st.session_state.get("lab_panel_history_panel_id") != active_panel_id:
+                    offset = int(st.session_state.get("lab_panel_history_offset") or 0)
+                    history = _fetch_panel_history_page(active_panel_id, offset)
+                    st.session_state["lab_panel_history"] = history
+                    st.session_state["lab_panel_history_panel_id"] = active_panel_id
+                    if offset == 0:
+                        st.session_state["lab_panel_latest_session"] = (
+                            history["sessions"][0]
+                            if history and history.get("sessions")
+                            else None
+                        )
+                latest_sess = st.session_state.get("lab_panel_latest_session")
+                last_entered = (
+                    sess.get("panel_last_entered_at")
+                    or (panel_meta.get("last_entered_at") if panel_meta else None)
+                    or (latest_sess.get("experiment_datetime") if latest_sess else None)
+                )
+                if last_entered:
+                    campaign_note = (
+                        f" · Campaign: {latest_sess['campaign_name']}"
+                        if latest_sess and latest_sess.get("campaign_name")
+                        else ""
+                    )
+                    st.caption(f"Last entered: **{moment(last_entered)}**{campaign_note}")
+                else:
+                    st.caption("Never entered yet.")
             sess["experiment_id"] = None
 
         elif sess["mode"] == "existing":
+            _clear_panel_history_state()
             opts = [{"id": None, "label": NONE_LABEL}] + [
                 {
                     "id": e["lab_experiment_id"],
@@ -436,8 +597,15 @@ def _render_header() -> None:
             )
 
         else:  # "new"
-            sess["template_id"] = None
+            if prev_mode != "new":
+                sess["template_id"] = None
+                sess["saved_panel_name"] = None
+                sess["panel_last_entered_at"] = None
+                _clear_panel_history_state()
             sess["experiment_id"] = None
+            if sess.get("template_id") is not None:
+                linked_name = sess.get("saved_panel_name") or f"Panel {sess['template_id']}"
+                st.caption(f"Linked to panel: **{linked_name}**")
 
     if sess["mode"] in ("new", "panel"):
         if "lab_exp_name" not in st.session_state:
@@ -550,7 +718,12 @@ def _render_header() -> None:
                                 "series_ids": series_ids,
                             }
                         )
-                        st.success(f"Panel saved (ID {result['lab_panel_id']}).")
+                        sess["template_id"] = result["lab_panel_id"]
+                        sess["saved_panel_name"] = _panel_name
+                        st.success(
+                            f"Panel saved (ID {result['lab_panel_id']}). "
+                            "Submitting this session will link it to the new panel."
+                        )
                         st.page_link(page("lab_panels.py").path, label="Manage Lab Panels")
                     except APIError as e:
                         st.error(explain(e, action="saved"))
@@ -751,13 +924,120 @@ def _render_wide_grid() -> dict[int, pd.DataFrame]:
         f"use **{active_tz}** and are converted to UTC on submit."
     )
 
+    latest_session = (
+        st.session_state.get("lab_panel_latest_session")
+        if sess["mode"] == "panel" and sess.get("template_id")
+        else None
+    )
+
     for sp_id, series_list in groups.items():
         sp_label = next(
             (sp["label"] for sp in _sp if sp["sampling_point_id"] == sp_id), f"SP {sp_id}"
         )
         st.markdown(f"##### {sp_label}")
-        grid_state[sp_id] = _render_sp_grid(sess, sp_id, series_list)
+        if latest_session is not None:
+            col_entry, col_prev = st.columns([3, 2])
+            with col_entry:
+                grid_state[sp_id] = _render_sp_grid(sess, sp_id, series_list)
+            with col_prev:
+                _render_previous_values_panel(latest_session, sp_id, series_list)
+        else:
+            grid_state[sp_id] = _render_sp_grid(sess, sp_id, series_list)
     return grid_state
+
+
+def _render_previous_values_panel(
+    latest_session: dict, sp_id: int, series_list: list[dict]
+) -> None:
+    """Show the previous session's values beside the active typing grid."""
+    with st.container(border=True):
+        st.markdown(
+            f"**Last entry** — {moment(latest_session.get('experiment_datetime'))}"
+        )
+        meta_parts = [latest_session.get("name") or ""]
+        summary = format_session_metadata_summary(latest_session)
+        if summary:
+            meta_parts.append(summary)
+        caption = " · ".join(p for p in meta_parts if p)
+        if caption:
+            st.caption(caption)
+        prev_df = build_previous_values_frame(
+            latest_session, sp_id, series_list, _parameters, _sp, _units
+        )
+        if not prev_df.empty:
+            st.dataframe(prev_df, width="stretch", hide_index=True)
+        else:
+            st.caption("No values recorded for this sampling point in the last entry.")
+
+
+def _render_panel_history(sess: dict) -> None:
+    """Render a paginated read-only history of sessions recorded for the selected panel."""
+    if sess.get("mode") != "panel" or not sess.get("template_id"):
+        return
+    panel_id = int(sess["template_id"])
+    history = st.session_state.get("lab_panel_history")
+    if history is None:
+        return
+
+    total = int(history.get("total", 0))
+    offset = int(history.get("offset", 0))
+    sessions = history.get("sessions") or []
+    noun = "session" if total == 1 else "sessions"
+    with st.expander(f"Sheet history ({total} {noun})", expanded=False):
+        if total == 0:
+            st.caption("No sessions have been recorded for this panel yet.")
+            return
+
+        start_n = offset + 1 if sessions else 0
+        end_n = offset + len(sessions)
+        col_info, col_prev, col_next = st.columns([4, 1, 1])
+        with col_info:
+            st.caption(f"Showing {start_n}–{end_n} of {total} sessions (newest first)")
+        with col_prev:
+            prev_clicked = st.button(
+                "Previous",
+                key="lab_history_prev_btn",
+                disabled=offset <= 0,
+                width="stretch",
+            )
+        with col_next:
+            next_clicked = st.button(
+                "Next",
+                key="lab_history_next_btn",
+                disabled=offset + len(sessions) >= total,
+                width="stretch",
+            )
+
+        if prev_clicked:
+            new_offset = max(0, offset - _HISTORY_PAGE_SIZE)
+            loaded = _fetch_panel_history_page(panel_id, new_offset)
+            if loaded is not None:
+                st.session_state["lab_panel_history"] = loaded
+                st.session_state["lab_panel_history_offset"] = new_offset
+                st.rerun()
+        if next_clicked:
+            new_offset = offset + _HISTORY_PAGE_SIZE
+            loaded = _fetch_panel_history_page(panel_id, new_offset)
+            if loaded is not None:
+                st.session_state["lab_panel_history"] = loaded
+                st.session_state["lab_panel_history_offset"] = new_offset
+                st.rerun()
+
+        for s in sessions:
+            st.markdown(f"**{s['name']}** — {moment(s.get('experiment_datetime'))}")
+            details = [format_session_metadata_summary(s)]
+            if s.get("created_by_name"):
+                details.append(f"Recorded by: {s['created_by_name']}")
+            if s.get("description"):
+                details.append(str(s["description"]))
+            detail_line = " · ".join(p for p in details if p)
+            if detail_line:
+                st.caption(detail_line)
+            hist_df = build_session_history_frame(s)
+            if not hist_df.empty:
+                st.dataframe(hist_df, width="stretch", hide_index=True)
+            else:
+                st.caption("No analytical results recorded in this session.")
 
 
 def _render_sp_grid(sess: dict, sp_id: int, series_list: list[dict]) -> pd.DataFrame:
@@ -1181,6 +1461,7 @@ st.divider()
 
 _grid_state = _render_wide_grid()
 _pictures = _render_pictures(_grid_state)
+_render_panel_history(st.session_state.lab_session)
 
 st.divider()
 _render_submit(_grid_state, _pictures)

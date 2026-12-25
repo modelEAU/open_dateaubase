@@ -20,6 +20,7 @@ import pandas as pd
 import streamlit as st
 
 from app.components.kind_select import select_or_none
+from app.components.moments import moment
 from app.components.schema_registry import describe, max_length
 from app.components.sheet_block import decode_text
 
@@ -593,7 +594,7 @@ def build_lab_ingest_payload(
             "campaign_id": sess.get("campaign_id"),
             "description": sess.get("description") or None,
             "created_by_person_id": sess.get("created_by_person_id"),
-            "lab_panel_id": sess.get("template_id") if sess["mode"] == "panel" else None,
+            "lab_panel_id": sess.get("template_id") if sess["mode"] in ("new", "panel") else None,
             "measurements": measurements,
         }
     if samples:
@@ -741,6 +742,9 @@ def build_grid_samples_and_measurements(
     analysis_dt = sess.get("analysis_datetime")
     analysis_iso = analysis_dt.isoformat() if analysis_dt else None
     session_lab = sess.get("laboratory_id")
+    session_proc = sess.get("procedure_id")
+    session_analyst = sess.get("analyst_person_id")
+    session_eq = sess.get("equipment_id")
     sample_index_of: dict[tuple[int, object], int] = {}
     bottle_key_of_row: dict[int, dict[object, object]] = {}
 
@@ -835,6 +839,9 @@ def build_grid_samples_and_measurements(
                         "value_kind_id": s.get("value_kind_id", 1),
                         "series_name": s.get("name", ""),
                         "laboratory_id": s.get("laboratory_id") or session_lab,
+                        "procedure_id": session_proc,
+                        "analyst_person_id": session_analyst,
+                        "equipment_id": session_eq,
                         "analysis_datetime": analysis_iso,
                         "sample_index": sample_idx,
                         "value": value,
@@ -851,6 +858,9 @@ def build_grid_samples_and_measurements(
             "analysis_series_id": pic["analysis_series_id"],
             "image_index": image_index,
             "laboratory_id": series.get("laboratory_id") or session_lab,
+            "procedure_id": session_proc,
+            "analyst_person_id": session_analyst,
+            "equipment_id": session_eq,
             "analysis_datetime": analysis_iso,
         }
         if pic.get("sample_id") is not None:
@@ -870,6 +880,198 @@ def build_grid_samples_and_measurements(
             item["sample_index"] = index
         picture_items.append(item)
     return samples, measurements, picture_items, errors
+
+
+def proposed_session_defaults(session: dict | None) -> dict[str, int | None]:
+    """Propose laboratory, procedure, analyst, and instrument IDs from a previous session.
+
+    Picks the most common non-null ID for each field across the session's results,
+    breaking ties by first appearance. Returns None for any field absent from the
+    previous session.
+    """
+    fields = ("laboratory_id", "procedure_id", "analyst_person_id", "equipment_id")
+    if not session:
+        return {field: None for field in fields}
+    counts: dict[str, dict[int, int]] = {field: {} for field in fields}
+    for sample in session.get("samples") or []:
+        for result in sample.get("results") or []:
+            for field in fields:
+                val = result.get(field)
+                if val is not None:
+                    counts[field][int(val)] = counts[field].get(int(val), 0) + 1
+    return {
+        field: max(field_counts, key=field_counts.__getitem__) if field_counts else None
+        for field, field_counts in counts.items()
+    }
+
+
+def _format_result_value(result: dict) -> str:
+    """Format one session result's value or non-scalar summary for display."""
+    val = result.get("value")
+    if val is not None:
+        return f"{val:g}"
+    if result.get("value_summary"):
+        return str(result["value_summary"])
+    if result.get("image_count"):
+        n = int(result["image_count"])
+        return f"{n} image" if n == 1 else f"{n} images"
+    return "—"
+
+
+def format_session_metadata_summary(session: dict) -> str:
+    """Build a concise one-line metadata summary for a recorded lab session."""
+    parts: list[str] = []
+    if session.get("campaign_name"):
+        parts.append(f"Campaign: {session['campaign_name']}")
+    labels: dict[str, list[str]] = {
+        "Laboratory": [],
+        "Procedure": [],
+        "Analyst": [],
+        "Instrument": [],
+    }
+    key_map = (
+        ("laboratory_name", "Laboratory"),
+        ("procedure_name", "Procedure"),
+        ("analyst_name", "Analyst"),
+        ("equipment_name", "Instrument"),
+    )
+    for sample in session.get("samples") or []:
+        for result in sample.get("results") or []:
+            for field, title in key_map:
+                name = result.get(field)
+                if name and name not in labels[title]:
+                    labels[title].append(str(name))
+    for title, names in labels.items():
+        if names:
+            parts.append(f"{title}: {', '.join(names)}")
+    return " · ".join(parts)
+
+
+def build_previous_values_frame(
+    session: dict | None,
+    sp_id: int | None,
+    series_list: list[dict],
+    parameters: list[dict],
+    sampling_points: list[dict],
+    units: list[dict],
+) -> pd.DataFrame:
+    """Build a read-only comparison table of the previous session's values for one sampling point."""
+    if not session:
+        return pd.DataFrame()
+    matching_samples = [
+        s for s in (session.get("samples") or []) if s.get("sampling_point_id") == sp_id
+    ]
+    if not matching_samples:
+        return pd.DataFrame()
+
+    value_cols = grid_value_columns(series_list)
+    headings = grid_column_labels(value_cols, parameters, sampling_points, units)
+    series_col_labels: dict[int, str] = {}
+    for s in series_list:
+        sid = s["analysis_series_id"]
+        col_key = f"val_{sid}"
+        if col_key in headings:
+            series_col_labels[sid] = headings[col_key]
+        else:
+            pk, _, _, _ = lookup_series_parts(s, parameters, sampling_points, units)
+            series_col_labels[sid] = f"{pk} (images)"
+
+    # Include any extra series recorded at this sampling point during the last session
+    for sample in matching_samples:
+        for res in sample.get("results") or []:
+            sid = res["analysis_series_id"]
+            if sid not in series_col_labels:
+                unit = res.get("unit_symbol") or ""
+                base = (
+                    f"{res.get('parameter_name') or res.get('series_name', sid)} ({unit})"
+                    if unit
+                    else str(res.get("parameter_name") or res.get("series_name", sid))
+                )
+                series_col_labels[sid] = base
+    series_col_labels = unique_labels(series_col_labels, lambda sid: f"[#{sid}]")
+
+    ordered_sids = list(series_col_labels.keys())
+    rows: list[dict[str, Any]] = []
+    any_rep_gt1 = False
+    any_notes = False
+
+    for sample in matching_samples:
+        sample_label = (
+            sample.get("identifier")
+            or sample.get("description")
+            or moment(sample.get("sample_datetime_start"))
+        )
+        sampled_str = moment(sample.get("sample_datetime_start"))
+        by_rep: dict[int, list[dict]] = {}
+        for res in sample.get("results") or []:
+            rep = int(res.get("replicate") or 1)
+            by_rep.setdefault(rep, []).append(res)
+        if not by_rep:
+            by_rep[1] = []
+        for rep, res_list in sorted(by_rep.items()):
+            if rep > 1:
+                any_rep_gt1 = True
+            row: dict[str, Any] = {
+                "Sample": str(sample_label),
+                "Sampled": sampled_str,
+                "Rep": rep,
+            }
+            for sid in ordered_sids:
+                row[series_col_labels[sid]] = "—"
+            note_parts: list[str] = []
+            for res in res_list:
+                col_name = series_col_labels[res["analysis_series_id"]]
+                row[col_name] = _format_result_value(res)
+                if res.get("notes"):
+                    note_parts.append(str(res["notes"]))
+            if note_parts:
+                any_notes = True
+            row["Notes"] = "; ".join(dict.fromkeys(note_parts))
+            rows.append(row)
+
+    df = pd.DataFrame(rows)
+    if not any_rep_gt1 and "Rep" in df.columns:
+        df = df.drop(columns=["Rep"])
+    if not any_notes and "Notes" in df.columns:
+        df = df.drop(columns=["Notes"])
+    return df
+
+
+def build_session_history_frame(session: dict) -> pd.DataFrame:
+    """Build a flat read-only table of all samples and results for one historical session."""
+    rows: list[dict[str, Any]] = []
+    for sample in session.get("samples") or []:
+        sp_name = sample.get("sampling_point_name") or "Lab standard"
+        sample_label = sample.get("identifier") or sample.get("description") or "—"
+        sampled_at = moment(sample.get("sample_datetime_start"))
+        for res in sample.get("results") or []:
+            val_text = _format_result_value(res)
+            unit = res.get("unit_symbol") or ""
+            if res.get("value") is not None and unit:
+                val_text = f"{val_text} {unit}"
+            rows.append(
+                {
+                    "Sampling point": sp_name,
+                    "Sample": str(sample_label),
+                    "Sampled": sampled_at,
+                    "Parameter": res.get("parameter_name") or res.get("series_name") or "",
+                    "Value": val_text,
+                    "Rep": res.get("replicate", 1),
+                    "Quality": res.get("quality_code_name") or "",
+                    "Laboratory": res.get("laboratory_name") or "",
+                    "Procedure": res.get("procedure_name") or "",
+                    "Analyst": res.get("analyst_name") or "",
+                    "Instrument": res.get("equipment_name") or "",
+                    "Notes": res.get("notes") or "",
+                }
+            )
+    if not rows:
+        return pd.DataFrame()
+    df = pd.DataFrame(rows)
+    for optional in ("Quality", "Laboratory", "Procedure", "Analyst", "Instrument", "Notes"):
+        if optional in df.columns and not df[optional].astype(str).str.strip().any():
+            df = df.drop(columns=[optional])
+    return df
 
 
 # ---------------------------------------------------------------------------
