@@ -11,6 +11,8 @@ from ..calibration_constants import READING_KINDS
 from ..errors import ConflictError
 from ..vocabulary import (
     PROCEDURE_MANUFACTURER_CERTIFICATE,
+    EQUIPMENT_KIND_ONLINE_SENSOR,
+    EVENT_KIND_CALIBRATION,
     SAMPLE_COLLECTION_KIND_IN_SITU,
     SAMPLE_KIND_FIELD,
     SAMPLE_KIND_MASTER_STANDARD,
@@ -786,3 +788,126 @@ def get_channel_calibration_history(
         "unit_name": channel[1],
         "events": list(events.values()),
     }
+
+
+# ---------------------------------------------------------------------------
+# Sensors by last calibration
+# ---------------------------------------------------------------------------
+
+# Calibration events that have happened by a moment, each paired with the
+# equipment it counts for: one recorded on the equipment itself, or one recorded
+# on a channel, which counts for the equipment wired to that channel's interface
+# (and port, when the channel is gated through one) when the event took place.
+# UNION folds an event recorded both ways into one row per equipment.
+# Parameters: kind, moment, kind, moment.
+_CALIBRATIONS_BY_EQUIPMENT = """
+    SELECT e.[Event_ID], e.[EventDateTimeStart] AS [At], e.[PerformedByPerson_ID],
+           e.[Equipment_ID] AS [Equipment_ID]
+    FROM [dbo].[Event] e
+    WHERE e.[EventKind_ID] = ? AND e.[Equipment_ID] IS NOT NULL AND e.[EventDateTimeStart] <= ?
+    UNION
+    SELECT e.[Event_ID], e.[EventDateTimeStart], e.[PerformedByPerson_ID], w.[Equipment_ID]
+    FROM [dbo].[Event] e
+    JOIN [dbo].[Channel] c ON c.[Stream_ID] = e.[Channel_ID] AND c.[OrgId] = e.[OrgId]
+    LEFT JOIN [dbo].[ChannelPortHistory] cph
+        ON cph.[Channel_ID] = c.[Stream_ID] AND cph.[OrgId] = e.[OrgId]
+       AND cph.[ValidFrom] <= e.[EventDateTimeStart]
+       AND (cph.[ValidTo] IS NULL OR cph.[ValidTo] > e.[EventDateTimeStart])
+    JOIN [dbo].[EquipmentWiringHistory] w
+        ON w.[SignalInterface_ID] = c.[SignalInterface_ID] AND w.[OrgId] = e.[OrgId]
+       AND w.[ValidFrom] <= e.[EventDateTimeStart]
+       AND (w.[ValidTo] IS NULL OR w.[ValidTo] > e.[EventDateTimeStart])
+       AND (
+            w.[SignalInterfacePort_ID] = cph.[SignalInterfacePort_ID]
+            OR (w.[SignalInterfacePort_ID] IS NULL AND cph.[SignalInterfacePort_ID] IS NULL)
+            OR cph.[SignalInterfacePort_ID] IS NULL
+           )
+    WHERE e.[EventKind_ID] = ? AND e.[Channel_ID] IS NOT NULL AND e.[EventDateTimeStart] <= ?
+"""
+
+# Parameters: campaign (three times).
+_IN_CAMPAIGN = """
+    (
+        EXISTS (SELECT 1 FROM [dbo].[CampaignEquipment] ce
+                WHERE ce.[Equipment_ID] = eq.[Equipment_ID] AND ce.[Campaign_ID] = ?)
+        OR EXISTS (SELECT 1 FROM [dbo].[CampaignSamplingLocation] csl
+                   WHERE csl.[SamplingPoint_ID] = loc.[SamplingPoint_ID] AND csl.[Campaign_ID] = ?)
+        OR loc.[Campaign_ID] = ?
+    )
+"""
+
+
+def list_sensors_by_last_calibration(
+    conn: Connection,
+    *,
+    now: datetime,
+    site_id: int | None = None,
+    campaign_id: int | None = None,
+) -> list[dict]:
+    """Every online sensor in use with its latest calibration, longest without one first.
+
+    A sensor is in use when its equipment is active, its model is of the online
+    sensor kind and it is installed at a sampling point now. Only calibration
+    events that began by ``now`` count. Sensors with no calibration on record
+    come first, then the oldest last calibration. Each sensor has one row; its
+    place is the sampling point and site it is installed at now.
+
+    ``site_id`` keeps sensors installed at a sampling point of that site.
+    ``campaign_id`` keeps sensors listed in the campaign's equipment, installed
+    at one of its sampling locations, or deployed under it.
+    """
+    at = to_utc_naive(now)
+    where = ["eq.[IsActive] = ?"]
+    params: list = [EVENT_KIND_CALIBRATION, at, EVENT_KIND_CALIBRATION, at, EQUIPMENT_KIND_ONLINE_SENSOR, True]
+    if site_id is not None:
+        where.append("sp.[Site_ID] = ?")
+        params.append(site_id)
+    if campaign_id is not None:
+        where.append(_IN_CAMPAIGN)
+        params.extend([campaign_id] * 3)
+
+    cursor = conn.cursor()
+    cursor.execute(
+        f"""
+        WITH [cal] AS ({_CALIBRATIONS_BY_EQUIPMENT}),
+        [latest] AS (
+            SELECT [Equipment_ID], [Event_ID], [At], [PerformedByPerson_ID],
+                   ROW_NUMBER() OVER (
+                       PARTITION BY [Equipment_ID] ORDER BY [At] DESC, [Event_ID] DESC
+                   ) AS [Rank]
+            FROM [cal]
+        )
+        SELECT eq.[Equipment_ID], eq.[Identifier], m.[EquipmentModel],
+               sp.[SamplingPoint_ID], sp.[SamplingPoint], s.[Site_ID], s.[Name],
+               l.[Event_ID], l.[At], p.[Person_ID], p.[FirstName], p.[LastName]
+        FROM [dbo].[Equipment] eq
+        JOIN [dbo].[EquipmentModel] m
+            ON m.[EquipmentModel_ID] = eq.[EquipmentModel_ID] AND m.[EquipmentKind_ID] = ?
+        JOIN [dbo].[EquipmentLocationHistory] loc
+            ON loc.[Equipment_ID] = eq.[Equipment_ID] AND loc.[ValidTo] IS NULL
+        JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = loc.[SamplingPoint_ID]
+        JOIN [dbo].[Site] s ON s.[Site_ID] = sp.[Site_ID]
+        LEFT JOIN [latest] l ON l.[Equipment_ID] = eq.[Equipment_ID] AND l.[Rank] = 1
+        LEFT JOIN [dbo].[Person] p ON p.[Person_ID] = l.[PerformedByPerson_ID]
+        WHERE {" AND ".join(where)}
+        ORDER BY CASE WHEN l.[At] IS NULL THEN 0 ELSE 1 END, l.[At], eq.[Identifier], eq.[Equipment_ID]
+        """,
+        *params,
+    )
+    return [
+        {
+            "equipment_id": row[0],
+            "identifier": row[1],
+            "model_name": row[2],
+            "sampling_point_id": row[3],
+            "sampling_point_name": row[4],
+            "site_id": row[5],
+            "site_name": row[6],
+            "last_calibration_event_id": row[7],
+            "last_calibration_at": row[8],
+            "performed_by_person_id": row[9],
+            "performed_by_name": " ".join(part for part in (row[10], row[11]) if part) or None,
+            "age_days": None if row[8] is None else (at - to_utc_naive(row[8])).days,
+        }
+        for row in cursor.fetchall()
+    ]

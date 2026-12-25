@@ -166,6 +166,12 @@ class EquipmentResource(_Resource):
     def lookup(self) -> list[dict[str, Any]]:
         return self._request("GET", "/equipment/lookup")
 
+    def list_last_calibrations(
+        self, site_id: int | None = None, campaign_id: int | None = None
+    ) -> list[dict[str, Any]]:
+        params = {k: v for k, v in {"site_id": site_id, "campaign_id": campaign_id}.items() if v is not None}
+        return self._request("GET", "/equipment/last-calibrations", params=params or None)
+
     def list_models_lookup(self) -> list[dict[str, Any]]:
         return self._request("GET", "/equipment/models/lookup")
 

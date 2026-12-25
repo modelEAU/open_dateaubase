@@ -20,6 +20,23 @@ class EquipmentOut(BaseModel):
     manual_location: str | None = None
 
 
+class SensorLastCalibrationOut(BaseModel):
+    """A sensor in use, with its most recent calibration; the calibration fields are null when none is recorded."""
+
+    equipment_id: int
+    identifier: str
+    model_name: str | None
+    sampling_point_id: int
+    sampling_point_name: str
+    site_id: int
+    site_name: str
+    last_calibration_event_id: int | None
+    last_calibration_at: UtcDatetimeOut | None
+    performed_by_person_id: int | None
+    performed_by_name: str | None
+    age_days: int | None
+
+
 class EquipmentEventOut(BaseModel):
     event_id: int
     event_type_id: int
