@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, time, timezone
+from datetime import datetime, time, timezone
 
 import streamlit as st
 
@@ -19,7 +19,7 @@ from app.components.kind_select import kind_select
 from app.components.moments import moment, span
 from app.components.problems import explain
 from app.components.schema_registry import describe, max_length
-from app.components.timezone_select import timezone_selector
+from app.components.timezone_select import local_now, timezone_selector
 
 _READINGS = "event_readings"
 _LAST_KEY = "event_form_last_created"
@@ -186,7 +186,7 @@ def create_event_form(event_kinds: list[dict] | dict[str, int]) -> None:
         help="Timezone for the start and end times below. Converted to UTC on save.",
     )
 
-    st.session_state.setdefault("event_form_start_date", date.today())
+    st.session_state.setdefault("event_form_start_date", local_now().date())
     st.session_state.setdefault("event_form_start_time", time(9, 0))
     sc1, sc2 = st.columns(2)
     with sc1:

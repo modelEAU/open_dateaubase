@@ -48,7 +48,7 @@ from app.components.moments import moment
 from app.components.param_unit import unit_select
 from app.components.problems import explain
 from app.components.schema_registry import describe, describe_table, max_length
-from app.components.timezone_select import timezone_selector
+from app.components.timezone_select import local_now, timezone_selector
 from app.navigation import page
 from app.api_client import (
     APIError,
@@ -151,7 +151,7 @@ _SESSION_DEFAULTS = {
     "experiment_id": None,
     "name": "",
     "campaign_id": None,
-    "datetime": datetime.now(timezone.utc),
+    "datetime": local_now(),
     "description": "",
     "created_by_person_id": _default_person_id,
     "series": [],
@@ -306,8 +306,7 @@ def _render_header() -> None:
                 except APIError as e:
                     st.warning(explain(e, action="loaded"))
                 # Auto-populate name from panel + today's date
-                from datetime import date as _date
-                sess["name"] = f"{panel_name} — {_date.today().strftime('%Y-%m-%d')}"
+                sess["name"] = f"{panel_name} — {local_now().strftime('%Y-%m-%d')}"
                 st.session_state["lab_exp_name"] = sess["name"]
             sess["experiment_id"] = None
 
@@ -378,7 +377,7 @@ def _render_header() -> None:
         with col_c:
             d = st.date_input(
                 "Date *",
-                value=sess.get("datetime", datetime.now(timezone.utc)),
+                value=sess.get("datetime", local_now()),
                 key="lab_exp_date",
                 help=_exp_dt_help,
             )
@@ -903,7 +902,7 @@ def _render_sp_sample_section(sess: dict, sample_entry: dict, sp_idx: int) -> No
     with col_a:
         start_date = st.date_input(
             "Start date *",
-            value=datetime.now(timezone.utc),
+            value=local_now(),
             key=f"lab_sp_sd_{sp_idx}",
             help=describe("Sample", "sample_date_time_start"),
         )
