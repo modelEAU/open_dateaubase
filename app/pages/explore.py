@@ -38,6 +38,7 @@ from app.api_client import (
     bulk_set_quality_code,
     create_annotation,
     create_event,
+    delete_annotation,
     get_analysis_series_timeseries,
     get_campaign,
     get_channel_stats,
@@ -54,11 +55,18 @@ from app.api_client import (
     list_campaigns_lookup,
     list_deployment_traces_lookup,
     list_event_kinds,
+    list_events,
     list_quality_codes,
+    update_annotation,
 )
 from app.components import entity_story as story
 from app.components import explore_export as export
 from app.components import theme, workspace
+from app.components.data_discovery import (
+    build_quick_csv,
+    normalize_stream_catalog,
+    render_discovery_bar,
+)
 from app.components.explore_data import (  # noqa: F401  (tests reach the loaders here)
     _LOCAL_TZ,
     _RUNG_HINTS,
@@ -115,6 +123,7 @@ from app.components.moments import moment
 from app.components.problems import explain
 from app.components.recording import age_state
 from app.components.schema_registry import describe
+from app.components.timezone_select import local_timezone_name
 
 NOTES_SHOWN = 40
 READINGS_SHOWN = 1000
@@ -298,6 +307,7 @@ def _init_state() -> None:
         "explore_inspect_trail": [],  # (anchor, stream id); the last one is shown
         "explore_provenance_cache": {},
         "explore_prov_tab": "Lineage",
+        "explore_discovery_open": None,  # None = expanded when empty, collapsed once plotted
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -308,7 +318,7 @@ def _init_state() -> None:
 # widget it did not draw, unless it is assigned again.
 _KEPT = (
     "explore_panel", "explore_prov_tab", "explore_view", "rec_act", "rec_target", "rec_kind",
-    "rec_when", "rec_start", "rec_end", "rec_pin", "rec_details", "qc_sel", "qc_scope",
+    "rec_when", "rec_start", "rec_end", "rec_pin", "rec_details", "rec_event_id", "qc_sel", "qc_scope",
 )
 
 
@@ -559,7 +569,7 @@ def _take(sel: dict | None) -> None:
     if not sel:
         return
     if not old or old["key"] != sel["key"]:
-        for key in ("rec_target", "rec_kind"):
+        for key in ("rec_target", "rec_kind", "rec_event_id"):
             ss.pop(key, None)
     if not old or old["point"] != sel["point"] or "rec_when" not in ss:
         ss.rec_when = "Moment" if sel["point"] else "Range"
@@ -629,12 +639,26 @@ def _toggle_dock() -> None:
     st.session_state.explore_dock = not st.session_state.explore_dock
 
 
+def _discovery_is_open(streams: list[Stream]) -> bool:
+    explicit = st.session_state.get("explore_discovery_open")
+    if explicit is not None:
+        return bool(explicit)
+    return not streams
+
+
+def _toggle_discovery(streams: list[Stream]) -> None:
+    st.session_state.explore_discovery_open = not _discovery_is_open(streams)
+
+
 def _after_saving(done: str) -> None:
     """Clear the form and put the panel back the way it was before Annotate."""
     ss = st.session_state
     ss.explore_toast = done
     _select(None)
-    for key in ("rec_target", "rec_kind", "rec_when", "rec_details", "rec_pin", "qc_sel", "qc_scope"):
+    for key in (
+        "rec_target", "rec_kind", "rec_when", "rec_details", "rec_pin", "rec_event_id",
+        "qc_sel", "qc_scope",
+    ):
         ss.pop(key, None)
     if ss.explore_back:
         ss.explore_dock, ss.explore_panel = ss.explore_back
@@ -946,6 +970,8 @@ def _render_notes(notes: list[dict]) -> None:
             type="primary" if chosen else "secondary",
             on_click=_open_note, args=(None if chosen else n["id"],),
         )
+        if chosen and n.get("is_annotation"):
+            _render_annotation_controls(n, key_prefix="note_list")
     if (more := len(notes) - ss.explore_notes_shown) > 0:
         st.button(
             f"Show {min(NOTES_SHOWN, more)} more", type="tertiary",
@@ -1057,6 +1083,29 @@ def _observation(s: Stream, sel: dict) -> int | None:
     return points.obs[i] if points and i is not None and i < len(points.obs) else None
 
 
+def _load_operational_events() -> list[dict]:
+    """Load operational events for optional annotation linking; falls back cleanly on API error."""
+    cache = st.session_state.explore_lookups
+    if "operational_events" not in cache:
+        try:
+            cache["operational_events"] = list_events()
+        except APIError:
+            return []
+    return cache["operational_events"]
+
+
+def _format_event_option(ev: dict) -> str:
+    """Human-readable label for an operational event without raw database IDs."""
+    kind = ev.get("event_kind_name") or "Operational event"
+    when = moment(ev.get("start_datetime")) if ev.get("start_datetime") else ""
+    notes = _short(str(ev.get("notes") or "").strip(), 40)
+    parts = [kind]
+    if when and when != "—":
+        parts.append(when)
+    base = " · ".join(parts)
+    return f"{base} — {notes}" if notes else base
+
+
 def _save(where: str, streams: list[Stream] | None, arc: tuple[str, int] | None, kind_id: int, obs: int | None) -> None:
     ss = st.session_state
     sel, when, kind = ss.explore_sel, ss.rec_when, ss.rec_kind
@@ -1072,14 +1121,19 @@ def _save(where: str, streams: list[Stream] | None, arc: tuple[str, int] | None,
             ss.explore_problem = explain(exc, action="recorded")
             return
         ss.explore_ctx_events, ss.explore_eq_events = {}, {}
+        ss.explore_lookups.pop("operational_events", None)
         if made and made.get("event_id"):
             _open_note(f"e{made['event_id']}")
         _after_saving(f"{kind} recorded on {where}")
         return
 
-    payload = {"annotation_type": kind_id, "start_time": start, "end_time": end, "comment": details}
+    payload: dict[str, Any] = {
+        "annotation_type": kind_id, "start_time": start, "end_time": end, "comment": details,
+    }
     if obs is not None:
         payload["observation_id"] = obs
+    if (linked_event_id := ss.get("rec_event_id")) is not None:
+        payload["event_id"] = linked_event_id
     saved: list[str] = []
     failed: dict[str, str] = {}
     names = _names(_active())
@@ -1179,6 +1233,20 @@ def _render_annotate_form(s: Stream, streams: list[Stream], sel: dict) -> None:
         help="Ties the annotation to this exact observation, not to everything at that time.",
     ):
         obs = None
+    if on_data:
+        op_events = _load_operational_events()
+        event_by_id = {
+            ev["event_id"]: ev for ev in op_events if ev.get("event_id") is not None
+        }
+        if ss.get("rec_event_id") not in event_by_id:
+            ss.pop("rec_event_id", None)
+        st.selectbox(
+            "Linked operational event (optional)",
+            [None, *event_by_id],
+            key="rec_event_id",
+            format_func=lambda eid: NONE_LABEL if eid is None else _format_event_option(event_by_id[eid]),
+            help="Optionally tie this annotation to the operational event that caused it.",
+        )
     st.text_area("Details", key="rec_details", height=72, placeholder="Membrane fouled, cleaned with 5% HCl",
                  help="Optional. Anyone reading this stream sees it.")
     backwards = when == "Range" and sel["b"] < sel["a"]
@@ -1363,6 +1431,118 @@ def _render_stream_story(stream_id: int) -> None:
     story.annotation_feed(s["annotations"])
 
 
+def _clear_annotation_caches() -> None:
+    ss = st.session_state
+    ss.explore_annotations = {}
+    ss.explore_series_annotations = {}
+    _invalidate_export_cache()
+
+
+def _render_annotation_controls(note: dict, *, key_prefix: str) -> None:
+    """Compact inline Edit and Delete (with confirmation) controls for one annotation."""
+    ann_id = note.get("annotation_id")
+    if not note.get("is_annotation") or ann_id is None:
+        return
+    ss = st.session_state
+
+    with st.expander("Edit annotation", expanded=False):
+        try:
+            verdicts = _lookup("verdicts", list_annotation_kinds)
+        except APIError:
+            verdicts = []
+        kind_options = {v["id"]: v["name"] for v in verdicts if v.get("id") is not None}
+        current_kind_id = note.get("kind_id")
+        if kind_options:
+            kind_ids = list(kind_options)
+            kind_idx = kind_ids.index(current_kind_id) if current_kind_id in kind_ids else 0
+            picked_kind_id = st.selectbox(
+                "Kind",
+                kind_ids,
+                index=kind_idx,
+                format_func=lambda kid: kind_options[kid],
+                key=f"{key_prefix}_edit_kind_{ann_id}",
+                help="Category describing this annotation.",
+            )
+        else:
+            picked_kind_id = current_kind_id
+
+        title_val = st.text_input(
+            "Title",
+            value=note.get("raw_title") or "",
+            key=f"{key_prefix}_edit_title_{ann_id}",
+            help="Short headline for this annotation.",
+        )
+        comment_val = st.text_area(
+            "Note",
+            value=note.get("raw_comment") or "",
+            height=72,
+            key=f"{key_prefix}_edit_comment_{ann_id}",
+            help="Explanation or context for this annotation.",
+        )
+
+        op_events = _load_operational_events()
+        event_by_id = {
+            ev["event_id"]: ev for ev in op_events if ev.get("event_id") is not None
+        }
+        event_choices: list[int | None] = [None, *event_by_id]
+        current_event_id = note.get("event_id")
+        event_idx = event_choices.index(current_event_id) if current_event_id in event_choices else 0
+        picked_event_id = st.selectbox(
+            "Linked operational event (optional)",
+            event_choices,
+            index=event_idx,
+            format_func=lambda eid: NONE_LABEL if eid is None else _format_event_option(event_by_id[eid]),
+            key=f"{key_prefix}_edit_event_{ann_id}",
+            help="Optional operational event that caused or explains this annotation.",
+        )
+
+        if st.button("Save changes", type="primary", key=f"{key_prefix}_edit_save_{ann_id}"):
+            update_payload: dict[str, Any] = {
+                "title": title_val.strip() or None,
+                "comment": comment_val.strip() or None,
+            }
+            if picked_kind_id is not None:
+                update_payload["annotation_type"] = picked_kind_id
+            if picked_event_id is not None or current_event_id is not None:
+                update_payload["event_id"] = picked_event_id
+            try:
+                update_annotation(ann_id, update_payload)
+            except APIError as exc:
+                st.error(explain(exc, action="updated"))
+            else:
+                _clear_annotation_caches()
+                ss.explore_toast = "Annotation updated."
+                st.rerun()
+
+    if st.button("Delete annotation", key=f"{key_prefix}_del_btn_{ann_id}"):
+        _open_delete_annotation_dialog(ann_id, note)
+
+
+def _open_delete_annotation_dialog(ann_id: int, note: dict) -> None:
+    from app.components.generic_crud import confirm_delete_dialog
+
+    ss = st.session_state
+
+    def _on_confirm() -> bool | None:
+        try:
+            delete_annotation(ann_id)
+        except APIError as exc:
+            st.error(explain(exc, action="deleted"))
+            return False
+        if ss.explore_note == note["id"]:
+            ss.explore_note = None
+        _clear_annotation_caches()
+        ss.explore_toast = "Annotation deleted."
+        return True
+
+    confirm_delete_dialog(
+        title="Annotations",
+        singular="annotation",
+        item_label=note.get("raw_title") or note.get("kind") or "this annotation",
+        on_confirm=_on_confirm,
+    )
+
+
 def _render_note(notes: list[dict]) -> None:
     i = next((i for i, n in enumerate(notes) if n["id"] == st.session_state.explore_note), None)
     if i is None:
@@ -1373,10 +1553,23 @@ def _render_note(notes: list[dict]) -> None:
     st.markdown(f"#### {_md(n['title'] or n['kind'])}")
     if n["text"]:
         st.markdown(_md(n["text"]))
-    _facts([
+    fact_rows = [
         ("Kind", n["kind"]), ("Applies to", n["on"]), ("Started", _when(n["a"])), ("Ended", end),
         ("Recorded by", n["by"] or "not recorded"),
-    ])
+    ]
+    if n.get("event_id") is not None:
+        ev_map = {
+            ev["event_id"]: ev
+            for ev in _load_operational_events()
+            if ev.get("event_id") is not None
+        }
+        linked = ev_map.get(n["event_id"])
+        fact_rows.append(
+            ("Linked event", _format_event_option(linked) if linked else "Linked operational event")
+        )
+    _facts(fact_rows)
+    if n.get("is_annotation"):
+        _render_annotation_controls(n, key_prefix="note_detail")
     with st.container(horizontal=True):
         for label, step in (("Previous", -1), ("Next", 1)):
             st.button(label, key=f"step_{label}", on_click=_open_note, args=(notes[(i + step) % len(notes)]["id"],))
@@ -1812,16 +2005,64 @@ def _generate_export(campaigns: list[dict]) -> None:
     ss.explore_export_warnings = problems if entries else problems or ["No streams could be exported."]
 
 
+def _quick_csv_bytes() -> tuple[bytes, str]:
+    """Build an ISO 8601 local-offset quick CSV for the currently plotted scalar streams."""
+    ss = st.session_state
+    tz_name = local_timezone_name()
+    start_utc = datetime.fromisoformat(_local_to_utc_iso(ss.explore_start))
+    end_utc = datetime.fromisoformat(_local_to_utc_iso(ss.explore_end, end_of_day=True))
+    streams = _active()
+    names = _names(streams)
+    code_labels = _codes()
+    frames: list[dict[str, Any]] = []
+    for s in streams:
+        if s.shape != VALUE_TYPE_SCALAR:
+            continue
+        points = _points(s)
+        if points is None:
+            continue
+        rows = [
+            {
+                "timestamp": datetime.fromtimestamp(float(ts), timezone.utc),
+                "value": None if np.isnan(val) else float(val),
+                "quality_code": int(qc) if int(qc) else None,
+            }
+            for ts, val, qc in zip(points.t, points.v, points.q, strict=True)
+        ]
+        frames.append(
+            {
+                "label": ", ".join(names[s.key]),
+                "source": "Lab" if s.kind == "s" else "Sensor",
+                "unit": points.unit or s.meta.get("unit_name") or "",
+                "rows": rows,
+                "quality_labels": code_labels,
+            }
+        )
+    return build_quick_csv(frames, start_utc=start_utc, end_utc=end_utc, tz_name=tz_name), tz_name
+
+
 def _render_export(campaigns: list[dict]) -> None:
-    """Building the zip takes a while, so it is made once and kept until what it covers changes."""
+    """Quick CSV (ISO 8601) alongside the full Research .zip export."""
     ss = st.session_state
     active = ss.explore_active_channels, ss.explore_active_series
     if ss.get("explore_export_zip") and ss.get("explore_export_signature") != _export_signature(*active):
         _invalidate_export_cache()
+    csv_bytes, tz_name = _quick_csv_bytes()
     st.caption(
-        f"All {len(active[0]) + len(active[1])} stream(s) from {ss.explore_start} to {ss.explore_end}, every "
-        "reading, in one zip: a CSV per stream (UTC, with its annotations and equipment events), its "
-        "pedigree and provenance, and a manifest."
+        f"Quick CSV in {tz_name} (ISO 8601 with offset) for {ss.explore_start} to {ss.explore_end}."
+    )
+    st.download_button(
+        "Quick CSV (ISO 8601)",
+        data=csv_bytes,
+        file_name=f"dateaubase_{ss.explore_start}_{ss.explore_end}.csv",
+        mime="text/csv",
+        key="btn_quick_csv_download",
+    )
+    st.divider()
+    st.caption(
+        f"Research bundle: all {len(active[0]) + len(active[1])} stream(s) from {ss.explore_start} to "
+        f"{ss.explore_end}, every reading, in one zip: a CSV per stream (UTC, with its annotations and "
+        "equipment events), its pedigree and provenance, and a manifest."
     )
     if st.button("Generate export", key="btn_generate_export"):
         with st.spinner("Building export…"):
@@ -1849,7 +2090,10 @@ def _notes(streams: list[Stream]) -> list[dict]:
     names, window = _names(streams), _window()
     found: dict[str, dict] = {}
 
-    def put(note_id: str, start, end, instant: bool, kind, title, text, on, by=None, color=None) -> None:
+    def put(
+        note_id: str, start, end, instant: bool, kind, title, text, on, by=None, color=None,
+        **extra: Any,
+    ) -> None:
         a, b, going = _epoch(start), _epoch(end) if end else None, not end and not instant
         # The API takes a missing end for "still going", so it also returns every past moment.
         if a is not None and (going or max(a, b or a) >= window[0]):
@@ -1857,11 +2101,13 @@ def _notes(streams: list[Stream]) -> list[dict]:
                 "id": note_id, "a": a, "b": b, "open": going,
                 "kind": kind or "Event", "title": title or "", "text": text or "", "on": on, "by": by or "",
                 "color": color,
+                **extra,
             })
 
     def put_event(e: dict, kind, on: str) -> None:
         put(f"e{e['event_id']}", e.get("start_datetime"), e.get("end_datetime"),
-            bool(e.get("is_instantaneous")), kind, e.get("notes"), None, on, e.get("recorded_by_name"))
+            bool(e.get("is_instantaneous")), kind, e.get("notes"), None, on, e.get("recorded_by_name"),
+            is_annotation=False)
 
     for s in streams:
         for a in (_load_series_annotations if s.kind == "s" else _load_annotations)(s.sid):
@@ -1869,7 +2115,13 @@ def _notes(streams: list[Stream]) -> list[dict]:
             title, comment = a.get("title"), a.get("comment")
             put(f"a{a['annotation_id']}", a.get("start_time"), a.get("end_time"), True,
                 kind.get("name") or "Annotation", title or comment, comment if title else None,
-                ", ".join(names[s.key]), (a.get("author") or {}).get("name"), kind.get("color"))
+                ", ".join(names[s.key]), (a.get("author") or {}).get("name"), kind.get("color"),
+                is_annotation=True,
+                annotation_id=a["annotation_id"],
+                kind_id=kind.get("id"),
+                event_id=a.get("event_id"),
+                raw_title=title or "",
+                raw_comment=comment or "")
         for equipment, name in _equipment(s).items():
             for e in _load_equipment_events(equipment):
                 put_event(e, e.get("event_type_name") or e.get("event_kind_name"), name)
@@ -1898,7 +2150,7 @@ def _render_bar(streams: list[Stream], campaigns: list[dict], campaigns_failed: 
     """Everything above the graph. Returns the shape of stream being viewed."""
     ss = st.session_state
     with st.container(key="bar", horizontal=True):
-        st.html("<h1>Visualize Data</h1>", width="content")
+        st.html("<h1>Data</h1>", width="content")
         ids: dict[str, int | None] = {"All campaigns": None}
         ids |= {c.get("name") or str(c["campaign_id"]): c["campaign_id"] for c in campaigns}
         st.selectbox(
@@ -1921,6 +2173,14 @@ def _render_bar(streams: list[Stream], campaigns: list[dict], campaigns_failed: 
             view = ss.explore_view
         workspace.period(_span(streams), _window(), _on_period)
         st.space("stretch")
+        st.button(
+            "Hide search" if _discovery_is_open(streams) else "Find data",
+            key="toggle_discovery",
+            type="tertiary",
+            on_click=_toggle_discovery,
+            args=(streams,),
+            width="content",
+        )
         if streams:
             with st.popover("Export", type="tertiary", width="content"):
                 _render_export(campaigns)
@@ -1971,7 +2231,40 @@ def _render_page_body(
         view = _render_bar(streams, campaigns, campaigns_failed)
         with st.container(key="cv"):
             _render_canvas(drawn, names)
-            if not streams and not load_error:
+            discovery_open = not load_error and _discovery_is_open(streams)
+            if discovery_open:
+                with st.container(key="alt"):
+                    scoped_traces, scoped_series = _scope_to_campaign(
+                        traces, series, ss.explore_campaign_filter_id
+                    )
+                    catalog = normalize_stream_catalog(scoped_traces, scoped_series)
+                    raw_by_key = {
+                        (item["kind"], item["stream_id"]): item["raw"] for item in catalog
+                    }
+
+                    def _fetch_discovery_stats(key: tuple[str, int]) -> dict | None:
+                        kind, sid = key
+                        if kind == "series":
+                            return _fetch_series_stats(sid)
+                        return _fetch_channel_stats(sid, raw_by_key.get(key, {}))
+
+                    picked = render_discovery_bar(
+                        catalog,
+                        stats_fetcher=_fetch_discovery_stats,
+                        active_keys={s.trace for s in streams},
+                    )
+                    if picked:
+                        for kind, sid in picked:
+                            raw = raw_by_key.get((kind, sid))
+                            if raw is None:
+                                continue
+                            if kind == "series":
+                                _add_series_to_plot(raw, rerun=False)
+                            else:
+                                _add_channel_to_plot(raw, rerun=False)
+                        ss.explore_discovery_open = False
+                        st.rerun()
+            elif not streams and not load_error:
                 st.html('<div class="void"><h2>Nothing plotted yet</h2>'
                         "<p>Pick a stream in the panel to draw it here.</p></div>")
             notices = st.container(key="notices")
@@ -1980,7 +2273,7 @@ def _render_page_body(
                 with notices:
                     st.error(f"The list of streams couldn't be loaded. {load_error}")
                     st.button("Try again", key="explore_retry", type="primary")
-            if view != VALUE_TYPE_SCALAR:
+            if not discovery_open and view != VALUE_TYPE_SCALAR:
                 with st.container(key="alt"):
                     _VIEWS[view](streams)
         if ss.explore_dock:
@@ -2015,7 +2308,11 @@ def _render_page_body(
                 workspace.feed(s.key, head, body)
             with notices:
                 notes = _notes(streams)
-            workspace.feed("notes", {"notes": notes})
+            graph_note_fields = ("id", "a", "b", "open", "kind", "title", "text", "on", "by", "color")
+            workspace.feed(
+                "notes",
+                {"notes": [{k: n[k] for k in graph_note_fields} for n in notes]},
+            )
         if late:
             with late[0]:
                 late[1](notes)

@@ -30,6 +30,7 @@ from app.components.moments import span
 from app.components.problems import explain
 from app.components.echarts_render import render_echarts
 from app.components.timeseries_chart import render_timeseries_chart
+from app.components.wizard_helpers import render_page_link
 
 _EQUIPMENT_KEY = "calibration_fouling_equipment"
 _CHANNEL_KEY = "calibration_fouling_channel"
@@ -185,6 +186,13 @@ def _save_reconstruction(
 
 def main() -> None:
     st.title("Calibration & Fouling")
+    st.caption(
+        "Check sensor drift, fouling bias, and signal reconstruction. "
+        "To see which sensors have gone longest without a calibration, open Plant or Last Calibrations."
+    )
+    with st.container(horizontal=True):
+        render_page_link("pages/plant.py", label="Plant")
+        render_page_link("pages/sensor_calibrations.py", label="Last Calibrations")
 
     try:
         equipment = list_equipment_lookup()

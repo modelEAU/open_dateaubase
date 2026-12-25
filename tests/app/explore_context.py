@@ -23,6 +23,7 @@ def patch_empty_context(stack: ExitStack) -> None:
     for target in (
         f"{PAGE}.list_quality_codes",
         f"{PAGE}.list_campaigns_lookup",
+        f"{PAGE}.list_events",
         f"{PAGE}.get_equipment_events",
         f"{DATA}.get_context_events",
         f"{DATA}.get_equipment_events",
