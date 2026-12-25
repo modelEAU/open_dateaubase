@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import socket
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -78,3 +79,18 @@ def ensure_mssql_reachable(timeout: float = 3.0) -> None:
 def mssql_available() -> None:
     """Ensure SQL Server is reachable before running @pytest.mark.db tests."""
     ensure_mssql_reachable(timeout=3.0)
+
+
+@pytest.fixture(
+    params=["UTC", "America/Montreal"],
+    ids=["machine-in-UTC", "machine-in-Montreal"],
+)
+def machine_tz(request, monkeypatch):
+    """Run the test with the machine's own clock set to a zone, then put it back."""
+    if not hasattr(time, "tzset"):
+        pytest.skip("the machine's timezone cannot be changed on this platform")
+    monkeypatch.setenv("TZ", request.param)
+    time.tzset()
+    yield request.param
+    monkeypatch.undo()
+    time.tzset()
