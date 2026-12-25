@@ -28,6 +28,7 @@ import pytest
 
 
 from api.dialect import IntegrityViolation
+from api.v1.errors import ConflictError
 from api.v1.repositories import (
     equipment_repository as equip_repo,
     temporal_history_repository,
@@ -257,8 +258,8 @@ def test_second_active_equipment_row_raises_constraint_error(db):
         conn, seed["equip_a_id"], si_id, None, start_time=t_start
     )
 
-    # Attempting to register a second active row must raise ValueError (app guard)
-    with pytest.raises(ValueError, match="already has an active wiring history row"):
+    # Attempting to register a second active row is refused (app guard)
+    with pytest.raises(ConflictError, match="Change its wiring instead"):
         temporal_history_repository.register_equipment_at_interface(
             conn, seed["equip_a_id"], si_id, None, start_time=t_start
         )

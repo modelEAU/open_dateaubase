@@ -41,6 +41,8 @@ def deploy_das_endpoint(
 
     Closes any currently active DASLocationHistory row (if any) and opens a
     new one.  Safe to call when the DAS has never been deployed before.
+    Returns 409 when the DAS is already at the site or ``valid_from`` is not
+    after the history it would extend.
     """
     new_id, closed_id = temporal_history_repository.deploy_das(
         conn,

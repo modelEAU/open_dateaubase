@@ -4,13 +4,15 @@ Anchors on Equipment_ID and operates on EquipmentWiringHistory and
 EquipmentLocationHistory.
 
 Endpoints:
-  POST /equipment/{equipment_id}/rewire            — close current + open new wiring row
+  POST /equipment/{equipment_id}/rewire            — close current + open new wiring row, with an optional event
   POST /equipment/{equipment_id}/register-interface — open first wiring row
-  POST /equipment/{equipment_id}/relocate          — close + open location row
+  POST /equipment/{equipment_id}/relocate          — close + open location row, with an optional event
   POST /equipment/{equipment_id}/end-wiring        — close the open wiring row
   POST /equipment/{equipment_id}/end-location      — close the open location row
   GET  /equipment/{equipment_id}/wiring-at         — point-in-time wiring query
   GET  /equipment/{equipment_id}/location-at       — point-in-time location query
+  GET  /equipment/{equipment_id}/rewire-preview    — stored readings a rewire would change
+  GET  /equipment/{equipment_id}/relocate-preview  — stored readings a move would change
 
 A move writes no recording. The history rows *are* the record of the move, and
 per ADR-0007 an Annotation is a verdict on data, never a cause. If a mover wants
@@ -23,10 +25,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from api.database import get_db
 from ..dependencies import owner_or_admin
-from ..repositories import temporal_history_repository
+from ..repositories import equipment_change_preview_repository, temporal_history_repository
+from ..schemas.calibration import EventRecordIn, EventRecordOut
 from ..schemas.common import UtcDatetime
 from ..schemas.equipment_move import (
     ActiveCampaignDeploymentResponse,
+    EquipmentChangeEventIn,
+    EquipmentChangePreview,
     EquipmentPeriodEndRequest,
     EquipmentPeriodEndResponse,
     EquipmentRegisterInterfaceRequest,
@@ -38,10 +43,39 @@ from ..schemas.equipment_move import (
     LocationAtTimeResponse,
     WiringAtTimeResponse,
 )
+from ..schemas.events import EventIn
+from ..services import event_recording
 
 router = APIRouter()
 
 _equipment_owner = owner_or_admin("Equipment", "Equipment_ID", "equipment_id")
+
+
+def _record_change_event(
+    conn, equipment_id: int, at: UtcDatetime, event: EquipmentChangeEventIn | None
+) -> EventRecordOut | None:
+    """Record the event that goes with a change, in the change's transaction.
+
+    The event starts at the moment of the change; a refusal raises, and the
+    request's transaction takes the change back with it.
+    """
+    if event is None:
+        return None
+    try:
+        return event_recording.record_event(
+            conn,
+            EventRecordIn(
+                event=EventIn(
+                    **event.model_dump(exclude={"readings", "curves"}),
+                    equipment_id=equipment_id,
+                    start_datetime=at,
+                ),
+                readings=event.readings,
+                curves=event.curves,
+            ),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 # ---------------------------------------------------------------------------
@@ -63,7 +97,10 @@ def rewire_equipment_endpoint(
     """Replace the signal interface behind a piece of equipment.
 
     Closes the current active EquipmentWiringHistory row (if any) with
-    ``ValidTo = valid_from`` and opens a new row.
+    ``ValidTo = valid_from`` and opens a new row. An optional event, with its
+    readings, is saved in the same transaction: if any part is refused none is
+    stored. Returns 409 when the wiring is already the requested one or
+    ``valid_from`` is not after the history it would extend.
     """
     new_id, closed_id = temporal_history_repository.rewire_equipment(
         conn,
@@ -73,11 +110,13 @@ def rewire_equipment_endpoint(
         swap_time=body.valid_from,
         note=body.note,
     )
+    event = _record_change_event(conn, equipment_id, body.valid_from, body.event)
 
     return EquipmentRewireResponse(
         equipment_id=equipment_id,
         new_wiring_history_id=new_id,
         closed_wiring_history_id=closed_id,
+        event=event,
     )
 
 
@@ -105,17 +144,14 @@ def register_equipment_interface_endpoint(
     Returns 409 if an active wiring row already exists — use ``rewire`` to
     replace the current wiring.
     """
-    try:
-        history_id = temporal_history_repository.register_equipment_at_interface(
-            conn,
-            equipment_id=equipment_id,
-            signal_interface_id=body.signal_interface_id,
-            signal_interface_port_id=body.signal_interface_port_id,
-            start_time=body.valid_from,
-            note=body.note,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    history_id = temporal_history_repository.register_equipment_at_interface(
+        conn,
+        equipment_id=equipment_id,
+        signal_interface_id=body.signal_interface_id,
+        signal_interface_port_id=body.signal_interface_port_id,
+        start_time=body.valid_from,
+        note=body.note,
+    )
 
     return EquipmentRegisterInterfaceResponse(
         equipment_id=equipment_id,
@@ -143,7 +179,10 @@ def relocate_equipment_endpoint(
 
     Closes the current active EquipmentLocationHistory row with
     ``ValidTo = valid_from`` and opens a new row for the new
-    ``sampling_point_id``.
+    ``sampling_point_id``. An optional event, with its readings, is saved in
+    the same transaction: if any part is refused none is stored. Returns 409
+    when the equipment is already at the sampling point or ``valid_from`` is
+    not after the history it would extend.
     """
     new_id, closed_id = temporal_history_repository.relocate_equipment(
         conn,
@@ -153,19 +192,18 @@ def relocate_equipment_endpoint(
         campaign_id=body.campaign_id,
         notes=body.notes,
     )
+    event = _record_change_event(conn, equipment_id, body.valid_from, body.event)
 
     return EquipmentRelocateResponse(
         equipment_id=equipment_id,
         new_location_history_id=new_id,
         closed_location_history_id=closed_id,
+        event=event,
     )
 
 
 def _end_period(table: str, equipment_id: int, body: EquipmentPeriodEndRequest, conn) -> EquipmentPeriodEndResponse:
-    try:
-        closed_id = temporal_history_repository.end_active_period(conn, table, equipment_id, body.valid_to)
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    closed_id = temporal_history_repository.end_active_period(conn, table, equipment_id, body.valid_to)
     return EquipmentPeriodEndResponse(equipment_id=equipment_id, closed_history_id=closed_id)
 
 
@@ -212,6 +250,7 @@ def get_wiring_at_time_endpoint(
             history_id=None,
             signal_interface_id=None,
             signal_interface_port_id=None,
+            signal_interface_port_identifier=None,
             signal_interface_name=None,
             equipment_identifier=None,
             valid_from=None,
@@ -223,6 +262,7 @@ def get_wiring_at_time_endpoint(
         history_id=row["history_id"],
         signal_interface_id=row["signal_interface_id"],
         signal_interface_port_id=row.get("signal_interface_port_id"),
+        signal_interface_port_identifier=row.get("signal_interface_port_identifier"),
         signal_interface_name=row.get("signal_interface_name"),
         equipment_identifier=row.get("equipment_identifier"),
         valid_from=row["valid_from"],
@@ -259,6 +299,53 @@ def get_location_at_time_endpoint(
         sampling_point_name=row.get("sampling_point_name"),
         valid_from=row["valid_from"],
         valid_to=row["valid_to"],
+    )
+
+
+@router.get(
+    "/{equipment_id}/rewire-preview",
+    response_model=EquipmentChangePreview,
+)
+def preview_rewire_endpoint(
+    equipment_id: int,
+    signal_interface_id: int,
+    valid_from: UtcDatetime,
+    signal_interface_port_id: int | None = None,
+    conn=Depends(get_db, scope="function"),
+):
+    """How many stored readings a rewire would hand over to or take from this equipment.
+
+    Counts the readings stamped from ``valid_from`` on, per channel, by the rule
+    that attributes channels to equipment. Answers 409, saying why, when the
+    rewire itself would be refused. Writes nothing.
+    """
+    return EquipmentChangePreview(
+        **equipment_change_preview_repository.preview_rewire(
+            conn, equipment_id, signal_interface_id, signal_interface_port_id, valid_from
+        )
+    )
+
+
+@router.get(
+    "/{equipment_id}/relocate-preview",
+    response_model=EquipmentChangePreview,
+)
+def preview_relocate_endpoint(
+    equipment_id: int,
+    sampling_point_id: int,
+    valid_from: UtcDatetime,
+    conn=Depends(get_db, scope="function"),
+):
+    """How many stored readings of this equipment a move would put in another place.
+
+    Counts the readings stamped from ``valid_from`` on, per channel, by the rule
+    that attributes channels to equipment. Answers 409, saying why, when the
+    move itself would be refused. Writes nothing.
+    """
+    return EquipmentChangePreview(
+        **equipment_change_preview_repository.preview_relocate(
+            conn, equipment_id, sampling_point_id, valid_from
+        )
     )
 
 

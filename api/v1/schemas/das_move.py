@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from .common import UtcDatetime, UtcDatetimeOut
 
 
 class DASDeployRequest(BaseModel):
-    """Deploy a DAS to a site, closing any existing active deployment."""
+    """Deploy a DAS to a site, closing any existing active deployment.
+
+    A field the API does not know is refused, not ignored.
+    """
+
+    model_config = ConfigDict(extra="forbid")
 
     site_id: int
     valid_from: UtcDatetime

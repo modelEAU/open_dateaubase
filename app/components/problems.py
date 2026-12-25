@@ -73,6 +73,8 @@ def explain(exc: object, *, action: str = "saved") -> str:
     if readable:
         return f"Nothing was {action}: {readable}. Check the form and try again."
 
+    if status == 422 and message and message.lstrip()[:1] not in "[{":
+        return f"Nothing was {action}: {message}"
     if status == 422:
         return f"Nothing was {action}: some required values are missing or out of range. Check the form and try again."
     if status == 409 and message and not message.startswith("The database rejected"):

@@ -24,10 +24,9 @@ from ..schemas.calibration import (
     EventRecordOut,
     EventRecordPatch,
 )
-from ..schemas.events import EventOut
 from ..schemas.reconstruction import ReconstructedRunOut, ReconstructedSeriesIn, ReconstructedSeriesOut
 from ..services import calibration_rules as rules
-from ..services import reconstruction_service
+from ..services import event_recording, reconstruction_service
 
 router = APIRouter()
 channel_history_router = APIRouter()
@@ -45,40 +44,11 @@ def _unprocessable(exc: ValueError) -> HTTPException:
     return HTTPException(status_code=422, detail=str(exc))
 
 
-def _target_channel_ids(conn, event: dict) -> set[int]:
-    """Channels an event may hold readings for: its target channel or its equipment's channels."""
-    if event.get("channel_id") is not None:
-        return {event["channel_id"]}
-    if event.get("equipment_id") is not None:
-        return calibration_repository.get_equipment_channel_ids(
-            conn, event["equipment_id"], event["start_datetime"]
-        )
-    raise ValueError(
-        "Readings and curves can only be recorded on an event that targets a channel or an equipment."
-    )
-
-
 @router.get("/{event_id}/readings", response_model=list[CalibrationReadingOut])
 def get_event_readings(event_id: int, conn=Depends(get_db, scope="function")):
     """Return the readings recorded during an event."""
     _get_event(conn, event_id)
     return calibration_repository.get_readings(conn, event_id)
-
-
-def _check_record(conn, event: dict, readings, curves) -> None:
-    """Raise ValueError unless the event may carry these readings and curves."""
-    if readings:
-        rules.check_readings_allowed(event["event_kind_id"])
-        rules.check_references(event["event_kind_id"], readings)
-        rules.check_unique_readings(readings)
-    if curves:
-        rules.check_curve_allowed(event["event_kind_id"])
-        rules.check_one_curve_per_channel(curves)
-    if readings or curves:
-        rules.check_channels(
-            [r.channel_id for r in readings] + [c.channel_id for c in curves],
-            _target_channel_ids(conn, event),
-        )
 
 
 @router.put("/{event_id}/readings", response_model=list[CalibrationReadingOut], dependencies=[Depends(_event_owner)])
@@ -95,7 +65,7 @@ def put_event_readings(
     """
     event = _get_event(conn, event_id)
     try:
-        _check_record(conn, event, body, [])
+        event_recording.check_record(conn, event, body, [])
         saved = calibration_repository.replace_readings(
             conn, event, [r.model_dump() for r in body]
         )
@@ -117,27 +87,11 @@ def put_event_readings(
         raise _unprocessable(exc) from exc
 
 
-def _write_record(tx, event: dict, readings, curves) -> EventRecordOut:
-    _check_record(tx, event, readings, curves)
-    saved_readings = calibration_repository.replace_readings(
-        tx, event, [r.model_dump() for r in readings]
-    )
-    saved_curves = calibration_repository.replace_curves(
-        tx, event["event_id"], [c.model_dump() for c in curves]
-    )
-    return EventRecordOut(
-        event=EventOut(**event),
-        readings=[CalibrationReadingOut(**r) for r in saved_readings],
-        curves=[CalibrationCurveOut(**c) for c in saved_curves],
-    )
-
-
 @router.post("/record", response_model=EventRecordOut, status_code=201)
 def post_event_record(body: EventRecordIn, conn=Depends(get_db, scope="function")):
     """Create an event with its readings, references and curves, all or nothing."""
     try:
-        event = event_repository.insert_event(conn, body.event.model_dump())
-        return _write_record(conn, event, body.readings, body.curves)
+        return event_recording.record_event(conn, body)
     except ValueError as exc:
         raise _unprocessable(exc) from exc
 
@@ -155,7 +109,7 @@ def put_event_record(
     try:
         event = event_repository.update_event(conn, event_id, event_changes)
         assert event is not None
-        out = _write_record(conn, event, body.readings, body.curves)
+        out = event_recording.write_record(conn, event, body.readings, body.curves)
         AuditRepository(conn).log(
             action="UPDATE",
             resource_type="Event",
@@ -192,7 +146,7 @@ def put_event_curve(
     event = _get_event(conn, event_id)
     try:
         rules.check_curve_allowed(event["event_kind_id"])
-        rules.check_channels([body.channel_id], _target_channel_ids(conn, event))
+        rules.check_channels([body.channel_id], event_recording.target_channel_ids(conn, event))
     except ValueError as exc:
         raise _unprocessable(exc) from exc
     saved = calibration_repository.upsert_curve(conn, event_id, body.model_dump())
