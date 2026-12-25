@@ -114,6 +114,11 @@ def _campaigns(api, **more):
         list_persons_lookup=[],
         list_sampling_points_lookup=[],
         list_campaign_deployments=[_DEPLOYMENT],
+        get_campaign_overview={},
+        list_campaign_members=[],
+        list_campaign_channels=[],
+        list_campaign_lab_series=[],
+        list_events=[],
         **more,
     )
 
