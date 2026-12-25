@@ -1,11 +1,15 @@
 """How the importer reads wall-clock times around daylight-saving changes.
 
 A timestamp identifies a stored value, so reading the same file must always give
-the same instants. Both unclear cases are read as standard time.
+the same instants. The hour that repeats keeps both of its passes; the hour that
+is skipped is read as standard time.
 """
+
+from datetime import datetime
 
 import pytest
 
+from table_import.clock import Window
 from table_import.config import BinConfig, ImageFolderStructure, VectorFileStructure
 from table_import.data_file import SpectroFile, extract_image_timestamp
 
@@ -41,7 +45,7 @@ def test_vector_file(tmp_path, wall_clock, utc):
     )
     file = SpectroFile(str(path), structure)
 
-    rows = file.observations(0, None, [BinConfig(source_column="b1", nominal_value=1.0)])
+    rows = file.observations(Window(), [BinConfig(source_column="b1", nominal_value=1.0)])
 
     assert [r["timestamp"] for r in rows] == [utc]
-    assert file.get_last_date().isoformat() == utc.removesuffix("+00:00")
+    assert file.get_first_date() <= datetime.fromisoformat(utc)

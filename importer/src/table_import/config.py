@@ -322,6 +322,7 @@ class PilEAUteSCADAStructure(BaseModel):
 
 class PilEAUteSCADAConfig(BaseModel):
     name: str
+    mode: Literal["tagged"] = "tagged"
     das_name: str
     signal_interface_name: str
     scada_structure: PilEAUteSCADAStructure

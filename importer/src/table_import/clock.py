@@ -31,7 +31,6 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-import numpy as np
 import pandas as pd
 
 UTC = timezone.utc
@@ -166,9 +165,19 @@ def wall_clock_to_utc(walls: pd.Series, zone: str, bound: datetime) -> pd.Series
     tz = ZoneInfo(zone)
     local = walls.dt.tz_localize(tz, ambiguous="NaT", nonexistent="NaT")
     instants = local.dt.tz_convert("UTC")
-    unclear = np.flatnonzero((local.isna() & walls.notna()).to_numpy())
+    unclear = (local.isna() & walls.notna()).to_numpy().nonzero()[0]
     if len(unclear):
         resolved = _resolve([walls.iloc[p].to_pydatetime() for p in unclear], tz, bound)
         instants = instants.copy()
         instants.iloc[unclear] = pd.Series(resolved, dtype=instants.dtype).to_numpy()
     return instants
+
+
+def wall_time_to_utc(wall: datetime, zone: str, bound: datetime) -> datetime:
+    """The UTC instant of one wall-clock time given in ``zone``."""
+    return wall_clock_to_utc(pd.Series([wall]), zone, bound).iloc[0].to_pydatetime()
+
+
+def to_wall_clock(instant: datetime, zone: str) -> datetime:
+    """The naive wall-clock time that ``zone`` shows at an instant."""
+    return instant.astimezone(ZoneInfo(zone)).replace(tzinfo=None)

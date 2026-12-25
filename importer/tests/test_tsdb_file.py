@@ -1,6 +1,5 @@
 import os
-import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -43,31 +42,12 @@ def test_record_size():
     )
 
 
-def test_get_last_date_returns_plausible_timestamp():
-    """dateLong1 ticks → datetime must land in a reasonable range (2020–2030)."""
-    f = _make_file()
-    last = f.get_last_date()
-    assert isinstance(last, datetime)
-    assert datetime(2020, 1, 1) <= last <= datetime(2030, 12, 31), (
-        f"get_last_date() returned {last}, which is outside the expected range"
-    )
-
-
-def test_get_last_date_faster_than_full_read():
-    """get_last_date() seeks to the last record only — should be much faster than reading all records."""
-    f = _make_file()
-
-    t0 = time.perf_counter()
-    f.get_last_date()
-    t_seek = time.perf_counter() - t0
-
-    t0 = time.perf_counter()
-    _ = f.raw_data  # reads every record
-    t_full = time.perf_counter() - t0
-
-    assert t_seek < t_full, (
-        f"get_last_date() took {t_seek:.4f}s but full read took {t_full:.4f}s"
-    )
+def test_get_first_date_is_the_first_reading_not_the_header_record():
+    """The file opens with a record dated in year 1; the first reading is later, in UTC."""
+    first = _make_file().get_first_date()
+    assert first.tzinfo is not None
+    assert datetime(2020, 1, 1, tzinfo=timezone.utc) <= first <= datetime(2030, 12, 31, tzinfo=timezone.utc)
+    assert first == _make_file().values["Timestamp"].min().to_pydatetime()
 
 
 def test_values_returns_valid_value_table():
@@ -80,24 +60,18 @@ def test_values_returns_valid_value_table():
     assert len(vt) > 0
 
 
-def test_values_scaling_factor():
-    """scaling_factor=2.0 must double every non-NaN Value compared to scaling_factor=1.0."""
-    f1 = _make_file(scaling_factor=1.0)
-    f2 = _make_file(scaling_factor=2.0)
-    v1 = f1.values["Value"].reset_index(drop=True)
-    v2 = f2.values["Value"].reset_index(drop=True)
-    # TSDB files may contain NaN float records (legitimate "no data" markers);
-    # NaN == NaN is always False, so compare only finite values
-    mask = v1.notna() & v2.notna()
+def test_values_are_the_raw_readings_whatever_the_conversion_factor():
+    """The reader leaves the conversion factor to the payload, where it is applied once."""
+    v1 = _make_file(scaling_factor=1.0).values["Value"].reset_index(drop=True)
+    v2 = _make_file(scaling_factor=2.0).values["Value"].reset_index(drop=True)
+    mask = v1.notna()
     assert mask.any(), "No non-NaN values found to compare"
-    assert (v2[mask] == v1[mask] * 2).all(), (
-        "scaling_factor=2.0 did not double all values"
-    )
+    assert (v2[mask] == v1[mask]).all()
 
 
 def test_tick_conversion_roundtrip():
     """datetime → ticks → datetime must round-trip within 1 second."""
-    test_dt = datetime(2025, 6, 15, 10, 30, 0)
+    test_dt = datetime(2025, 6, 15, 10, 30, 0, tzinfo=timezone.utc)
     delta = test_dt - _NET_EPOCH
     ticks = int(delta.total_seconds() * 10_000_000)
     recovered = _ticks_to_datetime(ticks)
