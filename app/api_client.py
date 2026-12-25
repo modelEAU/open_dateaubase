@@ -1071,6 +1071,23 @@ def relocate_equipment(equipment_id: int, data: dict) -> dict:
     return _api.equipment.relocate(equipment_id, data)
 
 
+def preview_rewire(
+    equipment_id: int,
+    signal_interface_id: int,
+    valid_from: str,
+    signal_interface_port_id: int | None = None,
+) -> dict:
+    """The stored readings a rewire would hand over or take, per channel."""
+    return _api.equipment.rewire_preview(
+        equipment_id, signal_interface_id, valid_from, signal_interface_port_id
+    )
+
+
+def preview_relocate(equipment_id: int, sampling_point_id: int, valid_from: str) -> dict:
+    """The stored readings a move would put in another place, per channel."""
+    return _api.equipment.relocate_preview(equipment_id, sampling_point_id, valid_from)
+
+
 def get_wiring_at_time(equipment_id: int, at: str) -> dict:
     return _api.equipment.wiring_at(equipment_id, at)
 
