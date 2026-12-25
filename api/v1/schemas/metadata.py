@@ -78,6 +78,7 @@ class SiteOut(BaseModel):
     name: str
     site_kind_id: int | None
     site_kind_name: str | None
+    watershed_id: int | None
     description: str | None
     lat_wgs84: float | None
     long_wgs84: float | None

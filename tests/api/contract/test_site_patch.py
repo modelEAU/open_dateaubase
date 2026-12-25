@@ -14,6 +14,7 @@ UPDATED = {
     "name": "renamed",
     "site_kind_id": None,
     "site_kind_name": None,
+    "watershed_id": None,
     "description": None,
     "lat_wgs84": None,
     "long_wgs84": None,
