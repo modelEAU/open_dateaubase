@@ -420,9 +420,9 @@ def insert_lab_analysis(
     Validates sample-series binding before inserting:
       - ``Sample.SamplingPoint_ID`` must equal ``AnalysisSeries.SamplingPoint_ID``
         (both ``None`` for lab standards is valid).
-      - If ``laboratory_id`` is provided, it must equal
-        ``AnalysisSeries.Laboratory_ID``; when omitted (``None``), it is
-        derived from ``AnalysisSeries.Laboratory_ID``.
+      - If the series records a laboratory and ``laboratory_id`` is provided,
+        they must be equal. Omitted (``None``), the analysis takes the series'
+        laboratory; a series that records none takes the one provided.
 
     Uses the column DEFAULT (SYSUTCDATETIME()) when ``analysis_datetime`` is None
     by omitting the column from the INSERT.
@@ -450,7 +450,7 @@ def insert_lab_analysis(
             f"Sample {sample_id} (SamplingPoint_ID={sample_sp}) does not match "
             f"AnalysisSeries {analysis_series_id} (SamplingPoint_ID={series_sp})."
         )
-    if laboratory_id is not None and laboratory_id != series_lab:
+    if series_lab is not None and laboratory_id is not None and laboratory_id != series_lab:
         raise ValueError(
             f"LabAnalysis Laboratory_ID={laboratory_id} does not match "
             f"AnalysisSeries {analysis_series_id} Laboratory_ID={series_lab}."
@@ -878,12 +878,15 @@ def get_lab_experiment_series(
             COALESCE(sp.[SamplingPoint], CONCAT('Point ', sp.[SamplingPoint_ID])) AS [SamplingPointLabel],
             as_.[Unit_ID],
             u.[Unit],
-            as_.[ValueKind_ID]
+            as_.[ValueKind_ID],
+            as_.[Laboratory_ID],
+            lab.[Name] AS [LaboratoryName]
         FROM [dbo].[LabAnalysis] la
         JOIN [dbo].[AnalysisSeries] as_ ON la.[AnalysisSeries_ID] = as_.[Stream_ID]
         JOIN [dbo].[Parameter] p ON as_.[Parameter_ID] = p.[Parameter_ID]
         LEFT JOIN [dbo].[SamplingPoint] sp ON as_.[SamplingPoint_ID] = sp.[SamplingPoint_ID]
         JOIN [dbo].[Unit] u ON as_.[Unit_ID] = u.[Unit_ID]
+        LEFT JOIN [dbo].[Laboratory] lab ON as_.[Laboratory_ID] = lab.[Laboratory_ID]
         WHERE la.[LabExperiment_ID] = ?
         """,
         lab_experiment_id,
@@ -899,6 +902,8 @@ def get_lab_experiment_series(
             "unit_id": r[6],
             "unit_name": r[7],
             "value_kind_id": r[8],
+            "laboratory_id": r[9],
+            "laboratory_name": r[10],
         }
         for r in cursor.fetchall()
     ]
@@ -918,11 +923,14 @@ def list_analysis_series_lookup(conn: Connection) -> list[dict]:
             COALESCE(sp.[SamplingPoint], CONCAT('Point ', sp.[SamplingPoint_ID])) AS [SamplingPointLabel],
             as_.[Unit_ID],
             u.[Unit],
-            as_.[ValueKind_ID]
+            as_.[ValueKind_ID],
+            as_.[Laboratory_ID],
+            lab.[Name] AS [LaboratoryName]
         FROM [dbo].[AnalysisSeries] as_
         JOIN [dbo].[Parameter] p ON as_.[Parameter_ID] = p.[Parameter_ID]
         LEFT JOIN [dbo].[SamplingPoint] sp ON as_.[SamplingPoint_ID] = sp.[SamplingPoint_ID]
         JOIN [dbo].[Unit] u ON as_.[Unit_ID] = u.[Unit_ID]
+        LEFT JOIN [dbo].[Laboratory] lab ON as_.[Laboratory_ID] = lab.[Laboratory_ID]
         ORDER BY as_.[Name]
         """
     )
@@ -939,6 +947,8 @@ def list_analysis_series_lookup(conn: Connection) -> list[dict]:
             "unit_id": r[6],
             "unit_name": r[7],
             "value_kind_id": r[8],
+            "laboratory_id": r[9],
+            "laboratory_name": r[10],
             "campaigns": campaigns.get(r[0], []),
         }
         for r in series
@@ -986,11 +996,14 @@ def get_analysis_series_by_id(
             COALESCE(sp.[SamplingPoint], CONCAT('Point ', sp.[SamplingPoint_ID])) AS [SamplingPointLabel],
             as_.[Unit_ID],
             u.[Unit],
-            as_.[ValueKind_ID]
+            as_.[ValueKind_ID],
+            as_.[Laboratory_ID],
+            lab.[Name] AS [LaboratoryName]
         FROM [dbo].[AnalysisSeries] as_
         JOIN [dbo].[Parameter] p ON as_.[Parameter_ID] = p.[Parameter_ID]
         LEFT JOIN [dbo].[SamplingPoint] sp ON as_.[SamplingPoint_ID] = sp.[SamplingPoint_ID]
         JOIN [dbo].[Unit] u ON as_.[Unit_ID] = u.[Unit_ID]
+        LEFT JOIN [dbo].[Laboratory] lab ON as_.[Laboratory_ID] = lab.[Laboratory_ID]
         WHERE as_.[Stream_ID] = ?
         """,
         analysis_series_id,
@@ -1008,6 +1021,8 @@ def get_analysis_series_by_id(
         "unit_id": r[6],
         "unit_name": r[7],
         "value_kind_id": r[8],
+        "laboratory_id": r[9],
+        "laboratory_name": r[10],
     }
 
 
@@ -1143,12 +1158,15 @@ def get_template_series(
             COALESCE(sp.[SamplingPoint], CONCAT('Point ', sp.[SamplingPoint_ID])) AS [SamplingPointLabel],
             as_.[Unit_ID],
             u.[Unit],
-            as_.[ValueKind_ID]
+            as_.[ValueKind_ID],
+            as_.[Laboratory_ID],
+            lab.[Name] AS [LaboratoryName]
         FROM [dbo].[LabPanelSeries] ts
         JOIN [dbo].[AnalysisSeries] as_ ON ts.[AnalysisSeries_ID] = as_.[Stream_ID]
         JOIN [dbo].[Parameter] p ON as_.[Parameter_ID] = p.[Parameter_ID]
         LEFT JOIN [dbo].[SamplingPoint] sp ON as_.[SamplingPoint_ID] = sp.[SamplingPoint_ID]
         JOIN [dbo].[Unit] u ON as_.[Unit_ID] = u.[Unit_ID]
+        LEFT JOIN [dbo].[Laboratory] lab ON as_.[Laboratory_ID] = lab.[Laboratory_ID]
         WHERE ts.[LabPanel_ID] = ?
         ORDER BY as_.[Name]
         """,
@@ -1165,6 +1183,8 @@ def get_template_series(
             "unit_id": r[6],
             "unit_name": r[7],
             "value_kind_id": r[8],
+            "laboratory_id": r[9],
+            "laboratory_name": r[10],
         }
         for r in cursor.fetchall()
     ]

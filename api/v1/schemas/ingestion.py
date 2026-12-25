@@ -9,6 +9,7 @@ from .common import UtcDatetime, UtcDatetimeOut
 from open_dateaubase.ingestion_schemas import (
     LabIngestRequest,
     LabMeasurementItem,
+    LabPictureItem,
     SampleCreateRequest,
     SensorIngestRequest,
     TaglessSensorIngestRequest,
@@ -18,6 +19,7 @@ from open_dateaubase.ingestion_schemas import (
 __all__ = [
     "LabIngestRequest",
     "LabMeasurementItem",
+    "LabPictureItem",
     "SampleCreateRequest",
     "SensorIngestRequest",
     "TaglessSensorIngestRequest",
@@ -69,6 +71,7 @@ class IngestResponse(BaseModel):
 class LabIngestResponse(BaseModel):
     lab_experiment_id: int
     rows_written: int
+    storage_paths: list[str] = []
 
 
 class ImageIngestResponse(BaseModel):
@@ -104,6 +107,8 @@ class AnalysisSeriesLookupItem(BaseModel):
     unit_id: int
     unit_name: str
     value_kind_id: int
+    laboratory_id: int | None = None
+    laboratory_name: str | None = None
     campaigns: list[SeriesCampaign] = []
 
 

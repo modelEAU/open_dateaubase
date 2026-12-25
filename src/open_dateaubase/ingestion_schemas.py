@@ -8,7 +8,7 @@ stay in ``api/`` since no client builds them.
 
 from __future__ import annotations
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from open_dateaubase.datetime_utils import UtcDatetime
 
@@ -38,6 +38,12 @@ class LabMeasurementItem(BaseModel):
     data (sample, value, lab metadata, replicate, quality). The payload value
     is routed to Value / ValueVector / ValueMatrix based on ``value_kind_id``.
 
+    With ``analysis_series_id`` the measurement is stored in that series and
+    the identity fields only have to agree with it: a parameter, sampling
+    point, value kind, unit or laboratory the series contradicts is refused.
+    A series that records no laboratory takes the measurement's ``laboratory_id``
+    as the laboratory of the analysis, without becoming another series.
+
     The sample is either one already on record (``sample_id``) or one this
     request creates (``sample_index``, a position in the request's ``samples``)
     — exactly one of the two.
@@ -53,6 +59,9 @@ class LabMeasurementItem(BaseModel):
     # Part of series identity as well as analysis provenance: two labs measuring
     # one parameter at one sampling point resolve to two series.
     laboratory_id: int | None = None
+    # The series the result is stored in; omitted, the identity above picks or
+    # creates it.
+    analysis_series_id: int | None = None
 
     # Measurement
     sample_id: int | None = None
@@ -63,6 +72,36 @@ class LabMeasurementItem(BaseModel):
     equipment_id: int | None = None
     analysis_datetime: UtcDatetime | None = None
     replicate: int = 1
+    quality_code_id: int | None = None
+    notes: str | None = None
+
+    def model_post_init(self, __context) -> None:  # type: ignore[override]
+        if (self.sample_id is None) == (self.sample_index is None):
+            raise ValueError("give exactly one of sample_id or sample_index")
+
+
+class LabPictureItem(BaseModel):
+    """One picture of a sample, stored in an image series.
+
+    The file itself travels beside the request: ``image_index`` is its position
+    among the uploaded files. ``replicate`` numbers the pictures of one sample
+    in one series; left out, pictures take the next free numbers in request
+    order.
+
+    The sample is either one already on record (``sample_id``) or one this
+    request creates (``sample_index``) — exactly one of the two.
+    """
+
+    analysis_series_id: int
+    image_index: int = Field(ge=0)
+    sample_id: int | None = None
+    sample_index: int | None = None
+    replicate: int | None = Field(default=None, ge=1)
+    laboratory_id: int | None = None
+    analyst_person_id: int | None = None
+    procedure_id: int | None = None
+    equipment_id: int | None = None
+    analysis_datetime: UtcDatetime | None = None
     quality_code_id: int | None = None
     notes: str | None = None
 
@@ -89,6 +128,10 @@ class LabIngestRequest(BaseModel):
     ``samples`` creates the request's samples in the same transaction as its
     measurements, so an import is written whole or not at all. Measurements
     point at them by position through ``sample_index``.
+
+    ``pictures`` are stored in the same session as the measurements. Their
+    files are uploaded with the request, so a request with pictures goes to the
+    multipart endpoint; each ``image_index`` is used once.
     """
 
     experiment_id: int | None = None
@@ -99,16 +142,12 @@ class LabIngestRequest(BaseModel):
     created_by_person_id: int | None = None
     lab_panel_id: int | None = None
     samples: list[SampleCreateRequest] = []
-    measurements: list[LabMeasurementItem]
-
-    @field_validator("measurements")
-    @classmethod
-    def measurements_not_empty(cls, v: list) -> list:
-        if not v:
-            raise ValueError("measurements list must not be empty")
-        return v
+    measurements: list[LabMeasurementItem] = []
+    pictures: list[LabPictureItem] = []
 
     def model_post_init(self, __context) -> None:  # type: ignore[override]
+        if not self.measurements and not self.pictures:
+            raise ValueError("give at least one measurement or picture")
         if self.experiment_id is None:
             if not self.name:
                 raise ValueError("name is required when experiment_id is not provided")
@@ -116,12 +155,15 @@ class LabIngestRequest(BaseModel):
                 raise ValueError(
                     "experiment_datetime is required when experiment_id is not provided"
                 )
-        for m in self.measurements:
-            if m.sample_index is not None and not 0 <= m.sample_index < len(self.samples):
+        for item in (*self.measurements, *self.pictures):
+            if item.sample_index is not None and not 0 <= item.sample_index < len(self.samples):
                 raise ValueError(
-                    f"sample_index {m.sample_index} is outside this request's "
+                    f"sample_index {item.sample_index} is outside this request's "
                     f"{len(self.samples)} sample(s)"
                 )
+        indexes = [p.image_index for p in self.pictures]
+        if len(set(indexes)) != len(indexes):
+            raise ValueError("each image_index must be used by one picture only")
 
 
 class ValueItem(BaseModel):

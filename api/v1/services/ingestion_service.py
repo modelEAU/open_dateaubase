@@ -16,6 +16,8 @@ from ..repositories import (
 from ..schemas.common import parse_utc_datetime, to_utc_naive, utc_isoformat
 from ..schemas.ingestion import (
     LabIngestRequest,
+    LabMeasurementItem,
+    LabPictureItem,
     MatrixSensorIngestRequest,
     ProcessedIngestRequest,
     SampleCreateRequest,
@@ -462,15 +464,43 @@ def ingest_sensor_tagless(
     }
 
 
-def ingest_lab(conn: Connection, data: LabIngestRequest) -> dict:
-    """Ingest one LabExperiment session worth of lab measurements in one transaction."""
+def ingest_lab(
+    conn: Connection,
+    data: LabIngestRequest,
+    images: list[tuple[str | None, bytes]] | None = None,
+) -> dict:
+    """Ingest one LabExperiment session of lab measurements and pictures in one transaction.
+
+    ``images`` are the uploaded files the request's pictures point at through
+    ``image_index``. Every image is validated before anything is written, and
+    the files written are removed again if the session cannot be recorded.
+    Returns the experiment, the observations written and the stored file paths.
+    """
     if data.experiment_id is not None and not ingestion_repository.lab_experiment_exists(
         conn, data.experiment_id
     ):
         raise EntityNotFoundError(f"LabExperiment {data.experiment_id} not found.")
 
+    pictures = _validated_pictures(data, images or [])
+    series_by_id = _chosen_series(conn, data)
+
     sample_sp_by_id: dict[int, int | None] = {}
+
+    def sample_sampling_point(item: LabMeasurementItem | LabPictureItem) -> int | None:
+        if item.sample_index is not None:
+            return data.samples[item.sample_index].sampling_point_id
+        assert item.sample_id is not None
+        if item.sample_id not in sample_sp_by_id:
+            sample_sp_by_id[item.sample_id] = (
+                ingestion_repository.get_sample_sampling_point_id(
+                    conn, sample_id=item.sample_id
+                )
+            )
+        return sample_sp_by_id[item.sample_id]
+
     for item in data.measurements:
+        if item.analysis_series_id is not None:
+            _check_measurement_matches_series(item, series_by_id[item.analysis_series_id])
         if item.value_kind_id != 4 and not channel_repository.is_valid_parameter_unit(
             conn, item.parameter_id, item.unit_id
         ):
@@ -478,26 +508,27 @@ def ingest_lab(conn: Connection, data: LabIngestRequest) -> dict:
                 f"Unit {item.unit_id} is not valid for parameter "
                 f"{item.parameter_id} (ParameterHasUnit)."
             )
-        if item.sample_index is not None:
-            sample_sp = data.samples[item.sample_index].sampling_point_id
-        else:
-            assert item.sample_id is not None
-            if item.sample_id not in sample_sp_by_id:
-                sample_sp_by_id[item.sample_id] = (
-                    ingestion_repository.get_sample_sampling_point_id(
-                        conn, sample_id=item.sample_id
-                    )
-                )
-            sample_sp = sample_sp_by_id[item.sample_id]
+        sample_sp = sample_sampling_point(item)
         if sample_sp != item.sampling_point_id:
             raise ValidationError(
                 f"Sample SamplingPoint_ID ({sample_sp}) does not match "
                 f"measurement/AnalysisSeries SamplingPoint_ID ({item.sampling_point_id})."
             )
-
-    new_sample_ids = ingestion_repository.insert_samples(
-        conn, [s.model_dump() for s in data.samples]
-    )
+    for picture, _image in pictures:
+        series = series_by_id[picture.analysis_series_id]
+        if series["value_kind_id"] != 4:
+            raise ValidationError(
+                f"AnalysisSeries {series['analysis_series_id']} does not hold images."
+            )
+        _check_laboratory_matches_series(picture.laboratory_id, series)
+        sample_sp = sample_sampling_point(picture)
+        if sample_sp != series["sampling_point_id"]:
+            raise ValidationError(
+                f"Sample SamplingPoint_ID ({sample_sp}) does not match "
+                f"AnalysisSeries {series['analysis_series_id']} SamplingPoint_ID "
+                f"({series['sampling_point_id']})."
+            )
+    _refuse_recorded_pictures(conn, pictures)
 
     if data.experiment_id is not None:
         lab_experiment_id = data.experiment_id
@@ -511,24 +542,39 @@ def ingest_lab(conn: Connection, data: LabIngestRequest) -> dict:
             created_by_person_id=data.created_by_person_id,
             lab_panel_id=data.lab_panel_id,
         )
+    new_sample_ids = ingestion_repository.insert_samples(
+        conn, [s.model_dump() for s in data.samples]
+    )
+
+    def resolved_sample_id(item: LabMeasurementItem | LabPictureItem) -> int:
+        if item.sample_id is not None:
+            return item.sample_id
+        return new_sample_ids[item.sample_index]  # type: ignore[index]
 
     rows = 0
     sample_times: dict[int, datetime] = {}
-    for item in data.measurements:
-        sample_id = (
-            item.sample_id
-            if item.sample_id is not None
-            else new_sample_ids[item.sample_index]  # type: ignore[index]
-        )
 
-        analysis_series_id = ingestion_repository.find_or_create_analysis_series(
-            conn,
-            parameter_id=item.parameter_id,
-            sampling_point_id=item.sampling_point_id,
-            value_kind_id=item.value_kind_id,
-            unit_id=item.unit_id,
-            name=item.series_name,
-            laboratory_id=item.laboratory_id,
+    def collection_time(sample_id: int) -> datetime:
+        if sample_id not in sample_times:
+            sample_times[sample_id] = ingestion_repository.get_sample_collection_time(
+                conn, sample_id=sample_id
+            )
+        return sample_times[sample_id]
+
+    for item in data.measurements:
+        sample_id = resolved_sample_id(item)
+        analysis_series_id = (
+            item.analysis_series_id
+            if item.analysis_series_id is not None
+            else ingestion_repository.find_or_create_analysis_series(
+                conn,
+                parameter_id=item.parameter_id,
+                sampling_point_id=item.sampling_point_id,
+                value_kind_id=item.value_kind_id,
+                unit_id=item.unit_id,
+                name=item.series_name,
+                laboratory_id=item.laboratory_id,
+            )
         )
 
         try:
@@ -549,19 +595,12 @@ def ingest_lab(conn: Connection, data: LabIngestRequest) -> dict:
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
 
-        if sample_id not in sample_times:
-            sample_times[sample_id] = (
-                ingestion_repository.get_sample_collection_time(
-                    conn, sample_id=sample_id
-                )
-            )
-
         try:
             ingestion_repository.insert_lab_observation(
                 conn,
                 lab_analysis_id=lab_analysis_id,
                 analysis_series_id=analysis_series_id,
-                timestamp=sample_times[sample_id],
+                timestamp=collection_time(sample_id),
                 value_kind_id=item.value_kind_id,
                 value=item.value,
                 quality_code=item.quality_code_id,
@@ -570,7 +609,262 @@ def ingest_lab(conn: Connection, data: LabIngestRequest) -> dict:
             raise ValidationError(str(exc)) from exc
         rows += 1
 
-    return {"lab_experiment_id": lab_experiment_id, "rows_written": rows}
+    picture_samples = [resolved_sample_id(picture) for picture, _ in pictures]
+    replicates = _picture_replicates(
+        conn,
+        pictures,
+        picture_samples,
+        lab_experiment_id=data.experiment_id,
+    )
+    written_paths: list[str] = []
+    try:
+        for (picture, (image_bytes, meta)), sample_id, replicate in zip(
+            pictures, picture_samples, replicates
+        ):
+            try:
+                _store_lab_image(
+                    conn,
+                    written_paths,
+                    lab_experiment_id=lab_experiment_id,
+                    analysis_series_id=picture.analysis_series_id,
+                    sample_id=sample_id,
+                    replicate=replicate,
+                    image_bytes=image_bytes,
+                    meta=meta,
+                    obs_timestamp=collection_time(sample_id),
+                    laboratory_id=picture.laboratory_id,
+                    analyst_person_id=picture.analyst_person_id,
+                    procedure_id=picture.procedure_id,
+                    equipment_id=picture.equipment_id,
+                    analysis_datetime=picture.analysis_datetime,
+                    quality_code=picture.quality_code_id,
+                    notes=picture.notes,
+                )
+            except ValueError as exc:
+                raise ValidationError(str(exc)) from exc
+            rows += 1
+    except BaseException:
+        _discard_files(written_paths)
+        raise
+
+    return {
+        "lab_experiment_id": lab_experiment_id,
+        "rows_written": rows,
+        "storage_paths": written_paths,
+    }
+
+
+def discard_stored_images(paths: list[str]) -> None:
+    """Remove image files written for a session that was not recorded."""
+    _discard_files(paths)
+
+
+def _discard_files(paths: list[str]) -> None:
+    for rel_path in paths:
+        image_storage.delete_upload(rel_path)
+
+
+def _validated_pictures(
+    data: LabIngestRequest, images: list[tuple[str | None, bytes]]
+) -> list[tuple[LabPictureItem, tuple[bytes, image_storage.ImageMetadata]]]:
+    """Pair every picture with its checked file, or refuse the session.
+
+    The files are the uploads of the request: each is named by one picture's
+    ``image_index`` and every picture has its file. The same bytes may not be
+    given twice for one sample in one series.
+    """
+    if sorted(p.image_index for p in data.pictures) != list(range(len(images))):
+        raise ValidationError(
+            f"The request names {len(data.pictures)} picture(s) but {len(images)} "
+            "file(s) were uploaded; each file belongs to exactly one picture."
+        )
+    pictures = []
+    seen: set[tuple] = set()
+    for picture in data.pictures:
+        image_bytes = images[picture.image_index][1]
+        meta = image_storage.extract_image_metadata(image_bytes)
+        key = (
+            picture.analysis_series_id,
+            picture.sample_id if picture.sample_id is not None else ("new", picture.sample_index),
+            meta.sha256,
+        )
+        if key in seen:
+            raise ValidationError("The same image was provided more than once for one sample.")
+        seen.add(key)
+        pictures.append((picture, (image_bytes, meta)))
+    return pictures
+
+
+def _chosen_series(conn: Connection, data: LabIngestRequest) -> dict[int, dict]:
+    """Read the series the request names, as the caller's organization sees them."""
+    ids = {
+        *(m.analysis_series_id for m in data.measurements if m.analysis_series_id is not None),
+        *(p.analysis_series_id for p in data.pictures),
+    }
+    series: dict[int, dict] = {}
+    for series_id in sorted(ids):
+        found = ingestion_repository.get_analysis_series_by_id(conn, series_id)
+        if found is None:
+            raise EntityNotFoundError(f"AnalysisSeries {series_id} not found.")
+        series[series_id] = found
+    return series
+
+
+def _check_laboratory_matches_series(laboratory_id: int | None, series: dict) -> None:
+    """A laboratory stated for a result must be the series' laboratory when it has one."""
+    series_lab = series["laboratory_id"]
+    if series_lab is not None and laboratory_id is not None and laboratory_id != series_lab:
+        raise ValidationError(
+            f"Laboratory {laboratory_id} does not match AnalysisSeries "
+            f"{series['analysis_series_id']}, which belongs to laboratory {series_lab}."
+        )
+
+
+def _check_measurement_matches_series(item: LabMeasurementItem, series: dict) -> None:
+    """Refuse a measurement whose identity contradicts the series it names."""
+    for field, given in (
+        ("parameter_id", item.parameter_id),
+        ("sampling_point_id", item.sampling_point_id),
+        ("value_kind_id", item.value_kind_id),
+        ("unit_id", item.unit_id),
+    ):
+        if given != series[field]:
+            raise ValidationError(
+                f"Measurement {field} {given} does not match AnalysisSeries "
+                f"{series['analysis_series_id']} ({field} {series[field]})."
+            )
+    _check_laboratory_matches_series(item.laboratory_id, series)
+
+
+def _refuse_recorded_pictures(
+    conn: Connection,
+    pictures: list[tuple[LabPictureItem, tuple[bytes, image_storage.ImageMetadata]]],
+) -> None:
+    """Refuse pictures already on record for the sample on record they are given for."""
+    for picture, (_bytes, meta) in pictures:
+        if picture.sample_id is None:
+            continue
+        recorded = value_repository.find_lab_images_by_digest(
+            conn,
+            analysis_series_id=picture.analysis_series_id,
+            sample_id=picture.sample_id,
+            digests=[bytes.fromhex(meta.sha256)],
+        )
+        if recorded:
+            raise ConflictError(
+                f"This picture is already recorded for sample {picture.sample_id} in "
+                f"series {picture.analysis_series_id} (lab experiment "
+                f"{recorded[0]['lab_experiment_id']}); nothing was added."
+            )
+
+
+def _picture_replicates(
+    conn: Connection,
+    pictures: list[tuple[LabPictureItem, tuple[bytes, image_storage.ImageMetadata]]],
+    sample_ids: list[int],
+    *,
+    lab_experiment_id: int | None,
+) -> list[int]:
+    """Number the pictures of each sample in each series.
+
+    A given replicate is kept; the others take the lowest free numbers in
+    request order, after those the existing experiment already holds.
+    """
+    taken: dict[tuple[int, int], set[int]] = {}
+    numbers: list[int | None] = []
+    for (picture, _), sample_id in zip(pictures, sample_ids):
+        key = (picture.analysis_series_id, sample_id)
+        used = taken.setdefault(key, set())
+        if lab_experiment_id is not None and not used:
+            used.update(
+                value_repository.list_lab_replicates(
+                    conn,
+                    lab_experiment_id=lab_experiment_id,
+                    analysis_series_id=picture.analysis_series_id,
+                    sample_id=sample_id,
+                )
+            )
+        if picture.replicate is not None:
+            if picture.replicate in used:
+                raise ValidationError(
+                    f"Replicate {picture.replicate} of sample {sample_id} in series "
+                    f"{picture.analysis_series_id} is given more than once or already recorded."
+                )
+            used.add(picture.replicate)
+        numbers.append(picture.replicate)
+    for i, ((picture, _), sample_id) in enumerate(zip(pictures, sample_ids)):
+        if numbers[i] is None:
+            used = taken[(picture.analysis_series_id, sample_id)]
+            number = 1
+            while number in used:
+                number += 1
+            used.add(number)
+            numbers[i] = number
+    return [n for n in numbers if n is not None]
+
+
+def _store_lab_image(
+    conn: Connection,
+    written_paths: list[str],
+    *,
+    lab_experiment_id: int,
+    analysis_series_id: int,
+    sample_id: int,
+    replicate: int,
+    image_bytes: bytes,
+    meta: image_storage.ImageMetadata,
+    obs_timestamp: datetime,
+    laboratory_id: int | None,
+    analyst_person_id: int | None,
+    procedure_id: int | None,
+    equipment_id: int | None = None,
+    analysis_datetime: datetime | None = None,
+    quality_code: int | None,
+    notes: str | None,
+) -> None:
+    """Record one lab picture: its analysis, its file and its image observation.
+
+    The path of the file written is appended to ``written_paths`` as soon as it
+    exists, so the caller can remove it if the transaction fails.
+    """
+    lab_analysis_id = ingestion_repository.insert_lab_analysis(
+        conn,
+        lab_experiment_id=lab_experiment_id,
+        analysis_series_id=analysis_series_id,
+        sample_id=sample_id,
+        laboratory_id=laboratory_id,
+        analyst_person_id=analyst_person_id,
+        procedure_id=procedure_id,
+        equipment_id=equipment_id,
+        analysis_datetime=analysis_datetime,
+        replicate=replicate,
+        quality_code_id=quality_code,
+        notes=notes,
+    )
+    rel_path = image_storage.save_lab_image(
+        image_bytes,
+        lab_experiment_id=lab_experiment_id,
+        lab_analysis_id=lab_analysis_id,
+        timestamp=obs_timestamp,
+        file_ext=meta.file_ext,
+    )
+    written_paths.append(rel_path)
+    value_repository.insert_lab_image_value(
+        conn,
+        lab_analysis_id=lab_analysis_id,
+        analysis_series_id=analysis_series_id,
+        sample_id=sample_id,
+        timestamp=obs_timestamp,
+        image_width=meta.width,
+        image_height=meta.height,
+        number_of_channels=meta.n_channels,
+        image_format=meta.image_format,
+        file_size_bytes=len(image_bytes),
+        storage_path=rel_path,
+        image_sha256=bytes.fromhex(meta.sha256),
+        quality_code=quality_code,
+        thumbnail=meta.thumbnail_bytes,
+    )
 
 
 def ingest_lab_image(
@@ -664,49 +958,26 @@ def ingest_lab_image(
         )
         for replicate, (image_bytes, meta) in enumerate(validated_images, start=1):
             try:
-                lab_analysis_id = ingestion_repository.insert_lab_analysis(
+                _store_lab_image(
                     conn,
+                    written_paths,
                     lab_experiment_id=lab_experiment_id,
                     analysis_series_id=analysis_series_id,
                     sample_id=sample_id,
+                    replicate=replicate,
+                    image_bytes=image_bytes,
+                    meta=meta,
+                    obs_timestamp=obs_timestamp,
                     laboratory_id=laboratory_id,
                     analyst_person_id=analyst_person_id,
                     procedure_id=procedure_id,
-                    replicate=replicate,
-                    quality_code_id=quality_code,
+                    quality_code=quality_code,
                     notes=notes,
                 )
             except ValueError as exc:
                 raise ValidationError(str(exc)) from exc
-
-            rel_path = image_storage.save_lab_image(
-                image_bytes,
-                lab_experiment_id=lab_experiment_id,
-                replicate=replicate,
-                timestamp=ts,
-                file_ext=meta.file_ext,
-            )
-            written_paths.append(rel_path)
-
-            value_repository.insert_lab_image_value(
-                conn,
-                lab_analysis_id=lab_analysis_id,
-                analysis_series_id=analysis_series_id,
-                sample_id=sample_id,
-                timestamp=obs_timestamp,
-                image_width=meta.width,
-                image_height=meta.height,
-                number_of_channels=meta.n_channels,
-                image_format=meta.image_format,
-                file_size_bytes=len(image_bytes),
-                storage_path=rel_path,
-                image_sha256=bytes.fromhex(meta.sha256),
-                quality_code=quality_code,
-                thumbnail=meta.thumbnail_bytes,
-            )
     except BaseException as exc:
-        for rel_path in written_paths:
-            image_storage.delete_upload(rel_path)
+        _discard_files(written_paths)
         if isinstance(exc, IntegrityViolation) and exc.constraint == "UQ_ValueImage_LabImage":
             raise ConflictError(
                 "These images were recorded for this sample and series by a concurrent upload."
