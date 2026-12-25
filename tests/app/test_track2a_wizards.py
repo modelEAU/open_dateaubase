@@ -205,6 +205,7 @@ def _patch_fs_lookups(stack: ExitStack) -> None:
         patch(f"{AC}.list_units_lookup", return_value=[{"unit_id": 1, "unit": "pH"}])
     )
     stack.enter_context(patch(f"{AC}.list_das_kinds", return_value=[]))
+    stack.enter_context(patch(f"{AC}.list_data_provenance_lookup", return_value=[]))
     stack.enter_context(patch(f"{AC}.list_parameter_units", return_value=[]))
 
 

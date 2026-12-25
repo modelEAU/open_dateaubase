@@ -15,6 +15,7 @@ from app.api_client import (
     create_equipment_model,
     create_signal_interface,
     list_das_kinds,
+    list_data_provenance_lookup,
     list_equipment_lookup,
     list_equipment_models_lookup,
     list_parameters_lookup,
@@ -75,6 +76,10 @@ def _init() -> None:
             st.session_state[k] = v
 
 
+# Channels made here hold readings from an instrument, as the importer's channels do.
+_SENSOR_PROVENANCE = "Sensor"
+
+
 def _cancel() -> None:
     clear_wizard(_WIZ)
 
@@ -87,6 +92,7 @@ def _load_lookups() -> dict | None:
             "parameters": list_parameters_lookup(),
             "das_kinds": list_das_kinds(),
             "units": list_units_lookup(),
+            "provenance": list_data_provenance_lookup(),
         }
     except APIError as e:
         st.error(explain(e, action="loaded"))
@@ -732,6 +738,14 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
                     errors.append(f"Equipment wiring: {explain(e, action='saved')}")
 
         # 4. Create channels for this SI
+        sensor_kind_id = next(
+            (
+                p["data_provenance_kind_id"]
+                for p in lookups.get("provenance", [])
+                if p.get("name") == _SENSOR_PROVENANCE
+            ),
+            None,
+        )
         for ch_wiz_id in st.session_state.get(f"{_WIZ}_ch_{si_wiz_id}_ids", []):
             tag = (st.session_state.get(f"{_WIZ}_ch_{si_wiz_id}_{ch_wiz_id}_tag") or "").strip()
             if not tag:
@@ -756,6 +770,11 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
                         (u["unit_id"] for u in lookups.get("units", []) if u.get("unit") == unit_name),
                         None,
                     )
+            if sensor_kind_id is None:
+                errors.append(
+                    f"Channel '{tag}': the data provenance '{_SENSOR_PROVENANCE}' is not in the database"
+                )
+                continue
             try:
                 ch = create_channel(
                     {
@@ -764,6 +783,7 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
                         "parameter_id": param_id,
                         "value_kind_id": vt_id,
                         "unit_id": unit_id,
+                        "data_provenance_kind_id": sensor_kind_id,
                     }
                 )
                 ch_id = ch.get("channel_id") if isinstance(ch, dict) else None
