@@ -140,17 +140,18 @@ else:
         flat_units = []
 
     if flat_units:
-        # Build indented display by resolving parent depth
+        # Build indented display by counting ancestors; a chain that loops stops where it repeats.
         nodes = {u["id"]: u for u in flat_units}
-        depths: dict[int, int] = {}
 
         def _depth(uid: int) -> int:
-            if uid in depths:
-                return depths[uid]
-            parent = nodes[uid].get("parent_id")
-            d = 0 if parent is None or parent not in nodes else 1 + _depth(parent)
-            depths[uid] = d
-            return d
+            seen = {uid}
+            parent: int | None = nodes[uid].get("parent_id")
+            depth = 0
+            while parent is not None and parent in nodes and parent not in seen:
+                seen.add(parent)
+                depth += 1
+                parent = nodes[parent].get("parent_id")
+            return depth
 
         rows = []
         for u in flat_units:
@@ -159,7 +160,7 @@ else:
                 {
                     "P&ID Tag": f"{indent}{u['tag']}",
                     "Name": u["name"],
-                    "Type": u.get("process_unit_type_name") or "",
+                    "Type": u.get("process_unit_kind_name") or "",
                     "Parent": u.get("parent_name") or "",
                     "Description": u.get("description") or "",
                 }

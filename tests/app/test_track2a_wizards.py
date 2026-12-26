@@ -466,7 +466,7 @@ def test_site_wizard_api_errors_use_problems_explain():
         at.button(key="site_wiz_next_3").click().run()
 
     assert not at.exception
-    assert at.session_state["site_wiz_step"] == 4
+    assert at.session_state["site_wiz_step"] == 3  # the summary is reached only when everything is created
     errs = [e.value for e in at.error]
     assert any("Nothing was created" in e and "name" in e for e in errs)
     assert not any("'loc'" in e for e in errs)
