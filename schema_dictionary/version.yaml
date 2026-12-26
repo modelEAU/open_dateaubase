@@ -1,6 +1,5 @@
-schema_version: "2.13.0"
+schema_version: "2.14.0"
 description: >
-  Add CampaignWorkbook, ImportRecipe, and ImportRecipeShare tables with
-  row-level security for campaign workbooks and portable cross-org import recipes. Campaigns link to streams
-  (CampaignStream) in place of channels only; lab series belong to no campaign.
-date: "2026-12-23"
+  Observation_ID and every column that references it are 64-bit, so the number of
+  stored observations is no longer limited to 2,147,483,647.
+date: "2026-12-25"
