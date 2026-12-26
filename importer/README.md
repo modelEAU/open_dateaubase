@@ -37,8 +37,9 @@ A run loads, for each variable, the rows later than the last row the API holds f
 an offset is read as UTC; one with an offset is converted.
 
 Every time read from a source is converted to UTC in one place (`clock.py`) from the zone the
-config names, whatever the clock of the machine running the importer.  `.tsdb` times are read as
-UTC; the `timezone` field of `tsdb_structure` is not used.
+config names, whatever the clock of the machine running the importer.  For `.tsdb` files that is
+`tsdb_structure.timezone`: the zone of the station's clock.  A clock that does not follow daylight
+saving needs a fixed offset, such as `Etc/GMT+5` for UTC−5.
 
 - **Order.** Files are read oldest first, by the first time they hold (the name breaks ties).
   A file is taken to start with its earliest row, and only its first rows are read to date it: the
