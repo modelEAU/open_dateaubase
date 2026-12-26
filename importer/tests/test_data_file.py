@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -51,8 +52,13 @@ def test_rodtox_values_schema():
     assert len(vt) > 0
 
 
-def test_rodtox_get_last_date():
-    """get_last_date() must return a Timestamp, not raise an error."""
-    f = _make_file()
-    last = f.get_last_date()
-    assert isinstance(last, pd.Timestamp)
+def test_rodtox_get_first_date():
+    """get_first_date() is an aware UTC time, from the first row of the file."""
+    first = _make_file().get_first_date()
+    assert first == datetime(2023, 6, 7, 8, 30, 7, tzinfo=timezone.utc)
+
+
+def test_rodtox_values_carry_utc_timestamps():
+    values = _make_file().values
+    assert str(values["Timestamp"].dt.tz) == "UTC"
+    assert values["Timestamp"].iloc[0] == pd.Timestamp("2023-06-07 08:30:07", tz="UTC")

@@ -1366,8 +1366,8 @@ def ingest_sensor_image(
         channel_kind_id=channel_kind_id,
     )
 
-    rel_path = image_storage.save_sensor_image(
-        image_bytes, channel_id=channel_id, timestamp=ts, file_ext=meta.file_ext
+    rel_path = image_storage.sensor_image_path(
+        channel_id=channel_id, timestamp=ts, file_ext=meta.file_ext
     )
 
     value_image_id = value_repository.insert_image_value(
@@ -1384,6 +1384,11 @@ def ingest_sensor_image(
         quality_code=quality_code,
         thumbnail=meta.thumbnail_bytes,
     )
+    if value_image_id == -1:
+        # An image is already stored for this channel and instant: it and its file stay as they are.
+        stored = value_repository.get_image_at(conn, channel_id=channel_id, timestamp=ts)
+        return {"channel_id": channel_id, "value_image_id": -1, **stored}
+    image_storage.save_sensor_image(image_bytes, rel_path)
 
     return {
         "channel_id": channel_id,

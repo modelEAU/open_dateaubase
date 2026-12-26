@@ -26,11 +26,13 @@ def _patches(stack: ExitStack) -> dict[str, MagicMock]:
         "list_parameters_lookup",
         "list_units_lookup",
         "list_das_kinds",
+        "list_data_provenance_lookup",
     ):
         stack.enter_context(patch(f"{AC}.{name}", return_value=[]))
     writers = {
         "create_das": MagicMock(return_value={"das_id": 1, "name": "D"}),
         "create_signal_interface": MagicMock(return_value={"signal_interface_id": 2}),
+        "create_channel": MagicMock(return_value={"channel_id": 5}),
         "create_equipment_model": MagicMock(return_value={"model_id": 3}),
         "create_equipment": MagicMock(return_value={"equipment_id": 4, "identifier": "X"}),
         "register_equipment_at_interface": MagicMock(return_value={}),
@@ -115,3 +117,40 @@ def test_create_sends_equipment_model_key_and_stripped_identifier():
     equipment = writers["create_equipment"].call_args.args[0]
     assert equipment["identifier"] == "PH-01"
     assert equipment["model_id"] == 3
+
+
+_PROVENANCE = [
+    {"data_provenance_kind_id": 7, "name": "Calculated"},
+    {"data_provenance_kind_id": 9, "name": "Sensor"},
+]
+
+
+def _create_with_one_channel(provenance: list[dict]):
+    with ExitStack() as stack:
+        writers = _patches(stack)
+        stack.enter_context(patch(f"{AC}.list_data_provenance_lookup", return_value=provenance))
+        at = AppTest.from_file(PAGE)
+        at.session_state[f"{W}_step"] = 4
+        at.session_state[f"{W}_s0_name"] = "DAS"
+        at.session_state[f"{W}_si_ids"] = [0]
+        at.session_state[f"{W}_si_next_id"] = 1
+        at.session_state[f"{W}_si_0_name"] = "SI"
+        at.session_state[f"{W}_ch_0_ids"] = [0]
+        at.session_state[f"{W}_ch_0_next_id"] = 1
+        at.session_state[f"{W}_ch_0_0_tag"] = "T1"
+        at.run()
+        at.button(key=f"{W}_next_4").click().run()
+    return at, writers
+
+
+def test_a_channel_made_by_the_wizard_has_the_sensor_data_provenance():
+    _, writers = _create_with_one_channel(_PROVENANCE)
+
+    assert writers["create_channel"].call_args.args[0]["data_provenance_kind_id"] == 9
+
+
+def test_without_a_sensor_data_provenance_no_channel_is_sent():
+    at, writers = _create_with_one_channel([_PROVENANCE[0]])
+
+    writers["create_channel"].assert_not_called()
+    assert any("Sensor" in str(e.value) for e in at.error)

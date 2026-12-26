@@ -4,24 +4,20 @@ from datetime import datetime, timedelta
 
 import pandas as pd
 
+from table_import.clock import earliest_utc, read_bound, wall_clock_to_utc
 from table_import.file_base import DataFile
 from table_import.tables import ValueTable
 
 _STRUCT_FORMAT = "<qqBBBBd"
 _RECORD_SIZE = 28
 _NET_EPOCH = datetime(1, 1, 1)
-_TICKS_PER_SECOND = 10_000_000
-_UNIX_OFFSET_SECONDS = 62_135_596_800.0
+_TICKS_PER_MICROSECOND = 10
+_UNIX_EPOCH_TICKS = 621_355_968_000_000_000
 
 
 def _ticks_to_datetime(ticks: int) -> datetime:
-    """Convert .NET ticks (100-ns intervals since 0001-01-01) to a naive UTC datetime."""
-    return _NET_EPOCH + timedelta(microseconds=ticks // 10)
-
-
-def _ticks_to_unix_seconds(ticks: int) -> float:
-    """Convert .NET ticks to Unix seconds (seconds since 1970-01-01 UTC)."""
-    return ticks / _TICKS_PER_SECOND - _UNIX_OFFSET_SECONDS
+    """Convert .NET ticks (100-ns intervals since 0001-01-01) to the station's wall-clock time."""
+    return _NET_EPOCH + timedelta(microseconds=ticks // _TICKS_PER_MICROSECOND)
 
 
 @dataclass
@@ -49,24 +45,23 @@ class TsdbFile(DataFile):
             records.append((ticks, metadata_byte, value))
         return pd.DataFrame(records, columns=["ticks", "metadata_byte", "value"])
 
-    def get_first_date(self) -> datetime:
+    def get_first_date(self) -> datetime | None:
+        """The time of the first reading; records before 1970 are not readings."""
         with open(self.filepath, "rb") as f:
-            chunk = f.read(_RECORD_SIZE)
-        ticks, *_ = struct.unpack(_STRUCT_FORMAT, chunk)
-        return _ticks_to_datetime(ticks)
-
-    def get_last_date(self) -> datetime:
-        """Reads only the last record (seek to end) — O(1) regardless of file size."""
-        with open(self.filepath, "rb") as f:
-            f.seek(-_RECORD_SIZE, 2)
-            chunk = f.read(_RECORD_SIZE)
-        ticks, *_ = struct.unpack(_STRUCT_FORMAT, chunk)
-        return _ticks_to_datetime(ticks)
+            while len(chunk := f.read(_RECORD_SIZE)) == _RECORD_SIZE:
+                ticks, *_ = struct.unpack(_STRUCT_FORMAT, chunk)
+                if ticks >= _UNIX_EPOCH_TICKS:
+                    return earliest_utc(_ticks_to_datetime(ticks), self.file_structure.timezone)
+        return None
 
     @property
     def values(self) -> ValueTable:
-        df = self.raw_data.copy()
-        df["Timestamp"] = df["ticks"].apply(_ticks_to_unix_seconds)
-        df["Value"] = df["value"] * self.variable.conversion_factor
+        df = self.raw_data
+        df = df[df["ticks"] >= _UNIX_EPOCH_TICKS].copy()
+        walls = pd.to_datetime((df["ticks"] - _UNIX_EPOCH_TICKS) // _TICKS_PER_MICROSECOND, unit="us")
+        df["Timestamp"] = wall_clock_to_utc(
+            walls, self.file_structure.timezone, read_bound(self.filepath), self.resume
+        )
+        df["Value"] = df["value"]
         df["QualityCode"] = None
         return ValueTable(df[["Timestamp", "Value", "QualityCode"]])

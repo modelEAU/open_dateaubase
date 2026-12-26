@@ -247,18 +247,15 @@ def save_lab_image(
     return rel_path
 
 
-def save_sensor_image(
-    image_bytes: bytes,
-    *,
-    channel_id: int,
-    timestamp: datetime,
-    file_ext: str,
-) -> str:
-    """Write a sensor image under ``upload_dir`` and return its relative storage path."""
+def sensor_image_path(*, channel_id: int, timestamp: datetime, file_ext: str) -> str:
+    """The relative storage path of the image of a channel at an instant."""
     if file_ext not in ALLOWED_IMAGE_EXTENSIONS:
         raise ValidationError(f"Disallowed image extension {file_ext!r}.")
     ts_safe = timestamp.isoformat().replace(":", "-")
-    sub_path = f"{channel_id}/{ts_safe}.{file_ext}"
-    abs_path = resolve_safe_upload_path(Path(settings.upload_dir), sub_path)
+    return f"images/{channel_id}/{ts_safe}.{file_ext}"
+
+
+def save_sensor_image(image_bytes: bytes, rel_path: str) -> None:
+    """Write a sensor image under ``upload_dir`` at a path ``sensor_image_path`` gave."""
+    abs_path = resolve_safe_upload_path(Path(settings.upload_dir), rel_path.removeprefix("images/"))
     write_upload_bytes(abs_path, image_bytes)
-    return f"images/{sub_path}"

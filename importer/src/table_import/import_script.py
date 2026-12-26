@@ -1,14 +1,20 @@
+import logging
 import os
 import time
-from datetime import datetime, timezone
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path, PurePath
+from typing import TypeVar
 
+import pandas as pd
 import yaml
 
 from table_import import config
 from table_import.api_client import DateaubaseClient
+from table_import.clock import EPOCH, UTC, Window, parse_instant
 from table_import.data_file import (
-    DataCombiner,
     DataFile,
     SpectroFile,
     extract_image_timestamp,
@@ -17,38 +23,53 @@ from table_import.data_file import (
 from table_import.pilEAUte_scada_source import PilEAUteSCADASource, _build_scada_engine
 from table_import.tables import ValueTable
 
+logger = logging.getLogger("table_import")
 
-def unix_seconds_to_iso(unix_ts: float) -> str:
-    """Convert a Unix-seconds float to an ISO 8601 UTC string."""
-    return datetime.fromtimestamp(unix_ts, tz=timezone.utc).isoformat()
+_T = TypeVar("_T")
+_S = TypeVar("_S")
 
 
-def build_api_payload(
-    df: ValueTable,
-    last_unix_ts: float,
-    min_unix_ts: float | None,
-    conversion_factor: float,
-) -> list[dict]:
-    """Filter df and convert rows to API value dicts.
+class ImportFailed(Exception):
+    """Raised at the end of a run in which some variables could not be imported."""
 
-    Keeps rows where Timestamp > last_unix_ts and (if min_unix_ts is set)
-    Timestamp >= min_unix_ts. Applies conversion_factor to Value.
+
+def _quality_code(code: object) -> int | None:
+    return None if pd.isna(code) else int(code)
+
+
+def build_api_payload(df: ValueTable, conversion_factor: float) -> list[dict]:
+    """Convert rows to API value dicts, oldest first, applying ``conversion_factor``.
+
+    Rows without a value are left out. This is the one place the factor is applied.
     """
-    mask = df["Timestamp"] > last_unix_ts
-    if min_unix_ts is not None:
-        mask &= df["Timestamp"] >= min_unix_ts
-
-    filtered = df[mask].dropna(subset=["Value"])
+    rows = df.dropna(subset=["Value"]).sort_values("Timestamp", kind="stable")
     return [
         {
-            "timestamp": unix_seconds_to_iso(row["Timestamp"]),
-            "value": row["Value"] * conversion_factor
-            if row["Value"] is not None
-            else None,
-            "quality_code": row.get("QualityCode") if hasattr(row, "get") else None,
+            "timestamp": timestamp.to_pydatetime().isoformat(),
+            "value": value * conversion_factor,
+            "quality_code": _quality_code(code),
         }
-        for _, row in filtered.iterrows()
+        for timestamp, value, code in zip(rows["Timestamp"], rows["Value"], rows["QualityCode"])
     ]
+
+
+def distinct_instants(rows: pd.DataFrame, label: str) -> pd.DataFrame:
+    """The rows with a value, oldest first, one per instant: the first one in the order given.
+
+    Rows left out that hold another value than the one kept are reported.
+    """
+    rows = rows.dropna(subset=["Value"]).sort_values("Timestamp", kind="stable")
+    repeated = rows["Timestamp"].duplicated()
+    if repeated.any():
+        kept = rows[~repeated].set_index("Timestamp")["Value"]
+        dropped = rows[repeated]
+        differs = dropped["Value"].to_numpy() != kept.reindex(dropped["Timestamp"]).to_numpy()
+        if differs.any():
+            print(
+                f"[WARNING] {label}: {int(differs.sum())} rows share an instant with an earlier row "
+                f"but hold another value, and are left out (first at {dropped['Timestamp'][differs].iloc[0]})"
+            )
+    return rows[~repeated]
 
 
 _INGEST_CHUNK_SIZE = 5_000
@@ -72,7 +93,11 @@ def ingest_via_api(
     signal_interface_name: str,
     dry_run: bool = False,
 ) -> None:
-    """Send payload to the appropriate ingest endpoint in chunks and log the result."""
+    """Send payload to the appropriate ingest endpoint in chunks and log the result.
+
+    The payload goes oldest first, so a failure part-way leaves the stored rows
+    all older than the unsent ones.
+    """
     if dry_run:
         print(f"[DRY RUN] {label}: would send {len(payload)} rows to API")
         return
@@ -118,9 +143,9 @@ def ingest_via_api(
 _STALE_FILE_MARGIN_S = 86400.0  # 1 day
 
 # Optional wall-clock budget for a single import run. Set from the
-# IMPORTER_MAX_SECONDS env var at the start of main(); when exceeded, the
-# file-collection loops stop early and the run ingests whatever it has so far
-# (the watermark advances, and the next run resumes). 0/unset = no limit.
+# IMPORTER_MAX_SECONDS env var at the start of main(). Once it is spent, a
+# source sends what lies before its first unread file and stops reading there,
+# so the next run resumes without a gap. 0/unset = no limit.
 _DEADLINE: float | None = None
 
 
@@ -132,18 +157,19 @@ def _list_candidate_files(
     directory: str,
     extension: str,
     filename_contains: str | None,
-    floor_ts: float,
+    floor: datetime | None,
 ) -> list[str]:
-    """List matching files in ``directory``, skipping ones last modified clearly
-    before ``floor_ts`` (the max of the DB watermark and configured
-    min_timestamp).
+    """List matching files in ``directory``.
 
-    A file whose mtime predates the floor cannot contain rows at/after it — any
-    newer data would have bumped the mtime — so skipping it avoids a needless
-    full read over the (slow) SMB share. One os.scandir pass provides the mtime
-    with no extra round-trips. Files that can't be stat'd are kept. Exact
-    row-level filtering still happens downstream, so this only ever skips reads.
+    With ``floor`` (the earliest instant the run can load), files last modified
+    clearly before it are skipped: a file whose mtime predates the floor cannot
+    contain rows at/after it, since newer data would have bumped the mtime, so
+    skipping it avoids a needless full read over the (slow) SMB share. One
+    os.scandir pass provides the mtime with no extra round-trips. Files that
+    can't be stat'd are kept. Exact row-level filtering still happens
+    downstream, so this only ever skips reads.
     """
+    floor_ts = floor.timestamp() if floor is not None else 0.0
     cutoff = floor_ts - _STALE_FILE_MARGIN_S if floor_ts > 0 else 0.0
     out: list[str] = []
     with os.scandir(directory) as it:
@@ -163,38 +189,82 @@ def _list_candidate_files(
     return out
 
 
+def _in_time_order(sources: list[_S], first: Callable[[_S], datetime | None]) -> list[tuple[datetime, _S]]:
+    """The sources that hold rows, oldest first.
+
+    Order is by the time of the first row, then by name. A source that cannot
+    be read raises, so that nothing is sent past it.
+    """
+    heads = [(head, source) for source in sources if (head := first(source)) is not None]
+    return sorted(heads, key=lambda pair: (pair[0], str(getattr(pair[1], "filepath", ""))))
+
+
+def _read_until_budget(
+    ordered: list[tuple[datetime, _S]],
+    read: Callable[[_S], _T],
+    count_before: Callable[[list[_T], datetime], int],
+) -> tuple[list[_T], datetime | None]:
+    """Read sources oldest first; once the time budget is spent, stop at the first point where
+    something can be sent.
+
+    Returns what was read and, if reading stopped early, the first time of the
+    unread sources: only rows before it may be sent. Reading continues past the
+    budget until at least one row lies before that point, so every run makes progress.
+    """
+    read_so_far: list[_T] = []
+    for index, (_, source) in enumerate(ordered):
+        read_so_far.append(read(source))
+        if index + 1 == len(ordered) or not _past_deadline():
+            continue
+        unread_from = ordered[index + 1][0]
+        if count_before(read_so_far, unread_from) > 0:
+            print(
+                f"[TIME BUDGET] stopped after {index + 1} of {len(ordered)} files "
+                "(IMPORTER_MAX_SECONDS reached)"
+            )
+            return read_so_far, unread_from
+    return read_so_far, None
+
+
 def _get_file_values(
     variable: config.BaseVariable,
     file_structure,
     file_reader_class: type[DataFile],
-    last_unix_ts: float,
-    min_unix_ts: float | None = None,
+    window: Window,
+    *,
+    skip_stale: bool = True,
 ) -> ValueTable:
-    """Load all files for a variable and return deduplicated ValueTable."""
-    floor_ts = max(last_unix_ts, min_unix_ts or 0.0)
+    """The rows with a value of every file of a variable that lie in the window, oldest first."""
     filepaths = _list_candidate_files(
         str(PurePath(variable.directory_path)),
         file_structure.extension,
         variable.filename_contains,
-        floor_ts,
+        window.lower if skip_stale else None,
     )
-    # Convert Unix float to naive UTC datetime for DataCombiner compatibility
-    last_date = datetime.utcfromtimestamp(last_unix_ts) if last_unix_ts > 0 else None
-    combiner = DataCombiner(last_date=last_date)
-    for filepath in filepaths:
-        if _past_deadline():
-            print(
-                f"[TIME BUDGET] stopping file scan for {variable.name!r} "
-                f"after {len(combiner.files)} files (IMPORTER_MAX_SECONDS reached)"
-            )
-            break
-        file_obj = file_reader_class(
-            filepath=filepath,
-            file_structure=file_structure,
-            variable=variable,
+    files = [
+        file_reader_class(
+            filepath=filepath, file_structure=file_structure, variable=variable, resume=window.after
         )
-        combiner.add_file(file_obj)
-    return combiner.values
+        for filepath in filepaths
+    ]
+    ordered = _in_time_order(files, lambda file: file.get_first_date())
+
+    def read(file: DataFile) -> pd.DataFrame:
+        values = file.values
+        return values[window.select(values["Timestamp"])].dropna(subset=["Value"])
+
+    frames, unread_from = _read_until_budget(
+        ordered,
+        read,
+        lambda frames, cutoff: sum(int((frame["Timestamp"] < cutoff).sum()) for frame in frames),
+    )
+    frames = [frame for frame in frames if not frame.empty]
+    if not frames:
+        return ValueTable(pd.DataFrame(columns=ValueTable.acceptable_columns))
+    rows = pd.concat(frames, axis=0)
+    if unread_from is not None:
+        rows = rows[rows["Timestamp"] < unread_from]
+    return ValueTable(rows.sort_values("Timestamp", kind="stable").reset_index(drop=True))
 
 
 def _service_token() -> str | None:
@@ -235,29 +305,161 @@ def _print_dry_run(
     print(f"[DRY RUN] {label}: {channel}, would {action}")
 
 
-def main(settings: config.Config, dry_run: bool = False) -> None:
+@dataclass
+class _Run:
+    """What one run of the importer works with, and what failed in it."""
+
+    min_instant: datetime | None = None
+    wiring_valid_from: str | None = None
+    reload_from: datetime | None = None
+    reload_to: datetime | None = None
+    dry_run: bool = False
+    failed: list[str] = field(default_factory=list)
+
+    @property
+    def reloading(self) -> bool:
+        return self.reload_from is not None or self.reload_to is not None
+
+    def window(self, client: DateaubaseClient, channel_id: int) -> Window:
+        """The instants this run may send for a channel.
+
+        Normally everything after the channel's last stored row. A reload ignores
+        that row and takes the requested period instead.
+        """
+        starts = [t for t in (self.min_instant, self.reload_from) if t is not None]
+        start = max(starts) if starts else None
+        if self.reloading:
+            return Window(start=start, end=self.reload_to)
+        last = client.get_last_timestamp(channel_id=channel_id)
+        return Window(after=max(last, EPOCH) if last is not None else EPOCH, start=start)
+
+    def fail(self, label: str, error: Exception) -> None:
+        """Record that a variable could not be imported, and why."""
+        print(f"[ERROR] {label}: {type(error).__name__}: {error}")
+        logger.error("import of %s failed", label, exc_info=error)
+        self.failed.append(label)
+
+    @contextmanager
+    def variable(self, label: str) -> Iterator[None]:
+        """Run one variable's import; a failure is recorded and the run goes on."""
+        try:
+            yield
+        except Exception as error:
+            self.fail(label, error)
+
+
+def _resolve_channel(
+    client: DateaubaseClient,
+    run: _Run,
+    source_cfg,
+    variable,
+    label: str,
+    value_type_id: int = 1,
+) -> int:
+    """The channel a variable loads into, created if it does not exist."""
+    if source_cfg.mode == "tagged":
+        channel_id, warnings = client.resolve_channel(
+            das_name=source_cfg.das_name,
+            tag=variable.tag,
+            signal_port_type=variable.signal_port_type,
+            parent_tag=variable.parent_tag,
+            parameter_name=variable.parameter_name,
+            unit_name=variable.destination_unit_name,
+            data_provenance_id=variable.data_provenance_id,
+            value_type_id=value_type_id,
+            signal_interface_name=source_cfg.signal_interface_name,
+        )
+    else:
+        channel_id, warnings = client.resolve_channel_tagless(
+            das_name=source_cfg.das_name,
+            equipment_name=variable.equipment_name,
+            parameter_name=variable.parameter_name,
+            unit_name=variable.destination_unit_name,
+            data_provenance_id=variable.data_provenance_id,
+            value_type_id=value_type_id,
+            signal_interface_name=source_cfg.signal_interface_name,
+            wiring_valid_from=run.wiring_valid_from,
+        )
+    for w in warnings:
+        print(f"[WARNING] {label}: {w}")
+    return channel_id
+
+
+def _send_values(
+    client: DateaubaseClient,
+    run: _Run,
+    source_cfg,
+    variable,
+    label: str,
+    data: ValueTable,
+) -> None:
+    payload = build_api_payload(distinct_instants(data, label), variable.conversion_factor)
+    if not payload:
+        print(f"No new data for {label}")
+        return
+    tagged = source_cfg.mode == "tagged"
+    ingest_via_api(
+        client,
+        mode=source_cfg.mode,
+        das_name=source_cfg.das_name,
+        tag=variable.tag if tagged else None,
+        signal_port_type=variable.signal_port_type if tagged else "value",
+        parent_tag=variable.parent_tag if tagged else None,
+        equipment_name=None if tagged else variable.equipment_name,
+        parameter_name=variable.parameter_name,
+        unit_name=variable.destination_unit_name,
+        data_provenance_id=variable.data_provenance_id,
+        payload=payload,
+        label=label,
+        dry_run=run.dry_run,
+        signal_interface_name=source_cfg.signal_interface_name,
+    )
+
+
+def main(
+    settings: config.Config,
+    dry_run: bool = False,
+    reload_from: datetime | None = None,
+    reload_to: datetime | None = None,
+) -> None:
     """Import sensor data from all configured sources via the REST API.
 
     Per-variable flow:
     1. resolve_channel / resolve_channel_tagless  → channel_id (+ log warnings)
-    2. get_last_timestamp(channel_id=...)         → watermark datetime
-    3. load data from source (files / TSDB / SCADA SQL)
-    4. filter by watermark + min_timestamp floor; apply conversion_factor
+    2. get_last_timestamp(channel_id=...)         → the time to resume after
+    3. load the rows after it from the source (files / TSDB / SCADA SQL)
+    4. apply conversion_factor
     5. ingest_sensor_values / ingest_sensor_values_tagless
+
+    A variable that fails is reported and the others still run; the run then
+    ends with ``ImportFailed``. With ``reload_from`` and/or ``reload_to`` (UTC
+    instants) step 2 is replaced by that period: the source's rows in it are
+    sent again, and the API keeps the ones it already holds.
 
     With ``dry_run``, steps 1-5 are replaced by read-only lookups: see
     ``_print_dry_run``.
     """
-    print(datetime.now())
+    print(datetime.now(UTC))
     api_conf = settings.api_config
     api_token = _service_token()
 
+    run = _Run(
+        min_instant=parse_instant(api_conf.min_timestamp) if api_conf.min_timestamp else None,
+        wiring_valid_from=api_conf.min_timestamp,
+        reload_from=reload_from,
+        reload_to=reload_to,
+        dry_run=dry_run,
+    )
+    if run.reloading:
+        print(f"[RELOAD] sending the rows from {reload_from} until {reload_to} again")
+
     # Optional wall-clock budget so a slow source (e.g. a large file share) can
-    # never run past the scheduled-task time limit and leave a zombie task:
-    # the file loops stop early, ingest what they have, and the next run resumes.
+    # never run past the scheduled-task time limit and leave a zombie task: once
+    # spent, a source sends what it has up to its first unread file, and the
+    # next run resumes there. A reload is run by hand and has no budget.
     global _DEADLINE
     _max_seconds = float(os.environ.get("IMPORTER_MAX_SECONDS", "0") or 0)
-    _DEADLINE = (time.monotonic() + _max_seconds) if _max_seconds > 0 else None
+    _DEADLINE = (time.monotonic() + _max_seconds) if _max_seconds > 0 and not run.reloading else None
 
     # Pre-flight: validate every (parameter_name, destination_unit_name) pair before
     # any data is ingested. Raises ConfigValidationError on first invalid pair.
@@ -276,14 +478,6 @@ def main(settings: config.Config, dry_run: bool = False) -> None:
                     unit_name=variable.destination_unit_name,
                 )
 
-    min_unix_ts: float | None = None
-    if api_conf.min_timestamp:
-        min_unix_ts = (
-            datetime.fromisoformat(api_conf.min_timestamp)
-            .replace(tzinfo=timezone.utc)
-            .timestamp()
-        )
-
     with DateaubaseClient(api_conf.api_url, token=api_token) as client:
         # ------------------------------------------------------------------
         # File-based sources
@@ -291,7 +485,6 @@ def main(settings: config.Config, dry_run: bool = False) -> None:
         for file_cfg in settings.file_configs:
             file_structure = file_cfg.file_structure
             file_reader_class = get_file_reader(file_cfg.file_reader_type or file_cfg.name)
-            mode = file_cfg.mode
 
             for variable in file_cfg.variables:
                 label = f"{file_cfg.name}/{variable.name}"
@@ -302,74 +495,22 @@ def main(settings: config.Config, dry_run: bool = False) -> None:
                     )
                     continue
 
-                if mode == "tagged":
-                    channel_id, warnings = client.resolve_channel(
-                        das_name=file_cfg.das_name,
-                        tag=variable.tag,
-                        signal_port_type=variable.signal_port_type,
-                        parent_tag=variable.parent_tag,
-                        parameter_name=variable.parameter_name,
-                        unit_name=variable.destination_unit_name,
-                        data_provenance_id=variable.data_provenance_id,
-                        signal_interface_name=file_cfg.signal_interface_name,
+                with run.variable(label):
+                    channel_id = _resolve_channel(client, run, file_cfg, variable, label)
+                    data = _get_file_values(
+                        variable,
+                        file_structure,
+                        file_reader_class,
+                        run.window(client, channel_id),
+                        skip_stale=not run.reloading,
                     )
-                else:
-                    channel_id, warnings = client.resolve_channel_tagless(
-                        das_name=file_cfg.das_name,
-                        equipment_name=variable.equipment_name,
-                        parameter_name=variable.parameter_name,
-                        unit_name=variable.destination_unit_name,
-                        data_provenance_id=variable.data_provenance_id,
-                        signal_interface_name=file_cfg.signal_interface_name,
-                        wiring_valid_from=api_conf.min_timestamp,
-                    )
-                for w in warnings:
-                    print(f"[WARNING] {label}: {w}")
-
-                last_dt = client.get_last_timestamp(channel_id=channel_id)
-                last_ts = last_dt.timestamp() if last_dt is not None else 0.0
-
-                data = _get_file_values(
-                    variable, file_structure, file_reader_class, last_ts, min_unix_ts
-                )
-                if data.empty:
-                    print(f"No new data for {label}")
-                    continue
-
-                payload = build_api_payload(
-                    data, last_ts, min_unix_ts, variable.conversion_factor
-                )
-                if not payload:
-                    print(f"No new data for {label} after filtering")
-                    continue
-
-                ingest_via_api(
-                    client,
-                    mode=mode,
-                    das_name=file_cfg.das_name,
-                    tag=variable.tag if mode == "tagged" else None,
-                    signal_port_type=variable.signal_port_type
-                    if mode == "tagged"
-                    else "value",
-                    parent_tag=variable.parent_tag if mode == "tagged" else None,
-                    equipment_name=variable.equipment_name
-                    if mode == "tagless"
-                    else None,
-                    parameter_name=variable.parameter_name,
-                    unit_name=variable.destination_unit_name,
-                    data_provenance_id=variable.data_provenance_id,
-                    payload=payload,
-                    label=label,
-                    dry_run=dry_run,
-                    signal_interface_name=file_cfg.signal_interface_name,
-                )
+                    _send_values(client, run, file_cfg, variable, label, data)
 
         # ------------------------------------------------------------------
         # TSDB binary sources
         # ------------------------------------------------------------------
         for tsdb_cfg in settings.tsdb_configs:
             file_reader_class = get_file_reader("tsdb")
-            mode = tsdb_cfg.mode
 
             for variable in tsdb_cfg.variables:
                 label = f"{tsdb_cfg.name}/{variable.name}"
@@ -380,73 +521,29 @@ def main(settings: config.Config, dry_run: bool = False) -> None:
                     )
                     continue
 
-                if mode == "tagged":
-                    channel_id, warnings = client.resolve_channel(
-                        das_name=tsdb_cfg.das_name,
-                        tag=variable.tag,
-                        signal_port_type=variable.signal_port_type,
-                        parent_tag=variable.parent_tag,
-                        parameter_name=variable.parameter_name,
-                        unit_name=variable.destination_unit_name,
-                        data_provenance_id=variable.data_provenance_id,
-                        signal_interface_name=tsdb_cfg.signal_interface_name,
+                with run.variable(label):
+                    channel_id = _resolve_channel(client, run, tsdb_cfg, variable, label)
+                    data = _get_file_values(
+                        variable,
+                        tsdb_cfg.tsdb_structure,
+                        file_reader_class,
+                        run.window(client, channel_id),
+                        skip_stale=not run.reloading,
                     )
-                else:
-                    channel_id, warnings = client.resolve_channel_tagless(
-                        das_name=tsdb_cfg.das_name,
-                        equipment_name=variable.equipment_name,
-                        parameter_name=variable.parameter_name,
-                        unit_name=variable.destination_unit_name,
-                        data_provenance_id=variable.data_provenance_id,
-                        signal_interface_name=tsdb_cfg.signal_interface_name,
-                        wiring_valid_from=api_conf.min_timestamp,
-                    )
-                for w in warnings:
-                    print(f"[WARNING] {label}: {w}")
-
-                last_dt = client.get_last_timestamp(channel_id=channel_id)
-                last_ts = last_dt.timestamp() if last_dt is not None else 0.0
-
-                data = _get_file_values(
-                    variable, tsdb_cfg.tsdb_structure, file_reader_class, last_ts, min_unix_ts
-                )
-                if data.empty:
-                    print(f"No new data for {label}")
-                    continue
-
-                payload = build_api_payload(
-                    data, last_ts, min_unix_ts, variable.conversion_factor
-                )
-                if not payload:
-                    print(f"No new data for {label} after filtering")
-                    continue
-
-                ingest_via_api(
-                    client,
-                    mode=mode,
-                    das_name=tsdb_cfg.das_name,
-                    tag=variable.tag if mode == "tagged" else None,
-                    signal_port_type=variable.signal_port_type
-                    if mode == "tagged"
-                    else "value",
-                    parent_tag=variable.parent_tag if mode == "tagged" else None,
-                    equipment_name=variable.equipment_name
-                    if mode == "tagless"
-                    else None,
-                    parameter_name=variable.parameter_name,
-                    unit_name=variable.destination_unit_name,
-                    data_provenance_id=variable.data_provenance_id,
-                    payload=payload,
-                    label=label,
-                    dry_run=dry_run,
-                    signal_interface_name=tsdb_cfg.signal_interface_name,
-                )
+                    _send_values(client, run, tsdb_cfg, variable, label, data)
 
         # ------------------------------------------------------------------
         # SCADA SQL sources (always tagged)
         # ------------------------------------------------------------------
         for scada_cfg in settings.scada_sql_configs:
-            scada_engine = _build_scada_engine(scada_cfg.scada_structure)
+            try:
+                scada_engine = _build_scada_engine(scada_cfg.scada_structure)
+            except Exception as error:
+                if dry_run:
+                    raise
+                for variable in scada_cfg.variables:
+                    run.fail(f"{scada_cfg.name}/{variable.name}", error)
+                continue
 
             for variable in scada_cfg.variables:
                 label = f"{scada_cfg.name}/{variable.name}"
@@ -455,68 +552,27 @@ def main(settings: config.Config, dry_run: bool = False) -> None:
                     _print_dry_run(client, label, scada_cfg, variable, "query SCADA SQL")
                     continue
 
-                channel_id, warnings = client.resolve_channel(
-                    das_name=scada_cfg.das_name,
-                    tag=variable.tag,
-                    signal_port_type=variable.signal_port_type,
-                    parent_tag=variable.parent_tag,
-                    parameter_name=variable.parameter_name,
-                    unit_name=variable.destination_unit_name,
-                    data_provenance_id=variable.data_provenance_id,
-                    signal_interface_name=scada_cfg.signal_interface_name,
-                )
-                for w in warnings:
-                    print(f"[WARNING] {label}: {w}")
-
-                last_dt = client.get_last_timestamp(channel_id=channel_id)
-                last_ts = last_dt.timestamp() if last_dt is not None else 0.0
-
-                source = PilEAUteSCADASource(
-                    structure=scada_cfg.scada_structure,
-                    variable=variable,
-                    engine=scada_engine,
-                )
-                data = source.get_values_since(last_ts)
-
-                if data.empty:
-                    print(f"No new data for {label}")
-                    continue
-
-                payload = build_api_payload(
-                    data, last_ts, min_unix_ts, variable.conversion_factor
-                )
-                if not payload:
-                    print(f"No new data for {label} after filtering")
-                    continue
-
-                ingest_via_api(
-                    client,
-                    mode="tagged",
-                    das_name=scada_cfg.das_name,
-                    tag=variable.tag,
-                    signal_port_type=variable.signal_port_type,
-                    parent_tag=variable.parent_tag,
-                    equipment_name=None,
-                    parameter_name=variable.parameter_name,
-                    unit_name=variable.destination_unit_name,
-                    data_provenance_id=variable.data_provenance_id,
-                    payload=payload,
-                    label=label,
-                    dry_run=dry_run,
-                    signal_interface_name=scada_cfg.signal_interface_name,
-                )
+                with run.variable(label):
+                    channel_id = _resolve_channel(client, run, scada_cfg, variable, label)
+                    source = PilEAUteSCADASource(
+                        structure=scada_cfg.scada_structure,
+                        variable=variable,
+                        engine=scada_engine,
+                    )
+                    data = source.get_values_since(run.window(client, channel_id))
+                    _send_values(client, run, scada_cfg, variable, label, data)
 
         # ------------------------------------------------------------------
         # Vector file sources
         # ------------------------------------------------------------------
         for vec_cfg in settings.vector_file_configs:
-            _ingest_vector_source(client, vec_cfg, min_unix_ts, dry_run, api_conf.min_timestamp)
+            _ingest_vector_source(client, vec_cfg, run)
 
         # ------------------------------------------------------------------
         # Image folder sources
         # ------------------------------------------------------------------
         for img_cfg in settings.image_folder_configs:
-            _ingest_image_source(client, img_cfg, min_unix_ts, dry_run, api_conf.min_timestamp)
+            _ingest_image_source(client, img_cfg, run)
 
         # ------------------------------------------------------------------
         # Matrix file sources (stub — not yet implemented)
@@ -527,20 +583,20 @@ def main(settings: config.Config, dry_run: bool = False) -> None:
                 "Add a sample file to importer/test_data/ and implement the reader first."
             )
 
+    if run.failed:
+        raise ImportFailed(f"{len(run.failed)} variable(s) failed: {', '.join(run.failed)}")
+
 
 def _ingest_vector_source(
     client: DateaubaseClient,
     vec_cfg: config.TaggedVectorFileConfig | config.TaglessVectorFileConfig,
-    min_unix_ts: float | None,
-    dry_run: bool,
-    wiring_valid_from: str | None = None,
+    run: _Run,
 ) -> None:
     """Process all variables in a tagged or tagless vector file config."""
-    mode = vec_cfg.mode
     for variable in vec_cfg.variables:
         label = f"{vec_cfg.name}/{variable.name}"
 
-        if dry_run:
+        if run.dry_run:
             if client.preview_binning_axis(axis=variable.axis) is None:
                 print(
                     f"[WARNING] {label}: binning axis {variable.axis.name!r} not found, "
@@ -556,144 +612,142 @@ def _ingest_vector_source(
             )
             continue
 
-        # 1. Find-or-create binning axis
-        axis_id, created, axis_warnings = client.resolve_binning_axis(
-            axis=variable.axis
-        )
-        if created:
-            print(
-                f"{label}: created binning axis {variable.axis.name!r} -> axis_id={axis_id}"
-            )
-        for w in axis_warnings:
-            print(f"[WARNING] {label}: {w}")
+        with run.variable(label):
+            _ingest_vector_variable(client, vec_cfg, variable, run, label)
 
-        # 2. Resolve channel (value_kind_id=2 for Vector)
+
+def _when(observation: dict) -> datetime:
+    return datetime.fromisoformat(observation["timestamp"])
+
+
+def _distinct_observations(observations: list[dict], label: str) -> list[dict]:
+    """The observations oldest first, one per instant: the first one with a value in any bin.
+
+    Observations left out that hold other values than the one kept are reported.
+    """
+
+    def has_value(observation: dict) -> bool:
+        return any(value is not None for value in observation["bin_values"])
+
+    at: dict[datetime, list[dict]] = {}
+    for observation in sorted(observations, key=_when):
+        at.setdefault(_when(observation), []).append(observation)
+    kept: list[dict] = []
+    differing: list[datetime] = []
+    for instant, group in at.items():
+        chosen = next((o for o in group if has_value(o)), group[0])
+        kept.append(chosen)
+        differing += [
+            instant for o in group if o is not chosen and has_value(o) and o["bin_values"] != chosen["bin_values"]
+        ]
+    if differing:
+        print(
+            f"[WARNING] {label}: {len(differing)} observations share an instant with an earlier one "
+            f"but hold other values, and are left out (first at {differing[0].isoformat()})"
+        )
+    return kept
+
+
+def _ingest_vector_variable(
+    client: DateaubaseClient,
+    vec_cfg: config.TaggedVectorFileConfig | config.TaglessVectorFileConfig,
+    variable,
+    run: _Run,
+    label: str,
+) -> None:
+    mode = vec_cfg.mode
+
+    # 1. Find-or-create binning axis
+    axis_id, created, axis_warnings = client.resolve_binning_axis(axis=variable.axis)
+    if created:
+        print(f"{label}: created binning axis {variable.axis.name!r} -> axis_id={axis_id}")
+    for w in axis_warnings:
+        print(f"[WARNING] {label}: {w}")
+
+    # 2. Resolve channel (value_kind_id=2 for Vector)
+    channel_id = _resolve_channel(client, run, vec_cfg, variable, label, value_type_id=2)
+
+    # 3. The rows to send
+    window = run.window(client, channel_id)
+
+    # 4. Collect observations from all matching files, oldest file first
+    filepaths = _list_candidate_files(
+        str(PurePath(variable.directory_path)),
+        vec_cfg.file_structure.extension,
+        getattr(variable, "filename_contains", None),
+        None if run.reloading else window.lower,
+    )
+    files = [SpectroFile(fp, vec_cfg.file_structure) for fp in filepaths]
+    ordered = _in_time_order(files, lambda file: file.get_first_date())
+
+    batches, unread_from = _read_until_budget(
+        ordered,
+        lambda file: file.observations(
+            window,
+            bins=variable.axis.bins,
+            status_map=vec_cfg.file_structure.status_map,
+        ),
+        lambda batches, cutoff: sum(
+            1 for batch in batches for observation in batch if _when(observation) < cutoff
+        ),
+    )
+    all_observations = [
+        observation
+        for batch in batches
+        for observation in batch
+        if unread_from is None or _when(observation) < unread_from
+    ]
+
+    if not all_observations:
+        print(f"No new data for {label}")
+        return
+
+    deduped = _distinct_observations(all_observations, label)
+
+    total_written = 0
+    final_channel_id = None
+    for i in range(0, len(deduped), _VECTOR_CHUNK_SIZE):
+        chunk = deduped[i : i + _VECTOR_CHUNK_SIZE]
         if mode == "tagged":
-            channel_id, ch_warnings = client.resolve_channel(
+            result = client.ingest_vector_observations(
                 das_name=vec_cfg.das_name,
                 tag=variable.tag,
                 signal_port_type=variable.signal_port_type,
-                parent_tag=variable.parent_tag,
                 parameter_name=variable.parameter_name,
                 unit_name=variable.destination_unit_name,
+                binning_axis_id=axis_id,
                 data_provenance_id=variable.data_provenance_id,
-                value_type_id=2,
+                observations=chunk,
                 signal_interface_name=vec_cfg.signal_interface_name,
             )
         else:
-            channel_id, ch_warnings = client.resolve_channel_tagless(
+            result = client.ingest_vector_observations_tagless(
                 das_name=vec_cfg.das_name,
                 equipment_name=variable.equipment_name,
                 parameter_name=variable.parameter_name,
                 unit_name=variable.destination_unit_name,
+                binning_axis_id=axis_id,
                 data_provenance_id=variable.data_provenance_id,
-                value_type_id=2,
+                observations=chunk,
                 signal_interface_name=vec_cfg.signal_interface_name,
-                wiring_valid_from=wiring_valid_from,
             )
-        for w in ch_warnings:
-            print(f"[WARNING] {label}: {w}")
-
-        # 3. Watermark
-        last_dt = client.get_last_timestamp(channel_id=channel_id)
-        last_ts = last_dt.timestamp() if last_dt is not None else 0.0
-
-        # 4. Collect observations from all matching files
-        floor_ts = max(last_ts, min_unix_ts or 0.0)
-        filepaths = _list_candidate_files(
-            str(PurePath(variable.directory_path)),
-            vec_cfg.file_structure.extension,
-            getattr(variable, "filename_contains", None),
-            floor_ts,
-        )
-
-        all_observations: list[dict] = []
-        for fp in filepaths:
-            if _past_deadline():
-                print(
-                    f"[TIME BUDGET] stopping vector scan for {variable.name!r} "
-                    f"after {len(all_observations)} new observations "
-                    "(IMPORTER_MAX_SECONDS reached)"
-                )
-                break
-            sf = SpectroFile(fp, vec_cfg.file_structure)
-            last_date = sf.get_last_date()
-            if last_date is not None and last_date.timestamp() <= last_ts:
-                continue  # file entirely before watermark
-            obs = sf.observations(
-                last_unix_ts=last_ts,
-                min_unix_ts=min_unix_ts,
-                bins=variable.axis.bins,
-                status_map=vec_cfg.file_structure.status_map,
-            )
-            all_observations.extend(obs)
-
-        if not all_observations:
-            print(f"No new data for {label}")
-            continue
-
-        # Deduplicate by timestamp (keep first occurrence)
-        seen: set[str] = set()
-        deduped: list[dict] = []
-        for obs in sorted(all_observations, key=lambda o: o["timestamp"]):
-            if obs["timestamp"] not in seen:
-                seen.add(obs["timestamp"])
-                deduped.append(obs)
-
-        if dry_run:
-            print(f"[DRY RUN] {label}: would send {len(deduped)} observations to API")
-            continue
-
-        total_written = 0
-        final_channel_id = None
-        for i in range(0, max(len(deduped), 1), _VECTOR_CHUNK_SIZE):
-            chunk = deduped[i : i + _VECTOR_CHUNK_SIZE]
-            if not chunk:
-                break
-            if mode == "tagged":
-                result = client.ingest_vector_observations(
-                    das_name=vec_cfg.das_name,
-                    tag=variable.tag,
-                    signal_port_type=variable.signal_port_type,
-                    parameter_name=variable.parameter_name,
-                    unit_name=variable.destination_unit_name,
-                    binning_axis_id=axis_id,
-                    data_provenance_id=variable.data_provenance_id,
-                    observations=chunk,
-                    signal_interface_name=vec_cfg.signal_interface_name,
-                )
-            else:
-                result = client.ingest_vector_observations_tagless(
-                    das_name=vec_cfg.das_name,
-                    equipment_name=variable.equipment_name,
-                    parameter_name=variable.parameter_name,
-                    unit_name=variable.destination_unit_name,
-                    binning_axis_id=axis_id,
-                    data_provenance_id=variable.data_provenance_id,
-                    observations=chunk,
-                    signal_interface_name=vec_cfg.signal_interface_name,
-                )
-            total_written += result["rows_written"]
-            final_channel_id = result["channel_id"]
-        print(
-            f"{label}: wrote {total_written} observations -> channel_id={final_channel_id}"
-        )
+        total_written += result["rows_written"]
+        final_channel_id = result["channel_id"]
+    print(
+        f"{label}: wrote {total_written} observations -> channel_id={final_channel_id}"
+    )
 
 
 def _ingest_image_source(
     client: DateaubaseClient,
     img_cfg: config.TaggedImageFolderConfig | config.TaglessImageFolderConfig,
-    min_unix_ts: float | None,
-    dry_run: bool,
-    wiring_valid_from: str | None = None,
+    run: _Run,
 ) -> None:
     """Process all variables in a tagged or tagless image folder config."""
-    mode = img_cfg.mode
-
     for variable in img_cfg.variables:
         label = f"{img_cfg.name}/{variable.name}"
 
-        if dry_run:
+        if run.dry_run:
             _print_dry_run(
                 client,
                 label,
@@ -704,86 +758,66 @@ def _ingest_image_source(
             )
             continue
 
-        # 1. Resolve channel (value_type_id=4 for Image channels)
-        if mode == "tagged":
-            channel_id, warnings = client.resolve_channel(
-                das_name=img_cfg.das_name,
-                tag=variable.tag,
-                signal_port_type=variable.signal_port_type,
-                parent_tag=variable.parent_tag,
-                parameter_name=variable.parameter_name,
-                unit_name=variable.destination_unit_name,
-                data_provenance_id=variable.data_provenance_id,
-                value_type_id=4,
-                signal_interface_name=img_cfg.signal_interface_name,
-            )
-        else:
-            channel_id, warnings = client.resolve_channel_tagless(
-                das_name=img_cfg.das_name,
-                equipment_name=variable.equipment_name,
-                parameter_name=variable.parameter_name,
-                unit_name=variable.destination_unit_name,
-                data_provenance_id=variable.data_provenance_id,
-                value_type_id=4,
-                signal_interface_name=img_cfg.signal_interface_name,
-                wiring_valid_from=wiring_valid_from,
-            )
-        for w in warnings:
-            print(f"[WARNING] {label}: {w}")
+        with run.variable(label):
+            _ingest_image_variable(client, img_cfg, variable, run, label)
 
-        # 2. Watermark
-        last_dt = client.get_last_timestamp(channel_id=channel_id)
-        last_ts = last_dt.timestamp() if last_dt is not None else 0.0
 
-        # 3. List image files
-        structure = img_cfg.folder_structure
-        extensions = tuple(ext.lower() for ext in structure.extensions)
-        filepaths = [
-            os.path.join(variable.directory_path, fname)
-            for fname in os.listdir(variable.directory_path)
-            if os.path.splitext(fname)[1].lower() in extensions
-        ]
+def _ingest_image_variable(
+    client: DateaubaseClient,
+    img_cfg: config.TaggedImageFolderConfig | config.TaglessImageFolderConfig,
+    variable,
+    run: _Run,
+    label: str,
+) -> None:
+    mode = img_cfg.mode
 
-        sent = 0
-        for fp in sorted(filepaths):
-            ts_utc = extract_image_timestamp(fp, structure)
-            if ts_utc is None:
-                print(
-                    f"[WARNING] {label}: could not extract timestamp from {fp} — skipped"
-                )
-                continue
+    # 1. Resolve channel (value_type_id=4 for Image channels)
+    channel_id = _resolve_channel(client, run, img_cfg, variable, label, value_type_id=4)
 
-            unix_ts = ts_utc.timestamp()
-            if unix_ts <= last_ts:
-                continue
-            if min_unix_ts is not None and unix_ts < min_unix_ts:
-                continue
+    # 2. The rows to send
+    window = run.window(client, channel_id)
 
-            if dry_run:
-                print(f"[DRY RUN] {label}: would ingest {fp} at {ts_utc.isoformat()}")
-                sent += 1
-                continue
+    # 3. List image files and date them
+    structure = img_cfg.folder_structure
+    extensions = tuple(ext.lower() for ext in structure.extensions)
+    filepaths = [
+        os.path.join(variable.directory_path, fname)
+        for fname in os.listdir(variable.directory_path)
+        if os.path.splitext(fname)[1].lower() in extensions
+    ]
+    dated: list[tuple[datetime, str]] = []
+    for fp in filepaths:
+        ts_utc = extract_image_timestamp(fp, structure, window.after)
+        if ts_utc is None:
+            print(f"[WARNING] {label}: could not extract timestamp from {fp} — skipped")
+            continue
+        dated.append((ts_utc, fp))
 
-            result = client.ingest_image(
-                das_name=img_cfg.das_name,
-                tag=variable.tag if mode == "tagged" else None,
-                signal_port_type=variable.signal_port_type,
-                equipment_name=variable.equipment_name if mode == "tagless" else None,
-                parameter_name=variable.parameter_name,
-                unit_name=variable.destination_unit_name,
-                timestamp=ts_utc.isoformat(),
-                data_provenance_id=variable.data_provenance_id,
-                image_path=fp,
-                signal_interface_name=img_cfg.signal_interface_name,
-            )
-            print(
-                f"{label}: ingested {os.path.basename(fp)} -> "
-                f"channel_id={result['channel_id']} value_image_id={result['value_image_id']}"
-            )
-            sent += 1
+    # 4. Send them oldest first, so a failure leaves only older images stored
+    sent = 0
+    for ts_utc, fp in sorted(dated):
+        if not window.contains(ts_utc):
+            continue
+        result = client.ingest_image(
+            das_name=img_cfg.das_name,
+            tag=variable.tag if mode == "tagged" else None,
+            signal_port_type=variable.signal_port_type,
+            equipment_name=variable.equipment_name if mode == "tagless" else None,
+            parameter_name=variable.parameter_name,
+            unit_name=variable.destination_unit_name,
+            timestamp=ts_utc.isoformat(),
+            data_provenance_id=variable.data_provenance_id,
+            image_path=fp,
+            signal_interface_name=img_cfg.signal_interface_name,
+        )
+        print(
+            f"{label}: ingested {os.path.basename(fp)} -> "
+            f"channel_id={result['channel_id']} value_image_id={result['value_image_id']}"
+        )
+        sent += 1
 
-        if sent == 0 and not dry_run:
-            print(f"No new images for {label}")
+    if sent == 0:
+        print(f"No new images for {label}")
 
 
 def str_to_bool(s: str) -> bool:
