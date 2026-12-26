@@ -42,9 +42,11 @@ def _auth() -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _ensure_seed_annotation() -> None:
-    """Idempotently ensure a range annotation exists on the COD series to assert on.
+def _ensure_seed_annotation() -> tuple[int | None, dict[str, str]]:
+    """Ensure a range annotation exists on the COD series to assert on.
 
+    Returns ``(created_annotation_id, auth_headers)`` where the ID is set only
+    when this test created the annotation (so ``finally`` tears down what it created).
     Skips only when nothing listens at the API's address; an API that answers
     with an error fails the test.
     """
@@ -66,8 +68,8 @@ def _ensure_seed_annotation() -> None:
     )
     r.raise_for_status()
     if any(a.get("title") == RANGE_TITLE for a in r.json()["annotations"]):
-        return
-    httpx.post(
+        return None, auth
+    resp = httpx.post(
         url,
         json={
             "annotation_type": "Anomaly",
@@ -78,28 +80,36 @@ def _ensure_seed_annotation() -> None:
         },
         headers=auth,
         timeout=10,
-    ).raise_for_status()
+    )
+    resp.raise_for_status()
+    return int(resp.json()["annotation_id"]), auth
 
 
 @pytest.mark.browser
 def test_lab_series_annotation_renders_on_explore(page: Page, app_url: str) -> None:
-    _ensure_seed_annotation()
+    created_id, auth = _ensure_seed_annotation()
+    try:
+        # Auth lives in Home.py — land on the root, then navigate via st.navigation.
+        page.set_viewport_size({"width": 1440, "height": 900})
+        page.goto(app_url, wait_until="networkidle")
+        expect(page).to_have_title(re.compile("datEAUbase"), timeout=30_000)
+        page.get_by_role("link", name="Visualize Data").first.click()
 
-    # Auth lives in Home.py — land on the root, then navigate via st.navigation.
-    page.set_viewport_size({"width": 1440, "height": 900})
-    page.goto(app_url, wait_until="networkidle")
-    expect(page).to_have_title(re.compile("datEAUbase"), timeout=30_000)
-    page.get_by_role("link", name="Visualize Data").first.click()
+        # Typing in the picker is the search; choosing plots it.
+        page.get_by_role("combobox", name="Add a stream").click(timeout=30_000)
+        page.keyboard.type("COD concentration, TEST_ Final")
+        page.get_by_role("option", name=re.compile(r"^COD concentration, TEST_ Final effluent \(lab\)")).first.click()
+        page.wait_for_function("window.__explore?.ws?.all[0]?.state === 'ok'", timeout=30_000)
 
-    # Typing in the picker is the search; choosing plots it.
-    page.get_by_role("combobox", name="Add a stream").click(timeout=30_000)
-    page.keyboard.type("COD concentration, TEST_ Final")
-    page.get_by_role("option", name=re.compile(r"^COD concentration, TEST_ Final effluent \(lab\)")).first.click()
-    page.wait_for_function("window.__explore?.ws?.all[0]?.state === 'ok'", timeout=30_000)
-
-    page.get_by_role("button", name="All", exact=True).click()
-    page.wait_for_function(
-        "(title) => __explore.notes.some((n) => n.title === title)", arg=RANGE_TITLE, timeout=30_000
-    )
-    expect(page.locator(".st-key-notes").get_by_text(RANGE_TITLE)).to_be_visible()
-    assert page.locator("[data-testid='stException']").count() == 0
+        page.get_by_role("button", name="All", exact=True).click()
+        page.wait_for_function(
+            "(title) => __explore.notes.some((n) => n.title === title)", arg=RANGE_TITLE, timeout=30_000
+        )
+        expect(page.locator(".st-key-notes").get_by_text(RANGE_TITLE)).to_be_visible()
+        assert page.locator("[data-testid='stException']").count() == 0
+    finally:
+        if created_id is not None:
+            try:
+                httpx.delete(f"{API}/annotations/{created_id}", headers=auth, timeout=10)
+            except httpx.HTTPError:
+                pass

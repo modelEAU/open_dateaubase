@@ -158,7 +158,7 @@ class TransportClient:
             try:
                 body = response.json()
                 detail = body.get("detail", response.text) if isinstance(body, dict) else response.text
-            except Exception:
+            except (ValueError, TypeError):
                 detail = response.text
             raise APIError(response.status_code, str(detail))
 

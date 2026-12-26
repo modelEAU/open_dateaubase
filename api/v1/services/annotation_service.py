@@ -133,6 +133,8 @@ def create_annotation(
     conn: Connection,
     channel_id: int,
     data: AnnotationCreate,
+    *,
+    author_person_id: int | None = None,
 ) -> dict:
     ch = channel_repository.get_channel_by_id(conn, channel_id)
     if ch is None:
@@ -145,13 +147,15 @@ def create_annotation(
     if data.observation_id is not None:
         _assert_pin_in_anchor(conn, data.observation_id, channel_id)
 
+    effective_author = author_person_id if author_person_id is not None else data.author_person_id
+
     created = annotation_repository.create_annotation(
         conn,
         stream_id=channel_id,
         annotation_kind_id=at["annotation_kind_id"],
         start_time=data.start_time,
         end_time=data.end_time,
-        author_person_id=data.author_person_id,
+        author_person_id=effective_author,
         campaign_id=data.campaign_id,
         event_id=data.event_id,
         title=data.title,
@@ -212,6 +216,8 @@ def create_annotation_for_series(
     conn: Connection,
     series_id: int,
     data: AnnotationCreate,
+    *,
+    author_person_id: int | None = None,
 ) -> dict:
     _require_series(conn, series_id)
 
@@ -222,13 +228,15 @@ def create_annotation_for_series(
     if data.observation_id is not None:
         _assert_pin_in_anchor(conn, data.observation_id, series_id)
 
+    effective_author = author_person_id if author_person_id is not None else data.author_person_id
+
     created = annotation_repository.create_annotation(
         conn,
         stream_id=series_id,
         annotation_kind_id=at["annotation_kind_id"],
         start_time=data.start_time,
         end_time=data.end_time,
-        author_person_id=data.author_person_id,
+        author_person_id=effective_author,
         campaign_id=data.campaign_id,
         event_id=data.event_id,
         title=data.title,

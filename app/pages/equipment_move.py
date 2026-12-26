@@ -198,7 +198,7 @@ def _resolve_utc_dt(prefix: str) -> tuple[datetime, datetime, str]:
     tz_name = _state_val(prefix, 1, f"{prefix}_tz") or "UTC"
     try:
         tz = ZoneInfo(tz_name)
-    except Exception:
+    except (KeyError, ValueError):
         tz = ZoneInfo("UTC")
         tz_name = "UTC"
     local_dt = datetime.combine(d, t, tzinfo=tz)

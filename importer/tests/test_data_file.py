@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from table_import.config import FileStructure, TaggedFileVariable
 from table_import.data_file import RodtoxFile
@@ -44,21 +45,26 @@ def _make_file() -> RodtoxFile:
 
 
 def test_rodtox_values_schema():
-    """RodtoxFile.values must return a ValueTable with the correct 6 columns."""
+    """RodtoxFile.values must return a ValueTable with the exact row count, columns, values and UTC timestamps."""
     f = _make_file()
     vt = f.values
     assert isinstance(vt, ValueTable)
     assert sorted(vt.columns.tolist()) == sorted(ValueTable.acceptable_columns)
-    assert len(vt) > 0
+    assert len(vt) == 17280
+
+    # Source times are US/Eastern in June (UTC-4).
+    assert vt["Timestamp"].iloc[0] == pd.Timestamp("2023-06-07 08:30:07", tz="UTC")
+    assert vt["Timestamp"].iloc[1] == pd.Timestamp("2023-06-07 08:30:12", tz="UTC")
+    assert vt["Timestamp"].iloc[-1] == pd.Timestamp("2023-06-08 08:44:20", tz="UTC")
+
+    # Comma-separated decimals in VarValue must parse accurately to float.
+    assert vt["Value"].iloc[0] == pytest.approx(9.970125, abs=1e-6)
+    assert vt["Value"].iloc[1] == pytest.approx(9.972367, abs=1e-6)
+    assert vt["Value"].iloc[-1] == pytest.approx(10.03964, abs=1e-5)
+    assert vt["QualityCode"].isna().all()
 
 
 def test_rodtox_get_first_date():
     """get_first_date() is an aware UTC time, from the first row of the file."""
     first = _make_file().get_first_date()
     assert first == datetime(2023, 6, 7, 8, 30, 7, tzinfo=timezone.utc)
-
-
-def test_rodtox_values_carry_utc_timestamps():
-    values = _make_file().values
-    assert str(values["Timestamp"].dt.tz) == "UTC"
-    assert values["Timestamp"].iloc[0] == pd.Timestamp("2023-06-07 08:30:07", tz="UTC")
