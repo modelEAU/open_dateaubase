@@ -96,6 +96,7 @@ dev = [
     "pyright>=1.1.400",
     "pytest>=8.4.2",
     "pytest-playwright>=0.5",
+    "pytest-xdist>=3.6",
     "ruff>=0.8",
     "types-defusedxml>=0.7.0",
     "types-pyyaml>=6.0.12.20260408",
