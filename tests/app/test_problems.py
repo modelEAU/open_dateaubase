@@ -23,6 +23,11 @@ def test_a_rejected_field_is_named_in_words():
     )
 
 
+def test_a_refusal_the_api_words_in_plain_text_is_shown():
+    said = explain(APIError(422, "Channel 7 is not connected to this equipment at that time."), action="saved")
+    assert said == "Nothing was saved: Channel 7 is not connected to this equipment at that time."
+
+
 def test_api_error_prints_the_explanation():
     from streamlit.testing.v1 import AppTest
 

@@ -25,6 +25,7 @@ from api.v1.schemas.calibration import (
     ReferenceIn,
 )
 from api.v1.services import calibration_rules as rules
+from api.v1.services import event_recording
 
 _USER = {"user_id": 1, "role": "member"}
 
@@ -94,6 +95,7 @@ def _event(kind: int, **target) -> dict:
 def repo(monkeypatch) -> FakeCalibrationRepository:
     fake = FakeCalibrationRepository(equipment_channels={3: {5, 6}})
     monkeypatch.setattr(endpoints, "calibration_repository", fake)
+    monkeypatch.setattr(event_recording, "calibration_repository", fake)
     return fake
 
 
@@ -101,6 +103,7 @@ def _use_event(monkeypatch, event: dict | None) -> None:
     events = MagicMock()
     events.get_event_by_id.return_value = event
     monkeypatch.setattr(endpoints, "event_repository", events)
+    monkeypatch.setattr(event_recording, "event_repository", events)
 
 
 def _reading(**kw) -> CalibrationReadingIn:

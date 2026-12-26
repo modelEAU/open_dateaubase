@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .common import UtcDatetime, UtcDatetimeOut
 from .events import EventIn, EventOut, EventPatch
@@ -19,6 +19,8 @@ class ReferenceIn(BaseModel):
     `certificate_date`; a meter value is a reading of a reference instrument at
     a `sampling_point_id`. The unit is the unit of the channel being compared.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     parameter_id: int
     unit_id: int
@@ -42,6 +44,8 @@ class ReferenceIn(BaseModel):
 
 class CalibrationReadingIn(BaseModel):
     """One reference point of an event, for one channel."""
+
+    model_config = ConfigDict(extra="forbid")
 
     channel_id: int
     reference_observation_id: int | None = None
@@ -85,12 +89,16 @@ class CalibrationReadingOut(BaseModel):
 class CalibrationCoefficient(BaseModel):
     """One polynomial term: `value` multiplies the input raised to `power`."""
 
+    model_config = ConfigDict(extra="forbid")
+
     power: int = Field(ge=0)
     value: float
 
 
 class CalibrationCurveIn(BaseModel):
     """The curve an instrument reports it applied to a channel."""
+
+    model_config = ConfigDict(extra="forbid")
 
     channel_id: int
     input_unit_id: int
