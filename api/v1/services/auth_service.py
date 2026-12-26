@@ -352,7 +352,7 @@ class AuthService:
         try:
             algorithm, iterations_str, *_ = stored_hash.split("$", 3)
             return algorithm != "pbkdf2_sha256" or int(iterations_str) < PBKDF2_ITERATIONS
-        except Exception:
+        except (ValueError, TypeError, AttributeError):
             return True
 
     def _verify_password(self, password: str, stored_hash: str) -> bool:
@@ -372,7 +372,7 @@ class AuthService:
             )
             actual_digest = base64.urlsafe_b64encode(derived).decode("utf-8")
             return hmac.compare_digest(actual_digest, expected_digest)
-        except Exception:
+        except (ValueError, TypeError, AttributeError):
             return False
 
     def _generate_token(self, user: dict, org_id: int | None = None) -> str:

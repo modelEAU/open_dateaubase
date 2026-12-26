@@ -80,10 +80,12 @@ def _resolve_map(col: str) -> dict:
         return {}
     try:
         from app import api_client
-
+    except ImportError:
+        return {}
+    try:
         fn = getattr(api_client, fn_name, None)
         rows = fn() if fn else None
-    except Exception:
+    except (api_client.APIError, LookupError, TypeError, ValueError):
         return {}
     if not rows:
         return {}

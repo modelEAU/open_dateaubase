@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import logging
 import math
 import os
 from datetime import datetime as dt
@@ -345,8 +346,8 @@ def extract_image_timestamp(
                         raw = exif_data[tag_id]
                         ts_naive = dt.strptime(raw, "%Y:%m:%d %H:%M:%S")
                         return _to_utc(ts_naive, tz)
-    except Exception:
-        pass
+    except (ImportError, OSError, ValueError, TypeError, AttributeError) as exc:
+        logging.getLogger(__name__).debug("EXIF timestamp unavailable for %s: %s", filepath, exc)
 
     # --- Strategy 2: filename stem ---
     if structure.filename_format:
@@ -363,7 +364,7 @@ def extract_image_timestamp(
             mtime = os.path.getmtime(filepath)
             ts_naive = dt.fromtimestamp(mtime)
             return _to_utc(ts_naive, tz)
-        except Exception:
-            pass
+        except (OSError, OverflowError, ValueError) as exc:
+            logging.getLogger(__name__).debug("mtime timestamp unavailable for %s: %s", filepath, exc)
 
     return None

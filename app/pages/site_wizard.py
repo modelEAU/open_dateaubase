@@ -69,8 +69,8 @@ def _on_ws_geojson_upload() -> None:
         try:
             st.session_state[area_key] = round(geojson_area_ha(parsed), 2)
             st.session_state[sentinel_key] = file_id
-        except Exception:
-            pass
+        except (ValueError, TypeError, KeyError, AttributeError):
+            st.session_state[sentinel_key] = file_id
 
 
 def _render_ws_map(geojson_data: dict | None) -> None:
