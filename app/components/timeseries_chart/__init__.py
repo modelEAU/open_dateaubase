@@ -66,5 +66,5 @@ def render_timeseries_chart(
         key=key,
         width="stretch",
         height=height,
-        data=payload,
+        data={**payload, "height": height},
     )

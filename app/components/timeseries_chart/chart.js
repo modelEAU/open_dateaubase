@@ -200,6 +200,8 @@ function render(component) {
   const subtitle = payload.subtitle || "";
 
   const host = root.querySelector(".ts-root");
+  // The elements Streamlit puts around the chart have no height for a percentage to refer to.
+  if (payload.height) host.style.height = `${payload.height}px`;
   const legendEl = root.querySelector(".ts-legend");
   const resetBtn = root.querySelector(".ts-reset");
   const subtitleEl = root.querySelector(".ts-subtitle");
