@@ -76,6 +76,9 @@ nav:
       - "ADR 0008: Org Tenancy via RLS": adr/0008-org-tenancy-row-level-security.md
       - "ADR 0009: SQL Server and PostgreSQL Runtime": adr/0009-sql-server-and-postgresql-runtime.md
       - "ADR 0010: Docs Toolchain Migration": adr/0010-docs-toolchain-migration.md
+      - "ADR 0011: Censored Results and Method Limits": adr/0011-censored-results-and-method-limits.md
+      - "ADR 0012: Lab Result Supersession and Quality History": adr/0012-lab-result-supersession-and-quality-history.md
+      - "ADR 0013: Unified Import Graph": adr/0013-unified-import-graph.md
     - Operations:
       - Deployment: operations/deployment.md
       - Docker Deployment: operations/docker-deployment.md
