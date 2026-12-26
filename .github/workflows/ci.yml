@@ -16,7 +16,8 @@ concurrency:
   cancel-in-progress: true
 
 # pytest -n 4: one worker per core of the runner. --dist loadfile keeps a file on one
-# worker, so its fixtures are built once.
+# worker, so its fixtures are built once. --dist loadgroup does the same, except for the
+# tests tests/conftest.py leaves without a group.
 jobs:
   unit:
     runs-on: ubuntu-latest
@@ -148,7 +149,7 @@ jobs:
           DB_TRUST_SERVER_CERT: "yes"  # the service container's certificate is self-signed
           APP_AUTH_SECRET: "ci-ephemeral-test-secret-at-least-32-chars"
         run: |
-          uv run pytest -m "db or tenancy" -n 4 --dist loadfile --strict-markers --tb=short -q --junitxml=/tmp/db-results.xml
+          uv run pytest -m "db or tenancy" -n 4 --dist loadgroup --strict-markers --tb=short -q --junitxml=/tmp/db-results.xml
 
       - name: Verify integration suite had zero skips
         run: |

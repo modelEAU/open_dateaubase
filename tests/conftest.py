@@ -167,7 +167,13 @@ def pytest_unconfigure(config):
 
 
 def pytest_collection_modifyitems(items):
-    """Auto-apply @pytest.mark.db to all tests under tests/integration/."""
+    """Auto-apply @pytest.mark.db to all tests under tests/integration/.
+
+    With ``--dist loadgroup``, a file's tests share a worker because they share its fixtures;
+    a test on databases of its own (``scratch_db``) can go to any worker.
+    """
     for item in items:
         if "/tests/integration/" in str(item.fspath).replace("\\", "/"):
             item.add_marker(pytest.mark.db)
+        if "scratch_db" not in item.fixturenames:
+            item.add_marker(pytest.mark.xdist_group(item.nodeid.partition("::")[0]))
