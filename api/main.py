@@ -130,6 +130,13 @@ _CONSTRAINT_MEANINGS = {
         "field replicate. The same sample cannot be recorded twice; a genuine "
         "second grab needs its own field replicate number."
     ),
+    "UQ_LabAnalysis_Identity": (
+        "This lab experiment already holds a result for this sample, series and "
+        "replicate. It is recorded once; nothing was added."
+    ),
+    "UQ_ValueImage_LabImage": (
+        "This picture is already recorded for this sample in this series; nothing was added."
+    ),
     "UQ_Event_Identity": (
         "This event is already recorded: the same kind, on the same target, at the same start time."
     ),

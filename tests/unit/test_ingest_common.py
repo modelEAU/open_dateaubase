@@ -13,6 +13,7 @@ from app.components.ingest_common import (
     MATRIX_PREVIEW_MAX_OBS,
     MATRIX_PREVIEW_MAX_ROW_BINS,
     auto_series_name,
+    bottle_of_row,
     build_grid_samples_and_measurements,
     build_lab_ingest_payload,
     build_matrix_observations_payload,
@@ -24,16 +25,20 @@ from app.components.ingest_common import (
     build_vector_preview_df,
     coerce_grid_df,
     format_utc_preview,
+    grid_bottles,
+    grid_column_labels,
     grid_dtypes,
+    grid_groups,
     grid_value_columns,
     has_lab_form_content,
     has_value,
     parse_matrix_csv,
     parse_scalar_csv,
     parse_vector_csv,
-    resolve_lab_image_experiment_meta,
     resolve_quick_series_name,
+    row_ids,
     sample_key,
+    unique_labels,
 )
 
 
@@ -179,7 +184,7 @@ def test_build_grid_samples_and_measurements_validates_against_schema() -> None:
             },
         ]
     )
-    samples, measurements, errors = build_grid_samples_and_measurements(
+    samples, measurements, _pictures, errors = build_grid_samples_and_measurements(
         sess,
         {3: df},
         tz_name="America/Toronto",
@@ -200,21 +205,9 @@ def test_build_grid_samples_and_measurements_validates_against_schema() -> None:
     validated = LabIngestRequest(**payload)
     assert len(validated.samples) == 1
     assert len(validated.measurements) == 2
+    assert samples[0]["identifier"] == "Bottle A"
+    assert measurements[0]["analysis_series_id"] == 10
 
-
-def test_resolve_lab_image_experiment_meta_existing_mode_no_keyerror() -> None:
-    sess = {"mode": "existing", "experiment_id": 7}
-    payload = {"experiment_id": 7, "measurements": []}
-    experiments = [
-        {
-            "lab_experiment_id": 7,
-            "name": "Existing Exp",
-            "experiment_datetime": "2026-03-01T14:30:00",
-        }
-    ]
-    name, dt_iso = resolve_lab_image_experiment_meta(sess, payload, experiments)
-    assert name == "Existing Exp"
-    assert dt_iso == "2026-03-01T14:30:00+00:00"
 
 
 def test_resolve_quick_series_name_preserves_custom_input() -> None:
@@ -241,8 +234,6 @@ def test_has_lab_form_content() -> None:
         "campaign_id": None,
         "description": "",
         "series": [],
-        "samples": [],
-        "measurements": {},
     }
     assert has_lab_form_content(empty_sess, {}) is False
     assert has_lab_form_content({**empty_sess, "name": "Run 1"}, {}) is True
@@ -278,3 +269,220 @@ def test_sensor_preview_builders_include_utc_and_cap_matrix() -> None:
     assert list(mat_df.columns[:2]) == ["timestamp", "UTC timestamp"]
     assert len(mat_df.columns) == 2 + MATRIX_PREVIEW_MAX_ROW_BINS * MATRIX_PREVIEW_MAX_COL_BINS
     assert mat_df["UTC timestamp"].iloc[0] == "2024-01-15 13:00:00 UTC"
+
+
+_TZ_ARGS = {
+    "tz_name": "UTC",
+    "ck_label_to_id": {},
+    "sk_name_to_id": {},
+    "mk_name_to_id": {},
+    "eq_label_to_id": {},
+    "qc_label_to_id": {},
+}
+
+
+def _session(series: list[dict], **extra) -> dict:
+    return {
+        "mode": "new",
+        "name": "Run",
+        "datetime": datetime(2026, 1, 15, 12, 0, tzinfo=timezone.utc),
+        "series": series,
+        **extra,
+    }
+
+
+_NUMBER_SERIES = {
+    "analysis_series_id": 10,
+    "name": "COD",
+    "parameter_id": 1,
+    "sampling_point_id": 3,
+    "unit_id": 4,
+    "value_kind_id": 1,
+}
+_PICTURE_SERIES = {**_NUMBER_SERIES, "analysis_series_id": 11, "name": "Photo", "value_kind_id": 4}
+
+
+def _bottles(*rows: dict) -> pd.DataFrame:
+    return pd.DataFrame(
+        [{"sample_kind": None, "end": None, "val_10": None, **row} for row in rows]
+    )
+
+
+def test_picture_only_sampling_point_has_a_bottle_list_without_result_columns() -> None:
+    sess = _session([_PICTURE_SERIES])
+    assert list(grid_groups(sess)) == [3]
+    assert grid_value_columns(grid_groups(sess)[3]) == {}
+    assert "notes" not in grid_dtypes({})
+
+
+def test_grid_bottles_lists_one_bottle_per_label() -> None:
+    df = _bottles(
+        {"sample_label": "A", "start": datetime(2026, 1, 15, 8, 0)},
+        {"sample_label": "A", "start": datetime(2026, 1, 15, 8, 0)},
+        {"sample_label": None, "start": datetime(2026, 1, 15, 9, 0)},
+        {"sample_label": None, "start": None},
+    )
+    assert [uid for uid, _ in grid_bottles(df)] == [0, 2]
+
+
+def test_picture_assigned_to_a_row_without_a_number_makes_its_sample() -> None:
+    sess = _session([_NUMBER_SERIES, _PICTURE_SERIES], laboratory_id=8)
+    df = _bottles(
+        {"sample_label": "A", "start": datetime(2026, 1, 15, 8, 0), "val_10": 5.0},
+        {"sample_label": "B", "start": datetime(2026, 1, 15, 8, 0)},
+    )
+    pictures = [
+        {"analysis_series_id": 11, "sampling_point_id": 3, "file_name": "b.png", "row_uid": 1},
+        {"analysis_series_id": 11, "sampling_point_id": 3, "file_name": "a.png", "row_uid": 0},
+    ]
+    samples, measurements, picture_items, errors = build_grid_samples_and_measurements(
+        sess, {3: df}, pictures=pictures, **_TZ_ARGS
+    )
+    assert errors == []
+    assert [s["identifier"] for s in samples] == ["A", "B"]
+    assert [m["sample_index"] for m in measurements] == [0]
+    assert [(p["image_index"], p["sample_index"]) for p in picture_items] == [(0, 1), (1, 0)]
+
+    payload = build_lab_ingest_payload(sess, measurements, samples=samples, pictures=picture_items)
+    validated = LabIngestRequest(**payload)
+    assert len(validated.pictures) == 2
+
+
+def test_picture_of_a_sample_on_record_creates_no_sample() -> None:
+    sess = _session([_PICTURE_SERIES])
+    pictures = [
+        {"analysis_series_id": 11, "sampling_point_id": 3, "file_name": "a.png", "sample_id": 42}
+    ]
+    samples, measurements, picture_items, errors = build_grid_samples_and_measurements(
+        sess, {3: _bottles()}, pictures=pictures, **_TZ_ARGS
+    )
+    assert (errors, samples, measurements) == ([], [], [])
+    assert picture_items[0]["sample_id"] == 42
+    assert "sample_index" not in picture_items[0]
+
+
+def test_results_carry_the_series_laboratory_else_the_sessions_and_the_analysis_time() -> None:
+    labelled = {**_NUMBER_SERIES, "analysis_series_id": 12, "laboratory_id": 5}
+    sess = _session(
+        [_NUMBER_SERIES, labelled],
+        laboratory_id=8,
+        analysis_datetime=datetime(2026, 1, 16, 9, 30, tzinfo=timezone.utc),
+    )
+    df = _bottles(
+        {"sample_label": "A", "start": datetime(2026, 1, 15, 8, 0), "val_10": 5.0, "val_12": 6.0}
+    )
+    _, measurements, _, errors = build_grid_samples_and_measurements(
+        sess, {3: df}, **_TZ_ARGS
+    )
+    assert errors == []
+    assert {m["analysis_series_id"]: m["laboratory_id"] for m in measurements} == {10: 8, 12: 5}
+    assert {m["analysis_datetime"] for m in measurements} == {"2026-01-16T09:30:00+00:00"}
+
+
+def test_unlabelled_bottles_started_together_are_refused() -> None:
+    sess = _session([_NUMBER_SERIES])
+    start = datetime(2026, 1, 15, 8, 0)
+    df = _bottles(
+        {"sample_label": None, "start": start, "val_10": 5.0},
+        {"sample_label": None, "start": start, "val_10": 6.0},
+    )
+    samples, _, _, errors = build_grid_samples_and_measurements(sess, {3: df}, **_TZ_ARGS)
+    assert len(errors) == 1 and "own label" in errors[0]
+    assert len(samples) == 1
+
+
+def test_picture_for_a_bottle_without_a_start_time_is_refused() -> None:
+    sess = _session([_PICTURE_SERIES])
+    df = _bottles({"sample_label": "A", "start": None})
+    pictures = [
+        {"analysis_series_id": 11, "sampling_point_id": 3, "file_name": "a.png", "row_uid": 0}
+    ]
+    _, _, picture_items, errors = build_grid_samples_and_measurements(
+        sess, {3: df}, pictures=pictures, **_TZ_ARGS
+    )
+    assert any("no start time" in e for e in errors)
+    assert picture_items == []
+
+
+def test_a_bottle_is_found_by_any_row_of_it_and_by_nothing_else() -> None:
+    df = _bottles(
+        {"sample_label": "A", "start": datetime(2026, 1, 15, 8, 0)},
+        {"sample_label": "A", "start": datetime(2026, 1, 15, 8, 0)},
+        {"sample_label": None, "start": None},
+    )
+    df.index = pd.Index([4, 7, 9])
+    assert [bottle_of_row(df, uid) for uid in (4, 7, 9, 5)] == [4, 4, None, None]
+
+
+def test_bottles_are_keyed_by_row_id_not_position() -> None:
+    df = _bottles(
+        {"sample_label": None, "start": datetime(2026, 1, 15, 8, 0)},
+        {"sample_label": None, "start": datetime(2026, 1, 15, 9, 0)},
+    )
+    df.index = pd.Index([3, 8])
+    assert [uid for uid, _ in grid_bottles(df)] == [3, 8]
+    assert bottle_of_row(df.drop(index=3), 8) == 8
+
+
+def test_a_picture_without_a_bottle_or_whose_row_is_gone_is_refused() -> None:
+    sess = _session([_PICTURE_SERIES])
+    df = _bottles({"sample_label": "A", "start": datetime(2026, 1, 15, 8, 0)})
+    base = {"analysis_series_id": 11, "sampling_point_id": 3, "file_name": "a.png"}
+    for picture in ({**base, "row_uid": None}, {**base, "row_uid": 5}):
+        _, _, picture_items, errors = build_grid_samples_and_measurements(
+            sess, {3: df}, pictures=[picture], **_TZ_ARGS
+        )
+        assert picture_items == [] and len(errors) == 1 and "a.png" in errors[0]
+
+
+def test_row_ids_keep_seeded_rows_and_never_reuse_an_id() -> None:
+    seed = pd.Index([0, 1, 2])
+    # nothing changed
+    assert row_ids(seed, seed, [], [], 3) == ([0, 1, 2], [], 3)
+    # row 0 deleted: the others keep their ids
+    assert row_ids(seed, pd.Index([1, 2]), [0], [], 3) == ([1, 2], [], 3)
+    # a row added: it takes a new id, and keeps it on the next render
+    ids, added, next_id = row_ids(seed, pd.Index([0, 1, 2, 3]), [], [], 3)
+    assert (ids, added, next_id) == ([0, 1, 2, 3], [3], 4)
+    assert row_ids(seed, pd.Index([0, 1, 2, 3]), [], added, next_id) == ([0, 1, 2, 3], [3], 4)
+    # the last row deleted and another added: the new row does not take the old id
+    ids, added, next_id = row_ids(seed, pd.Index([0, 1, 2]), [2], [], 3)
+    assert ids == [0, 1, 3] and next_id == 4
+
+
+def test_row_ids_of_added_rows_all_change_when_one_of_them_is_deleted() -> None:
+    seed = pd.Index([0])
+    ids, added, next_id = row_ids(seed, pd.Index([0, 1, 2, 3]), [], [], 1)
+    assert ids == [0, 1, 2, 3]
+    ids, added, next_id = row_ids(seed, pd.Index([0, 1, 2]), [], added, next_id)
+    assert ids[0] == 0 and not set(ids[1:]) & {1, 2, 3} and next_id == 6
+
+
+def test_column_headings_name_the_laboratory_only_when_two_would_read_alike() -> None:
+    parameters = [{"parameter_id": 1, "parameter_name": "COD"}]
+    points = [{"sampling_point_id": 1, "label": "In"}]
+    units = [{"unit_id": 1, "unit": "mg/L"}]
+    base = {"parameter_id": 1, "sampling_point_id": 1, "unit_id": 1}
+    alone = {"val_1": {**base, "analysis_series_id": 1}}
+    assert grid_column_labels(alone, parameters, points, units) == {"val_1": "COD (mg/L)"}
+    pair = {
+        "val_1": {**base, "analysis_series_id": 1},
+        "val_2": {**base, "analysis_series_id": 2, "laboratory_name": "Lab B"},
+    }
+    assert grid_column_labels(pair, parameters, points, units) == {
+        "val_1": "COD (mg/L) · no laboratory",
+        "val_2": "COD (mg/L) · Lab B",
+    }
+    same = {
+        "val_1": {**base, "analysis_series_id": 1, "name": "x"},
+        "val_2": {**base, "analysis_series_id": 2, "name": "y"},
+    }
+    assert len(set(grid_column_labels(same, parameters, points, units).values())) == 2
+
+
+def test_unique_labels_tell_equal_texts_apart_and_leave_others() -> None:
+    assert unique_labels({1: "a", 2: "a", 3: "b"}, lambda i: f"[{i}]") == {
+        1: "a [1]",
+        2: "a [2]",
+        3: "b",
+    }

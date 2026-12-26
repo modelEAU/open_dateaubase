@@ -861,6 +861,28 @@ def count_lab_images(
     return int(cursor.fetchone()[0])
 
 
+def list_lab_replicates(
+    conn: Connection,
+    *,
+    lab_experiment_id: int,
+    analysis_series_id: int,
+    sample_id: int,
+) -> list[int]:
+    """Return the replicate numbers one lab experiment holds for one sample in one series."""
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT [Replicate]
+        FROM [dbo].[LabAnalysis]
+        WHERE [LabExperiment_ID] = ? AND [AnalysisSeries_ID] = ? AND [Sample_ID] = ?
+        """,
+        lab_experiment_id,
+        analysis_series_id,
+        sample_id,
+    )
+    return [int(row[0]) for row in cursor.fetchall()]
+
+
 _STATS_TABLE = {
     _VALUE_TYPE_SCALAR: "[dbo].[Value]",
     _VALUE_TYPE_VECTOR: "[dbo].[ValueVector]",
