@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, time, timezone
+from datetime import datetime, time, timezone
 
 import streamlit as st
 
@@ -19,7 +19,7 @@ from app.components.kind_select import kind_select
 from app.components.moments import moment, span
 from app.components.problems import explain
 from app.components.schema_registry import describe, max_length
-from app.components.timezone_select import timezone_selector
+from app.components.timezone_select import local_now, timezone_selector
 
 _READINGS = "event_readings"
 _LAST_KEY = "event_form_last_created"
@@ -115,7 +115,7 @@ def _format_target_rows(target_type: str, rows: list[dict]) -> dict[int, str]:
     }
 
 
-def _load_target_options(target_type: str) -> tuple[dict[int, str], bool]:
+def load_target_options(target_type: str) -> tuple[dict[int, str], bool]:
     """Load named entity choices for ``target_type``. Returns ``(options, ok)``."""
     try:
         if target_type == "channel_id":
@@ -186,7 +186,7 @@ def create_event_form(event_kinds: list[dict] | dict[str, int]) -> None:
         help="Timezone for the start and end times below. Converted to UTC on save.",
     )
 
-    st.session_state.setdefault("event_form_start_date", date.today())
+    st.session_state.setdefault("event_form_start_date", local_now().date())
     st.session_state.setdefault("event_form_start_time", time(9, 0))
     sc1, sc2 = st.columns(2)
     with sc1:
@@ -251,7 +251,7 @@ def create_event_form(event_kinds: list[dict] | dict[str, int]) -> None:
         help="Which kind of entity this event applies to.",
     )
     target_type = _LABEL_TO_ARC[target_label]
-    target_options, lookup_ok = _load_target_options(target_type)
+    target_options, lookup_ok = load_target_options(target_type)
     target_id: int | None = None
     if lookup_ok:
         if target_options:

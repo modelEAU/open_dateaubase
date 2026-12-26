@@ -29,6 +29,23 @@ def list_members(conn: Connection, org_id: int) -> list[dict]:
     return [{"user_id": r[0], "email": r[1], "full_name": display_name(r[2], r[3]), "role": r[4]} for r in rows]
 
 
+def list_members_lookup(conn: Connection, org_id: int) -> list[dict]:
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT ua.[UserAccount_ID], ua.[FirstName], ua.[LastName], m.[Role]
+        FROM dbo.[Membership] m
+        JOIN dbo.[UserAccount] ua ON ua.[UserAccount_ID] = m.[UserAccount_ID]
+        WHERE m.[Organization_ID] = ?
+        ORDER BY ua.[LastName], ua.[FirstName]
+        """,
+        org_id,
+    )
+    rows = cursor.fetchall()
+    cursor.close()
+    return [{"user_id": r[0], "full_name": display_name(r[1], r[2]), "role": r[3]} for r in rows]
+
+
 def member_role(conn: Connection, org_id: int, user_id: int) -> Optional[str]:
     cursor = conn.cursor()
     cursor.execute(

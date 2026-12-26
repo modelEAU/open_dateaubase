@@ -1,11 +1,12 @@
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib import parse
 
 import pandas as pd
 import sqlalchemy
 from sqlalchemy import create_engine, text
 
+from table_import.clock import Window, to_wall_clock, wall_clock_to_utc
 from table_import.config import PilEAUteSCADAStructure, PilEAUteSCADAVariable
 from table_import.tables import ValueTable
 
@@ -15,6 +16,10 @@ _TAG_INDEX_COL = "TagIndex"
 _VALUE_COL = "Val"
 _TAG_TABLE = "TagTable"
 _TAG_NAME_COL = "TagName"
+
+# Wide enough to hold every row whose UTC instant is in the window, whichever
+# way the clock changes make its wall-clock time read.
+_QUERY_MARGIN = timedelta(hours=2)
 
 
 def _build_scada_engine(structure: PilEAUteSCADAStructure) -> sqlalchemy.Engine:
@@ -61,61 +66,41 @@ class PilEAUteSCADASource:
             )
         return int(result)
 
-    def get_last_date(self) -> datetime:
-        """Return the most recent DateAndTime for this variable as a naive UTC datetime."""
-        tag_index = self._resolve_tag_index(self.variable.tag)
-        query = text(
-            f"SELECT MAX({_DATETIME_COL}) FROM {self.structure.float_table} "
-            f"WHERE {_TAG_INDEX_COL} = :tag"
-        )
-        with self.engine.connect() as conn:
-            result = conn.execute(query, {"tag": tag_index}).scalar()
-        if result is None:
-            return datetime(1970, 1, 1)
-        ts = pd.Timestamp(result)
-        if ts.tzinfo is None:
-            ts = ts.tz_localize(self.structure.timezone)
-        return ts.tz_convert("UTC").tz_localize(None).to_pydatetime()
-
-    def get_values_since(self, last_unix_ts: float) -> ValueTable:
+    def get_values_since(self, window: Window) -> ValueTable:
         """
-        Fetch all rows for this variable with DateAndTime > last_unix_ts.
-        Timestamps are stored in the SCADA timezone; they are converted to UTC Unix seconds.
+        Fetch the rows of this variable that lie in the window, with UTC timestamps.
+
+        The source stores times in the SCADA timezone. The query is widened by
+        ``_QUERY_MARGIN`` on each side, and the exact window is applied to the UTC
+        instants once the times are converted.
         """
         tag_index = self._resolve_tag_index(self.variable.tag)
+        zone = self.structure.timezone
 
-        # Convert cutoff from UTC Unix seconds to SCADA-local naive datetime for WHERE clause
-        cutoff_utc = datetime.fromtimestamp(last_unix_ts, tz=timezone.utc)
-        cutoff_local = (
-            pd.Timestamp(cutoff_utc)
-            .tz_convert(self.structure.timezone)
-            .tz_localize(None)
-            .to_pydatetime()
-        )
-
-        query = text(
+        query = (
             f"SELECT {_DATETIME_COL}, {_MILLITM_COL}, {_VALUE_COL} "
             f"FROM {self.structure.float_table} "
             f"WHERE {_TAG_INDEX_COL} = :tag AND {_DATETIME_COL} > :cutoff"
         )
+        params: dict = {
+            "tag": tag_index,
+            "cutoff": to_wall_clock(window.lower, zone) - _QUERY_MARGIN,
+        }
+        if window.end is not None:
+            query += f" AND {_DATETIME_COL} < :end"
+            params["end"] = to_wall_clock(window.end, zone) + _QUERY_MARGIN
         with self.engine.connect() as conn:
-            result = conn.execute(query, {"tag": tag_index, "cutoff": cutoff_local})
+            result = conn.execute(text(query), params)
             rows = result.fetchall()
             col_names = list(result.keys())
 
         if not rows:
-            return ValueTable(pd.DataFrame(columns=["Timestamp", "Value", "QualityCode"]))
+            return ValueTable(pd.DataFrame(columns=ValueTable.acceptable_columns))
 
         df = pd.DataFrame(rows, columns=col_names)
-        df[_DATETIME_COL] = pd.to_datetime(df[_DATETIME_COL])
-        df["Timestamp"] = (
-            df[_DATETIME_COL]
-            .dt.tz_localize(self.structure.timezone, ambiguous="NaT", nonexistent="NaT")
-            .dt.tz_convert("UTC")
-            .map(lambda ts: ts.timestamp() if pd.notna(ts) else float("nan"))
-            + df[_MILLITM_COL] / 1000.0
-        )
-        df = df.dropna(subset=["Timestamp"])
-        df["Value"] = pd.to_numeric(df[_VALUE_COL]) * self.variable.conversion_factor
+        wall = pd.to_datetime(df[_DATETIME_COL]) + pd.to_timedelta(df[_MILLITM_COL], unit="ms")
+        df["Timestamp"] = wall_clock_to_utc(wall, zone, datetime.now(timezone.utc), window.after)
+        df = df[window.select(df["Timestamp"])].copy()
+        df["Value"] = pd.to_numeric(df[_VALUE_COL])
         df["QualityCode"] = None
         return ValueTable(df[["Timestamp", "Value", "QualityCode"]])

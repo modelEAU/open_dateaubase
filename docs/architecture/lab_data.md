@@ -125,6 +125,14 @@ Response:
 }
 ```
 
+### POST /api/v1/ingest/lab-session
+
+Records a whole lab session — samples, numbers and pictures — in one transaction; see [Ingest Lab Results](../how-to/ingest_lab_results.md). Results are stored in the series named by `analysis_series_id`, and `LabAnalysis.Laboratory_ID` records the laboratory that ran each analysis.
+
+### Series split by laboratory
+
+A series is identified by its laboratory as well as its parameter and sampling point, so the same measurement can end up in one series without a laboratory and another with one. `scripts/maintenance/04_find_split_lab_series.sql` is a read-only query that lists such pairs with the number and date range of the analyses in each. Set the organization first (`sp_set_session_context N'OrgId'` on SQL Server).
+
 ---
 
 ## Filtering Recipes

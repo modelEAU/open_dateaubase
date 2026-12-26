@@ -26,7 +26,7 @@ def get_analysis_series_timeseries(
 
     Timestamps are sample collection times (ADR 0002), so this reuses the same
     payload reads as the sensor path via the analysis-series source filter.
-    ``campaign_id`` keeps only the measurements made for that campaign."""
+    ``campaign_id`` keeps only the measurements that campaign has."""
     series = ingestion_repository.get_analysis_series_by_id(conn, analysis_series_id)
     if series is None:
         raise EntityNotFoundError(f"AnalysisSeries {analysis_series_id} not found.")

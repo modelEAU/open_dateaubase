@@ -29,7 +29,12 @@ SET XACT_ABORT ON;
 BEGIN TRANSACTION;
 GO
 
+-- An error rolls everything back, but some clients go on to the next batch: the
+-- check after each one stops the rest from running outside the transaction.
+
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = OFF);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF EXISTS (SELECT 1 FROM [dbo].[Sample] WHERE [SamplingPoint_ID] IS NULL)
@@ -40,6 +45,8 @@ BEGIN
     SET NOEXEC ON;
 END
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF EXISTS (SELECT 1 FROM [dbo].[ProcessingStep] WHERE [OperationKind_ID] = 8)
    OR EXISTS (SELECT 1 FROM [dbo].[ChannelTrait] WHERE [OperationKind_ID] = 8)
@@ -49,6 +56,8 @@ BEGIN
     SET NOEXEC ON;
 END
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF EXISTS (SELECT 1 FROM [dbo].[Sample] WHERE [SampleCollectionKind_ID] = 6)
 BEGIN
@@ -56,6 +65,8 @@ BEGIN
     RAISERROR('Samples collected In situ exist (collection kind 6); v2.7.0 has no such kind. Delete them, then roll back again. Nothing was changed.', 16, 1);
     SET NOEXEC ON;
 END
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF EXISTS (SELECT 1 FROM [dbo].[LabAnalysis] WHERE [Procedure_ID] = 4)
@@ -65,6 +76,8 @@ BEGIN
     RAISERROR('Analyses use the Manufacturer certificate procedure (procedure 4), or other procedures are filed under the Reference value certification kind (6); v2.7.0 has neither. Delete or refile them, then roll back again. Nothing was changed.', 16, 1);
     SET NOEXEC ON;
 END
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 -- Dynamic SQL: the column exists only at v2.8.0, and a batch is compiled even
@@ -81,6 +94,8 @@ BEGIN
     SET NOEXEC ON;
 END
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF EXISTS (
     SELECT 1 FROM [dbo].[Sample]
@@ -93,6 +108,8 @@ BEGIN
     SET NOEXEC ON;
 END
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF EXISTS (SELECT 1 FROM [dbo].[Event] WHERE [EventKind_ID] IN (16, 17))
 BEGIN
@@ -100,6 +117,8 @@ BEGIN
     RAISERROR('Events of kind WeatherEvent or Failure exist; v2.7.0 has neither kind. Re-file or delete them, then roll back again. Nothing was changed.', 16, 1);
     SET NOEXEC ON;
 END
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 -- ----------------------------------------------------------------------------
@@ -121,6 +140,8 @@ BEGIN
     SET NOEXEC ON;
 END
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 -- ----------------------------------------------------------------------------
 -- Channel origin and identity. A derived channel gets back a tag, its composed
@@ -138,6 +159,8 @@ BEGIN
     SET NOEXEC ON;
 END
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 EXEC(N'ALTER SECURITY POLICY rls.OrgPolicy
     DROP FILTER PREDICATE ON dbo.[CalibrationCurve],
@@ -149,6 +172,8 @@ EXEC(N'ALTER SECURITY POLICY rls.OrgPolicy
     DROP FILTER PREDICATE ON dbo.[CalibrationReading],
     DROP BLOCK PREDICATE ON dbo.[CalibrationReading] AFTER INSERT,
     DROP BLOCK PREDICATE ON dbo.[CalibrationReading] AFTER UPDATE');
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DELETE FROM [dbo].[SchemaVersion] WHERE [Version] = N'2.8.0';
@@ -217,6 +242,8 @@ ALTER TABLE [dbo].[AnalysisSeries] ALTER COLUMN [SamplingPoint_ID] INT NOT NULL;
 ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT [UQ_AnalysisSeries_Identity] UNIQUE ([Parameter_ID], [SamplingPoint_ID], [ValueKind_ID], [Laboratory_ID]);
 ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [UQ_Sample_Identity] UNIQUE ([SamplingPoint_ID], [SampleDateTimeStart], [SampleKind_ID], [Replicate], [ParentSample_ID]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 -- ============================================================================
 -- Logins are no longer linked to their person. Self-contained: touches only
@@ -228,6 +255,8 @@ BEGIN
     RAISERROR('People with an e-mail address longer than 100 characters exist; v2.7.0 cannot hold them. Shorten the addresses, then roll back again. Nothing was changed.', 16, 1);
     SET NOEXEC ON;
 END
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 ALTER TABLE [dbo].[Membership] DROP CONSTRAINT [FK_Membership_Person_Org];
@@ -244,9 +273,13 @@ ALTER TABLE [dbo].[Person] ALTER COLUMN [Email] NVARCHAR(100) NULL;
 
 ALTER TABLE [dbo].[UserAccount] ADD [FullName] NVARCHAR(255) NULL;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 -- Dynamic SQL: FirstName and LastName exist only at v2.8.0 (see the linked-experiment check).
 EXEC(N'UPDATE [dbo].[UserAccount] SET [FullName] = LEFT([FirstName] + N'' '' + [LastName], 255)');
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 ALTER TABLE [dbo].[UserAccount] ALTER COLUMN [FullName] NVARCHAR(255) NOT NULL;
@@ -255,8 +288,12 @@ ALTER TABLE [dbo].[UserAccount] DROP COLUMN [FirstName];
 
 ALTER TABLE [dbo].[UserAccount] DROP COLUMN [LastName];
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 COMMIT TRANSACTION;

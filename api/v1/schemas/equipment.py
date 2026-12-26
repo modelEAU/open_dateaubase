@@ -20,6 +20,38 @@ class EquipmentOut(BaseModel):
     manual_location: str | None = None
 
 
+class SensorLastCalibrationOut(BaseModel):
+    """A sensor in use, with its most recent calibration; the calibration fields are null when none is recorded.
+
+    ``recorded_on_channel_*`` name the channel the calibration was recorded on, and are null when
+    it was recorded on the sensor itself. ``shared_connection_calibration`` is true when a more
+    recent calibration was recorded on a channel shared by several sensors and could not be tied to one.
+    """
+
+    equipment_id: int
+    identifier: str
+    model_name: str | None
+    sampling_point_id: int
+    sampling_point_name: str
+    site_id: int
+    site_name: str
+    last_calibration_event_id: int | None
+    last_calibration_at: UtcDatetimeOut | None
+    performed_by_person_id: int | None
+    performed_by_name: str | None
+    recorded_on_channel_id: int | None
+    recorded_on_channel_tag: str | None
+    shared_connection_calibration: bool
+    age_days: int | None
+
+
+class SensorsLastCalibrationOut(BaseModel):
+    """The sensors in use, and how many installed equipment are left out for want of a recorded kind."""
+
+    sensors: list[SensorLastCalibrationOut]
+    unclassified_count: int
+
+
 class EquipmentEventOut(BaseModel):
     event_id: int
     event_type_id: int
@@ -152,7 +184,7 @@ class EquipmentModelProcedureOut(BaseModel):
 
 
 class EquipmentStoryOut(BaseModel):
-    """Read-only Equipment Story aggregate (see equipment_repository.get_equipment_story)."""
+    """Read-only Equipment Report aggregate (see equipment_repository.get_equipment_story)."""
 
     equipment: dict
     campaigns: list[dict]

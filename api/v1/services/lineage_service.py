@@ -83,7 +83,7 @@ def _resolve_node(conn: Connection, stream_id: int, root_id: int) -> dict | None
             "value_kind_id": series.get("value_kind_id"),
             "equipment_identifier": None,
             "sampling_point_label": loc,
-            "campaign_name": series.get("campaign_name"),
+            "campaign_name": None,
             "provenance_kind_name": "Laboratory",
             "traits": traits,
             "is_derived": False,

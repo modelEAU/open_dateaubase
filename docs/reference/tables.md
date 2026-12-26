@@ -26,7 +26,6 @@ Review status is a point-level attribute on LabAnalysis (added in a later slice)
 | ValueKind_ID | INT | [ValueKind](valuesets.md#valuekind) | ✓ | <span id="ValueKind_ID"></span>Shape of stored values (1=Scalar, 2=Vector, 3=Matrix, 4=Image) | FK → [ValueKind.ValueKind_ID](#ValueKind)<br>Default: `1` |
 | Unit_ID | INT | [Unit](valuesets.md#unit) | ✓ | <span id="Unit_ID"></span>Unit of measurement for values in this series (e.g. mg/L). Treated as immutable for the lifetime of the series — a unit change requires a new AnalysisSeries row. Excluded from the uniqueness constraint because unit choice is a property of the series rather than part of its identity; two series with the same parameter / location / value kind cannot legitimately differ only by unit. | FK → [Unit.Unit_ID](#Unit) |
 | Laboratory_ID | INT | - |  | <span id="Laboratory_ID"></span>Laboratory that produces this series. Part of series identity: two laboratories measuring the same parameter at the same sampling point are two separate series, because their results are not interchangeable. NULL means the producing laboratory is unrecorded. | FK → [Laboratory.Laboratory_ID](#Laboratory) |
-| Campaign_ID | INT | - |  | <span id="Campaign_ID"></span>Campaign this series belongs to; scopes the series to a specific monitoring campaign | FK → [Campaign.Campaign_ID](#Campaign) |
 | Description | NVARCHAR(MAX) | - |  | <span id="Description"></span>Free-text notes about this analysis series | - |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 | UnitParameter_ID | INT | - |  | <span id="UnitParameter_ID"></span>Derived, never written: Parameter_ID for non-image lab series (ValueKind_ID <> 4), and NULL for Image series, allowing a nullable composite FK to ParameterHasUnit. | - |
@@ -71,7 +70,7 @@ Human-authored annotations on time series data. Each annotation anchors to a sin
 | Comment | NVARCHAR(MAX) | - |  | <span id="Comment"></span>Detailed free-text comment | - |
 | CreatedDateTime | DATETIME2(7) | - | ✓ | <span id="CreatedDateTime"></span>When this annotation was created | Default: `SYSUTCDATETIME()` |
 | ModifiedDateTime | DATETIME2(7) | - |  | <span id="ModifiedDateTime"></span>When this annotation was last modified | - |
-| Observation_ID | INT | - |  | <span id="Observation_ID"></span>Optional link to a specific Observation for point-level annotations (e.g., 'wrong focal length on this image'). Valid for either anchor: for a sensor annotation it pins one Channel Observation; for a lab annotation it pins one Replicate (the Observation backing a single AnalysisSeries reading). When NULL, the annotation applies to the time range [StartTime, EndTime] on the anchored stream. When set, StartTime should match Observation.Timestamp. | FK → [Observation.Observation_ID](#Observation) |
+| Observation_ID | BIGINT | - |  | <span id="Observation_ID"></span>Optional link to a specific Observation for point-level annotations (e.g., 'wrong focal length on this image'). Valid for either anchor: for a sensor annotation it pins one Channel Observation; for a lab annotation it pins one Replicate (the Observation backing a single AnalysisSeries reading). When NULL, the annotation applies to the time range [StartTime, EndTime] on the anchored stream. When set, StartTime should match Observation.Timestamp. | FK → [Observation.Observation_ID](#Observation) |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 | OwnerAccount_ID | INT | - |  | <span id="OwnerAccount_ID"></span>User account that owns the row and may edit it besides org admins; defaults to the creating user, changed only by an org admin | FK → [UserAccount.UserAccount_ID](#UserAccount)<br>Default: `CAST(SESSION_CONTEXT(N'UserId') AS int)` |
 
@@ -175,7 +174,7 @@ One reference point recorded during a Calibration, Cleaning or Validation Event,
 | CalibrationReading_ID | INT **(PK)** | - | ✓ | <span id="CalibrationReading_ID"></span>Surrogate primary key | - |
 | Event_ID | INT | - | ✓ | <span id="Event_ID"></span>The Calibration, Cleaning or Validation Event during which the reading was taken | FK → [Event.Event_ID](#Event) |
 | Channel_ID | INT | - | ✓ | <span id="Channel_ID"></span>The Channel (one output of a probe) the reading is for | FK → [Channel.Stream_ID](#Channel) |
-| ReferenceObservation_ID | INT | - |  | <span id="ReferenceObservation_ID"></span>The lab observation the channel was compared against (a standard of known value, a grab-sample result or a handheld meter reading). It is always a lab observation (no Channel_ID) whose analysis series has the channel's parameter and unit; the API enforces this. NULL when no reference was recorded. | FK → [Observation.Observation_ID](#Observation) |
+| ReferenceObservation_ID | BIGINT | - |  | <span id="ReferenceObservation_ID"></span>The lab observation the channel was compared against (a standard of known value, a grab-sample result or a handheld meter reading). It is always a lab observation (no Channel_ID) whose analysis series has the channel's parameter and unit; the API enforces this. NULL when no reference was recorded. | FK → [Observation.Observation_ID](#Observation) |
 | AsFoundValue | FLOAT | - | ✓ | <span id="AsFoundValue"></span>What the channel displayed on arrival, before cleaning or adjustment, in the channel's unit. | - |
 | AsLeftValue | FLOAT | - |  | <span id="AsLeftValue"></span>What the channel displayed after cleaning or adjustment, in the channel's unit. NULL when nothing was changed or it was not recorded. | - |
 | RawSignal | FLOAT | - |  | <span id="RawSignal"></span>Transducer output at the time of the reading, in its native unit (for example millivolts). Adjusting a sensor changes the mapping, not the transducer output, so there is a single raw value per reading. Set together with RawSignalUnit_ID or not at all. | - |
@@ -202,22 +201,6 @@ A named collection of measurement activities, classified by type (Experiment, Op
 | ResponsiblePerson_ID | INT | - |  | <span id="ResponsiblePerson_ID"></span>Person responsible for running the campaign | FK → [Person.Person_ID](#Person) |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 | OwnerAccount_ID | INT | - |  | <span id="OwnerAccount_ID"></span>User account that owns the row and may edit it besides org admins; defaults to the creating user, changed only by an org admin | FK → [UserAccount.UserAccount_ID](#UserAccount)<br>Default: `CAST(SESSION_CONTEXT(N'UserId') AS int)` |
-
-<span id="CampaignChannel"></span>
-
-### CampaignChannel
-
-A channel chosen for a campaign. The campaign's collaborators read its observations inside the campaign's dates; editors add observations to it.
-
-
-#### Fields
-
-| Field | SQL Type | Value Set | Required | Description | Constraints |
-|-------|----------|-----------|----------|-------------|-------------|
-| CampaignChannel_ID | INT **(PK)** | - | ✓ | <span id="CampaignChannel_ID"></span>Surrogate primary key | - |
-| Campaign_ID | INT | - | ✓ | <span id="Campaign_ID"></span>The campaign | FK → [Campaign.Campaign_ID](#Campaign) |
-| Channel_ID | INT | - | ✓ | <span id="Channel_ID"></span>The channel; must belong to the campaign's organization | FK → [Channel.Stream_ID](#Channel) |
-| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="CampaignEquipment"></span>
 
@@ -281,6 +264,47 @@ Junction table: sampling locations actively monitored during a campaign.
 | Campaign_ID | INT **(CK-1)** | - | ✓ | <span id="Campaign_ID"></span>Campaign using this sampling location | FK → [Campaign.Campaign_ID](#Campaign) |
 | SamplingPoint_ID | INT **(CK-2)** | - | ✓ | <span id="SamplingPoint_ID"></span>Sampling location used by the campaign | FK → [SamplingPoint.SamplingPoint_ID](#SamplingPoint) |
 | Role | NVARCHAR(100) | - |  | <span id="Role"></span>Role of this location in the campaign (e.g., 'Inlet', 'Reference') | - |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
+
+<span id="CampaignStream"></span>
+
+### CampaignStream
+
+A stream, sensor channel or lab series, that a campaign uses. A campaign does not own its streams: one stream serves any number of campaigns. The campaign's collaborators read its data inside the campaign's dates; editors add observations to its channels.
+
+
+#### Fields
+
+| Field | SQL Type | Value Set | Required | Description | Constraints |
+|-------|----------|-----------|----------|-------------|-------------|
+| CampaignStream_ID | INT **(PK)** | - | ✓ | <span id="CampaignStream_ID"></span>Surrogate primary key | - |
+| Campaign_ID | INT | - | ✓ | <span id="Campaign_ID"></span>The campaign | FK → [Campaign.Campaign_ID](#Campaign) |
+| Stream_ID | INT | - | ✓ | <span id="Stream_ID"></span>The stream; must belong to the campaign's organization | FK → [Stream.Stream_ID](#Stream) |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
+
+<span id="CampaignWorkbook"></span>
+
+### CampaignWorkbook
+
+A campaign-owned import workbook binding a portable recipe structure to org-local entities and recording committed row fingerprints for idempotent Drop-to-Sync and Living Sheet workflows. One campaign may hold many workbooks; workbooks are shared across campaign members respecting campaign roles and are strictly confined to a single organization via RLS.
+
+
+#### Fields
+
+| Field | SQL Type | Value Set | Required | Description | Constraints |
+|-------|----------|-----------|----------|-------------|-------------|
+| CampaignWorkbook_ID | INT **(PK)** | - | ✓ | <span id="CampaignWorkbook_ID"></span>Surrogate primary key | - |
+| Campaign_ID | INT | - | ✓ | <span id="Campaign_ID"></span>Owning campaign (many workbooks per campaign) | FK → [Campaign.Campaign_ID](#Campaign) |
+| ImportRecipe_ID | INT | - |  | <span id="ImportRecipe_ID"></span>Optional provenance reference to the ImportRecipe this workbook was instantiated from (may originate from another organization via shared_orgs or public_template; intentionally decoupled so source recipe changes or revocations never break or leak campaign workbooks). | - |
+| Name | NVARCHAR(200) | - | ✓ | <span id="Name"></span>Human-readable workbook name (unique within the campaign) | - |
+| Description | NVARCHAR(2000) | - |  | <span id="Description"></span>Free-text description of this campaign workbook | - |
+| TargetKind | NVARCHAR(30) | - | ✓ | <span id="TargetKind"></span>Target ingestion domain: lab, sensor, event, or calibration | - |
+| RecipeJson | NVARCHAR(MAX) | - | ✓ | <span id="RecipeJson"></span>Working portable recipe JSON snapshot (structure, transform DAG, target mappings, named defaults) | - |
+| ConfigJson | NVARCHAR(MAX) | - | ✓ | <span id="ConfigJson"></span>Local workbook configuration JSON (recipe overrides, org-local entity bindings, default local IDs, sync_mode, last_synced_at) | - |
+| CommittedHashesJson | NVARCHAR(MAX) | - | ✓ | <span id="CommittedHashesJson"></span>JSON array of deterministic row fingerprints already committed from this workbook for idempotent re-sync | Default: `'[]'` |
+| CreatedAt | DATETIME2(7) | - | ✓ | <span id="CreatedAt"></span>UTC timestamp when this workbook was created | Default: `SYSUTCDATETIME()` |
+| UpdatedAt | DATETIME2(7) | - | ✓ | <span id="UpdatedAt"></span>UTC timestamp when this workbook was last updated | Default: `SYSUTCDATETIME()` |
+| OwnerAccount_ID | INT | - |  | <span id="OwnerAccount_ID"></span>User account that created the workbook; may delete it besides org admins and campaign admins | FK → [UserAccount.UserAccount_ID](#UserAccount)<br>Default: `CAST(SESSION_CONTEXT(N'UserId') AS int)` |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 
 <span id="Channel"></span>
@@ -791,6 +815,46 @@ Stores the hydrological land use percentages (e.g., forest, wetlands, cropland, 
 | Meadow | REAL | - |  | <span id="Meadow"></span>Percentage [%] of meadow areas | - |
 | Grassland | REAL | - |  | <span id="Grassland"></span>Percentage [%] of grasslands | - |
 
+<span id="ImportRecipe"></span>
+
+### ImportRecipe
+
+Portable sheet-import recipe defining structure, transform DAG, target wiring, and canonical named defaults — never org-local data rows or org-local numeric entity IDs. Shareable privately, within the owning organization, with specific collaborating organizations via ImportRecipeShare, or globally as a public template.
+
+
+#### Fields
+
+| Field | SQL Type | Value Set | Required | Description | Constraints |
+|-------|----------|-----------|----------|-------------|-------------|
+| ImportRecipe_ID | INT **(PK)** | - | ✓ | <span id="ImportRecipe_ID"></span>Surrogate primary key | - |
+| Name | NVARCHAR(200) | - | ✓ | <span id="Name"></span>Human-readable recipe name (unique within the owning organization) | - |
+| Description | NVARCHAR(2000) | - |  | <span id="Description"></span>Free-text description of the source sheet layout and intended workflow | - |
+| TargetKind | NVARCHAR(30) | - | ✓ | <span id="TargetKind"></span>Target ingestion domain: lab, sensor, event, or calibration | - |
+| Visibility | NVARCHAR(30) | - | ✓ | <span id="Visibility"></span>Sharing scope: private, org, shared_orgs, or public_template | Default: `'org'` |
+| SchemaVersion | NVARCHAR(20) | - | ✓ | <span id="SchemaVersion"></span>Portable recipe JSON schema version | Default: `'1.0'` |
+| RecipeJson | NVARCHAR(MAX) | - | ✓ | <span id="RecipeJson"></span>Sanitized portable recipe JSON (structure, transform DAG, target mappings, named defaults only) | - |
+| CreatedAt | DATETIME2(7) | - | ✓ | <span id="CreatedAt"></span>UTC timestamp when this recipe was created | Default: `SYSUTCDATETIME()` |
+| UpdatedAt | DATETIME2(7) | - | ✓ | <span id="UpdatedAt"></span>UTC timestamp when this recipe was last updated | Default: `SYSUTCDATETIME()` |
+| OwnerAccount_ID | INT | - |  | <span id="OwnerAccount_ID"></span>User account that owns the recipe and may edit, share, or delete it besides org admins | FK → [UserAccount.UserAccount_ID](#UserAccount)<br>Default: `CAST(SESSION_CONTEXT(N'UserId') AS int)` |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
+
+<span id="ImportRecipeShare"></span>
+
+### ImportRecipeShare
+
+Read-only grant of a portable ImportRecipe (with Visibility='shared_orgs') to another organization. Members of the receiving organization can read, export, and instantiate workbooks from the recipe, but cannot edit or delete it.
+
+
+#### Fields
+
+| Field | SQL Type | Value Set | Required | Description | Constraints |
+|-------|----------|-----------|----------|-------------|-------------|
+| ImportRecipeShare_ID | INT **(PK)** | - | ✓ | <span id="ImportRecipeShare_ID"></span>Surrogate primary key | - |
+| ImportRecipe_ID | INT | - | ✓ | <span id="ImportRecipe_ID"></span>The shared import recipe | FK → [ImportRecipe.ImportRecipe_ID](#ImportRecipe) |
+| Organization_ID | INT | - | ✓ | <span id="Organization_ID"></span>The organization the import recipe is shared with | FK → [Organization.Organization_ID](#Organization) |
+| CreatedAt | DATETIME2(7) | - | ✓ | <span id="CreatedAt"></span>UTC timestamp when the share was granted | Default: `SYSUTCDATETIME()` |
+| OrgId | INT | - | ✓ | <span id="OrgId"></span>Sharing organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
+
 <span id="Invite"></span>
 
 ### Invite
@@ -968,7 +1032,7 @@ Shared hub table representing a single measurement event at a timestamp. The sou
 
 | Field | SQL Type | Value Set | Required | Description | Constraints |
 |-------|----------|-----------|----------|-------------|-------------|
-| Observation_ID | INT **(PK)** | - | ✓ | <span id="Observation_ID"></span>Surrogate key; auto-assigned by the database | - |
+| Observation_ID | BIGINT **(PK)** | - | ✓ | <span id="Observation_ID"></span>Surrogate key; auto-assigned by the database | - |
 | Channel_ID | INT | - |  | <span id="Channel_ID"></span>The sensor channel this observation belongs to. NULL for lab observations (which set LabAnalysis_ID instead). | FK → [Channel.Stream_ID](#Channel) |
 | LabAnalysis_ID | INT | - |  | <span id="LabAnalysis_ID"></span>The lab analysis this observation belongs to. NULL for sensor observations (which set Channel_ID instead). Exactly one of Channel_ID / LabAnalysis_ID is non-NULL per row (XOR CHECK). | FK → [LabAnalysis.LabAnalysis_ID](#LabAnalysis) |
 | Timestamp | DATETIME2(7) | - | ✓ | <span id="Timestamp"></span>UTC timestamp of the observation — the real-world moment it was measured. For sensor observations this is the channel read time; for lab observations it is set from Sample.SampleDateTimeStart (the sample collection time) at insert time. LabAnalysis.AnalysisDateTime is kept separately as analytical-provenance metadata. | - |
@@ -1554,7 +1618,7 @@ Scalar payload for a single Observation. One row per Observation of DataType='Sc
 
 | Field | SQL Type | Value Set | Required | Description | Constraints |
 |-------|----------|-----------|----------|-------------|-------------|
-| Observation_ID | INT **(PK)** | - | ✓ | <span id="Observation_ID"></span>Links this scalar value to its Observation (channel + timestamp) | FK → [Observation.Observation_ID](#Observation) |
+| Observation_ID | BIGINT **(PK)** | - | ✓ | <span id="Observation_ID"></span>Links this scalar value to its Observation (channel + timestamp) | FK → [Observation.Observation_ID](#Observation) |
 | Value | FLOAT | - |  | <span id="Value"></span>Measured scalar value | - |
 | QualityCode | INT | [QualityCode](valuesets.md#qualitycode) |  | <span id="QualityCode"></span>Quality flag for this scalar measurement (references QualityCode.QualityCode_ID) | FK → [QualityCode.QualityCode_ID](#QualityCode) |
 | ValueKind_ID | INT | - | ✓ | <span id="ValueKind_ID"></span>Derived, never written: constant ValueKind discriminator (1=Scalar) paired with Observation_ID in FK_Value_ObservationKind to enforce ValueKind disjointness at the database level. | - |
@@ -1608,7 +1672,7 @@ Image measurement payload for a single Observation. One row per Observation of D
 
 | Field | SQL Type | Value Set | Required | Description | Constraints |
 |-------|----------|-----------|----------|-------------|-------------|
-| Observation_ID | INT **(PK)** | - | ✓ | <span id="Observation_ID"></span>Links this image to its Observation (channel + timestamp). Acts as both PK and FK — one image per observation. | FK → [Observation.Observation_ID](#Observation) |
+| Observation_ID | BIGINT **(PK)** | - | ✓ | <span id="Observation_ID"></span>Links this image to its Observation (channel + timestamp). Acts as both PK and FK — one image per observation. | FK → [Observation.Observation_ID](#Observation) |
 | ImageWidth | INT | - | ✓ | <span id="ImageWidth"></span>Width of the image in pixels | - |
 | ImageHeight | INT | - | ✓ | <span id="ImageHeight"></span>Height of the image in pixels | - |
 | NumberOfChannels | INT | - | ✓ | <span id="NumberOfChannels"></span>Number of color channels (e.g. 3 for RGB, 1 for grayscale) | Default: `3` |
@@ -1651,7 +1715,7 @@ One row per (observation, row-bin, col-bin) for 2D matrix data. Supports joint d
 
 | Field | SQL Type | Value Set | Required | Description | Constraints |
 |-------|----------|-----------|----------|-------------|-------------|
-| Observation_ID | INT **(CK-1)** | - | ✓ | <span id="Observation_ID"></span>References the Observation (channel + timestamp) for this measurement | FK → [Observation.Observation_ID](#Observation) |
+| Observation_ID | BIGINT **(CK-1)** | - | ✓ | <span id="Observation_ID"></span>References the Observation (channel + timestamp) for this measurement | FK → [Observation.Observation_ID](#Observation) |
 | RowValueBin_ID | INT **(CK-2)** | - | ✓ | <span id="RowValueBin_ID"></span>References the bin on the row axis (AxisRole=0) | FK → [ValueBin.ValueBin_ID](#ValueBin) |
 | ColValueBin_ID | INT **(CK-3)** | - | ✓ | <span id="ColValueBin_ID"></span>References the bin on the column axis (AxisRole=1) | FK → [ValueBin.ValueBin_ID](#ValueBin) |
 | Value | FLOAT | - |  | <span id="Value"></span>Measured value at this (row-bin, col-bin) cell | - |
@@ -1669,7 +1733,7 @@ One row per (observation, bin) for vector (spectral) data. Unifies spectra, part
 
 | Field | SQL Type | Value Set | Required | Description | Constraints |
 |-------|----------|-----------|----------|-------------|-------------|
-| Observation_ID | INT **(CK-1)** | - | ✓ | <span id="Observation_ID"></span>References the Observation (channel + timestamp) for this measurement | FK → [Observation.Observation_ID](#Observation) |
+| Observation_ID | BIGINT **(CK-1)** | - | ✓ | <span id="Observation_ID"></span>References the Observation (channel + timestamp) for this measurement | FK → [Observation.Observation_ID](#Observation) |
 | ValueBin_ID | INT **(CK-2)** | - | ✓ | <span id="ValueBin_ID"></span>References the bin (and through it, the axis) for this value | FK → [ValueBin.ValueBin_ID](#ValueBin) |
 | Value | FLOAT | - |  | <span id="Value"></span>Measured value at this bin | - |
 | QualityCode | INT | [QualityCode](valuesets.md#qualitycode) |  | <span id="QualityCode"></span>Quality flag for this measurement | FK → [QualityCode.QualityCode_ID](#QualityCode) |

@@ -22,7 +22,12 @@ SET XACT_ABORT ON;
 BEGIN TRANSACTION;
 GO
 
+-- An error rolls everything back, but some clients go on to the next batch: the
+-- check after each one stops the rest from running outside the transaction.
+
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = OFF);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 -- =============================================================================
@@ -38,6 +43,8 @@ BEGIN
         CONSTRAINT [PK_PersonRole] PRIMARY KEY ([PersonRole_ID])
     );
 END
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF NOT EXISTS (SELECT 1 FROM [dbo].[PersonRole])
@@ -55,13 +62,19 @@ BEGIN
     SET IDENTITY_INSERT [dbo].[PersonRole] OFF;
 END
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF COL_LENGTH(N'dbo.Person', N'PersonRole_ID') IS NULL
     ALTER TABLE [dbo].[Person] ADD [PersonRole_ID] INT NULL;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF OBJECT_ID(N'dbo.FK_Person_PersonRole_ID', N'F') IS NULL
     ALTER TABLE [dbo].[Person] ADD CONSTRAINT [FK_Person_PersonRole_ID] FOREIGN KEY ([PersonRole_ID]) REFERENCES [dbo].[PersonRole] ([PersonRole_ID]);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF COL_LENGTH(N'dbo.Person', N'Role') IS NOT NULL
@@ -77,6 +90,8 @@ BEGIN
     ALTER TABLE [dbo].[Person] DROP COLUMN [Role];
 END
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 -- =============================================================================
 -- 2. Rename Parameter.ENVO_IRI -> Ontology_IRI & fix seeded IRIs (SCI-01 / #97)
@@ -87,6 +102,8 @@ IF COL_LENGTH(N'dbo.Parameter', N'ENVO_IRI') IS NOT NULL
 BEGIN
     EXEC sp_rename N'dbo.Parameter.ENVO_IRI', N'Ontology_IRI', N'COLUMN';
 END
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF COL_LENGTH(N'dbo.Parameter', N'Ontology_IRI') IS NOT NULL
@@ -121,6 +138,8 @@ UPDATE [dbo].[Parameter] SET [Ontology_IRI] = N''http://purl.obolibrary.org/obo/
 ';
 END
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 -- =============================================================================
 -- 3. Fix Unit dimension vectors, QUDT IRI, and SI conversion factors (DAT-05 / #98)
@@ -131,6 +150,8 @@ UPDATE [dbo].[Unit] SET [QUDT_IRI] = NULL WHERE [Unit_ID] = 10 AND [Unit] = N'AU
 UPDATE [dbo].[Unit] SET [SI_Multiplier] = 0.0002777777777777778 WHERE [Unit_ID] = 12 AND [Unit] = N'm³/h';
 UPDATE [dbo].[Unit] SET [UnitVector] = NULL, [SI_Multiplier] = NULL WHERE [Unit_ID] = 14 AND [Unit] = N'Nm³/h';
 UPDATE [dbo].[Unit] SET [SI_Multiplier] = 0.0002777777777777778 WHERE [Unit_ID] = 16 AND [Unit] = N'm/h';
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 -- =============================================================================
@@ -160,6 +181,8 @@ CREATE UNIQUE INDEX [UQ_Event_Identity] ON [dbo].[Event] ([OrgId], [EventKind_ID
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Channel_SignalStream' AND [object_id] = OBJECT_ID(N'dbo.Channel'))
     DROP INDEX [UQ_Channel_SignalStream] ON [dbo].[Channel];
 CREATE UNIQUE INDEX [UQ_Channel_SignalStream] ON [dbo].[Channel] ([OrgId], [SignalInterface_ID], [TagName], [Parameter_ID], [DataProvenanceKind_ID]) WHERE [ProducedByStep_ID] IS NULL;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 -- =============================================================================
@@ -198,6 +221,8 @@ WHERE dc.parent_object_id = OBJECT_ID(N'dbo.LabPanel') AND c.name = N'CreatedAt'
 IF @df_lp IS NOT NULL EXEC(N'ALTER TABLE [dbo].[LabPanel] DROP CONSTRAINT [' + @df_lp + N']');
 ALTER TABLE [dbo].[LabPanel] ADD DEFAULT (SYSUTCDATETIME()) FOR [CreatedAt];
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 -- =============================================================================
 -- 6. Relational constraints: QualityCode FKs, interval CHECKs, TPT FKs (DAT-09 / #101)
@@ -228,6 +253,8 @@ IF COL_LENGTH('dbo.ValueMatrix', 'ValueKind_ID') IS NULL
 
 IF COL_LENGTH('dbo.ValueImage', 'ValueKind_ID') IS NULL
     ALTER TABLE [dbo].[ValueImage] ADD [ValueKind_ID] AS (CAST(4 AS INT)) PERSISTED NOT NULL;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 -- 6c. QualityCode foreign keys on Value* payload tables
@@ -299,6 +326,8 @@ IF OBJECT_ID('dbo.CK_SamplingPoint_ValidRange', 'C') IS NULL
 IF OBJECT_ID('dbo.CK_Campaign_DateRange', 'C') IS NULL
     ALTER TABLE [dbo].[Campaign] ADD CONSTRAINT [CK_Campaign_DateRange] CHECK ([CampaignStartDateTime] IS NULL OR [CampaignEndDateTime] IS NULL OR [CampaignEndDateTime] >= [CampaignStartDateTime]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 -- =============================================================================
 -- 7. Temporal pedigree and status views (DAT-03 / #102)
@@ -348,6 +377,8 @@ SELECT
 FROM channel_wiring cw
 LEFT JOIN [dbo].[Equipment] e ON e.[Equipment_ID] = cw.EquipmentID
 WHERE cw.rn = 1;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 CREATE OR ALTER VIEW [dbo].[vw_ChannelStatus] AS
@@ -401,6 +432,8 @@ FROM status_wiring sw
 LEFT JOIN [dbo].[Equipment] e ON e.[Equipment_ID] = sw.EquipmentID
 WHERE sw.rn = 1;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 CREATE OR ALTER VIEW [dbo].[vw_DeviceStatus] AS
 WITH device_wiring AS (
@@ -451,12 +484,18 @@ JOIN [dbo].[Equipment] e
      END
 WHERE dw.rn = 1;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 INSERT INTO [dbo].[SchemaVersion] ([Version], [Description])
 VALUES (N'2.10.0', N'Wave 1 canonical dictionary & schema integrity: PersonRole lookup table, Parameter.Ontology_IRI with verified IRIs, Unit SI dimension fixes, tenant-scoped OrgId unique constraints, unified SYSUTCDATETIME() defaults, QualityCode/interval/TPT relational constraints, and temporal pedigree/status views.');
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 COMMIT TRANSACTION;

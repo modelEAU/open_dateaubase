@@ -129,8 +129,9 @@ function Get-SqlCmdArgs {
         [string]$DbUser         = ''
     )
     # -N asks for encryption, which only the newer sqlcmds do by default; -C skips
-    # verifying the certificate.
-    $cmdArgs = @('-S', $ServerInstance, '-d', $DatabaseName, '-b', '-V', '1', '-N')
+    # verifying the certificate. -I turns QUOTED_IDENTIFIER on, which filtered indexes
+    # and computed columns need and the ODBC sqlcmd leaves off.
+    $cmdArgs = @('-S', $ServerInstance, '-d', $DatabaseName, '-b', '-V', '1', '-N', '-I')
     if ($env:DB_TRUST_SERVER_CERT -eq 'yes') { $cmdArgs += '-C' }
     if ($DbUser) {
         $cmdArgs += @('-U', $DbUser)   # Invoke-SqlCmdExe supplies the password

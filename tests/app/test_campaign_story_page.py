@@ -1,15 +1,17 @@
-"""Campaign Story page coverage via streamlit.testing.v1.AppTest.
+"""Campaign Report page coverage via streamlit.testing.v1.AppTest.
 
 All api_client calls and the (heavy) Explore figure builder are patched, so the
 test runs without a live API. It guards that the page assembles the overview
-into its story sections without error and surfaces the key facts.
+into its report sections without error and surfaces the key facts.
 """
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from streamlit.testing.v1 import AppTest
 
 PAGE = str(Path(__file__).parent.parent.parent / "app" / "pages" / "campaign_story.py")
@@ -54,18 +56,18 @@ _OVERVIEW = {
 }
 
 
-def _run():
+def _run(overview: dict = _OVERVIEW):
     # AppTest.from_file re-execs the page (re-running its ``from app.api_client
     # import ...`` lines), so patch the *source* modules, not the page module.
     with (
         patch("app.api_client.list_campaigns_lookup", return_value=_CAMPAIGNS),
-        patch("app.api_client.get_campaign_overview", return_value=_OVERVIEW),
+        patch("app.api_client.get_campaign_overview", return_value=overview),
         patch("app.api_client.list_channels", return_value=_CHANNELS),
         patch(
-            "app.components.explore_echarts.build_scalar_echarts_option",
-            return_value=({}, [], []),
+            "app.components.timeseries_chart.build_scalar_timeseries_payload",
+            return_value={"subtitle": "", "legend": [], "panels": []},
         ),
-        patch("streamlit_echarts.st_echarts", return_value=None),
+        patch("app.components.timeseries_chart.render_timeseries_chart", return_value=None),
     ):
         return AppTest.from_file(PAGE).run()
 
@@ -73,6 +75,22 @@ def _run():
 def test_page_renders_without_error():
     at = _run()
     assert not at.exception
+    assert at.title[0].value == "Campaign Report"
+
+
+@pytest.mark.parametrize(
+    ("starts_in", "ends_in", "status"),
+    [(30, 60, "Upcoming"), (-30, 30, "Ongoing"), (-30, 0, "Ongoing"), (-30, None, "Ongoing"), (-60, -30, "Ended")],
+)
+def test_badge_follows_the_campaign_dates(starts_in, ends_in, status):
+    def on(days):
+        return None if days is None else f"{date.today() + timedelta(days=days)}T00:00:00Z"
+
+    campaign = {**_OVERVIEW["campaign"], "start_date": on(starts_in), "end_date": on(ends_in)}
+    at = _run({**_OVERVIEW, "campaign": campaign})
+
+    header = next(m.value for m in at.markdown if "deau-hd" in m.value and "<h2>" in m.value)
+    assert status in header
 
 
 def test_plot_seeds_explore_session_state():
@@ -99,7 +117,7 @@ def test_story_surfaces_key_facts():
 
 
 def _fake_api_client():
-    """Return an httpx.Client backed by MockTransport for all Campaign Story +
+    """Return an httpx.Client backed by MockTransport for all Campaign Report +
     Explore scalar builder endpoints (no live API, no explore_* mocks)."""
     import httpx
 
@@ -214,8 +232,8 @@ def _fake_api_client():
 
 
 def test_real_builder_runs_without_missing_session_state():
-    """Regression (#91 / UX-01): running Campaign Story in a fresh session with
-    the real (unmocked) build_scalar_echarts_option and explore_data loaders
+    """Regression (#91 / UX-01): running Campaign Report in a fresh session with
+    the real (unmocked) build_scalar_timeseries_payload and explore_data loaders
     must not fail with AttributeError on explore_ctx_events."""
     with patch("app.api_client._get_client", side_effect=_fake_api_client):
         at = AppTest.from_file(PAGE).run()
@@ -270,3 +288,140 @@ def test_state_value_supports_test_doubles_and_dict():
             assert explore_data._state_value("explore_data", dict) == {"a": 2}
             assert explore_data._state_value("explore_ctx_events", dict) == {}
             assert mapping["explore_ctx_events"] == {}
+
+
+def test_guest_campaign_report_uses_only_campaign_scoped_routes():
+    """A guest renders Campaign Report using only campaign-scoped routes and never
+    touches member-only lookup/channel/timeseries routes or member-only hints."""
+    import httpx
+
+    guest_campaign = {
+        "campaign_id": 7,
+        "name": "Verdun CSO Monitoring",
+        "start_date": "2026-01-05T00:00:00",
+        "end_date": "2026-06-20T00:00:00",
+    }
+    guest_overview = {
+        **_OVERVIEW,
+        "campaign": {
+            **_OVERVIEW["campaign"],
+            "end_date": "2026-06-20T00:00:00",
+        },
+        "lab_series": [
+            {
+                "stream_id": 480 + i,
+                "name": f"COD #{i}",
+                "parameter_name": "COD",
+                "unit_name": "mg/L",
+                "value_kind_name": "Scalar",
+                "sampling_point_label": "Inlet",
+            }
+            for i in range(1, 10)
+        ],
+    }
+    seen_paths: list[str] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        seen_paths.append(path)
+        if path == "/campaigns":
+            return httpx.Response(200, json=[guest_campaign])
+        if path == "/campaigns/7/overview":
+            return httpx.Response(200, json=guest_overview)
+        if path == "/campaigns/7/channels":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "channel_id": 101,
+                        "tag_name": "PH_INLET",
+                        "display_name": "PH_INLET",
+                        "parameter_id": 1,
+                        "unit_id": 1,
+                        "value_kind_id": 1,
+                        "parameter_name": "pH",
+                        "unit_name": "pH",
+                    }
+                ],
+            )
+        if path == "/campaigns/7/channels/101/timeseries":
+            return httpx.Response(
+                200,
+                json={
+                    "channel_id": 101,
+                    "parameter": "pH",
+                    "unit": "pH",
+                    "data_shape": "Scalar",
+                    "row_count": 1,
+                    "data": [
+                        {
+                            "timestamp": "2026-01-06T00:00:00",
+                            "value": 7.1,
+                            "quality_code": 1,
+                            "observation_id": 1,
+                        }
+                    ],
+                },
+            )
+        if path.startswith("/campaigns/7/lab-series/") and path.endswith("/timeseries"):
+            sid = int(path.split("/")[4])
+            return httpx.Response(
+                200,
+                json={
+                    "analysis_series_id": sid,
+                    "name": f"COD #{sid - 480}",
+                    "parameter": "COD",
+                    "unit": "mg/L",
+                    "data_shape": "Scalar",
+                    "row_count": 1,
+                    "data": [
+                        {
+                            "timestamp": "2026-02-01T09:00:00",
+                            "value": 420.0,
+                            "quality_code": 1,
+                            "observation_id": sid,
+                        }
+                    ],
+                },
+            )
+        if path == "/quality-codes":
+            return httpx.Response(
+                200,
+                json=[{"quality_code_id": 1, "name": "Accepted", "is_usable": True}],
+            )
+        raise AssertionError(f"Unexpected member-only or unallowed route for guest: {request.method} {path}")
+
+    with (
+        patch(
+            "app.api_client._get_client",
+            side_effect=lambda: httpx.Client(transport=httpx.MockTransport(_handler), base_url="http://test"),
+        ),
+        patch("app.components.timeseries_chart.render_timeseries_chart", return_value=None) as chart_mock,
+    ):
+        at = AppTest.from_file(PAGE)
+        at.session_state["user"] = {"user_id": 9, "role": "guest", "full_name": "Gus"}
+        at.run()
+
+    assert not at.exception
+    assert at.title[0].value == "Campaign Report"
+    assert "/campaigns" in seen_paths
+    assert "/campaigns/7/overview" in seen_paths
+    assert "/campaigns/7/channels" in seen_paths
+    assert "/campaigns/7/channels/101/timeseries" in seen_paths
+    assert "/campaigns/lookup" not in seen_paths
+    assert "/channels" not in seen_paths
+    assert not any(p.startswith("/timeseries/") for p in seen_paths)
+    assert chart_mock.called
+    captions = " ".join(c.value for c in at.caption)
+    assert "Visualize Data" not in captions
+
+
+def test_guest_campaign_report_empty_state_has_no_member_hint():
+    with patch("app.api_client.list_campaigns", return_value=[]):
+        at = AppTest.from_file(PAGE)
+        at.session_state["user"] = {"user_id": 9, "role": "guest", "full_name": "Gus"}
+        at.run()
+    assert not at.exception
+    infos = " ".join(i.value for i in at.info)
+    assert "No campaigns to show." in infos
+    assert "Campaigns page" not in infos

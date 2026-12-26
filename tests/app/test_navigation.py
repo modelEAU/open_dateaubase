@@ -113,8 +113,27 @@ def test_admin_pages_are_offered_only_to_the_accounts_that_may_use_them():
 
 
 def test_a_guest_is_offered_only_their_campaigns_pages():
-    assert _files(navigation.sidebar_for("guest", False)) == {"campaign_data.py", "campaign_access.py"}
+    guest_nav = navigation.sidebar_for("guest", False)
+    assert _files(guest_nav) == {
+        "campaign_story.py",
+        "equipment_story.py",
+        "campaign_data.py",
+        "campaign_access.py",
+    }
+    assert [p.title for p in guest_nav["Campaigns"]] == [
+        "Campaign Report",
+        "Equipment Report",
+        "Campaign Data",
+        "Campaign Access",
+    ]
     assert navigation.hidden_for("guest") == ()
+
+
+def test_story_pages_are_named_reports_and_key_pages_are_registered():
+    assert navigation.page("campaign_story.py").title == "Campaign Report"
+    assert navigation.page("equipment_story.py").title == "Equipment Report"
+    assert navigation.page("sampling_locations.py").title == "Sampling Locations"
+    assert navigation.page("Audit_Log.py").title == "Audit Log"
 
 
 @pytest.mark.parametrize("action", [*STAGE_ACTIONS.values(), ALL_DONE])
@@ -124,7 +143,13 @@ def test_every_next_action_leads_to_a_registered_page(action):
 
 def test_home_links_to_the_pages_it_names():
     at, _ = _home("member")
-    assert {"Insert Sensor Data", "Sampling Locations", "Catalogue", "Visualize Data"} <= _links(at)
+    assert {
+        "Insert Sensor Data",
+        "Sampling Locations",
+        "Catalogue",
+        "Visualize Data",
+        "Campaign Report",
+    } <= _links(at)
 
 
 def test_home_opens_on_the_latest_campaign_and_loads_it_once():
@@ -152,7 +177,12 @@ def test_a_guest_sees_their_campaigns_and_no_refused_request():
     assert asked == []
     shown = " ".join(m.value for m in at.markdown)
     assert "A first campaign" in shown and "Z latest campaign" in shown
-    assert _links(at) == {"Read their measurements", "See their sampling points and channels"}
+    assert _links(at) == {
+        "Campaign Report",
+        "Equipment Report",
+        "Read their measurements",
+        "See their sampling points and channels",
+    }
 
 
 def test_a_campaign_that_fails_to_load_is_reported_beside_the_links():

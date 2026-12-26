@@ -15,7 +15,7 @@ table:
 
   columns:
     - name: Observation_ID
-      logical_type: integer
+      logical_type: biginteger
       nullable: false
       description: >
         Links this image to its Observation (channel + timestamp).

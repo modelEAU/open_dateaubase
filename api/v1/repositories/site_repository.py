@@ -11,7 +11,7 @@ def get_all_sites(conn: Connection) -> list[dict]:
         """
         SELECT s.[Site_ID], s.[Name], s.[SiteKind_ID], st.[Name] AS [SiteKindName], s.[Description],
                s.[LatitudeWGS84], s.[LongitudeWGS84],
-               s.[City], s.[Province], s.[Country]
+               s.[City], s.[Province], s.[Country], s.[Watershed_ID]
         FROM [dbo].[Site] s
         LEFT JOIN [dbo].[SiteKind] st ON s.[SiteKind_ID] = st.[SiteKind_ID]
         ORDER BY s.[Site_ID]
@@ -29,6 +29,7 @@ def get_all_sites(conn: Connection) -> list[dict]:
             "city": row[7],
             "province": row[8],
             "country": row[9],
+            "watershed_id": row[10],
         }
         for row in cursor.fetchall()
     ]
@@ -40,7 +41,7 @@ def get_site_by_id(conn: Connection, site_id: int) -> dict | None:
         """
         SELECT s.[Site_ID], s.[Name], s.[SiteKind_ID], st.[Name] AS [SiteKindName], s.[Description],
                s.[LatitudeWGS84], s.[LongitudeWGS84],
-               s.[City], s.[Province], s.[Country]
+               s.[City], s.[Province], s.[Country], s.[Watershed_ID]
         FROM [dbo].[Site] s
         LEFT JOIN [dbo].[SiteKind] st ON s.[SiteKind_ID] = st.[SiteKind_ID]
         WHERE s.[Site_ID] = ?
@@ -61,6 +62,7 @@ def get_site_by_id(conn: Connection, site_id: int) -> dict | None:
         "city": row[7],
         "province": row[8],
         "country": row[9],
+        "watershed_id": row[10],
     }
 
 

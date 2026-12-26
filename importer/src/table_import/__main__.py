@@ -2,8 +2,11 @@ import argparse
 import json
 import logging
 import sys
+from datetime import datetime
 from pathlib import Path
 
+from table_import.api_client import ConfigValidationError
+from table_import.clock import parse_instant
 from table_import.config import Config, named_paths
 from table_import.import_script import (
     main as import_main,
@@ -27,13 +30,33 @@ def _cmd_paths(args: argparse.Namespace) -> None:
     print(json.dumps(named_paths(_read_configuration(args))))
 
 
+def _instant_with_offset(text: str) -> datetime:
+    """An ISO 8601 time that states its offset (``Z`` or ``+hh:mm``), as UTC."""
+    try:
+        value = datetime.fromisoformat(text)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(f"{text!r} is not an ISO 8601 time") from error
+    if value.tzinfo is None:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} has no offset; write the time with Z or an offset such as -05:00"
+        )
+    return parse_instant(text)
+
+
 def _cmd_import(args: argparse.Namespace) -> None:
+    if args.reload_from is not None and args.reload_to is not None and args.reload_from >= args.reload_to:
+        raise SystemExit("error: --reload-from must be earlier than --reload-to")
     configuration = _read_configuration(args)
     if args.min_timestamp is not None:
         configuration.api_config.min_timestamp = args.min_timestamp
     if args.api_url is not None:
         configuration.api_config.api_url = args.api_url
-    import_main(configuration, dry_run=args.dry_run)
+    import_main(
+        configuration,
+        dry_run=args.dry_run,
+        reload_from=args.reload_from,
+        reload_to=args.reload_to,
+    )
 
 
 def _cmd_l5x(args: argparse.Namespace) -> None:
@@ -82,6 +105,12 @@ def cli() -> None:
                                "without reading the data or writing anything")
     p_import.add_argument("--min-timestamp", metavar="ISO8601", default=None,
                           help="Earliest timestamp to import (overrides config api_config.min_timestamp)")
+    p_import.add_argument("--reload-from", metavar="ISO8601", type=_instant_with_offset, default=None,
+                          help="Load the period again: send every row at or after this time (with Z or an "
+                               "offset), whatever is stored. Rows already stored are kept as they are")
+    p_import.add_argument("--reload-to", metavar="ISO8601", type=_instant_with_offset, default=None,
+                          help="End of the period to load again (with Z or an offset); "
+                               "rows before this time are sent. Without --reload-from, the period has no start")
 
     # ---- paths subcommand ----
     p_paths = sub.add_parser("paths", help="Print, as JSON, the files and folders a configuration names")
@@ -123,6 +152,10 @@ def cli() -> None:
             sys.exit(1)
     except SystemExit:
         raise  # argparse / explicit exits already carry their own code
+    except ConfigValidationError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        logger.error("configuration error: %s", exc)
+        sys.exit(1)
     except Exception:
         # Leave one structured error record (with traceback) and exit non-zero
         # so a failed scheduled run is visible in OpenObserve, not silent.

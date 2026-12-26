@@ -220,32 +220,42 @@ def save_lab_image(
     image_bytes: bytes,
     *,
     lab_experiment_id: int,
-    replicate: int,
+    lab_analysis_id: int,
     timestamp: datetime,
     file_ext: str,
 ) -> str:
-    """Write a lab image under ``upload_base_dir`` and return its relative storage path."""
+    """Write a lab image under ``upload_base_dir`` and return its relative storage path.
+
+    The path names the analysis the image belongs to, so no two images share
+    one, and a file already there is never overwritten.
+    """
     if file_ext not in ALLOWED_IMAGE_EXTENSIONS:
         raise ValidationError(f"Disallowed image extension {file_ext!r}.")
     ts_safe = timestamp.isoformat().replace(":", "-")
-    rel_path = f"lab_images/{lab_experiment_id}/{replicate}_{ts_safe}.{file_ext}"
+    rel_path = f"lab_images/{lab_experiment_id}/{lab_analysis_id}_{ts_safe}.{file_ext}"
     abs_path = resolve_safe_upload_path(Path(settings.upload_base_dir), rel_path)
-    write_upload_bytes(abs_path, image_bytes)
+    abs_path.parent.mkdir(parents=True, exist_ok=True)
+    handle = abs_path.open("xb")
+    try:
+        with handle:
+            handle.write(image_bytes)
+    except BaseException:
+        # "xb" created the file, so what is there is this write's partial
+        # copy; a file that already existed failed the open above instead.
+        abs_path.unlink(missing_ok=True)
+        raise
     return rel_path
 
 
-def save_sensor_image(
-    image_bytes: bytes,
-    *,
-    channel_id: int,
-    timestamp: datetime,
-    file_ext: str,
-) -> str:
-    """Write a sensor image under ``upload_dir`` and return its relative storage path."""
+def sensor_image_path(*, channel_id: int, timestamp: datetime, file_ext: str) -> str:
+    """The relative storage path of the image of a channel at an instant."""
     if file_ext not in ALLOWED_IMAGE_EXTENSIONS:
         raise ValidationError(f"Disallowed image extension {file_ext!r}.")
     ts_safe = timestamp.isoformat().replace(":", "-")
-    sub_path = f"{channel_id}/{ts_safe}.{file_ext}"
-    abs_path = resolve_safe_upload_path(Path(settings.upload_dir), sub_path)
+    return f"images/{channel_id}/{ts_safe}.{file_ext}"
+
+
+def save_sensor_image(image_bytes: bytes, rel_path: str) -> None:
+    """Write a sensor image under ``upload_dir`` at a path ``sensor_image_path`` gave."""
+    abs_path = resolve_safe_upload_path(Path(settings.upload_dir), rel_path.removeprefix("images/"))
     write_upload_bytes(abs_path, image_bytes)
-    return f"images/{sub_path}"

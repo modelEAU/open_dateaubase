@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Discriminator, Field, model_validator
+from pydantic import BaseModel, Discriminator, Field, StrictInt, StrictStr, WithJsonSchema, model_validator
+
+# Accepts a lookup name (string), or a legacy integer ID that is resolved with a
+# deprecation warning at runtime. The schema only advertises names.
+NameOrLegacyId = Annotated[StrictStr | StrictInt, WithJsonSchema({"type": "string"})]
 
 
 # ---------------------------------------------------------------------------
@@ -12,16 +16,16 @@ from pydantic import BaseModel, Discriminator, Field, model_validator
 
 
 class StatusMap(BaseModel):
-    """Maps a file's status column values to API quality codes.
+    """Maps a file's status column values to quality codes by name.
 
-    - ``map``: status string → quality code integer (or None for good data).
+    - ``map``: status string -> quality code name (or None for good data).
     - ``default_quality_code``: applied to status values not listed in ``map``.
       If None, unmapped rows are skipped with a warning.
     """
 
     column: str
-    map: dict[str, int | None]
-    default_quality_code: int | None = None
+    map: dict[str, NameOrLegacyId | None]
+    default_quality_code: NameOrLegacyId | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -84,8 +88,25 @@ class BaseVariable(BaseModel):
     destination_unit_name: str    # human label for DB unit (aids config authoring)
     conversion_factor: float = 1.0
     signal_port_type: str = "value"
-    data_provenance_id: int = 1
+    data_provenance: NameOrLegacyId = "Sensor"
     filename_contains: str | None = None  # optional substring filter on filenames in directory_path
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_legacy_data_provenance_id(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "data_provenance_id" in data:
+            if "data_provenance" in data:
+                raise ValueError(
+                    "Specify 'data_provenance' by name, not both 'data_provenance' and 'data_provenance_id'."
+                )
+            raw = data["data_provenance_id"]
+            if isinstance(raw, bool) or not isinstance(raw, int):
+                raise ValueError(
+                    "Legacy 'data_provenance_id' must be an integer; use 'data_provenance' by name instead."
+                )
+            data = {k: v for k, v in data.items() if k != "data_provenance_id"}
+            data["data_provenance"] = raw
+        return data
 
 
 # ---------------------------------------------------------------------------
@@ -322,6 +343,7 @@ class PilEAUteSCADAStructure(BaseModel):
 
 class PilEAUteSCADAConfig(BaseModel):
     name: str
+    mode: Literal["tagged"] = "tagged"
     das_name: str
     signal_interface_name: str
     scada_structure: PilEAUteSCADAStructure

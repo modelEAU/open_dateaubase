@@ -48,7 +48,7 @@ WHERE vb.[ValueBinningAxis_ID] IS NULL
 
 | Column | SQL Type | Source Field | Description |
 |--------|----------|--------------|-------------|
-| Observation_ID | INT | `Observation_ID` | Observation the value belongs to |
+| Observation_ID | BIGINT | `Observation_ID` | Observation the value belongs to |
 | AxisRole | INT | `AxisRole` | 0 for a vector value's bin or a matrix value's row bin; 1 for a matrix value's column bin |
 | ValueBin_ID | INT | `ValueBin_ID` | The bin the value names |
 | BinAxis_ID | INT | `BinAxis_ID` | Axis the bin lies on |

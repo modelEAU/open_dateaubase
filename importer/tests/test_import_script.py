@@ -8,30 +8,11 @@ import pandas as pd
 from table_import import config
 from table_import.import_script import (
     _ingest_vector_source,
+    _Run,
     build_api_payload,
     ingest_via_api,
-    unix_seconds_to_iso,
 )
 from table_import.tables import ValueTable
-
-
-# ---------------------------------------------------------------------------
-# unix_seconds_to_iso
-# ---------------------------------------------------------------------------
-
-
-def test_unix_seconds_to_iso_known_value():
-    # 2024-01-15 10:30:00 UTC
-    unix_ts = datetime(2024, 1, 15, 10, 30, 0, tzinfo=timezone.utc).timestamp()
-    iso = unix_seconds_to_iso(unix_ts)
-    assert "2024-01-15" in iso
-    assert "10:30:00" in iso
-    assert "+00:00" in iso or "Z" in iso.upper()
-
-
-def test_unix_seconds_to_iso_epoch():
-    iso = unix_seconds_to_iso(0.0)
-    assert "1970-01-01" in iso
 
 
 # ---------------------------------------------------------------------------
@@ -39,45 +20,50 @@ def test_unix_seconds_to_iso_epoch():
 # ---------------------------------------------------------------------------
 
 
-def _make_df(timestamps: list[float], values: list[float]) -> ValueTable:
+def _make_df(timestamps: list[str], values: list[float]) -> ValueTable:
     """Create a minimal ValueTable with Timestamp, Value, and QualityCode columns."""
-    df = pd.DataFrame({"Timestamp": timestamps, "Value": values, "QualityCode": None})
+    df = pd.DataFrame(
+        {"Timestamp": pd.to_datetime(timestamps, utc=True), "Value": values, "QualityCode": None}
+    )
     return ValueTable(df)
 
 
-def test_build_api_payload_filters_by_watermark():
-    df = _make_df([100.0, 200.0, 300.0], [1.0, 2.0, 3.0])
-    payload = build_api_payload(df, last_unix_ts=150.0, min_unix_ts=None, conversion_factor=1.0)
-    assert len(payload) == 2
-    assert payload[0]["value"] == 2.0
-    assert payload[1]["value"] == 3.0
-
-
-def test_build_api_payload_filters_by_min_timestamp():
-    df = _make_df([100.0, 200.0, 300.0], [1.0, 2.0, 3.0])
-    payload = build_api_payload(df, last_unix_ts=0.0, min_unix_ts=150.0, conversion_factor=1.0)
-    assert len(payload) == 2
-    assert payload[0]["value"] == 2.0
-
-
 def test_build_api_payload_applies_conversion_factor():
-    df = _make_df([100.0, 200.0], [1.0, 2.0])
-    payload = build_api_payload(df, last_unix_ts=0.0, min_unix_ts=None, conversion_factor=0.001)
+    df = _make_df(["2024-01-01T00:00:00Z", "2024-01-01T00:01:00Z"], [1.0, 2.0])
+    payload = build_api_payload(df, conversion_factor=0.001)
     assert abs(payload[0]["value"] - 0.001) < 1e-9
     assert abs(payload[1]["value"] - 0.002) < 1e-9
 
 
-def test_build_api_payload_empty_when_all_filtered():
-    df = _make_df([100.0, 200.0], [1.0, 2.0])
-    payload = build_api_payload(df, last_unix_ts=500.0, min_unix_ts=None, conversion_factor=1.0)
-    assert payload == []
+def test_build_api_payload_sends_oldest_first_and_leaves_out_blank_values():
+    df = _make_df(
+        ["2024-01-01T00:02:00Z", "2024-01-01T00:00:00Z", "2024-01-01T00:01:00Z"], [3.0, 1.0, float("nan")]
+    )
+    payload = build_api_payload(df, conversion_factor=1.0)
+    assert [(p["timestamp"], p["value"]) for p in payload] == [
+        ("2024-01-01T00:00:00+00:00", 1.0),
+        ("2024-01-01T00:02:00+00:00", 3.0),
+    ]
 
 
-def test_build_api_payload_timestamp_is_iso_string():
-    df = _make_df([0.0], [5.0])
-    payload = build_api_payload(df, last_unix_ts=-1.0, min_unix_ts=None, conversion_factor=1.0)
-    assert isinstance(payload[0]["timestamp"], str)
-    datetime.fromisoformat(payload[0]["timestamp"])
+def test_build_api_payload_keeps_a_real_zero():
+    df = _make_df(["2024-01-01T00:00:00Z"], [0.0])
+    assert [p["value"] for p in build_api_payload(df, conversion_factor=1.0)] == [0.0]
+
+
+def test_build_api_payload_sends_a_missing_quality_code_as_none():
+    df = pd.DataFrame(
+        {"Timestamp": pd.to_datetime(["2024-01-01T00:00:00Z", "2024-01-01T00:01:00Z"], utc=True),
+         "Value": [1.0, 2.0], "QualityCode": [None, 2]}
+    )
+    payload = build_api_payload(ValueTable(df), conversion_factor=1.0)
+    assert [p["quality_code"] for p in payload] == [None, 2]
+
+
+def test_build_api_payload_timestamp_is_an_iso_string_with_its_zone():
+    df = _make_df(["1970-01-01T00:00:00Z"], [5.0])
+    payload = build_api_payload(df, conversion_factor=1.0)
+    assert datetime.fromisoformat(payload[0]["timestamp"]).utcoffset() == timezone.utc.utcoffset(None)
 
 
 # ---------------------------------------------------------------------------
@@ -166,10 +152,11 @@ def test_a_vector_source_sends_its_parent_tag(tmp_path):
         }],
     })
     client = MagicMock()
+    client.resolve_data_provenance.return_value = (1, None)
     client.resolve_binning_axis.return_value = (5, False, [])
     client.resolve_channel.return_value = (42, [])
     client.get_last_timestamp.return_value = None
 
-    _ingest_vector_source(client, source, None, False)
+    _ingest_vector_source(client, source, _Run())
 
     assert client.resolve_channel.call_args.kwargs["parent_tag"] == "ABS"

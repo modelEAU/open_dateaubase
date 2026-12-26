@@ -27,8 +27,31 @@ def _same_name(a: str | None, b: str) -> bool:
     return a is not None and a.strip().lower() == b.strip().lower()
 
 
+def _match_by_name(
+    rows: list[dict[str, Any]],
+    value: str,
+    *,
+    kind: str,
+    valid_names: str,
+) -> dict[str, Any]:
+    """Match a single lookup row by trimmed name, ignoring case unless ambiguous."""
+    matches = [r for r in rows if _same_name(r["name"], value)]
+    if not matches:
+        raise ConfigValidationError(f"Unknown {kind} {value!r}. Valid names: {valid_names}.")
+    if len(matches) > 1:
+        exact = [r for r in matches if r["name"] == value.strip()]
+        if len(exact) == 1:
+            return exact[0]
+        matched_names = ", ".join(repr(r["name"]) for r in matches)
+        raise ConfigValidationError(
+            f"Ambiguous {kind} {value!r} matches multiple entries ({matched_names}). "
+            f"Valid names: {valid_names}."
+        )
+    return matches[0]
+
+
 class ConfigValidationError(Exception):
-    """Raised when a config (parameter, unit) pair is not in ParameterHasUnit."""
+    """Raised when an import configuration does not match what the API accepts."""
 
 
 class ApiError(Exception):
@@ -49,6 +72,8 @@ class DateaubaseClient:
         v1_base = self._base if self._base.endswith("/api/v1") else f"{self._base}/api/v1"
         self._v1_base = v1_base
         self._client = SharedDateaubaseClient(v1_base, token=token, timeout=timeout)
+        self._data_provenance_cache: list[dict[str, Any]] | None = None
+        self._quality_codes_cache: list[dict[str, Any]] | None = None
 
     def close(self) -> None:
         self._client.close()
@@ -606,8 +631,70 @@ class DateaubaseClient:
         return payload["channel_id"]
 
     # ------------------------------------------------------------------
-    # Config validation
+    # Config validation & name-to-ID lookups
     # ------------------------------------------------------------------
+
+    def list_data_provenance(self) -> list[dict[str, Any]]:
+        """GET /api/v1/ingest/lookup/data-provenance (cached per client)."""
+        if self._data_provenance_cache is None:
+            self._data_provenance_cache = self._get(
+                "/ingest/lookup/data-provenance", self._client.lookups.data_provenance
+            )
+        return self._data_provenance_cache
+
+    def list_quality_codes(self) -> list[dict[str, Any]]:
+        """GET /api/v1/quality-codes (cached per client)."""
+        if self._quality_codes_cache is None:
+            self._quality_codes_cache = self._get(
+                "/quality-codes", self._client.lookups.quality_codes
+            )
+        return self._quality_codes_cache
+
+    def resolve_data_provenance(self, value: str | int) -> tuple[int, str | None]:
+        """Resolve a provenance name (or legacy numeric ID) to ``(id, deprecation_warning)``."""
+        rows = self.list_data_provenance()
+        valid_names = ", ".join(r["name"] for r in rows) or "(none)"
+        if isinstance(value, bool):
+            raise ConfigValidationError(
+                f"Invalid data provenance {value!r}. Valid names: {valid_names}."
+            )
+        if isinstance(value, int):
+            match = next((r for r in rows if r["data_provenance_kind_id"] == value), None)
+            if match is None:
+                raise ConfigValidationError(
+                    f"Unknown data provenance id {value}. Valid names: {valid_names}."
+                )
+            name = match["name"]
+            return (
+                int(match["data_provenance_kind_id"]),
+                f"numeric data provenance {value} is deprecated; use 'data_provenance: {name}' instead",
+            )
+        match = _match_by_name(rows, value, kind="data provenance", valid_names=valid_names)
+        return int(match["data_provenance_kind_id"]), None
+
+    def resolve_quality_code(self, value: str | int | None) -> tuple[int | None, str | None]:
+        """Resolve a quality code name (or legacy numeric ID) to ``(id, deprecation_warning)``."""
+        if value is None:
+            return None, None
+        rows = self.list_quality_codes()
+        valid_names = ", ".join(r["name"] for r in rows) or "(none)"
+        if isinstance(value, bool):
+            raise ConfigValidationError(
+                f"Invalid quality code {value!r}. Valid names: {valid_names}."
+            )
+        if isinstance(value, int):
+            match = next((r for r in rows if r["quality_code_id"] == value), None)
+            if match is None:
+                raise ConfigValidationError(
+                    f"Unknown quality code id {value}. Valid names: {valid_names}."
+                )
+            name = match["name"]
+            return (
+                int(match["quality_code_id"]),
+                f"numeric quality code {value} is deprecated; use '{name}' instead",
+            )
+        match = _match_by_name(rows, value, kind="quality code", valid_names=valid_names)
+        return int(match["quality_code_id"]), None
 
     def validate_parameter_unit_pair(self, *, parameter_name: str, unit_name: str) -> None:
         """Raise ConfigValidationError if unit_name is not valid for parameter_name."""

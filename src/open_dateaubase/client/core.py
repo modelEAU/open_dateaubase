@@ -95,6 +95,9 @@ class OrgResource(_Resource):
     def list_members(self) -> list[dict[str, Any]]:
         return self._request("GET", "/org/members")
 
+    def list_members_lookup(self) -> list[dict[str, Any]]:
+        return self._request("GET", "/org/members/lookup")
+
     def set_member_role(self, user_id: int, role: str) -> dict[str, Any]:
         return self._request("PATCH", f"/org/members/{user_id}", json={"role": role})
 

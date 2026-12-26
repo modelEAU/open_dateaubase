@@ -205,6 +205,7 @@ def _patch_fs_lookups(stack: ExitStack) -> None:
         patch(f"{AC}.list_units_lookup", return_value=[{"unit_id": 1, "unit": "pH"}])
     )
     stack.enter_context(patch(f"{AC}.list_das_kinds", return_value=[]))
+    stack.enter_context(patch(f"{AC}.list_data_provenance_lookup", return_value=[]))
     stack.enter_context(patch(f"{AC}.list_parameter_units", return_value=[]))
 
 
@@ -257,6 +258,7 @@ def test_field_system_wizard_equipment_identifier_required_and_model_defaults_to
 
 
 def _patch_cmp_lookups(stack: ExitStack, *, kinds=None, sites=None, equip=None) -> None:
+    stack.enter_context(patch(f"{AC}.set_campaign_sampling_point"))
     stack.enter_context(
         patch(
             f"{AC}.list_campaign_kinds",
@@ -465,7 +467,7 @@ def test_site_wizard_api_errors_use_problems_explain():
         at.button(key="site_wiz_next_3").click().run()
 
     assert not at.exception
-    assert at.session_state["site_wiz_step"] == 4
+    assert at.session_state["site_wiz_step"] == 3  # the summary is reached only when everything is created
     errs = [e.value for e in at.error]
     assert any("Nothing was created" in e and "name" in e for e in errs)
     assert not any("'loc'" in e for e in errs)

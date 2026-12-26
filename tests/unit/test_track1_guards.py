@@ -25,7 +25,6 @@ _USE_CONTAINER_WIDTH_ALLOWED_CALLS = frozenset({"st_folium"})
 # Remaining raw-ID number inputs explicitly tracked for later tracks or tenant
 # privacy (cross-org IDs cannot be enumerated).
 _RAW_ID_NUMBER_INPUT_ALLOWLIST: dict[str, set[str]] = {
-    "app/pages/campaign_access.py": {"User ID"},  # Wave 4 Track 4 (F21)
     "app/pages/datasets.py": {"Organization ID"},  # cross-tenant share (confirmed via dialog)
 }
 

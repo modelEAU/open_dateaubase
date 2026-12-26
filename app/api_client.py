@@ -311,7 +311,7 @@ def get_equipment(equipment_id: int) -> dict:
 
 
 def get_equipment_story(equipment_id: int) -> dict:
-    """Read-only Equipment Story aggregate."""
+    """Read-only Equipment Report aggregate."""
     return _api.equipment.story(equipment_id)
 
 
@@ -401,7 +401,7 @@ def list_campaign_deployments(campaign_id: int) -> list[dict]:
 
 
 def get_campaign_overview(campaign_id: int) -> dict:
-    """Read-only Campaign Story aggregate."""
+    """Read-only Campaign Report aggregate."""
     return _api.campaigns.get_overview(campaign_id)
 
 
@@ -467,6 +467,13 @@ def delete_channel(channel_id: int) -> None:
 def list_equipment_lookup() -> list[dict]:
     """Return equipment list for dropdowns."""
     return _api.equipment.lookup()
+
+
+def list_sensors_by_last_calibration(
+    site_id: int | None = None, campaign_id: int | None = None
+) -> dict:
+    """Sensors in use with their last calibration, longest without one first, and the count left out."""
+    return _api.equipment.list_last_calibrations(site_id=site_id, campaign_id=campaign_id)
 
 
 @_cached_lookup
@@ -874,6 +881,11 @@ def ingest_lab(data: dict) -> dict:
     return _api.ingest.lab(data)
 
 
+def ingest_lab_session(data: dict, image_files: list[tuple[str, bytes]]) -> dict:
+    """POST /ingest/lab-session: a lab session with its pictures, recorded whole."""
+    return _api.ingest.lab_session(data, image_files)
+
+
 def ingest_lab_image(
     name: str,
     experiment_datetime: str,
@@ -1069,6 +1081,23 @@ def rewire_equipment(equipment_id: int, data: dict) -> dict:
 
 def relocate_equipment(equipment_id: int, data: dict) -> dict:
     return _api.equipment.relocate(equipment_id, data)
+
+
+def preview_rewire(
+    equipment_id: int,
+    signal_interface_id: int,
+    valid_from: str,
+    signal_interface_port_id: int | None = None,
+) -> dict:
+    """The stored readings a rewire would hand over or take, per channel."""
+    return _api.equipment.rewire_preview(
+        equipment_id, signal_interface_id, valid_from, signal_interface_port_id
+    )
+
+
+def preview_relocate(equipment_id: int, sampling_point_id: int, valid_from: str) -> dict:
+    """The stored readings a move would put in another place, per channel."""
+    return _api.equipment.relocate_preview(equipment_id, sampling_point_id, valid_from)
 
 
 def get_wiring_at_time(equipment_id: int, at: str) -> dict:
@@ -1637,6 +1666,10 @@ def list_org_members() -> list[dict]:
     return _api.org.list_members()
 
 
+def list_org_members_lookup() -> list[dict]:
+    return _api.org.list_members_lookup()
+
+
 def set_member_role(user_id: int, role: str) -> dict:
     return _api.org.set_member_role(user_id, role)
 
@@ -1723,14 +1756,22 @@ def get_campaign_channel_timeseries(
 
 
 def list_campaign_lab_series(campaign_id: int) -> list[dict]:
-    """The lab series holding measurements made for the campaign."""
+    """The lab series the campaign is linked to, and those measured for it."""
     return _api.campaigns.list_lab_series(campaign_id)
+
+
+def add_campaign_lab_series(campaign_id: int, analysis_series_id: int) -> None:
+    _api.campaigns.add_lab_series(campaign_id, analysis_series_id)
+
+
+def remove_campaign_lab_series(campaign_id: int, analysis_series_id: int) -> None:
+    _api.campaigns.remove_lab_series(campaign_id, analysis_series_id)
 
 
 def get_campaign_lab_series_timeseries(
     campaign_id: int, analysis_series_id: int, start: str | None = None, end: str | None = None
 ) -> dict:
-    """A lab series' measurements made for the campaign, inside its dates."""
+    """The part of a lab series that is the campaign's, inside its dates."""
     return _api.campaigns.get_lab_series_timeseries(campaign_id, analysis_series_id, start=start, end=end)
 
 
@@ -1742,8 +1783,21 @@ def get_campaign_image_file(campaign_id: int, observation_id: int) -> bytes:
     return _api.campaigns.get_image_file(campaign_id, observation_id)
 
 
+def set_campaign_sampling_point(campaign_id: int, sampling_point_id: int) -> None:
+    _api.campaigns.set_sampling_point(campaign_id, sampling_point_id)
+
+
 def list_campaign_sampling_points(campaign_id: int) -> list[dict]:
     return _api.campaigns.list_sampling_points(campaign_id)
+
+
+def list_campaign_equipment(campaign_id: int) -> list[dict]:
+    return _api.campaigns.list_equipment(campaign_id)
+
+
+def get_campaign_equipment_report(campaign_id: int, equipment_id: int) -> dict:
+    """Read-only, campaign-scoped Equipment Report aggregate."""
+    return _api.campaigns.get_equipment_report(campaign_id, equipment_id)
 
 
 # ---------------------------------------------------------------------------
@@ -1829,6 +1883,13 @@ def list_lab_panels(campaign_id: int | None = None) -> list[dict]:
 def get_lab_panel(template_id: int) -> dict:
     """Return template with its series list."""
     return _api.lab.get_panel(template_id)
+
+
+def list_lab_panel_sessions(
+    template_id: int, *, limit: int = 20, offset: int = 0
+) -> dict:
+    """Return a page of sessions recorded for one lab panel, newest first."""
+    return _api.lab.list_panel_sessions(template_id, limit=limit, offset=offset)
 
 
 def create_lab_panel(data: dict) -> dict:
@@ -1959,3 +2020,85 @@ def get_channel_calibration_history(
 ) -> dict:
     """Calibration, cleaning and validation history of a channel."""
     return _api.calibration.get_channel_history(channel_id, start=start, end=end)
+
+
+# ---------------------------------------------------------------------------
+# Import Recipes & Campaign Workbooks (Wave 4 Track 3)
+# ---------------------------------------------------------------------------
+
+
+def list_import_recipes(
+    *, target_kind: str | None = None, visibility: str | None = None
+) -> list[dict]:
+    """List portable import recipes visible to the caller's organization."""
+    return _api.import_recipes.list(target_kind=target_kind, visibility=visibility)
+
+
+def get_import_recipe(recipe_id: int) -> dict:
+    """Return a single visible import recipe."""
+    return _api.import_recipes.get(recipe_id)
+
+
+def create_import_recipe(data: dict) -> dict:
+    """Create a portable import recipe."""
+    return _api.import_recipes.create(data)
+
+
+def update_import_recipe(recipe_id: int, data: dict) -> dict:
+    """Update an owned import recipe."""
+    return _api.import_recipes.update(recipe_id, data)
+
+
+def delete_import_recipe(recipe_id: int) -> None:
+    """Delete an owned import recipe."""
+    return _api.import_recipes.delete(recipe_id)
+
+
+def share_import_recipe(recipe_id: int, org_id: int) -> dict:
+    """Share a portable import recipe read-only with another organization."""
+    return _api.import_recipes.share(recipe_id, org_id)
+
+
+def unshare_import_recipe(recipe_id: int, org_id: int) -> None:
+    """Revoke an organization's access to a shared import recipe."""
+    return _api.import_recipes.unshare(recipe_id, org_id)
+
+
+def export_import_recipe(recipe_id: int) -> dict:
+    """Export a stripped portable recipe JSON (zero org/entity IDs)."""
+    return _api.import_recipes.export_json(recipe_id)
+
+
+def import_recipe_from_json(data: dict) -> dict:
+    """Import a portable recipe JSON envelope into the current organization."""
+    return _api.import_recipes.import_json(data)
+
+
+def list_campaign_workbooks(campaign_id: int) -> list[dict]:
+    """List all workbooks owned by a campaign."""
+    return _api.campaign_workbooks.list(campaign_id)
+
+
+def get_campaign_workbook(campaign_id: int, workbook_id: int) -> dict:
+    """Return a single campaign workbook."""
+    return _api.campaign_workbooks.get(campaign_id, workbook_id)
+
+
+def create_campaign_workbook(campaign_id: int, data: dict) -> dict:
+    """Create a campaign workbook (optionally instantiated from a portable recipe)."""
+    return _api.campaign_workbooks.create(campaign_id, data)
+
+
+def update_campaign_workbook(campaign_id: int, workbook_id: int, data: dict) -> dict:
+    """Update a campaign workbook's structure, bindings, or metadata."""
+    return _api.campaign_workbooks.update(campaign_id, workbook_id, data)
+
+
+def record_workbook_commits(campaign_id: int, workbook_id: int, data: dict) -> dict:
+    """Merge committed row hashes into a campaign workbook's sync ledger."""
+    return _api.campaign_workbooks.record_commits(campaign_id, workbook_id, data)
+
+
+def delete_campaign_workbook(campaign_id: int, workbook_id: int) -> None:
+    """Delete a campaign workbook."""
+    return _api.campaign_workbooks.delete(campaign_id, workbook_id)

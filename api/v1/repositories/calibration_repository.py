@@ -11,6 +11,8 @@ from ..calibration_constants import READING_KINDS
 from ..errors import ConflictError
 from ..vocabulary import (
     PROCEDURE_MANUFACTURER_CERTIFICATE,
+    EQUIPMENT_KIND_ONLINE_SENSOR,
+    EVENT_KIND_CALIBRATION,
     SAMPLE_COLLECTION_KIND_IN_SITU,
     SAMPLE_KIND_FIELD,
     SAMPLE_KIND_MASTER_STANDARD,
@@ -49,6 +51,28 @@ def get_equipment_channel_ids(
         equipment_id,
         at_naive,
         at_naive,
+    )
+    return {row[0] for row in cursor.fetchall()}
+
+
+def get_channel_ids_on_wiring(
+    conn: Connection, signal_interface_id: int, signal_interface_port_id: int | None
+) -> set[int]:
+    """Channels an equipment wired to this interface and port is matched with.
+
+    The same match as :func:`get_equipment_channel_ids`, for a wiring that is
+    not stored yet: the interface's channels that have no port, or the port.
+    """
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT c.[Stream_ID]
+        FROM [dbo].[vw_ChannelResolved] c
+        WHERE c.[SignalInterface_ID] = ?
+          AND (c.[SignalInterfacePort_ID] IS NULL OR c.[SignalInterfacePort_ID] = ?)
+        """,
+        signal_interface_id,
+        signal_interface_port_id,
     )
     return {row[0] for row in cursor.fetchall()}
 
@@ -786,3 +810,218 @@ def get_channel_calibration_history(
         "unit_name": channel[1],
         "events": list(events.values()),
     }
+
+
+# ---------------------------------------------------------------------------
+# Sensors by last calibration
+# ---------------------------------------------------------------------------
+
+# The wiring that applies to a channel at a moment: the equipment wired to the
+# channel's signal interface then, on the channel's port when it has one there.
+# ``{moment}``, ``{channel}``, ``{org}`` and ``{partition}`` name the SQL the
+# caller supplies. Each row says whether the channel had a port and how many
+# equipment matched, so ``_SOLE_EQUIPMENT`` can tell a channel tied to one
+# sensor from one shared by several (the rule of ``vw_ChannelEquipmentAtTime``).
+_WIRED_AT = """
+    JOIN [dbo].[Channel] c ON c.[Stream_ID] = {channel} AND c.[OrgId] = {org}
+    LEFT JOIN [dbo].[ChannelPortHistory] cph
+        ON cph.[Channel_ID] = c.[Stream_ID] AND cph.[OrgId] = {org}
+       AND cph.[ValidFrom] <= {moment}
+       AND (cph.[ValidTo] IS NULL OR cph.[ValidTo] > {moment})
+    JOIN [dbo].[EquipmentWiringHistory] w
+        ON w.[SignalInterface_ID] = c.[SignalInterface_ID] AND w.[OrgId] = {org}
+       AND w.[ValidFrom] <= {moment}
+       AND (w.[ValidTo] IS NULL OR w.[ValidTo] > {moment})
+       AND (
+            w.[SignalInterfacePort_ID] = cph.[SignalInterfacePort_ID]
+            OR (w.[SignalInterfacePort_ID] IS NULL AND cph.[SignalInterfacePort_ID] IS NULL)
+            OR cph.[SignalInterfacePort_ID] IS NULL
+           )
+"""
+_WIRED_COLUMNS = """
+    w.[Equipment_ID],
+    CASE WHEN cph.[SignalInterfacePort_ID] IS NULL THEN 0 ELSE 1 END AS [HasPort],
+    COUNT(*) OVER (PARTITION BY {partition}) AS [Sharing]
+"""
+# A channel counts for its equipment when it has a port, or when only one
+# equipment is wired to its interface; otherwise it counts for none.
+_SOLE_EQUIPMENT = "[HasPort] = 1 OR [Sharing] = 1"
+
+# Calibration events that have begun by a moment, each paired with the
+# equipment it counts for: one recorded on the equipment itself, or one recorded
+# on a channel, which counts for the equipment wired to that channel when the
+# event took place. An event has one target, so no event appears twice.
+# Parameters: kind, moment.
+_CALIBRATIONS = f"""
+    [channel_calibration] AS (
+        SELECT e.[Event_ID], e.[EventDateTimeStart] AS [At], e.[PerformedByPerson_ID],
+               e.[Channel_ID], {_WIRED_COLUMNS.format(partition="e.[Event_ID]")}
+        FROM [dbo].[Event] e
+        {_WIRED_AT.format(
+            channel="e.[Channel_ID]", org="e.[OrgId]", moment="e.[EventDateTimeStart]"
+        )}
+        WHERE e.[EventKind_ID] = ? AND e.[EventDateTimeStart] <= ?
+    ),
+    [cal] AS (
+        SELECT e.[Event_ID], e.[EventDateTimeStart] AS [At], e.[PerformedByPerson_ID],
+               e.[Channel_ID], e.[Equipment_ID]
+        FROM [dbo].[Event] e
+        WHERE e.[Equipment_ID] IS NOT NULL AND e.[EventKind_ID] = ? AND e.[EventDateTimeStart] <= ?
+        UNION ALL
+        SELECT [Event_ID], [At], [PerformedByPerson_ID], [Channel_ID], [Equipment_ID]
+        FROM [channel_calibration]
+        WHERE {_SOLE_EQUIPMENT}
+    ),
+    [shared] AS (
+        SELECT [Equipment_ID], MAX([At]) AS [At]
+        FROM [channel_calibration]
+        WHERE NOT ({_SOLE_EQUIPMENT})
+        GROUP BY [Equipment_ID]
+    ),
+    [latest] AS (
+        SELECT [Equipment_ID], [Event_ID], [At], [PerformedByPerson_ID], [Channel_ID],
+               ROW_NUMBER() OVER (
+                   PARTITION BY [Equipment_ID] ORDER BY [At] DESC, [Event_ID] DESC
+               ) AS [Rank]
+        FROM [cal]
+    )
+"""
+
+# Equipment wired now to a channel the campaign uses. Parameters: moment (four
+# times), campaign.
+_CAMPAIGN_WIRED = f"""
+    [campaign_wired] AS (
+        SELECT {_WIRED_COLUMNS.format(partition="cs.[Stream_ID]")}
+        FROM [dbo].[CampaignStream] cs
+        {_WIRED_AT.format(channel="cs.[Stream_ID]", org="cs.[OrgId]", moment="?")}
+        WHERE cs.[Campaign_ID] = ?
+    )
+"""
+
+# Parameters: campaign (three times).
+_IN_CAMPAIGN = f"""
+    (
+        EXISTS (SELECT 1 FROM [dbo].[CampaignEquipment] ce
+                WHERE ce.[Equipment_ID] = eq.[Equipment_ID] AND ce.[Campaign_ID] = ?)
+        OR EXISTS (SELECT 1 FROM [dbo].[CampaignSamplingLocation] csl
+                   WHERE csl.[SamplingPoint_ID] = loc.[SamplingPoint_ID] AND csl.[Campaign_ID] = ?)
+        OR loc.[Campaign_ID] = ?
+        OR EXISTS (SELECT 1 FROM [campaign_wired] cw
+                   WHERE cw.[Equipment_ID] = eq.[Equipment_ID] AND ({_SOLE_EQUIPMENT.replace("[", "cw.[")}))
+    )
+"""
+
+# Equipment installed at a sampling point at a moment. Parameters: moment (twice).
+_INSTALLED = """
+    JOIN [dbo].[EquipmentLocationHistory] loc
+        ON loc.[Equipment_ID] = eq.[Equipment_ID]
+       AND loc.[ValidFrom] <= ?
+       AND (loc.[ValidTo] IS NULL OR loc.[ValidTo] > ?)
+    JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = loc.[SamplingPoint_ID]
+    JOIN [dbo].[Site] s ON s.[Site_ID] = sp.[Site_ID]
+"""
+
+
+def _narrowing(at: datetime, site_id: int | None, campaign_id: int | None) -> tuple[str, list, list[str], list]:
+    """The campaign CTE and its parameters, then the WHERE terms and theirs."""
+    cte, cte_params, where, params = "", [], [], []
+    if site_id is not None:
+        where.append("sp.[Site_ID] = ?")
+        params.append(site_id)
+    if campaign_id is not None:
+        cte, cte_params = _CAMPAIGN_WIRED, [at] * 4 + [campaign_id]
+        where.append(_IN_CAMPAIGN)
+        params.extend([campaign_id] * 3)
+    return cte, cte_params, where, params
+
+
+def list_sensors_by_last_calibration(
+    conn: Connection,
+    *,
+    now: datetime,
+    site_id: int | None = None,
+    campaign_id: int | None = None,
+) -> dict:
+    """Every online sensor in use with its latest calibration, longest without one first.
+
+    A sensor is in use when its equipment is active, its model is of the online
+    sensor kind and it is installed at a sampling point now. Only calibration
+    events that began by ``now`` count. A calibration recorded on a channel
+    counts for the equipment wired to it when it took place; when the channel had
+    no port then and several equipment shared its interface, it counts for none,
+    and each of those is flagged ``shared_connection_calibration`` while such a
+    calibration is more recent than its last counted one. Sensors with no
+    calibration on record come first, then the oldest last calibration. Each
+    sensor has one row; its place is the sampling point and site it is installed
+    at now.
+
+    ``site_id`` keeps sensors installed at a sampling point of that site.
+    ``campaign_id`` keeps sensors listed in the campaign's equipment, installed
+    at one of its sampling locations, deployed under it, or wired now to a
+    channel the campaign uses.
+
+    ``unclassified_count`` is how many installed, active equipment inside the same
+    narrowing have no model or a model of no kind, and so are not listed.
+    """
+    at = to_utc_naive(now)
+    cte, cte_params, where, params = _narrowing(at, site_id, campaign_id)
+    where = ["eq.[IsActive] = ?", *where]
+    params = [True, *params]
+
+    cursor = conn.cursor()
+    cursor.execute(
+        f"""
+        WITH {_CALIBRATIONS}{"," + cte if cte else ""}
+        SELECT eq.[Equipment_ID], eq.[Identifier], m.[EquipmentModel],
+               sp.[SamplingPoint_ID], sp.[SamplingPoint], s.[Site_ID], s.[Name],
+               l.[Event_ID], l.[At], p.[Person_ID], p.[FirstName], p.[LastName],
+               rc.[Stream_ID], rc.[TagName],
+               CASE WHEN sh.[At] IS NOT NULL AND (l.[At] IS NULL OR sh.[At] > l.[At])
+                    THEN 1 ELSE 0 END
+        FROM [dbo].[Equipment] eq
+        JOIN [dbo].[EquipmentModel] m
+            ON m.[EquipmentModel_ID] = eq.[EquipmentModel_ID] AND m.[EquipmentKind_ID] = ?
+        {_INSTALLED}
+        LEFT JOIN [latest] l ON l.[Equipment_ID] = eq.[Equipment_ID] AND l.[Rank] = 1
+        LEFT JOIN [shared] sh ON sh.[Equipment_ID] = eq.[Equipment_ID]
+        LEFT JOIN [dbo].[Channel] rc ON rc.[Stream_ID] = l.[Channel_ID]
+        LEFT JOIN [dbo].[Person] p ON p.[Person_ID] = l.[PerformedByPerson_ID]
+        WHERE {" AND ".join(where)}
+        ORDER BY CASE WHEN l.[At] IS NULL THEN 0 ELSE 1 END, l.[At], eq.[Identifier], eq.[Equipment_ID]
+        """,
+        EVENT_KIND_CALIBRATION, at, EVENT_KIND_CALIBRATION, at, *cte_params,
+        EQUIPMENT_KIND_ONLINE_SENSOR, at, at, *params,
+    )
+    sensors = [
+        {
+            "equipment_id": row[0],
+            "identifier": row[1],
+            "model_name": row[2],
+            "sampling_point_id": row[3],
+            "sampling_point_name": row[4],
+            "site_id": row[5],
+            "site_name": row[6],
+            "last_calibration_event_id": row[7],
+            "last_calibration_at": row[8],
+            "performed_by_person_id": row[9],
+            "performed_by_name": " ".join(part for part in (row[10], row[11]) if part) or None,
+            "recorded_on_channel_id": row[12],
+            "recorded_on_channel_tag": row[13],
+            "shared_connection_calibration": bool(row[14]),
+            "age_days": None if row[8] is None else (at - to_utc_naive(row[8])).days,
+        }
+        for row in cursor.fetchall()
+    ]
+
+    cursor.execute(
+        f"""
+        {"WITH" + cte if cte else ""}
+        SELECT COUNT(*)
+        FROM [dbo].[Equipment] eq
+        LEFT JOIN [dbo].[EquipmentModel] m ON m.[EquipmentModel_ID] = eq.[EquipmentModel_ID]
+        {_INSTALLED}
+        WHERE m.[EquipmentKind_ID] IS NULL AND {" AND ".join(where)}
+        """,
+        *cte_params, at, at, *params,
+    )
+    return {"sensors": sensors, "unclassified_count": cursor.fetchone()[0]}

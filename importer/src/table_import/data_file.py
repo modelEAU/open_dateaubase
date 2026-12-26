@@ -1,41 +1,41 @@
 from __future__ import annotations
 
-import csv
+import io
+import itertools
 import logging
 import math
 import os
 from datetime import datetime as dt
 from datetime import timezone
-from typing import Any, List
-from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+from table_import.clock import (
+    EPOCH,
+    Window,
+    earliest_utc,
+    read_bound,
+    wall_clock_to_utc,
+    wall_time_to_utc,
+)
 from table_import.config import (
     BinConfig,
-    FileStructure,
     ImageFolderStructure,
-    StatusMap,
     TimestampSource,
     VectorFileStructure,
 )
 from table_import.file_base import (
-    DataCombiner as DataCombiner,
     DataFile as DataFile,
     MissingFileTypeError as MissingFileTypeError,
+    ResolvedStatusMap,
     _apply_status_map,
 )
 from table_import.tables import ValueTable
 from table_import.tsdb_file import TsdbFile
 
 
-def _to_utc(wall_clock: dt, tz: ZoneInfo) -> dt:
-    """The UTC instant of a wall-clock time, read as standard time when a clock change makes it unclear.
-
-    Changing this choice would store the same file's rows again at other instants.
-    """
-    # The two folds differ only at a clock change, where standard time is the later instant.
-    return max(wall_clock.replace(tzinfo=tz, fold=fold).astimezone(timezone.utc) for fold in (0, 1))
+def _empty_values() -> ValueTable:
+    return ValueTable(pd.DataFrame(columns=ValueTable.acceptable_columns))
 
 
 # ---------------------------------------------------------------------------
@@ -43,39 +43,60 @@ def _to_utc(wall_clock: dt, tz: ZoneInfo) -> dt:
 # ---------------------------------------------------------------------------
 
 
+_HEAD_ROWS = 64
+
+
 class TextDBFile(DataFile):
-    def find_time_col_pos(self, header_row: List[Any], time_col_name: str) -> int:
-        return header_row.index(time_col_name)
-
-    def get_timestamp_from_row(self, filename: str, structure: FileStructure, row_index: int):
-        with open(filename, "rb") as f:
-            raw_bytes = f.read()
-            cleaned_data = raw_bytes.replace(b"\x00", b"")
-
-        decoded_data = cleaned_data.decode(structure.encoding, errors="ignore")
-        rows = list(csv.reader(decoded_data.splitlines(), delimiter=structure.separator))
-        time_col_pos = self.find_time_col_pos(rows[structure.header_row_idx], structure.time_column)
-        return pd.to_datetime(rows[row_index][time_col_pos], format=structure.dt_format)
+    def _read(self, **options) -> pd.DataFrame:
+        structure = self.file_structure
+        try:
+            return pd.read_csv(
+                self.filepath,
+                sep=structure.separator,
+                encoding=structure.encoding,
+                on_bad_lines="skip",
+                header=structure.header_row_idx,
+                **options,
+            )
+        except pd.errors.EmptyDataError:
+            return pd.DataFrame()
 
     @property
     def raw_data(self) -> pd.DataFrame:
-        return pd.read_csv(
-            self.filepath,
-            sep=self.file_structure.separator,
-            encoding=self.file_structure.encoding,
-            on_bad_lines="skip",
-            header=self.file_structure.header_row_idx,
-        )
+        return self._read()
 
-    def get_first_date(self) -> pd.Timestamp:
-        return self.get_timestamp_from_row(
-            self.filepath, self.file_structure, self.file_structure.first_valid_row_idx
-        )
+    def _times(self, frame: pd.DataFrame) -> pd.Series:
+        """The readable wall-clock times of the rows of ``frame``, in file order."""
+        structure = self.file_structure
+        if frame.empty:
+            return pd.Series([], dtype="datetime64[ns]")
+        if structure.time_column not in frame.columns:
+            raise ValueError(f"{self.filepath}: no column {structure.time_column!r}")
+        times = pd.to_datetime(frame[structure.time_column], format=structure.dt_format, errors="coerce")
+        return times.dropna()
 
-    def get_last_date(self) -> pd.Timestamp:
-        return self.get_timestamp_from_row(
-            self.filepath, self.file_structure, self.file_structure.last_valid_row_idx
-        )
+    def get_first_date(self) -> dt | None:
+        """The earliest instant the first row with a readable time can mean.
+
+        A file that holds several variables is read in full, for the earliest
+        time of the selected variable; any other file is taken to start with its
+        earliest row, and only its first rows are read.
+        """
+        structure = self.file_structure
+        if structure.variable_column and self.variable.source_variable_name:
+            frame = self._read(usecols=[structure.time_column, structure.variable_column])
+            frame = frame.loc[frame[structure.variable_column] == self.variable.source_variable_name]
+            walls = self._times(frame)
+            return earliest_utc(walls.min().to_pydatetime(), structure.timezone) if len(walls) else None
+        rows = _HEAD_ROWS
+        while True:
+            frame = self._read(nrows=rows)
+            walls = self._times(frame)
+            if len(walls):
+                return earliest_utc(walls.iloc[0].to_pydatetime(), structure.timezone)
+            if len(frame) < rows:
+                return None
+            rows *= 8
 
 
 class RodtoxFile(TextDBFile):
@@ -84,6 +105,9 @@ class RodtoxFile(TextDBFile):
         df = self.raw_data.copy()
         structure = self.file_structure
         variable = self.variable
+
+        if df.empty:
+            return _empty_values()
 
         # Row selector: keep only rows for this variable (multi-variable files)
         if structure.variable_column and variable.source_variable_name:
@@ -104,25 +128,27 @@ class RodtoxFile(TextDBFile):
         df[value_col] = df[value_col].replace({",": "."}, regex=True)
         df[value_col] = pd.to_numeric(df[value_col])
 
-        # Timestamps
+        # Timestamps, in the order of the file
         df[structure.time_column] = pd.to_datetime(
             df[structure.time_column], format=structure.dt_format, utc=False
         )
-        df[structure.time_column] = df[structure.time_column].dt.tz_localize(
-            structure.timezone, nonexistent="shift_forward", ambiguous="NaT"
-        )
-        df = df.dropna(subset=[structure.time_column])
-        df[structure.time_column] = df[structure.time_column].map(
-            lambda ts: ts.timestamp() if pd.notna(ts) else float("nan")
+        df = df.dropna(subset=[structure.time_column]).copy()
+        df[structure.time_column] = wall_clock_to_utc(
+            df[structure.time_column], structure.timezone, read_bound(self.filepath), self.resume
         )
 
-        # Quality codes via status_map
+        # Quality codes via resolved status_map
+        status_map = self.status_map
+        if status_map is None and structure.status_map is not None:
+            raise RuntimeError(
+                "FileStructure.status_map must be resolved against the API before reading rows"
+            )
         quality_codes: list[int | None] = []
         keep_mask: list[bool] = []
-        if structure.status_map is not None:
+        if status_map is not None:
             for _, row in df.iterrows():
-                status_val = str(row[structure.status_map.column])
-                keep, code = _apply_status_map(status_val, structure.status_map, self.filepath)
+                status_val = str(row[status_map.column])
+                keep, code = _apply_status_map(status_val, status_map, self.filepath)
                 keep_mask.append(keep)
                 quality_codes.append(code)
             df = df[keep_mask].copy()
@@ -154,24 +180,29 @@ class AnaproFile(TextDBFile):
             if "Temp. " in new:
                 clean_names[old] = "Temp."
         df.rename(columns=clean_names, inplace=True)
-        df.fillna(0, inplace=True)
+        if df.empty:
+            return _empty_values()
 
         df[structure.time_column] = pd.to_datetime(
             df[structure.time_column], format=structure.dt_format, utc=False
         )
-        df[structure.time_column] = (
-            df[structure.time_column]
-            .dt.tz_localize(structure.timezone, ambiguous="infer")
-            .map(lambda ts: ts.timestamp() if pd.notna(ts) else float("nan"))
+        df = df.dropna(subset=[structure.time_column]).copy()
+        df[structure.time_column] = wall_clock_to_utc(
+            df[structure.time_column], structure.timezone, read_bound(self.filepath), self.resume
         )
 
-        # Quality codes via status_map
+        # Quality codes via resolved status_map
+        status_map = self.status_map
+        if status_map is None and structure.status_map is not None:
+            raise RuntimeError(
+                "FileStructure.status_map must be resolved against the API before reading rows"
+            )
         quality_codes: list[int | None] = []
         keep_mask: list[bool] = []
-        if structure.status_map is not None:
+        if status_map is not None:
             for _, row in df.iterrows():
-                status_val = str(row[structure.status_map.column])
-                keep, code = _apply_status_map(status_val, structure.status_map, self.filepath)
+                status_val = str(row[status_map.column])
+                keep, code = _apply_status_map(status_val, status_map, self.filepath)
                 keep_mask.append(keep)
                 quality_codes.append(code)
             df = df[keep_mask].copy()
@@ -185,7 +216,6 @@ class AnaproFile(TextDBFile):
                 variable.source_variable_name: "Value",
             }
         )
-        df["Value"] = df["Value"] * variable.conversion_factor
         cols = ["Timestamp", "Value", "QualityCode"]
         return ValueTable(df[cols])
 
@@ -217,68 +247,91 @@ class SpectroFile:
     def __init__(self, filepath: str, structure: VectorFileStructure) -> None:
         self.filepath = filepath
         self.structure = structure
-        self._df: pd.DataFrame | None = None
 
-    def _load(self) -> pd.DataFrame:
-        if self._df is not None:
-            return self._df
+    def _frame(self, max_lines: int | None = None) -> tuple[pd.DataFrame, bool]:
+        """The file, or its first ``max_lines`` lines, as a table; and whether that is all of it."""
         with open(self.filepath, "rb") as f:
-            raw = f.read().replace(b"\x00", b"")
-        decoded = raw.decode(self.structure.encoding, errors="ignore")
-        self._df = pd.read_csv(
-            pd.io.common.StringIO(decoded),
-            sep=self.structure.separator,
-            header=self.structure.header_row_idx,
-            skiprows=list(range(self.structure.metadata_rows))
-            if self.structure.metadata_rows > 0
-            else None,
+            if max_lines is None:
+                lines = f.readlines()
+            else:
+                lines = list(itertools.islice(f, max_lines + 1))
+        complete = max_lines is None or len(lines) <= max_lines
+        decoded = b"".join(lines[:max_lines]).replace(b"\x00", b"").decode(
+            self.structure.encoding, errors="ignore"
         )
-        return self._df
-
-    def get_last_date(self) -> dt | None:
-        """Return timestamp of last row for watermark pre-filtering."""
-        df = self._load()
-        if df.empty:
-            return None
-        last_raw = df[self.structure.dt_column].iloc[-1]
         try:
-            ts = dt.strptime(str(last_raw).strip(), self.structure.dt_format)
-            return _to_utc(ts, ZoneInfo(self.structure.timezone)).replace(tzinfo=None)
-        except (ValueError, KeyError):
-            return None
+            frame = pd.read_csv(
+                io.StringIO(decoded),
+                sep=self.structure.separator,
+                header=self.structure.header_row_idx,
+                skiprows=list(range(self.structure.metadata_rows))
+                if self.structure.metadata_rows > 0
+                else None,
+            )
+        except pd.errors.EmptyDataError:
+            frame = pd.DataFrame()
+        return frame, complete
+
+    def _walls(self, df: pd.DataFrame) -> tuple[list[int], pd.Series]:
+        """Row positions and wall-clock times of the rows whose time can be read."""
+        positions: list[int] = []
+        walls: list[dt] = []
+        if df.empty:
+            return positions, pd.Series(walls, dtype="datetime64[us]")
+        for position, raw in enumerate(df[self.structure.dt_column]):
+            try:
+                walls.append(dt.strptime(str(raw).strip(), self.structure.dt_format))
+            except ValueError:
+                continue
+            positions.append(position)
+        return positions, pd.Series(walls, dtype="datetime64[us]")
+
+    def get_first_date(self) -> dt | None:
+        """The earliest instant the first readable row can mean, in UTC.
+
+        Only the first rows are read; the file is taken to start with its earliest row.
+        """
+        prefix = self.structure.metadata_rows + self.structure.header_row_idx + 1
+        rows = _HEAD_ROWS
+        while True:
+            df, complete = self._frame(prefix + rows)
+            _, walls = self._walls(df)
+            if not walls.empty:
+                return earliest_utc(walls.iloc[0].to_pydatetime(), self.structure.timezone)
+            if complete:
+                return None
+            rows *= 8
 
     def observations(
         self,
-        last_unix_ts: float,
-        min_unix_ts: float | None,
+        window: Window,
         bins: list[BinConfig],
-        status_map: StatusMap | None = None,
+        status_map: ResolvedStatusMap | None = None,
     ) -> list[dict]:
-        """Return a list of vector observations filtered by watermark.
+        """Return the vector observations that lie in the window.
 
-        Each observation: {timestamp: ISO 8601 str, bin_values: list[float|None],
+        Each observation: {timestamp: ISO 8601 UTC str, bin_values: list[float|None],
                            quality_code: int|None}
         """
-        df = self._load()
-        if df.empty:
-            return []
-
-        tz = ZoneInfo(self.structure.timezone)
+        if status_map is None and self.structure.status_map is not None:
+            raise RuntimeError(
+                "VectorFileStructure.status_map must be resolved against the API before reading observations"
+            )
+        if status_map is not None and not isinstance(status_map, ResolvedStatusMap):
+            raise TypeError(
+                "status_map must be a ResolvedStatusMap (resolve quality codes against the API first)"
+            )
+        df, _ = self._frame()
+        positions, walls = self._walls(df)
+        instants = wall_clock_to_utc(
+            walls, self.structure.timezone, read_bound(self.filepath), window.after
+        )
         results = []
 
-        for _, row in df.iterrows():
-            # Parse timestamp
-            try:
-                ts_naive = dt.strptime(str(row[self.structure.dt_column]).strip(), self.structure.dt_format)
-            except ValueError:
-                continue
-            ts_utc = _to_utc(ts_naive, tz)
-            unix_ts = ts_utc.timestamp()
-
-            # Watermark filter
-            if unix_ts <= last_unix_ts:
-                continue
-            if min_unix_ts is not None and unix_ts < min_unix_ts:
+        for position, instant in zip(positions, instants):
+            row = df.iloc[position]
+            ts_utc = instant.to_pydatetime()
+            if not window.contains(ts_utc):
                 continue
 
             # Quality code from status map
@@ -321,15 +374,18 @@ class SpectroFile:
 def extract_image_timestamp(
     filepath: str,
     structure: ImageFolderStructure,
+    resume: dt = EPOCH,
 ) -> dt | None:
     """Extract a UTC-aware datetime from an image file.
+
+    ``resume`` is the last instant already loaded (see ``wall_clock_to_utc``).
 
     Strategy:
     1. EXIF ``DateTimeOriginal`` (or ``DateTime``) via Pillow.
     2. Filename stem parsed with ``structure.filename_format`` (strptime).
     3. Returns None — caller should log a warning and skip the file.
     """
-    tz = ZoneInfo(structure.timezone)
+    bound = read_bound(filepath)
 
     # --- Strategy 1: EXIF ---
     try:
@@ -345,7 +401,7 @@ def extract_image_timestamp(
                     if tag_id and tag_id in exif_data:
                         raw = exif_data[tag_id]
                         ts_naive = dt.strptime(raw, "%Y:%m:%d %H:%M:%S")
-                        return _to_utc(ts_naive, tz)
+                        return wall_time_to_utc(ts_naive, structure.timezone, bound, resume)
     except (ImportError, OSError, ValueError, TypeError, AttributeError) as exc:
         logging.getLogger(__name__).debug("EXIF timestamp unavailable for %s: %s", filepath, exc)
 
@@ -354,7 +410,7 @@ def extract_image_timestamp(
         stem = os.path.splitext(os.path.basename(filepath))[0]
         try:
             ts_naive = dt.strptime(stem, structure.filename_format)
-            return _to_utc(ts_naive, tz)
+            return wall_time_to_utc(ts_naive, structure.timezone, bound, resume)
         except ValueError:
             pass
 
@@ -362,8 +418,7 @@ def extract_image_timestamp(
     if structure.timestamp_source == TimestampSource.mtime:
         try:
             mtime = os.path.getmtime(filepath)
-            ts_naive = dt.fromtimestamp(mtime)
-            return _to_utc(ts_naive, tz)
+            return dt.fromtimestamp(mtime, timezone.utc)
         except (OSError, OverflowError, ValueError) as exc:
             logging.getLogger(__name__).debug("mtime timestamp unavailable for %s: %s", filepath, exc)
 

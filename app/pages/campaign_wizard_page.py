@@ -8,6 +8,7 @@ from app.api_client import (
     APIError,
     create_campaign,
     create_campaign_deployment,
+    set_campaign_sampling_point,
     create_person,
     list_campaign_kinds,
     list_equipment_lookup,
@@ -664,8 +665,17 @@ def _execute_creates(lookups: dict) -> tuple[list[dict], list[str]]:
         errors.append(f"Campaign: {explain(e, action='created')}")
         return created, errors
 
-    # 3. Create deployments (across every site block's selected locations)
-    for sl in _selected_sls(lookups):
+    # 3. Make each selected location part of the campaign, equipment there or not
+    selected = _selected_sls(lookups)
+    for sl in selected:
+        try:
+            set_campaign_sampling_point(campaign_id, sl["id"])
+            created.append({"label": f"Sampling location {sl['name']}", "detail": sl["site_name"]})
+        except APIError as e:
+            errors.append(f"Sampling location '{sl['name']}': {explain(e, action='created')}")
+
+    # 4. Create deployments
+    for sl in selected:
         for eq_label in _sl_equipment_selection(sl["id"]):
             eq_id = resolve_id(eq_label, eq_opts)
             if eq_id is not None:

@@ -16,6 +16,7 @@ from ..repositories import (
     campaign_repository,
     channel_repository,
     dataset_repository,
+    equipment_repository,
     ingestion_repository,
     org_repository,
     value_repository,
@@ -29,6 +30,7 @@ from ..schemas.campaigns import (
     CampaignEquipmentOut,
     CampaignLabSeriesOut,
     CampaignOut,
+    CampaignOverviewOut,
     CampaignRoleIn,
     CampaignSampleIn,
     CampaignSampleOut,
@@ -37,6 +39,7 @@ from ..schemas.campaigns import (
     CollaboratorOut,
     ObservationsWrittenOut,
 )
+from ..schemas.equipment import EquipmentStoryOut
 from ..schemas.ingestion import ValueItem
 from ..schemas.timeseries import AnalysisSeriesTimeseriesOut, TimeseriesOut
 from ..services import timeseries_service
@@ -110,6 +113,27 @@ def get_campaign(campaign_id: int, conn=Depends(get_db, scope="function")):
     if campaign is None:
         raise HTTPException(status_code=404, detail=f"Campaign {campaign_id} not found.")
     return campaign
+
+
+@router.get("/{campaign_id:int}/overview", response_model=CampaignOverviewOut)
+def get_campaign_overview(
+    campaign_id: int,
+    user: dict = Depends(campaign_viewer),
+    conn=Depends(get_db, scope="function"),
+):
+    """Read-only Campaign Report aggregate: watershed, DAS, equipment+status,
+    lab series/panels, campaign annotations, and per-stream freshness."""
+    campaign = campaign_repository.get_campaign_by_id(conn, campaign_id)
+    if campaign is None:
+        raise HTTPException(status_code=404, detail=f"Campaign {campaign_id} not found.")
+    if user["role"] == "guest":
+        window = _dates(conn, user, campaign_id)
+        overview = campaign_repository.get_campaign_overview(
+            conn, campaign_id, guest_scope=True, window=window
+        )
+    else:
+        overview = campaign_repository.get_campaign_overview(conn, campaign_id)
+    return CampaignOverviewOut(campaign=CampaignOut(**campaign), **overview)
 
 
 # --- collaborators -----------------------------------------------------------
@@ -261,6 +285,34 @@ def list_equipment(campaign_id: int, conn=Depends(get_db, scope="function")):
     return campaign_repository.list_campaign_equipment(conn, campaign_id)
 
 
+@router.get(
+    "/{campaign_id:int}/equipment/{equipment_id:int}/report",
+    response_model=EquipmentStoryOut,
+)
+def get_campaign_equipment_report(
+    campaign_id: int,
+    equipment_id: int,
+    user: dict = Depends(campaign_viewer),
+    conn=Depends(get_db, scope="function"),
+):
+    """Read-only, campaign-scoped Equipment Report with zero out-of-campaign leakage."""
+    if not campaign_repository.campaign_has_equipment(conn, campaign_id, equipment_id):
+        raise HTTPException(
+            status_code=404,
+            detail=f"Equipment {equipment_id} is not in campaign {campaign_id}.",
+        )
+    window = _dates(conn, user, campaign_id)
+    report = equipment_repository.get_campaign_equipment_report(
+        conn, campaign_id, equipment_id, window=window
+    )
+    if report is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Equipment {equipment_id} is not in campaign {campaign_id}.",
+        )
+    return report
+
+
 @router.get("/{campaign_id:int}/channels/{channel_id}/timeseries", response_model=TimeseriesOut)
 def get_channel_timeseries(
     campaign_id: int,
@@ -281,8 +333,36 @@ def get_channel_timeseries(
     dependencies=[Depends(campaign_viewer)],
 )
 def list_lab_series(campaign_id: int, conn=Depends(get_db, scope="function")):
-    """The lab series holding measurements made for the campaign."""
+    """The lab series the campaign is linked to, and those measured for it."""
     return campaign_repository.list_campaign_lab_series(conn, campaign_id)
+
+
+@router.put(
+    "/{campaign_id:int}/lab-series/{analysis_series_id}",
+    status_code=204,
+    dependencies=[Depends(require_org_member)],
+)
+def add_lab_series(campaign_id: int, analysis_series_id: int, admin: dict = Depends(campaign_admin), conn=Depends(get_db, scope="function")):
+    """Link one of the organization's lab series to the campaign (campaign admins)."""
+    if dataset_repository.foreign_lab_series(conn, admin["org_id"], [analysis_series_id]):
+        raise HTTPException(
+            status_code=422, detail=f"Lab series {analysis_series_id} is not a lab series of this organization."
+        )
+    campaign_repository.add_campaign_lab_series(conn, campaign_id, analysis_series_id)
+    return Response(status_code=204)
+
+
+@router.delete(
+    "/{campaign_id:int}/lab-series/{analysis_series_id}",
+    status_code=204,
+    dependencies=[Depends(require_org_member), Depends(campaign_admin)],
+)
+def remove_lab_series(campaign_id: int, analysis_series_id: int, conn=Depends(get_db, scope="function")):
+    if not campaign_repository.remove_campaign_lab_series(conn, campaign_id, analysis_series_id):
+        raise HTTPException(
+            status_code=404, detail=f"Lab series {analysis_series_id} is not linked to campaign {campaign_id}."
+        )
+    return Response(status_code=204)
 
 
 @router.get(
@@ -295,9 +375,12 @@ def get_lab_series_timeseries(
     analysis_series_id: int,
     from_dt: UtcDatetime | None = Query(None, alias="from", description="Start of time range (ISO 8601)"),
     to_dt: UtcDatetime | None = Query(None, alias="to", description="End of time range (ISO 8601)"),
+    user: dict = Depends(campaign_viewer),
     conn=Depends(get_db, scope="function"),
 ):
-    """The series' measurements made for the campaign, whenever their samples were taken."""
+    """The series' measurements that are the campaign's: those made for it, whenever their samples
+    were taken, and, if the series is linked, those inside the campaign's dates."""
+    _dates(conn, user, campaign_id)
     if analysis_series_id not in {
         s["analysis_series_id"] for s in campaign_repository.list_campaign_lab_series(conn, campaign_id)
     }:

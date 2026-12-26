@@ -62,14 +62,23 @@ def _channel_source(channel_id: int) -> tuple[str, str, list]:
     return "", "o.[Channel_ID] = ?", [channel_id]
 
 
-# The campaign a lab measurement was made for, given ``la`` (LabAnalysis). It is
-# recorded on the sample, else on the lab session, else on the series: a series is
-# shared by every campaign that measures the same thing at the same place.
+# Whether a campaign has a lab measurement, given ``la`` (LabAnalysis), its observation
+# ``o`` and the campaign id as the one parameter. It has those made for it, on the
+# sample or else the lab session, whenever they were taken; and those of the series
+# it is linked to, inside its dates.
 LAB_CAMPAIGN_JOIN = """
         LEFT JOIN [dbo].[Sample] smp ON smp.[Sample_ID] = la.[Sample_ID]
-        LEFT JOIN [dbo].[LabExperiment] lex ON lex.[LabExperiment_ID] = la.[LabExperiment_ID]
-        LEFT JOIN [dbo].[AnalysisSeries] ser ON ser.[Stream_ID] = la.[AnalysisSeries_ID]"""
-LAB_CAMPAIGN = "COALESCE(smp.[Campaign_ID], lex.[Campaign_ID], ser.[Campaign_ID])"
+        LEFT JOIN [dbo].[LabExperiment] lex ON lex.[LabExperiment_ID] = la.[LabExperiment_ID]"""
+LAB_MADE_FOR = "COALESCE(smp.[Campaign_ID], lex.[Campaign_ID])"
+LAB_IN_CAMPAIGN = f"""EXISTS (
+        SELECT 1 FROM [dbo].[Campaign] cp
+        WHERE cp.[Campaign_ID] = ?
+          AND ({LAB_MADE_FOR} = cp.[Campaign_ID]
+               OR ((cp.[CampaignStartDateTime] IS NULL OR o.[Timestamp] >= cp.[CampaignStartDateTime])
+                   AND (cp.[CampaignEndDateTime] IS NULL OR o.[Timestamp] <= cp.[CampaignEndDateTime])
+                   AND EXISTS (SELECT 1 FROM [dbo].[CampaignStream] cs
+                               WHERE cs.[Campaign_ID] = cp.[Campaign_ID]
+                                 AND cs.[Stream_ID] = la.[AnalysisSeries_ID]))))"""
 
 
 def _analysis_series_source(analysis_series_id: int, campaign_id: int | None = None) -> tuple[str, str, list]:
@@ -77,7 +86,7 @@ def _analysis_series_source(analysis_series_id: int, campaign_id: int | None = N
     where = "la.[AnalysisSeries_ID] = ?"
     if campaign_id is None:
         return join, where, [analysis_series_id]
-    return join + LAB_CAMPAIGN_JOIN, f"{where} AND {LAB_CAMPAIGN} = ?", [analysis_series_id, campaign_id]
+    return join + LAB_CAMPAIGN_JOIN, f"{where} AND {LAB_IN_CAMPAIGN}", [analysis_series_id, campaign_id]
 
 
 def _scalar_values_by_source(
@@ -716,6 +725,25 @@ def insert_image_value(
     return obs_id
 
 
+def get_image_at(conn: Connection, *, channel_id: int, timestamp: datetime) -> dict:
+    """The storage path and SHA-256 (hex) of the image a channel holds at an instant."""
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT vi.[StoragePath], vi.[ImageSha256]
+        FROM [dbo].[ValueImage] vi
+        JOIN [dbo].[Observation] o ON o.[Observation_ID] = vi.[Observation_ID]
+        WHERE o.[Channel_ID] = ? AND o.[Timestamp] = ? AND o.[ValueKind_ID] = 4
+        """,
+        channel_id,
+        _utc_naive(timestamp),
+    )
+    row = cursor.fetchone()
+    if row is None:
+        raise LookupError(f"channel {channel_id} holds no image at {timestamp.isoformat()}")
+    return {"storage_path": row[0], "sha256": bytes(row[1]).hex()}
+
+
 def insert_lab_image_value(
     conn: Connection,
     *,
@@ -850,6 +878,28 @@ def count_lab_images(
         sample_id,
     )
     return int(cursor.fetchone()[0])
+
+
+def list_lab_replicates(
+    conn: Connection,
+    *,
+    lab_experiment_id: int,
+    analysis_series_id: int,
+    sample_id: int,
+) -> list[int]:
+    """Return the replicate numbers one lab experiment holds for one sample in one series."""
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT [Replicate]
+        FROM [dbo].[LabAnalysis]
+        WHERE [LabExperiment_ID] = ? AND [AnalysisSeries_ID] = ? AND [Sample_ID] = ?
+        """,
+        lab_experiment_id,
+        analysis_series_id,
+        sample_id,
+    )
+    return [int(row[0]) for row in cursor.fetchall()]
 
 
 _STATS_TABLE = {

@@ -28,6 +28,9 @@ SET XACT_ABORT ON;
 BEGIN TRANSACTION;
 GO
 
+-- An error rolls everything back, but some clients go on to the next batch: the
+-- check after each one stops the rest from running outside the transaction.
+
 DROP SECURITY POLICY rls.OrgPolicy;
 DROP FUNCTION rls.fn_Observation;
 DROP FUNCTION rls.fn_Observation_write;
@@ -39,8 +42,12 @@ DROP FUNCTION rls.fn_read_DatasetShare;
 DROP FUNCTION rls.fn_read_Stream;
 DROP FUNCTION rls.fn_org;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 DROP SCHEMA rls;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DELETE FROM [dbo].[SchemaVersion] WHERE [Version] = N'2.7.0';
@@ -252,6 +259,8 @@ DROP INDEX [IX_Site_OrgId] ON [dbo].[Site];
 DROP INDEX [IX_Stream_OrgId] ON [dbo].[Stream];
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 DECLARE @df NVARCHAR(200);
 SELECT @df = dc.name FROM sys.default_constraints dc
@@ -260,9 +269,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.AnalysisSeries') AND c.name = 'OrgId'
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[AnalysisSeries] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[AnalysisSeries] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -272,9 +285,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.AnalysisSeriesAxis') AND c.name = 'Or
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[AnalysisSeriesAxis] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[AnalysisSeriesAxis] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -284,9 +301,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.Annotation') AND c.name = 'OrgId';
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[Annotation] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[Annotation] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -296,9 +317,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.AuditLog') AND c.name = 'OrgId';
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[AuditLog] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[AuditLog] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -308,9 +333,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.Campaign') AND c.name = 'OrgId';
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[Campaign] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[Campaign] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -320,9 +349,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.Campaign') AND c.name = 'OwnerAccount
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[Campaign] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[Campaign] DROP COLUMN [OwnerAccount_ID];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -332,9 +365,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.CampaignEquipment') AND c.name = 'Org
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[CampaignEquipment] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[CampaignEquipment] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -344,9 +381,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.CampaignSamplingLocation') AND c.name
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[CampaignSamplingLocation] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[CampaignSamplingLocation] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -356,9 +397,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.Channel') AND c.name = 'OrgId';
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[Channel] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[Channel] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -368,9 +413,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.Channel') AND c.name = 'OwnerAccount_
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[Channel] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[Channel] DROP COLUMN [OwnerAccount_ID];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -380,9 +429,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.ChannelAxis') AND c.name = 'OrgId';
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[ChannelAxis] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[ChannelAxis] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -392,9 +445,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.ChannelPortHistory') AND c.name = 'Or
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[ChannelPortHistory] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[ChannelPortHistory] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -404,9 +461,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.ChannelTrait') AND c.name = 'OrgId';
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[ChannelTrait] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[ChannelTrait] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -416,9 +477,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.ControlLoop') AND c.name = 'OrgId';
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[ControlLoop] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[ControlLoop] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -428,9 +493,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.ControlLoopApplication') AND c.name =
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[ControlLoopApplication] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[ControlLoopApplication] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -440,9 +509,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.ControlLoopPort') AND c.name = 'OrgId
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[ControlLoopPort] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[ControlLoopPort] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -452,9 +525,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.DASLocationHistory') AND c.name = 'Or
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[DASLocationHistory] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[DASLocationHistory] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -464,9 +541,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.DataAcquisitionSystem') AND c.name = 
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[DataAcquisitionSystem] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[DataAcquisitionSystem] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -476,9 +557,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.Dataset') AND c.name = 'StartDateTime
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[Dataset] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[Dataset] DROP COLUMN [StartDateTime];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -488,9 +573,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.Dataset') AND c.name = 'EndDateTime';
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[Dataset] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[Dataset] DROP COLUMN [EndDateTime];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -500,9 +589,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.Dataset') AND c.name = 'OwnerAccount_
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[Dataset] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[Dataset] DROP COLUMN [OwnerAccount_ID];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -512,9 +605,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.Dataset') AND c.name = 'OrgId';
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[Dataset] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[Dataset] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -524,9 +621,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.DatasetChannel') AND c.name = 'OrgId'
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[DatasetChannel] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[DatasetChannel] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -536,9 +637,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.Equipment') AND c.name = 'OrgId';
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[Equipment] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[Equipment] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -548,9 +653,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.Equipment') AND c.name = 'OwnerAccoun
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[Equipment] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[Equipment] DROP COLUMN [OwnerAccount_ID];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -560,9 +669,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.EquipmentLocationHistory') AND c.name
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[EquipmentLocationHistory] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[EquipmentLocationHistory] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -572,9 +685,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.EquipmentWiringHistory') AND c.name =
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[EquipmentWiringHistory] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[EquipmentWiringHistory] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -584,9 +701,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.Event') AND c.name = 'OrgId';
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[Event] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[Event] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -596,9 +717,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.LabAnalysis') AND c.name = 'OrgId';
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[LabAnalysis] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[LabAnalysis] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -608,9 +733,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.LabExperiment') AND c.name = 'OrgId';
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[LabExperiment] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[LabExperiment] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -620,9 +749,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.LabPanel') AND c.name = 'OrgId';
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[LabPanel] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[LabPanel] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -632,9 +765,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.LabPanelSeries') AND c.name = 'OrgId'
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[LabPanelSeries] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[LabPanelSeries] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -644,9 +781,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.Observation') AND c.name = 'OrgId';
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[Observation] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[Observation] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -656,9 +797,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.Person') AND c.name = 'OrgId';
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[Person] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[Person] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -668,9 +813,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.ProcessUnit') AND c.name = 'OrgId';
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[ProcessUnit] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[ProcessUnit] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -680,9 +829,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.ProcessingLineage') AND c.name = 'Org
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[ProcessingLineage] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[ProcessingLineage] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -692,9 +845,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.ProcessingStep') AND c.name = 'OrgId'
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[ProcessingStep] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[ProcessingStep] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -704,9 +861,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.Sample') AND c.name = 'OrgId';
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[Sample] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[Sample] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -716,9 +877,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.SamplingPoint') AND c.name = 'OrgId';
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[SamplingPoint] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[SamplingPoint] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -728,9 +893,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.SignalInterface') AND c.name = 'OrgId
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[SignalInterface] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[SignalInterface] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -740,9 +909,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.SignalInterfacePort') AND c.name = 'O
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[SignalInterfacePort] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[SignalInterfacePort] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -752,9 +925,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.Site') AND c.name = 'OrgId';
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[Site] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[Site] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -764,9 +941,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.Site') AND c.name = 'OwnerAccount_ID'
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[Site] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[Site] DROP COLUMN [OwnerAccount_ID];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -776,9 +957,13 @@ WHERE dc.parent_object_id = OBJECT_ID('dbo.Stream') AND c.name = 'OrgId';
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[Stream] DROP CONSTRAINT [' + @df + ']');
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[Stream] DROP COLUMN [OrgId];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -787,6 +972,8 @@ JOIN sys.columns c ON c.default_object_id = dc.object_id AND c.object_id = dc.pa
 WHERE dc.parent_object_id = OBJECT_ID('dbo.UserAccount') AND c.name = 'IsPlatformAdmin';
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[UserAccount] DROP CONSTRAINT [' + @df + ']');
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 ALTER TABLE [dbo].[UserAccount] DROP COLUMN [IsPlatformAdmin];
@@ -805,6 +992,8 @@ DROP TABLE [dbo].[CampaignChannel];
 
 DROP TABLE [dbo].[Organization];
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 COMMIT TRANSACTION;

@@ -130,6 +130,13 @@ _CONSTRAINT_MEANINGS = {
         "field replicate. The same sample cannot be recorded twice; a genuine "
         "second grab needs its own field replicate number."
     ),
+    "UQ_LabAnalysis_Identity": (
+        "This lab experiment already holds a result for this sample, series and "
+        "replicate. It is recorded once; nothing was added."
+    ),
+    "UQ_ValueImage_LabImage": (
+        "This picture is already recorded for this sample in this series; nothing was added."
+    ),
     "UQ_Event_Identity": (
         "This event is already recorded: the same kind, on the same target, at the same start time."
     ),
@@ -229,6 +236,11 @@ _CONSTRAINT_MEANINGS = {
     ),
     "UQ_Laboratory_Name": "A laboratory with this name already exists.",
     "UQ_Campaign_Name": "A campaign with this name already exists.",
+    "UQ_CampaignWorkbook_Campaign_Name": "This campaign already has a workbook with this name.",
+    "UQ_ImportRecipe_Name": "An import recipe with this name already exists.",
+    "CK_ImportRecipe_TargetKind": "TargetKind must be one of: lab, sensor, event, calibration.",
+    "CK_ImportRecipe_Visibility": "Visibility must be one of: private, org, shared_orgs, public_template.",
+    "CK_CampaignWorkbook_TargetKind": "TargetKind must be one of: lab, sensor, event, calibration.",
     "UQ_LabPanel_Name": "A lab panel with this name already exists.",
     "UQ_ValueBinningAxis_Name": "A binning axis with this name already exists.",
     "UQ_DataAcquisitionSystem_Name": "A data acquisition system with this name already exists.",

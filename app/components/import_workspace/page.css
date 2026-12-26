@@ -1,0 +1,92 @@
+/* Import Flow work surface: viewport-locked 100dvh shell with zero outer page scroll.
+   Mirrors app/components/workspace/page.css and DESIGN.md. */
+[data-testid="stHeader"] { background: none; height: 40px; pointer-events: none; }
+[data-testid="stHeader"] * { pointer-events: none; }
+[data-testid="stHeader"] :is(button, button *) { pointer-events: auto !important; }
+
+.stApp [data-testid="stMainBlockContainer"] { padding: 0 !important; max-width: none; }
+[data-testid="stMain"] { overflow: hidden; }
+[data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] { gap: 0; }
+
+/* Hide zero-height helper/style containers so they never create overflow gaps */
+[data-testid="stElementContainer"]:has(> .stHtml > style:only-child) {
+  display: none !important;
+}
+
+/* Preferred container key: st.container(key="import_ws") */
+:has(> .st-key-import_ws) {
+  height: 100dvh !important;
+  max-height: 100dvh !important;
+  flex: 0 0 100dvh !important;
+}
+.st-key-import_ws {
+  height: 100dvh !important;
+  max-height: 100dvh !important;
+  overflow: hidden !important;
+  position: relative;
+  gap: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+}
+
+/* Optional top bar inside st.container(key="import_ws") */
+.st-key-import_ws > :has(> .st-key-import_bar) {
+  flex: 0 0 auto !important;
+  height: 40px;
+}
+.st-key-import_bar {
+  height: 40px !important;
+  padding: 0 12px 0 52px;
+  gap: 12px !important;
+  align-items: center;
+  flex-wrap: nowrap !important;
+  border-bottom: 1px solid rgba(17, 17, 17, 0.14);
+  background: #ffffff;
+}
+
+/* Component host fills all remaining vertical space */
+.st-key-import_ws > :has([data-testid^="stBidi"]),
+.st-key-import_ws > :has(> .st-key-import_flow),
+.st-key-import_ws > .st-key-import_flow {
+  flex: 1 1 0 !important;
+  min-height: 0 !important;
+  height: 100% !important;
+  width: 100% !important;
+  overflow: hidden !important;
+}
+
+/* Direct top-level mount (when caller omits st.container(key="import_ws")) */
+[data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] > :has(> .st-key-import_flow),
+[data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] > .st-key-import_flow {
+  height: 100dvh !important;
+  max-height: 100dvh !important;
+  width: 100% !important;
+  overflow: hidden !important;
+}
+
+.st-key-import_ws [data-testid^="stBidi"],
+.st-key-import_ws [data-testid^="stBidi"] > div,
+.st-key-import_flow,
+.st-key-import_flow > div,
+.st-key-import_flow [data-testid^="stBidi"],
+.st-key-import_flow [data-testid^="stBidi"] > div {
+  position: relative;
+  height: 100% !important;
+  width: 100% !important;
+}
+
+[data-testid="stToastContainer"] {
+  top: auto !important;
+  bottom: 14px !important;
+}
+
+/* Narrow viewports: allow graceful vertical scroll */
+@media (max-width: 960px) {
+  [data-testid="stMain"] { overflow: auto; }
+  :has(> .st-key-import_ws),
+  .st-key-import_ws {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+}

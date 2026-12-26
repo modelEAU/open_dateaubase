@@ -36,6 +36,7 @@ from app.components.form_dialog import create_form_dialog, edit_form_dialog
 from app.components.form_specs import get_form_fields
 from app.components.generic_crud import confirm_delete_dialog, display_order, selected_row
 from app.components.id_format import record_frame
+from app.components.moments import moment
 from app.components.problems import explain
 from app.components.schema_registry import describe_table
 from app.components.series_picker import render_series_picker
@@ -192,6 +193,11 @@ if _panels:
                 "name": p["name"],
                 "description": p.get("description") or "",
                 "series": p["series_count"],
+                "last_entered": (
+                    moment(p["last_entered_at"])
+                    if p.get("last_entered_at")
+                    else "Never entered"
+                ),
             }
             for p in shown
         ]

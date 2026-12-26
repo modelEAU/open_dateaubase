@@ -10,7 +10,7 @@ table:
 
   columns:
     - name: Observation_ID
-      logical_type: integer
+      logical_type: biginteger
       nullable: false
       description: "Links this scalar value to its Observation (channel + timestamp)"
       foreign_key:

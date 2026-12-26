@@ -503,16 +503,3 @@ class TestFindOrCreateDerivedMetadata:
         assert written_ops == {2, 5, 6}
         assert all(900 in c.args[1:] for c in trait_calls)
         conn.commit.assert_not_called()
-
-
-class TestLabExperimentExists:
-    def test_returns_true_when_row_found(self):
-        conn, cursor = _conn_with_fetchone([(1,)])
-        assert ingestion_repository.lab_experiment_exists(conn, 42) is True
-        sql = _executed_sql(cursor)
-        assert "LabExperiment" in sql
-        assert "LabExperiment_ID" in sql
-
-    def test_returns_false_when_row_not_found(self):
-        conn, cursor = _conn_with_fetchone([None])
-        assert ingestion_repository.lab_experiment_exists(conn, 999) is False

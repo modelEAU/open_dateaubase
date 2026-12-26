@@ -104,22 +104,32 @@ def patch_dataset(conn: Connection, dataset_id: int, data: dict) -> None:
     cursor.close()
 
 
-def foreign_channels(conn: Connection, org_id: int, channel_ids: list[int]) -> list[int]:
-    """The ids in ``channel_ids`` that are not channels of ``org_id``."""
-    if not channel_ids:
+def _foreign_streams(conn: Connection, org_id: int, stream_ids: list[int], subtype: str) -> list[int]:
+    """The ids in ``stream_ids`` that are not ``subtype`` streams of ``org_id``."""
+    if not stream_ids:
         return []
     cursor = conn.cursor()
-    marks = ", ".join("?" * len(channel_ids))
+    marks = ", ".join("?" * len(stream_ids))
     owned = {
         r[0]
         for r in cursor.execute(
-            f"SELECT [Stream_ID] FROM dbo.[Channel] WHERE [OrgId] = ? AND [Stream_ID] IN ({marks})",
+            f"SELECT [Stream_ID] FROM dbo.[{subtype}] WHERE [OrgId] = ? AND [Stream_ID] IN ({marks})",
             org_id,
-            *channel_ids,
+            *stream_ids,
         ).fetchall()
     }
     cursor.close()
-    return sorted(set(channel_ids) - owned)
+    return sorted(set(stream_ids) - owned)
+
+
+def foreign_channels(conn: Connection, org_id: int, channel_ids: list[int]) -> list[int]:
+    """The ids in ``channel_ids`` that are not channels of ``org_id``."""
+    return _foreign_streams(conn, org_id, channel_ids, "Channel")
+
+
+def foreign_lab_series(conn: Connection, org_id: int, series_ids: list[int]) -> list[int]:
+    """The ids in ``series_ids`` that are not lab series of ``org_id``."""
+    return _foreign_streams(conn, org_id, series_ids, "AnalysisSeries")
 
 
 def org_exists(conn: Connection, org_id: int) -> bool:

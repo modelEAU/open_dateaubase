@@ -32,7 +32,6 @@ if _project_root not in sys.path:
 import numpy as np
 import pandas as pd
 import streamlit as st
-from streamlit_echarts import st_echarts
 
 from app.api_client import (
     APIError,
@@ -80,8 +79,8 @@ from app.components.explore_data import (  # noqa: F401  (tests reach the loader
     _local_to_utc_iso,
     load_points,
 )
+from app.components.echarts_render import render_echarts
 from app.components.explore_echarts import (
-    IMAGE_CLICK_JS,
     IMAGE_TIMELINE_HEIGHT,
     _epoch,
     _load_quality_codes,
@@ -109,7 +108,7 @@ from app.components.explore_vector import (
     build_vector_heatmap_option,
     build_vector_slice_bin_option,
     build_vector_slice_time_option,
-    build_vector_surface_option,
+    build_vector_surface_figure,
 )
 from app.components.labels import NONE_LABEL
 from app.components.moments import moment
@@ -691,13 +690,20 @@ def _color(s: Stream) -> tuple[str, bool]:
 # Panel: streams
 # ---------------------------------------------------------------------------
 
-_SEARCHED = ("campaign_name", "sampling_point_label", "parameter_name", "equipment_identifier", "tag_name")
+_SEARCHED = ("sampling_point_label", "parameter_name", "equipment_identifier", "tag_name")
 _FACETS = {  # widget key -> (label, applied filter, id column, name column)
     "upicker_campaign": ("Campaign", "picker_campaign_id", "campaign_id", "campaign_name"),
     "upicker_parameter": ("Parameter", "picker_parameter_id", "parameter_id", "parameter_name"),
     "upicker_location": ("Location", "picker_location_id", "sampling_point_id", "sampling_point_label"),
     "upicker_equipment": ("Equipment", "picker_equipment_id", "equipment_id", "equipment_identifier"),
 }
+
+
+def _campaigns_of(item: dict) -> list[tuple[int, str | None]]:
+    """A deployment trace is of one campaign; a lab series is used by any number."""
+    if "campaigns" in item:
+        return [(c["campaign_id"], c["name"]) for c in item["campaigns"]]
+    return [(item["campaign_id"], item.get("campaign_name"))] if item.get("campaign_id") else []
 
 
 def _build_picker_opts(
@@ -713,8 +719,14 @@ def _build_picker_opts(
                 found[item.get(name_field) or str(value)] = value
         return found
 
+    campaigns: dict[str, int | None] = {"(all campaigns)": None}
+    for item in [*deployment_traces, *series_list]:
+        for campaign_id, name in _campaigns_of(item):
+            if campaign_id not in campaigns.values():
+                campaigns[name or str(campaign_id)] = campaign_id
+
     return (
-        options("(all campaigns)", "campaign_id", "campaign_name"),
+        campaigns,
         options("(all locations)", "sampling_point_id", "sampling_point_label"),
         options("(all parameters)", "parameter_id", "parameter_name"),
         options("(all equipment)", "equipment_id", "equipment_identifier"),
@@ -734,14 +746,18 @@ def _apply_picker_filters(
     """Filter both lists by the chosen facets and the text search."""
     needle = search_text.strip().lower()
     wanted = {
-        "campaign_id": campaign_id, "sampling_point_id": location_id,
+        "sampling_point_id": location_id,
         "parameter_id": parameter_id, "value_kind_id": vtype_id,
     }
 
     def keep(item: dict, **more: int | None) -> bool:
         if any(v is not None and item.get(k) != v for k, v in {**wanted, **more}.items()):
             return False
-        return needle in " ".join(str(item.get(k) or "") for k in _SEARCHED).lower()
+        campaigns = _campaigns_of(item)
+        if campaign_id is not None and campaign_id not in (c for c, _ in campaigns):
+            return False
+        words = [str(item.get(k) or "") for k in _SEARCHED] + [name or "" for _, name in campaigns]
+        return needle in " ".join(words).lower()
 
     return (
         [d for d in deployment_traces if keep(d, equipment_id=equipment_id)],
@@ -762,7 +778,7 @@ def _scope_to_campaign(
         return deployment_traces, series_list
     return (
         [d for d in deployment_traces if d.get("campaign_id") == campaign_id],
-        [s for s in series_list if s.get("campaign_id") == campaign_id],
+        [s for s in series_list if campaign_id in (c for c, _ in _campaigns_of(s))],
     )
 
 
@@ -1444,8 +1460,26 @@ def _record_button(s: Stream, stamps: Sequence[float | None], obs: int | None, k
     st.button("Record what happened", key=key, on_click=_open_record, args=(sel,))
 
 
-def _chart(option: dict, height: str, key: str, **events: str) -> Any:
-    return st_echarts(option, theme=theme.CHART, height=height, key=key, events=events)
+def _chart(option: dict, height: int, key: str, *, on_select: str = "ignore") -> Any:
+    return render_echarts(option, height=height, key=key, on_select=on_select)  # type: ignore[arg-type]
+
+
+def _selected_image_obs(event: Any, rows: Sequence[dict]) -> int | None:
+    """Resolve the observation id from a native ``st.echarts_chart`` selection event."""
+    if not event:
+        return None
+    selection = event.get("selection") if isinstance(event, dict) else getattr(event, "selection", None)
+    if not selection:
+        return None
+    selected = selection.get("selected") if isinstance(selection, dict) else getattr(selection, "selected", None)
+    for group in selected or ():
+        indices = group.get("data_indices") if isinstance(group, dict) else getattr(group, "data_indices", None)
+        for idx in indices or ():
+            if 0 <= idx < len(rows):
+                obs = rows[idx].get("observation_id")
+                if obs is not None:
+                    return int(obs)
+    return None
 
 
 def _render_vector_view(streams: list[Stream]) -> None:
@@ -1456,9 +1490,9 @@ def _render_vector_view(streams: list[Stream]) -> None:
     if not s:
         return
     if st.toggle("Show as 3D surface", key="vec_3d", help="Time, bin and value as a surface you can turn."):
-        _chart(build_vector_surface_option(data), "520px", "vector_chart_3d")
+        st.plotly_chart(build_vector_surface_figure(data), width="stretch", key="vector_chart_3d")
     else:
-        _chart(build_vector_heatmap_option(data), "440px", "vector_chart_2d")
+        _chart(build_vector_heatmap_option(data), 440, "vector_chart_2d")
     cut = st.radio(
         "Slice", ["None", "Time slice (value vs bin)", "Bin slice (value vs time)"],
         horizontal=True, key="vec_slice_type",
@@ -1466,12 +1500,12 @@ def _render_vector_view(streams: list[Stream]) -> None:
     )
     if cut.startswith("Time"):
         at = st.select_slider("Timestamp", sorted({str(r.get("timestamp", "")) for r in rows}), key="vec_slice_ts")
-        _chart(build_vector_slice_time_option(data, at), "320px", "vec_slice_time_chart")
+        _chart(build_vector_slice_time_option(data, at), 320, "vec_slice_time_chart")
     elif cut.startswith("Bin"):
         bins = pd.DataFrame(rows).drop_duplicates("bin_index").set_index("bin_index").apply(_bin_label, axis=1)
         choices = {str(label): int(str(i)) for i, label in sorted(bins.items())}
         at = st.select_slider("Bin", list(choices), key="vec_slice_bin")
-        _chart(build_vector_slice_bin_option(data, choices[at]), "320px", "vec_slice_bin_chart")
+        _chart(build_vector_slice_bin_option(data, choices[at]), 320, "vec_slice_bin_chart")
     _record_button(s, _window(), None, "vec_ann_btn")
 
 
@@ -1492,12 +1526,12 @@ def _render_matrix_view(streams: list[Stream]) -> None:
     if cut.startswith("Time"):
         stamps = sorted(frame["timestamp"].astype(str).unique().tolist())
         at = st.select_slider("Timestamp", stamps, key="mat_ts_slider")
-        _chart(build_matrix_timeslice_option(data, at), "440px", "matrix_chart")
+        _chart(build_matrix_timeslice_option(data, at), 440, "matrix_chart")
     else:
         axis, name = ("row", "Row") if cut.startswith("Row") else ("col", "Column")
         choices = {str(label): i for i, label in sorted(_matrix_axis_label_map(frame, axis).items())}
         at = st.selectbox(f"{name} bin", list(choices), key=f"mat_{axis}_sel", help=f"The {name.lower()} to follow over time.")
-        _chart(build_matrix_slice_line_option(data, axis, choices[at]), "380px", f"matrix_{axis}_chart")
+        _chart(build_matrix_slice_line_option(data, axis, choices[at]), 380, f"matrix_{axis}_chart")
     _record_button(s, _window(), None, "mat_ann_btn")
 
 
@@ -1552,12 +1586,14 @@ def _render_image_view(streams: list[Stream]) -> None:
         source=s.tag,
         equipment_label=", ".join(equipment.values()),
     )
-    clicked = _chart(option, IMAGE_TIMELINE_HEIGHT, f"img_timeline_{s.trace[0]}_{s.sid}", click=IMAGE_CLICK_JS)
+    clicked = _chart(
+        option, IMAGE_TIMELINE_HEIGHT, f"img_timeline_{s.trace[0]}_{s.sid}", on_select="rerun"
+    )
     st.caption(f"{len(rows)} image(s). Hover over a tick to preview it, click to open it.")
-    # The chart replays its last click on every run; the click's nonce tells a new one apart.
-    if clicked and clicked.get("t") != ss._img_click_t:
-        ss._img_click_t = clicked["t"]
-        _open_image(clicked["obs"])
+    selected_obs = _selected_image_obs(clicked, rows)
+    if selected_obs is not None and selected_obs != ss._img_click_t:
+        ss._img_click_t = selected_obs
+        _open_image(selected_obs)
         st.rerun()
 
     chosen = [obs for obs in ss.explore_selected_images if obs in stamp]

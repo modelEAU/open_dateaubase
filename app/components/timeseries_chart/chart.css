@@ -1,0 +1,308 @@
+/* Reusable vendored uPlot 2D time-series chart.
+ * Follows DESIGN.md strictly: light canvas (#FFFFFF), dark ink (#111111),
+ * muted ink-2 (#555555), seam (#DEDEDE), border (#8A8A8A), accent (#3617C7),
+ * 2px corners, no shadows, Inter + Deau Mono tabular figures.
+ */
+:host {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.ts-root {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: #ffffff;
+  color: #111111;
+  font: 400 12px/1.4 Inter, ui-sans-serif, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-variant-numeric: lining-nums tabular-nums;
+  box-sizing: border-box;
+  overflow: hidden;
+  user-select: none;
+}
+
+.ts-bar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 2px 4px 6px;
+  min-height: 24px;
+  flex: 0 0 auto;
+}
+
+.ts-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ts-legend-item {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #111111;
+  font-size: 12px;
+  line-height: 1.3;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 2px;
+}
+
+.ts-legend-item:hover {
+  background: #fafaf9;
+}
+
+.ts-legend-item:focus-visible {
+  outline: 2px solid #3617c7;
+  outline-offset: 1px;
+}
+
+.ts-legend-item.off {
+  opacity: 0.42;
+  text-decoration: line-through;
+}
+
+.ts-swatch {
+  display: inline-block;
+  width: 16px;
+  height: 0;
+  border-top: 2px solid currentColor;
+  flex: 0 0 auto;
+}
+
+.ts-swatch.dash {
+  border-top-style: dashed;
+}
+
+.ts-swatch.diamond {
+  width: 8px;
+  height: 8px;
+  border: 1.6px solid currentColor;
+  background: #ffffff;
+  transform: rotate(45deg);
+  margin: 0 3px;
+}
+
+.ts-swatch.dot {
+  width: 8px;
+  height: 8px;
+  border: 0;
+  border-radius: 50%;
+  background: currentColor;
+  margin: 0 3px;
+}
+
+.ts-reset {
+  all: unset;
+  flex: 0 0 auto;
+  display: none;
+  align-items: center;
+  padding: 2px 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #3617c7;
+  background: #e8e0ff;
+  border: 1px solid #3617c7;
+  border-radius: 2px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ts-reset.show {
+  display: inline-flex;
+}
+
+.ts-reset:hover {
+  background: #3617c7;
+  color: #ffffff;
+}
+
+.ts-reset:focus-visible {
+  outline: 2px solid #3617c7;
+  outline-offset: 2px;
+}
+
+.ts-subtitle {
+  padding: 0 4px 4px;
+  font-size: 12px;
+  color: #555555;
+  flex: 0 0 auto;
+}
+
+.ts-panels {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 6px;
+}
+
+.ts-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.ts-panel-title {
+  font-size: 12px;
+  color: #555555;
+  text-align: center;
+  padding: 0 4px 2px;
+  flex: 0 0 auto;
+}
+
+.ts-plot-host {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+}
+
+/* uPlot core structure */
+.u-wrap {
+  position: relative;
+  user-select: none;
+  font-family: Inter, ui-sans-serif, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+.u-over,
+.u-under,
+.u-axis {
+  position: absolute;
+}
+
+.u-over {
+  overflow: hidden;
+}
+
+.u-cursor-x,
+.u-cursor-y {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.u-cursor-x {
+  height: 100%;
+  border-right: 1px dashed #555555;
+}
+
+.u-cursor-y {
+  width: 100%;
+  border-bottom: 1px dashed #dedede;
+}
+
+.u-select {
+  position: absolute;
+  background: rgba(54, 23, 199, 0.10);
+  border-left: 1px solid #3617c7;
+  border-right: 1px solid #3617c7;
+  pointer-events: none;
+}
+
+.u-cursor-pt {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  will-change: transform;
+  background-clip: padding-box !important;
+}
+
+.u-legend {
+  display: none;
+}
+
+/* Floating tooltip matching DESIGN.md */
+.ts-tip {
+  position: absolute;
+  display: none;
+  pointer-events: none;
+  z-index: 10;
+  max-width: 310px;
+  padding: 7px 9px;
+  background: #ffffff;
+  border: 1px solid #8a8a8a;
+  border-radius: 2px;
+  color: #111111;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.ts-tip-time {
+  font-family: "Deau Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: #555555;
+  margin-bottom: 4px;
+  border-bottom: 1px solid #dedede;
+  padding-bottom: 3px;
+}
+
+.ts-tip-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.ts-tip-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ts-tip-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+
+.ts-tip-dot.diamond {
+  border-radius: 0;
+  transform: rotate(45deg);
+  width: 7px;
+  height: 7px;
+}
+
+.ts-tip-val {
+  font-family: "Deau Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.ts-tip-note {
+  color: #555555;
+  font-size: 12px;
+  margin-left: 14px;
+}
+
+.ts-empty {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: #555555;
+  font-size: 13px;
+  border: 1px solid #dedede;
+  border-radius: 2px;
+  background: #fafaf9;
+}

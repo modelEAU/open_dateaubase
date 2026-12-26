@@ -5,8 +5,9 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 
-from api.dialect import Connection, Cursor
+from api.dialect import Connection, Cursor, IntegrityViolation
 from api.v1.errors import ConflictError, EntityNotFoundError
+from api.v1.repositories import value_repository
 from open_dateaubase.datetime_utils import attach_utc, to_utc_naive
 
 logger = logging.getLogger(__name__)
@@ -297,7 +298,6 @@ def find_or_create_analysis_series(
     unit_id: int,
     name: str,
     laboratory_id: int | None = None,
-    campaign_id: int | None = None,
 ) -> int:
     """Find or create an AnalysisSeries row. Returns Stream_ID.
 
@@ -348,8 +348,8 @@ def find_or_create_analysis_series(
         """
         INSERT INTO [dbo].[AnalysisSeries]
             ([Stream_ID], [Name], [Parameter_ID], [SamplingPoint_ID],
-             [ValueKind_ID], [Unit_ID], [Laboratory_ID], [Campaign_ID])
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+             [ValueKind_ID], [Unit_ID], [Laboratory_ID])
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         """,
         stream_id,
         name,
@@ -358,17 +358,37 @@ def find_or_create_analysis_series(
         value_kind_id,
         unit_id,
         laboratory_id,
-        campaign_id,
     )
     return stream_id
 
 
-def lab_experiment_exists(conn: Connection, experiment_id: int) -> bool:
-    """Return True if a LabExperiment row with the given ID exists."""
+def lock_lab_experiment(conn: Connection, experiment_id: int) -> bool:
+    """Lock a LabExperiment row until the transaction ends; False when there is none.
+
+    Sessions appending to one experiment queue behind the lock, so each reads
+    what the one before it recorded before it numbers its own pictures.
+    """
+    cursor = conn.cursor()
+    cursor.select_for_update(
+        "LabExperiment", ["LabExperiment_ID"], {"LabExperiment_ID": experiment_id}
+    )
+    return cursor.fetchone() is not None
+
+
+def laboratory_exists(conn: Connection, laboratory_id: int) -> bool:
+    """Return True if the caller's organization can see a Laboratory with this ID."""
     cursor = conn.cursor()
     cursor.execute(
-        "SELECT 1 FROM [dbo].[LabExperiment] WHERE [LabExperiment_ID] = ?",
-        experiment_id,
+        "SELECT 1 FROM [dbo].[Laboratory] WHERE [Laboratory_ID] = ?", laboratory_id
+    )
+    return cursor.fetchone() is not None
+
+
+def lab_panel_exists(conn: Connection, lab_panel_id: int) -> bool:
+    """Return True if the caller's organization can see a LabPanel with this ID."""
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT 1 FROM [dbo].[LabPanel] WHERE [LabPanel_ID] = ?", lab_panel_id
     )
     return cursor.fetchone() is not None
 
@@ -421,9 +441,9 @@ def insert_lab_analysis(
     Validates sample-series binding before inserting:
       - ``Sample.SamplingPoint_ID`` must equal ``AnalysisSeries.SamplingPoint_ID``
         (both ``None`` for lab standards is valid).
-      - If ``laboratory_id`` is provided, it must equal
-        ``AnalysisSeries.Laboratory_ID``; when omitted (``None``), it is
-        derived from ``AnalysisSeries.Laboratory_ID``.
+      - If the series records a laboratory and ``laboratory_id`` is provided,
+        they must be equal. Omitted (``None``), the analysis takes the series'
+        laboratory; a series that records none takes the one provided.
 
     Uses the column DEFAULT (SYSUTCDATETIME()) when ``analysis_datetime`` is None
     by omitting the column from the INSERT.
@@ -451,7 +471,7 @@ def insert_lab_analysis(
             f"Sample {sample_id} (SamplingPoint_ID={sample_sp}) does not match "
             f"AnalysisSeries {analysis_series_id} (SamplingPoint_ID={series_sp})."
         )
-    if laboratory_id is not None and laboratory_id != series_lab:
+    if series_lab is not None and laboratory_id is not None and laboratory_id != series_lab:
         raise ValueError(
             f"LabAnalysis Laboratory_ID={laboratory_id} does not match "
             f"AnalysisSeries {analysis_series_id} Laboratory_ID={series_lab}."
@@ -784,14 +804,43 @@ def insert_sample(
     return new_id
 
 
+def _sample_labelled_in_description(
+    cursor: Cursor, sample: dict, start: datetime, label: str
+) -> int | None:
+    """The sample on record that holds ``label`` as its description and has no identifier.
+
+    A bottle recorded with its label only in the description is the same bottle
+    as one now recorded with that label as identifier: same sampling point,
+    start time and kind. Rows of other organizations are not visible.
+    """
+    where = ["[SampleDateTimeStart] = ?", "[Identifier] IS NULL", "[Description] = ?"]
+    params: list[object] = [start, label]
+    for column, value in (
+        ("SamplingPoint_ID", sample["sampling_point_id"]),
+        ("SampleKind_ID", sample.get("sample_kind_id")),
+    ):
+        if value is None:
+            where.append(f"[{column}] IS NULL")
+        else:
+            where.append(f"[{column}] = ?")
+            params.append(value)
+    cursor.execute(
+        f"SELECT [Sample_ID] FROM [dbo].[Sample] WHERE {' AND '.join(where)} ORDER BY [Sample_ID]",
+        *params,
+    )
+    row = cursor.fetchone()
+    return int(row[0]) if row else None
+
+
 def insert_samples(conn: Connection, samples: list[dict]) -> list[int]:
     """Insert many Sample rows. Returns their IDs, in order.
 
     Samples repeating an identity within the batch are inserted once and share
     the returned ID — several source rows may describe one physical sample. An
-    identity already on record is *not* reused: UQ_Sample_Identity rejects it
-    and the whole batch fails, which is what stops a
-    sheet being imported twice.
+    identity already on record is *not* reused: it is refused with a
+    ``ConflictError`` naming the sample, which is what stops a sheet being
+    imported twice. So is a sample whose identifier is the description of a
+    recorded sample that has none.
     """
     cursor = conn.cursor()
     ids: list[int] = []
@@ -807,24 +856,41 @@ def insert_samples(conn: Connection, samples: list[dict]) -> list[int]:
             s.get("identifier"),
         )
         if key not in seen:
-            cursor.insert(
-                "Sample",
-                {
-                    "SamplingPoint_ID": s["sampling_point_id"],
-                    "SampledByPerson_ID": s.get("sampled_by_person_id"),
-                    "Campaign_ID": s.get("campaign_id"),
-                    "SampleDateTimeStart": start_dt,
-                    "SampleDateTimeEnd": end_dt,
-                    "SampleCollectionKind_ID": s.get("sample_collection_kind_id"),
-                    "SampleKind_ID": s.get("sample_kind_id"),
-                    "SampleMaterialKind_ID": s.get("sample_material_kind_id"),
-                    "SampleEquipment_ID": s.get("sample_equipment_id"),
-                    "Replicate": s.get("replicate", 1),
-                    "Identifier": s.get("identifier"),
-                    "Description": s.get("description"),
-                },
-                returning=["Sample_ID"],
-            )
+            identifier = s.get("identifier")
+            if identifier is not None:
+                recorded = _sample_labelled_in_description(cursor, s, start_dt, identifier)
+                if recorded is not None:
+                    raise ConflictError(
+                        f"Sample '{identifier}' starting {start_dt:%Y-%m-%d %H:%M} UTC is "
+                        f"already recorded as sample {recorded}; nothing was added."
+                    )
+            try:
+                cursor.insert(
+                    "Sample",
+                    {
+                        "SamplingPoint_ID": s["sampling_point_id"],
+                        "SampledByPerson_ID": s.get("sampled_by_person_id"),
+                        "Campaign_ID": s.get("campaign_id"),
+                        "SampleDateTimeStart": start_dt,
+                        "SampleDateTimeEnd": end_dt,
+                        "SampleCollectionKind_ID": s.get("sample_collection_kind_id"),
+                        "SampleKind_ID": s.get("sample_kind_id"),
+                        "SampleMaterialKind_ID": s.get("sample_material_kind_id"),
+                        "SampleEquipment_ID": s.get("sample_equipment_id"),
+                        "Replicate": s.get("replicate", 1),
+                        "Identifier": identifier,
+                        "Description": s.get("description"),
+                    },
+                    returning=["Sample_ID"],
+                )
+            except IntegrityViolation as exc:
+                if exc.constraint != "UQ_Sample_Identity":
+                    raise
+                what = f"Sample '{identifier}'" if identifier else "A sample without a label"
+                raise ConflictError(
+                    f"{what} starting {start_dt:%Y-%m-%d %H:%M} UTC is already recorded; "
+                    "nothing was added."
+                ) from exc
             seen[key] = int(cursor.fetchone()[0])
         ids.append(seen[key])
     return ids
@@ -879,12 +945,15 @@ def get_lab_experiment_series(
             COALESCE(sp.[SamplingPoint], CONCAT('Point ', sp.[SamplingPoint_ID])) AS [SamplingPointLabel],
             as_.[Unit_ID],
             u.[Unit],
-            as_.[ValueKind_ID]
+            as_.[ValueKind_ID],
+            as_.[Laboratory_ID],
+            lab.[Name] AS [LaboratoryName]
         FROM [dbo].[LabAnalysis] la
         JOIN [dbo].[AnalysisSeries] as_ ON la.[AnalysisSeries_ID] = as_.[Stream_ID]
         JOIN [dbo].[Parameter] p ON as_.[Parameter_ID] = p.[Parameter_ID]
         LEFT JOIN [dbo].[SamplingPoint] sp ON as_.[SamplingPoint_ID] = sp.[SamplingPoint_ID]
         JOIN [dbo].[Unit] u ON as_.[Unit_ID] = u.[Unit_ID]
+        LEFT JOIN [dbo].[Laboratory] lab ON as_.[Laboratory_ID] = lab.[Laboratory_ID]
         WHERE la.[LabExperiment_ID] = ?
         """,
         lab_experiment_id,
@@ -900,6 +969,8 @@ def get_lab_experiment_series(
             "unit_id": r[6],
             "unit_name": r[7],
             "value_kind_id": r[8],
+            "laboratory_id": r[9],
+            "laboratory_name": r[10],
         }
         for r in cursor.fetchall()
     ]
@@ -920,16 +991,18 @@ def list_analysis_series_lookup(conn: Connection) -> list[dict]:
             as_.[Unit_ID],
             u.[Unit],
             as_.[ValueKind_ID],
-            as_.[Campaign_ID],
-            c.[Name] AS [CampaignName]
+            as_.[Laboratory_ID],
+            lab.[Name] AS [LaboratoryName]
         FROM [dbo].[AnalysisSeries] as_
         JOIN [dbo].[Parameter] p ON as_.[Parameter_ID] = p.[Parameter_ID]
         LEFT JOIN [dbo].[SamplingPoint] sp ON as_.[SamplingPoint_ID] = sp.[SamplingPoint_ID]
         JOIN [dbo].[Unit] u ON as_.[Unit_ID] = u.[Unit_ID]
-        LEFT JOIN [dbo].[Campaign] c ON c.[Campaign_ID] = as_.[Campaign_ID]
+        LEFT JOIN [dbo].[Laboratory] lab ON as_.[Laboratory_ID] = lab.[Laboratory_ID]
         ORDER BY as_.[Name]
         """
     )
+    series = cursor.fetchall()
+    campaigns = _series_campaigns(conn)
     return [
         {
             "analysis_series_id": r[0],
@@ -941,11 +1014,37 @@ def list_analysis_series_lookup(conn: Connection) -> list[dict]:
             "unit_id": r[6],
             "unit_name": r[7],
             "value_kind_id": r[8],
-            "campaign_id": r[9],
-            "campaign_name": r[10],
+            "laboratory_id": r[9],
+            "laboratory_name": r[10],
+            "campaigns": campaigns.get(r[0], []),
         }
-        for r in cursor.fetchall()
+        for r in series
     ]
+
+
+def _series_campaigns(conn: Connection) -> dict[int, list[dict]]:
+    """For each lab series, the campaigns linked to it or that had measurements made in it."""
+    cursor = conn.cursor()
+    cursor.execute(
+        f"""
+        SELECT used.[Stream_ID], c.[Campaign_ID], c.[Name]
+        FROM (
+            SELECT cs.[Stream_ID], cs.[Campaign_ID]
+            FROM [dbo].[CampaignStream] cs
+            JOIN [dbo].[AnalysisSeries] a ON a.[Stream_ID] = cs.[Stream_ID]
+            UNION
+            SELECT la.[AnalysisSeries_ID], {value_repository.LAB_MADE_FOR}
+            FROM [dbo].[LabAnalysis] la
+            {value_repository.LAB_CAMPAIGN_JOIN}
+        ) used
+        JOIN [dbo].[Campaign] c ON c.[Campaign_ID] = used.[Campaign_ID]
+        ORDER BY used.[Stream_ID], c.[Campaign_ID]
+        """
+    )
+    found: dict[int, list[dict]] = {}
+    for stream_id, campaign_id, name in cursor.fetchall():
+        found.setdefault(stream_id, []).append({"campaign_id": campaign_id, "name": name})
+    return found
 
 
 def get_analysis_series_by_id(
@@ -965,11 +1064,13 @@ def get_analysis_series_by_id(
             as_.[Unit_ID],
             u.[Unit],
             as_.[ValueKind_ID],
-            as_.[Campaign_ID]
+            as_.[Laboratory_ID],
+            lab.[Name] AS [LaboratoryName]
         FROM [dbo].[AnalysisSeries] as_
         JOIN [dbo].[Parameter] p ON as_.[Parameter_ID] = p.[Parameter_ID]
         LEFT JOIN [dbo].[SamplingPoint] sp ON as_.[SamplingPoint_ID] = sp.[SamplingPoint_ID]
         JOIN [dbo].[Unit] u ON as_.[Unit_ID] = u.[Unit_ID]
+        LEFT JOIN [dbo].[Laboratory] lab ON as_.[Laboratory_ID] = lab.[Laboratory_ID]
         WHERE as_.[Stream_ID] = ?
         """,
         analysis_series_id,
@@ -987,7 +1088,8 @@ def get_analysis_series_by_id(
         "unit_id": r[6],
         "unit_name": r[7],
         "value_kind_id": r[8],
-        "campaign_id": r[9],
+        "laboratory_id": r[9],
+        "laboratory_name": r[10],
     }
 
 
@@ -1000,7 +1102,6 @@ def create_analysis_series(
     value_kind_id: int = 1,
     name: str,
     laboratory_id: int | None = None,
-    campaign_id: int | None = None,
 ) -> int:
     """Insert an AnalysisSeries row. Returns Stream_ID.
 
@@ -1039,8 +1140,8 @@ def create_analysis_series(
         """
         INSERT INTO [dbo].[AnalysisSeries]
             ([Stream_ID], [Name], [Parameter_ID], [SamplingPoint_ID],
-             [ValueKind_ID], [Unit_ID], [Laboratory_ID], [Campaign_ID])
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+             [ValueKind_ID], [Unit_ID], [Laboratory_ID])
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         """,
         stream_id,
         name,
@@ -1049,7 +1150,6 @@ def create_analysis_series(
         value_kind_id,
         unit_id,
         laboratory_id,
-        campaign_id,
     )
     return stream_id
 
@@ -1057,7 +1157,7 @@ def create_analysis_series(
 def list_lab_panels(
     conn: Connection, campaign_id: int | None = None
 ) -> list[dict]:
-    """Return templates with series count.
+    """Return panels with series count and most recent entry timestamp.
 
     When ``campaign_id`` is given, only panels *relevant to that campaign* are
     returned — a panel is relevant if any of its series sit at a sampling point
@@ -1078,7 +1178,9 @@ def list_lab_panels(
             t.[DefaultSampleKind_ID],
             t.[DefaultSampleMaterialKind_ID],
             (SELECT COUNT(*) FROM [dbo].[LabPanelSeries] ts
-             WHERE ts.[LabPanel_ID] = t.[LabPanel_ID]) AS [SeriesCount]
+             WHERE ts.[LabPanel_ID] = t.[LabPanel_ID]) AS [SeriesCount],
+            (SELECT MAX(le.[ExperimentDateTime]) FROM [dbo].[LabExperiment] le
+             WHERE le.[LabPanel_ID] = t.[LabPanel_ID]) AS [LastEnteredAt]
         FROM [dbo].[LabPanel] t
         WHERE (CAST(? AS int) IS NULL) OR EXISTS (
             SELECT 1
@@ -1104,9 +1206,296 @@ def list_lab_panels(
             "default_sample_kind_id": r[6],
             "default_sample_material_kind_id": r[7],
             "series_count": r[8],
+            "last_entered_at": r[9],
         }
         for r in cursor.fetchall()
     ]
+
+
+def _format_person_name(first: str | None, last: str | None) -> str | None:
+    full = f"{first or ''} {last or ''}".strip()
+    return full or None
+
+
+def _batch_payload_counts(
+    cursor: Cursor, table_name: str, experiment_ids: list[int]
+) -> dict[int, int]:
+    """Count payload rows per Observation_ID for the page's experiments."""
+    if not experiment_ids:
+        return {}
+    placeholders = ", ".join("?" for _ in experiment_ids)
+    cursor.execute(
+        f"""
+        SELECT p.[Observation_ID], COUNT(*)
+        FROM [dbo].[{table_name}] p
+        JOIN [dbo].[Observation] o ON o.[Observation_ID] = p.[Observation_ID]
+        JOIN [dbo].[LabAnalysis] la ON la.[LabAnalysis_ID] = o.[LabAnalysis_ID]
+        WHERE la.[LabExperiment_ID] IN ({placeholders})
+        GROUP BY p.[Observation_ID]
+        """,
+        *experiment_ids,
+    )
+    return {int(r[0]): int(r[1]) for r in cursor.fetchall()}
+
+
+def list_lab_panel_sessions(
+    conn: Connection,
+    lab_panel_id: int,
+    *,
+    limit: int = 20,
+    offset: int = 0,
+) -> dict | None:
+    """Return a page of sessions for one LabPanel, newest first, or None if not found.
+
+    Each session includes its campaign, samples, and analytical results with
+    scalar values or non-scalar payload summaries, fetched in bounded batch
+    queries without N+1 round-trips.
+    """
+    if not lab_panel_exists(conn, lab_panel_id):
+        return None
+
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT COUNT(*)
+        FROM [dbo].[LabExperiment] le
+        WHERE le.[LabPanel_ID] = ?
+        """,
+        lab_panel_id,
+    )
+    total = int(cursor.fetchone()[0])
+
+    cursor.execute(
+        """
+        SELECT
+            le.[LabExperiment_ID],
+            le.[LabPanel_ID],
+            le.[Name],
+            le.[ExperimentDateTime],
+            le.[Campaign_ID],
+            c.[Name] AS [CampaignName],
+            le.[CreatedByPerson_ID],
+            p.[FirstName],
+            p.[LastName],
+            le.[Description]
+        FROM [dbo].[LabExperiment] le
+        LEFT JOIN [dbo].[Campaign] c ON c.[Campaign_ID] = le.[Campaign_ID]
+        LEFT JOIN [dbo].[Person] p ON p.[Person_ID] = le.[CreatedByPerson_ID]
+        WHERE le.[LabPanel_ID] = ?
+        ORDER BY le.[ExperimentDateTime] DESC, le.[LabExperiment_ID] DESC
+        OFFSET ? ROWS FETCH NEXT ? ROWS ONLY
+        """,
+        lab_panel_id,
+        offset,
+        limit,
+    )
+    exp_rows = cursor.fetchall()
+    if not exp_rows:
+        return {
+            "lab_panel_id": lab_panel_id,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "sessions": [],
+        }
+
+    sessions_by_id: dict[int, dict] = {}
+    session_order: list[int] = []
+    for r in exp_rows:
+        exp_id = int(r[0])
+        session_order.append(exp_id)
+        sessions_by_id[exp_id] = {
+            "lab_experiment_id": exp_id,
+            "lab_panel_id": int(r[1]),
+            "name": r[2],
+            "experiment_datetime": r[3],
+            "campaign_id": r[4],
+            "campaign_name": r[5],
+            "created_by_person_id": r[6],
+            "created_by_name": _format_person_name(r[7], r[8]),
+            "description": r[9],
+            "samples": [],
+        }
+
+    placeholders = ", ".join("?" for _ in session_order)
+    cursor.execute(
+        f"""
+        SELECT
+            la.[LabExperiment_ID],
+            s.[Sample_ID],
+            s.[SamplingPoint_ID],
+            CASE WHEN s.[SamplingPoint_ID] IS NULL THEN NULL
+                 ELSE COALESCE(sp.[SamplingPoint], CONCAT('Point ', s.[SamplingPoint_ID]))
+            END AS [SamplingPointName],
+            s.[Identifier],
+            s.[Description],
+            s.[SampleDateTimeStart],
+            s.[SampleDateTimeEnd],
+            s.[SampleKind_ID],
+            sk.[Name] AS [SampleKindName],
+            s.[SampleMaterialKind_ID],
+            smk.[Name] AS [SampleMaterialKindName],
+            s.[SampleCollectionKind_ID],
+            sck.[Name] AS [SampleCollectionKindName],
+            s.[SampleEquipment_ID],
+            seq.[Identifier] AS [SampleEquipmentName],
+            la.[LabAnalysis_ID],
+            la.[AnalysisSeries_ID],
+            as_.[Name] AS [SeriesName],
+            as_.[Parameter_ID],
+            prm.[Parameter] AS [ParameterName],
+            as_.[Unit_ID],
+            u.[Unit] AS [UnitSymbol],
+            as_.[ValueKind_ID],
+            la.[Replicate],
+            v.[Value] AS [ScalarValue],
+            la.[QualityCode_ID],
+            qc.[Name] AS [QualityCodeName],
+            la.[Laboratory_ID],
+            lab.[Name] AS [LaboratoryName],
+            la.[Procedure_ID],
+            proc_.[ProcedureName] AS [ProcedureName],
+            la.[AnalystPerson_ID],
+            an.[FirstName] AS [AnalystFirstName],
+            an.[LastName] AS [AnalystLastName],
+            la.[Equipment_ID],
+            eq.[Identifier] AS [EquipmentName],
+            la.[AnalysisDateTime],
+            la.[Notes],
+            obs.[Observation_ID]
+        FROM [dbo].[LabAnalysis] la
+        JOIN [dbo].[Sample] s ON s.[Sample_ID] = la.[Sample_ID]
+        LEFT JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = s.[SamplingPoint_ID]
+        LEFT JOIN [dbo].[SampleKind] sk ON sk.[SampleKind_ID] = s.[SampleKind_ID]
+        LEFT JOIN [dbo].[SampleMaterialKind] smk ON smk.[SampleMaterialKind_ID] = s.[SampleMaterialKind_ID]
+        LEFT JOIN [dbo].[SampleCollectionKind] sck ON sck.[SampleCollectionKind_ID] = s.[SampleCollectionKind_ID]
+        LEFT JOIN [dbo].[Equipment] seq ON seq.[Equipment_ID] = s.[SampleEquipment_ID]
+        JOIN [dbo].[AnalysisSeries] as_ ON as_.[Stream_ID] = la.[AnalysisSeries_ID]
+        JOIN [dbo].[Parameter] prm ON prm.[Parameter_ID] = as_.[Parameter_ID]
+        JOIN [dbo].[Unit] u ON u.[Unit_ID] = as_.[Unit_ID]
+        LEFT JOIN [dbo].[Observation] obs ON obs.[LabAnalysis_ID] = la.[LabAnalysis_ID]
+        LEFT JOIN [dbo].[Value] v ON v.[Observation_ID] = obs.[Observation_ID]
+        LEFT JOIN [dbo].[QualityCode] qc ON qc.[QualityCode_ID] = la.[QualityCode_ID]
+        LEFT JOIN [dbo].[Laboratory] lab ON lab.[Laboratory_ID] = la.[Laboratory_ID]
+        LEFT JOIN [dbo].[Procedures] proc_ ON proc_.[Procedure_ID] = la.[Procedure_ID]
+        LEFT JOIN [dbo].[Person] an ON an.[Person_ID] = la.[AnalystPerson_ID]
+        LEFT JOIN [dbo].[Equipment] eq ON eq.[Equipment_ID] = la.[Equipment_ID]
+        WHERE la.[LabExperiment_ID] IN ({placeholders})
+        ORDER BY
+            la.[LabExperiment_ID],
+            s.[SampleDateTimeStart],
+            s.[Sample_ID],
+            la.[AnalysisSeries_ID],
+            la.[Replicate],
+            la.[LabAnalysis_ID]
+        """,
+        *session_order,
+    )
+    analysis_rows = cursor.fetchall()
+
+    has_vector = False
+    has_matrix = False
+    has_image = False
+    for r in analysis_rows:
+        if r[39] is None:
+            continue
+        vk = int(r[23])
+        if vk == 2:
+            has_vector = True
+        elif vk == 3:
+            has_matrix = True
+        elif vk == 4:
+            has_image = True
+
+    vector_counts = (
+        _batch_payload_counts(cursor, "ValueVector", session_order) if has_vector else {}
+    )
+    matrix_counts = (
+        _batch_payload_counts(cursor, "ValueMatrix", session_order) if has_matrix else {}
+    )
+    image_counts = (
+        _batch_payload_counts(cursor, "ValueImage", session_order) if has_image else {}
+    )
+
+    samples_by_key: dict[tuple[int, int], dict] = {}
+    for r in analysis_rows:
+        exp_id = int(r[0])
+        sample_id = int(r[1])
+        key = (exp_id, sample_id)
+        if key not in samples_by_key:
+            sample_dict = {
+                "sample_id": sample_id,
+                "sampling_point_id": r[2],
+                "sampling_point_name": r[3],
+                "identifier": r[4],
+                "description": r[5],
+                "sample_datetime_start": r[6],
+                "sample_datetime_end": r[7],
+                "sample_kind_id": r[8],
+                "sample_kind_name": r[9],
+                "sample_material_kind_id": r[10],
+                "sample_material_kind_name": r[11],
+                "sample_collection_kind_id": r[12],
+                "sample_collection_kind_name": r[13],
+                "sample_equipment_id": r[14],
+                "sample_equipment_name": r[15],
+                "results": [],
+            }
+            samples_by_key[key] = sample_dict
+            sessions_by_id[exp_id]["samples"].append(sample_dict)
+
+        vk = int(r[23])
+        obs_id = int(r[39]) if r[39] is not None else None
+        image_count = 0
+        value_summary: str | None = None
+        if vk == 2 and obs_id is not None:
+            n_bins = vector_counts.get(obs_id, 0)
+            value_summary = f"{n_bins} bin" if n_bins == 1 else f"{n_bins} bins"
+        elif vk == 3 and obs_id is not None:
+            n_cells = matrix_counts.get(obs_id, 0)
+            value_summary = f"{n_cells} cell" if n_cells == 1 else f"{n_cells} cells"
+        elif vk == 4 and obs_id is not None:
+            image_count = image_counts.get(obs_id, 0)
+            value_summary = (
+                f"{image_count} image" if image_count == 1 else f"{image_count} images"
+            )
+
+        samples_by_key[key]["results"].append(
+            {
+                "lab_analysis_id": int(r[16]),
+                "analysis_series_id": int(r[17]),
+                "series_name": r[18],
+                "parameter_id": int(r[19]),
+                "parameter_name": r[20],
+                "unit_id": int(r[21]),
+                "unit_symbol": r[22],
+                "value_kind_id": vk,
+                "replicate": int(r[24]),
+                "value": float(r[25]) if r[25] is not None else None,
+                "value_summary": value_summary,
+                "image_count": image_count,
+                "quality_code_id": r[26],
+                "quality_code_name": r[27],
+                "laboratory_id": r[28],
+                "laboratory_name": r[29],
+                "procedure_id": r[30],
+                "procedure_name": r[31],
+                "analyst_person_id": r[32],
+                "analyst_name": _format_person_name(r[33], r[34]),
+                "equipment_id": r[35],
+                "equipment_name": r[36],
+                "analysis_datetime": r[37],
+                "notes": r[38],
+            }
+        )
+
+    return {
+        "lab_panel_id": lab_panel_id,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "sessions": [sessions_by_id[eid] for eid in session_order],
+    }
 
 
 def get_template_series(
@@ -1125,12 +1514,15 @@ def get_template_series(
             COALESCE(sp.[SamplingPoint], CONCAT('Point ', sp.[SamplingPoint_ID])) AS [SamplingPointLabel],
             as_.[Unit_ID],
             u.[Unit],
-            as_.[ValueKind_ID]
+            as_.[ValueKind_ID],
+            as_.[Laboratory_ID],
+            lab.[Name] AS [LaboratoryName]
         FROM [dbo].[LabPanelSeries] ts
         JOIN [dbo].[AnalysisSeries] as_ ON ts.[AnalysisSeries_ID] = as_.[Stream_ID]
         JOIN [dbo].[Parameter] p ON as_.[Parameter_ID] = p.[Parameter_ID]
         LEFT JOIN [dbo].[SamplingPoint] sp ON as_.[SamplingPoint_ID] = sp.[SamplingPoint_ID]
         JOIN [dbo].[Unit] u ON as_.[Unit_ID] = u.[Unit_ID]
+        LEFT JOIN [dbo].[Laboratory] lab ON as_.[Laboratory_ID] = lab.[Laboratory_ID]
         WHERE ts.[LabPanel_ID] = ?
         ORDER BY as_.[Name]
         """,
@@ -1147,6 +1539,8 @@ def get_template_series(
             "unit_id": r[6],
             "unit_name": r[7],
             "value_kind_id": r[8],
+            "laboratory_id": r[9],
+            "laboratory_name": r[10],
         }
         for r in cursor.fetchall()
     ]

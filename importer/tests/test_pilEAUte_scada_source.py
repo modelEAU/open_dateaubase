@@ -1,6 +1,6 @@
 """Tests for PilEAUteSCADASource using a SQLite fixture database."""
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import unquote_plus
 
@@ -8,6 +8,7 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy import create_engine
 
+from table_import.clock import Window
 from table_import.config import PilEAUteSCADAStructure, PilEAUteSCADAVariable
 from table_import.pilEAUte_scada_source import PilEAUteSCADASource, _build_scada_engine
 from table_import.tables import ValueTable
@@ -60,44 +61,38 @@ def test_resolve_tag_index_unknown_raises(source):
         source._resolve_tag_index("NONEXISTENT_TAG_XYZ")
 
 
-def test_get_last_date(source):
-    """get_last_date() must return a valid datetime, not None or epoch."""
-    last = source.get_last_date()
-    assert isinstance(last, datetime)
-    assert last > datetime(2000, 1, 1), f"get_last_date() returned suspiciously old date: {last}"
-
-
 def test_get_values_since_zero(source):
-    """Passing last_ts=0 must return all rows for this tag as a valid ValueTable."""
-    vt = source.get_values_since(0.0)
+    """With no lower bound, every row for this tag comes back as a valid ValueTable."""
+    vt = source.get_values_since(Window())
     assert isinstance(vt, ValueTable)
     assert len(vt) > 0
     assert sorted(vt.columns.tolist()) == sorted(ValueTable.acceptable_columns)
+    assert str(vt["Timestamp"].dt.tz) == "UTC"
 
 
 def test_get_values_since_cutoff(source):
-    """A cutoff near the end must return fewer rows than last_ts=0."""
-    all_rows = source.get_values_since(0.0)
+    """A cutoff near the end must return fewer rows than no cutoff."""
+    all_rows = source.get_values_since(Window())
 
-    last_ts = all_rows["Timestamp"].max()
-    cutoff_ts = float(last_ts) - 1.0  # 1 second before the latest
+    last = all_rows["Timestamp"].max()
+    cutoff = last - timedelta(seconds=1)  # 1 second before the latest
 
-    partial = source.get_values_since(cutoff_ts)
+    partial = source.get_values_since(Window(after=cutoff.to_pydatetime()))
     assert len(partial) < len(all_rows), (
         f"Expected fewer rows with cutoff near end, got {len(partial)} vs {len(all_rows)}"
     )
+    assert (partial["Timestamp"] > cutoff).all()
 
 
 def test_values_schema(source):
-    """ValueTable must have exactly the 2 acceptable columns."""
-    vt = source.get_values_since(0.0)
+    """ValueTable must have exactly the 3 acceptable columns."""
+    vt = source.get_values_since(Window())
     assert sorted(vt.columns.tolist()) == sorted(ValueTable.acceptable_columns)
 
 
 def test_no_new_values(source):
-    """Passing a far-future cutoff must return an empty ValueTable without error."""
-    far_future_ts = datetime(2099, 1, 1).timestamp()
-    vt = source.get_values_since(far_future_ts)
+    """A far-future cutoff must return an empty ValueTable without error."""
+    vt = source.get_values_since(Window(after=datetime(2099, 1, 1, tzinfo=timezone.utc)))
     assert isinstance(vt, ValueTable)
     assert vt.empty
 

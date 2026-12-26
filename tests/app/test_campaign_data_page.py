@@ -72,8 +72,9 @@ def api():
         if name.startswith("get_campaign_image"):
             mock.__name__ = name
         patch(f"app.api_client.{name}", mock).start()
-    chart = patch("streamlit_echarts.st_echarts", MagicMock()).start()
-    yield {**mocks, "chart": chart}
+    echarts_chart = patch("streamlit.echarts_chart", MagicMock()).start()
+    ts_chart = patch("app.components.timeseries_chart.render_timeseries_chart", MagicMock()).start()
+    yield {**mocks, "echarts": echarts_chart, "timeseries": ts_chart}
     patch.stopall()
 
 
@@ -91,10 +92,15 @@ def test_every_kind_of_measurement_is_drawn_and_downloadable(api):
     at = _run()
     at.multiselect[0].set_value([("channel", i) for i in (1, 2, 3, 4)] + [("series", 1)]).run()
     assert not at.exception, at.exception
-    charts = {c.kwargs["key"]: c.kwargs["options"] for c in api["chart"].call_args_list}
-    assert {"cd_scalar_8", "cd_vec_channel_2", "cd_mat_channel_3"} == set(charts)
-    assert all(c.kwargs["theme"] is theme.CHART for c in api["chart"].call_args_list)
-    names = " ".join(s["name"] for s in charts["cd_scalar_8"]["series"])
+    echarts_calls = {c.kwargs["key"]: c for c in api["echarts"].call_args_list}
+    ts_calls = {c.kwargs["key"]: c.args[0] for c in api["timeseries"].call_args_list}
+    assert {"cd_vec_channel_2", "cd_mat_channel_3"} == set(echarts_calls)
+    assert "cd_scalar_8" in ts_calls
+    for call in api["echarts"].call_args_list:
+        assert call.kwargs["theme"] is None
+        assert call.kwargs["width"] == "stretch"
+        assert call.args[0]["color"] == list(theme.SERIES)
+    names = " ".join(s["name"] for s in ts_calls["cd_scalar_8"]["panels"][0]["series"])
     assert "CH1" in names and "COD grab @ Inlet" in names
     assert _downloads(at) == 5
     columns = {c for frame in at.dataframe for c in frame.value.columns}
