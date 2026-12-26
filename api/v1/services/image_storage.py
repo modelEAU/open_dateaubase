@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import BinaryIO
+from uuid import uuid4
 
 from api.config import settings
 from ..errors import BadRequestError, PayloadTooLargeError, ValidationError
@@ -226,13 +227,14 @@ def save_lab_image(
 ) -> str:
     """Write a lab image under ``upload_base_dir`` and return its relative storage path.
 
-    The path names the analysis the image belongs to, so no two images share
-    one, and a file already there is never overwritten.
+    The path names the analysis the image belongs to and carries a random part:
+    ids repeat after a database reset or restore while the files stay. A file
+    already there is never overwritten.
     """
     if file_ext not in ALLOWED_IMAGE_EXTENSIONS:
         raise ValidationError(f"Disallowed image extension {file_ext!r}.")
     ts_safe = timestamp.isoformat().replace(":", "-")
-    rel_path = f"lab_images/{lab_experiment_id}/{lab_analysis_id}_{ts_safe}.{file_ext}"
+    rel_path = f"lab_images/{lab_experiment_id}/{lab_analysis_id}_{ts_safe}_{uuid4().hex}.{file_ext}"
     abs_path = resolve_safe_upload_path(Path(settings.upload_base_dir), rel_path)
     abs_path.parent.mkdir(parents=True, exist_ok=True)
     handle = abs_path.open("xb")
