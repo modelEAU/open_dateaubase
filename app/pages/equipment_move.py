@@ -58,7 +58,7 @@ from app.components.calibration_readings import (
 )
 from app.components.moments import moment
 from app.components.problems import explain
-from app.components.timezone_select import timezone_selector
+from app.components.timezone_select import local_now, timezone_selector
 from app.components.wizard_helpers import (
     clear_wizard,
     nav,
@@ -487,7 +487,7 @@ def _step_move_details(sites: list[dict], campaign_opts: list[dict]) -> None:
     with col_date:
         move_date = st.date_input(
             "Move date *",
-            value=st.session_state.get("mv_date") or date.today(),
+            value=st.session_state.get("mv_date") or local_now().date(),
             key="mv_date_widget",
             help="When the equipment physically moved. The old deployment is closed and the new one opened at this instant.",
         )
@@ -495,7 +495,7 @@ def _step_move_details(sites: list[dict], campaign_opts: list[dict]) -> None:
         move_time = st.time_input(
             "Move time *",
             value=st.session_state.get("mv_time")
-            or _now_utc().time().replace(second=0, microsecond=0),
+            or local_now().time().replace(second=0, microsecond=0),
             key="mv_time_widget",
             step=60,
             help="Local wall-clock time of the move in the timezone selected on the right.",
@@ -505,6 +505,7 @@ def _step_move_details(sites: list[dict], campaign_opts: list[dict]) -> None:
             key="mv_tz_widget",
             label="Timezone *",
             help="Timezone of the move date and time. Converted to UTC on submit.",
+            default=st.session_state.get("mv_tz"),
         )
 
     preview_utc = datetime.combine(move_date, move_time, tzinfo=tz).astimezone(timezone.utc)
@@ -638,7 +639,7 @@ def _step_mw_wiring_details(si_opts: list[dict]) -> None:
     with col_date:
         rewire_date = st.date_input(
             "Rewire date *",
-            value=st.session_state.get("mw_date") or date.today(),
+            value=st.session_state.get("mw_date") or local_now().date(),
             key="mw_date_widget",
             help="When the equipment was rewired to the new signal interface.",
         )
@@ -646,7 +647,7 @@ def _step_mw_wiring_details(si_opts: list[dict]) -> None:
         rewire_time = st.time_input(
             "Rewire time *",
             value=st.session_state.get("mw_time")
-            or _now_utc().time().replace(second=0, microsecond=0),
+            or local_now().time().replace(second=0, microsecond=0),
             key="mw_time_widget",
             step=60,
             help="Local wall-clock time of the rewire in the timezone selected on the right.",
@@ -656,6 +657,7 @@ def _step_mw_wiring_details(si_opts: list[dict]) -> None:
             key="mw_tz_widget",
             label="Timezone *",
             help="Timezone of the rewire date and time. Converted to UTC on submit.",
+            default=st.session_state.get("mw_tz"),
         )
 
     preview_utc = datetime.combine(rewire_date, rewire_time, tzinfo=tz).astimezone(timezone.utc)

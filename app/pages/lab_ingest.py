@@ -48,7 +48,7 @@ from app.components.moments import moment
 from app.components.param_unit import unit_select
 from app.components.problems import explain
 from app.components.schema_registry import describe, describe_table, max_length
-from app.components.timezone_select import timezone_selector
+from app.components.timezone_select import local_now, timezone_selector
 from app.navigation import page
 from app.api_client import (
     APIError,
@@ -151,7 +151,7 @@ _SESSION_DEFAULTS = {
     "experiment_id": None,
     "name": "",
     "campaign_id": None,
-    "datetime": datetime.now(timezone.utc),
+    "datetime": local_now(),
     "description": "",
     "created_by_person_id": _default_person_id,
     "series": [],
@@ -306,8 +306,7 @@ def _render_header() -> None:
                 except APIError as e:
                     st.warning(explain(e, action="loaded"))
                 # Auto-populate name from panel + today's date
-                from datetime import date as _date
-                sess["name"] = f"{panel_name} — {_date.today().strftime('%Y-%m-%d')}"
+                sess["name"] = f"{panel_name} — {local_now().strftime('%Y-%m-%d')}"
                 st.session_state["lab_exp_name"] = sess["name"]
             sess["experiment_id"] = None
 
@@ -374,17 +373,21 @@ def _render_header() -> None:
         )
 
         _exp_dt_help = describe("LabExperiment", "experiment_date_time")
+        typed_time: time = sess.get("typed_time", time(12, 0))
         col_c, col_d, col_tz = st.columns([3, 3, 4])
         with col_c:
             d = st.date_input(
                 "Date *",
-                value=sess.get("datetime", datetime.now(timezone.utc)),
+                value=sess.get("typed_date", local_now()),
                 key="lab_exp_date",
                 help=_exp_dt_help,
             )
         with col_d:
             t = st.time_input(
-                "Time *", value=time(12, 0), key="lab_exp_time", help=_exp_dt_help
+                "Time *",
+                value=typed_time,
+                key="lab_exp_time",
+                help=_exp_dt_help,
             )
         with col_tz:
             lab_source_tz = timezone_selector(
@@ -392,6 +395,9 @@ def _render_header() -> None:
                 label="Timezone",
                 help="Timezone for the experiment and sample timestamps. Converted to UTC on submit.",
             )
+        # These fields are not drawn in "Add to existing" mode and lose their state
+        # there; what was typed is kept as typed, on the user's clock.
+        sess["typed_date"], sess["typed_time"] = d, t
         sess["datetime"] = datetime.combine(d, t).replace(tzinfo=lab_source_tz).astimezone(timezone.utc)
         st.caption(f"UTC preview: {moment(sess['datetime'])}")
 
@@ -903,7 +909,7 @@ def _render_sp_sample_section(sess: dict, sample_entry: dict, sp_idx: int) -> No
     with col_a:
         start_date = st.date_input(
             "Start date *",
-            value=datetime.now(timezone.utc),
+            value=local_now(),
             key=f"lab_sp_sd_{sp_idx}",
             help=describe("Sample", "sample_date_time_start"),
         )
