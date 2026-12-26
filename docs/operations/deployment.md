@@ -369,6 +369,10 @@ the data. The target database is derived from `-Environment` (or pass `-Database
 The script reads the `SchemaVersion` table, skips already-applied migrations, and
 asks for confirmation before making changes.
 
+While migrations run, the script turns the database's automatic statistics off, because
+creating them would wait on locks the migration holds. It restores the settings
+afterwards, also when a migration fails.
+
 The API connects with its own login, `DB_USER` in the environment's `.env`, a
 member of the `dateaubase_app` role: it reads and writes rows under row-level
 security and can neither alter a table nor switch the security policy off.
@@ -393,3 +397,5 @@ keeps its password. `Rebuild-Staging.ps1` does this from `.env.staging`, where
 
 **To roll back**: the rollback script (when one exists) is printed at the end of every
 migration run. Open it in SSMS and execute it manually — rollbacks are intentionally not automated.
+A rollback can stall on the same locks. To avoid it, set *Auto Create Statistics* and *Auto Update
+Statistics* to `False` (database → Properties → Options) first, and back to `True` afterwards.

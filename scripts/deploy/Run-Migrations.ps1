@@ -431,19 +431,21 @@ $commonParams = @{
     DatabaseName   = $DatabaseName
     DbUser         = $authUser
     DbPassword     = $authPwd
-    SubstituteName = $true
 }
 
 $applied = 0
-foreach ($item in $pendingResolved) {
-    Write-DbStep "Applying: $($item.Migration.From) → $($item.Migration.To) — $($item.Migration.Description)"
+Invoke-WithoutAutomaticStatistics @commonParams -Script {
+    foreach ($item in $pendingResolved) {
+        Write-DbStep "Applying: $($item.Migration.From) → $($item.Migration.To) — $($item.Migration.Description)"
 
-    Invoke-SqlScript @commonParams `
-        -ScriptPath  $item.Path `
-        -Description $item.Migration.Description
+        Invoke-SqlScript @commonParams `
+            -ScriptPath  $item.Path `
+            -Description $item.Migration.Description `
+            -SubstituteName
 
-    $applied++
-    Write-DbStep "Migration $($item.Migration.To) applied ($applied / $($pending.Count))." -Success
+        $script:applied++
+        Write-DbStep "Migration $($item.Migration.To) applied ($script:applied / $($pending.Count))." -Success
+    }
 }
 
 # ---------------------------------------------------------------------------
