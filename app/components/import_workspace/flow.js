@@ -99,11 +99,23 @@ const OP_FIELDS = {
     { key: "col", label: "Date column", type: "col" },
     { key: "timezone", label: "Source timezone", type: "text", placeholder: "America/Toronto" },
     { key: "format", label: "Format (blank = auto)", type: "text", placeholder: "auto" },
+    {
+      key: "dayfirst",
+      label: "Dates like 03/04/2025",
+      type: "select",
+      options: [["true", "Day first (3 April)"], ["false", "Month first (4 March)"]],
+    },
   ],
   combine_datetime: [
     { key: "date_col", label: "Date column", type: "col" },
     { key: "time_col", label: "Time column", type: "col" },
     { key: "output", label: "New column name", type: "text", placeholder: "timestamp" },
+    {
+      key: "dayfirst",
+      label: "Dates like 03/04/2025",
+      type: "select",
+      options: [["true", "Day first (3 April)"], ["false", "Month first (4 March)"]],
+    },
   ],
   midpoint: [
     { key: "start_col", label: "Start datetime column", type: "col" },
@@ -176,7 +188,7 @@ const OP_FIELDS = {
   ],
 };
 
-function defaultParamsFor(op, col, allCols) {
+function defaultParamsFor(op, col, allCols, timezone) {
   const c = col || (allCols && allCols[0]) || "";
   switch (op) {
     case "filter":
@@ -184,7 +196,7 @@ function defaultParamsFor(op, col, allCols) {
     case "parse_sentinel":
       return { col: c, multiplier: "0.5", flag_code: "BelowLOD" };
     case "parse_datetime":
-      return { col: c, timezone: "America/Toronto", format: "" };
+      return { col: c, timezone, format: "" };
     case "combine_datetime":
       return { date_col: c, time_col: (allCols && allCols[1]) || c, output: "timestamp" };
     case "midpoint":
@@ -273,7 +285,8 @@ function stepSummaryText(s) {
 
 export default function (component) {
   const root = component.parentElement.querySelector(".iflow-mount") || component.parentElement;
-  const ui = {
+  // Streamlit calls this again on every update: what the reader opened or typed stays on the element
+  const ui = (root.iwUi ??= {
     stepOverride: null,
     lastRev: -1,
     lastStepCount: 0,
@@ -290,7 +303,7 @@ export default function (component) {
     liveRowsDraft: null,
     unresolvedChoices: {},
     lastData: null,
-  };
+  });
 
   function emit(action) {
     ui.popover = null;
@@ -317,6 +330,8 @@ export default function (component) {
     ui.popover = null;
     if (ui.lastData) render(ui.lastData);
   }
+  if (root.iwOutside) root.removeEventListener("pointerdown", root.iwOutside);
+  root.iwOutside = closePopoverOnOutside;
   root.addEventListener("pointerdown", closePopoverOnOutside);
 
   function renderStepper(d) {
@@ -654,13 +669,15 @@ export default function (component) {
       );
     } else {
       for (const row of slice) {
-        const tds = [el("td", { class: "row-num", text: String(row.row_idx) })];
+        const tds = [el("td", { class: "row-num", text: String(row.sheet_row ?? row.row_idx) })];
         if (showStatusCol) {
           const stMap = {
             new: ["done", "New"],
             unchanged: ["todo", "Same"],
             changed: ["flag", "Changed"],
             error: ["critical", "Error"],
+            ignored: ["todo", "Nothing to import"],
+            unchecked: ["todo", "Not checked yet"],
           };
           const [boxKind, lbl] = stMap[row.status] || ["todo", row.status || "New"];
           tds.push(el("td", null, [el("span", { class: "iw-mark" }, [stateBox(boxKind), el("span", { text: lbl })])]));
@@ -672,7 +689,15 @@ export default function (component) {
           if (isEditing) {
             const commitEdit = (newVal) => {
               ui.editingCell = null;
-              emit({ type: "cell_edit", row_idx: row.row_idx, col, value: newVal });
+              emit({
+                type: "cell_edit",
+                row_idx: row.row_idx,
+                sheet: row.sheet,
+                sheet_row: row.sheet_row,
+                part: row.part,
+                col,
+                value: newVal,
+              });
             };
             const inp = el("input", {
               type: "text",
@@ -977,7 +1002,7 @@ export default function (component) {
 
   // --- Step 3: Map fields (zero wires; required fields pinned at top) ------
   function renderFieldRow(d, field, allCols) {
-    const isMapped = Boolean(field.mapped_from);
+    const isMapped = allCols.some((c) => c.id === field.mapped_from);
     const hasConst = Boolean(field.constant_value && String(field.constant_value).trim());
     const ready = isMapped || hasConst;
 
@@ -1133,6 +1158,23 @@ export default function (component) {
       ]),
       ...reqFields.map((f) => renderFieldRow(d, f, srcCols)),
     ];
+    if (d.layout_misfit) rightItems.unshift(renderMisfit(d));
+    if (d.separate_time) {
+      const s = d.separate_time;
+      rightItems.push(
+        renderNotice(`"${s.date_col}" gives no time of day, and nothing uses "${s.time_col}".`, [], {
+          testid: "separate-time",
+          action: el("button", {
+            type: "button",
+            class: "iw-btn sm",
+            "data-testid": "join-time-btn",
+            text: `Use "${s.time_col}" for the time`,
+            onClick: () => emit({ type: "join_time", date_col: s.date_col, time_col: s.time_col, target_key: s.target_key }),
+          }),
+        })
+      );
+    }
+    if (d.dates_mapped) rightItems.push(renderDateSettings(d));
 
     // Unresolved entities inline resolver (#65)
     const unresolved = d.unresolved_entities || [];
@@ -1145,7 +1187,7 @@ export default function (component) {
         ...unresolved.map((u) => {
           const key = `${u.field_key || u.table}::${u.raw_value}`;
           const opts = u.options || [];
-          const defaultId = ui.unresolvedChoices[key] ?? u.suggestion_id ?? (opts[0] && opts[0].id) ?? "";
+          const defaultId = ui.unresolvedChoices[key] ?? "";
           ui.unresolvedChoices[key] = defaultId;
 
           const sel = el(
@@ -1159,7 +1201,10 @@ export default function (component) {
             },
             [
               el("option", { value: "", text: "— Match existing —" }),
-              ...opts.map((o) => el("option", { value: String(o.id), text: o.label })),
+              ...[
+                ...opts.filter((o) => o.id === u.suggestion_id),
+                ...opts.filter((o) => o.id !== u.suggestion_id),
+              ].map((o) => el("option", { value: String(o.id), text: o.label })),
               !opts.length && u.suggestion
                 ? el("option", { value: String(u.suggestion_id || 1), text: u.suggestion })
                 : null,
@@ -1172,7 +1217,7 @@ export default function (component) {
               el("strong", { text: `"${u.raw_value}"` }),
               el("span", {
                 style: "font-size:12px;color:#555;margin-left:8px;",
-                text: `${u.table} · ${u.count} row${u.count === 1 ? "" : "s"}`,
+                text: `${((d.target_fields || []).find((f) => f.key === u.field_key) || {}).label || u.table} · ${u.count} row${u.count === 1 ? "" : "s"}`,
               }),
             ]),
             el("div", { class: "iw-subbar-group" }, [
@@ -1256,6 +1301,81 @@ export default function (component) {
     ]);
   }
 
+  // --- What the last import did, and what this one leaves out or assumes ---
+  function renderNotice(text, lines, { critical, testid, action }) {
+    const shown = lines.slice(0, 5);
+    if (lines.length > shown.length) shown.push(`… and ${lines.length - shown.length} more`);
+    return el("div", { class: `iw-alert${critical ? " critical" : ""}`, "data-testid": testid }, [
+      el("div", null, [
+        text ? el("div", { text }) : null,
+        ...shown.map((line) => el("div", { class: "iw-alert-line", text: line })),
+      ]),
+      action || null,
+    ]);
+  }
+
+  // The steps and fields were set up for another sheet
+  function renderMisfit(d) {
+    return renderNotice((d.build_errors || [])[0] || "", ["The steps and fields were set up for another layout."], {
+      critical: true,
+      testid: "layout-misfit",
+      action: el("button", {
+        type: "button",
+        class: "iw-btn sm",
+        "data-testid": "reset-sheet-btn",
+        text: "Set up this sheet afresh",
+        onClick: () => emit({ type: "reset_sheet" }),
+      }),
+    });
+  }
+
+  function renderDateSettings(d) {
+    const zones = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
+    const zone = el("input", {
+      type: "text",
+      class: "iw-input sm",
+      list: "dl-timezones",
+      "data-testid": "file-timezone",
+      value: d.timezone || "",
+      onChange: (ev) => emit({ type: "set_dates", timezone: ev.target.value.trim() }),
+    });
+    const order = el(
+      "select",
+      {
+        class: "iw-select sm",
+        "data-testid": "file-dayfirst",
+        onChange: (ev) => emit({ type: "set_dates", dayfirst: ev.target.value }),
+      },
+      [
+        el("option", { value: "true", text: "Day first (3 April)" }),
+        el("option", { value: "false", text: "Month first (4 March)" }),
+      ]
+    );
+    order.value = String(d.dayfirst !== false);
+    return el("div", { class: "iw-subbar", "data-testid": "date-settings" }, [
+      el("label", { class: "iw-field-inline" }, [
+        el("span", { text: "Times in this file are in" }),
+        zone,
+        el("datalist", { id: "dl-timezones" }, zones.map((z) => el("option", { value: z }))),
+      ]),
+      el("label", { class: "iw-field-inline" }, [el("span", { text: "Dates like 03/04/2025" }), order]),
+    ]);
+  }
+
+  function renderNotices(d) {
+    const last = d.last_import;
+    const warnings = d.build_warnings || [];
+    return [
+      last
+        ? renderNotice(`Last import: ${last.text}`, last.failures || [], {
+            critical: (last.failures || []).length > 0,
+            testid: "last-import",
+          })
+        : null,
+      warnings.length ? renderNotice("", warnings, { testid: "build-warnings" }) : null,
+    ].filter(Boolean);
+  }
+
   // --- Step 4: Review & import --------------------------------------------
   function renderStep4(d) {
     const acc = d.accounting || {};
@@ -1276,7 +1396,7 @@ export default function (component) {
       ]),
       el("div", { class: "iw-kpi" }, [
         el("span", { class: "iw-kpi-val", "data-testid": "kpi-changed", text: String(acc.changed_rows || 0) }),
-        el("span", { class: "iw-mark" }, [stateBox("flag"), el("span", { text: "Updated" })]),
+        el("span", { class: "iw-mark" }, [stateBox("flag"), el("span", { text: "Changed since import" })]),
       ]),
       el("div", { class: "iw-kpi" }, [
         el("span", { class: "iw-kpi-val", "data-testid": "kpi-errors", text: String(acc.errored_rows || 0) }),
@@ -1289,6 +1409,8 @@ export default function (component) {
       summarySentence = `Map the remaining ${missingReq.length} required field${missingReq.length === 1 ? "" : "s"} before importing.`;
     } else if (unresolved.length) {
       summarySentence = `Resolve ${unresolved.length} unrecognized value${unresolved.length === 1 ? "" : "s"} in Step 3 before importing.`;
+    } else if ((acc.errored_rows || 0) > 0) {
+      summarySentence = `${acc.errored_rows} problem${acc.errored_rows === 1 ? "" : "s"} to correct before importing.`;
     } else if ((acc.new_rows || 0) === 0 && (acc.changed_rows || 0) === 0 && (acc.unchanged_rows || 0) > 0) {
       summarySentence = `Everything in this file is already imported (${acc.unchanged_rows} unchanged rows skipped).`;
     }
@@ -1307,22 +1429,33 @@ export default function (component) {
       ]),
     ];
 
-    if (missingReq.length || unresolved.length || buildErrors.length) {
+    parts.push(...renderNotices(d));
+    if (missingReq.length || unresolved.length) {
       const msg = missingReq.length
         ? `Missing required fields: ${missingReq.map((f) => f.label).join(", ")}`
-        : unresolved.length
-        ? `Unrecognized values: ${unresolved.map((u) => `"${u.raw_value}"`).join(", ")}`
-        : buildErrors[0];
+        : `Unrecognized values: ${unresolved.map((u) => `"${u.raw_value}"`).join(", ")}`;
+      const fix = el("button", { type: "button", class: "iw-btn sm", text: "Fix in Step 3", onClick: () => goStep(3) });
+      parts.push(renderNotice(msg, [], { critical: buildErrors.length > 0, testid: "build-errors", action: fix }));
+    } else if (d.layout_misfit) {
+      parts.push(renderMisfit(d));
+    } else if (buildErrors.length) {
+      const cells = (d.preview_rows || []).some((r) => r.status === "error");
+      const show = el("button", {
+        type: "button",
+        class: "iw-btn sm",
+        text: "Show these rows",
+        onClick: () => {
+          ui.previewFilter = "error";
+          ui.previewPage = 0;
+          render(d);
+        },
+      });
       parts.push(
-        el("div", { class: `iw-alert${buildErrors.length ? " critical" : ""}` }, [
-          el("span", { text: msg }),
-          el("button", {
-            type: "button",
-            class: "iw-btn sm",
-            text: "Fix in Step 3",
-            onClick: () => goStep(3),
-          }),
-        ])
+        renderNotice(cells ? "Correct these rows below, or in the file, to import:" : "", buildErrors, {
+          critical: true,
+          testid: "build-errors",
+          action: cells ? show : null,
+        })
       );
     }
 
@@ -1484,6 +1617,7 @@ export default function (component) {
 
     return el("div", { class: "iw-step-panel" }, [
       bar,
+      ...renderNotices(d),
       el("div", { class: "iw-table-wrap" }, [
         el("table", { class: "iw-grid", "data-testid": "live-sheet-table" }, [
           el("thead", null, headRow),
@@ -1504,7 +1638,7 @@ export default function (component) {
     });
 
     const addOp = (op) => {
-      const params = defaultParamsFor(op, ui.popover.col, allCols);
+      const params = defaultParamsFor(op, ui.popover.col, allCols, d.timezone);
       ui.popover = null;
       emit({ type: "add_step", op, params });
     };

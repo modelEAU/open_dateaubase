@@ -22,6 +22,7 @@ from app.api_client import (
     delete_event,
     list_event_kinds_lookup,
     list_events,
+    list_persons_lookup,
 )
 from app.auth import require_auth
 from app.components.event_create_form import (
@@ -29,17 +30,17 @@ from app.components.event_create_form import (
     ARC_TARGET_LABELS as _ARC_TARGET_LABELS,
     CREATED_KEY,
     create_event_form,
+    load_target_options,
 )
-from app.components.generic_crud import confirm_delete_dialog, display_order, selected_row
+from app.components.generic_crud import confirm_delete_dialog
 from app.components.id_format import record_frame
 from app.components.moments import moment
 from app.components.problems import explain
-from app.components.schema_registry import describe_table
 
 require_auth()
 
 st.title("Events")
-st.caption(describe_table("Event"))
+st.caption("What happened on site, to an instrument or during a campaign, latest first.")
 if _created := st.session_state.pop(CREATED_KEY, None):
     st.toast(f"Event #{_created} created.")
 
@@ -69,14 +70,29 @@ except APIError as e:
 # ---------------------------------------------------------------------------
 
 
-def _target_summary(row: dict) -> str:
+def _target_names(rows: list[dict]) -> dict[str, dict[int, str]]:
+    """Names of the entities ``rows`` happened to, for the kinds of target they have."""
+    used = [field for field in _ARC_TARGETS if any(row.get(field) is not None for row in rows)]
+    return {field: load_target_options(field)[0] for field in used}
+
+
+def _target_summary(row: dict, names: dict[str, dict[int, str]]) -> str:
     """Return a human-readable label for the single target attached to the event, or '—'."""
     for field in _ARC_TARGETS:
         val = row.get(field)
         if val is not None:
             label = _ARC_TARGET_LABELS.get(field, field)
-            return f"{label} #{val}"
+            name = names.get(field, {}).get(int(val))
+            return f"{label}: {name}" if name else f"{label} #{val}"
     return "—"
+
+
+def _person_names() -> dict[int, str]:
+    try:
+        return {p["person_id"]: p["label"] for p in list_persons_lookup(active_only=False)}
+    except APIError as e:
+        st.error(explain(e, action="loaded"))
+        return {}
 
 
 def _handle_delete_event(event_id: int) -> bool:
@@ -114,18 +130,23 @@ with actions:
 
 selected_item: dict | None = None
 if events:
-    shown = display_order(events, "event_id")
-    df = pd.DataFrame(shown)
-    df["target"] = df.apply(_target_summary, axis=1)
-    if "start_datetime" in df.columns:
-        df["start_datetime"] = df["start_datetime"].map(moment)
-
-    display_cols = [
-        c
-        for c in ["event_id", "event_kind_name", "target", "start_datetime", "notes"]
-        if c in df.columns
-    ]
-    display_df = pd.DataFrame(df[display_cols])
+    events = sorted(events, key=lambda e: (e["start_datetime"], e["event_id"]), reverse=True)
+    targets = _target_names(events)
+    people = _person_names()
+    display_df = pd.DataFrame(
+        [
+            {
+                "event_id": e["event_id"],
+                "start_datetime": moment(e["start_datetime"]),
+                "end_datetime": moment(e.get("end_datetime")),
+                "event_kind_name": e.get("event_kind_name"),
+                "target": _target_summary(e, targets),
+                "performed_by": people.get(e.get("performed_by_person_id") or 0, "—"),
+                "notes": e.get("notes"),
+            }
+            for e in events
+        ]
+    )
 
     selected = st.dataframe(
         record_frame(display_df, pk_field="event_id"),
@@ -136,7 +157,7 @@ if events:
     )
 
     selected_rows = selected.get("selection", {}).get("rows", []) if selected else []
-    selected_item = selected_row(events, "event_id", selected_rows)
+    selected_item = events[selected_rows[0]] if selected_rows else None
 else:
     st.info("No events found. Click ‘New’ to create one.")
 

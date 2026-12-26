@@ -23,8 +23,10 @@ from app import api_client
 from app.api_client import APIError
 from app.auth import require_auth
 from app.components import import_workspace
+from app.components.fk_options import may_create
 from app.components.generic_crud import confirm_delete_dialog
 from app.components.import_workspace.adapter import (
+    SubmitSummary,
     apply_ui_action,
     create_inline_entity,
     evaluate_workspace,
@@ -74,6 +76,10 @@ def _load_lookups() -> dict[str, list[dict[str, Any]]]:
         "QualityCode": _safe_lookup(api_client.list_quality_code_lookup),
         "EventKind": _safe_lookup(api_client.list_event_kinds_lookup),
         "Site": _safe_lookup(api_client.list_sites_lookup),
+        "ProcessUnit": _safe_lookup(api_client.list_process_units_lookup),
+        "SignalInterface": _safe_lookup(api_client.list_signal_interfaces_lookup),
+        "DataAcquisitionSystem": _safe_lookup(api_client.list_das_lookup),
+        "Campaign": _safe_lookup(api_client.list_campaigns_lookup),
     }
 
 
@@ -266,6 +272,41 @@ def _render_workbooks_popover(
                 st.error(explain(exc, action="imported") if isinstance(exc, APIError) else str(exc))
 
 
+def _save_and_rerun(state: dict[str, Any]) -> None:
+    state["state_rev"] = int(state.get("state_rev", 0)) + 1
+    st.session_state["import_ws_state"] = state
+    st.rerun()
+
+
+def _finish_import(
+    state: dict[str, Any],
+    summary: SubmitSummary,
+    campaign_id: int | None,
+    active_wb: dict[str, Any] | None,
+) -> None:
+    """Remember what is now recorded, and keep what is not for another try."""
+    failures = list(summary.failures)
+    state["committed_ledger"].update(summary.ledger_updates)
+    if campaign_id is not None and active_wb is not None and summary.ledger_updates:
+        row_hashes = [f"{id_h}:{content_h}" for id_h, content_h in summary.ledger_updates.items()]
+        try:
+            api_client.record_workbook_commits(
+                campaign_id, int(active_wb["campaign_workbook_id"]), {"row_hashes": row_hashes}
+            )
+        except APIError as exc:
+            failures.append(
+                f"The records are in, but the workbook could not remember them: {explain(exc, action='saved')}"
+            )
+    if state["mode"] == "live_sheet":
+        filled = [r for r in state["live_rows"] if any(str(v or "").strip() for v in r.values())]
+        start_idx = len(state["committed_rows"]) + 1
+        left = {row for _, row in summary.failed_rows}
+        done = [r for row, r in enumerate(filled, start=1) if row not in left]
+        state["committed_rows"] += [{"row_idx": start_idx + i, "values": dict(r)} for i, r in enumerate(done)]
+        state["live_rows"] = [r for row, r in enumerate(filled, start=1) if row in left]
+    state["last_import"] = {"text": summary.text(), "failures": failures}
+
+
 def import_data_page() -> None:
     require_auth()
     import_workspace.page_css()
@@ -334,8 +375,10 @@ def import_data_page() -> None:
             )
             if picked_target != state["target_kind"]:
                 state["target_kind"] = picked_target
+                state["sheet_settings"] = {}
                 state["mapping"] = {}
                 state["constants"] = {}
+                state["last_import"] = None
                 state["state_rev"] = int(state.get("state_rev", 0)) + 1
 
             with st.popover("Upload file"):
@@ -359,6 +402,8 @@ def import_data_page() -> None:
                             if not state.get("active_sheet") or state["active_sheet"] not in grids:
                                 state["active_sheet"] = next(iter(grids.keys()), "")
                             state["cell_edits"] = {}
+                            state["sheet_settings"] = {}
+                            state["last_import"] = None
                             if active_wb and (state.get("mapping") or state.get("constants")):
                                 state["active_step"] = 4
                             else:
@@ -373,14 +418,17 @@ def import_data_page() -> None:
                 _render_workbooks_popover(campaign_id, workbooks, active_wb, recipes, state)
 
         grids = st.session_state.get("import_ws_grids") or {}
-        surface_data, build_res, sync_diff = evaluate_workspace(state, grids=grids, lookups=lookups)
+        surface_data, build_res, sync_diff = evaluate_workspace(
+            state, grids=grids, lookups=lookups, may_create=may_create
+        )
         result = import_workspace.flow_surface(surface_data, key="import_flow")
 
         action = getattr(result, "action", None)
         if isinstance(action, dict) and action.get("type"):
             atype = action["type"]
             if atype == "resolve_entity" and action.get("action") == "create":
-                default_site = lookups.get("Site", [{}])[0].get("site_id") if lookups.get("Site") else None
+                sites = lookups["Site"]
+                default_site = sites[0].get("site_id") if len(sites) == 1 else None
                 try:
                     new_id = create_inline_entity(
                         str(action.get("table") or ""),
@@ -398,43 +446,31 @@ def import_data_page() -> None:
             elif atype == "commit":
                 if action.get("mode") == "live_sheet" and isinstance(action.get("rows"), list):
                     state = apply_ui_action(state, {"type": "live_rows_change", "rows": action["rows"]})
-                    _, build_res, sync_diff = evaluate_workspace(state, grids=grids, lookups=lookups)
-                if build_res is None or not build_res.payloads:
+                surface_data, build_res, sync_diff = evaluate_workspace(
+                    state, grids=grids, lookups=lookups, full=True
+                )
+                if surface_data["accounting"]["errored_rows"]:
+                    state["last_import"] = {
+                        "text": "Nothing was imported: correct these rows first.",
+                        "failures": surface_data["build_errors"],
+                    }
+                    _save_and_rerun(state)
+                elif build_res is None or not build_res.payloads:
                     st.warning("Nothing ready to commit yet — map the required target fields first.")
                 else:
                     try:
                         with st.spinner("Committing records..."):
                             summary = submit_built_payloads(
-                                state["target_kind"], build_res, sync_diff, api=api_client
+                                state["target_kind"],
+                                build_res,
+                                sync_diff,
+                                api=api_client,
                             )
-                        if sync_diff is not None and sync_diff.ledger_updates:
-                            state["committed_ledger"].update(sync_diff.ledger_updates)
-                            if campaign_id is not None and active_wb is not None:
-                                row_hashes = [
-                                    f"{id_h}:{content_h}"
-                                    for id_h, content_h in sync_diff.ledger_updates.items()
-                                ]
-                                if row_hashes:
-                                    api_client.record_workbook_commits(
-                                        campaign_id,
-                                        int(active_wb["campaign_workbook_id"]),
-                                        {"row_hashes": row_hashes},
-                                    )
-                        if state["mode"] == "live_sheet" and state.get("live_rows"):
-                            start_idx = len(state["committed_rows"]) + 1
-                            for offset, r in enumerate(state["live_rows"]):
-                                if any(str(v or "").strip() for v in r.values()):
-                                    state["committed_rows"].append({"row_idx": start_idx + offset, "values": dict(r)})
-                            state["live_rows"] = []
-                        state["state_rev"] = int(state.get("state_rev", 0)) + 1
-                        st.session_state["import_ws_state"] = state
-                        st.toast(
-                            f"Committed {summary['submitted']} batch(es)"
-                            + (f" ({summary['skipped']} unchanged skipped)." if summary["skipped"] else ".")
-                        )
-                        st.rerun()
                     except APIError as exc:
                         st.error(explain(exc, action="submitted"))
+                    else:
+                        _finish_import(state, summary, campaign_id, active_wb)
+                        _save_and_rerun(state)
             else:
                 st.session_state["import_ws_state"] = apply_ui_action(state, action)
                 st.rerun()

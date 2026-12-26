@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import re
+import zoneinfo
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -144,14 +145,24 @@ class PortableRecipePayload(BaseModel):
     schema_version: str = Field(default=PORTABLE_RECIPE_SCHEMA_VERSION, min_length=1, max_length=20)
     target_kind: TargetKind
     header_row: int = Field(default=0, ge=0)
+    header_end_row: int | None = Field(default=None, ge=0)  # last row of a header spanning several
     data_start_row: int = Field(default=1, ge=0)
     sheet_pattern: str | None = Field(default=None, max_length=500)
+    timezone: str | None = None  # IANA zone of the times in the file; None when the recipe does not say
+    dayfirst: bool | None = None  # whether 03/04/2025 is 3 April; None when the recipe does not say
     virtual_columns: list[dict[str, Any]] = Field(default_factory=list)
     steps: list[dict[str, Any]] = Field(default_factory=list)
     target_mappings: dict[str, str | dict[str, Any]] = Field(default_factory=dict)
     default_values_by_name: dict[str, str] = Field(default_factory=dict)
     column_signatures: list[str] | dict[str, Any] = Field(default_factory=list)
     validation_rules: list[dict[str, Any]] = Field(default_factory=list)
+
+    @field_validator("timezone")
+    @classmethod
+    def _validate_timezone(cls, value: str | None) -> str | None:
+        if value is not None and value not in zoneinfo.available_timezones():
+            raise ValueError(f"Unknown timezone {value!r}; use an IANA name such as 'America/Toronto'.")
+        return value
 
     @field_validator("default_values_by_name", mode="before")
     @classmethod
@@ -179,6 +190,8 @@ class PortableRecipePayload(BaseModel):
     def _validate_rows_and_isolation(self) -> PortableRecipePayload:
         if self.data_start_row < self.header_row:
             raise ValueError("data_start_row must be greater than or equal to header_row.")
+        if self.header_end_row is not None and not self.header_row <= self.header_end_row < self.data_start_row:
+            raise ValueError("header_end_row must be between header_row and data_start_row.")
         hits = _find_forbidden_keys(self.model_dump(mode="python"))
         if hits:
             raise ValueError(

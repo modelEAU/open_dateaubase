@@ -21,8 +21,9 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+import re
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from difflib import get_close_matches
 from typing import TYPE_CHECKING, Any
 
@@ -113,7 +114,7 @@ _TABLE_ID_KEYS: dict[str, tuple[str, ...]] = {
     "EventKind": ("event_kind_id", "id"),
     "ProcessUnit": ("process_unit_id", "id"),
     "Site": ("site_id", "id"),
-    "DataAcquisitionSystem": ("data_acquisition_system_id", "id"),
+    "DataAcquisitionSystem": ("das_id", "data_acquisition_system_id", "id"),
     "SignalInterface": ("signal_interface_id", "id"),
 }
 
@@ -142,6 +143,10 @@ class PayloadBuildResult(BaseModel):
     errors: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     counts: dict[str, int] = Field(default_factory=dict)
+    row_positions: list[int] = Field(default_factory=list)  # table row each row payload was built from
+    row_sources: list[tuple[str, int]] = Field(default_factory=list)  # (sheet, row in it) of each row payload
+    row_errors: dict[int, str] = Field(default_factory=dict)  # table row -> its entry in ``errors``
+    ignored_rows: int = 0  # rows holding nothing to record
 
     @property
     def ok(self) -> bool:
@@ -300,6 +305,8 @@ def _suggest_entities(
     resolver: EntityResolver | None = None,
 ) -> list[dict[str, Any]]:
     """Return top fuzzy suggestions for an unresolved text value."""
+    if len(_ids_named(raw_value, fk_table, pool)) > 1:
+        return []  # several entities share this name: only the user can say which
     suggestions: list[dict[str, Any]] = []
     seen_ids: set[int | None] = set()
 
@@ -335,6 +342,40 @@ def _suggest_entities(
     return suggestions[:3]
 
 
+_NUMBERED_LABEL_RE = re.compile(r"^(.*) \(#(\d+)\)$")
+
+
+def numbered_label(label: str, entity_id: int) -> str:
+    """Tell apart two entities sharing ``label``."""
+    return f"{label} (#{entity_id})"
+
+
+def strip_label_number(label: str) -> str:
+    match = _NUMBERED_LABEL_RE.match(label)
+    return match.group(1) if match else label
+
+
+def _ids_named(text: str, fk_table: str, pool: list[dict[str, Any]]) -> list[int]:
+    """Every entity called ``text``: by exact name, else ignoring case, else by numbered label."""
+    exact: list[int] = []
+    folded: list[int] = []
+    numbered: list[int] = []
+    match = _NUMBERED_LABEL_RE.match(text)
+    cf = text.casefold()
+    for row in pool:
+        rid = _row_id(row, fk_table)
+        labels = _row_labels(row, fk_table)
+        if rid is None:
+            continue
+        if text in labels:
+            exact.append(rid)
+        if any(lbl.casefold() == cf for lbl in labels):
+            folded.append(rid)
+        if match and rid == int(match.group(2)) and match.group(1) in labels:
+            numbered.append(rid)
+    return list(dict.fromkeys(exact or folded or numbered))
+
+
 def _resolve_id_value(
     raw_val: Any,
     field_key: str,
@@ -367,16 +408,8 @@ def _resolve_id_value(
         # Allow case-insensitive name binding
         text = str(bound).strip()
 
-    # Exact match across label keys, then case-insensitive match
-    for row in pool:
-        if text in _row_labels(row, fk_table):
-            return _row_id(row, fk_table), None
-    cf = text.casefold()
-    for row in pool:
-        if any(lbl.casefold() == cf for lbl in _row_labels(row, fk_table)):
-            return _row_id(row, fk_table), None
-
-    return None, text
+    ids = _ids_named(text, fk_table, pool)
+    return (ids[0], None) if len(ids) == 1 else (None, text)
 
 
 def _resolve_name_value(
@@ -572,6 +605,7 @@ def build_lab_payloads(
     sample_index_by_key: dict[tuple[Any, ...], int] = {}
     measurements: list[dict[str, Any]] = []
     row_payloads: list[dict[str, Any]] = []
+    row_positions: list[int] = []
     seen_collisions: dict[tuple[Any, ...], list[int]] = {}
 
     for pos in range(len(df)):
@@ -652,6 +686,7 @@ def build_lab_payloads(
         coll_key = (s_key, param_id, meas_sp_id, lab_id, meas_rep)
         seen_collisions.setdefault(coll_key, []).append(pos)
         measurements.append(meas_dict)
+        row_positions.append(pos)
 
         row_payloads.append(
             {
@@ -704,6 +739,7 @@ def build_lab_payloads(
         target_kind="lab",
         payloads=[canonical],
         row_payloads=row_payloads,
+        row_positions=row_positions,
         unresolved=[],
         errors=[],
         warnings=warnings,
@@ -764,6 +800,7 @@ def build_sensor_payloads(
     # Group rows by channel identity
     channel_buckets: dict[tuple[Any, ...], dict[str, Any]] = {}
     row_payloads: list[dict[str, Any]] = []
+    row_positions: list[int] = []
 
     for pos in range(len(df)):
         ts_iso = _as_iso_utc(_field_values_for_row(df, pos, "point.timestamp", mapping, defs))
@@ -810,6 +847,7 @@ def build_sensor_payloads(
             }
         point = {"timestamp": ts_iso, "value": val, "quality_code": qcode}
         channel_buckets[bucket_key]["values"].append(point)
+        row_positions.append(pos)
         row_payloads.append(
             {
                 "endpoint": endpoint,
@@ -881,6 +919,7 @@ def build_sensor_payloads(
         target_kind="sensor",
         payloads=payloads,
         row_payloads=row_payloads,
+        row_positions=row_positions,
         unresolved=unresolved,
         errors=errors,
         warnings=warnings,
@@ -907,14 +946,41 @@ _ARC_KEY_TO_TABLE: dict[str, str] = {
 }
 
 
+class _RowErrors:
+    """Errors of single rows, named by the row number the user sees in the file."""
+
+    def __init__(self, row_numbers: Sequence[int] | None) -> None:
+        self._numbers = row_numbers
+        self.messages: dict[int, str] = {}
+
+    def number(self, pos: int) -> int:
+        return self._numbers[pos] if self._numbers is not None else pos + 1
+
+    def add(self, pos: int, message: str) -> None:
+        self.messages[pos] = f"Row {self.number(pos)}: {message}"
+
+    def add_invalid(self, pos: int, exc: ValidationError) -> None:
+        self.add(pos, "; ".join(e["msg"].removeprefix("Value error, ") for e in exc.errors()))
+
+
+def _ignored_warning(count: int, what: str) -> list[str]:
+    return [f"{count} row(s) without {what} are ignored."] if count else []
+
+
 def build_event_payloads(
     df: pd.DataFrame,
     mapping: Mapping[str, str],
     bindings: Mapping[str, Mapping[str, Any]] | None = None,
     defaults: Mapping[str, Any] | None = None,
     lookups: LookupSource = None,
+    row_numbers: Sequence[int] | None = None,
 ) -> PayloadBuildResult:
-    """Build canonical ``EventIn`` payloads resolving the 8-way exclusive-arc target."""
+    """Build canonical ``EventIn`` payloads resolving the 8-way exclusive-arc target.
+
+    A target named on the row wins over a default one. An entry without an end is a
+    moment unless the row says otherwise. A row with a person, end or note but no
+    date is an error; one with none of them is ignored.
+    """
     defs = dict(defaults or {})
     binds = dict(bindings or {})
     cache: dict[str, list[dict[str, Any]]] = {}
@@ -944,65 +1010,100 @@ def build_event_payloads(
         return rid
 
     payloads: list[dict[str, Any]] = []
-    row_payloads: list[dict[str, Any]] = []
+    row_positions: list[int] = []
+    row_errors = _RowErrors(row_numbers)
+    first_with: dict[tuple[Any, ...], tuple[int, dict[str, Any]]] = {}
+    ignored = 0
 
     for pos in range(len(df)):
-        start_iso = _as_iso_utc(_field_values_for_row(df, pos, "event.start_datetime", mapping, defs))
+
+        def value(key: str, row_pos: int = pos) -> Any:
+            return _field_values_for_row(df, row_pos, f"event.{key}", mapping, defs)
+
+        def on_row(key: str, row_pos: int = pos) -> bool:
+            return _is_present(_field_values_for_row(df, row_pos, f"event.{key}", mapping, {}))
+
+        start_iso = _as_iso_utc(value("start_datetime"))
         if not start_iso:
+            if any(on_row(key) for key in ("start_datetime", "end_datetime", "performed_by_person_id", "notes")):
+                row_errors.add(pos, "no readable date.")
+            else:
+                ignored += 1
             continue
         event_kind_id = _res_fk(pos, "event.event_kind_id", "EventKind")
         if event_kind_id is None:
-            errors.append(f"Row {pos}: missing required 'event.event_kind_id'.")
+            row_errors.add(pos, "no kind of event.")
             continue
 
-        end_iso = _as_iso_utc(_field_values_for_row(df, pos, "event.end_datetime", mapping, defs))
-        is_inst = _as_bool(_field_values_for_row(df, pos, "event.is_instantaneous", mapping, defs), default=False)
-        if is_inst and end_iso is not None:
-            # Explicit conflict — let EventIn validator report cleanly or record error
-            pass
+        end_iso = _as_iso_utc(value("end_datetime"))
+        if end_iso is None and on_row("end_datetime"):
+            row_errors.add(pos, "the end date could not be read.")
+            continue
 
+        named_on_row = [arc for arc in _ARC_KEY_TO_TABLE if on_row(arc)]
         arc_values: dict[str, int] = {}
-        for arc_field, table in _ARC_KEY_TO_TABLE.items():
-            rid = _res_fk(pos, f"event.{arc_field}", table)
+        for arc_field in named_on_row or _ARC_KEY_TO_TABLE:
+            rid = _res_fk(pos, f"event.{arc_field}", _ARC_KEY_TO_TABLE[arc_field])
             if rid is not None:
                 arc_values[arc_field] = rid
 
         # Optional free-text target resolution via EntityResolver.resolve_target
         if not arc_values and "event.target_text" in mapping:
-            target_text = _as_text(_field_values_for_row(df, pos, "event.target_text", mapping, defs))
+            target_text = _as_text(value("target_text"))
             if target_text:
                 hit = resolver.resolve_target(target_text)
                 if hit and hit.get("entity_id") is not None:
                     arc_values[hit["arc_field"]] = int(hit["entity_id"])
 
+        if len(arc_values) != 1:
+            row_errors.add(
+                pos,
+                "names more than one target." if arc_values else "no target (equipment, sampling point, site...).",
+            )
+            continue
+
         raw_event: dict[str, Any] = {
             "event_kind_id": event_kind_id,
-            "is_instantaneous": is_inst,
+            "is_instantaneous": _as_bool(value("is_instantaneous"), default=end_iso is None),
             "start_datetime": start_iso,
             "end_datetime": end_iso,
             "performed_by_person_id": _res_fk(pos, "event.performed_by_person_id", "Person"),
-            "notes": _as_text(_field_values_for_row(df, pos, "event.notes", mapping, defs)),
+            "notes": _as_text(value("notes")),
             **arc_values,
         }
 
         try:
-            validated = EventIn.model_validate(raw_event)
-            canonical = validated.model_dump(mode="json", exclude_none=True)
+            canonical = EventIn.model_validate(raw_event).model_dump(mode="json", exclude_none=True)
         except ValidationError as exc:
-            errors.append(f"Row {pos}: EventIn validation failed: {exc}")
+            row_errors.add_invalid(pos, exc)
+            continue
+
+        identity = (event_kind_id, *arc_values.items(), start_iso)
+        first = first_with.setdefault(identity, (pos, canonical))
+        if first[0] != pos:
+            number = row_errors.number(first[0])
+            if first[1] == canonical:
+                warnings.append(f"Row {row_errors.number(pos)} repeats row {number}; it is recorded once.")
+            else:
+                row_errors.add(
+                    pos, f"same kind, target and start as row {number}; give it another time or combine the two."
+                )
             continue
 
         payloads.append(canonical)
-        row_payloads.append(canonical)
+        row_positions.append(pos)
 
     return PayloadBuildResult(
         target_kind="event",
         payloads=payloads,
-        row_payloads=row_payloads,
+        row_payloads=list(payloads),
         unresolved=[],
-        errors=errors,
-        warnings=warnings,
+        errors=[*errors, *row_errors.messages.values()],
+        warnings=[*warnings, *_ignored_warning(ignored, "a date, person or note")],
         counts={"events": len(payloads)},
+        row_positions=row_positions,
+        row_errors=row_errors.messages,
+        ignored_rows=ignored,
     )
 
 
@@ -1017,6 +1118,7 @@ def build_calibration_payloads(
     bindings: Mapping[str, Mapping[str, Any]] | None = None,
     defaults: Mapping[str, Any] | None = None,
     lookups: LookupSource = None,
+    row_numbers: Sequence[int] | None = None,
 ) -> PayloadBuildResult:
     """Build canonical calibration ``EventRecordIn`` bundles + QA drift/limit flags."""
     defs = dict(defaults or {})
@@ -1049,12 +1151,27 @@ def build_calibration_payloads(
     # Group readings belonging to the same calibration event
     event_buckets: dict[tuple[Any, ...], dict[str, Any]] = {}
     row_payloads: list[dict[str, Any]] = []
+    row_positions: list[int] = []
+    row_errors = _RowErrors(row_numbers)
+    ignored = 0
     out_of_limits_count = 0
 
     for pos in range(len(df)):
         start_iso = _as_iso_utc(_field_values_for_row(df, pos, "event.start_datetime", mapping, defs))
         as_found = _as_float(_field_values_for_row(df, pos, "reading.as_found_value", mapping, defs))
         if start_iso is None or as_found is None:
+
+            def on_row(key: str, row_pos: int = pos) -> bool:
+                return _is_present(_field_values_for_row(df, row_pos, key, mapping, {}))
+
+            if as_found is None and on_row("reading.as_found_value"):
+                row_errors.add(pos, "the value read before calibration is not a number.")
+            elif as_found is not None or on_row("reading.as_left_value"):
+                row_errors.add(
+                    pos, "no readable date." if start_iso is None else "no value read before calibration."
+                )
+            else:
+                ignored += 1
             continue
 
         event_kind_id = _res_fk(pos, "event.event_kind_id", "EventKind")
@@ -1063,10 +1180,10 @@ def build_calibration_payloads(
         event_channel_id = _res_fk(pos, "event.channel_id", "Channel")
 
         if event_kind_id is None:
-            errors.append(f"Row {pos}: missing required 'event.event_kind_id'.")
+            row_errors.add(pos, "no kind of event.")
             continue
         if channel_id is None:
-            errors.append(f"Row {pos}: missing required 'reading.channel_id'.")
+            row_errors.add(pos, "no channel.")
             continue
 
         # Event exclusive-arc target: prefer equipment_id if set, else channel_id
@@ -1108,7 +1225,7 @@ def build_calibration_payloads(
                 ref_model = ReferenceIn.model_validate(ref_raw)
                 ref_dict = ref_model.model_dump(mode="json", exclude_none=True)
             except ValidationError as exc:
-                errors.append(f"Row {pos}: ReferenceIn validation failed: {exc}")
+                row_errors.add_invalid(pos, exc)
                 continue
 
         reading_raw: dict[str, Any] = {
@@ -1124,7 +1241,7 @@ def build_calibration_payloads(
             reading_model = CalibrationReadingIn.model_validate(reading_raw)
             reading_canonical = reading_model.model_dump(mode="json", exclude_none=True)
         except ValidationError as exc:
-            errors.append(f"Row {pos}: CalibrationReadingIn validation failed: {exc}")
+            row_errors.add_invalid(pos, exc)
             continue
 
         # Compute worksheet QA drift % and limit flags
@@ -1142,7 +1259,7 @@ def build_calibration_payloads(
         if out_of_limits:
             out_of_limits_count += 1
             warnings.append(
-                f"Row {pos}: drift {drift_pct:.2f}% exceeds limits [{lower_lim}, {upper_lim}]."
+                f"Row {row_errors.number(pos)}: drift {drift_pct:.2f}% exceeds limits [{lower_lim}, {upper_lim}]."
             )
 
         qa_entry = {
@@ -1167,7 +1284,7 @@ def build_calibration_payloads(
             try:
                 ev_model = EventIn.model_validate(ev_raw)
             except ValidationError as exc:
-                errors.append(f"Row {pos}: EventIn validation failed: {exc}")
+                row_errors.add_invalid(pos, exc)
                 continue
             event_buckets[ev_key] = {
                 "event": ev_model.model_dump(mode="json", exclude_none=True),
@@ -1177,6 +1294,7 @@ def build_calibration_payloads(
 
         event_buckets[ev_key]["readings"].append(reading_canonical)
         event_buckets[ev_key]["qa"].append(qa_entry)
+        row_positions.append(pos)
 
         row_payloads.append(
             {
@@ -1203,8 +1321,11 @@ def build_calibration_payloads(
         payloads=payloads,
         row_payloads=row_payloads,
         unresolved=[],
-        errors=errors,
-        warnings=warnings,
+        errors=[*errors, *row_errors.messages.values()],
+        warnings=[*warnings, *_ignored_warning(ignored, "a reading")],
+        row_positions=row_positions,
+        row_errors=row_errors.messages,
+        ignored_rows=ignored,
         counts={
             "events": len(payloads),
             "readings": len(row_payloads),
@@ -1220,6 +1341,7 @@ def build_payloads_for(
     bindings: Mapping[str, Mapping[str, Any]] | None = None,
     defaults: Mapping[str, Any] | None = None,
     lookups: LookupSource = None,
+    row_numbers: Sequence[int] | None = None,
 ) -> PayloadBuildResult:
     """Dispatch to the domain payload builder for ``lab``, ``sensor``, ``event``, or ``calibration``."""
     if target_kind == "lab":
@@ -1227,9 +1349,13 @@ def build_payloads_for(
     if target_kind == "sensor":
         return build_sensor_payloads(df, mapping, bindings=bindings, defaults=defaults, lookups=lookups)
     if target_kind == "event":
-        return build_event_payloads(df, mapping, bindings=bindings, defaults=defaults, lookups=lookups)
+        return build_event_payloads(
+            df, mapping, bindings=bindings, defaults=defaults, lookups=lookups, row_numbers=row_numbers
+        )
     if target_kind == "calibration":
-        return build_calibration_payloads(df, mapping, bindings=bindings, defaults=defaults, lookups=lookups)
+        return build_calibration_payloads(
+            df, mapping, bindings=bindings, defaults=defaults, lookups=lookups, row_numbers=row_numbers
+        )
     raise ValueError(
         f"Unknown target_kind {target_kind!r}; expected one of 'lab', 'sensor', 'event', 'calibration'."
     )

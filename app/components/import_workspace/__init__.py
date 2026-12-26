@@ -26,6 +26,12 @@ Inputs (``data`` dict passed from Python):
     sheets: list[{name, rows_count, cols_count, matched, active?}]
     header_row: int (1-indexed)
     data_start_row: int (1-indexed)
+    timezone: str (zone of the times in the file that do not state one)
+    dayfirst: bool (whether 03/04/2025 is 3 April)
+    dates_mapped: bool (a date field has a column or a fixed value)
+    separate_time: {target_key, label, date_col, time_col} | None (a mapped date
+        without times, beside an unused column of times)
+    layout_misfit: bool (the steps or fields use columns this sheet lacks)
     raw_preview_rows: list[list[str]]
     source_columns: list[{id, name, kind, dtype, samples, null_pct, banner?}]
     steps: list[{id, op, label, params, input_rows, emitted_rows, filtered_rows,
@@ -33,7 +39,7 @@ Inputs (``data`` dict passed from Python):
     target_fields: list[{key, label, group, scope, value_type, required, help,
                          ref, fk_table, mapped_from, constant_value?}]
     preview_columns: list[str]
-    preview_rows: list[{row_idx, status, values, errors}]
+    preview_rows: list[{row_idx, status, values, errors, sheet?, sheet_row?, part?}]
     committed_rows: list[{row_idx, values}]
     live_columns: list[{key, label, value_type, required, options?}]
     live_rows: list[dict] (optional editable rows in Live Sheet mode)
@@ -42,6 +48,9 @@ Inputs (``data`` dict passed from Python):
                                count, options?}]
     accounting: {input_rows, emitted_rows, filtered_rows, errored_rows,
                  new_rows, unchanged_rows, changed_rows}
+    build_errors: list[str] (why rows cannot be imported)
+    build_warnings: list[str] (what importing would leave out or assume)
+    last_import: {text, failures: list[str]} | None (outcome of the last import)
     commit_label: str (optional override for primary commit button label)
     state_rev: int (optional monotonic revision counter for round-trip tracking)
 
@@ -54,7 +63,8 @@ Outputs (emitted via ``setTriggerValue("action", payload)``; read from
     - ``{"type": "remove_step", "step_id": str}``
     - ``{"type": "reorder_step", "step_id": str, "direction": "up"|"down"}``
     - ``{"type": "set_rows", "header_row": int, "data_start_row": int}``
-    - ``{"type": "cell_edit", "row_idx": int, "col": str, "value": str}``
+    - ``{"type": "cell_edit", "row_idx": int, "sheet": str, "sheet_row": int,
+         "part": int, "col": str, "value": str}``
     - ``{"type": "live_rows_change", "rows": list[dict]}``
     - ``{"type": "toggle_history", "show": bool}``
     - ``{"type": "resolve_entity", "table": str, "raw_value": str,
@@ -63,6 +73,9 @@ Outputs (emitted via ``setTriggerValue("action", payload)``; read from
     - ``{"type": "commit", "mode": str}``
     - ``{"type": "set_mode", "mode": str}``
     - ``{"type": "select_sheet", "sheet": str}``
+    - ``{"type": "reset_sheet"}``
+    - ``{"type": "set_dates", "timezone": str, "dayfirst": bool}``
+    - ``{"type": "join_time", "date_col": str, "time_col": str, "target_key": str}``
 """
 
 from __future__ import annotations
@@ -121,6 +134,11 @@ def _normalize_data(data: dict[str, Any]) -> dict[str, Any]:
         "header_row": int(data.get("header_row", 1)),
         "header_end_row": data.get("header_end_row"),
         "data_start_row": int(data.get("data_start_row", 2)),
+        "timezone": data.get("timezone", ""),
+        "dayfirst": bool(data.get("dayfirst", True)),
+        "dates_mapped": bool(data.get("dates_mapped", False)),
+        "separate_time": data.get("separate_time"),
+        "layout_misfit": bool(data.get("layout_misfit", False)),
         "raw_preview_rows": list(data.get("raw_preview_rows") or []),
         "source_columns": list(data.get("source_columns") or []),
         "steps": list(data.get("steps") or []),
@@ -133,6 +151,8 @@ def _normalize_data(data: dict[str, Any]) -> dict[str, Any]:
         "show_history": bool(data.get("show_history", True)),
         "unresolved_entities": list(data.get("unresolved_entities") or []),
         "build_errors": list(data.get("build_errors") or []),
+        "build_warnings": list(data.get("build_warnings") or []),
+        "last_import": data.get("last_import"),
         "accounting": accounting,
         "commit_label": data.get("commit_label"),
         "state_rev": int(data.get("state_rev", 0)),

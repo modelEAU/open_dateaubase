@@ -427,7 +427,8 @@ def test_real_logbook_multitab_sweep_events_and_calibrations():
         lookups=lookups,
     )
     assert ev_sweep.matched_sheets == selected_tabs
-    assert not ev_sweep.errors, ev_sweep.errors[:5]
+    # Two entries of one sensor share a start time, which cannot be two events
+    assert len(ev_sweep.errors) == 1 and "same kind, target and start" in ev_sweep.errors[0]
     assert len(ev_sweep.payloads) > 40
     for acc in ev_sweep.combined_accounting:
         acc.assert_invariant()

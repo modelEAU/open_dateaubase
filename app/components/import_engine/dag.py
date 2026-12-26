@@ -126,6 +126,8 @@ class RowError(BaseModel):
     column: str | None = None
     message: str
     raw_value: Any = None
+    source_row: int | None = None  # 1-based row of the input table
+    kept: bool = False  # the row stays in the output with an empty cell
 
 
 class StepAccounting(BaseModel):
@@ -180,6 +182,9 @@ class DagResult:
     banners: dict[str, tuple[str, ...]] = field(default_factory=dict)
     preview_truncated: bool = False
     total_input_rows: int = 0
+    #: ``(row, part)`` each output row comes from: its 1-based row in the input
+    #: table, and which of the rows unpivoted out of that row it is.
+    origins: list[tuple[int, int]] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -289,6 +294,19 @@ def apply_cell_edits(
 # Helpers
 # ---------------------------------------------------------------------------
 
+#: Column carried through each step to tell which input row an output row came from.
+_POS = "\x00pos"
+
+
+def _is_blank_scalar(val: Any) -> bool:
+    if isinstance(val, str):
+        return not val.replace("\u00a0", "").strip()
+    return val is None or bool(pd.isna(val))
+
+
+def _no_time_warning(count: int, time: dt.time) -> str:
+    return f"{count} row(s) have a date but no time; they are recorded at {time:%H:%M}."
+
 
 def _col(df: pd.DataFrame, name: Any) -> pd.Series:
     """Extract a single column as a ``pd.Series``."""
@@ -336,6 +354,23 @@ def _normalize_french_months(series: pd.Series) -> pd.Series:
     return s
 
 
+_ISO_DATE_RE = re.compile(r"^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?!\d)")
+_NUMERIC_DATE_RE = re.compile(r"^\s*(\d{1,2})[-/.](\d{1,2})[-/.]\d{2,4}(?!\d)")
+
+
+def _day_or_month_warning(values: Sequence[Any], dayfirst: bool) -> list[str]:
+    """Say how dates such as 03/04/2025, readable both ways, are read."""
+    ambiguous = []
+    for val in values:
+        match = _NUMERIC_DATE_RE.match(val) if isinstance(val, str) else None
+        if match and match[1] != match[2] and int(match[1]) <= 12 and int(match[2]) <= 12:
+            ambiguous.append(val.strip())
+    if not ambiguous:
+        return []
+    order = "day first" if dayfirst else "month first"
+    return [f"{len(ambiguous)} date(s) such as '{ambiguous[0]}' can be read two ways; they are read {order}."]
+
+
 def _parse_single_date(val: Any, date_format: str | None, dayfirst: bool) -> dt.date | None:
     if val is None or (isinstance(val, float) and math.isnan(val)):
         return None
@@ -357,6 +392,12 @@ def _parse_single_date(val: Any, date_format: str | None, dayfirst: bool) -> dt.
     if date_format:
         try:
             return dt.datetime.strptime(text, date_format).date()
+        except ValueError:
+            return None
+    if iso := _ISO_DATE_RE.match(text):
+        # Year first is never day-first: 2025-03-04 is 4 March
+        try:
+            return dt.date(*(int(part) for part in iso.groups()))
         except ValueError:
             return None
     for pat, eng in _FRENCH_MONTHS:
@@ -399,6 +440,18 @@ def _parse_single_time(val: Any, default_time: dt.time) -> dt.time | None:
         except ValueError:
             continue
     return None
+
+
+_ZONED_TIME_RE = re.compile(r".*\d:\d{2}(:\d{2}(\.\d+)?)?\s*(Z|UTC|[+-]\d{2}:?\d{2})\s*")
+
+
+def _states_zone(value: Any) -> bool:
+    if isinstance(value, str):
+        return bool(_ZONED_TIME_RE.fullmatch(value))
+    return isinstance(value, dt.datetime) and not pd.isna(value) and value.tzinfo is not None
+
+
+_YEAR_FIRST_RE = re.compile(r"\s*\d{4}\D")
 
 
 def _classify_dst_issue(ts: pd.Timestamp, zi: zoneinfo.ZoneInfo) -> str:
@@ -582,7 +635,7 @@ def _op_filter_rows(
 
     keep = np.ones(len(df), dtype=bool)
     subset = params.get("subset")
-    cols_to_check = list(subset) if subset else list(df.columns)
+    cols_to_check = list(subset) if subset else [c for c in df.columns if c != _POS]
 
     # 1. Drop blank rows
     if params.get("drop_blank", True) and cols_to_check:
@@ -708,6 +761,8 @@ def _op_unpivot_groups(
 ) -> tuple[pd.DataFrame, int, list[RowError], list[str], int, int]:
     """Melt wide analyte columns or side-by-side multi-site blocks into tidy long rows."""
     id_vars: list[str] = list(params.get("id_vars") or [])
+    if _POS in df.columns:
+        id_vars.append(_POS)
     drop_null = bool(params.get("drop_null_values", False))
     groups = params.get("groups")
 
@@ -770,6 +825,9 @@ def _op_unpivot_groups(
         _record_lineage(lineage, var_name, value_vars, step_id, "unpivot_groups")
         _record_lineage(lineage, value_name, value_vars, step_id, "unpivot_groups")
 
+    if _POS in df.columns:
+        for part, frame in enumerate(frames):
+            frame[_POS] += part * len(df)
     combined = pd.concat(frames, ignore_index=True)
     expanded_rows = len(df) * expansion_factor
 
@@ -1214,40 +1272,47 @@ def _op_combine_datetime(
     combined: list[pd.Timestamp | Any] = []
     row_errors: list[RowError] = []
     error_mask = np.zeros(len(out), dtype=bool)
+    without_time = 0
 
     for pos in range(len(out)):
         d_raw = dates[pos]
         t_raw = times[pos]
-        d_blank = d_raw is None or (isinstance(d_raw, float) and math.isnan(d_raw)) or (
-            isinstance(d_raw, str) and not d_raw.replace("\u00a0", "").strip()
-        )
-        if d_blank:
+        if _is_blank_scalar(d_raw):
             combined.append(pd.NaT)
             continue
         d_val = _parse_single_date(d_raw, date_format, dayfirst)
         t_val = _parse_single_time(t_raw, default_t)
         if d_val is None or t_val is None:
             combined.append(pd.NaT)
-            if on_error == "error":
-                error_mask[pos] = True
+            if on_error in ("error", "keep"):
+                error_mask[pos] = on_error == "error"
                 row_errors.append(
                     RowError(
                         step_id=step_id,
                         row_index=out.index[pos],
                         column=date_col if d_val is None else time_col,
-                        message=f"Could not combine date {d_raw!r} and time {t_raw!r}.",
+                        message=(
+                            f"Could not read the date {str(d_raw)!r}."
+                            if d_val is None
+                            else f"Could not read the time {str(t_raw)!r}."
+                        ),
                         raw_value=f"{d_raw!r} / {t_raw!r}",
+                        kept=on_error == "keep",
                     )
                 )
         else:
             combined.append(pd.Timestamp(dt.datetime.combine(d_val, t_val)))
+            without_time += _is_blank_scalar(t_raw)
 
     out[target] = pd.Series(combined, index=out.index)
     if error_mask.any():
         out = out.loc[~error_mask].reset_index(drop=True)
 
     _record_lineage(lineage, target, [date_col, time_col], step_id, "combine_datetime")
-    return out, 0, row_errors, [], 0, 1
+    warns = [_no_time_warning(without_time, default_t)] if without_time else []
+    if not date_format:
+        warns += _day_or_month_warning(list(dates), dayfirst)
+    return out, 0, row_errors, warns, 0, 1
 
 
 def _op_parse_datetime(
@@ -1278,6 +1343,16 @@ def _op_parse_datetime(
     ser = _col(out, col)
     non_blank = ~_is_blank_series(ser)
 
+    # Values that state their own zone need no localizing
+    zoned = np.zeros(len(ser), dtype=bool)
+    zoned_utc: pd.Series | None = None
+    if not fmt and ser.dtype == object:
+        zoned = ser.map(_states_zone).to_numpy(dtype=bool)
+        if zoned.any():
+            zoned_utc = cast(pd.Series, pd.to_datetime(ser.where(zoned), errors="coerce", format="mixed", utc=True))
+            ser = ser.mask(zoned)
+            non_blank &= ~zoned
+
     if pd.api.types.is_datetime64_any_dtype(ser):
         wall_clock = ser
     else:
@@ -1291,14 +1366,23 @@ def _op_parse_datetime(
             kwargs: dict[str, Any] = {"errors": "coerce", "format": "mixed"}
             if dayfirst is not None:
                 kwargs["dayfirst"] = bool(dayfirst)
-            wall_clock = cast(pd.Series, pd.to_datetime(work, **kwargs))
+            year_first = work.map(lambda v: isinstance(v, str) and bool(_YEAR_FIRST_RE.match(v))).to_numpy(dtype=bool)
+            if kwargs.get("dayfirst") and year_first.any() and not year_first.all():
+                wall_clock = cast(pd.Series, pd.to_datetime(work.mask(year_first), **kwargs))
+                iso = cast(pd.Series, pd.to_datetime(work.where(year_first), errors="coerce", format="mixed"))
+                wall_clock = wall_clock.where(~year_first, iso)
+            else:
+                if year_first.any():
+                    kwargs["dayfirst"] = False
+                wall_clock = cast(pd.Series, pd.to_datetime(work, **kwargs))
 
     # Check parse failures on non-blank cells
     parse_fail_mask = non_blank & wall_clock.isna().to_numpy(dtype=bool)
     row_errors: list[RowError] = []
     error_mask = np.zeros(len(out), dtype=bool)
 
-    if parse_fail_mask.any() and on_parse_error == "error":
+    keep_rows = on_parse_error == "keep"
+    if parse_fail_mask.any() and on_parse_error in ("error", "keep"):
         for pos in np.flatnonzero(parse_fail_mask):
             error_mask[pos] = True
             row_errors.append(
@@ -1323,13 +1407,27 @@ def _op_parse_datetime(
     )
     row_errors.extend(dst_errors)
     error_mask |= dst_err_mask
+    if keep_rows:
+        error_mask[:] = False
+        for err in row_errors:
+            err.kept = True
 
-    out[target] = utc_ser
+    warns: list[str] = []
+    if not pd.api.types.is_datetime64_any_dtype(ser) and pd.api.types.is_datetime64_any_dtype(wall_clock):
+        at_midnight = (wall_clock.dt.normalize() == wall_clock).to_numpy(dtype=bool)
+        time_given = np.array([isinstance(v, str) and bool(re.search(r"\d\s*[:hH]", v)) for v in ser], dtype=bool)
+        without_time = int((at_midnight & ~time_given).sum())
+        if without_time:
+            warns.append(_no_time_warning(without_time, dt.time(0, 0)))
+        if not fmt:
+            warns += _day_or_month_warning(list(ser), bool(dayfirst))
+
+    out[target] = utc_ser if zoned_utc is None else utc_ser.where(~zoned, zoned_utc)
     if error_mask.any():
         out = out.loc[~error_mask].reset_index(drop=True)
 
     _record_lineage(lineage, target, [col], step_id, "parse_datetime")
-    return out, 0, row_errors, [], 0, 1
+    return out, 0, row_errors, warns, 0, 1
 
 
 def _op_date_diff(
@@ -1674,6 +1772,7 @@ def run_dag(
     *,
     context: Mapping[str, Any] | None = None,
     cell_edits: Mapping[tuple[Any, str], Any] | None = None,
+    source_edits: Mapping[tuple[int, int, str], Any] | None = None,
     preview_limit: int | None = None,
 ) -> DagResult:
     """Execute a sequence of deterministic DAG steps on ``df``.
@@ -1689,6 +1788,11 @@ def run_dag(
     cell_edits:
         Optional deterministic UI cell edits ``{(row_key, col_name): value}`` applied
         after all DAG steps so UI preview / Live Sheet edits flow verbatim to payloads.
+    source_edits:
+        Optional edits ``{(row, part, col_name): value}`` addressed by origin (see
+        :attr:`DagResult.origins`). An edit to an input column is made before the steps
+        run, so everything computed from it follows; one to a computed column is made
+        as soon as a step has computed it, for the steps after. Edits to rows or columns no longer present have no effect.
     preview_limit:
         Optional row cap (e.g. 2,000) for low-latency viewport previews. When step 0 is
         ``select_block``, slicing happens immediately after ``select_block`` so header
@@ -1715,6 +1819,34 @@ def run_dag(
     all_errors: list[RowError] = []
     lineage: dict[str, list[str]] = {str(c): [f"source:{c}"] for c in current.columns}
     banners: dict[str, tuple[str, ...]] = {}
+    origin_row = np.arange(1, len(current) + 1)
+    origin_part = np.zeros(len(current), dtype=int)
+    input_columns: set[str] = set()
+
+    def edit_input() -> pd.DataFrame:
+        input_columns.update(str(c) for c in current.columns)
+        rows = {int(row): pos for pos, row in enumerate(origin_row)}
+        edits = {
+            (rows[row], col): val
+            for (row, _, col), val in (source_edits or {}).items()
+            if col in input_columns and row in rows
+        }
+        return apply_cell_edits(current, edits) if edits else current
+
+    def edit_computed(frame: pd.DataFrame) -> pd.DataFrame:
+        wanted = {
+            (row, part, col): val
+            for (row, part, col), val in (source_edits or {}).items()
+            if col in frame.columns and col not in input_columns
+        }
+        if not wanted:
+            return frame
+        at = {(int(row), int(part)): pos for pos, (row, part) in enumerate(zip(origin_row, origin_part))}
+        edits = {(at[row, part], col): val for (row, part, col), val in wanted.items() if (row, part) in at}
+        return apply_cell_edits(frame, edits) if edits else frame
+
+    if not has_leading_select_block:
+        current = edit_input()
 
     for idx, step in enumerate(parsed_steps):
         if not step.enabled:
@@ -1724,11 +1856,16 @@ def run_dag(
 
         input_rows = len(current)
         t0 = time.perf_counter()
+        labels = {label: pos for pos, label in enumerate(current.index)}
+        if step.op not in ("select_block", "cell_edits"):
+            current[_POS] = np.arange(input_rows)
 
         if step.op == "select_block":
             nxt, filtered, r_errs, warns, expanded, factor = _op_select_block(
                 current, step.params, step.id, lineage, banners
             )
+            origin_row = origin_row[len(current) - len(nxt) :]
+            origin_part = origin_part[len(current) - len(nxt) :]
             # Re-seed total_input_rows from extracted data rows if preview_limit applies
             if preview_limit is not None and idx == 0 and len(nxt) > preview_limit:
                 total_input_rows = len(nxt)
@@ -1751,8 +1888,13 @@ def run_dag(
                 accounting.append(acc)
                 all_errors.extend(r_errs)
                 current = nxt.iloc[:preview_limit].copy()
+                origin_row, origin_part = origin_row[:preview_limit], origin_part[:preview_limit]
+                current = edit_input()
                 preview_truncated = True
                 continue
+            if idx == 0:
+                current = nxt
+                nxt = edit_input()
         elif step.op == "filter_rows":
             nxt, filtered, r_errs, warns, expanded, factor = _op_filter_rows(current, step.params, step.id, lineage)
         elif step.op == "fill_down":
@@ -1801,7 +1943,12 @@ def run_dag(
             raise ValueError(f"Unsupported op: {step.op}")
 
         dur_ms = (time.perf_counter() - t0) * 1000.0
-        errored_rows = len(r_errs)
+        errored_rows = sum(not e.kept for e in r_errs)
+        for err in r_errs:
+            err.source_row = int(origin_row[labels[err.row_index]])
+        if _POS in nxt.columns:
+            part, pos = np.divmod(nxt.pop(_POS).to_numpy(dtype=int), max(input_rows, 1))
+            origin_row, origin_part = origin_row[pos], origin_part[pos] * factor + part
         emitted_rows = len(nxt)
 
         acc = StepAccounting(
@@ -1820,7 +1967,7 @@ def run_dag(
         acc.assert_invariant()
         accounting.append(acc)
         all_errors.extend(r_errs)
-        current = nxt
+        current = edit_computed(nxt)
 
     if cell_edits:
         t0 = time.perf_counter()
@@ -1847,4 +1994,5 @@ def run_dag(
         banners=banners,
         preview_truncated=preview_truncated,
         total_input_rows=total_input_rows,
+        origins=[(int(row), int(part)) for row, part in zip(origin_row, origin_part)],
     )
