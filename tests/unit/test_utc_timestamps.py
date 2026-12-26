@@ -222,28 +222,20 @@ class TestEndpointUtcBoundary:
     @pytest.mark.parametrize("ts_str", [TS_MINUS_04, TS_PLUS_02])
     def test_ingest_lab_passes_naive_utc_to_cursor(self, api_client, ts_str):
         cursor = recording_cursor()
-        # fetchone sequence:
-        # 1. insert_samples -> Sample_ID
-        # 2. insert_lab_experiment -> LabExperiment_ID
-        # 3. find_or_create_analysis_series SELECT -> existing (Stream_ID, Unit_ID)
-        # 4. insert_lab_analysis binding check -> (sample_sp, series_id, series_sp, series_lab)
-        # 5. insert_lab_analysis -> LabAnalysis_ID
-        # 6. get_sample_collection_time -> (naive UTC SampleDateTimeStart,)
-        # 7. insert_lab_observation -> Observation_ID
-        cursor.fetchone.side_effect = [
-            (77,),
-            (11,),
-            (42, 3),
-            (2, 42, 2, None),
-            (55,),
-            (EXPECTED_NAIVE_UTC,),
-            (300,),
+        # fetchone: LabExperiment_ID, Sample_ID, the existing series' (Stream_ID, Unit_ID).
+        cursor.fetchone.side_effect = [(11,), (77,), (42, 3)]
+        # fetchall: the sample, the series, then the new analysis and observation read back.
+        cursor.fetchall.side_effect = [
+            [(77, 2, EXPECTED_NAIVE_UTC)],
+            [(42, 2, None)],
+            [(42, 77, 1, 55)],
+            [(55, 300)],
         ]
         _install_mock_db(cursor)
         try:
             with patch(
-                "api.v1.services.ingestion_service.channel_repository.is_valid_parameter_unit",
-                return_value=True,
+                "api.v1.services.ingestion_service.channel_repository.get_parameter_units",
+                return_value={(1, 3)},
             ):
                 resp = api_client.post(
                     "/api/v1/ingest/lab",
@@ -274,14 +266,15 @@ class TestEndpointUtcBoundary:
 
         sample_params = next(p for s, p in executed.items() if "INSERT INTO [dbo].[Sample]" in s)
         exp_params = next(p for s, p in executed.items() if "INSERT INTO [dbo].[LabExperiment]" in s)
-        analysis_params = next(p for s, p in executed.items() if "INSERT INTO [dbo].[LabAnalysis]" in s)
-        obs_params = next(p for s, p in executed.items() if "INSERT INTO [dbo].[Observation]" in s)
+        written = {c.args[0]: c.args[1] for c in cursor.executemany.call_args_list}
+        [analysis_params] = next(p for s, p in written.items() if "INSERT INTO [dbo].[LabAnalysis]" in s)
+        [obs_params] = next(p for s, p in written.items() if "INSERT INTO [dbo].[Observation]" in s)
 
         assert sample_params[3] == EXPECTED_NAIVE_UTC and sample_params[3].tzinfo is None
         assert exp_params[2] == EXPECTED_NAIVE_UTC and exp_params[2].tzinfo is None
         assert analysis_params[9] == EXPECTED_NAIVE_UTC and analysis_params[9].tzinfo is None
-        # Channel_ID, LabAnalysis_ID, Timestamp, ValueKind_ID
-        assert obs_params[2] == EXPECTED_NAIVE_UTC and obs_params[2].tzinfo is None
+        # LabAnalysis_ID, Timestamp, ValueKind_ID
+        assert obs_params[1] == EXPECTED_NAIVE_UTC and obs_params[1].tzinfo is None
 
     def test_ingest_lab_rejects_naive_timestamp_with_422(self, api_client):
         _install_mock_db(MagicMock())

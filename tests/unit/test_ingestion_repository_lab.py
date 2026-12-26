@@ -15,7 +15,7 @@ from unittest.mock import MagicMock
 import pytest
 from api.v1.errors import EntityNotFoundError
 from api.v1.repositories import ingestion_repository
-from tests.fake_db import recording_cursor
+from tests.fake_db import fake_connection, recording_cursor
 
 
 def _conn_with_fetchone(returns: list):
@@ -188,50 +188,87 @@ class TestInsertLabAnalysis:
         assert "[AnalysisDateTime]" not in sql
 
 
-class TestInsertLabObservation:
-    def test_scalar_routes_to_value_table_with_xor_columns(self):
-        # fetchone calls: (1) Observation INSERT OUTPUT -> obs_id=300
-        conn, cursor = _conn_with_fetchone([(300,)])
-        ts = datetime(2026, 5, 20, 10, 0, tzinfo=timezone.utc)
+_COLLECTED = datetime(2026, 5, 18, 8, 15)
+_ANALYSED = datetime(2026, 5, 21, 14, 0, tzinfo=timezone.utc)
 
-        obs_id = ingestion_repository.insert_lab_observation(
-            conn,
-            lab_analysis_id=55,
-            analysis_series_id=42,
-            timestamp=ts,
-            value_kind_id=1,
-            value=12.4,
-            quality_code=1,
+
+def _result(**changes) -> ingestion_repository.LabResult:
+    values = {"analysis_series_id": 42, "sample_id": 7, "value_kind_id": 1, "value": 12.4, "analysis_datetime": _ANALYSED}
+    return ingestion_repository.LabResult(**{**values, **changes})
+
+
+class TestInsertLabResults:
+    def _record(self, results, *, series=((42, 1, None),), analyses=(), observations=()):
+        """Record results of sample 7, collected at sampling point 1; the rows each read finds are given."""
+        conn = fake_connection()
+        cursor = conn.cursor.return_value
+        cursor.fetchall.side_effect = [[(7, 1, _COLLECTED)], list(series), list(analyses), list(observations)]
+        written = ingestion_repository.insert_lab_results(conn, lab_experiment_id=11, results=results)
+        writes = {c.args[0].split("[dbo].[")[1].split("]")[0]: c.args[1] for c in cursor.executemany.call_args_list}
+        return written, writes, cursor
+
+    def test_the_observation_is_at_the_collection_time_and_the_analysis_keeps_its_own(self):
+        written, writes, _ = self._record([_result()], analyses=[(42, 7, 1, 55)], observations=[(55, 300)])
+        assert written == 1
+        assert writes["Observation"] == [(55, _COLLECTED, 1)]
+        [analysis] = writes["LabAnalysis"]
+        assert analysis[9] == datetime(2026, 5, 21, 14, 0)
+
+    def test_values_follow_their_own_analysis_whatever_order_the_rows_come_back_in(self):
+        _, writes, _ = self._record(
+            [_result(replicate=1, value=1.0, quality_code_id=4), _result(replicate=2, value=2.0)],
+            analyses=[(42, 7, 2, 56), (42, 7, 1, 55)],
+            observations=[(56, 301), (55, 300)],
         )
+        assert writes["Value"] == [(300, 1.0, 4), (301, 2.0, None)]
+        assert [row[4] for row in writes["LabAnalysis"]] == [4, None]
 
-        assert obs_id == 300
-        sql = _executed_sql(cursor)
-        # Observation row inserts BOTH Channel_ID (NULL) and LabAnalysis_ID
-        assert "INSERT INTO [dbo].[Observation]" in sql
-        assert "[Channel_ID]" in sql and "[LabAnalysis_ID]" in sql
-        # Scalar payload goes to Value
-        assert "INSERT INTO [dbo].[Value]" in sql
-        # Not vector/matrix
-        assert "ValueVector" not in sql and "ValueMatrix" not in sql
-        conn.commit.assert_not_called()
-
-    def test_unsupported_value_kind_raises(self):
-        conn, cursor = _conn_with_fetchone([(301,)])
-        ts = datetime(2026, 5, 20, 10, 0, tzinfo=timezone.utc)
-
-        try:
-            ingestion_repository.insert_lab_observation(
-                conn,
-                lab_analysis_id=55,
-                analysis_series_id=42,
-                timestamp=ts,
-                value_kind_id=4,  # Image — not yet routed
-                value=None,
+    def test_the_number_of_statements_does_not_grow_with_the_number_of_results(self):
+        def statements(count: int) -> int:
+            replicates = range(1, count + 1)
+            _, _, cursor = self._record(
+                [_result(replicate=n) for n in replicates],
+                analyses=[(42, 7, n, 50 + n) for n in replicates],
+                observations=[(50 + n, 300 + n) for n in replicates],
             )
-        except ValueError as exc:
-            assert "value_kind_id=4" in str(exc)
-        else:
-            raise AssertionError("expected ValueError for unsupported value_kind_id")
+            return cursor.execute.call_count + cursor.executemany.call_count
+
+        assert statements(20) == statements(1)
+
+    def test_an_analysis_without_a_date_takes_the_database_time(self):
+        conn = fake_connection()
+        cursor = conn.cursor.return_value
+        now = datetime(2026, 6, 1, 12, 0)
+        cursor.fetchone.return_value = (now,)
+        cursor.fetchall.side_effect = [[(7, 1, _COLLECTED)], [(42, 1, None)], [(42, 7, 1, 55)], [(55, 300)]]
+        ingestion_repository.insert_lab_results(
+            conn, lab_experiment_id=11, results=[_result(analysis_datetime=None)]
+        )
+        [analysis] = cursor.executemany.call_args_list[0].args[1]
+        assert analysis[9] == now
+
+    @pytest.mark.parametrize(
+        ("result", "series", "message"),
+        [
+            (_result(), (42, 2, None), "does not match"),
+            (_result(laboratory_id=5), (42, 1, 6), "Laboratory_ID=5"),
+            (_result(value_kind_id=4, value=None), (42, 1, None), "value_kind_id=4"),
+            (_result(value_kind_id=2, value=1.0), (42, 1, None), "requires a list"),
+        ],
+    )
+    def test_a_result_that_cannot_be_stored_is_refused_before_anything_is_written(self, result, series, message):
+        conn = fake_connection()
+        cursor = conn.cursor.return_value
+        cursor.fetchall.side_effect = [[(7, 1, _COLLECTED)], [series]]
+        with pytest.raises(ValueError, match=message):
+            ingestion_repository.insert_lab_results(conn, lab_experiment_id=11, results=[_result(replicate=2), result])
+        cursor.executemany.assert_not_called()
+
+    def test_an_unknown_sample_is_named(self):
+        conn = fake_connection()
+        conn.cursor.return_value.fetchall.side_effect = [[], [(42, 1, None)]]
+        with pytest.raises(EntityNotFoundError, match="Sample 7"):
+            ingestion_repository.insert_lab_results(conn, lab_experiment_id=11, results=[_result()])
 
 
 class TestInsertSample:

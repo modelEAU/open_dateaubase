@@ -362,8 +362,8 @@ class TestLabBindingConsistency:
         monkeypatch.setattr(ingestion_service, "ingestion_repository", repo)
         monkeypatch.setattr(
             ingestion_service.channel_repository,
-            "is_valid_parameter_unit",
-            lambda conn, pid, uid: True,
+            "get_parameter_units",
+            lambda conn: {(1, 1)},
         )
 
         req = LabIngestRequest(
@@ -399,8 +399,8 @@ class TestLabBindingConsistency:
         monkeypatch.setattr(ingestion_service, "ingestion_repository", repo)
         monkeypatch.setattr(
             ingestion_service.channel_repository,
-            "is_valid_parameter_unit",
-            lambda conn, pid, uid: True,
+            "get_parameter_units",
+            lambda conn: {(1, 1)},
         )
 
         req = LabIngestRequest(
@@ -495,28 +495,6 @@ class TestLabBindingConsistency:
 
 
 class TestQualityCodeSync:
-    def test_insert_lab_observation_syncs_lab_analysis_quality_code(self):
-        conn = MagicMock()
-        cursor = conn.cursor.return_value
-        cursor.fetchone.return_value = (300,)
-
-        ingestion_repository.insert_lab_observation(
-            conn,
-            lab_analysis_id=55,
-            analysis_series_id=42,
-            timestamp=datetime(2026, 5, 20, tzinfo=timezone.utc),
-            value_kind_id=1,
-            value=12.3,
-            quality_code=2,
-        )
-
-        statements = [c.args[0] for c in cursor.execute.call_args_list]
-        assert any("UPDATE [dbo].[LabAnalysis]" in s and "[QualityCode_ID]" in s for s in statements)
-        update_call = next(
-            c for c in cursor.execute.call_args_list if "UPDATE [dbo].[LabAnalysis]" in c.args[0]
-        )
-        assert update_call.args[1:] == (2, 55, 2)
-
     def test_insert_lab_image_value_syncs_lab_analysis_quality_code(self):
         conn = MagicMock()
         cursor = conn.cursor.return_value

@@ -188,9 +188,10 @@ class TestMasterStandardRoundTrip:
         repo.insert_samples.return_value = [70]
         repo.insert_lab_experiment.return_value = 11
         repo.find_or_create_analysis_series.return_value = 42
-        repo.insert_lab_analysis.return_value = 55
-        repo.get_sample_collection_time.return_value = _WHEN
+        repo.LabResult = ingestion_repository.LabResult
+        repo.insert_lab_results.return_value = 1
         monkeypatch.setattr(ingestion_service, "ingestion_repository", repo)
+        monkeypatch.setattr(ingestion_service.channel_repository, "get_parameter_units", lambda conn: {(1, 2)})
 
         data = LabIngestRequest(
             name="Standards received",
@@ -221,9 +222,10 @@ class TestMasterStandardRoundTrip:
         assert stored[0]["identifier"] == "LOT-2291"
         _, series = repo.find_or_create_analysis_series.call_args
         assert series["sampling_point_id"] is None
-        _, analysis = repo.insert_lab_analysis.call_args
-        assert analysis["equipment_id"] == 9
-        assert analysis["procedure_id"] == 5
+        [result] = repo.insert_lab_results.call_args.kwargs["results"]
+        assert result.sample_id == 70
+        assert result.equipment_id == 9
+        assert result.procedure_id == 5
 
     def test_create_sample_endpoint_passes_identifier(self, monkeypatch):
         repo = MagicMock()

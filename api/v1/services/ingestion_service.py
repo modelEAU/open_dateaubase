@@ -506,12 +506,11 @@ def ingest_lab(
             )
         return sample_sp_by_id[item.sample_id]
 
+    parameter_units = channel_repository.get_parameter_units(conn) if data.measurements else set()
     for item in data.measurements:
         if item.analysis_series_id is not None:
             _check_measurement_matches_series(item, series_by_id[item.analysis_series_id])
-        if item.value_kind_id != 4 and not channel_repository.is_valid_parameter_unit(
-            conn, item.parameter_id, item.unit_id
-        ):
+        if item.value_kind_id != 4 and (item.parameter_id, item.unit_id) not in parameter_units:
             raise ValidationError(
                 f"Unit {item.unit_id} is not valid for parameter "
                 f"{item.parameter_id} (ParameterHasUnit)."
@@ -559,7 +558,42 @@ def ingest_lab(
             return item.sample_id
         return new_sample_ids[item.sample_index]  # type: ignore[index]
 
-    rows = 0
+    results = [
+        ingestion_repository.LabResult(
+            analysis_series_id=(
+                item.analysis_series_id
+                if item.analysis_series_id is not None
+                else ingestion_repository.find_or_create_analysis_series(
+                    conn,
+                    parameter_id=item.parameter_id,
+                    sampling_point_id=item.sampling_point_id,
+                    value_kind_id=item.value_kind_id,
+                    unit_id=item.unit_id,
+                    name=item.series_name,
+                    laboratory_id=item.laboratory_id,
+                )
+            ),
+            sample_id=resolved_sample_id(item),
+            value_kind_id=item.value_kind_id,
+            value=item.value,
+            laboratory_id=item.laboratory_id,
+            analyst_person_id=item.analyst_person_id,
+            procedure_id=item.procedure_id,
+            equipment_id=item.equipment_id,
+            analysis_datetime=item.analysis_datetime,
+            replicate=item.replicate,
+            quality_code_id=item.quality_code_id,
+            notes=item.notes,
+        )
+        for item in data.measurements
+    ]
+    try:
+        rows = ingestion_repository.insert_lab_results(
+            conn, lab_experiment_id=lab_experiment_id, results=results
+        )
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from exc
+
     sample_times: dict[int, datetime] = {}
 
     def collection_time(sample_id: int) -> datetime:
@@ -568,54 +602,6 @@ def ingest_lab(
                 conn, sample_id=sample_id
             )
         return sample_times[sample_id]
-
-    for item in data.measurements:
-        sample_id = resolved_sample_id(item)
-        analysis_series_id = (
-            item.analysis_series_id
-            if item.analysis_series_id is not None
-            else ingestion_repository.find_or_create_analysis_series(
-                conn,
-                parameter_id=item.parameter_id,
-                sampling_point_id=item.sampling_point_id,
-                value_kind_id=item.value_kind_id,
-                unit_id=item.unit_id,
-                name=item.series_name,
-                laboratory_id=item.laboratory_id,
-            )
-        )
-
-        try:
-            lab_analysis_id = ingestion_repository.insert_lab_analysis(
-                conn,
-                lab_experiment_id=lab_experiment_id,
-                analysis_series_id=analysis_series_id,
-                sample_id=sample_id,
-                laboratory_id=item.laboratory_id,
-                analyst_person_id=item.analyst_person_id,
-                procedure_id=item.procedure_id,
-                equipment_id=item.equipment_id,
-                analysis_datetime=item.analysis_datetime,
-                replicate=item.replicate,
-                quality_code_id=item.quality_code_id,
-                notes=item.notes,
-            )
-        except ValueError as exc:
-            raise ValidationError(str(exc)) from exc
-
-        try:
-            ingestion_repository.insert_lab_observation(
-                conn,
-                lab_analysis_id=lab_analysis_id,
-                analysis_series_id=analysis_series_id,
-                timestamp=collection_time(sample_id),
-                value_kind_id=item.value_kind_id,
-                value=item.value,
-                quality_code=item.quality_code_id,
-            )
-        except ValueError as exc:
-            raise ValidationError(str(exc)) from exc
-        rows += 1
 
     picture_samples = [resolved_sample_id(picture) for picture, _ in pictures]
     replicates = _picture_replicates(
@@ -709,12 +695,10 @@ def _chosen_series(conn: Connection, data: LabIngestRequest) -> dict[int, dict]:
         *(m.analysis_series_id for m in data.measurements if m.analysis_series_id is not None),
         *(p.analysis_series_id for p in data.pictures),
     }
-    series: dict[int, dict] = {}
+    series = ingestion_repository.get_analysis_series_by_ids(conn, ids)
     for series_id in sorted(ids):
-        found = ingestion_repository.get_analysis_series_by_id(conn, series_id)
-        if found is None:
+        if series_id not in series:
             raise EntityNotFoundError(f"AnalysisSeries {series_id} not found.")
-        series[series_id] = found
     return series
 
 
