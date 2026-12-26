@@ -257,18 +257,19 @@ def _delete_owned_references(cursor, event_id: int) -> None:
         event_id,
     )
     sample_ids = [row[0] for row in cursor.fetchall()]
-    cursor.execute(
-        f"DELETE FROM [dbo].[Value] WHERE [Observation_ID] IN ({_OWNED_OBSERVATIONS})", event_id
-    )
-    cursor.execute(
-        f"DELETE FROM [dbo].[Observation] WHERE [Observation_ID] IN ({_OWNED_OBSERVATIONS})",
-        event_id,
-    )
-    cursor.execute(
-        "DELETE FROM [dbo].[LabAnalysis] WHERE [LabExperiment_ID] IN"
-        " (SELECT [LabExperiment_ID] FROM [dbo].[LabExperiment] WHERE [Event_ID] = ?)",
-        event_id,
-    )
+    if sample_ids:
+        cursor.execute(
+            f"DELETE FROM [dbo].[Value] WHERE [Observation_ID] IN ({_OWNED_OBSERVATIONS})", event_id
+        )
+        cursor.execute(
+            f"DELETE FROM [dbo].[Observation] WHERE [Observation_ID] IN ({_OWNED_OBSERVATIONS})",
+            event_id,
+        )
+        cursor.execute(
+            "DELETE FROM [dbo].[LabAnalysis] WHERE [LabExperiment_ID] IN"
+            " (SELECT [LabExperiment_ID] FROM [dbo].[LabExperiment] WHERE [Event_ID] = ?)",
+            event_id,
+        )
     cursor.execute("DELETE FROM [dbo].[LabExperiment] WHERE [Event_ID] = ?", event_id)
     for sample_id in sample_ids:
         cursor.execute(
