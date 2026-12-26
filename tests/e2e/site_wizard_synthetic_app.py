@@ -4,7 +4,7 @@ Not a test file. Run with ``streamlit run``; it needs no API and no database. Ev
 call the page makes to the API is replaced, before the page runs, by one that answers
 from memory. What the page sends to create or update something is shown under the
 page, as JSON in ``#sent``, one entry per call, in order; the rows the grids hold are
-shown in ``#rows``.
+shown in ``#rows``, and the number of finished runs in ``#runs``.
 """
 
 from __future__ import annotations
@@ -62,3 +62,5 @@ _held = {k: st.session_state.get(f"site_wiz_{k}_rows", []) for k in ("pu", "sl")
 _WRAP = "white-space: pre-wrap; overflow-wrap: anywhere; font-size: 6px"  # long lines must not widen the page
 st.html(f'<pre id="rows" style="{_WRAP}">{html.escape(json.dumps(_held))}</pre>')
 st.html(f'<pre id="sent" style="{_WRAP}">{html.escape(json.dumps(_sent()))}</pre>')
+st.session_state.synthetic_runs = st.session_state.get("synthetic_runs", 0) + 1
+st.html(f'<pre id="runs" style="{_WRAP}">{st.session_state.synthetic_runs}</pre>')

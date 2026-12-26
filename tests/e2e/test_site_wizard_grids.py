@@ -1,7 +1,8 @@
 """The New Site Wizard's grids in a real browser: every edit is kept.
 
 Starts ``site_wizard_synthetic_app.py`` itself, so it needs no stack. ``#rows`` is what the
-page holds in its two grids and ``#sent`` is what it sent to create things.
+page holds in its two grids, ``#sent`` is what it sent to create things and ``#runs``
+counts the finished runs.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ import socket
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -51,11 +53,24 @@ class Wizard:
         self.page = page
         page.set_viewport_size({"width": 1300, "height": 900})
         page.goto(server)
+        expect(page.locator("#runs")).to_be_attached(timeout=60_000)
         self.idle()
 
     def idle(self) -> None:
-        self.page.wait_for_timeout(250)
         self.page.wait_for_selector("[data-testid=stApp][data-test-script-state=notRunning]", timeout=60_000)
+
+    def rerun(self, action: Callable[[], object]) -> None:
+        """Do something that makes the script run, and wait for that run to finish."""
+        before = self.page.locator("#runs").inner_text()
+        action()
+        self.page.wait_for_function(
+            "(before) => document.querySelector('#runs')?.innerText !== before", arg=before, timeout=60_000
+        )
+        self.idle()
+
+    def settle(self) -> None:
+        """Wait for the browser to paint."""
+        self.page.evaluate("() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))")
 
     def held(self) -> dict:
         return json.loads(self.page.locator("#rows").inner_text())
@@ -63,31 +78,34 @@ class Wizard:
     def sent(self) -> list[dict]:
         return json.loads(self.page.locator("#sent").inner_text())
 
+    def click(self, button: str) -> None:
+        self.rerun(self.page.get_by_role("button", name=button, exact=True).click)
+
     def next(self) -> None:
-        self.page.get_by_role("button", name="Next", exact=True).click()
-        self.idle()
+        self.click("Next")
 
     def add_rows(self, count: int) -> None:
         grid = self.page.locator("[data-testid=stDataFrame]").first
         for _ in range(count):
             grid.hover()
-            self.page.get_by_role("button", name="Add row").click()
-            self.idle()
+            self.rerun(self.page.get_by_role("button", name="Add row").click)
 
     def cell(self, row: int, column: int) -> tuple[float, float]:
         """Where a cell of the grid on screen is, in page coordinates (the grid is drawn on a canvas)."""
-        box = self.page.locator("[data-testid=stDataFrame]").first.bounding_box()
-        assert box is not None
-        self.page.wait_for_timeout(300)  # the canvas settles after a run
+        grid = self.page.locator("[data-testid=stDataFrame]").first
+        box = grid.bounding_box()
+        while True:  # the canvas settles after a run
+            self.settle()
+            before, box = box, grid.bounding_box()
+            if box is not None and box == before:
+                break
         return box["x"] + box["width"] * (0.22, 0.53, 0.85)[column], box["y"] + 35 + 33 * row + 17
 
     def paste(self, row: int, column: int, text: str) -> None:
         """Paste ``text`` (tab- and line-separated) into the grid from its cell ``row``, ``column``."""
         self.page.mouse.click(*self.cell(row, column))
         self.page.evaluate("text => navigator.clipboard.writeText(text)", text)
-        self.page.keyboard.press("ControlOrMeta+v")
-        self.page.wait_for_timeout(800)
-        self.idle()
+        self.rerun(lambda: self.page.keyboard.press("ControlOrMeta+v"))
 
     def edit(self, grid: str, row: int, column: int, text: str, held: dict) -> None:
         """Type ``text`` into a cell and wait until the page holds it."""
@@ -111,8 +129,7 @@ def wizard(page, server):
     page.context.grant_permissions(["clipboard-read", "clipboard-write"])
     w = Wizard(page, server)
     w.page.get_by_role("textbox", name="Site name *").fill("Plant")
-    w.page.get_by_role("textbox", name="Site name *").press("Enter")
-    w.idle()
+    w.rerun(lambda: w.page.get_by_role("textbox", name="Site name *").press("Enter"))
     yield w
     assert page.locator("[data-testid=stException]").all_inner_texts() == []
 
@@ -136,8 +153,7 @@ def test_ten_edits_in_a_row_in_each_grid_are_all_sent(wizard):
     ]
 
     wizard.next()  # review
-    wizard.page.get_by_role("button", name="Confirm & Create").click()
-    wizard.idle()
+    wizard.click("Confirm & Create")
     sent = wizard.sent()
     units = [c["payload"] for c in sent if c["call"] == "create_unit"]
     points = [c["payload"] for c in sent if c["call"] == "create_point"]
@@ -153,8 +169,7 @@ def test_rows_survive_going_back_and_forth_between_the_steps(wizard):
     wizard.edit("pu", 0, 0, "Tank", typed)
     wizard.edit("pu", 0, 1, "T-1", typed)
     wizard.next()
-    wizard.page.get_by_role("button", name="Back").click()
-    wizard.idle()
+    wizard.click("Back")
     wizard.edit("pu", 1, 0, "Clarifier", typed)
     wizard.edit("pu", 1, 1, "C-1", typed)
     assert [(r["Name"], r["P&ID Tag"]) for r in wizard.held()["pu"]] == [("Tank", "T-1"), ("Clarifier", "C-1")]
@@ -172,19 +187,17 @@ def test_a_point_keeps_its_unit_among_same_named_units_after_a_rename(wizard):
     wizard.edit("sl", 0, 0, "Outlet", typed)
     x, y = wizard.cell(0, 2)
     wizard.page.mouse.click(x, y)  # select the cell, then open its list
-    wizard.page.wait_for_timeout(700)
+    expect(wizard.page.locator("[data-testid=stDataFrame] .gdg-overlay-editor")).to_have_count(0)
+    wizard.settle()
     wizard.page.mouse.click(x, y)
-    wizard.page.get_by_text("2. Tank (T-2)").click()
-    wizard.idle()
+    wizard.rerun(wizard.page.get_by_text("2. Tank (T-2)").click)
     assert wizard.held()["sl"][0]["Process Unit"] is not None
 
-    wizard.page.get_by_role("button", name="Back").click()
-    wizard.idle()
+    wizard.click("Back")
     wizard.edit("pu", 1, 0, "Settler", typed)
     wizard.next()
     wizard.next()
-    wizard.page.get_by_role("button", name="Confirm & Create").click()
-    wizard.idle()
+    wizard.click("Confirm & Create")
     sent = wizard.sent()
     units = [c["payload"] for c in sent if c["call"] == "create_unit"]
     (point,) = [c["payload"] for c in sent if c["call"] == "create_point"]
@@ -205,14 +218,12 @@ def test_a_pasted_unit_label_chooses_that_unit_and_other_text_is_not_filed_under
     chosen = [r["Process Unit"] for r in wizard.held()["sl"]]
     assert chosen == [0, 1, 2, None]  # the units' rows, and nothing for text that is not in the list
 
-    wizard.page.get_by_role("button", name="Back").click()
-    wizard.idle()
+    wizard.click("Back")
     wizard.edit("pu", 1, 0, "Settler", typed)  # a unit renamed after the points were placed
     wizard.next()
     assert [r["Process Unit"] for r in wizard.held()["sl"]] == [0, 1, 2, None]
     wizard.next()
-    wizard.page.get_by_role("button", name="Confirm & Create").click()
-    wizard.idle()
+    wizard.click("Confirm & Create")
     sent = wizard.sent()
     unit_ids = {c["payload"]["tag"]: 101 + i for i, c in enumerate(x for x in sent if x["call"] == "create_unit")}
     placed = {c["payload"]["name"]: c["payload"]["process_unit_id"] for c in sent if c["call"] == "create_point"}

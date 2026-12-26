@@ -40,6 +40,7 @@ def _fs_lookup_stack(extra: dict | None = None) -> ExitStack:
         ],
         f"{AC}.list_parameter_units": [],
         "app.components.param_unit.list_parameter_units_lookup": [],
+        f"{AC}.list_data_provenance_lookup": [{"data_provenance_kind_id": 7, "name": "Sensor"}],
     }
     if extra:
         specs.update(extra)
