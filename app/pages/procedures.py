@@ -10,6 +10,7 @@ if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
 
 from app.api_client import (
+    APIError,
     create_procedure,
     delete_procedure,
     list_procedure_kinds,
@@ -27,7 +28,7 @@ try:
         {"id": k["procedure_kind_id"], "label": k["name"]}
         for k in list_procedure_kinds()
     ]
-except Exception:
+except APIError:
     _kind_options = []
 
 

@@ -22,6 +22,9 @@ SET XACT_ABORT ON;
 BEGIN TRANSACTION;
 GO
 
+-- An error rolls everything back, but some clients go on to the next batch: the
+-- check after each one stops the rest from running outside the transaction.
+
 CREATE TABLE [dbo].[Organization] (
     [Organization_ID] INT IDENTITY(1,1) NOT NULL,
     [Name] NVARCHAR(255) NOT NULL,
@@ -101,6 +104,8 @@ CREATE TABLE [dbo].[ServiceToken] (
     CONSTRAINT [UQ_ServiceToken_TokenHash] UNIQUE ([TokenHash])
 );
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 -- ---------------------------------------------------------------------------
@@ -289,9 +294,13 @@ CREATE INDEX [IX_DatasetShare_OrgId] ON [dbo].[DatasetShare] ([OrgId]);
 CREATE INDEX [IX_ServiceToken_Organization_ID] ON [dbo].[ServiceToken] ([Organization_ID]);
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[Dataset] ADD CONSTRAINT [CK_Dataset_DateRange] CHECK (StartDateTime IS NULL OR EndDateTime IS NULL OR StartDateTime <= EndDateTime);
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT [FK_AnalysisSeries_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
@@ -412,6 +421,8 @@ ALTER TABLE [dbo].[ServiceToken] ADD CONSTRAINT [FK_ServiceToken_Organization_ID
 
 ALTER TABLE [dbo].[ServiceToken] ADD CONSTRAINT [FK_ServiceToken_CreatedByAccount_ID] FOREIGN KEY ([CreatedByAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 -- ---------------------------------------------------------------------------
 -- Every existing account joins modelEAU.
@@ -424,12 +435,16 @@ SELECT [UserAccount_ID], @OrgId, CASE WHEN [UserAccount_ID] = @First THEN N'admi
 FROM [dbo].[UserAccount];
 UPDATE [dbo].[UserAccount] SET [IsPlatformAdmin] = 1 WHERE [UserAccount_ID] = @First;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 -- ---------------------------------------------------------------------------
 -- Row-level security
 -- ---------------------------------------------------------------------------
 
 CREATE SCHEMA rls;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 CREATE FUNCTION rls.fn_org(@OrgId int)
@@ -438,6 +453,8 @@ WITH SCHEMABINDING
 AS RETURN
     SELECT 1 AS allowed
     WHERE @OrgId = CAST(SESSION_CONTEXT(N'OrgId') AS int);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 CREATE FUNCTION rls.fn_read_Channel(@OrgId int, @Stream_ID INT)
@@ -448,6 +465,8 @@ AS RETURN
     WHERE @OrgId = CAST(SESSION_CONTEXT(N'OrgId') AS int)
        OR EXISTS (SELECT 1 FROM dbo.[DatasetChannel] AS dc JOIN dbo.[DatasetShare] AS s ON s.[Dataset_ID] = dc.[Dataset_ID] WHERE dc.[Channel_ID] = @Stream_ID AND dc.[OrgId] = @OrgId AND s.[OrgId] = @OrgId AND s.[Organization_ID] = CAST(SESSION_CONTEXT(N'OrgId') AS int));
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 CREATE FUNCTION rls.fn_read_Dataset(@OrgId int, @Dataset_ID INT)
 RETURNS TABLE
@@ -456,6 +475,8 @@ AS RETURN
     SELECT 1 AS allowed
     WHERE @OrgId = CAST(SESSION_CONTEXT(N'OrgId') AS int)
        OR EXISTS (SELECT 1 FROM dbo.[DatasetShare] AS s WHERE s.[Dataset_ID] = @Dataset_ID AND s.[OrgId] = @OrgId AND s.[Organization_ID] = CAST(SESSION_CONTEXT(N'OrgId') AS int));
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 CREATE FUNCTION rls.fn_read_DatasetChannel(@OrgId int, @Dataset_ID INT)
@@ -466,6 +487,8 @@ AS RETURN
     WHERE @OrgId = CAST(SESSION_CONTEXT(N'OrgId') AS int)
        OR EXISTS (SELECT 1 FROM dbo.[DatasetShare] AS s WHERE s.[Dataset_ID] = @Dataset_ID AND s.[OrgId] = @OrgId AND s.[Organization_ID] = CAST(SESSION_CONTEXT(N'OrgId') AS int));
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 CREATE FUNCTION rls.fn_read_DatasetShare(@OrgId int, @Organization_ID INT)
 RETURNS TABLE
@@ -474,6 +497,8 @@ AS RETURN
     SELECT 1 AS allowed
     WHERE @OrgId = CAST(SESSION_CONTEXT(N'OrgId') AS int)
        OR EXISTS (SELECT 1 WHERE @Organization_ID = CAST(SESSION_CONTEXT(N'OrgId') AS int));
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 CREATE FUNCTION rls.fn_read_Observation(@OrgId int, @Channel_ID INT, @Timestamp DATETIME2(7))
@@ -484,6 +509,8 @@ AS RETURN
     WHERE @OrgId = CAST(SESSION_CONTEXT(N'OrgId') AS int)
        OR EXISTS (SELECT 1 FROM dbo.[DatasetChannel] AS dc JOIN dbo.[DatasetShare] AS s ON s.[Dataset_ID] = dc.[Dataset_ID] JOIN dbo.[Dataset] AS d ON d.[Dataset_ID] = dc.[Dataset_ID] WHERE dc.[Channel_ID] = @Channel_ID AND dc.[OrgId] = @OrgId AND s.[OrgId] = @OrgId AND d.[OrgId] = @OrgId AND s.[Organization_ID] = CAST(SESSION_CONTEXT(N'OrgId') AS int) AND @Timestamp >= d.[StartDateTime] AND @Timestamp <= d.[EndDateTime]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 CREATE FUNCTION rls.fn_read_Stream(@OrgId int, @Stream_ID INT)
 RETURNS TABLE
@@ -492,6 +519,8 @@ AS RETURN
     SELECT 1 AS allowed
     WHERE @OrgId = CAST(SESSION_CONTEXT(N'OrgId') AS int)
        OR EXISTS (SELECT 1 FROM dbo.[DatasetChannel] AS dc JOIN dbo.[DatasetShare] AS s ON s.[Dataset_ID] = dc.[Dataset_ID] WHERE dc.[Channel_ID] = @Stream_ID AND dc.[OrgId] = @OrgId AND s.[OrgId] = @OrgId AND s.[Organization_ID] = CAST(SESSION_CONTEXT(N'OrgId') AS int));
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 CREATE FUNCTION rls.fn_Observation(@Observation_ID INT)
@@ -503,6 +532,8 @@ AS RETURN
     CROSS APPLY rls.fn_read_Observation(p.[OrgId], p.[Channel_ID], p.[Timestamp])
     WHERE p.[Observation_ID] = @Observation_ID;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 CREATE FUNCTION rls.fn_Observation_write(@Observation_ID INT)
 RETURNS TABLE
@@ -512,6 +543,8 @@ AS RETURN
     FROM dbo.[Observation] AS p
     CROSS APPLY rls.fn_org(p.[OrgId])
     WHERE p.[Observation_ID] = @Observation_ID;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 CREATE SECURITY POLICY rls.OrgPolicy
@@ -659,8 +692,12 @@ CREATE SECURITY POLICY rls.OrgPolicy
     ADD BLOCK PREDICATE rls.fn_Observation_write([Observation_ID]) ON dbo.[ValueVector] BEFORE DELETE
     WITH (STATE = ON);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 INSERT INTO [dbo].[SchemaVersion] ([Version], [Description]) VALUES (N'2.7.0', N'Organization tenancy: Organization, Membership, Invite and ServiceToken, UserAccount.IsPlatformAdmin, an OrgId on every organization-owned table isolated by row-level security, and an owning user account on Site, Equipment, Channel and Campaign.');
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 COMMIT TRANSACTION;

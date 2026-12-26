@@ -9,6 +9,7 @@ the same way the entity tables humanize them.
 
 from __future__ import annotations
 
+import logging
 import sys
 from pathlib import Path
 
@@ -111,7 +112,7 @@ if isinstance(pk, (list, tuple)):
     pk = pk[0] if pk else None
 try:
     frame = humanize_id_columns(frame, pk_field=pk)
-except Exception:  # noqa: BLE001 — humanizing is a nicety, never a blocker
-    pass
+except (APIError, LookupError, TypeError, ValueError) as exc:
+    logging.getLogger(__name__).debug("Skipping ID humanization for %s: %s", selected, exc)
 
 st.dataframe(frame, width="stretch", hide_index=True)

@@ -1,0 +1,2011 @@
+-- Baseline CREATE script for schema v2.14.0
+-- Platform: mssql
+-- Generated: 2026-12-25 19:12:29 UTC
+
+CREATE TABLE [dbo].[AnnotationKind] (
+    [AnnotationKind_ID] INT NOT NULL,
+    [Name] NVARCHAR(100) NOT NULL,
+    [Description] NVARCHAR(500),
+    [Color] NVARCHAR(7),
+    CONSTRAINT [PK_AnnotationKind] PRIMARY KEY ([AnnotationKind_ID])
+);
+
+CREATE TABLE [dbo].[BinKind] (
+    [BinKind_ID] INT NOT NULL,
+    [Name] NVARCHAR(30) NOT NULL,
+    [Description] NVARCHAR(300),
+    CONSTRAINT [PK_BinKind] PRIMARY KEY ([BinKind_ID])
+);
+
+CREATE TABLE [dbo].[CampaignKind] (
+    [CampaignKind_ID] INT IDENTITY(1,1) NOT NULL,
+    [Name] NVARCHAR(100) NOT NULL,
+    [Description] NVARCHAR(300),
+    CONSTRAINT [PK_CampaignKind] PRIMARY KEY ([CampaignKind_ID])
+);
+
+CREATE TABLE [dbo].[ChannelKind] (
+    [ChannelKind_ID] INT NOT NULL,
+    [Name] NVARCHAR(50) NOT NULL,
+    [Description] NVARCHAR(200),
+    CONSTRAINT [PK_ChannelKind] PRIMARY KEY ([ChannelKind_ID])
+);
+
+CREATE TABLE [dbo].[ControlLoopPortKind] (
+    [ControlLoopPortKind_ID] INT NOT NULL,
+    [Name] NVARCHAR(50) NOT NULL,
+    [Description] NVARCHAR(200),
+    CONSTRAINT [PK_ControlLoopPortKind] PRIMARY KEY ([ControlLoopPortKind_ID])
+);
+
+CREATE TABLE [dbo].[ControllerKind] (
+    [ControllerKind_ID] INT IDENTITY(1,1) NOT NULL,
+    [Name] NVARCHAR(100) NOT NULL,
+    [Description] NVARCHAR(500),
+    CONSTRAINT [PK_ControllerKind] PRIMARY KEY ([ControllerKind_ID])
+);
+
+CREATE TABLE [dbo].[DataAcquisitionSystemKind] (
+    [DataAcquisitionSystemKind_ID] INT IDENTITY(1,1) NOT NULL,
+    [Name] NVARCHAR(100) NOT NULL,
+    [Description] NVARCHAR(500),
+    CONSTRAINT [PK_DataAcquisitionSystemKind] PRIMARY KEY ([DataAcquisitionSystemKind_ID])
+);
+
+CREATE TABLE [dbo].[DataProvenanceKind] (
+    [DataProvenanceKind_ID] INT IDENTITY(1,1) NOT NULL,
+    [Name] NVARCHAR(50) NOT NULL,
+    [Description] NVARCHAR(300),
+    CONSTRAINT [PK_DataProvenanceKind] PRIMARY KEY ([DataProvenanceKind_ID])
+);
+
+CREATE TABLE [dbo].[EquipmentKind] (
+    [EquipmentKind_ID] INT IDENTITY(1,1) NOT NULL,
+    [Name] NVARCHAR(100) NOT NULL,
+    [Description] NVARCHAR(500),
+    CONSTRAINT [PK_EquipmentKind] PRIMARY KEY ([EquipmentKind_ID])
+);
+
+CREATE TABLE [dbo].[EventKind] (
+    [EventKind_ID] INT IDENTITY(1,1) NOT NULL,
+    [Name] NVARCHAR(100) NOT NULL,
+    [Description] NVARCHAR(300),
+    CONSTRAINT [PK_EventKind] PRIMARY KEY ([EventKind_ID])
+);
+
+CREATE TABLE [dbo].[OperationKind] (
+    [OperationKind_ID] INT NOT NULL,
+    [Name] NVARCHAR(50) NOT NULL,
+    [Description] NVARCHAR(200),
+    CONSTRAINT [PK_OperationKind] PRIMARY KEY ([OperationKind_ID])
+);
+
+CREATE TABLE [dbo].[Organization] (
+    [Organization_ID] INT IDENTITY(1,1) NOT NULL,
+    [Name] NVARCHAR(255) NOT NULL,
+    [CreatedAt] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT [PK_Organization] PRIMARY KEY ([Organization_ID]),
+    CONSTRAINT [UQ_Organization_Name] UNIQUE ([Name])
+);
+
+CREATE TABLE [dbo].[PersonRole] (
+    [PersonRole_ID] INT IDENTITY(1,1) NOT NULL,
+    [Name] NVARCHAR(100) NOT NULL,
+    [Description] NVARCHAR(300),
+    CONSTRAINT [PK_PersonRole] PRIMARY KEY ([PersonRole_ID])
+);
+
+CREATE TABLE [dbo].[ProcedureKind] (
+    [ProcedureKind_ID] INT IDENTITY(1,1) NOT NULL,
+    [Name] NVARCHAR(100) NOT NULL,
+    [Description] NVARCHAR(300),
+    CONSTRAINT [PK_ProcedureKind] PRIMARY KEY ([ProcedureKind_ID])
+);
+
+CREATE TABLE [dbo].[ProcessUnitKind] (
+    [ProcessUnitKind_ID] INT IDENTITY(1,1) NOT NULL,
+    [Name] NVARCHAR(100) NOT NULL,
+    [Category] NVARCHAR(20),
+    [Description] NVARCHAR(300),
+    CONSTRAINT [PK_ProcessUnitKind] PRIMARY KEY ([ProcessUnitKind_ID]),
+    CONSTRAINT [UQ_ProcessUnitKind_Name] UNIQUE ([Name]),
+    CONSTRAINT [CK_ProcessUnitKind_Category] CHECK ([Category] IS NULL OR [Category] IN ('Structural', 'Treatment', 'Conveyance'))
+);
+
+CREATE TABLE [dbo].[QualityCode] (
+    [QualityCode_ID] INT NOT NULL,
+    [Name] NVARCHAR(50) NOT NULL,
+    [Description] NVARCHAR(200),
+    [IsUsable] BIT NOT NULL DEFAULT 1,
+    CONSTRAINT [PK_QualityCode] PRIMARY KEY ([QualityCode_ID])
+);
+
+CREATE TABLE [dbo].[ReviewStatus] (
+    [ReviewStatus_ID] INT NOT NULL,
+    [Name] NVARCHAR(50) NOT NULL,
+    [Description] NVARCHAR(200),
+    CONSTRAINT [PK_ReviewStatus] PRIMARY KEY ([ReviewStatus_ID])
+);
+
+CREATE TABLE [dbo].[SampleCollectionKind] (
+    [SampleCollectionKind_ID] INT IDENTITY(1,1) NOT NULL,
+    [Name] NVARCHAR(50) NOT NULL,
+    [Description] NVARCHAR(200),
+    CONSTRAINT [PK_SampleCollectionKind] PRIMARY KEY ([SampleCollectionKind_ID])
+);
+
+CREATE TABLE [dbo].[SampleKind] (
+    [SampleKind_ID] INT IDENTITY(1,1) NOT NULL,
+    [Name] NVARCHAR(50) NOT NULL,
+    [Description] NVARCHAR(200),
+    CONSTRAINT [PK_SampleKind] PRIMARY KEY ([SampleKind_ID])
+);
+
+CREATE TABLE [dbo].[SampleMaterialKind] (
+    [SampleMaterialKind_ID] INT IDENTITY(1,1) NOT NULL,
+    [Name] NVARCHAR(50) NOT NULL,
+    [Description] NVARCHAR(200),
+    CONSTRAINT [PK_SampleMaterialKind] PRIMARY KEY ([SampleMaterialKind_ID])
+);
+
+CREATE TABLE [dbo].[SchemaVersion] (
+    [VersionID] INT IDENTITY(1,1) NOT NULL,
+    [Version] NVARCHAR(20) NOT NULL,
+    [AppliedDateTime] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
+    [Description] NVARCHAR(500),
+    [MigrationScript] NVARCHAR(200),
+    CONSTRAINT [PK_SchemaVersion] PRIMARY KEY ([VersionID])
+);
+
+CREATE TABLE [dbo].[SiteKind] (
+    [SiteKind_ID] INT IDENTITY(1,1) NOT NULL,
+    [Name] NVARCHAR(100) NOT NULL,
+    [Description] NVARCHAR(300),
+    CONSTRAINT [PK_SiteKind] PRIMARY KEY ([SiteKind_ID])
+);
+
+CREATE TABLE [dbo].[StreamKind] (
+    [StreamKind_ID] INT NOT NULL,
+    [Name] NVARCHAR(50) NOT NULL,
+    [Description] NVARCHAR(200),
+    CONSTRAINT [PK_StreamKind] PRIMARY KEY ([StreamKind_ID])
+);
+
+CREATE TABLE [dbo].[TreatmentStage] (
+    [TreatmentStage_ID] INT IDENTITY(1,1) NOT NULL,
+    [Name] NVARCHAR(100) NOT NULL,
+    [SortOrder] INT NOT NULL,
+    [Description] NVARCHAR(300),
+    CONSTRAINT [PK_TreatmentStage] PRIMARY KEY ([TreatmentStage_ID]),
+    CONSTRAINT [UQ_TreatmentStage_Name] UNIQUE ([Name])
+);
+
+CREATE TABLE [dbo].[Unit] (
+    [Unit_ID] INT IDENTITY(1,1) NOT NULL,
+    [Unit] NVARCHAR(100),
+    [QUDT_IRI] NVARCHAR(256),
+    [UnitVector] NVARCHAR(64),
+    [SI_Multiplier] FLOAT,
+    [SI_Offset] FLOAT,
+    CONSTRAINT [PK_Unit] PRIMARY KEY ([Unit_ID])
+);
+
+CREATE TABLE [dbo].[UserAccount] (
+    [UserAccount_ID] INT IDENTITY(1,1) NOT NULL,
+    [Email] NVARCHAR(255) NOT NULL,
+    [FirstName] NVARCHAR(255) NOT NULL,
+    [LastName] NVARCHAR(100) NOT NULL,
+    [PasswordHash] NVARCHAR(255) NOT NULL,
+    [IsActive] BIT NOT NULL DEFAULT 1,
+    [IsVerified] BIT NOT NULL DEFAULT 1,
+    [IsPlatformAdmin] BIT NOT NULL DEFAULT 0,
+    [TokenVersion] INT NOT NULL DEFAULT 0,
+    [CreatedAt] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
+    [UpdatedAt] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT [PK_UserAccount] PRIMARY KEY ([UserAccount_ID]),
+    CONSTRAINT [UQ_UserAccount_Email] UNIQUE ([Email]),
+    CONSTRAINT [CK_UserAccount_TokenVersion] CHECK ([TokenVersion] >= 0)
+);
+
+CREATE TABLE [dbo].[ValueKind] (
+    [ValueKind_ID] INT IDENTITY(1,1) NOT NULL,
+    [Name] NVARCHAR(50) NOT NULL,
+    [Description] NVARCHAR(200),
+    CONSTRAINT [PK_ValueKind] PRIMARY KEY ([ValueKind_ID])
+);
+
+CREATE TABLE [dbo].[AnalysisSeries] (
+    [Stream_ID] INT NOT NULL,
+    [Name] NVARCHAR(200) NOT NULL,
+    [Parameter_ID] INT NOT NULL,
+    [SamplingPoint_ID] INT,
+    [ValueKind_ID] INT NOT NULL DEFAULT 1,
+    [Unit_ID] INT NOT NULL,
+    [Laboratory_ID] INT,
+    [Description] NVARCHAR(MAX),
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    [UnitParameter_ID] AS (CAST(CASE WHEN [ValueKind_ID] = 4 THEN NULL ELSE [Parameter_ID] END AS INT)) PERSISTED,
+    [StreamKind_ID] AS (CAST(2 AS INT)) PERSISTED NOT NULL,
+    CONSTRAINT [PK_AnalysisSeries] PRIMARY KEY ([Stream_ID]),
+    CONSTRAINT [UQ_AnalysisSeries_Identity] UNIQUE ([OrgId], [Parameter_ID], [SamplingPoint_ID], [ValueKind_ID], [Laboratory_ID]),
+    CONSTRAINT [UQ_AnalysisSeries_Org] UNIQUE ([OrgId], [Stream_ID])
+);
+
+CREATE TABLE [dbo].[AnalysisSeriesAxis] (
+    [AnalysisSeries_ID] INT NOT NULL,
+    [AxisRole] INT NOT NULL,
+    [ValueBinningAxis_ID] INT NOT NULL,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_AnalysisSeriesAxis] PRIMARY KEY ([AnalysisSeries_ID], [AxisRole]),
+    CONSTRAINT [CK_AnalysisSeriesAxis_AxisRole] CHECK (AxisRole IN (0, 1))
+);
+
+CREATE TABLE [dbo].[Annotation] (
+    [Annotation_ID] INT IDENTITY(1,1) NOT NULL,
+    [Stream_ID] INT NOT NULL,
+    [AnnotationKind_ID] INT NOT NULL,
+    [StartTime] DATETIME2(7) NOT NULL,
+    [EndTime] DATETIME2(7),
+    [AuthorPerson_ID] INT,
+    [Campaign_ID] INT,
+    [Event_ID] INT,
+    [Title] NVARCHAR(200),
+    [Comment] NVARCHAR(MAX),
+    [CreatedDateTime] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
+    [ModifiedDateTime] DATETIME2(7),
+    [Observation_ID] BIGINT,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    [OwnerAccount_ID] INT DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int),
+    CONSTRAINT [PK_Annotation] PRIMARY KEY ([Annotation_ID]),
+    CONSTRAINT [CK_Annotation_TimeRange] CHECK ([EndTime] IS NULL OR [EndTime] >= [StartTime])
+);
+
+CREATE TABLE [dbo].[AuditLog] (
+    [AuditLog_ID] BIGINT IDENTITY(1,1) NOT NULL,
+    [UserAccount_ID] INT,
+    [Action] NVARCHAR(50) NOT NULL,
+    [ResourceType] NVARCHAR(100) NOT NULL,
+    [ResourceID] NVARCHAR(255),
+    [Details] NVARCHAR(MAX),
+    [Timestamp] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_AuditLog] PRIMARY KEY ([AuditLog_ID])
+);
+
+CREATE TABLE [dbo].[CalibrationCurve] (
+    [CalibrationCurve_ID] INT IDENTITY(1,1) NOT NULL,
+    [Event_ID] INT NOT NULL,
+    [Channel_ID] INT NOT NULL,
+    [InputUnit_ID] INT NOT NULL,
+    [InputMin] FLOAT,
+    [InputMax] FLOAT,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_CalibrationCurve] PRIMARY KEY ([CalibrationCurve_ID]),
+    CONSTRAINT [UQ_CalibrationCurve_Org] UNIQUE ([OrgId], [CalibrationCurve_ID]),
+    CONSTRAINT [UQ_CalibrationCurve_EventChannel] UNIQUE ([Event_ID], [Channel_ID]),
+    CONSTRAINT [CK_CalibrationCurve_Range] CHECK ([InputMin] IS NULL OR [InputMax] IS NULL OR [InputMin] < [InputMax])
+);
+
+CREATE TABLE [dbo].[CalibrationCurveCoefficient] (
+    [CalibrationCurve_ID] INT NOT NULL,
+    [Power] INT NOT NULL,
+    [Value] FLOAT NOT NULL,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_CalibrationCurveCoefficient] PRIMARY KEY ([CalibrationCurve_ID], [Power]),
+    CONSTRAINT [CK_CalibrationCurveCoefficient_Power] CHECK ([Power] >= 0)
+);
+
+CREATE TABLE [dbo].[CalibrationReading] (
+    [CalibrationReading_ID] INT IDENTITY(1,1) NOT NULL,
+    [Event_ID] INT NOT NULL,
+    [Channel_ID] INT NOT NULL,
+    [ReferenceObservation_ID] BIGINT,
+    [AsFoundValue] FLOAT NOT NULL,
+    [AsLeftValue] FLOAT,
+    [RawSignal] FLOAT,
+    [RawSignalUnit_ID] INT,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_CalibrationReading] PRIMARY KEY ([CalibrationReading_ID]),
+    CONSTRAINT [UQ_CalibrationReading_Reference] UNIQUE ([Event_ID], [Channel_ID], [ReferenceObservation_ID]),
+    CONSTRAINT [CK_CalibrationReading_RawSignal] CHECK (([RawSignal] IS NULL AND [RawSignalUnit_ID] IS NULL) OR ([RawSignal] IS NOT NULL AND [RawSignalUnit_ID] IS NOT NULL))
+);
+
+CREATE TABLE [dbo].[Campaign] (
+    [Campaign_ID] INT IDENTITY(1,1) NOT NULL,
+    [CampaignKind_ID] INT NOT NULL,
+    [Name] NVARCHAR(200) NOT NULL,
+    [Description] NVARCHAR(2000),
+    [CampaignStartDateTime] DATETIME2(7),
+    [CampaignEndDateTime] DATETIME2(7),
+    [ResponsiblePerson_ID] INT,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    [OwnerAccount_ID] INT DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int),
+    CONSTRAINT [PK_Campaign] PRIMARY KEY ([Campaign_ID]),
+    CONSTRAINT [UQ_Campaign_Org] UNIQUE ([OrgId], [Campaign_ID]),
+    CONSTRAINT [CK_Campaign_DateRange] CHECK ([CampaignStartDateTime] IS NULL OR [CampaignEndDateTime] IS NULL OR [CampaignEndDateTime] >= [CampaignStartDateTime])
+);
+
+CREATE TABLE [dbo].[CampaignEquipment] (
+    [Campaign_ID] INT NOT NULL,
+    [Equipment_ID] INT NOT NULL,
+    [Role] NVARCHAR(100),
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_CampaignEquipment] PRIMARY KEY ([Campaign_ID], [Equipment_ID])
+);
+
+CREATE TABLE [dbo].[CampaignMembership] (
+    [CampaignMembership_ID] INT IDENTITY(1,1) NOT NULL,
+    [Campaign_ID] INT NOT NULL,
+    [UserAccount_ID] INT NOT NULL,
+    [Role] NVARCHAR(10) NOT NULL,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_CampaignMembership] PRIMARY KEY ([CampaignMembership_ID]),
+    CONSTRAINT [UQ_CampaignMembership_Campaign_User] UNIQUE ([Campaign_ID], [UserAccount_ID]),
+    CONSTRAINT [CK_CampaignMembership_Role] CHECK ([Role] IN ('admin', 'editor', 'viewer'))
+);
+
+CREATE TABLE [dbo].[CampaignSamplingLocation] (
+    [Campaign_ID] INT NOT NULL,
+    [SamplingPoint_ID] INT NOT NULL,
+    [Role] NVARCHAR(100),
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_CampaignSamplingLocation] PRIMARY KEY ([Campaign_ID], [SamplingPoint_ID])
+);
+
+CREATE TABLE [dbo].[CampaignStream] (
+    [CampaignStream_ID] INT IDENTITY(1,1) NOT NULL,
+    [Campaign_ID] INT NOT NULL,
+    [Stream_ID] INT NOT NULL,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_CampaignStream] PRIMARY KEY ([CampaignStream_ID]),
+    CONSTRAINT [UQ_CampaignStream_Campaign_Stream] UNIQUE ([Campaign_ID], [Stream_ID])
+);
+
+CREATE TABLE [dbo].[CampaignWorkbook] (
+    [CampaignWorkbook_ID] INT IDENTITY(1,1) NOT NULL,
+    [Campaign_ID] INT NOT NULL,
+    [ImportRecipe_ID] INT,
+    [Name] NVARCHAR(200) NOT NULL,
+    [Description] NVARCHAR(2000),
+    [TargetKind] NVARCHAR(30) NOT NULL,
+    [RecipeJson] NVARCHAR(MAX) NOT NULL,
+    [ConfigJson] NVARCHAR(MAX) NOT NULL,
+    [CommittedHashesJson] NVARCHAR(MAX) NOT NULL DEFAULT '[]',
+    [CreatedAt] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
+    [UpdatedAt] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
+    [OwnerAccount_ID] INT DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int),
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_CampaignWorkbook] PRIMARY KEY ([CampaignWorkbook_ID]),
+    CONSTRAINT [CK_CampaignWorkbook_TargetKind] CHECK ([TargetKind] IN ('lab', 'sensor', 'event', 'calibration'))
+);
+
+CREATE TABLE [dbo].[Channel] (
+    [Stream_ID] INT NOT NULL,
+    [SignalInterface_ID] INT,
+    [TagName] NVARCHAR(200),
+    [ParentChannel_ID] INT,
+    [ChannelKind_ID] INT NOT NULL DEFAULT 1,
+    [Parameter_ID] INT,
+    [DataProvenanceKind_ID] INT,
+    [ProducedByStep_ID] INT,
+    [ValueKind_ID] INT NOT NULL DEFAULT 1,
+    [Unit_ID] INT,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    [OwnerAccount_ID] INT DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int),
+    [ParentChannelKind_ID] AS (CAST(CASE WHEN [ParentChannel_ID] IS NULL THEN NULL ELSE 1 END AS INT)) PERSISTED,
+    [UnitParameter_ID] AS (CAST(CASE WHEN [ValueKind_ID] = 4 OR [ChannelKind_ID] IN (2, 3) THEN NULL ELSE [Parameter_ID] END AS INT)) PERSISTED,
+    [StreamKind_ID] AS (CAST(1 AS INT)) PERSISTED NOT NULL,
+    CONSTRAINT [PK_Channel] PRIMARY KEY ([Stream_ID]),
+    CONSTRAINT [UQ_Channel_ParentTarget] UNIQUE ([Stream_ID], [SignalInterface_ID], [ChannelKind_ID]),
+    CONSTRAINT [UQ_Channel_Org] UNIQUE ([OrgId], [Stream_ID]),
+    CONSTRAINT [CK_Channel_ParentIsSubSignal] CHECK ([ParentChannel_ID] IS NULL OR ([ChannelKind_ID] <> 1 AND [ProducedByStep_ID] IS NULL AND [SignalInterface_ID] IS NOT NULL)),
+    CONSTRAINT [CK_Channel_HasOrigin] CHECK ([SignalInterface_ID] IS NOT NULL OR [ProducedByStep_ID] IS NOT NULL),
+    CONSTRAINT [CK_Channel_TagIffNotDerived] CHECK (([ProducedByStep_ID] IS NULL AND [TagName] IS NOT NULL) OR ([ProducedByStep_ID] IS NOT NULL AND [TagName] IS NULL)),
+    CONSTRAINT [CK_Channel_MeasurementHasUnit] CHECK ([UnitParameter_ID] IS NULL OR [Unit_ID] IS NOT NULL)
+);
+
+CREATE TABLE [dbo].[ChannelAxis] (
+    [Channel_ID] INT NOT NULL,
+    [AxisRole] INT NOT NULL,
+    [ValueBinningAxis_ID] INT NOT NULL,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_ChannelAxis] PRIMARY KEY ([Channel_ID], [AxisRole]),
+    CONSTRAINT [CK_MetaDataAxis_AxisRole] CHECK (AxisRole IN (0, 1))
+);
+
+CREATE TABLE [dbo].[ChannelPortHistory] (
+    [ChannelPortHistory_ID] INT IDENTITY(1,1) NOT NULL,
+    [Channel_ID] INT NOT NULL,
+    [SignalInterfacePort_ID] INT,
+    [ValidFrom] DATETIME2(7) NOT NULL,
+    [ValidTo] DATETIME2(7),
+    [GatingNote] NVARCHAR(MAX),
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_ChannelPortHistory] PRIMARY KEY ([ChannelPortHistory_ID]),
+    CONSTRAINT [CK_ChannelPortHistory_ValidRange] CHECK ([ValidTo] IS NULL OR [ValidTo] > [ValidFrom])
+);
+
+CREATE TABLE [dbo].[ChannelTrait] (
+    [Stream_ID] INT NOT NULL,
+    [OperationKind_ID] INT NOT NULL,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_ChannelTrait] PRIMARY KEY ([Stream_ID], [OperationKind_ID])
+);
+
+CREATE TABLE [dbo].[ControlLoop] (
+    [ControlLoop_ID] INT IDENTITY(1,1) NOT NULL,
+    [Name] NVARCHAR(200) NOT NULL,
+    [ControllerKind_ID] INT NOT NULL,
+    [FallbackControlLoop_ID] INT,
+    [AlgorithmReference] NVARCHAR(500),
+    [Description] NVARCHAR(MAX),
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_ControlLoop] PRIMARY KEY ([ControlLoop_ID]),
+    CONSTRAINT [UQ_ControlLoop_Org] UNIQUE ([OrgId], [ControlLoop_ID])
+);
+
+CREATE TABLE [dbo].[ControlLoopApplication] (
+    [ControlLoopApplication_ID] INT IDENTITY(1,1) NOT NULL,
+    [ControlLoop_ID] INT NOT NULL,
+    [StartTime] DATETIME2(7) NOT NULL,
+    [EndTime] DATETIME2(7),
+    [Parameters] NVARCHAR(MAX),
+    [AppliedByPerson_ID] INT,
+    [Notes] NVARCHAR(MAX),
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_ControlLoopApplication] PRIMARY KEY ([ControlLoopApplication_ID]),
+    CONSTRAINT [CK_ControlLoopApplication_TimeRange] CHECK ([EndTime] IS NULL OR [EndTime] > [StartTime])
+);
+
+CREATE TABLE [dbo].[ControlLoopPort] (
+    [ControlLoopPort_ID] INT IDENTITY(1,1) NOT NULL,
+    [ControlLoop_ID] INT NOT NULL,
+    [Stream_ID] INT NOT NULL,
+    [ControlLoopPortKind_ID] INT NOT NULL,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_ControlLoopPort] PRIMARY KEY ([ControlLoopPort_ID])
+);
+
+CREATE TABLE [dbo].[DASLocationHistory] (
+    [DASLocationHistory_ID] INT IDENTITY(1,1) NOT NULL,
+    [DataAcquisitionSystem_ID] INT NOT NULL,
+    [Site_ID] INT NOT NULL,
+    [Campaign_ID] INT,
+    [ValidFrom] DATETIME2(7) NOT NULL,
+    [ValidTo] DATETIME2(7),
+    [Notes] NVARCHAR(MAX),
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_DASLocationHistory] PRIMARY KEY ([DASLocationHistory_ID]),
+    CONSTRAINT [CK_DASLocationHistory_ValidRange] CHECK ([ValidTo] IS NULL OR [ValidTo] > [ValidFrom])
+);
+
+CREATE TABLE [dbo].[DataAcquisitionSystem] (
+    [DataAcquisitionSystem_ID] INT IDENTITY(1,1) NOT NULL,
+    [ParentSystem_ID] INT,
+    [Name] NVARCHAR(200) NOT NULL,
+    [DataAcquisitionSystemKind_ID] INT,
+    [Manufacturer] NVARCHAR(100),
+    [Model] NVARCHAR(100),
+    [Description] NVARCHAR(MAX),
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    [OwnerAccount_ID] INT DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int),
+    CONSTRAINT [PK_DataAcquisitionSystem] PRIMARY KEY ([DataAcquisitionSystem_ID]),
+    CONSTRAINT [UQ_DataAcquisitionSystem_Org] UNIQUE ([OrgId], [DataAcquisitionSystem_ID])
+);
+
+CREATE TABLE [dbo].[Dataset] (
+    [Dataset_ID] INT IDENTITY(1,1) NOT NULL,
+    [Name] NVARCHAR(200) NOT NULL,
+    [Description] NVARCHAR(2000),
+    [Purpose] NVARCHAR(500),
+    [CreatedOn] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
+    [CreatedByPerson_ID] INT,
+    [StartDateTime] DATETIME2(7),
+    [EndDateTime] DATETIME2(7),
+    [OwnerAccount_ID] INT DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int),
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_Dataset] PRIMARY KEY ([Dataset_ID]),
+    CONSTRAINT [UQ_Dataset_Org] UNIQUE ([OrgId], [Dataset_ID]),
+    CONSTRAINT [CK_Dataset_DateRange] CHECK (StartDateTime IS NULL OR EndDateTime IS NULL OR StartDateTime <= EndDateTime)
+);
+
+CREATE TABLE [dbo].[DatasetChannel] (
+    [Dataset_ID] INT NOT NULL,
+    [Channel_ID] INT NOT NULL,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_DatasetChannel] PRIMARY KEY ([Dataset_ID], [Channel_ID])
+);
+
+CREATE TABLE [dbo].[DatasetShare] (
+    [DatasetShare_ID] INT IDENTITY(1,1) NOT NULL,
+    [Dataset_ID] INT NOT NULL,
+    [Organization_ID] INT NOT NULL,
+    [CreatedAt] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_DatasetShare] PRIMARY KEY ([DatasetShare_ID]),
+    CONSTRAINT [UQ_DatasetShare_Dataset_Org] UNIQUE ([Dataset_ID], [Organization_ID])
+);
+
+CREATE TABLE [dbo].[Equipment] (
+    [Equipment_ID] INT IDENTITY(1,1) NOT NULL,
+    [EquipmentModel_ID] INT,
+    [Identifier] NVARCHAR(100) NOT NULL,
+    [SerialNumber] NVARCHAR(100),
+    [Owner] NVARCHAR(MAX),
+    [StorageLocation] NVARCHAR(100),
+    [ManualLocation] NVARCHAR(1000),
+    [PurchaseDate] DATE,
+    [IsActive] BIT NOT NULL DEFAULT 1,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    [OwnerAccount_ID] INT DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int),
+    CONSTRAINT [PK_Equipment] PRIMARY KEY ([Equipment_ID]),
+    CONSTRAINT [UQ_Equipment_Org] UNIQUE ([OrgId], [Equipment_ID])
+);
+
+CREATE TABLE [dbo].[EquipmentLocationHistory] (
+    [EquipmentLocationHistory_ID] INT IDENTITY(1,1) NOT NULL,
+    [Equipment_ID] INT NOT NULL,
+    [SamplingPoint_ID] INT NOT NULL,
+    [ValidFrom] DATETIME2(7) NOT NULL,
+    [ValidTo] DATETIME2(7),
+    [Campaign_ID] INT,
+    [Notes] NVARCHAR(MAX),
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_EquipmentLocationHistory] PRIMARY KEY ([EquipmentLocationHistory_ID]),
+    CONSTRAINT [CK_EquipmentLocationHistory_ValidRange] CHECK ([ValidTo] IS NULL OR [ValidTo] > [ValidFrom])
+);
+
+CREATE TABLE [dbo].[EquipmentModel] (
+    [EquipmentModel_ID] INT IDENTITY(1,1) NOT NULL,
+    [EquipmentModel] NVARCHAR(100) NOT NULL,
+    [Method] NVARCHAR(100),
+    [Functions] NVARCHAR(MAX),
+    [Manufacturer] NVARCHAR(100) NOT NULL,
+    [EquipmentKind_ID] INT,
+    CONSTRAINT [PK_EquipmentModel] PRIMARY KEY ([EquipmentModel_ID])
+);
+
+CREATE TABLE [dbo].[EquipmentModelHasParameter] (
+    [EquipmentModel_ID] INT NOT NULL,
+    [Parameter_ID] INT NOT NULL,
+    CONSTRAINT [PK_EquipmentModelHasParameter] PRIMARY KEY ([EquipmentModel_ID], [Parameter_ID])
+);
+
+CREATE TABLE [dbo].[EquipmentModelHasProcedures] (
+    [EquipmentModelHasProcedures_ID] INT IDENTITY(1,1) NOT NULL,
+    [EquipmentModel_ID] INT NOT NULL,
+    [Procedure_ID] INT NOT NULL,
+    [OrgId] INT DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_EquipmentModelHasProcedures] PRIMARY KEY ([EquipmentModelHasProcedures_ID]),
+    CONSTRAINT [UQ_EquipmentModelHasProcedures_Link] UNIQUE ([OrgId], [EquipmentModel_ID], [Procedure_ID])
+);
+
+CREATE TABLE [dbo].[EquipmentWiringHistory] (
+    [EquipmentWiringHistory_ID] INT IDENTITY(1,1) NOT NULL,
+    [Equipment_ID] INT NOT NULL,
+    [SignalInterface_ID] INT NOT NULL,
+    [SignalInterfacePort_ID] INT,
+    [ValidFrom] DATETIME2(7) NOT NULL,
+    [ValidTo] DATETIME2(7),
+    [Note] NVARCHAR(MAX),
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_EquipmentWiringHistory] PRIMARY KEY ([EquipmentWiringHistory_ID]),
+    CONSTRAINT [CK_EquipmentWiringHistory_ValidRange] CHECK ([ValidTo] IS NULL OR [ValidTo] > [ValidFrom])
+);
+
+CREATE TABLE [dbo].[Event] (
+    [Event_ID] INT IDENTITY(1,1) NOT NULL,
+    [Channel_ID] INT,
+    [Equipment_ID] INT,
+    [SignalInterface_ID] INT,
+    [DataAcquisitionSystem_ID] INT,
+    [SamplingPoint_ID] INT,
+    [ProcessUnit_ID] INT,
+    [Site_ID] INT,
+    [Campaign_ID] INT,
+    [EventKind_ID] INT NOT NULL,
+    [EventDateTimeStart] DATETIME2(7) NOT NULL,
+    [IsInstantaneous] BIT NOT NULL DEFAULT 0,
+    [EventDateTimeEnd] DATETIME2(7),
+    [PerformedByPerson_ID] INT,
+    [RecordedByPerson_ID] INT,
+    [Notes] NVARCHAR(MAX),
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    [OwnerAccount_ID] INT DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int),
+    CONSTRAINT [PK_Event] PRIMARY KEY ([Event_ID]),
+    CONSTRAINT [UQ_Event_Org] UNIQUE ([OrgId], [Event_ID]),
+    CONSTRAINT [CK_Event_ExclusiveArc] CHECK ((CASE WHEN [Channel_ID] IS NOT NULL THEN 1 ELSE 0 END +
+ CASE WHEN [Equipment_ID] IS NOT NULL THEN 1 ELSE 0 END +
+ CASE WHEN [SignalInterface_ID] IS NOT NULL THEN 1 ELSE 0 END +
+ CASE WHEN [DataAcquisitionSystem_ID] IS NOT NULL THEN 1 ELSE 0 END +
+ CASE WHEN [SamplingPoint_ID] IS NOT NULL THEN 1 ELSE 0 END +
+ CASE WHEN [ProcessUnit_ID] IS NOT NULL THEN 1 ELSE 0 END +
+ CASE WHEN [Site_ID] IS NOT NULL THEN 1 ELSE 0 END +
+ CASE WHEN [Campaign_ID] IS NOT NULL THEN 1 ELSE 0 END) = 1),
+    CONSTRAINT [CK_Event_TimeRange] CHECK ([EventDateTimeEnd] IS NULL OR [EventDateTimeEnd] >= [EventDateTimeStart]),
+    CONSTRAINT [CK_Event_InstantaneousNoEnd] CHECK ([IsInstantaneous] = 0 OR [EventDateTimeEnd] IS NULL)
+);
+
+CREATE TABLE [dbo].[HydrologicalCharacteristics] (
+    [Watershed_ID] INT NOT NULL,
+    [UrbanArea] REAL,
+    [Forest] REAL,
+    [Wetlands] REAL,
+    [Cropland] REAL,
+    [Meadow] REAL,
+    [Grassland] REAL,
+    CONSTRAINT [PK_HydrologicalCharacteristics] PRIMARY KEY ([Watershed_ID])
+);
+
+CREATE TABLE [dbo].[ImportRecipe] (
+    [ImportRecipe_ID] INT IDENTITY(1,1) NOT NULL,
+    [Name] NVARCHAR(200) NOT NULL,
+    [Description] NVARCHAR(2000),
+    [TargetKind] NVARCHAR(30) NOT NULL,
+    [Visibility] NVARCHAR(30) NOT NULL DEFAULT 'org',
+    [SchemaVersion] NVARCHAR(20) NOT NULL DEFAULT '1.0',
+    [RecipeJson] NVARCHAR(MAX) NOT NULL,
+    [CreatedAt] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
+    [UpdatedAt] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
+    [OwnerAccount_ID] INT DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int),
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_ImportRecipe] PRIMARY KEY ([ImportRecipe_ID]),
+    CONSTRAINT [UQ_ImportRecipe_Org] UNIQUE ([OrgId], [ImportRecipe_ID]),
+    CONSTRAINT [CK_ImportRecipe_TargetKind] CHECK ([TargetKind] IN ('lab', 'sensor', 'event', 'calibration')),
+    CONSTRAINT [CK_ImportRecipe_Visibility] CHECK ([Visibility] IN ('private', 'org', 'shared_orgs', 'public_template'))
+);
+
+CREATE TABLE [dbo].[ImportRecipeShare] (
+    [ImportRecipeShare_ID] INT IDENTITY(1,1) NOT NULL,
+    [ImportRecipe_ID] INT NOT NULL,
+    [Organization_ID] INT NOT NULL,
+    [CreatedAt] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_ImportRecipeShare] PRIMARY KEY ([ImportRecipeShare_ID]),
+    CONSTRAINT [UQ_ImportRecipeShare_Recipe_Org] UNIQUE ([ImportRecipe_ID], [Organization_ID])
+);
+
+CREATE TABLE [dbo].[Invite] (
+    [Invite_ID] INT IDENTITY(1,1) NOT NULL,
+    [Organization_ID] INT NOT NULL,
+    [Role] NVARCHAR(10) NOT NULL,
+    [Campaign_ID] INT,
+    [CampaignRole] NVARCHAR(10),
+    [TokenHash] NVARCHAR(64) NOT NULL,
+    [ExpiresAt] DATETIME2(7) NOT NULL,
+    [CreatedByAccount_ID] INT NOT NULL,
+    [CreatedAt] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
+    [AcceptedByAccount_ID] INT,
+    [AcceptedAt] DATETIME2(7),
+    CONSTRAINT [PK_Invite] PRIMARY KEY ([Invite_ID]),
+    CONSTRAINT [UQ_Invite_TokenHash] UNIQUE ([TokenHash]),
+    CONSTRAINT [CK_Invite_Role] CHECK ([Role] IN ('admin', 'member', 'guest')),
+    CONSTRAINT [CK_Invite_CampaignRole] CHECK ([CampaignRole] IS NULL OR [CampaignRole] IN ('admin', 'editor', 'viewer'))
+);
+
+CREATE TABLE [dbo].[LabAnalysis] (
+    [LabAnalysis_ID] INT IDENTITY(1,1) NOT NULL,
+    [LabExperiment_ID] INT NOT NULL,
+    [AnalysisSeries_ID] INT NOT NULL,
+    [Sample_ID] INT NOT NULL,
+    [Replicate] INT NOT NULL DEFAULT 1,
+    [QualityCode_ID] INT,
+    [ReviewStatus_ID] INT NOT NULL DEFAULT 1,
+    [ReviewedByPerson_ID] INT,
+    [ReviewDateTime] DATETIME2(7),
+    [Laboratory_ID] INT,
+    [Equipment_ID] INT,
+    [AnalystPerson_ID] INT,
+    [Procedure_ID] INT,
+    [AnalysisDateTime] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
+    [Notes] NVARCHAR(MAX),
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_LabAnalysis] PRIMARY KEY ([LabAnalysis_ID]),
+    CONSTRAINT [UQ_LabAnalysis_Identity] UNIQUE ([LabExperiment_ID], [AnalysisSeries_ID], [Sample_ID], [Replicate]),
+    CONSTRAINT [UQ_LabAnalysis_SeriesSample] UNIQUE ([LabAnalysis_ID], [AnalysisSeries_ID], [Sample_ID]),
+    CONSTRAINT [UQ_LabAnalysis_Org] UNIQUE ([OrgId], [LabAnalysis_ID])
+);
+
+CREATE TABLE [dbo].[LabExperiment] (
+    [LabExperiment_ID] INT IDENTITY(1,1) NOT NULL,
+    [Name] NVARCHAR(200) NOT NULL,
+    [Campaign_ID] INT,
+    [ExperimentDateTime] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
+    [Description] NVARCHAR(MAX),
+    [CreatedByPerson_ID] INT,
+    [LabPanel_ID] INT,
+    [Event_ID] INT,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_LabExperiment] PRIMARY KEY ([LabExperiment_ID]),
+    CONSTRAINT [UQ_LabExperiment_Org] UNIQUE ([OrgId], [LabExperiment_ID])
+);
+
+CREATE TABLE [dbo].[LabPanel] (
+    [LabPanel_ID] INT IDENTITY(1,1) NOT NULL,
+    [Name] NVARCHAR(200) NOT NULL,
+    [Description] NVARCHAR(MAX),
+    [CreatedByPerson_ID] INT,
+    [DefaultSampleCollectionKind_ID] INT,
+    [DefaultSampleKind_ID] INT,
+    [DefaultSampleMaterialKind_ID] INT,
+    [DefaultSampleEquipment_ID] INT,
+    [CreatedAt] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    [OwnerAccount_ID] INT DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int),
+    CONSTRAINT [PK_LabPanel] PRIMARY KEY ([LabPanel_ID]),
+    CONSTRAINT [UQ_LabPanel_Org] UNIQUE ([OrgId], [LabPanel_ID])
+);
+
+CREATE TABLE [dbo].[LabPanelSeries] (
+    [LabPanel_ID] INT NOT NULL,
+    [AnalysisSeries_ID] INT NOT NULL,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_LabPanelSeries] PRIMARY KEY ([LabPanel_ID], [AnalysisSeries_ID])
+);
+
+CREATE TABLE [dbo].[Laboratory] (
+    [Laboratory_ID] INT IDENTITY(1,1) NOT NULL,
+    [Name] NVARCHAR(200) NOT NULL,
+    [Site_ID] INT,
+    [Description] NVARCHAR(500),
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    [OwnerAccount_ID] INT DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int),
+    CONSTRAINT [PK_Laboratory] PRIMARY KEY ([Laboratory_ID]),
+    CONSTRAINT [UQ_Laboratory_Org] UNIQUE ([OrgId], [Laboratory_ID])
+);
+
+CREATE TABLE [dbo].[LandUse] (
+    [Watershed_ID] INT NOT NULL,
+    [Commercial] REAL,
+    [GreenSpaces] REAL,
+    [Industrial] REAL,
+    [Institutional] REAL,
+    [Residential] REAL,
+    [Agricultural] REAL,
+    [Recreational] REAL,
+    CONSTRAINT [PK_LandUse] PRIMARY KEY ([Watershed_ID])
+);
+
+CREATE TABLE [dbo].[Membership] (
+    [Membership_ID] INT IDENTITY(1,1) NOT NULL,
+    [UserAccount_ID] INT NOT NULL,
+    [Organization_ID] INT NOT NULL,
+    [Person_ID] INT NOT NULL,
+    [Role] NVARCHAR(10) NOT NULL,
+    [CreatedAt] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT [PK_Membership] PRIMARY KEY ([Membership_ID]),
+    CONSTRAINT [UQ_Membership_User_Org] UNIQUE ([UserAccount_ID], [Organization_ID]),
+    CONSTRAINT [UQ_Membership_Person] UNIQUE ([Person_ID]),
+    CONSTRAINT [CK_Membership_Role] CHECK ([Role] IN ('admin', 'member', 'guest'))
+);
+
+CREATE TABLE [dbo].[Observation] (
+    [Observation_ID] BIGINT IDENTITY(1,1) NOT NULL,
+    [Channel_ID] INT,
+    [LabAnalysis_ID] INT,
+    [Timestamp] DATETIME2(7) NOT NULL,
+    [ValueKind_ID] INT NOT NULL,
+    [LabAnalysisKey] AS (CAST(ISNULL([LabAnalysis_ID], 0) AS INT)) PERSISTED NOT NULL,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_Observation] PRIMARY KEY ([Observation_ID]),
+    CONSTRAINT [UQ_Observation_Obs_Kind] UNIQUE ([Observation_ID], [ValueKind_ID]),
+    CONSTRAINT [UQ_Observation_LabAnalysisKey] UNIQUE ([Observation_ID], [LabAnalysisKey]),
+    CONSTRAINT [UQ_Observation_Org] UNIQUE ([OrgId], [Observation_ID]),
+    CONSTRAINT [CK_Observation_Source] CHECK ((Channel_ID IS NOT NULL AND LabAnalysis_ID IS NULL) OR (Channel_ID IS NULL AND LabAnalysis_ID IS NOT NULL))
+);
+
+CREATE TABLE [dbo].[Parameter] (
+    [Parameter_ID] INT IDENTITY(1,1) NOT NULL,
+    [Parameter] NVARCHAR(100),
+    [Description] NVARCHAR(MAX),
+    [Ontology_IRI] NVARCHAR(256),
+    [ValueKind_ID] INT NOT NULL DEFAULT 1,
+    [QUDT_QuantityKind_IRI] NVARCHAR(256),
+    CONSTRAINT [PK_Parameter] PRIMARY KEY ([Parameter_ID])
+);
+
+CREATE TABLE [dbo].[ParameterHasUnit] (
+    [Parameter_ID] INT NOT NULL,
+    [Unit_ID] INT NOT NULL,
+    CONSTRAINT [PK_ParameterHasUnit] PRIMARY KEY ([Parameter_ID], [Unit_ID])
+);
+
+CREATE TABLE [dbo].[Person] (
+    [Person_ID] INT IDENTITY(1,1) NOT NULL,
+    [LastName] NVARCHAR(100),
+    [FirstName] NVARCHAR(255),
+    [Company] NVARCHAR(MAX),
+    [PersonRole_ID] INT,
+    [AssignedFunctions] NVARCHAR(MAX),
+    [Email] NVARCHAR(255),
+    [Phone] NVARCHAR(100),
+    [Linkedin] NVARCHAR(100),
+    [Website] NVARCHAR(60),
+    [IsActive] BIT NOT NULL DEFAULT 1,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_Person] PRIMARY KEY ([Person_ID]),
+    CONSTRAINT [UQ_Person_Person_Org] UNIQUE ([Person_ID], [OrgId])
+);
+
+CREATE TABLE [dbo].[Procedures] (
+    [Procedure_ID] INT IDENTITY(1,1) NOT NULL,
+    [ProcedureName] NVARCHAR(100) NOT NULL,
+    [ProcedureKind_ID] INT,
+    [Description] NVARCHAR(MAX),
+    [ProcedureLocation] NVARCHAR(100),
+    [OrgId] INT DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    [OwnerAccount_ID] INT DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int),
+    CONSTRAINT [PK_Procedures] PRIMARY KEY ([Procedure_ID])
+);
+
+CREATE TABLE [dbo].[ProcessUnit] (
+    [ProcessUnit_ID] INT IDENTITY(1,1) NOT NULL,
+    [Site_ID] INT NOT NULL,
+    [Tag] NVARCHAR(100) NOT NULL,
+    [Name] NVARCHAR(255) NOT NULL,
+    [Description] NVARCHAR(MAX),
+    [ProcessUnitKind_ID] INT,
+    [TreatmentStage_ID] INT,
+    [Parent_ID] INT,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_ProcessUnit] PRIMARY KEY ([ProcessUnit_ID]),
+    CONSTRAINT [UQ_ProcessUnit_Org] UNIQUE ([OrgId], [ProcessUnit_ID]),
+    CONSTRAINT [UQ_ProcessUnit_SiteTag] UNIQUE ([Site_ID], [Tag]),
+    CONSTRAINT [UQ_ProcessUnit_Site] UNIQUE ([ProcessUnit_ID], [Site_ID])
+);
+
+CREATE TABLE [dbo].[ProcessingLineage] (
+    [ProcessingLineage_ID] INT IDENTITY(1,1) NOT NULL,
+    [ProcessingStep_ID] INT NOT NULL,
+    [Stream_ID] INT NOT NULL,
+    [StartTime] DATETIME2(7),
+    [EndTime] DATETIME2(7),
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_ProcessingLineage] PRIMARY KEY ([ProcessingLineage_ID]),
+    CONSTRAINT [UQ_ProcessingLineage_StepStream] UNIQUE ([ProcessingStep_ID], [Stream_ID]),
+    CONSTRAINT [CK_ProcessingLineage_TimeRange] CHECK ([StartTime] IS NULL OR [EndTime] IS NULL OR [EndTime] >= [StartTime])
+);
+
+CREATE TABLE [dbo].[ProcessingStep] (
+    [ProcessingStep_ID] INT IDENTITY(1,1) NOT NULL,
+    [Name] NVARCHAR(200) NOT NULL,
+    [Description] NVARCHAR(MAX),
+    [MethodName] NVARCHAR(200),
+    [MethodVersion] NVARCHAR(100),
+    [OperationKind_ID] INT,
+    [MethodParameters] NVARCHAR(MAX),
+    [MethodParametersHash] AS (CAST(HASHBYTES('SHA2_256', CAST([MethodParameters] COLLATE Latin1_General_100_BIN2_UTF8 AS VARCHAR(MAX))) AS VARBINARY(32))) PERSISTED,
+    [ExecutedDateTime] DATETIME2(7) NOT NULL,
+    [ExecutedByPerson_ID] INT,
+    [Dataset_ID] INT,
+    [MethodAuthor] NVARCHAR(200),
+    [MethodReference] NVARCHAR(500),
+    [RequiresCalibration] BIT,
+    [OutputSuffix] NVARCHAR(50),
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_ProcessingStep] PRIMARY KEY ([ProcessingStep_ID]),
+    CONSTRAINT [UQ_ProcessingStep_Org] UNIQUE ([OrgId], [ProcessingStep_ID]),
+    CONSTRAINT [CK_ProcessingStep_ReconstructionRecipe] CHECK ([OperationKind_ID] <> 8 OR ([MethodName] IS NOT NULL AND [MethodParameters] IS NOT NULL))
+);
+
+CREATE TABLE [dbo].[Sample] (
+    [Sample_ID] INT IDENTITY(1,1) NOT NULL,
+    [ParentSample_ID] INT,
+    [SampleKind_ID] INT,
+    [SampleMaterialKind_ID] INT,
+    [SamplingPoint_ID] INT,
+    [Identifier] NVARCHAR(100),
+    [SampledByPerson_ID] INT,
+    [Campaign_ID] INT,
+    [SampleDateTimeStart] DATETIME2(7) NOT NULL,
+    [SampleDateTimeEnd] DATETIME2(7),
+    [SampleCollectionKind_ID] INT,
+    [SampleEquipment_ID] INT,
+    [Replicate] INT NOT NULL DEFAULT 1,
+    [Description] NVARCHAR(500),
+    [HasSamplingPoint] AS (CAST(CASE WHEN [SamplingPoint_ID] IS NULL THEN 0 ELSE 1 END AS BIT)) PERSISTED NOT NULL,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_Sample] PRIMARY KEY ([Sample_ID]),
+    CONSTRAINT [UQ_Sample_Identity] UNIQUE ([OrgId], [SamplingPoint_ID], [SampleDateTimeStart], [SampleKind_ID], [Replicate], [ParentSample_ID], [Identifier]),
+    CONSTRAINT [UQ_Sample_Org] UNIQUE ([OrgId], [Sample_ID]),
+    CONSTRAINT [CK_Sample_KindOrSamplingPoint] CHECK ([SamplingPoint_ID] IS NOT NULL OR [SampleKind_ID] IS NOT NULL),
+    CONSTRAINT [CK_Sample_TimeRange] CHECK ([SampleDateTimeEnd] IS NULL OR [SampleDateTimeEnd] >= [SampleDateTimeStart])
+);
+
+CREATE TABLE [dbo].[SampleKindSamplingPoint] (
+    [SampleKind_ID] INT NOT NULL,
+    [HasSamplingPoint] BIT NOT NULL,
+    CONSTRAINT [PK_SampleKindSamplingPoint] PRIMARY KEY ([SampleKind_ID], [HasSamplingPoint])
+);
+
+CREATE TABLE [dbo].[SamplingPoint] (
+    [SamplingPoint_ID] INT IDENTITY(1,1) NOT NULL,
+    [Site_ID] INT NOT NULL,
+    [SamplingPoint] NVARCHAR(100) NOT NULL,
+    [LatitudeWGS84] FLOAT,
+    [LongitudeWGS84] FLOAT,
+    [Description] NVARCHAR(MAX),
+    [PicturePath] NVARCHAR(500),
+    [ValidFrom] DATETIME2(7),
+    [ValidTo] DATETIME2(7),
+    [ProcessUnit_ID] INT,
+    [CreatedByCampaign_ID] INT,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_SamplingPoint] PRIMARY KEY ([SamplingPoint_ID]),
+    CONSTRAINT [UQ_SamplingPoint_Org] UNIQUE ([OrgId], [SamplingPoint_ID]),
+    CONSTRAINT [CK_SamplingPoint_ValidRange] CHECK ([ValidFrom] IS NULL OR [ValidTo] IS NULL OR [ValidTo] >= [ValidFrom])
+);
+
+CREATE TABLE [dbo].[ServiceToken] (
+    [ServiceToken_ID] INT IDENTITY(1,1) NOT NULL,
+    [Organization_ID] INT NOT NULL,
+    [Label] NVARCHAR(100) NOT NULL,
+    [TokenHash] NVARCHAR(64) NOT NULL,
+    [CreatedByAccount_ID] INT,
+    [CreatedAt] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
+    [RevokedAt] DATETIME2(7),
+    CONSTRAINT [PK_ServiceToken] PRIMARY KEY ([ServiceToken_ID]),
+    CONSTRAINT [UQ_ServiceToken_TokenHash] UNIQUE ([TokenHash])
+);
+
+CREATE TABLE [dbo].[SignalInterface] (
+    [SignalInterface_ID] INT IDENTITY(1,1) NOT NULL,
+    [DataAcquisitionSystem_ID] INT NOT NULL,
+    [Name] NVARCHAR(200) NOT NULL,
+    [Manufacturer] NVARCHAR(100),
+    [Model] NVARCHAR(100),
+    [SerialNumber] NVARCHAR(100),
+    [Description] NVARCHAR(MAX),
+    [IsActive] BIT NOT NULL DEFAULT 1,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    [OwnerAccount_ID] INT DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int),
+    CONSTRAINT [PK_SignalInterface] PRIMARY KEY ([SignalInterface_ID]),
+    CONSTRAINT [UQ_SignalInterface_Org] UNIQUE ([OrgId], [SignalInterface_ID])
+);
+
+CREATE TABLE [dbo].[SignalInterfacePort] (
+    [SignalInterfacePort_ID] INT IDENTITY(1,1) NOT NULL,
+    [SignalInterface_ID] INT NOT NULL,
+    [PortIdentifier] NVARCHAR(100) NOT NULL,
+    [Description] NVARCHAR(MAX),
+    [IsActive] BIT NOT NULL DEFAULT 1,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_SignalInterfacePort] PRIMARY KEY ([SignalInterfacePort_ID]),
+    CONSTRAINT [UQ_SignalInterfacePort_Org] UNIQUE ([OrgId], [SignalInterfacePort_ID])
+);
+
+CREATE TABLE [dbo].[Site] (
+    [Site_ID] INT IDENTITY(1,1) NOT NULL,
+    [Watershed_ID] INT,
+    [Name] NVARCHAR(100) NOT NULL,
+    [SiteKind_ID] INT,
+    [Description] NVARCHAR(MAX),
+    [LatitudeWGS84] FLOAT,
+    [LongitudeWGS84] FLOAT,
+    [StreetNumber] NVARCHAR(100),
+    [StreetName] NVARCHAR(100),
+    [City] NVARCHAR(255),
+    [PostCode] NVARCHAR(100),
+    [Province] NVARCHAR(255),
+    [Country] NVARCHAR(255),
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    [OwnerAccount_ID] INT DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int),
+    CONSTRAINT [PK_Site] PRIMARY KEY ([Site_ID]),
+    CONSTRAINT [UQ_Site_Org] UNIQUE ([OrgId], [Site_ID])
+);
+
+CREATE TABLE [dbo].[Stream] (
+    [Stream_ID] INT IDENTITY(1,1) NOT NULL,
+    [StreamKind_ID] INT NOT NULL,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    CONSTRAINT [PK_Stream] PRIMARY KEY ([Stream_ID]),
+    CONSTRAINT [UQ_Stream_Stream_Kind] UNIQUE ([Stream_ID], [StreamKind_ID]),
+    CONSTRAINT [UQ_Stream_Org] UNIQUE ([OrgId], [Stream_ID])
+);
+
+CREATE TABLE [dbo].[Value] (
+    [Observation_ID] BIGINT NOT NULL,
+    [Value] FLOAT,
+    [QualityCode] INT,
+    [ValueKind_ID] AS (CAST(1 AS INT)) PERSISTED NOT NULL,
+    CONSTRAINT [PK_Value] PRIMARY KEY ([Observation_ID])
+);
+
+CREATE TABLE [dbo].[ValueBin] (
+    [ValueBin_ID] INT IDENTITY(1,1) NOT NULL,
+    [ValueBinningAxis_ID] INT NOT NULL,
+    [BinIndex] INT NOT NULL,
+    [LowerBound] FLOAT,
+    [UpperBound] FLOAT,
+    [NominalValue] FLOAT,
+    CONSTRAINT [PK_ValueBin] PRIMARY KEY ([ValueBin_ID]),
+    CONSTRAINT [UQ_ValueBin_AxisIndex] UNIQUE ([ValueBinningAxis_ID], [BinIndex]),
+    CONSTRAINT [CK_ValueBin_BinValues] CHECK (((LowerBound IS NULL AND UpperBound IS NULL) OR (LowerBound IS NOT NULL AND UpperBound IS NOT NULL)) AND (LowerBound IS NULL OR UpperBound > LowerBound) AND (NominalValue IS NOT NULL OR LowerBound IS NOT NULL)
+)
+);
+
+CREATE TABLE [dbo].[ValueBinningAxis] (
+    [ValueBinningAxis_ID] INT IDENTITY(1,1) NOT NULL,
+    [Name] NVARCHAR(200) NOT NULL,
+    [Description] NVARCHAR(500),
+    [NumberOfBins] INT NOT NULL,
+    [Unit_ID] INT NOT NULL,
+    [BinKind_ID] INT NOT NULL DEFAULT 1,
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    [OwnerAccount_ID] INT DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int),
+    CONSTRAINT [PK_ValueBinningAxis] PRIMARY KEY ([ValueBinningAxis_ID]),
+    CONSTRAINT [UQ_ValueBinningAxis_Org] UNIQUE ([OrgId], [ValueBinningAxis_ID])
+);
+
+CREATE TABLE [dbo].[ValueImage] (
+    [Observation_ID] BIGINT NOT NULL,
+    [ImageWidth] INT NOT NULL,
+    [ImageHeight] INT NOT NULL,
+    [NumberOfChannels] INT NOT NULL DEFAULT 3,
+    [ImageFormat] NVARCHAR(20) NOT NULL,
+    [FileSizeBytes] BIGINT,
+    [StorageBackend] NVARCHAR(50) NOT NULL DEFAULT 'FileSystem',
+    [StoragePath] NVARCHAR(1000) NOT NULL,
+    [Thumbnail] VARBINARY(MAX),
+    [QualityCode] INT,
+    [ImageSha256] VARBINARY(32),
+    [LabAnalysis_ID] INT,
+    [AnalysisSeries_ID] INT,
+    [Sample_ID] INT,
+    [LabAnalysisKey] AS (CAST(ISNULL([LabAnalysis_ID], 0) AS INT)) PERSISTED NOT NULL,
+    [ValueKind_ID] AS (CAST(4 AS INT)) PERSISTED NOT NULL,
+    CONSTRAINT [PK_ValueImage] PRIMARY KEY ([Observation_ID]),
+    CONSTRAINT [CK_ValueImage_LabIdentity] CHECK (([LabAnalysis_ID] IS NULL AND [AnalysisSeries_ID] IS NULL AND [Sample_ID] IS NULL) OR ([LabAnalysis_ID] IS NOT NULL AND [AnalysisSeries_ID] IS NOT NULL AND [Sample_ID] IS NOT NULL)),
+    CONSTRAINT [CK_ValueImage_Sha256Length] CHECK (DATALENGTH([ImageSha256]) = 32)
+);
+
+CREATE TABLE [dbo].[ValueMatrix] (
+    [Observation_ID] BIGINT NOT NULL,
+    [RowValueBin_ID] INT NOT NULL,
+    [ColValueBin_ID] INT NOT NULL,
+    [Value] FLOAT,
+    [QualityCode] INT,
+    [ValueKind_ID] AS (CAST(3 AS INT)) PERSISTED NOT NULL,
+    CONSTRAINT [PK_ValueMatrix] PRIMARY KEY ([Observation_ID], [RowValueBin_ID], [ColValueBin_ID])
+);
+
+CREATE TABLE [dbo].[ValueVector] (
+    [Observation_ID] BIGINT NOT NULL,
+    [ValueBin_ID] INT NOT NULL,
+    [Value] FLOAT,
+    [QualityCode] INT,
+    [ValueKind_ID] AS (CAST(2 AS INT)) PERSISTED NOT NULL,
+    CONSTRAINT [PK_ValueVector] PRIMARY KEY ([Observation_ID], [ValueBin_ID])
+);
+
+CREATE TABLE [dbo].[Watershed] (
+    [Watershed_ID] INT IDENTITY(1,1) NOT NULL,
+    [Name] NVARCHAR(100) NOT NULL,
+    [Description] NVARCHAR(MAX),
+    [SurfaceArea] REAL,
+    [ConcentrationTime] INT,
+    [ImperviousSurface] REAL,
+    [ParentWatershed_ID] INT,
+    [GeometryGeoJSON] NVARCHAR(MAX),
+    [OrgId] INT NOT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
+    [OwnerAccount_ID] INT DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int),
+    CONSTRAINT [PK_Watershed] PRIMARY KEY ([Watershed_ID]),
+    CONSTRAINT [UQ_Watershed_Org] UNIQUE ([OrgId], [Watershed_ID])
+);
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+CREATE INDEX [IX_UserAccount_Email] ON [dbo].[UserAccount] ([Email]);
+
+
+CREATE INDEX [IX_AnalysisSeries_OrgId] ON [dbo].[AnalysisSeries] ([OrgId]);
+
+CREATE INDEX [IX_AnalysisSeriesAxis_OrgId] ON [dbo].[AnalysisSeriesAxis] ([OrgId]);
+
+CREATE UNIQUE INDEX [UQ_Annotation_Identity] ON [dbo].[Annotation] ([Stream_ID], [AnnotationKind_ID], [StartTime]);
+CREATE INDEX [IX_Annotation_Stream_Time] ON [dbo].[Annotation] ([Stream_ID], [StartTime], [EndTime]);
+CREATE INDEX [IX_Annotation_Author] ON [dbo].[Annotation] ([AuthorPerson_ID], [CreatedDateTime]);
+CREATE INDEX [IX_Annotation_OrgId] ON [dbo].[Annotation] ([OrgId]);
+
+CREATE INDEX [IX_AuditLog_OrgId] ON [dbo].[AuditLog] ([OrgId]);
+CREATE INDEX [IX_AuditLog_UserAccount_ID] ON [dbo].[AuditLog] ([UserAccount_ID]);
+CREATE INDEX [IX_AuditLog_Timestamp] ON [dbo].[AuditLog] ([Timestamp]);
+CREATE INDEX [IX_AuditLog_ResourceType] ON [dbo].[AuditLog] ([ResourceType]);
+
+CREATE INDEX [IX_CalibrationCurve_Channel] ON [dbo].[CalibrationCurve] ([Channel_ID], [Event_ID]);
+CREATE INDEX [IX_CalibrationCurve_OrgId] ON [dbo].[CalibrationCurve] ([OrgId]);
+
+CREATE INDEX [IX_CalibrationCurveCoefficient_OrgId] ON [dbo].[CalibrationCurveCoefficient] ([OrgId]);
+
+CREATE INDEX [IX_CalibrationReading_Event] ON [dbo].[CalibrationReading] ([Event_ID]);
+CREATE INDEX [IX_CalibrationReading_Channel] ON [dbo].[CalibrationReading] ([Channel_ID], [Event_ID]);
+CREATE INDEX [IX_CalibrationReading_OrgId] ON [dbo].[CalibrationReading] ([OrgId]);
+
+CREATE UNIQUE INDEX [UQ_Campaign_Name] ON [dbo].[Campaign] ([OrgId], [Name]);
+CREATE INDEX [IX_Campaign_OrgId] ON [dbo].[Campaign] ([OrgId]);
+
+CREATE INDEX [IX_CampaignEquipment_OrgId] ON [dbo].[CampaignEquipment] ([OrgId]);
+
+CREATE INDEX [IX_CampaignMembership_OrgId] ON [dbo].[CampaignMembership] ([OrgId]);
+CREATE INDEX [IX_CampaignMembership_User] ON [dbo].[CampaignMembership] ([UserAccount_ID]);
+
+CREATE INDEX [IX_CampaignSamplingLocation_OrgId] ON [dbo].[CampaignSamplingLocation] ([OrgId]);
+
+CREATE INDEX [IX_CampaignStream_OrgId] ON [dbo].[CampaignStream] ([OrgId]);
+
+CREATE UNIQUE INDEX [UQ_CampaignWorkbook_Campaign_Name] ON [dbo].[CampaignWorkbook] ([Campaign_ID], [Name]);
+CREATE INDEX [IX_CampaignWorkbook_OrgId] ON [dbo].[CampaignWorkbook] ([OrgId]);
+CREATE INDEX [IX_CampaignWorkbook_Campaign_ID] ON [dbo].[CampaignWorkbook] ([Campaign_ID]);
+CREATE INDEX [IX_CampaignWorkbook_ImportRecipe_ID] ON [dbo].[CampaignWorkbook] ([ImportRecipe_ID]);
+
+CREATE UNIQUE INDEX [UQ_Channel_SignalStream] ON [dbo].[Channel] ([OrgId], [SignalInterface_ID], [TagName], [Parameter_ID], [DataProvenanceKind_ID]) WHERE [ProducedByStep_ID] IS NULL;
+CREATE UNIQUE INDEX [UQ_Channel_StepOutput] ON [dbo].[Channel] ([ProducedByStep_ID], [Parameter_ID], [ChannelKind_ID]) WHERE [ProducedByStep_ID] IS NOT NULL;
+CREATE INDEX [IX_Channel_ParentChannel] ON [dbo].[Channel] ([ParentChannel_ID]);
+CREATE INDEX [IX_Channel_OrgId] ON [dbo].[Channel] ([OrgId]);
+
+CREATE INDEX [IX_ChannelAxis_OrgId] ON [dbo].[ChannelAxis] ([OrgId]);
+
+CREATE UNIQUE INDEX [UQ_ChannelPortHistory_Start] ON [dbo].[ChannelPortHistory] ([Channel_ID], [ValidFrom]);
+CREATE UNIQUE INDEX [UQ_ChannelPortHistory_ActiveRow] ON [dbo].[ChannelPortHistory] ([Channel_ID]) WHERE [ValidTo] IS NULL;
+CREATE INDEX [IX_ChannelPortHistory_Port] ON [dbo].[ChannelPortHistory] ([SignalInterfacePort_ID], [ValidFrom]);
+CREATE INDEX [IX_ChannelPortHistory_OrgId] ON [dbo].[ChannelPortHistory] ([OrgId]);
+
+CREATE INDEX [IX_ChannelTrait_Stream] ON [dbo].[ChannelTrait] ([Stream_ID]);
+CREATE INDEX [IX_ChannelTrait_OrgId] ON [dbo].[ChannelTrait] ([OrgId]);
+
+CREATE INDEX [IX_ControlLoop_OrgId] ON [dbo].[ControlLoop] ([OrgId]);
+
+CREATE UNIQUE INDEX [UQ_ControlLoopApplication_ActiveRow] ON [dbo].[ControlLoopApplication] ([ControlLoop_ID]) WHERE [EndTime] IS NULL;
+CREATE INDEX [IX_ControlLoopApplication_OrgId] ON [dbo].[ControlLoopApplication] ([OrgId]);
+
+CREATE UNIQUE INDEX [UQ_ControlLoopPort_LoopStream] ON [dbo].[ControlLoopPort] ([ControlLoop_ID], [Stream_ID]);
+CREATE INDEX [IX_ControlLoopPort_OrgId] ON [dbo].[ControlLoopPort] ([OrgId]);
+
+CREATE UNIQUE INDEX [UQ_DASLocationHistory_Start] ON [dbo].[DASLocationHistory] ([DataAcquisitionSystem_ID], [ValidFrom]);
+CREATE UNIQUE INDEX [UQ_DASLocationHistory_ActivePerDAS] ON [dbo].[DASLocationHistory] ([DataAcquisitionSystem_ID]) WHERE [ValidTo] IS NULL;
+CREATE INDEX [IX_DASLocationHistory_Site_ValidFrom] ON [dbo].[DASLocationHistory] ([Site_ID], [ValidFrom]);
+CREATE INDEX [IX_DASLocationHistory_OrgId] ON [dbo].[DASLocationHistory] ([OrgId]);
+
+CREATE UNIQUE INDEX [UQ_DataAcquisitionSystem_Name] ON [dbo].[DataAcquisitionSystem] ([OrgId], [Name]);
+CREATE INDEX [IX_DataAcquisitionSystem_OrgId] ON [dbo].[DataAcquisitionSystem] ([OrgId]);
+
+CREATE INDEX [IX_Dataset_OrgId] ON [dbo].[Dataset] ([OrgId]);
+
+CREATE INDEX [IX_DatasetChannel_OrgId] ON [dbo].[DatasetChannel] ([OrgId]);
+
+CREATE INDEX [IX_DatasetShare_Organization_Dataset] ON [dbo].[DatasetShare] ([Organization_ID], [Dataset_ID]);
+CREATE INDEX [IX_DatasetShare_OrgId] ON [dbo].[DatasetShare] ([OrgId]);
+
+CREATE UNIQUE INDEX [UQ_Equipment_Identifier] ON [dbo].[Equipment] ([OrgId], [Identifier]);
+CREATE INDEX [IX_Equipment_OrgId] ON [dbo].[Equipment] ([OrgId]);
+
+CREATE UNIQUE INDEX [UQ_EquipmentLocationHistory_Start] ON [dbo].[EquipmentLocationHistory] ([Equipment_ID], [ValidFrom]);
+CREATE UNIQUE INDEX [UQ_EquipmentLocationHistory_ActiveRow] ON [dbo].[EquipmentLocationHistory] ([Equipment_ID]) WHERE [ValidTo] IS NULL;
+CREATE INDEX [IX_EquipmentLocationHistory_SamplingPoint] ON [dbo].[EquipmentLocationHistory] ([SamplingPoint_ID], [ValidFrom]);
+CREATE INDEX [IX_EquipmentLocationHistory_OrgId] ON [dbo].[EquipmentLocationHistory] ([OrgId]);
+
+CREATE UNIQUE INDEX [UQ_EquipmentModel_Name] ON [dbo].[EquipmentModel] ([Manufacturer], [EquipmentModel]);
+
+
+
+CREATE UNIQUE INDEX [UQ_EquipmentWiringHistory_Start] ON [dbo].[EquipmentWiringHistory] ([Equipment_ID], [ValidFrom]);
+CREATE UNIQUE INDEX [UQ_EquipmentWiringHistory_ActiveRow] ON [dbo].[EquipmentWiringHistory] ([Equipment_ID]) WHERE [ValidTo] IS NULL;
+CREATE INDEX [IX_EquipmentWiringHistory_Interface] ON [dbo].[EquipmentWiringHistory] ([SignalInterface_ID], [ValidFrom]);
+CREATE INDEX [IX_EquipmentWiringHistory_OrgId] ON [dbo].[EquipmentWiringHistory] ([OrgId]);
+
+CREATE UNIQUE INDEX [UQ_Event_Identity] ON [dbo].[Event] ([OrgId], [EventKind_ID], [Channel_ID], [Equipment_ID], [SignalInterface_ID], [DataAcquisitionSystem_ID], [SamplingPoint_ID], [ProcessUnit_ID], [Site_ID], [Campaign_ID], [EventDateTimeStart]);
+CREATE INDEX [IX_Event_Equipment_Start] ON [dbo].[Event] ([Equipment_ID], [EventDateTimeStart]);
+CREATE INDEX [IX_Event_Channel_Start] ON [dbo].[Event] ([Channel_ID], [EventDateTimeStart]);
+CREATE INDEX [IX_Event_Site_Start] ON [dbo].[Event] ([Site_ID], [EventDateTimeStart]);
+CREATE INDEX [IX_Event_Start] ON [dbo].[Event] ([EventDateTimeStart]);
+CREATE INDEX [IX_Event_OrgId] ON [dbo].[Event] ([OrgId]);
+
+
+CREATE UNIQUE INDEX [UQ_ImportRecipe_Name] ON [dbo].[ImportRecipe] ([OrgId], [Name]);
+CREATE INDEX [IX_ImportRecipe_OrgId] ON [dbo].[ImportRecipe] ([OrgId]);
+CREATE INDEX [IX_ImportRecipe_Visibility] ON [dbo].[ImportRecipe] ([Visibility]);
+
+CREATE INDEX [IX_ImportRecipeShare_Organization_Recipe] ON [dbo].[ImportRecipeShare] ([Organization_ID], [ImportRecipe_ID]);
+CREATE INDEX [IX_ImportRecipeShare_OrgId] ON [dbo].[ImportRecipeShare] ([OrgId]);
+
+
+CREATE INDEX [IX_LabAnalysis_OrgId] ON [dbo].[LabAnalysis] ([OrgId]);
+
+CREATE UNIQUE INDEX [UQ_LabExperiment_Session] ON [dbo].[LabExperiment] ([OrgId], [Name], [ExperimentDateTime]);
+CREATE UNIQUE INDEX [UQ_LabExperiment_Event] ON [dbo].[LabExperiment] ([Event_ID]) WHERE [Event_ID] IS NOT NULL;
+CREATE INDEX [IX_LabExperiment_OrgId] ON [dbo].[LabExperiment] ([OrgId]);
+
+CREATE UNIQUE INDEX [UQ_LabPanel_Name] ON [dbo].[LabPanel] ([OrgId], [Name]);
+CREATE INDEX [IX_LabPanel_OrgId] ON [dbo].[LabPanel] ([OrgId]);
+
+CREATE INDEX [IX_LabPanelSeries_OrgId] ON [dbo].[LabPanelSeries] ([OrgId]);
+
+CREATE UNIQUE INDEX [UQ_Laboratory_Name] ON [dbo].[Laboratory] ([OrgId], [Name]);
+CREATE INDEX [IX_Laboratory_OrgId] ON [dbo].[Laboratory] ([OrgId]);
+
+
+
+CREATE UNIQUE INDEX [UQ_Obs_Channel] ON [dbo].[Observation] ([Channel_ID], [Timestamp], [ValueKind_ID]) WHERE Channel_ID IS NOT NULL;
+CREATE UNIQUE INDEX [UQ_Obs_Lab] ON [dbo].[Observation] ([LabAnalysis_ID]) WHERE LabAnalysis_ID IS NOT NULL;
+CREATE INDEX [IX_Observation_OrgId] ON [dbo].[Observation] ([OrgId]);
+
+
+
+CREATE UNIQUE INDEX [UQ_Person_Org_Email] ON [dbo].[Person] ([OrgId], [Email]) WHERE [Email] IS NOT NULL;
+CREATE INDEX [IX_Person_OrgId] ON [dbo].[Person] ([OrgId]);
+
+CREATE UNIQUE INDEX [UQ_Procedures_Name] ON [dbo].[Procedures] ([OrgId], [ProcedureName]);
+CREATE INDEX [IX_Procedures_OrgId] ON [dbo].[Procedures] ([OrgId]);
+
+CREATE INDEX [IX_ProcessUnit_OrgId] ON [dbo].[ProcessUnit] ([OrgId]);
+
+CREATE INDEX [IX_ProcessingLineage_Stream] ON [dbo].[ProcessingLineage] ([Stream_ID]);
+CREATE INDEX [IX_Lineage_Step] ON [dbo].[ProcessingLineage] ([ProcessingStep_ID]);
+CREATE INDEX [IX_ProcessingLineage_OrgId] ON [dbo].[ProcessingLineage] ([OrgId]);
+
+CREATE UNIQUE INDEX [UQ_ProcessingStep_Run] ON [dbo].[ProcessingStep] ([OrgId], [MethodName], [MethodParametersHash], [ExecutedDateTime]);
+CREATE UNIQUE INDEX [UQ_ProcessingStep_Reconstruction] ON [dbo].[ProcessingStep] ([OrgId], [MethodName], [MethodParametersHash]) WHERE [OperationKind_ID] = 8;
+CREATE INDEX [IX_ProcessingStep_OrgId] ON [dbo].[ProcessingStep] ([OrgId]);
+
+CREATE UNIQUE INDEX [UQ_Sample_MasterStandardLot] ON [dbo].[Sample] ([OrgId], [Identifier], [SampleKind_ID]) WHERE [SampleKind_ID] = 3 AND [Identifier] IS NOT NULL;
+CREATE INDEX [IX_Sample_OrgId] ON [dbo].[Sample] ([OrgId]);
+
+
+CREATE UNIQUE INDEX [UQ_SamplingPoint_Name] ON [dbo].[SamplingPoint] ([Site_ID], [SamplingPoint]);
+CREATE INDEX [IX_SamplingPoint_OrgId] ON [dbo].[SamplingPoint] ([OrgId]);
+
+CREATE INDEX [IX_ServiceToken_Organization_ID] ON [dbo].[ServiceToken] ([Organization_ID]);
+
+CREATE UNIQUE INDEX [UQ_SignalInterface_DAS_Name] ON [dbo].[SignalInterface] ([DataAcquisitionSystem_ID], [Name]);
+CREATE INDEX [IX_SignalInterface_OrgId] ON [dbo].[SignalInterface] ([OrgId]);
+
+CREATE UNIQUE INDEX [UQ_SignalInterfacePort_Interface_PortId] ON [dbo].[SignalInterfacePort] ([SignalInterface_ID], [PortIdentifier]);
+CREATE INDEX [IX_SignalInterfacePort_OrgId] ON [dbo].[SignalInterfacePort] ([OrgId]);
+
+CREATE UNIQUE INDEX [UQ_Site_Name] ON [dbo].[Site] ([OrgId], [Name]);
+CREATE INDEX [IX_Site_OrgId] ON [dbo].[Site] ([OrgId]);
+
+CREATE INDEX [IX_Stream_OrgId] ON [dbo].[Stream] ([OrgId]);
+
+
+
+CREATE UNIQUE INDEX [UQ_ValueBinningAxis_Name] ON [dbo].[ValueBinningAxis] ([OrgId], [Name]);
+CREATE INDEX [IX_ValueBinningAxis_OrgId] ON [dbo].[ValueBinningAxis] ([OrgId]);
+
+CREATE UNIQUE INDEX [UQ_ValueImage_LabImage] ON [dbo].[ValueImage] ([AnalysisSeries_ID], [Sample_ID], [ImageSha256]) WHERE [LabAnalysis_ID] IS NOT NULL AND [ImageSha256] IS NOT NULL;
+
+
+
+CREATE UNIQUE INDEX [UQ_Watershed_Name] ON [dbo].[Watershed] ([OrgId], [Name]);
+CREATE INDEX [IX_Watershed_OrgId] ON [dbo].[Watershed] ([OrgId]);
+
+ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT [FK_AnalysisSeries_Parameter_ID] FOREIGN KEY ([Parameter_ID]) REFERENCES [dbo].[Parameter] ([Parameter_ID]);
+ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT [FK_AnalysisSeries_ValueKind_ID] FOREIGN KEY ([ValueKind_ID]) REFERENCES [dbo].[ValueKind] ([ValueKind_ID]);
+ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT [FK_AnalysisSeries_Unit_ID] FOREIGN KEY ([Unit_ID]) REFERENCES [dbo].[Unit] ([Unit_ID]);
+ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT [FK_AnalysisSeries_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT [FK_AnalysisSeries_ParameterHasUnit] FOREIGN KEY ([UnitParameter_ID], [Unit_ID]) REFERENCES [dbo].[ParameterHasUnit] ([Parameter_ID], [Unit_ID]);
+ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT [FK_AnalysisSeries_StreamKind] FOREIGN KEY ([Stream_ID], [StreamKind_ID]) REFERENCES [dbo].[Stream] ([Stream_ID], [StreamKind_ID]);
+ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT [FK_AnalysisSeries_Stream_ID] FOREIGN KEY ([OrgId], [Stream_ID]) REFERENCES [dbo].[Stream] ([OrgId], [Stream_ID]);
+ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT [FK_AnalysisSeries_SamplingPoint_ID] FOREIGN KEY ([OrgId], [SamplingPoint_ID]) REFERENCES [dbo].[SamplingPoint] ([OrgId], [SamplingPoint_ID]);
+ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT [FK_AnalysisSeries_Laboratory_ID] FOREIGN KEY ([OrgId], [Laboratory_ID]) REFERENCES [dbo].[Laboratory] ([OrgId], [Laboratory_ID]);
+ALTER TABLE [dbo].[AnalysisSeriesAxis] ADD CONSTRAINT [FK_AnalysisSeriesAxis_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[AnalysisSeriesAxis] ADD CONSTRAINT [FK_AnalysisSeriesAxis_AnalysisSeries_ID] FOREIGN KEY ([OrgId], [AnalysisSeries_ID]) REFERENCES [dbo].[AnalysisSeries] ([OrgId], [Stream_ID]);
+ALTER TABLE [dbo].[AnalysisSeriesAxis] ADD CONSTRAINT [FK_AnalysisSeriesAxis_ValueBinningAxis_ID] FOREIGN KEY ([OrgId], [ValueBinningAxis_ID]) REFERENCES [dbo].[ValueBinningAxis] ([OrgId], [ValueBinningAxis_ID]);
+ALTER TABLE [dbo].[Annotation] ADD CONSTRAINT [FK_Annotation_AnnotationKind_ID] FOREIGN KEY ([AnnotationKind_ID]) REFERENCES [dbo].[AnnotationKind] ([AnnotationKind_ID]);
+ALTER TABLE [dbo].[Annotation] ADD CONSTRAINT [FK_Annotation_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[Annotation] ADD CONSTRAINT [FK_Annotation_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+ALTER TABLE [dbo].[Annotation] ADD CONSTRAINT [FK_Annotation_Stream_ID] FOREIGN KEY ([OrgId], [Stream_ID]) REFERENCES [dbo].[Stream] ([OrgId], [Stream_ID]);
+ALTER TABLE [dbo].[Annotation] ADD CONSTRAINT [FK_Annotation_AuthorPerson_ID] FOREIGN KEY ([AuthorPerson_ID], [OrgId]) REFERENCES [dbo].[Person] ([Person_ID], [OrgId]);
+ALTER TABLE [dbo].[Annotation] ADD CONSTRAINT [FK_Annotation_Campaign_ID] FOREIGN KEY ([OrgId], [Campaign_ID]) REFERENCES [dbo].[Campaign] ([OrgId], [Campaign_ID]);
+ALTER TABLE [dbo].[Annotation] ADD CONSTRAINT [FK_Annotation_Event_ID] FOREIGN KEY ([OrgId], [Event_ID]) REFERENCES [dbo].[Event] ([OrgId], [Event_ID]);
+ALTER TABLE [dbo].[Annotation] ADD CONSTRAINT [FK_Annotation_Observation_ID] FOREIGN KEY ([OrgId], [Observation_ID]) REFERENCES [dbo].[Observation] ([OrgId], [Observation_ID]);
+ALTER TABLE [dbo].[AuditLog] ADD CONSTRAINT [FK_AuditLog_UserAccount_ID] FOREIGN KEY ([UserAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+ALTER TABLE [dbo].[AuditLog] ADD CONSTRAINT [FK_AuditLog_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[CalibrationCurve] ADD CONSTRAINT [FK_CalibrationCurve_InputUnit_ID] FOREIGN KEY ([InputUnit_ID]) REFERENCES [dbo].[Unit] ([Unit_ID]);
+ALTER TABLE [dbo].[CalibrationCurve] ADD CONSTRAINT [FK_CalibrationCurve_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[CalibrationCurve] ADD CONSTRAINT [FK_CalibrationCurve_Event_ID] FOREIGN KEY ([OrgId], [Event_ID]) REFERENCES [dbo].[Event] ([OrgId], [Event_ID]);
+ALTER TABLE [dbo].[CalibrationCurve] ADD CONSTRAINT [FK_CalibrationCurve_Channel_ID] FOREIGN KEY ([OrgId], [Channel_ID]) REFERENCES [dbo].[Channel] ([OrgId], [Stream_ID]);
+ALTER TABLE [dbo].[CalibrationCurveCoefficient] ADD CONSTRAINT [FK_CalibrationCurveCoefficient_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[CalibrationCurveCoefficient] ADD CONSTRAINT [FK_CalibrationCurveCoefficient_CalibrationCurve_ID] FOREIGN KEY ([OrgId], [CalibrationCurve_ID]) REFERENCES [dbo].[CalibrationCurve] ([OrgId], [CalibrationCurve_ID]);
+ALTER TABLE [dbo].[CalibrationReading] ADD CONSTRAINT [FK_CalibrationReading_RawSignalUnit_ID] FOREIGN KEY ([RawSignalUnit_ID]) REFERENCES [dbo].[Unit] ([Unit_ID]);
+ALTER TABLE [dbo].[CalibrationReading] ADD CONSTRAINT [FK_CalibrationReading_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[CalibrationReading] ADD CONSTRAINT [FK_CalibrationReading_Event_ID] FOREIGN KEY ([OrgId], [Event_ID]) REFERENCES [dbo].[Event] ([OrgId], [Event_ID]);
+ALTER TABLE [dbo].[CalibrationReading] ADD CONSTRAINT [FK_CalibrationReading_Channel_ID] FOREIGN KEY ([OrgId], [Channel_ID]) REFERENCES [dbo].[Channel] ([OrgId], [Stream_ID]);
+ALTER TABLE [dbo].[CalibrationReading] ADD CONSTRAINT [FK_CalibrationReading_ReferenceObservation_ID] FOREIGN KEY ([OrgId], [ReferenceObservation_ID]) REFERENCES [dbo].[Observation] ([OrgId], [Observation_ID]);
+ALTER TABLE [dbo].[Campaign] ADD CONSTRAINT [FK_Campaign_CampaignKind_ID] FOREIGN KEY ([CampaignKind_ID]) REFERENCES [dbo].[CampaignKind] ([CampaignKind_ID]);
+ALTER TABLE [dbo].[Campaign] ADD CONSTRAINT [FK_Campaign_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[Campaign] ADD CONSTRAINT [FK_Campaign_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+ALTER TABLE [dbo].[Campaign] ADD CONSTRAINT [FK_Campaign_ResponsiblePerson_ID] FOREIGN KEY ([ResponsiblePerson_ID], [OrgId]) REFERENCES [dbo].[Person] ([Person_ID], [OrgId]);
+ALTER TABLE [dbo].[CampaignEquipment] ADD CONSTRAINT [FK_CampaignEquipment_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[CampaignEquipment] ADD CONSTRAINT [FK_CampaignEquipment_Campaign_ID] FOREIGN KEY ([OrgId], [Campaign_ID]) REFERENCES [dbo].[Campaign] ([OrgId], [Campaign_ID]);
+ALTER TABLE [dbo].[CampaignEquipment] ADD CONSTRAINT [FK_CampaignEquipment_Equipment_ID] FOREIGN KEY ([OrgId], [Equipment_ID]) REFERENCES [dbo].[Equipment] ([OrgId], [Equipment_ID]);
+ALTER TABLE [dbo].[CampaignMembership] ADD CONSTRAINT [FK_CampaignMembership_UserAccount_ID] FOREIGN KEY ([UserAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+ALTER TABLE [dbo].[CampaignMembership] ADD CONSTRAINT [FK_CampaignMembership_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[CampaignMembership] ADD CONSTRAINT [FK_CampaignMembership_Campaign_ID] FOREIGN KEY ([OrgId], [Campaign_ID]) REFERENCES [dbo].[Campaign] ([OrgId], [Campaign_ID]);
+ALTER TABLE [dbo].[CampaignSamplingLocation] ADD CONSTRAINT [FK_CampaignSamplingLocation_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[CampaignSamplingLocation] ADD CONSTRAINT [FK_CampaignSamplingLocation_Campaign_ID] FOREIGN KEY ([OrgId], [Campaign_ID]) REFERENCES [dbo].[Campaign] ([OrgId], [Campaign_ID]);
+ALTER TABLE [dbo].[CampaignSamplingLocation] ADD CONSTRAINT [FK_CampaignSamplingLocation_SamplingPoint_ID] FOREIGN KEY ([OrgId], [SamplingPoint_ID]) REFERENCES [dbo].[SamplingPoint] ([OrgId], [SamplingPoint_ID]);
+ALTER TABLE [dbo].[CampaignStream] ADD CONSTRAINT [FK_CampaignStream_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[CampaignStream] ADD CONSTRAINT [FK_CampaignStream_Campaign_ID] FOREIGN KEY ([OrgId], [Campaign_ID]) REFERENCES [dbo].[Campaign] ([OrgId], [Campaign_ID]);
+ALTER TABLE [dbo].[CampaignStream] ADD CONSTRAINT [FK_CampaignStream_Stream_ID] FOREIGN KEY ([OrgId], [Stream_ID]) REFERENCES [dbo].[Stream] ([OrgId], [Stream_ID]);
+ALTER TABLE [dbo].[CampaignWorkbook] ADD CONSTRAINT [FK_CampaignWorkbook_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+ALTER TABLE [dbo].[CampaignWorkbook] ADD CONSTRAINT [FK_CampaignWorkbook_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[CampaignWorkbook] ADD CONSTRAINT [FK_CampaignWorkbook_Campaign_ID] FOREIGN KEY ([OrgId], [Campaign_ID]) REFERENCES [dbo].[Campaign] ([OrgId], [Campaign_ID]);
+ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_ChannelKind_ID] FOREIGN KEY ([ChannelKind_ID]) REFERENCES [dbo].[ChannelKind] ([ChannelKind_ID]);
+ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_Parameter_ID] FOREIGN KEY ([Parameter_ID]) REFERENCES [dbo].[Parameter] ([Parameter_ID]);
+ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_DataProvenanceKind_ID] FOREIGN KEY ([DataProvenanceKind_ID]) REFERENCES [dbo].[DataProvenanceKind] ([DataProvenanceKind_ID]);
+ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_ValueKind_ID] FOREIGN KEY ([ValueKind_ID]) REFERENCES [dbo].[ValueKind] ([ValueKind_ID]);
+ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_Unit_ID] FOREIGN KEY ([Unit_ID]) REFERENCES [dbo].[Unit] ([Unit_ID]);
+ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_ParentChannel] FOREIGN KEY ([ParentChannel_ID], [SignalInterface_ID], [ParentChannelKind_ID]) REFERENCES [dbo].[Channel] ([Stream_ID], [SignalInterface_ID], [ChannelKind_ID]);
+ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_ParameterHasUnit] FOREIGN KEY ([UnitParameter_ID], [Unit_ID]) REFERENCES [dbo].[ParameterHasUnit] ([Parameter_ID], [Unit_ID]);
+ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_StreamKind] FOREIGN KEY ([Stream_ID], [StreamKind_ID]) REFERENCES [dbo].[Stream] ([Stream_ID], [StreamKind_ID]);
+ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_Stream_ID] FOREIGN KEY ([OrgId], [Stream_ID]) REFERENCES [dbo].[Stream] ([OrgId], [Stream_ID]);
+ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_SignalInterface_ID] FOREIGN KEY ([OrgId], [SignalInterface_ID]) REFERENCES [dbo].[SignalInterface] ([OrgId], [SignalInterface_ID]);
+ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_ProducedByStep_ID] FOREIGN KEY ([OrgId], [ProducedByStep_ID]) REFERENCES [dbo].[ProcessingStep] ([OrgId], [ProcessingStep_ID]);
+ALTER TABLE [dbo].[ChannelAxis] ADD CONSTRAINT [FK_ChannelAxis_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[ChannelAxis] ADD CONSTRAINT [FK_ChannelAxis_Channel_ID] FOREIGN KEY ([OrgId], [Channel_ID]) REFERENCES [dbo].[Channel] ([OrgId], [Stream_ID]);
+ALTER TABLE [dbo].[ChannelAxis] ADD CONSTRAINT [FK_ChannelAxis_ValueBinningAxis_ID] FOREIGN KEY ([OrgId], [ValueBinningAxis_ID]) REFERENCES [dbo].[ValueBinningAxis] ([OrgId], [ValueBinningAxis_ID]);
+ALTER TABLE [dbo].[ChannelPortHistory] ADD CONSTRAINT [FK_ChannelPortHistory_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[ChannelPortHistory] ADD CONSTRAINT [FK_ChannelPortHistory_Channel_ID] FOREIGN KEY ([OrgId], [Channel_ID]) REFERENCES [dbo].[Channel] ([OrgId], [Stream_ID]);
+ALTER TABLE [dbo].[ChannelPortHistory] ADD CONSTRAINT [FK_ChannelPortHistory_SignalInterfacePort_ID] FOREIGN KEY ([OrgId], [SignalInterfacePort_ID]) REFERENCES [dbo].[SignalInterfacePort] ([OrgId], [SignalInterfacePort_ID]);
+ALTER TABLE [dbo].[ChannelTrait] ADD CONSTRAINT [FK_ChannelTrait_OperationKind_ID] FOREIGN KEY ([OperationKind_ID]) REFERENCES [dbo].[OperationKind] ([OperationKind_ID]);
+ALTER TABLE [dbo].[ChannelTrait] ADD CONSTRAINT [FK_ChannelTrait_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[ChannelTrait] ADD CONSTRAINT [FK_ChannelTrait_Stream_ID] FOREIGN KEY ([OrgId], [Stream_ID]) REFERENCES [dbo].[Stream] ([OrgId], [Stream_ID]);
+ALTER TABLE [dbo].[ControlLoop] ADD CONSTRAINT [FK_ControlLoop_ControllerKind_ID] FOREIGN KEY ([ControllerKind_ID]) REFERENCES [dbo].[ControllerKind] ([ControllerKind_ID]);
+ALTER TABLE [dbo].[ControlLoop] ADD CONSTRAINT [FK_ControlLoop_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[ControlLoop] ADD CONSTRAINT [FK_ControlLoop_FallbackControlLoop_ID] FOREIGN KEY ([OrgId], [FallbackControlLoop_ID]) REFERENCES [dbo].[ControlLoop] ([OrgId], [ControlLoop_ID]);
+ALTER TABLE [dbo].[ControlLoopApplication] ADD CONSTRAINT [FK_ControlLoopApplication_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[ControlLoopApplication] ADD CONSTRAINT [FK_ControlLoopApplication_ControlLoop_ID] FOREIGN KEY ([OrgId], [ControlLoop_ID]) REFERENCES [dbo].[ControlLoop] ([OrgId], [ControlLoop_ID]);
+ALTER TABLE [dbo].[ControlLoopApplication] ADD CONSTRAINT [FK_ControlLoopApplication_AppliedByPerson_ID] FOREIGN KEY ([AppliedByPerson_ID], [OrgId]) REFERENCES [dbo].[Person] ([Person_ID], [OrgId]);
+ALTER TABLE [dbo].[ControlLoopPort] ADD CONSTRAINT [FK_ControlLoopPort_ControlLoopPortKind_ID] FOREIGN KEY ([ControlLoopPortKind_ID]) REFERENCES [dbo].[ControlLoopPortKind] ([ControlLoopPortKind_ID]);
+ALTER TABLE [dbo].[ControlLoopPort] ADD CONSTRAINT [FK_ControlLoopPort_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[ControlLoopPort] ADD CONSTRAINT [FK_ControlLoopPort_ControlLoop_ID] FOREIGN KEY ([OrgId], [ControlLoop_ID]) REFERENCES [dbo].[ControlLoop] ([OrgId], [ControlLoop_ID]);
+ALTER TABLE [dbo].[ControlLoopPort] ADD CONSTRAINT [FK_ControlLoopPort_Stream_ID] FOREIGN KEY ([OrgId], [Stream_ID]) REFERENCES [dbo].[Stream] ([OrgId], [Stream_ID]);
+ALTER TABLE [dbo].[DASLocationHistory] ADD CONSTRAINT [FK_DASLocationHistory_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[DASLocationHistory] ADD CONSTRAINT [FK_DASLocationHistory_DataAcquisitionSystem_ID] FOREIGN KEY ([OrgId], [DataAcquisitionSystem_ID]) REFERENCES [dbo].[DataAcquisitionSystem] ([OrgId], [DataAcquisitionSystem_ID]);
+ALTER TABLE [dbo].[DASLocationHistory] ADD CONSTRAINT [FK_DASLocationHistory_Site_ID] FOREIGN KEY ([OrgId], [Site_ID]) REFERENCES [dbo].[Site] ([OrgId], [Site_ID]);
+ALTER TABLE [dbo].[DASLocationHistory] ADD CONSTRAINT [FK_DASLocationHistory_Campaign_ID] FOREIGN KEY ([OrgId], [Campaign_ID]) REFERENCES [dbo].[Campaign] ([OrgId], [Campaign_ID]);
+ALTER TABLE [dbo].[DataAcquisitionSystem] ADD CONSTRAINT [FK_DataAcquisitionSystem_DataAcquisitionSystemKind_ID] FOREIGN KEY ([DataAcquisitionSystemKind_ID]) REFERENCES [dbo].[DataAcquisitionSystemKind] ([DataAcquisitionSystemKind_ID]);
+ALTER TABLE [dbo].[DataAcquisitionSystem] ADD CONSTRAINT [FK_DataAcquisitionSystem_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[DataAcquisitionSystem] ADD CONSTRAINT [FK_DataAcquisitionSystem_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+ALTER TABLE [dbo].[DataAcquisitionSystem] ADD CONSTRAINT [FK_DataAcquisitionSystem_ParentSystem_ID] FOREIGN KEY ([OrgId], [ParentSystem_ID]) REFERENCES [dbo].[DataAcquisitionSystem] ([OrgId], [DataAcquisitionSystem_ID]);
+ALTER TABLE [dbo].[Dataset] ADD CONSTRAINT [FK_Dataset_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+ALTER TABLE [dbo].[Dataset] ADD CONSTRAINT [FK_Dataset_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[Dataset] ADD CONSTRAINT [FK_Dataset_CreatedByPerson_ID] FOREIGN KEY ([CreatedByPerson_ID], [OrgId]) REFERENCES [dbo].[Person] ([Person_ID], [OrgId]);
+ALTER TABLE [dbo].[DatasetChannel] ADD CONSTRAINT [FK_DatasetChannel_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[DatasetChannel] ADD CONSTRAINT [FK_DatasetChannel_Dataset_ID] FOREIGN KEY ([OrgId], [Dataset_ID]) REFERENCES [dbo].[Dataset] ([OrgId], [Dataset_ID]);
+ALTER TABLE [dbo].[DatasetChannel] ADD CONSTRAINT [FK_DatasetChannel_Channel_ID] FOREIGN KEY ([OrgId], [Channel_ID]) REFERENCES [dbo].[Channel] ([OrgId], [Stream_ID]);
+ALTER TABLE [dbo].[DatasetShare] ADD CONSTRAINT [FK_DatasetShare_Organization_ID] FOREIGN KEY ([Organization_ID]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[DatasetShare] ADD CONSTRAINT [FK_DatasetShare_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[DatasetShare] ADD CONSTRAINT [FK_DatasetShare_Dataset_ID] FOREIGN KEY ([OrgId], [Dataset_ID]) REFERENCES [dbo].[Dataset] ([OrgId], [Dataset_ID]);
+ALTER TABLE [dbo].[Equipment] ADD CONSTRAINT [FK_Equipment_EquipmentModel_ID] FOREIGN KEY ([EquipmentModel_ID]) REFERENCES [dbo].[EquipmentModel] ([EquipmentModel_ID]);
+ALTER TABLE [dbo].[Equipment] ADD CONSTRAINT [FK_Equipment_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[Equipment] ADD CONSTRAINT [FK_Equipment_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+ALTER TABLE [dbo].[EquipmentLocationHistory] ADD CONSTRAINT [FK_EquipmentLocationHistory_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[EquipmentLocationHistory] ADD CONSTRAINT [FK_EquipmentLocationHistory_Equipment_ID] FOREIGN KEY ([OrgId], [Equipment_ID]) REFERENCES [dbo].[Equipment] ([OrgId], [Equipment_ID]);
+ALTER TABLE [dbo].[EquipmentLocationHistory] ADD CONSTRAINT [FK_EquipmentLocationHistory_SamplingPoint_ID] FOREIGN KEY ([OrgId], [SamplingPoint_ID]) REFERENCES [dbo].[SamplingPoint] ([OrgId], [SamplingPoint_ID]);
+ALTER TABLE [dbo].[EquipmentLocationHistory] ADD CONSTRAINT [FK_EquipmentLocationHistory_Campaign_ID] FOREIGN KEY ([OrgId], [Campaign_ID]) REFERENCES [dbo].[Campaign] ([OrgId], [Campaign_ID]);
+ALTER TABLE [dbo].[EquipmentModel] ADD CONSTRAINT [FK_EquipmentModel_EquipmentKind_ID] FOREIGN KEY ([EquipmentKind_ID]) REFERENCES [dbo].[EquipmentKind] ([EquipmentKind_ID]);
+ALTER TABLE [dbo].[EquipmentModelHasParameter] ADD CONSTRAINT [FK_EquipmentModelHasParameter_EquipmentModel_ID] FOREIGN KEY ([EquipmentModel_ID]) REFERENCES [dbo].[EquipmentModel] ([EquipmentModel_ID]);
+ALTER TABLE [dbo].[EquipmentModelHasParameter] ADD CONSTRAINT [FK_EquipmentModelHasParameter_Parameter_ID] FOREIGN KEY ([Parameter_ID]) REFERENCES [dbo].[Parameter] ([Parameter_ID]);
+ALTER TABLE [dbo].[EquipmentModelHasProcedures] ADD CONSTRAINT [FK_EquipmentModelHasProcedures_EquipmentModel_ID] FOREIGN KEY ([EquipmentModel_ID]) REFERENCES [dbo].[EquipmentModel] ([EquipmentModel_ID]);
+ALTER TABLE [dbo].[EquipmentModelHasProcedures] ADD CONSTRAINT [FK_EquipmentModelHasProcedures_Procedure_ID] FOREIGN KEY ([Procedure_ID]) REFERENCES [dbo].[Procedures] ([Procedure_ID]);
+ALTER TABLE [dbo].[EquipmentModelHasProcedures] ADD CONSTRAINT [FK_EquipmentModelHasProcedures_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[EquipmentWiringHistory] ADD CONSTRAINT [FK_EquipmentWiringHistory_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[EquipmentWiringHistory] ADD CONSTRAINT [FK_EquipmentWiringHistory_Equipment_ID] FOREIGN KEY ([OrgId], [Equipment_ID]) REFERENCES [dbo].[Equipment] ([OrgId], [Equipment_ID]);
+ALTER TABLE [dbo].[EquipmentWiringHistory] ADD CONSTRAINT [FK_EquipmentWiringHistory_SignalInterface_ID] FOREIGN KEY ([OrgId], [SignalInterface_ID]) REFERENCES [dbo].[SignalInterface] ([OrgId], [SignalInterface_ID]);
+ALTER TABLE [dbo].[EquipmentWiringHistory] ADD CONSTRAINT [FK_EquipmentWiringHistory_SignalInterfacePort_ID] FOREIGN KEY ([OrgId], [SignalInterfacePort_ID]) REFERENCES [dbo].[SignalInterfacePort] ([OrgId], [SignalInterfacePort_ID]);
+ALTER TABLE [dbo].[Event] ADD CONSTRAINT [FK_Event_EventKind_ID] FOREIGN KEY ([EventKind_ID]) REFERENCES [dbo].[EventKind] ([EventKind_ID]);
+ALTER TABLE [dbo].[Event] ADD CONSTRAINT [FK_Event_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[Event] ADD CONSTRAINT [FK_Event_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+ALTER TABLE [dbo].[Event] ADD CONSTRAINT [FK_Event_Channel_ID] FOREIGN KEY ([OrgId], [Channel_ID]) REFERENCES [dbo].[Channel] ([OrgId], [Stream_ID]);
+ALTER TABLE [dbo].[Event] ADD CONSTRAINT [FK_Event_Equipment_ID] FOREIGN KEY ([OrgId], [Equipment_ID]) REFERENCES [dbo].[Equipment] ([OrgId], [Equipment_ID]);
+ALTER TABLE [dbo].[Event] ADD CONSTRAINT [FK_Event_SignalInterface_ID] FOREIGN KEY ([OrgId], [SignalInterface_ID]) REFERENCES [dbo].[SignalInterface] ([OrgId], [SignalInterface_ID]);
+ALTER TABLE [dbo].[Event] ADD CONSTRAINT [FK_Event_DataAcquisitionSystem_ID] FOREIGN KEY ([OrgId], [DataAcquisitionSystem_ID]) REFERENCES [dbo].[DataAcquisitionSystem] ([OrgId], [DataAcquisitionSystem_ID]);
+ALTER TABLE [dbo].[Event] ADD CONSTRAINT [FK_Event_SamplingPoint_ID] FOREIGN KEY ([OrgId], [SamplingPoint_ID]) REFERENCES [dbo].[SamplingPoint] ([OrgId], [SamplingPoint_ID]);
+ALTER TABLE [dbo].[Event] ADD CONSTRAINT [FK_Event_ProcessUnit_ID] FOREIGN KEY ([OrgId], [ProcessUnit_ID]) REFERENCES [dbo].[ProcessUnit] ([OrgId], [ProcessUnit_ID]);
+ALTER TABLE [dbo].[Event] ADD CONSTRAINT [FK_Event_Site_ID] FOREIGN KEY ([OrgId], [Site_ID]) REFERENCES [dbo].[Site] ([OrgId], [Site_ID]);
+ALTER TABLE [dbo].[Event] ADD CONSTRAINT [FK_Event_Campaign_ID] FOREIGN KEY ([OrgId], [Campaign_ID]) REFERENCES [dbo].[Campaign] ([OrgId], [Campaign_ID]);
+ALTER TABLE [dbo].[Event] ADD CONSTRAINT [FK_Event_PerformedByPerson_ID] FOREIGN KEY ([PerformedByPerson_ID], [OrgId]) REFERENCES [dbo].[Person] ([Person_ID], [OrgId]);
+ALTER TABLE [dbo].[Event] ADD CONSTRAINT [FK_Event_RecordedByPerson_ID] FOREIGN KEY ([RecordedByPerson_ID], [OrgId]) REFERENCES [dbo].[Person] ([Person_ID], [OrgId]);
+ALTER TABLE [dbo].[HydrologicalCharacteristics] ADD CONSTRAINT [FK_HydrologicalCharacteristics_Watershed_ID] FOREIGN KEY ([Watershed_ID]) REFERENCES [dbo].[Watershed] ([Watershed_ID]);
+ALTER TABLE [dbo].[ImportRecipe] ADD CONSTRAINT [FK_ImportRecipe_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+ALTER TABLE [dbo].[ImportRecipe] ADD CONSTRAINT [FK_ImportRecipe_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[ImportRecipeShare] ADD CONSTRAINT [FK_ImportRecipeShare_Organization_ID] FOREIGN KEY ([Organization_ID]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[ImportRecipeShare] ADD CONSTRAINT [FK_ImportRecipeShare_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[ImportRecipeShare] ADD CONSTRAINT [FK_ImportRecipeShare_ImportRecipe_ID] FOREIGN KEY ([OrgId], [ImportRecipe_ID]) REFERENCES [dbo].[ImportRecipe] ([OrgId], [ImportRecipe_ID]);
+ALTER TABLE [dbo].[Invite] ADD CONSTRAINT [FK_Invite_Organization_ID] FOREIGN KEY ([Organization_ID]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[Invite] ADD CONSTRAINT [FK_Invite_Campaign_ID] FOREIGN KEY ([Campaign_ID]) REFERENCES [dbo].[Campaign] ([Campaign_ID]);
+ALTER TABLE [dbo].[Invite] ADD CONSTRAINT [FK_Invite_CreatedByAccount_ID] FOREIGN KEY ([CreatedByAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+ALTER TABLE [dbo].[Invite] ADD CONSTRAINT [FK_Invite_AcceptedByAccount_ID] FOREIGN KEY ([AcceptedByAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+ALTER TABLE [dbo].[LabAnalysis] ADD CONSTRAINT [FK_LabAnalysis_QualityCode_ID] FOREIGN KEY ([QualityCode_ID]) REFERENCES [dbo].[QualityCode] ([QualityCode_ID]);
+ALTER TABLE [dbo].[LabAnalysis] ADD CONSTRAINT [FK_LabAnalysis_ReviewStatus_ID] FOREIGN KEY ([ReviewStatus_ID]) REFERENCES [dbo].[ReviewStatus] ([ReviewStatus_ID]);
+ALTER TABLE [dbo].[LabAnalysis] ADD CONSTRAINT [FK_LabAnalysis_Procedure_ID] FOREIGN KEY ([Procedure_ID]) REFERENCES [dbo].[Procedures] ([Procedure_ID]);
+ALTER TABLE [dbo].[LabAnalysis] ADD CONSTRAINT [FK_LabAnalysis_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[LabAnalysis] ADD CONSTRAINT [FK_LabAnalysis_LabExperiment_ID] FOREIGN KEY ([OrgId], [LabExperiment_ID]) REFERENCES [dbo].[LabExperiment] ([OrgId], [LabExperiment_ID]);
+ALTER TABLE [dbo].[LabAnalysis] ADD CONSTRAINT [FK_LabAnalysis_AnalysisSeries_ID] FOREIGN KEY ([OrgId], [AnalysisSeries_ID]) REFERENCES [dbo].[AnalysisSeries] ([OrgId], [Stream_ID]);
+ALTER TABLE [dbo].[LabAnalysis] ADD CONSTRAINT [FK_LabAnalysis_Sample_ID] FOREIGN KEY ([OrgId], [Sample_ID]) REFERENCES [dbo].[Sample] ([OrgId], [Sample_ID]);
+ALTER TABLE [dbo].[LabAnalysis] ADD CONSTRAINT [FK_LabAnalysis_ReviewedByPerson_ID] FOREIGN KEY ([ReviewedByPerson_ID], [OrgId]) REFERENCES [dbo].[Person] ([Person_ID], [OrgId]);
+ALTER TABLE [dbo].[LabAnalysis] ADD CONSTRAINT [FK_LabAnalysis_Laboratory_ID] FOREIGN KEY ([OrgId], [Laboratory_ID]) REFERENCES [dbo].[Laboratory] ([OrgId], [Laboratory_ID]);
+ALTER TABLE [dbo].[LabAnalysis] ADD CONSTRAINT [FK_LabAnalysis_Equipment_ID] FOREIGN KEY ([OrgId], [Equipment_ID]) REFERENCES [dbo].[Equipment] ([OrgId], [Equipment_ID]);
+ALTER TABLE [dbo].[LabAnalysis] ADD CONSTRAINT [FK_LabAnalysis_AnalystPerson_ID] FOREIGN KEY ([AnalystPerson_ID], [OrgId]) REFERENCES [dbo].[Person] ([Person_ID], [OrgId]);
+ALTER TABLE [dbo].[LabExperiment] ADD CONSTRAINT [FK_LabExperiment_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[LabExperiment] ADD CONSTRAINT [FK_LabExperiment_Campaign_ID] FOREIGN KEY ([OrgId], [Campaign_ID]) REFERENCES [dbo].[Campaign] ([OrgId], [Campaign_ID]);
+ALTER TABLE [dbo].[LabExperiment] ADD CONSTRAINT [FK_LabExperiment_CreatedByPerson_ID] FOREIGN KEY ([CreatedByPerson_ID], [OrgId]) REFERENCES [dbo].[Person] ([Person_ID], [OrgId]);
+ALTER TABLE [dbo].[LabExperiment] ADD CONSTRAINT [FK_LabExperiment_LabPanel_ID] FOREIGN KEY ([OrgId], [LabPanel_ID]) REFERENCES [dbo].[LabPanel] ([OrgId], [LabPanel_ID]);
+ALTER TABLE [dbo].[LabExperiment] ADD CONSTRAINT [FK_LabExperiment_Event_ID] FOREIGN KEY ([OrgId], [Event_ID]) REFERENCES [dbo].[Event] ([OrgId], [Event_ID]);
+ALTER TABLE [dbo].[LabPanel] ADD CONSTRAINT [FK_LabPanel_DefaultSampleCollectionKind_ID] FOREIGN KEY ([DefaultSampleCollectionKind_ID]) REFERENCES [dbo].[SampleCollectionKind] ([SampleCollectionKind_ID]);
+ALTER TABLE [dbo].[LabPanel] ADD CONSTRAINT [FK_LabPanel_DefaultSampleKind_ID] FOREIGN KEY ([DefaultSampleKind_ID]) REFERENCES [dbo].[SampleKind] ([SampleKind_ID]);
+ALTER TABLE [dbo].[LabPanel] ADD CONSTRAINT [FK_LabPanel_DefaultSampleMaterialKind_ID] FOREIGN KEY ([DefaultSampleMaterialKind_ID]) REFERENCES [dbo].[SampleMaterialKind] ([SampleMaterialKind_ID]);
+ALTER TABLE [dbo].[LabPanel] ADD CONSTRAINT [FK_LabPanel_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[LabPanel] ADD CONSTRAINT [FK_LabPanel_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+ALTER TABLE [dbo].[LabPanel] ADD CONSTRAINT [FK_LabPanel_CreatedByPerson_ID] FOREIGN KEY ([CreatedByPerson_ID], [OrgId]) REFERENCES [dbo].[Person] ([Person_ID], [OrgId]);
+ALTER TABLE [dbo].[LabPanel] ADD CONSTRAINT [FK_LabPanel_DefaultSampleEquipment_ID] FOREIGN KEY ([OrgId], [DefaultSampleEquipment_ID]) REFERENCES [dbo].[Equipment] ([OrgId], [Equipment_ID]);
+ALTER TABLE [dbo].[LabPanelSeries] ADD CONSTRAINT [FK_LabPanelSeries_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[LabPanelSeries] ADD CONSTRAINT [FK_LabPanelSeries_LabPanel_ID] FOREIGN KEY ([OrgId], [LabPanel_ID]) REFERENCES [dbo].[LabPanel] ([OrgId], [LabPanel_ID]);
+ALTER TABLE [dbo].[LabPanelSeries] ADD CONSTRAINT [FK_LabPanelSeries_AnalysisSeries_ID] FOREIGN KEY ([OrgId], [AnalysisSeries_ID]) REFERENCES [dbo].[AnalysisSeries] ([OrgId], [Stream_ID]);
+ALTER TABLE [dbo].[Laboratory] ADD CONSTRAINT [FK_Laboratory_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[Laboratory] ADD CONSTRAINT [FK_Laboratory_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+ALTER TABLE [dbo].[Laboratory] ADD CONSTRAINT [FK_Laboratory_Site_ID] FOREIGN KEY ([OrgId], [Site_ID]) REFERENCES [dbo].[Site] ([OrgId], [Site_ID]);
+ALTER TABLE [dbo].[LandUse] ADD CONSTRAINT [FK_LandUse_Watershed_ID] FOREIGN KEY ([Watershed_ID]) REFERENCES [dbo].[Watershed] ([Watershed_ID]);
+ALTER TABLE [dbo].[Membership] ADD CONSTRAINT [FK_Membership_UserAccount_ID] FOREIGN KEY ([UserAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+ALTER TABLE [dbo].[Membership] ADD CONSTRAINT [FK_Membership_Organization_ID] FOREIGN KEY ([Organization_ID]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[Membership] ADD CONSTRAINT [FK_Membership_Person_Org] FOREIGN KEY ([Person_ID], [Organization_ID]) REFERENCES [dbo].[Person] ([Person_ID], [OrgId]);
+ALTER TABLE [dbo].[Observation] ADD CONSTRAINT [FK_Observation_ValueKind_ID] FOREIGN KEY ([ValueKind_ID]) REFERENCES [dbo].[ValueKind] ([ValueKind_ID]);
+ALTER TABLE [dbo].[Observation] ADD CONSTRAINT [FK_Observation_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[Observation] ADD CONSTRAINT [FK_Observation_Channel_ID] FOREIGN KEY ([OrgId], [Channel_ID]) REFERENCES [dbo].[Channel] ([OrgId], [Stream_ID]);
+ALTER TABLE [dbo].[Observation] ADD CONSTRAINT [FK_Observation_LabAnalysis_ID] FOREIGN KEY ([OrgId], [LabAnalysis_ID]) REFERENCES [dbo].[LabAnalysis] ([OrgId], [LabAnalysis_ID]);
+ALTER TABLE [dbo].[Parameter] ADD CONSTRAINT [FK_Parameter_ValueKind_ID] FOREIGN KEY ([ValueKind_ID]) REFERENCES [dbo].[ValueKind] ([ValueKind_ID]);
+ALTER TABLE [dbo].[ParameterHasUnit] ADD CONSTRAINT [FK_ParameterHasUnit_Parameter_ID] FOREIGN KEY ([Parameter_ID]) REFERENCES [dbo].[Parameter] ([Parameter_ID]);
+ALTER TABLE [dbo].[ParameterHasUnit] ADD CONSTRAINT [FK_ParameterHasUnit_Unit_ID] FOREIGN KEY ([Unit_ID]) REFERENCES [dbo].[Unit] ([Unit_ID]);
+ALTER TABLE [dbo].[Person] ADD CONSTRAINT [FK_Person_PersonRole_ID] FOREIGN KEY ([PersonRole_ID]) REFERENCES [dbo].[PersonRole] ([PersonRole_ID]);
+ALTER TABLE [dbo].[Person] ADD CONSTRAINT [FK_Person_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[Procedures] ADD CONSTRAINT [FK_Procedures_ProcedureKind_ID] FOREIGN KEY ([ProcedureKind_ID]) REFERENCES [dbo].[ProcedureKind] ([ProcedureKind_ID]);
+ALTER TABLE [dbo].[Procedures] ADD CONSTRAINT [FK_Procedures_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[Procedures] ADD CONSTRAINT [FK_Procedures_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+ALTER TABLE [dbo].[ProcessUnit] ADD CONSTRAINT [FK_ProcessUnit_ProcessUnitKind_ID] FOREIGN KEY ([ProcessUnitKind_ID]) REFERENCES [dbo].[ProcessUnitKind] ([ProcessUnitKind_ID]);
+ALTER TABLE [dbo].[ProcessUnit] ADD CONSTRAINT [FK_ProcessUnit_TreatmentStage_ID] FOREIGN KEY ([TreatmentStage_ID]) REFERENCES [dbo].[TreatmentStage] ([TreatmentStage_ID]);
+ALTER TABLE [dbo].[ProcessUnit] ADD CONSTRAINT [FK_ProcessUnit_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[ProcessUnit] ADD CONSTRAINT [FK_ProcessUnit_ParentSite] FOREIGN KEY ([Parent_ID], [Site_ID]) REFERENCES [dbo].[ProcessUnit] ([ProcessUnit_ID], [Site_ID]);
+ALTER TABLE [dbo].[ProcessUnit] ADD CONSTRAINT [FK_ProcessUnit_Site_ID] FOREIGN KEY ([OrgId], [Site_ID]) REFERENCES [dbo].[Site] ([OrgId], [Site_ID]);
+ALTER TABLE [dbo].[ProcessUnit] ADD CONSTRAINT [FK_ProcessUnit_Parent_ID] FOREIGN KEY ([OrgId], [Parent_ID]) REFERENCES [dbo].[ProcessUnit] ([OrgId], [ProcessUnit_ID]);
+ALTER TABLE [dbo].[ProcessingLineage] ADD CONSTRAINT [FK_ProcessingLineage_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[ProcessingLineage] ADD CONSTRAINT [FK_ProcessingLineage_ProcessingStep_ID] FOREIGN KEY ([OrgId], [ProcessingStep_ID]) REFERENCES [dbo].[ProcessingStep] ([OrgId], [ProcessingStep_ID]);
+ALTER TABLE [dbo].[ProcessingLineage] ADD CONSTRAINT [FK_ProcessingLineage_Stream_ID] FOREIGN KEY ([OrgId], [Stream_ID]) REFERENCES [dbo].[Stream] ([OrgId], [Stream_ID]);
+ALTER TABLE [dbo].[ProcessingStep] ADD CONSTRAINT [FK_ProcessingStep_OperationKind_ID] FOREIGN KEY ([OperationKind_ID]) REFERENCES [dbo].[OperationKind] ([OperationKind_ID]);
+ALTER TABLE [dbo].[ProcessingStep] ADD CONSTRAINT [FK_ProcessingStep_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[ProcessingStep] ADD CONSTRAINT [FK_ProcessingStep_ExecutedByPerson_ID] FOREIGN KEY ([ExecutedByPerson_ID], [OrgId]) REFERENCES [dbo].[Person] ([Person_ID], [OrgId]);
+ALTER TABLE [dbo].[ProcessingStep] ADD CONSTRAINT [FK_ProcessingStep_Dataset_ID] FOREIGN KEY ([OrgId], [Dataset_ID]) REFERENCES [dbo].[Dataset] ([OrgId], [Dataset_ID]);
+ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [FK_Sample_SampleKind_ID] FOREIGN KEY ([SampleKind_ID]) REFERENCES [dbo].[SampleKind] ([SampleKind_ID]);
+ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [FK_Sample_SampleMaterialKind_ID] FOREIGN KEY ([SampleMaterialKind_ID]) REFERENCES [dbo].[SampleMaterialKind] ([SampleMaterialKind_ID]);
+ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [FK_Sample_SampleCollectionKind_ID] FOREIGN KEY ([SampleCollectionKind_ID]) REFERENCES [dbo].[SampleCollectionKind] ([SampleCollectionKind_ID]);
+ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [FK_Sample_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [FK_Sample_SampleKindSamplingPoint] FOREIGN KEY ([SampleKind_ID], [HasSamplingPoint]) REFERENCES [dbo].[SampleKindSamplingPoint] ([SampleKind_ID], [HasSamplingPoint]);
+ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [FK_Sample_ParentSample_ID] FOREIGN KEY ([OrgId], [ParentSample_ID]) REFERENCES [dbo].[Sample] ([OrgId], [Sample_ID]);
+ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [FK_Sample_SamplingPoint_ID] FOREIGN KEY ([OrgId], [SamplingPoint_ID]) REFERENCES [dbo].[SamplingPoint] ([OrgId], [SamplingPoint_ID]);
+ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [FK_Sample_SampledByPerson_ID] FOREIGN KEY ([SampledByPerson_ID], [OrgId]) REFERENCES [dbo].[Person] ([Person_ID], [OrgId]);
+ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [FK_Sample_Campaign_ID] FOREIGN KEY ([OrgId], [Campaign_ID]) REFERENCES [dbo].[Campaign] ([OrgId], [Campaign_ID]);
+ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [FK_Sample_SampleEquipment_ID] FOREIGN KEY ([OrgId], [SampleEquipment_ID]) REFERENCES [dbo].[Equipment] ([OrgId], [Equipment_ID]);
+ALTER TABLE [dbo].[SampleKindSamplingPoint] ADD CONSTRAINT [FK_SampleKindSamplingPoint_SampleKind_ID] FOREIGN KEY ([SampleKind_ID]) REFERENCES [dbo].[SampleKind] ([SampleKind_ID]);
+ALTER TABLE [dbo].[SamplingPoint] ADD CONSTRAINT [FK_SamplingPoint_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[SamplingPoint] ADD CONSTRAINT [FK_SamplingPoint_ProcessUnitSite] FOREIGN KEY ([ProcessUnit_ID], [Site_ID]) REFERENCES [dbo].[ProcessUnit] ([ProcessUnit_ID], [Site_ID]);
+ALTER TABLE [dbo].[SamplingPoint] ADD CONSTRAINT [FK_SamplingPoint_Site_ID] FOREIGN KEY ([OrgId], [Site_ID]) REFERENCES [dbo].[Site] ([OrgId], [Site_ID]);
+ALTER TABLE [dbo].[SamplingPoint] ADD CONSTRAINT [FK_SamplingPoint_ProcessUnit_ID] FOREIGN KEY ([OrgId], [ProcessUnit_ID]) REFERENCES [dbo].[ProcessUnit] ([OrgId], [ProcessUnit_ID]);
+ALTER TABLE [dbo].[SamplingPoint] ADD CONSTRAINT [FK_SamplingPoint_CreatedByCampaign_ID] FOREIGN KEY ([OrgId], [CreatedByCampaign_ID]) REFERENCES [dbo].[Campaign] ([OrgId], [Campaign_ID]);
+ALTER TABLE [dbo].[ServiceToken] ADD CONSTRAINT [FK_ServiceToken_Organization_ID] FOREIGN KEY ([Organization_ID]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[ServiceToken] ADD CONSTRAINT [FK_ServiceToken_CreatedByAccount_ID] FOREIGN KEY ([CreatedByAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+ALTER TABLE [dbo].[SignalInterface] ADD CONSTRAINT [FK_SignalInterface_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[SignalInterface] ADD CONSTRAINT [FK_SignalInterface_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+ALTER TABLE [dbo].[SignalInterface] ADD CONSTRAINT [FK_SignalInterface_DataAcquisitionSystem_ID] FOREIGN KEY ([OrgId], [DataAcquisitionSystem_ID]) REFERENCES [dbo].[DataAcquisitionSystem] ([OrgId], [DataAcquisitionSystem_ID]);
+ALTER TABLE [dbo].[SignalInterfacePort] ADD CONSTRAINT [FK_SignalInterfacePort_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[SignalInterfacePort] ADD CONSTRAINT [FK_SignalInterfacePort_SignalInterface_ID] FOREIGN KEY ([OrgId], [SignalInterface_ID]) REFERENCES [dbo].[SignalInterface] ([OrgId], [SignalInterface_ID]);
+ALTER TABLE [dbo].[Site] ADD CONSTRAINT [FK_Site_SiteKind_ID] FOREIGN KEY ([SiteKind_ID]) REFERENCES [dbo].[SiteKind] ([SiteKind_ID]);
+ALTER TABLE [dbo].[Site] ADD CONSTRAINT [FK_Site_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[Site] ADD CONSTRAINT [FK_Site_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+ALTER TABLE [dbo].[Site] ADD CONSTRAINT [FK_Site_Watershed_ID] FOREIGN KEY ([OrgId], [Watershed_ID]) REFERENCES [dbo].[Watershed] ([OrgId], [Watershed_ID]);
+ALTER TABLE [dbo].[Stream] ADD CONSTRAINT [FK_Stream_StreamKind_ID] FOREIGN KEY ([StreamKind_ID]) REFERENCES [dbo].[StreamKind] ([StreamKind_ID]);
+ALTER TABLE [dbo].[Stream] ADD CONSTRAINT [FK_Stream_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[Value] ADD CONSTRAINT [FK_Value_Observation_ID] FOREIGN KEY ([Observation_ID]) REFERENCES [dbo].[Observation] ([Observation_ID]);
+ALTER TABLE [dbo].[Value] ADD CONSTRAINT [FK_Value_QualityCode] FOREIGN KEY ([QualityCode]) REFERENCES [dbo].[QualityCode] ([QualityCode_ID]);
+ALTER TABLE [dbo].[Value] ADD CONSTRAINT [FK_Value_ObservationKind] FOREIGN KEY ([Observation_ID], [ValueKind_ID]) REFERENCES [dbo].[Observation] ([Observation_ID], [ValueKind_ID]);
+ALTER TABLE [dbo].[ValueBin] ADD CONSTRAINT [FK_ValueBin_ValueBinningAxis_ID] FOREIGN KEY ([ValueBinningAxis_ID]) REFERENCES [dbo].[ValueBinningAxis] ([ValueBinningAxis_ID]);
+ALTER TABLE [dbo].[ValueBinningAxis] ADD CONSTRAINT [FK_ValueBinningAxis_Unit_ID] FOREIGN KEY ([Unit_ID]) REFERENCES [dbo].[Unit] ([Unit_ID]);
+ALTER TABLE [dbo].[ValueBinningAxis] ADD CONSTRAINT [FK_ValueBinningAxis_BinKind_ID] FOREIGN KEY ([BinKind_ID]) REFERENCES [dbo].[BinKind] ([BinKind_ID]);
+ALTER TABLE [dbo].[ValueBinningAxis] ADD CONSTRAINT [FK_ValueBinningAxis_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[ValueBinningAxis] ADD CONSTRAINT [FK_ValueBinningAxis_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+ALTER TABLE [dbo].[ValueImage] ADD CONSTRAINT [FK_ValueImage_Observation_ID] FOREIGN KEY ([Observation_ID]) REFERENCES [dbo].[Observation] ([Observation_ID]);
+ALTER TABLE [dbo].[ValueImage] ADD CONSTRAINT [FK_ValueImage_QualityCode] FOREIGN KEY ([QualityCode]) REFERENCES [dbo].[QualityCode] ([QualityCode_ID]);
+ALTER TABLE [dbo].[ValueImage] ADD CONSTRAINT [FK_ValueImage_ObservationKind] FOREIGN KEY ([Observation_ID], [ValueKind_ID]) REFERENCES [dbo].[Observation] ([Observation_ID], [ValueKind_ID]);
+ALTER TABLE [dbo].[ValueImage] ADD CONSTRAINT [FK_ValueImage_ObservationSource] FOREIGN KEY ([Observation_ID], [LabAnalysisKey]) REFERENCES [dbo].[Observation] ([Observation_ID], [LabAnalysisKey]);
+ALTER TABLE [dbo].[ValueImage] ADD CONSTRAINT [FK_ValueImage_LabAnalysis] FOREIGN KEY ([LabAnalysis_ID], [AnalysisSeries_ID], [Sample_ID]) REFERENCES [dbo].[LabAnalysis] ([LabAnalysis_ID], [AnalysisSeries_ID], [Sample_ID]);
+ALTER TABLE [dbo].[ValueMatrix] ADD CONSTRAINT [FK_ValueMatrix_Observation_ID] FOREIGN KEY ([Observation_ID]) REFERENCES [dbo].[Observation] ([Observation_ID]);
+ALTER TABLE [dbo].[ValueMatrix] ADD CONSTRAINT [FK_ValueMatrix_RowValueBin] FOREIGN KEY ([RowValueBin_ID]) REFERENCES [dbo].[ValueBin] ([ValueBin_ID]);
+ALTER TABLE [dbo].[ValueMatrix] ADD CONSTRAINT [FK_ValueMatrix_ColValueBin] FOREIGN KEY ([ColValueBin_ID]) REFERENCES [dbo].[ValueBin] ([ValueBin_ID]);
+ALTER TABLE [dbo].[ValueMatrix] ADD CONSTRAINT [FK_ValueMatrix_QualityCode] FOREIGN KEY ([QualityCode]) REFERENCES [dbo].[QualityCode] ([QualityCode_ID]);
+ALTER TABLE [dbo].[ValueMatrix] ADD CONSTRAINT [FK_ValueMatrix_ObservationKind] FOREIGN KEY ([Observation_ID], [ValueKind_ID]) REFERENCES [dbo].[Observation] ([Observation_ID], [ValueKind_ID]);
+ALTER TABLE [dbo].[ValueVector] ADD CONSTRAINT [FK_ValueVector_Observation_ID] FOREIGN KEY ([Observation_ID]) REFERENCES [dbo].[Observation] ([Observation_ID]);
+ALTER TABLE [dbo].[ValueVector] ADD CONSTRAINT [FK_ValueVector_ValueBin_ID] FOREIGN KEY ([ValueBin_ID]) REFERENCES [dbo].[ValueBin] ([ValueBin_ID]);
+ALTER TABLE [dbo].[ValueVector] ADD CONSTRAINT [FK_ValueVector_QualityCode] FOREIGN KEY ([QualityCode]) REFERENCES [dbo].[QualityCode] ([QualityCode_ID]);
+ALTER TABLE [dbo].[ValueVector] ADD CONSTRAINT [FK_ValueVector_ObservationKind] FOREIGN KEY ([Observation_ID], [ValueKind_ID]) REFERENCES [dbo].[Observation] ([Observation_ID], [ValueKind_ID]);
+ALTER TABLE [dbo].[Watershed] ADD CONSTRAINT [FK_Watershed_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
+ALTER TABLE [dbo].[Watershed] ADD CONSTRAINT [FK_Watershed_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
+ALTER TABLE [dbo].[Watershed] ADD CONSTRAINT [FK_Watershed_ParentWatershed_ID] FOREIGN KEY ([OrgId], [ParentWatershed_ID]) REFERENCES [dbo].[Watershed] ([OrgId], [Watershed_ID]);
+
+-- Periods that must not overlap
+GO
+CREATE OR ALTER TRIGGER [dbo].[EX_ChannelPortHistory_NoOverlap] ON [dbo].[ChannelPortHistory]
+AFTER INSERT, UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM inserted AS i JOIN [dbo].[ChannelPortHistory] AS t WITH (UPDLOCK, HOLDLOCK)
+        ON t.[Channel_ID] = i.[Channel_ID] AND NOT (t.[ChannelPortHistory_ID] = i.[ChannelPortHistory_ID])
+        WHERE (i.[ValidTo] IS NULL OR t.[ValidFrom] < i.[ValidTo]) AND (t.[ValidTo] IS NULL OR i.[ValidFrom] < t.[ValidTo]))
+        THROW 51001, N'The rule "EX_ChannelPortHistory_NoOverlap" was broken: A channel has one port record at a time; its port periods do not overlap.', 1;
+END;
+GO
+CREATE OR ALTER TRIGGER [dbo].[EX_DASLocationHistory_NoOverlap] ON [dbo].[DASLocationHistory]
+AFTER INSERT, UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM inserted AS i JOIN [dbo].[DASLocationHistory] AS t WITH (UPDLOCK, HOLDLOCK)
+        ON t.[DataAcquisitionSystem_ID] = i.[DataAcquisitionSystem_ID] AND NOT (t.[DASLocationHistory_ID] = i.[DASLocationHistory_ID])
+        WHERE (i.[ValidTo] IS NULL OR t.[ValidFrom] < i.[ValidTo]) AND (t.[ValidTo] IS NULL OR i.[ValidFrom] < t.[ValidTo]))
+        THROW 51001, N'The rule "EX_DASLocationHistory_NoOverlap" was broken: A data acquisition system is at one site at a time; its location periods do not overlap.', 1;
+END;
+GO
+CREATE OR ALTER TRIGGER [dbo].[EX_EquipmentLocationHistory_NoOverlap] ON [dbo].[EquipmentLocationHistory]
+AFTER INSERT, UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM inserted AS i JOIN [dbo].[EquipmentLocationHistory] AS t WITH (UPDLOCK, HOLDLOCK)
+        ON t.[Equipment_ID] = i.[Equipment_ID] AND NOT (t.[EquipmentLocationHistory_ID] = i.[EquipmentLocationHistory_ID])
+        WHERE (i.[ValidTo] IS NULL OR t.[ValidFrom] < i.[ValidTo]) AND (t.[ValidTo] IS NULL OR i.[ValidFrom] < t.[ValidTo]))
+        THROW 51001, N'The rule "EX_EquipmentLocationHistory_NoOverlap" was broken: A piece of equipment is at one sampling point at a time; its location periods do not overlap.', 1;
+END;
+GO
+CREATE OR ALTER TRIGGER [dbo].[EX_EquipmentWiringHistory_NoOverlap] ON [dbo].[EquipmentWiringHistory]
+AFTER INSERT, UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM inserted AS i JOIN [dbo].[EquipmentWiringHistory] AS t WITH (UPDLOCK, HOLDLOCK)
+        ON t.[Equipment_ID] = i.[Equipment_ID] AND NOT (t.[EquipmentWiringHistory_ID] = i.[EquipmentWiringHistory_ID])
+        WHERE (i.[ValidTo] IS NULL OR t.[ValidFrom] < i.[ValidTo]) AND (t.[ValidTo] IS NULL OR i.[ValidFrom] < t.[ValidTo]))
+        THROW 51001, N'The rule "EX_EquipmentWiringHistory_NoOverlap" was broken: A piece of equipment is wired to one interface at a time; its wiring periods do not overlap.', 1;
+END;
+GO
+
+-- Views
+GO
+CREATE OR ALTER VIEW [dbo].[vw_BinnedValuesOffAxis] AS
+SELECT
+    b.[Observation_ID],
+    b.[AxisRole],
+    b.[ValueBin_ID],
+    vb.[ValueBinningAxis_ID] AS [BinAxis_ID],
+    COALESCE(ca.[ValueBinningAxis_ID], sa.[ValueBinningAxis_ID]) AS [DeclaredAxis_ID],
+    o.[Channel_ID],
+    o.[LabAnalysis_ID],
+    la.[AnalysisSeries_ID]
+FROM (
+    SELECT [Observation_ID], 0 AS [AxisRole], [ValueBin_ID] FROM [dbo].[ValueVector]
+    UNION ALL
+    SELECT [Observation_ID], 0, [RowValueBin_ID] FROM [dbo].[ValueMatrix]
+    UNION ALL
+    SELECT [Observation_ID], 1, [ColValueBin_ID] FROM [dbo].[ValueMatrix]
+) AS b
+JOIN [dbo].[Observation] o ON o.[Observation_ID] = b.[Observation_ID]
+LEFT JOIN [dbo].[ValueBin] vb ON vb.[ValueBin_ID] = b.[ValueBin_ID]
+LEFT JOIN [dbo].[ChannelAxis] ca ON ca.[Channel_ID] = o.[Channel_ID] AND ca.[AxisRole] = b.[AxisRole]
+LEFT JOIN [dbo].[LabAnalysis] la ON la.[LabAnalysis_ID] = o.[LabAnalysis_ID]
+LEFT JOIN [dbo].[AnalysisSeriesAxis] sa ON sa.[AnalysisSeries_ID] = la.[AnalysisSeries_ID] AND sa.[AxisRole] = b.[AxisRole]
+WHERE vb.[ValueBinningAxis_ID] IS NULL
+   OR COALESCE(ca.[ValueBinningAxis_ID], sa.[ValueBinningAxis_ID]) IS NULL
+   OR vb.[ValueBinningAxis_ID] <> COALESCE(ca.[ValueBinningAxis_ID], sa.[ValueBinningAxis_ID]);
+
+GO
+CREATE OR ALTER VIEW [dbo].[vw_ChannelEquipmentAtTime] AS
+WITH channel_wiring AS (
+    SELECT
+        o.[Observation_ID] AS ObservationID,
+        c.[Stream_ID]      AS ChannelID,
+        o.[Timestamp]      AS Timestamp,
+        c.[SignalInterface_ID],
+        cph.[SignalInterfacePort_ID],
+        ewh.[Equipment_ID] AS EquipmentID,
+        ROW_NUMBER() OVER (
+            PARTITION BY o.[Observation_ID]
+            ORDER BY
+                CASE WHEN ewh.[SignalInterfacePort_ID] IS NOT NULL THEN 0 ELSE 1 END,
+                ewh.[ValidFrom] DESC
+        ) AS rn,
+        COUNT(ewh.[EquipmentWiringHistory_ID]) OVER (PARTITION BY o.[Observation_ID]) AS match_count
+    FROM [dbo].[Observation] o
+    JOIN [dbo].[Channel] c                      ON c.[Stream_ID]             = o.[Channel_ID]
+    LEFT JOIN [dbo].[ChannelPortHistory] cph    ON cph.[Channel_ID]          = c.[Stream_ID]
+                                                AND cph.[ValidFrom]          <= o.[Timestamp]
+                                                AND (cph.[ValidTo] IS NULL OR cph.[ValidTo] > o.[Timestamp])
+    LEFT JOIN [dbo].[EquipmentWiringHistory] ewh ON ewh.[SignalInterface_ID] = c.[SignalInterface_ID]
+                                                AND (
+                                                     ewh.[SignalInterfacePort_ID] = cph.[SignalInterfacePort_ID]
+                                                     OR (ewh.[SignalInterfacePort_ID] IS NULL AND cph.[SignalInterfacePort_ID] IS NULL)
+                                                     OR cph.[SignalInterfacePort_ID] IS NULL
+                                                    )
+                                                AND ewh.[ValidFrom] <= o.[Timestamp]
+                                                AND (ewh.[ValidTo] IS NULL OR ewh.[ValidTo] > o.[Timestamp])
+)
+SELECT
+    cw.ObservationID,
+    cw.ChannelID,
+    cw.Timestamp,
+    CASE WHEN cw.match_count > 1 AND cw.[SignalInterfacePort_ID] IS NULL THEN NULL ELSE cw.EquipmentID END AS EquipmentID,
+    CASE WHEN cw.match_count > 1 AND cw.[SignalInterfacePort_ID] IS NULL THEN NULL ELSE e.[Identifier] END AS EquipmentName,
+    CASE
+        WHEN cw.EquipmentID IS NULL AND cw.match_count = 0 THEN N'unlinked'
+        WHEN cw.match_count > 1 AND cw.[SignalInterfacePort_ID] IS NULL THEN N'ambiguous'
+        ELSE N'resolved'
+    END AS Resolution
+FROM channel_wiring cw
+LEFT JOIN [dbo].[Equipment] e ON e.[Equipment_ID] = cw.EquipmentID
+WHERE cw.rn = 1;
+
+GO
+CREATE OR ALTER VIEW [dbo].[vw_ChannelResolved] AS
+SELECT
+    c.[Stream_ID],
+    c.[SignalInterface_ID],
+    c.[TagName],
+    cph.[SignalInterfacePort_ID],
+    c.[ParentChannel_ID],
+    c.[ChannelKind_ID],
+    c.[Parameter_ID],
+    c.[DataProvenanceKind_ID],
+    c.[ProducedByStep_ID],
+    c.[ValueKind_ID],
+    c.[Unit_ID]
+FROM [dbo].[Channel] c
+LEFT JOIN [dbo].[ChannelPortHistory] cph
+    ON cph.[Channel_ID] = c.[Stream_ID]
+    AND cph.[ValidTo] IS NULL;
+
+GO
+CREATE OR ALTER VIEW [dbo].[vw_ChannelStatus] AS
+WITH status_wiring AS (
+    SELECT
+        statusC.[Stream_ID]       AS StatusChannelID,
+        valueC.[Stream_ID]        AS MeasurementChannelID,
+        p.[Parameter]             AS MeasurementParameter,
+        o.[Timestamp]             AS Timestamp,
+        CAST(v.[Value] AS INT)    AS StatusCodeID,
+        cph.[SignalInterfacePort_ID],
+        ewh.[Equipment_ID]        AS EquipmentID,
+        ROW_NUMBER() OVER (
+            PARTITION BY o.[Observation_ID]
+            ORDER BY
+                CASE WHEN ewh.[SignalInterfacePort_ID] IS NOT NULL THEN 0 ELSE 1 END,
+                ewh.[ValidFrom] DESC
+        ) AS rn,
+        COUNT(ewh.[EquipmentWiringHistory_ID]) OVER (PARTITION BY o.[Observation_ID]) AS match_count
+    FROM [dbo].[Value] v
+    JOIN [dbo].[Observation]   o       ON o.[Observation_ID]   = v.[Observation_ID]
+    JOIN [dbo].[Channel]       statusC ON statusC.[Stream_ID]  = o.[Channel_ID]
+    JOIN [dbo].[ChannelKind]   role    ON role.[ChannelKind_ID] = statusC.[ChannelKind_ID]
+    JOIN [dbo].[Channel]       valueC  ON valueC.[Stream_ID]   = statusC.[ParentChannel_ID]
+    JOIN [dbo].[Parameter]     p       ON p.[Parameter_ID]     = valueC.[Parameter_ID]
+    LEFT JOIN [dbo].[ChannelPortHistory] cph
+           ON cph.[Channel_ID] = valueC.[Stream_ID]
+          AND cph.[ValidFrom] <= o.[Timestamp]
+          AND (cph.[ValidTo] IS NULL OR cph.[ValidTo] > o.[Timestamp])
+    LEFT JOIN [dbo].[EquipmentWiringHistory] ewh
+           ON ewh.[SignalInterface_ID] = valueC.[SignalInterface_ID]
+          AND (
+               ewh.[SignalInterfacePort_ID] = cph.[SignalInterfacePort_ID]
+               OR (ewh.[SignalInterfacePort_ID] IS NULL AND cph.[SignalInterfacePort_ID] IS NULL)
+               OR cph.[SignalInterfacePort_ID] IS NULL
+              )
+          AND ewh.[ValidFrom] <= o.[Timestamp]
+          AND (ewh.[ValidTo] IS NULL OR ewh.[ValidTo] > o.[Timestamp])
+    WHERE role.[Name] = N'Status'
+      AND statusC.[ParentChannel_ID] IS NOT NULL
+)
+SELECT
+    sw.StatusChannelID,
+    sw.MeasurementChannelID,
+    CASE WHEN sw.match_count > 1 AND sw.[SignalInterfacePort_ID] IS NULL THEN NULL ELSE sw.EquipmentID END AS EquipmentID,
+    CASE WHEN sw.match_count > 1 AND sw.[SignalInterfacePort_ID] IS NULL THEN NULL ELSE e.[Identifier] END AS EquipmentName,
+    sw.MeasurementParameter,
+    sw.Timestamp,
+    sw.StatusCodeID
+FROM status_wiring sw
+LEFT JOIN [dbo].[Equipment] e ON e.[Equipment_ID] = sw.EquipmentID
+WHERE sw.rn = 1;
+
+GO
+CREATE OR ALTER VIEW [dbo].[vw_DeploymentCoherence] AS
+SELECT
+    dlh.[DataAcquisitionSystem_ID]      AS DAS_ID,
+    das.[Name]                          AS DASName,
+    dlh.[Site_ID]                       AS DASSite_ID,
+    dsite.[Name]                        AS DASSiteName,
+    e.[Equipment_ID]                    AS Equipment_ID,
+    e.[Identifier]                      AS EquipmentName,
+    sp.[Site_ID]                        AS EquipmentSite_ID,
+    esite.[Name]                        AS EquipmentSiteName,
+    sp.[SamplingPoint_ID]               AS SamplingPoint_ID,
+    sp.[SamplingPoint]                  AS SamplingPointName
+FROM [dbo].[DASLocationHistory] dlh
+JOIN [dbo].[DataAcquisitionSystem] das ON das.[DataAcquisitionSystem_ID] = dlh.[DataAcquisitionSystem_ID]
+JOIN [dbo].[SignalInterface] si        ON si.[DataAcquisitionSystem_ID] = dlh.[DataAcquisitionSystem_ID]
+JOIN [dbo].[EquipmentWiringHistory] ewh ON ewh.[SignalInterface_ID] = si.[SignalInterface_ID]
+                                       AND ewh.[ValidTo] IS NULL
+JOIN [dbo].[Equipment] e               ON e.[Equipment_ID] = ewh.[Equipment_ID]
+JOIN [dbo].[EquipmentLocationHistory] elh ON elh.[Equipment_ID] = e.[Equipment_ID]
+                                       AND elh.[ValidTo] IS NULL
+JOIN [dbo].[SamplingPoint] sp          ON sp.[SamplingPoint_ID] = elh.[SamplingPoint_ID]
+LEFT JOIN [dbo].[Site] dsite           ON dsite.[Site_ID] = dlh.[Site_ID]
+LEFT JOIN [dbo].[Site] esite           ON esite.[Site_ID] = sp.[Site_ID]
+WHERE dlh.[ValidTo] IS NULL
+  AND sp.[Site_ID] <> dlh.[Site_ID];
+
+GO
+CREATE OR ALTER VIEW [dbo].[vw_DeviceStatus] AS
+WITH device_wiring AS (
+    SELECT
+        statusC.[Stream_ID]        AS StatusChannelID,
+        o.[Timestamp]              AS Timestamp,
+        CAST(v.[Value] AS INT)     AS StatusCodeID,
+        cph.[SignalInterfacePort_ID],
+        ewh.[Equipment_ID]         AS EquipmentID,
+        ROW_NUMBER() OVER (
+            PARTITION BY o.[Observation_ID]
+            ORDER BY
+                CASE WHEN ewh.[SignalInterfacePort_ID] IS NOT NULL THEN 0 ELSE 1 END,
+                ewh.[ValidFrom] DESC
+        ) AS rn,
+        COUNT(ewh.[EquipmentWiringHistory_ID]) OVER (PARTITION BY o.[Observation_ID]) AS match_count
+    FROM [dbo].[Value] v
+    JOIN [dbo].[Observation]  o       ON o.[Observation_ID]   = v.[Observation_ID]
+    JOIN [dbo].[Channel]      statusC ON statusC.[Stream_ID]  = o.[Channel_ID]
+    JOIN [dbo].[ChannelKind]  role    ON role.[ChannelKind_ID] = statusC.[ChannelKind_ID]
+    JOIN [dbo].[Channel]      valueC  ON valueC.[Stream_ID]   = statusC.[ParentChannel_ID]
+    LEFT JOIN [dbo].[ChannelPortHistory] cph
+           ON cph.[Channel_ID] = valueC.[Stream_ID]
+          AND cph.[ValidFrom] <= o.[Timestamp]
+          AND (cph.[ValidTo] IS NULL OR cph.[ValidTo] > o.[Timestamp])
+    LEFT JOIN [dbo].[EquipmentWiringHistory] ewh
+           ON ewh.[SignalInterface_ID] = valueC.[SignalInterface_ID]
+          AND (
+               ewh.[SignalInterfacePort_ID] = cph.[SignalInterfacePort_ID]
+               OR (ewh.[SignalInterfacePort_ID] IS NULL AND cph.[SignalInterfacePort_ID] IS NULL)
+               OR cph.[SignalInterfacePort_ID] IS NULL
+              )
+          AND ewh.[ValidFrom] <= o.[Timestamp]
+          AND (ewh.[ValidTo] IS NULL OR ewh.[ValidTo] > o.[Timestamp])
+    WHERE role.[Name] = N'Status'
+)
+SELECT
+    dw.StatusChannelID,
+    e.[Equipment_ID]           AS EquipmentID,
+    e.[Identifier]             AS EquipmentName,
+    dw.Timestamp,
+    dw.StatusCodeID
+FROM device_wiring dw
+JOIN [dbo].[Equipment] e
+  ON e.[Equipment_ID] = CASE
+         WHEN dw.match_count > 1 AND dw.[SignalInterfacePort_ID] IS NULL THEN NULL
+         ELSE dw.EquipmentID
+     END
+WHERE dw.rn = 1;
+
+GO
+CREATE OR ALTER VIEW [dbo].[vw_InactiveParentReferences] AS
+SELECT
+    N'active-wiring->interface' AS ReferenceType,
+    ewh.[EquipmentWiringHistory_ID] AS WiringHistoryID,
+    ewh.[Equipment_ID]              AS EquipmentID,
+    si.[SignalInterface_ID]         AS ParentID,
+    si.[Name]                       AS ParentLabel
+FROM [dbo].[EquipmentWiringHistory] ewh
+JOIN [dbo].[SignalInterface] si ON si.[SignalInterface_ID] = ewh.[SignalInterface_ID]
+WHERE ewh.[ValidTo] IS NULL
+  AND si.[IsActive] = 0
+UNION ALL
+SELECT
+    N'active-wiring->port'  AS ReferenceType,
+    ewh.[EquipmentWiringHistory_ID] AS WiringHistoryID,
+    ewh.[Equipment_ID]              AS EquipmentID,
+    sip.[SignalInterfacePort_ID]    AS ParentID,
+    sip.[PortIdentifier]            AS ParentLabel
+FROM [dbo].[EquipmentWiringHistory] ewh
+JOIN [dbo].[SignalInterfacePort] sip ON sip.[SignalInterfacePort_ID] = ewh.[SignalInterfacePort_ID]
+WHERE ewh.[ValidTo] IS NULL
+  AND sip.[IsActive] = 0;
+
+GO
+CREATE OR ALTER VIEW [dbo].[vw_RedundantProcedureLinks] AS
+SELECT
+    l.[EquipmentModelHasProcedures_ID],
+    l.[EquipmentModel_ID],
+    l.[Procedure_ID],
+    l.[OrgId]
+FROM [dbo].[EquipmentModelHasProcedures] l
+JOIN [dbo].[EquipmentModelHasProcedures] c
+  ON c.[EquipmentModel_ID] = l.[EquipmentModel_ID]
+ AND c.[Procedure_ID] = l.[Procedure_ID]
+ AND c.[OrgId] IS NULL
+WHERE l.[OrgId] IS NOT NULL;
+
+GO
+CREATE OR ALTER VIEW [dbo].[vw_UnclassifiedEquipment] AS
+SELECT
+    e.[Equipment_ID]       AS EquipmentID,
+    e.[Identifier]         AS Identifier,
+    e.[IsActive]           AS IsActive,
+    e.[EquipmentModel_ID]  AS EquipmentModelID,
+    m.[EquipmentModel]     AS EquipmentModelName,
+    CASE WHEN e.[EquipmentModel_ID] IS NULL
+         THEN N'no model' ELSE N'model has no kind' END AS Reason
+FROM [dbo].[Equipment] e
+LEFT JOIN [dbo].[EquipmentModel] m ON m.[EquipmentModel_ID] = e.[EquipmentModel_ID]
+WHERE e.[EquipmentModel_ID] IS NULL OR m.[EquipmentKind_ID] IS NULL;
+
+GO
+CREATE OR ALTER VIEW [dbo].[vw_UnlinkedChannels] AS
+SELECT
+    c.[Stream_ID]          AS ChannelID,
+    c.[TagName]            AS TagName,
+    c.[SignalInterface_ID] AS SignalInterfaceID,
+    si.[Name]              AS SignalInterfaceName,
+    COUNT(o.[Observation_ID]) AS ObservationCount,
+    MIN(o.[Timestamp])     AS FirstObservation,
+    MAX(o.[Timestamp])     AS LastObservation
+FROM [dbo].[Channel] c
+JOIN [dbo].[Observation] o ON o.[Channel_ID] = c.[Stream_ID]
+LEFT JOIN [dbo].[SignalInterface] si ON si.[SignalInterface_ID] = c.[SignalInterface_ID]
+WHERE c.[SignalInterface_ID] IS NOT NULL
+  AND NOT EXISTS (
+      SELECT 1
+      FROM [dbo].[EquipmentWiringHistory] ewh
+      WHERE ewh.[SignalInterface_ID] = c.[SignalInterface_ID]
+        AND ewh.[ValidTo] IS NULL
+  )
+GROUP BY c.[Stream_ID], c.[TagName], c.[SignalInterface_ID], si.[Name];
+
+GO
+CREATE OR ALTER VIEW [dbo].[vw_ChannelLocationAtTime] AS
+SELECT
+    cea.ObservationID,
+    cea.ChannelID,
+    cea.Timestamp,
+    cea.EquipmentID,
+    cea.Resolution,
+    elh.[SamplingPoint_ID] AS SamplingPointID,
+    sp.[SamplingPoint]     AS SamplingPointName,
+    CASE
+        WHEN cea.EquipmentID IS NULL              THEN N'no-equipment'
+        WHEN elh.[SamplingPoint_ID] IS NOT NULL   THEN N'resolved'
+        ELSE N'no-location'
+    END AS LocationResolution
+FROM [dbo].[vw_ChannelEquipmentAtTime] cea
+LEFT JOIN [dbo].[EquipmentLocationHistory] elh ON elh.[Equipment_ID] = cea.EquipmentID
+                                              AND elh.[ValidFrom]   <= cea.Timestamp
+                                              AND (elh.[ValidTo] IS NULL OR elh.[ValidTo] > cea.Timestamp)
+LEFT JOIN [dbo].[SamplingPoint] sp ON sp.[SamplingPoint_ID] = elh.[SamplingPoint_ID];
+
+GO
+-- Rules kept by must_stay_empty views
+GO
+CREATE OR ALTER TRIGGER [dbo].[TR_ValueVector_BinnedValuesOffAxis] ON [dbo].[ValueVector]
+AFTER INSERT, UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM inserted AS c WHERE EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (REPEATABLEREAD) WHERE c.[Observation_ID] = v.[Observation_ID]))
+        OR EXISTS (SELECT 1 FROM deleted AS c WHERE EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (REPEATABLEREAD) WHERE c.[Observation_ID] = v.[Observation_ID]))
+        THROW 51001, N'The rule "vw_BinnedValuesOffAxis" was broken: A binned value''s bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).', 1;
+END;
+GO
+CREATE OR ALTER TRIGGER [dbo].[TR_ValueMatrix_BinnedValuesOffAxis] ON [dbo].[ValueMatrix]
+AFTER INSERT, UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM inserted AS c WHERE EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (REPEATABLEREAD) WHERE c.[Observation_ID] = v.[Observation_ID]))
+        OR EXISTS (SELECT 1 FROM deleted AS c WHERE EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (REPEATABLEREAD) WHERE c.[Observation_ID] = v.[Observation_ID]))
+        THROW 51001, N'The rule "vw_BinnedValuesOffAxis" was broken: A binned value''s bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).', 1;
+END;
+GO
+CREATE OR ALTER TRIGGER [dbo].[TR_ValueBin_BinnedValuesOffAxis] ON [dbo].[ValueBin]
+AFTER UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM inserted AS c WHERE EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (REPEATABLEREAD) WHERE c.[ValueBin_ID] = v.[ValueBin_ID]))
+        OR EXISTS (SELECT 1 FROM deleted AS c WHERE EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (REPEATABLEREAD) WHERE c.[ValueBin_ID] = v.[ValueBin_ID]))
+        THROW 51001, N'The rule "vw_BinnedValuesOffAxis" was broken: A binned value''s bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).', 1;
+END;
+GO
+CREATE OR ALTER TRIGGER [dbo].[TR_Observation_BinnedValuesOffAxis] ON [dbo].[Observation]
+AFTER UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM inserted AS c WHERE EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (REPEATABLEREAD) WHERE c.[Observation_ID] = v.[Observation_ID]))
+        OR EXISTS (SELECT 1 FROM deleted AS c WHERE EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (REPEATABLEREAD) WHERE c.[Observation_ID] = v.[Observation_ID]))
+        THROW 51001, N'The rule "vw_BinnedValuesOffAxis" was broken: A binned value''s bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).', 1;
+END;
+GO
+CREATE OR ALTER TRIGGER [dbo].[TR_LabAnalysis_BinnedValuesOffAxis] ON [dbo].[LabAnalysis]
+AFTER UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM inserted AS c WHERE EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (REPEATABLEREAD) WHERE c.[LabAnalysis_ID] = v.[LabAnalysis_ID]))
+        OR EXISTS (SELECT 1 FROM deleted AS c WHERE EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (REPEATABLEREAD) WHERE c.[LabAnalysis_ID] = v.[LabAnalysis_ID]))
+        THROW 51001, N'The rule "vw_BinnedValuesOffAxis" was broken: A binned value''s bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).', 1;
+END;
+GO
+CREATE OR ALTER TRIGGER [dbo].[TR_ChannelAxis_BinnedValuesOffAxis] ON [dbo].[ChannelAxis]
+AFTER UPDATE, DELETE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM inserted AS c WHERE EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (REPEATABLEREAD) WHERE c.[Channel_ID] = v.[Channel_ID]))
+        OR EXISTS (SELECT 1 FROM deleted AS c WHERE EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (REPEATABLEREAD) WHERE c.[Channel_ID] = v.[Channel_ID]))
+        THROW 51001, N'The rule "vw_BinnedValuesOffAxis" was broken: A binned value''s bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).', 1;
+END;
+GO
+CREATE OR ALTER TRIGGER [dbo].[TR_AnalysisSeriesAxis_BinnedValuesOffAxis] ON [dbo].[AnalysisSeriesAxis]
+AFTER UPDATE, DELETE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM inserted AS c WHERE EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (REPEATABLEREAD) WHERE c.[AnalysisSeries_ID] = v.[AnalysisSeries_ID]))
+        OR EXISTS (SELECT 1 FROM deleted AS c WHERE EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (REPEATABLEREAD) WHERE c.[AnalysisSeries_ID] = v.[AnalysisSeries_ID]))
+        THROW 51001, N'The rule "vw_BinnedValuesOffAxis" was broken: A binned value''s bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).', 1;
+END;
+GO
+CREATE OR ALTER TRIGGER [dbo].[TR_EquipmentModelHasProcedures_RedundantProcedureLinks] ON [dbo].[EquipmentModelHasProcedures]
+AFTER INSERT, UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM inserted AS c WHERE EXISTS (SELECT 1 FROM [dbo].[vw_RedundantProcedureLinks] AS v WITH (REPEATABLEREAD) WHERE c.[EquipmentModel_ID] = v.[EquipmentModel_ID] AND c.[Procedure_ID] = v.[Procedure_ID]))
+        OR EXISTS (SELECT 1 FROM deleted AS c WHERE EXISTS (SELECT 1 FROM [dbo].[vw_RedundantProcedureLinks] AS v WITH (REPEATABLEREAD) WHERE c.[EquipmentModel_ID] = v.[EquipmentModel_ID] AND c.[Procedure_ID] = v.[Procedure_ID]))
+        THROW 51001, N'The rule "vw_RedundantProcedureLinks" was broken: This procedure is already linked to this equipment model for every organization.', 1;
+END;
+GO
+
+
+GO
+-- Schema version stamp (from schema_dictionary/version.yaml)
+INSERT INTO [dbo].[SchemaVersion] ([Version], [Description])
+VALUES (N'2.14.0', N'Observation_ID and every column that references it are 64-bit, so the number of stored observations is no longer limited to 2,147,483,647.');

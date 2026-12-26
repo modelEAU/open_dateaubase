@@ -20,7 +20,12 @@ SET XACT_ABORT ON;
 BEGIN TRANSACTION;
 GO
 
+-- An error rolls everything back, but some clients go on to the next batch: the
+-- check after each one stops the rest from running outside the transaction.
+
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = OFF);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF EXISTS (
@@ -42,6 +47,8 @@ BEGIN
     SET NOEXEC ON;
 END
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF EXISTS (
     SELECT 1
@@ -59,11 +66,15 @@ BEGIN
     SET NOEXEC ON;
 END
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[AnalysisSeries] ADD [UnitParameter_ID] AS (CAST(CASE WHEN [ValueKind_ID] = 4 THEN NULL ELSE [Parameter_ID] END AS INT)) PERSISTED;
 
 ALTER TABLE [dbo].[Channel] ADD [UnitParameter_ID] AS (CAST(CASE WHEN [ValueKind_ID] = 4 OR [ChannelKind_ID] IN (2, 3) THEN NULL ELSE [Parameter_ID] END AS INT)) PERSISTED;
 
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT [FK_AnalysisSeries_ParameterHasUnit] FOREIGN KEY ([UnitParameter_ID], [Unit_ID]) REFERENCES [dbo].[ParameterHasUnit] ([Parameter_ID], [Unit_ID]);
@@ -72,8 +83,12 @@ ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_ParameterHasUnit] FOREIGN
 
 INSERT INTO [dbo].[SchemaVersion] ([Version], [Description]) VALUES (N'2.9.0', N'Channel and AnalysisSeries unit integrity: composite foreign keys (UnitParameter_ID, Unit_ID) -> ParameterHasUnit enforce permitted parameter-unit pairs for non-image measurement streams while exempting Image streams (ValueKind_ID = 4) and Status/Alarm channels (ChannelKind_ID IN (2, 3)).');
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 COMMIT TRANSACTION;

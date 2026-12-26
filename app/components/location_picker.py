@@ -39,7 +39,7 @@ def _nominatim_search_raw(query: str) -> list[dict]:
         )
         resp.raise_for_status()
         return resp.json()
-    except Exception:
+    except (httpx.HTTPError, ValueError):
         return []
 
 
@@ -53,7 +53,7 @@ def _nominatim_reverse(lat: float, lng: float) -> dict:
         )
         resp.raise_for_status()
         return resp.json()
-    except Exception:
+    except (httpx.HTTPError, ValueError):
         return {}
 
 

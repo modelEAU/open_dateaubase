@@ -6,6 +6,7 @@ Uses only stdlib — no new dependencies.
 from __future__ import annotations
 
 import json
+import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any
@@ -29,7 +30,7 @@ def fetch_applicable_units(quantity_kind_iri: str, timeout: int = 10) -> list[st
         with urllib.request.urlopen(url, timeout=timeout) as resp:
             data = json.loads(resp.read().decode())
         return [b["unit"]["value"] for b in data["results"]["bindings"]]
-    except Exception as exc:
+    except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError) as exc:
         print(f"[ontology_query] WARNING: QUDT unreachable for {quantity_kind_iri}: {exc}")
         return []
 

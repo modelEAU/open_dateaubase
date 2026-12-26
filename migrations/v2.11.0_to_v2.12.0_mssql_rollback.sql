@@ -16,14 +16,25 @@ SET XACT_ABORT ON;
 BEGIN TRANSACTION;
 GO
 
+-- An error rolls everything back, but some clients go on to the next batch: the
+-- check after each one stops the rest from running outside the transaction.
+
 ALTER TABLE [dbo].[SamplingPoint] DROP CONSTRAINT [FK_SamplingPoint_ProcessUnitSite];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 ALTER TABLE [dbo].[ProcessUnit] DROP CONSTRAINT [FK_ProcessUnit_ParentSite];
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 ALTER TABLE [dbo].[ProcessUnit] DROP CONSTRAINT [UQ_ProcessUnit_Site];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DELETE FROM [dbo].[SchemaVersion] WHERE [Version] = N'2.12.0';
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 COMMIT TRANSACTION;

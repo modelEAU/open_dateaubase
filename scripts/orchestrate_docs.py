@@ -43,7 +43,7 @@ def copy_generated_assets(assets_dir: Path) -> None:
                     f.write(content)
             except ImportError:
                 print("Warning: mkdocs_gen_files not available")
-            except Exception as e:
+            except OSError as e:
                 print(f"Error copying {filename}: {e}")
         else:
             print(f"Warning: Expected asset {filename} not found in {assets_dir}")

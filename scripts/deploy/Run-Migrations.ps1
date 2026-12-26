@@ -252,6 +252,13 @@ $MigrationCatalogue = @(
         Script         = 'migrations\v2.12.0_to_v2.13.0_mssql.sql'
         Description    = 'Migration v2.12.0 → v2.13.0'
         RollbackScript = 'migrations\v2.12.0_to_v2.13.0_mssql_rollback.sql'
+    },
+    @{
+        From           = '2.13.0'
+        To             = '2.14.0'
+        Script         = 'migrations\v2.13.0_to_v2.14.0_mssql.sql'
+        Description    = 'Migration v2.13.0 → v2.14.0'
+        RollbackScript = 'migrations\v2.13.0_to_v2.14.0_mssql_rollback.sql'
     }
 )
 

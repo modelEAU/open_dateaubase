@@ -1,21 +1,22 @@
 import struct
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 import pandas as pd
 
+from table_import.clock import earliest_utc, read_bound, wall_clock_to_utc
 from table_import.file_base import DataFile
 from table_import.tables import ValueTable
 
 _STRUCT_FORMAT = "<qqBBBBd"
 _RECORD_SIZE = 28
-_NET_EPOCH = datetime(1, 1, 1, tzinfo=timezone.utc)
+_NET_EPOCH = datetime(1, 1, 1)
 _TICKS_PER_MICROSECOND = 10
 _UNIX_EPOCH_TICKS = 621_355_968_000_000_000
 
 
 def _ticks_to_datetime(ticks: int) -> datetime:
-    """Convert .NET ticks (100-ns intervals since 0001-01-01) to a UTC datetime."""
+    """Convert .NET ticks (100-ns intervals since 0001-01-01) to the station's wall-clock time."""
     return _NET_EPOCH + timedelta(microseconds=ticks // _TICKS_PER_MICROSECOND)
 
 
@@ -50,15 +51,16 @@ class TsdbFile(DataFile):
             while len(chunk := f.read(_RECORD_SIZE)) == _RECORD_SIZE:
                 ticks, *_ = struct.unpack(_STRUCT_FORMAT, chunk)
                 if ticks >= _UNIX_EPOCH_TICKS:
-                    return _ticks_to_datetime(ticks)
+                    return earliest_utc(_ticks_to_datetime(ticks), self.file_structure.timezone)
         return None
 
     @property
     def values(self) -> ValueTable:
         df = self.raw_data
         df = df[df["ticks"] >= _UNIX_EPOCH_TICKS].copy()
-        df["Timestamp"] = pd.to_datetime(
-            (df["ticks"] - _UNIX_EPOCH_TICKS) // _TICKS_PER_MICROSECOND, unit="us", utc=True
+        walls = pd.to_datetime((df["ticks"] - _UNIX_EPOCH_TICKS) // _TICKS_PER_MICROSECOND, unit="us")
+        df["Timestamp"] = wall_clock_to_utc(
+            walls, self.file_structure.timezone, read_bound(self.filepath), self.resume
         )
         df["Value"] = df["value"]
         df["QualityCode"] = None

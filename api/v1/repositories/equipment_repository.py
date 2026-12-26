@@ -789,10 +789,13 @@ def get_equipment_story(conn: Connection, equipment_id: int) -> dict | None:
     cur.execute(
         """
         SELECT ev.[Event_ID], eek.[Name], ev.[EventDateTimeStart],
-               ev.[EventDateTimeEnd], ev.[IsInstantaneous], ev.[Notes]
+               ev.[EventDateTimeEnd], ev.[IsInstantaneous], ev.[Notes],
+               LTRIM(RTRIM(CONCAT(p.[FirstName], ' ', p.[LastName])))
         FROM [dbo].[Event] ev
         LEFT JOIN [dbo].[EventKind] eek
             ON eek.[EventKind_ID] = ev.[EventKind_ID]
+        LEFT JOIN [dbo].[Person] p
+            ON p.[Person_ID] = ev.[PerformedByPerson_ID]
         WHERE ev.[Equipment_ID] = ?
         ORDER BY ev.[EventDateTimeStart] DESC
         """,
@@ -802,7 +805,7 @@ def get_equipment_story(conn: Connection, equipment_id: int) -> dict | None:
         {"id": x[0], "kind": x[1],
          "start": attach_utc(x[2]) if x[2] is not None else None,
          "end": attach_utc(x[3]) if x[3] is not None else None,
-         "instantaneous": bool(x[4]), "notes": x[5]}
+         "instantaneous": bool(x[4]), "notes": x[5], "performed_by": x[6] or None}
         for x in cur.fetchall()
     ]
 
@@ -977,10 +980,13 @@ def get_campaign_equipment_report(
     cur.execute(
         f"""
         SELECT ev.[Event_ID], eek.[Name], ev.[EventDateTimeStart],
-               ev.[EventDateTimeEnd], ev.[IsInstantaneous], ev.[Notes]
+               ev.[EventDateTimeEnd], ev.[IsInstantaneous], ev.[Notes],
+               LTRIM(RTRIM(CONCAT(p.[FirstName], ' ', p.[LastName])))
         FROM [dbo].[Event] ev
         LEFT JOIN [dbo].[EventKind] eek
             ON eek.[EventKind_ID] = ev.[EventKind_ID]
+        LEFT JOIN [dbo].[Person] p
+            ON p.[Person_ID] = ev.[PerformedByPerson_ID]
         WHERE {' AND '.join(ev_where)}
         ORDER BY ev.[EventDateTimeStart] DESC
         """,
@@ -990,7 +996,7 @@ def get_campaign_equipment_report(
         {"id": x[0], "kind": x[1],
          "start": attach_utc(x[2]) if x[2] is not None else None,
          "end": attach_utc(x[3]) if x[3] is not None else None,
-         "instantaneous": bool(x[4]), "notes": x[5]}
+         "instantaneous": bool(x[4]), "notes": x[5], "performed_by": x[6] or None}
         for x in cur.fetchall()
     ]
 

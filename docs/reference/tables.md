@@ -70,7 +70,7 @@ Human-authored annotations on time series data. Each annotation anchors to a sin
 | Comment | NVARCHAR(MAX) | - |  | <span id="Comment"></span>Detailed free-text comment | - |
 | CreatedDateTime | DATETIME2(7) | - | ✓ | <span id="CreatedDateTime"></span>When this annotation was created | Default: `SYSUTCDATETIME()` |
 | ModifiedDateTime | DATETIME2(7) | - |  | <span id="ModifiedDateTime"></span>When this annotation was last modified | - |
-| Observation_ID | INT | - |  | <span id="Observation_ID"></span>Optional link to a specific Observation for point-level annotations (e.g., 'wrong focal length on this image'). Valid for either anchor: for a sensor annotation it pins one Channel Observation; for a lab annotation it pins one Replicate (the Observation backing a single AnalysisSeries reading). When NULL, the annotation applies to the time range [StartTime, EndTime] on the anchored stream. When set, StartTime should match Observation.Timestamp. | FK → [Observation.Observation_ID](#Observation) |
+| Observation_ID | BIGINT | - |  | <span id="Observation_ID"></span>Optional link to a specific Observation for point-level annotations (e.g., 'wrong focal length on this image'). Valid for either anchor: for a sensor annotation it pins one Channel Observation; for a lab annotation it pins one Replicate (the Observation backing a single AnalysisSeries reading). When NULL, the annotation applies to the time range [StartTime, EndTime] on the anchored stream. When set, StartTime should match Observation.Timestamp. | FK → [Observation.Observation_ID](#Observation) |
 | OrgId | INT | - | ✓ | <span id="OrgId"></span>Owning organization; defaults to the session's organization and is enforced by row-level security | FK → [Organization.Organization_ID](#Organization)<br>Default: `CAST(SESSION_CONTEXT(N'OrgId') AS int)` |
 | OwnerAccount_ID | INT | - |  | <span id="OwnerAccount_ID"></span>User account that owns the row and may edit it besides org admins; defaults to the creating user, changed only by an org admin | FK → [UserAccount.UserAccount_ID](#UserAccount)<br>Default: `CAST(SESSION_CONTEXT(N'UserId') AS int)` |
 
@@ -174,7 +174,7 @@ One reference point recorded during a Calibration, Cleaning or Validation Event,
 | CalibrationReading_ID | INT **(PK)** | - | ✓ | <span id="CalibrationReading_ID"></span>Surrogate primary key | - |
 | Event_ID | INT | - | ✓ | <span id="Event_ID"></span>The Calibration, Cleaning or Validation Event during which the reading was taken | FK → [Event.Event_ID](#Event) |
 | Channel_ID | INT | - | ✓ | <span id="Channel_ID"></span>The Channel (one output of a probe) the reading is for | FK → [Channel.Stream_ID](#Channel) |
-| ReferenceObservation_ID | INT | - |  | <span id="ReferenceObservation_ID"></span>The lab observation the channel was compared against (a standard of known value, a grab-sample result or a handheld meter reading). It is always a lab observation (no Channel_ID) whose analysis series has the channel's parameter and unit; the API enforces this. NULL when no reference was recorded. | FK → [Observation.Observation_ID](#Observation) |
+| ReferenceObservation_ID | BIGINT | - |  | <span id="ReferenceObservation_ID"></span>The lab observation the channel was compared against (a standard of known value, a grab-sample result or a handheld meter reading). It is always a lab observation (no Channel_ID) whose analysis series has the channel's parameter and unit; the API enforces this. NULL when no reference was recorded. | FK → [Observation.Observation_ID](#Observation) |
 | AsFoundValue | FLOAT | - | ✓ | <span id="AsFoundValue"></span>What the channel displayed on arrival, before cleaning or adjustment, in the channel's unit. | - |
 | AsLeftValue | FLOAT | - |  | <span id="AsLeftValue"></span>What the channel displayed after cleaning or adjustment, in the channel's unit. NULL when nothing was changed or it was not recorded. | - |
 | RawSignal | FLOAT | - |  | <span id="RawSignal"></span>Transducer output at the time of the reading, in its native unit (for example millivolts). Adjusting a sensor changes the mapping, not the transducer output, so there is a single raw value per reading. Set together with RawSignalUnit_ID or not at all. | - |
@@ -1032,7 +1032,7 @@ Shared hub table representing a single measurement event at a timestamp. The sou
 
 | Field | SQL Type | Value Set | Required | Description | Constraints |
 |-------|----------|-----------|----------|-------------|-------------|
-| Observation_ID | INT **(PK)** | - | ✓ | <span id="Observation_ID"></span>Surrogate key; auto-assigned by the database | - |
+| Observation_ID | BIGINT **(PK)** | - | ✓ | <span id="Observation_ID"></span>Surrogate key; auto-assigned by the database | - |
 | Channel_ID | INT | - |  | <span id="Channel_ID"></span>The sensor channel this observation belongs to. NULL for lab observations (which set LabAnalysis_ID instead). | FK → [Channel.Stream_ID](#Channel) |
 | LabAnalysis_ID | INT | - |  | <span id="LabAnalysis_ID"></span>The lab analysis this observation belongs to. NULL for sensor observations (which set Channel_ID instead). Exactly one of Channel_ID / LabAnalysis_ID is non-NULL per row (XOR CHECK). | FK → [LabAnalysis.LabAnalysis_ID](#LabAnalysis) |
 | Timestamp | DATETIME2(7) | - | ✓ | <span id="Timestamp"></span>UTC timestamp of the observation — the real-world moment it was measured. For sensor observations this is the channel read time; for lab observations it is set from Sample.SampleDateTimeStart (the sample collection time) at insert time. LabAnalysis.AnalysisDateTime is kept separately as analytical-provenance metadata. | - |
@@ -1618,7 +1618,7 @@ Scalar payload for a single Observation. One row per Observation of DataType='Sc
 
 | Field | SQL Type | Value Set | Required | Description | Constraints |
 |-------|----------|-----------|----------|-------------|-------------|
-| Observation_ID | INT **(PK)** | - | ✓ | <span id="Observation_ID"></span>Links this scalar value to its Observation (channel + timestamp) | FK → [Observation.Observation_ID](#Observation) |
+| Observation_ID | BIGINT **(PK)** | - | ✓ | <span id="Observation_ID"></span>Links this scalar value to its Observation (channel + timestamp) | FK → [Observation.Observation_ID](#Observation) |
 | Value | FLOAT | - |  | <span id="Value"></span>Measured scalar value | - |
 | QualityCode | INT | [QualityCode](valuesets.md#qualitycode) |  | <span id="QualityCode"></span>Quality flag for this scalar measurement (references QualityCode.QualityCode_ID) | FK → [QualityCode.QualityCode_ID](#QualityCode) |
 | ValueKind_ID | INT | - | ✓ | <span id="ValueKind_ID"></span>Derived, never written: constant ValueKind discriminator (1=Scalar) paired with Observation_ID in FK_Value_ObservationKind to enforce ValueKind disjointness at the database level. | - |
@@ -1672,7 +1672,7 @@ Image measurement payload for a single Observation. One row per Observation of D
 
 | Field | SQL Type | Value Set | Required | Description | Constraints |
 |-------|----------|-----------|----------|-------------|-------------|
-| Observation_ID | INT **(PK)** | - | ✓ | <span id="Observation_ID"></span>Links this image to its Observation (channel + timestamp). Acts as both PK and FK — one image per observation. | FK → [Observation.Observation_ID](#Observation) |
+| Observation_ID | BIGINT **(PK)** | - | ✓ | <span id="Observation_ID"></span>Links this image to its Observation (channel + timestamp). Acts as both PK and FK — one image per observation. | FK → [Observation.Observation_ID](#Observation) |
 | ImageWidth | INT | - | ✓ | <span id="ImageWidth"></span>Width of the image in pixels | - |
 | ImageHeight | INT | - | ✓ | <span id="ImageHeight"></span>Height of the image in pixels | - |
 | NumberOfChannels | INT | - | ✓ | <span id="NumberOfChannels"></span>Number of color channels (e.g. 3 for RGB, 1 for grayscale) | Default: `3` |
@@ -1715,7 +1715,7 @@ One row per (observation, row-bin, col-bin) for 2D matrix data. Supports joint d
 
 | Field | SQL Type | Value Set | Required | Description | Constraints |
 |-------|----------|-----------|----------|-------------|-------------|
-| Observation_ID | INT **(CK-1)** | - | ✓ | <span id="Observation_ID"></span>References the Observation (channel + timestamp) for this measurement | FK → [Observation.Observation_ID](#Observation) |
+| Observation_ID | BIGINT **(CK-1)** | - | ✓ | <span id="Observation_ID"></span>References the Observation (channel + timestamp) for this measurement | FK → [Observation.Observation_ID](#Observation) |
 | RowValueBin_ID | INT **(CK-2)** | - | ✓ | <span id="RowValueBin_ID"></span>References the bin on the row axis (AxisRole=0) | FK → [ValueBin.ValueBin_ID](#ValueBin) |
 | ColValueBin_ID | INT **(CK-3)** | - | ✓ | <span id="ColValueBin_ID"></span>References the bin on the column axis (AxisRole=1) | FK → [ValueBin.ValueBin_ID](#ValueBin) |
 | Value | FLOAT | - |  | <span id="Value"></span>Measured value at this (row-bin, col-bin) cell | - |
@@ -1733,7 +1733,7 @@ One row per (observation, bin) for vector (spectral) data. Unifies spectra, part
 
 | Field | SQL Type | Value Set | Required | Description | Constraints |
 |-------|----------|-----------|----------|-------------|-------------|
-| Observation_ID | INT **(CK-1)** | - | ✓ | <span id="Observation_ID"></span>References the Observation (channel + timestamp) for this measurement | FK → [Observation.Observation_ID](#Observation) |
+| Observation_ID | BIGINT **(CK-1)** | - | ✓ | <span id="Observation_ID"></span>References the Observation (channel + timestamp) for this measurement | FK → [Observation.Observation_ID](#Observation) |
 | ValueBin_ID | INT **(CK-2)** | - | ✓ | <span id="ValueBin_ID"></span>References the bin (and through it, the axis) for this value | FK → [ValueBin.ValueBin_ID](#ValueBin) |
 | Value | FLOAT | - |  | <span id="Value"></span>Measured value at this bin | - |
 | QualityCode | INT | [QualityCode](valuesets.md#qualitycode) |  | <span id="QualityCode"></span>Quality flag for this measurement | FK → [QualityCode.QualityCode_ID](#QualityCode) |

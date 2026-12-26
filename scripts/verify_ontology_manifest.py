@@ -16,6 +16,7 @@ import argparse
 import json
 import re
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
@@ -86,7 +87,7 @@ def verify_entry(iri: str, entry: dict[str, Any], timeout: int = 15) -> Verifica
             actual = fetch_ols4_label(iri, ontology, timeout=timeout)
             ok = actual.lower() == expected.lower()
             msg = "OK" if ok else f"label mismatch: expected {expected!r}, got {actual!r}"
-    except Exception as exc:
+    except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError, LookupError) as exc:
         if status.startswith("unresolved_pending_"):
             return VerificationResult(
                 iri=iri,

@@ -141,7 +141,7 @@ def _create_form(
             payload = _payload(data)
             args = (parent_id, payload) if fk_table in _NEEDS_PARENT else (payload,)
             getattr(api, create_fn)(*args)
-        except Exception as exc:
+        except api.APIError as exc:
             st.error(explain(exc, action="created"))
             return None
         api.clear_lookup_caches()  # the lookups are cached; a new row is invisible otherwise

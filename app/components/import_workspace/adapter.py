@@ -11,11 +11,15 @@ Zero Streamlit imports — fully unit-testable in isolation.
 from __future__ import annotations
 
 import copy
+import dataclasses
 import datetime as dt
 import io
 import math
+import re
 import uuid
-from collections.abc import Mapping
+import zoneinfo
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, cast
 
 import pandas as pd
@@ -29,11 +33,17 @@ from app.components.import_engine import (
     build_payloads_for,
     collect_unresolved_entities,
     diff_against_committed,
+    fingerprint_payload_row,
     load_raw_grids,
+    missing_mapped_columns,
+    numbered_label,
     prepare_live_sheet_append,
     run_dag,
     run_multitab_sweep,
+    strip_label_number,
 )
+from app.components.import_engine.builders import EVENT_ARC_FIELDS
+from open_dateaubase.client import APIError
 from open_dateaubase.import_recipes import (
     PortableRecipePayload,
     WorkbookConfigPayload,
@@ -44,6 +54,9 @@ from open_dateaubase.import_recipes import (
 MAX_BROWSER_PREVIEW_ROWS = 250
 MAX_RAW_PREVIEW_ROWS = 20
 DAG_PREVIEW_LIMIT = 2000
+#: Targets always evaluated to their last row; the others are cut to
+#: ``DAG_PREVIEW_LIMIT`` rows until they are imported.
+_LOGBOOK_KINDS = ("event", "calibration")
 
 _UI_OP_LABELS: dict[str, str] = {
     "filter": "Filter rows",
@@ -104,6 +117,10 @@ _LOOKUP_ID_KEYS: dict[str, tuple[str, ...]] = {
     "QualityCode": ("quality_code_id", "id"),
     "EventKind": ("event_kind_id", "id"),
     "Site": ("site_id", "id"),
+    "ProcessUnit": ("process_unit_id", "id"),
+    "DataAcquisitionSystem": ("das_id", "id"),
+    "SignalInterface": ("signal_interface_id", "id"),
+    "Campaign": ("campaign_id", "id"),
 }
 
 _LOOKUP_LABEL_KEYS: dict[str, tuple[str, ...]] = {
@@ -116,11 +133,23 @@ _LOOKUP_LABEL_KEYS: dict[str, tuple[str, ...]] = {
     "SampleCollectionKind": ("name", "label"),
     "Equipment": ("identifier", "name"),
     "Channel": ("tag_name", "tag", "name", "display_name"),
-    "Person": ("full_name", "name", "email"),
+    "Person": ("label", "full_name", "name", "email"),
     "QualityCode": ("name", "code", "label"),
     "EventKind": ("name", "label"),
     "Site": ("name", "label"),
+    "ProcessUnit": ("name", "label"),
+    "DataAcquisitionSystem": ("name", "label"),
+    "SignalInterface": ("name", "label"),
+    "Campaign": ("name", "label"),
 }
+
+DEFAULT_TIMEZONE = "America/Toronto"
+
+#: What describes the layout of one sheet.
+_SHEET_SETTINGS = ("header_row", "header_end_row", "data_start_row", "steps", "mapping", "constants")
+
+#: Tables whose entries can be created from their name alone.
+_CREATABLE_TABLES = frozenset({"Laboratory", "Person", "QualityCode", "EventKind", "Site", "Equipment"})
 
 
 def initial_workspace_state(
@@ -141,11 +170,15 @@ def initial_workspace_state(
         "header_row": 1,
         "header_end_row": None,
         "data_start_row": 2,
+        "timezone": DEFAULT_TIMEZONE,  # zone of the times in the file, unless a value states its own
+        "dayfirst": True,  # whether 03/04/2025 is 3 April
+        "sheet_settings": {},  # sheet -> its _SHEET_SETTINGS, for the sheets left behind
         "steps": [],
         "mapping": {},  # target_key -> source/computed col name
         "constants": {},  # target_key -> literal string default
         "bindings": {},  # field_key or table -> {raw_label: entity_id}
-        "cell_edits": {},  # "{row_idx}::{col}" -> edited value (JSON-safe)
+        "cell_edits": {},  # sheet -> {"{sheet_row}::{part}::{col}": edited value} (JSON-safe)
+        "last_import": None,  # outcome of the last import: {"text", "failures"}
         "live_rows": [],
         "committed_rows": [],
         "committed_ledger": {},  # identity_hash -> content_hash
@@ -154,14 +187,30 @@ def initial_workspace_state(
     }
 
 
+_ZONED_PREFIX = "\x00zoned:"
+_TIME_HEADER_RE = re.compile(r"(time|hour|heure|hrs?)( of day)?", re.IGNORECASE)
+_ABSENT_COLUMN_RE = re.compile(r"\w+: column (.+) not found\.")
+
+
+def _is_full_name(text: str) -> bool:
+    """Whether ``text`` gives one person's first and last names, not initials or several people."""
+    words = text.split()
+    return len(words) > 1 and all(len(w) > 1 and re.fullmatch(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", w) for w in words)
+
+
 def _csv_list(val: Any) -> list[str]:
     if isinstance(val, (list, tuple)):
         return [str(v).strip() for v in val if str(v).strip()]
     return [part.strip() for part in str(val or "").split(",") if part.strip()]
 
 
-def ui_step_to_dag_spec(step: Mapping[str, Any]) -> StepSpec:
-    """Translate a UI step dict (from ``flow.js`` or saved recipe) into ``StepSpec``."""
+def ui_step_to_dag_spec(
+    step: Mapping[str, Any], *, timezone: str = DEFAULT_TIMEZONE, dayfirst: bool = True
+) -> StepSpec:
+    """Translate a UI step dict (from ``flow.js`` or saved recipe) into ``StepSpec``.
+
+    ``timezone`` and ``dayfirst`` are the file's, for a step that does not say.
+    """
     step_id = str(step.get("id") or f"s_{uuid.uuid4().hex[:8]}")
     op = str(step.get("op") or "").strip()
     p = dict(step.get("params") or {})
@@ -319,6 +368,7 @@ def ui_step_to_dag_spec(step: Mapping[str, Any]) -> StepSpec:
                 "date_col": str(p.get("date_col") or p.get("date_column") or ""),
                 "time_col": str(p.get("time_col") or p.get("time_column") or ""),
                 "target": str(p.get("target") or p.get("output") or "timestamp"),
+                "dayfirst": dayfirst if p.get("dayfirst") in (None, "") else p["dayfirst"] in (True, "true"),
             },
         )
 
@@ -331,9 +381,9 @@ def ui_step_to_dag_spec(step: Mapping[str, Any]) -> StepSpec:
             params={
                 "column": col,
                 "target": str(p.get("target") or p.get("output_column") or f"{col}_utc"),
-                "tz": str(p.get("tz") or p.get("timezone") or "America/Toronto"),
+                "tz": str(p.get("tz") or p.get("timezone") or timezone),
                 "fmt": None if fmt in (None, "", "auto") else str(fmt),
-                "dayfirst": p.get("dayfirst"),
+                "dayfirst": dayfirst if p.get("dayfirst") in (None, "") else p["dayfirst"] in (True, "true"),
                 "dst_policy": str(p.get("dst_policy") or "raise"),
             },
         )
@@ -427,17 +477,12 @@ def ui_step_to_dag_spec(step: Mapping[str, Any]) -> StepSpec:
     return StepSpec(id=step_id, op=op, params=p)
 
 
-def parse_cell_edits(raw_edits: Mapping[str, Any]) -> dict[tuple[int, str], Any]:
-    """Convert JSON-safe ``'row::col'`` keys into ``(int, str)`` tuples for ``run_dag``."""
-    out: dict[tuple[int, str], Any] = {}
+def parse_cell_edits(raw_edits: Mapping[str, Any]) -> dict[tuple[int, int, str], Any]:
+    """Convert one sheet's ``'row::part::col'`` keys into the tuples ``run_dag`` takes."""
+    out: dict[tuple[int, int, str], Any] = {}
     for key, value in raw_edits.items():
-        if "::" not in key:
-            continue
-        r_str, col = key.split("::", 1)
-        try:
-            out[(int(r_str), col)] = value
-        except ValueError:
-            continue
+        row, part, col = key.split("::", 2)
+        out[int(row), int(part), col] = value
     return out
 
 
@@ -499,8 +544,36 @@ def apply_ui_action(state: dict[str, Any], action: Mapping[str, Any]) -> dict[st
         nxt["active_step"] = min(4, max(1, step))
     elif kind == "select_sheet":
         sheet = str(action.get("sheet") or "")
-        if sheet:
+        if sheet and sheet != nxt.get("active_sheet"):
+            if nxt.get("active_sheet") and nxt.get("mode") != "multitab":
+                kept = nxt.setdefault("sheet_settings", {})
+                kept[nxt["active_sheet"]] = {k: copy.deepcopy(nxt[k]) for k in _SHEET_SETTINGS}
+                nxt.update(copy.deepcopy(kept.get(sheet) or {}))
             nxt["active_sheet"] = sheet
+    elif kind == "reset_sheet":
+        fresh = initial_workspace_state()
+        nxt.update({k: fresh[k] for k in _SHEET_SETTINGS})
+        nxt["active_step"] = 1
+    elif kind == "set_dates":
+        zone = str(action.get("timezone") or nxt["timezone"]).strip()
+        if zone in zoneinfo.available_timezones():
+            nxt["timezone"] = zone
+        if action.get("dayfirst") is not None:
+            nxt["dayfirst"] = action["dayfirst"] in (True, "true")
+    elif kind == "join_time":
+        date_col, time_col = str(action.get("date_col") or ""), str(action.get("time_col") or "")
+        tgt = str(action.get("target_key") or "")
+        if date_col and time_col and tgt:
+            joined = f"{date_col} + {time_col}"
+            nxt["steps"].append(
+                {
+                    "id": f"step_{len(nxt['steps']) + 1}_{uuid.uuid4().hex[:5]}",
+                    "op": "combine_datetime",
+                    "label": _UI_OP_LABELS["combine_datetime"],
+                    "params": {"date_col": date_col, "time_col": time_col, "output": joined},
+                }
+            )
+            nxt["mapping"][tgt] = joined
     elif kind == "set_rows":
         hr = max(1, int(action.get("header_row") or 1))
         raw_end = action.get("header_end_row")
@@ -563,10 +636,12 @@ def apply_ui_action(state: dict[str, Any], action: Mapping[str, Any]) -> dict[st
             if 0 <= swap < len(nxt["steps"]):
                 nxt["steps"][idx], nxt["steps"][swap] = nxt["steps"][swap], nxt["steps"][idx]
     elif kind == "cell_edit":
-        row_idx = int(action.get("row_idx", 0))
         col = str(action.get("col") or "")
-        if col:
-            nxt["cell_edits"][f"{row_idx}::{col}"] = action.get("value")
+        sheet_row = action.get("sheet_row")
+        if col and sheet_row is not None:
+            sheet = str(action.get("sheet") or nxt.get("active_sheet") or "")
+            key = f"{int(sheet_row)}::{int(action.get('part') or 0)}::{col}"
+            nxt["cell_edits"].setdefault(sheet, {})[key] = action.get("value")
     elif kind == "live_rows_change":
         rows = action.get("rows")
         if isinstance(rows, list):
@@ -641,6 +716,10 @@ def _lookup_options(table: str, lookups: Mapping[str, list[dict[str, Any]]]) -> 
         if rid is not None and label and rid not in seen:
             seen.add(rid)
             opts.append({"id": rid, "label": label})
+    names = Counter(o["label"] for o in opts)
+    for o in opts:
+        if names[o["label"]] > 1:
+            o["label"] = numbered_label(o["label"], o["id"])
     opts.sort(key=lambda o: o["label"].casefold())
     return opts
 
@@ -666,13 +745,93 @@ def _build_live_columns(
     return cols[:10]
 
 
+def _zoned_dates(
+    cat: Catalogue, mapping: Mapping[str, str], timezone: str, dayfirst: bool
+) -> tuple[list[StepSpec], dict[str, str]]:
+    """Steps that place every mapped date in the file's timezone, and the mapping to their results.
+
+    A column that already states a zone keeps it.
+    """
+    steps: list[StepSpec] = []
+    zoned = dict(mapping)
+    for f in cat.fields:
+        col = mapping.get(f.key)
+        if f.value_type == "datetime" and col:
+            zoned[f.key] = f"{_ZONED_PREFIX}{f.key}"
+            steps.append(
+                StepSpec(
+                    id=f"_zoned_{f.key}",
+                    op="parse_datetime",
+                    params={
+                        "column": col,
+                        "target": zoned[f.key],
+                        "tz": timezone,
+                        "dayfirst": dayfirst,
+                        "on_parse_error": "keep",
+                    },
+                )
+            )
+    return steps, zoned
+
+
+def _zoned_constants(
+    cat: Catalogue, constants: Mapping[str, str], timezone: str, dayfirst: bool
+) -> tuple[dict[str, Any], list[str]]:
+    """``constants`` with their dates placed in ``timezone``, and the dates that cannot be."""
+    zoned: dict[str, Any] = dict(constants)
+    errors: list[str] = []
+    for f in cat.fields:
+        text = constants.get(f.key)
+        if f.value_type != "datetime" or not text:
+            continue
+        step = StepSpec(
+            id="_constant",
+            op="parse_datetime",
+            params={"column": "v", "target": "v", "tz": timezone, "dayfirst": dayfirst, "on_parse_error": "keep"},
+        )
+        run = run_dag(pd.DataFrame({"v": [text]}, dtype=object), [step])
+        if run.errors:
+            errors.append(f"{f.label}: {run.errors[0].message}")
+            zoned.pop(f.key)
+        else:
+            zoned[f.key] = run.df["v"].iloc[0]
+    return zoned, errors
+
+
+def _separate_time(
+    df: pd.DataFrame, cat: Catalogue, mapping: Mapping[str, str], steps: Sequence[StepSpec]
+) -> dict[str, str] | None:
+    """A mapped date without times of day, beside a column of times that nothing uses."""
+    used = {*mapping.values(), *(str(s.params.get("time_col")) for s in steps)}
+    time_col = next(
+        (str(c) for c in df.columns if str(c) not in used and _TIME_HEADER_RE.fullmatch(str(c).strip())), None
+    )
+    if time_col is None:
+        return None
+    for f in cat.fields:
+        col = mapping.get(f.key)
+        if f.value_type != "datetime" or not col or col not in df.columns:
+            continue
+        given = [v for v in df[col].tolist() if _clean_cell_str(v).strip()]
+        if given and not any(re.search(r"\d\s*[:hH]\s*\d", _clean_cell_str(v).replace("T00:00:00", "")) for v in given):
+            return {"target_key": f.key, "label": f.label, "date_col": col, "time_col": time_col}
+    return None
+
+
 def evaluate_workspace(
     state: Mapping[str, Any],
     *,
     grids: Mapping[str, pd.DataFrame] | None = None,
     lookups: Mapping[str, list[dict[str, Any]]] | None = None,
+    full: bool = False,
+    may_create: Callable[[str], bool] = lambda table: True,
 ) -> tuple[dict[str, Any], PayloadBuildResult | None, SyncDiffResult | None]:
-    """Run ``import_engine`` on ``state`` and produce the exact ``flow_surface`` data dict."""
+    """Run ``import_engine`` on ``state`` and produce the exact ``flow_surface`` data dict.
+
+    ``full`` evaluates every row of a long file, as an import must; without it a long
+    lab or sensor file is cut to a preview, which ``build_warnings`` says.
+    ``may_create`` tells whether the signed-in account can add an entry to a table.
+    """
     mode = str(state.get("mode") or "drop_sync")
     target_kind = str(state.get("target_kind") or "lab")
     cat = catalogue_for(target_kind)
@@ -689,12 +848,27 @@ def evaluate_workspace(
     header_end_row = max(header_row, int(raw_end)) if raw_end not in (None, "", 0) else None
     min_data = (header_end_row or header_row) + 1
     data_start_row = max(min_data, int(state.get("data_start_row") or min_data))
-    user_steps = [ui_step_to_dag_spec(s) for s in state.get("steps") or []]
-    cell_edits = parse_cell_edits(state.get("cell_edits") or {})
+    timezone = str(state.get("timezone") or DEFAULT_TIMEZONE)
+    dayfirst = bool(state.get("dayfirst", True))
+    user_steps = [
+        ui_step_to_dag_spec(s, timezone=timezone, dayfirst=dayfirst) for s in state.get("steps") or []
+    ]
+    if target_kind in _LOGBOOK_KINDS:
+        # An entry whose date cannot be read stays in the table, where it can be corrected
+        for step in user_steps:
+            if step.op == "combine_datetime":
+                step.params["on_error"] = "keep"
+            elif step.op == "parse_datetime":
+                step.params["on_parse_error"] = "keep"
+    source_edits = {
+        sheet: parse_cell_edits(edits) for sheet, edits in (state.get("cell_edits") or {}).items()
+    }
     mapping = dict(state.get("mapping") or {})
     constants = dict(state.get("constants") or {})
     bindings = dict(state.get("bindings") or {})
     committed_ledger = dict(state.get("committed_ledger") or {})
+    zoned_constants, constant_errors = _zoned_constants(cat, constants, timezone, dayfirst)
+    date_steps, zoned_mapping = _zoned_dates(cat, mapping, timezone, dayfirst)
 
     raw_preview_rows: list[list[str]] = []
     sheets_meta: list[dict[str, Any]] = []
@@ -715,6 +889,9 @@ def evaluate_workspace(
     df_out = pd.DataFrame()
     step_accounting_by_id: dict[str, dict[str, Any]] = {}
     row_error_map: dict[int, dict[str, str]] = {}
+    dag_runs: list[tuple[str, DagResult]] = []  # in the order of the rows of df_out
+    skipped_sheets: dict[str, str] = {}
+    recipe_error: str | None = None
 
     if mode == "live_sheet":
         live_cols = _build_live_columns(cat, lookups)
@@ -726,15 +903,18 @@ def evaluate_workspace(
             if isinstance(r, Mapping) and any(str(v or "").strip() for v in r.values())
         ]
         if filled_rows:
+            given = {k for r in filled_rows for k in r}
+            date_steps, zoned_mapping = _zoned_dates(
+                cat, {k: c for k, c in eff_mapping.items() if c in given}, timezone, dayfirst
+            )
             live_res = prepare_live_sheet_append(
                 filled_rows,
-                steps=user_steps,
+                steps=[*user_steps, *date_steps],
                 target_kind=target_kind,
-                mapping=eff_mapping,
+                mapping={**eff_mapping, **zoned_mapping},
                 bindings=bindings,
-                defaults=constants,
+                defaults=zoned_constants,
                 lookups=lookups,
-                cell_edits=cell_edits,
                 committed_ledger=committed_ledger,
                 context={"sheet_name": "LiveSheet", "file_name": str(state.get("workbook_name") or "LiveSheet")},
             )
@@ -742,6 +922,7 @@ def evaluate_workspace(
             build_res = live_res.build_result
             sync_diff = live_res.sync_diff
             df_out = dag_res.df
+            dag_runs = [("", dag_res)]
         else:
             df_out = pd.DataFrame(columns=[c["key"] for c in live_cols])
         effective_mapping = eff_mapping
@@ -757,7 +938,7 @@ def evaluate_workspace(
         if header_end_row is not None and header_end_row > header_row:
             select_params["header_end_row"] = header_end_row
         select_step = StepSpec(id="_select_block", op="select_block", params=select_params)
-        all_steps = [select_step, *user_steps]
+        all_steps = [select_step, *user_steps, *date_steps]
         ctx = {"sheet_name": active_sheet, "file_name": str(state.get("file_name") or "")}
 
         if mode == "multitab" and len(grids) > 1:
@@ -765,18 +946,34 @@ def evaluate_workspace(
                 grids,
                 steps=all_steps,
                 target_kind=target_kind,
-                mapping=mapping,
+                mapping=zoned_mapping,
+                sheet_pattern=str(state.get("sheet_pattern") or "*"),
                 bindings=bindings,
-                defaults=constants,
+                defaults=zoned_constants,
                 lookups=lookups,
+                source_edits_by_sheet=source_edits,
                 committed_ledger=committed_ledger,
                 file_name=str(state.get("file_name") or ""),
                 context=ctx,
             )
             df_out = sweep.combined_df
             sync_diff = sweep.sync_diff
+            skipped_sheets = sweep.skipped_sheets
+            row_positions: list[int] = []
+            row_errors: dict[int, str] = {}
+            offset = 0
+            for sheet, tab in sweep.per_tab.items():
+                dag_runs.append((sheet, tab.dag_result))
+                row_positions += [offset + pos for pos in tab.build_result.row_positions]
+                row_errors |= {offset + pos: f"[{sheet}] {msg}" for pos, msg in tab.build_result.row_errors.items()}
+                offset += len(tab.dag_result.df)
+            if not sweep.per_tab:
+                recipe_error = "No sheet has the columns these steps and fields use."
             build_res = PayloadBuildResult(
                 target_kind=target_kind,
+                row_positions=row_positions,
+                row_errors=row_errors,
+                ignored_rows=sum(tab.build_result.ignored_rows for tab in sweep.per_tab.values()),
                 payloads=sweep.payloads,
                 row_payloads=sweep.row_payloads,
                 unresolved=[],
@@ -788,22 +985,36 @@ def evaluate_workspace(
             if active_outcome is not None:
                 dag_res = active_outcome.dag_result
         else:
-            dag_res = run_dag(
-                raw_grid,
-                all_steps,
-                context=ctx,
-                cell_edits=cell_edits,
-                preview_limit=DAG_PREVIEW_LIMIT,
-            )
-            df_out = dag_res.df
-            if mapping or constants:
+            try:
+                dag_res = run_dag(
+                    raw_grid,
+                    all_steps,
+                    context=ctx,
+                    source_edits=source_edits.get(active_sheet),
+                    preview_limit=None if full or target_kind in _LOGBOOK_KINDS else DAG_PREVIEW_LIMIT,
+                )
+                if missing := missing_mapped_columns(zoned_mapping, dag_res.df):
+                    recipe_error = f"This sheet has no column {', '.join(map(repr, missing))}."
+            except (KeyError, IndexError, ValueError) as exc:
+                recipe_error = str(exc.args[0]) if exc.args else str(exc)
+                if absent_col := _ABSENT_COLUMN_RE.fullmatch(recipe_error):
+                    recipe_error = f"This sheet has no column {absent_col.group(1)}."
+                try:
+                    dag_res = run_dag(raw_grid, [select_step], context=ctx, preview_limit=DAG_PREVIEW_LIMIT)
+                except (KeyError, IndexError, ValueError):
+                    dag_res = None
+            if dag_res is not None:
+                df_out = dag_res.df
+                dag_runs = [(active_sheet, dag_res)]
+            if dag_res is not None and recipe_error is None and (mapping or constants):
                 build_res = build_payloads_for(
                     target_kind,
                     df_out,
-                    mapping,
+                    zoned_mapping,
                     bindings=bindings,
-                    defaults=constants,
+                    defaults=zoned_constants,
                     lookups=lookups,
+                    row_numbers=[row for row, _ in dag_res.origins],
                 )
                 sync_diff = diff_against_committed(
                     build_res.row_payloads,
@@ -814,17 +1025,47 @@ def evaluate_workspace(
     else:
         effective_mapping = mapping
 
-    if dag_res is not None:
-        for acc in dag_res.accounting:
-            step_accounting_by_id[acc.step_id] = {
-                "input_rows": acc.input_rows,
-                "emitted_rows": acc.emitted_rows,
-                "filtered_rows": acc.filtered_rows,
-                "errored_rows": acc.errored_rows,
-                "duration_ms": round(acc.duration_ms, 2),
-            }
-        for rerr in dag_res.errors:
-            row_error_map.setdefault(int(rerr.row_index), {})[rerr.column or "_row"] = rerr.message
+    for sheet in sheets_meta:
+        sheet["matched"] = sheet["name"] not in skipped_sheets
+
+    origins: list[tuple[str, int, int]] = []  # aligned with df_out: sheet, row in it, part of that row
+    row_messages: dict[int, str] = {}  # position in df_out -> why the row cannot be imported
+    lost_rows: list[str] = []  # rows a step had to drop
+    build_warnings: list[str] = [f"Sheet '{name}' is skipped: {why}." for name, why in skipped_sheets.items()]
+    several = len(dag_runs) > 1
+    for sheet, run in dag_runs:
+        prefix = f"[{sheet}] " if several else ""
+        position = {origin: len(origins) + i for i, origin in enumerate(run.origins)}
+        positions_of_row: dict[int, list[int]] = {}
+        for (row, _), pos in position.items():
+            positions_of_row.setdefault(row, []).append(pos)
+        origins += [(sheet, row, part) for row, part in run.origins]
+        for acc in run.accounting:
+            total = step_accounting_by_id.setdefault(
+                acc.step_id,
+                {"input_rows": 0, "emitted_rows": 0, "filtered_rows": 0, "errored_rows": 0, "duration_ms": 0.0},
+            )
+            total["input_rows"] += acc.input_rows
+            total["emitted_rows"] += acc.emitted_rows
+            total["filtered_rows"] += acc.filtered_rows
+            total["errored_rows"] += acc.errored_rows
+            total["duration_ms"] = round(total["duration_ms"] + acc.duration_ms, 2)
+            build_warnings += [prefix + w for w in acc.warnings]
+        for rerr in run.errors:
+            message = f"{prefix}Row {rerr.source_row}: {rerr.message}"
+            if not rerr.kept:
+                lost_rows.append(message)
+                continue
+            for pos in positions_of_row.get(rerr.source_row or 0, []):
+                row_error_map.setdefault(pos, {})[rerr.column or "_row"] = rerr.message
+                row_messages.setdefault(pos, message)
+        if run.preview_truncated:
+            build_warnings.append(
+                f"Only the first {len(run.df)} of {run.total_input_rows} rows are shown and counted here; "
+                "all of them are checked and imported when you import."
+            )
+
+    df_out = df_out.loc[:, [not str(c).startswith(_ZONED_PREFIX) for c in df_out.columns]]
 
     # Build source/virtual/computed column descriptors
     source_columns: list[dict[str, Any]] = []
@@ -905,7 +1146,7 @@ def evaluate_workspace(
 
     # Collect unresolved entities for inline map/create (#65)
     unresolved_out: list[dict[str, Any]] = []
-    if len(df_out) and (effective_mapping or constants):
+    if len(df_out) and recipe_error is None and (effective_mapping or constants):
         unresolved = collect_unresolved_entities(
             df_out,
             effective_mapping,
@@ -929,40 +1170,77 @@ def evaluate_workspace(
                     "suggestion_id": top.get("id") if isinstance(top, Mapping) else None,
                     "count": item.row_count,
                     "options": tbl_opts,
-                    "can_create": item.fk_table not in ("Parameter", "Unit"),
+                    "can_create": may_create(item.fk_table)
+                    and (
+                        (item.fk_table == "SamplingPoint" and len(lookups.get("Site") or []) == 1)
+                        or (item.fk_table == "Person" and _is_full_name(item.raw_value))
+                        or (item.fk_table != "Person" and item.fk_table in _CREATABLE_TABLES)
+                    ),
                 }
             )
 
     # Build preview rows with sync status + cell errors
     row_status_by_idx: dict[int, str] = {}
-    if sync_diff is not None:
-        for rdiff in (*sync_diff.new_rows, *sync_diff.unchanged_rows, *sync_diff.changed_rows):
-            row_status_by_idx[rdiff.row_index] = rdiff.status.lower()
+    general_errors: list[str] = [*([recipe_error] if recipe_error else []), *constant_errors]
+    if build_res is not None:
+        build_warnings += build_res.warnings
+        build_res.row_sources = [(origins[pos][0], origins[pos][1]) for pos in build_res.row_positions]
+        listed = set(build_res.row_errors.values())
+        general_errors += [e for e in build_res.errors if e not in listed]
+        for pos, message in build_res.row_errors.items():
+            row_messages.setdefault(pos, message)
+            row_error_map.setdefault(pos, {"_row": message})
+        if sync_diff is not None:
+            for rdiff in (*sync_diff.new_rows, *sync_diff.unchanged_rows, *sync_diff.changed_rows):
+                row_status_by_idx[build_res.row_positions[rdiff.row_index]] = rdiff.status.lower()
+            seen = {fingerprint_payload_row(target_kind, row)[0] for row in build_res.row_payloads}
+            absent = len(set(committed_ledger) - seen)
+            if target_kind in _LOGBOOK_KINDS and absent and sync_diff.counts["New"]:
+                build_warnings.append(
+                    f"{absent} entries imported earlier are not in this file and stay recorded. If you changed "
+                    "the date, kind or target of one, it counts as a new entry: remove the earlier one yourself."
+                )
+    build_errors = [*general_errors, *lost_rows, *(row_messages[pos] for pos in sorted(row_messages))]
 
     preview_columns = [str(c) for c in df_out.columns]
     preview_rows: list[dict[str, Any]] = []
-    for pos in range(min(MAX_BROWSER_PREVIEW_ROWS, len(df_out))):
-        orig_idx = int(df_out.index[pos]) if isinstance(df_out.index[pos], (int,)) else pos
-        errs = row_error_map.get(orig_idx, {})
-        status = "error" if errs else row_status_by_idx.get(pos, "new")
-        vals = {col: _clean_cell_str(df_out.iloc[pos][col]) for col in preview_columns}
-        preview_rows.append({"row_idx": orig_idx, "status": status, "values": vals, "errors": errs})
+    # Past the first rows of a long file, still show the ones to look at
+    shown = set(range(min(MAX_BROWSER_PREVIEW_ROWS, len(df_out))))
+    shown.update(sorted(row_messages)[:MAX_BROWSER_PREVIEW_ROWS])
+    to_import = sorted(pos for pos, status in row_status_by_idx.items() if status != "unchanged")
+    shown.update(to_import[:MAX_BROWSER_PREVIEW_ROWS])
+    for pos in sorted(shown):
+        errs = row_error_map.get(pos, {})
+        # A row that was looked at and gave neither a record nor an error holds nothing to import
+        built = build_res is not None and bool(build_res.row_positions)
+        status = "error" if errs else row_status_by_idx.get(pos, "ignored" if built else "unchecked")
+        row_values = df_out.iloc[pos]
+        vals = {col: _clean_cell_str(row_values[col]) for col in preview_columns}
+        sheet, sheet_row, part = origins[pos]
+        preview_rows.append(
+            {
+                "row_idx": pos,
+                "sheet": sheet,
+                "sheet_row": sheet_row,
+                "part": part,
+                "status": status,
+                "values": vals,
+                "errors": errs,
+            }
+        )
 
     # Count only user-step filtered rows (never header rows skipped by select_block)
-    user_accounting = [a for a in (dag_res.accounting if dag_res else []) if a.op != "select_block"]
-    total_filtered = sum(a.filtered_rows for a in user_accounting)
-    total_errored = len(row_error_map) + (len(build_res.errors) if build_res else 0)
-    input_rows = (
-        dag_res.accounting[0].emitted_rows
-        if (dag_res and dag_res.accounting and dag_res.accounting[0].op == "select_block")
-        else len(df_out)
-    )
+    accounts = [acc for _, run in dag_runs for acc in run.accounting]
+    total_filtered = sum(a.filtered_rows for a in accounts if a.op != "select_block")
+    total_errored = len(general_errors) + len(lost_rows) + len(row_messages)
+    blocks = [a.emitted_rows for a in accounts if a.op == "select_block"]
+    input_rows = sum(blocks) if blocks else len(df_out)
     accounting = {
         "input_rows": int(input_rows),
         "emitted_rows": int(len(df_out)),
         "filtered_rows": int(total_filtered),
         "errored_rows": int(total_errored),
-        "new_rows": int(sync_diff.counts["New"]) if sync_diff else int(len(df_out)),
+        "new_rows": int(sync_diff.counts["New"]) if sync_diff else 0,
         "unchanged_rows": int(sync_diff.counts["Unchanged"]) if sync_diff else 0,
         "changed_rows": int(sync_diff.counts["Changed"]) if sync_diff else 0,
     }
@@ -977,6 +1255,13 @@ def evaluate_workspace(
         "header_row": header_row,
         "header_end_row": header_end_row,
         "data_start_row": data_start_row,
+        "timezone": timezone,
+        "dayfirst": dayfirst,
+        "dates_mapped": bool(date_steps) or any(
+            f.value_type == "datetime" and constants.get(f.key) for f in cat.fields
+        ),
+        "separate_time": _separate_time(df_out, cat, mapping, user_steps) if mode != "live_sheet" else None,
+        "layout_misfit": recipe_error is not None,
         "raw_preview_rows": raw_preview_rows,
         "source_columns": source_columns,
         "steps": ui_steps_out,
@@ -988,7 +1273,9 @@ def evaluate_workspace(
         "live_rows": list(state.get("live_rows") or []),
         "show_history": bool(state.get("show_history", True)),
         "unresolved_entities": unresolved_out,
-        "build_errors": list(build_res.errors) if build_res else [],
+        "build_errors": build_errors,
+        "build_warnings": build_warnings,
+        "last_import": state.get("last_import"),
         "accounting": accounting,
         "state_rev": int(state.get("state_rev", 0)),
     }
@@ -1001,15 +1288,18 @@ def state_to_portable_recipe(state: Mapping[str, Any]) -> dict[str, Any]:
         "schema_version": "1.0",
         "target_kind": str(state.get("target_kind") or "lab"),
         "header_row": max(1, int(state.get("header_row") or 1)),
+        "header_end_row": state.get("header_end_row") or None,
         "data_start_row": max(2, int(state.get("data_start_row") or 2)),
         "sheet_pattern": state.get("sheet_pattern"),
+        "timezone": state.get("timezone") or DEFAULT_TIMEZONE,
+        "dayfirst": bool(state.get("dayfirst", True)),
         "steps": [
             {"id": s.get("id"), "op": s.get("op"), "params": dict(s.get("params") or {})}
             for s in (state.get("steps") or [])
         ],
         "target_mappings": dict(state.get("mapping") or {}),
         "default_values_by_name": {
-            (k[:-3] if k.endswith("_id") else k): str(v)
+            (k[:-3] if k.endswith("_id") else k): strip_label_number(str(v))
             for k, v in (state.get("constants") or {}).items()
             if v is not None
         },
@@ -1049,8 +1339,13 @@ def load_workbook_into_state(
     )
     recipe = workbook.get("recipe_json") or {}
     base["header_row"] = max(1, int(recipe.get("header_row") or 1))
-    base["data_start_row"] = max(base["header_row"] + 1, int(recipe.get("data_start_row") or 2))
+    base["header_end_row"] = recipe.get("header_end_row") or None
+    base["data_start_row"] = max(
+        (base["header_end_row"] or base["header_row"]) + 1, int(recipe.get("data_start_row") or 2)
+    )
     base["sheet_pattern"] = recipe.get("sheet_pattern") or "*"
+    base["timezone"] = recipe.get("timezone") or DEFAULT_TIMEZONE
+    base["dayfirst"] = recipe.get("dayfirst") is not False
     base["steps"] = [
         {
             "id": str(s.get("id") or f"step_{i + 1}"),
@@ -1092,18 +1387,191 @@ def load_workbook_into_state(
     return base
 
 
+@dataclasses.dataclass
+class SubmitSummary:
+    """What became of each record of an import."""
+
+    submitted: int = 0
+    updated: int = 0
+    skipped: int = 0  # already recorded as they are
+    failures: list[str] = dataclasses.field(default_factory=list)
+    failed_rows: set[tuple[str, int]] = dataclasses.field(default_factory=set)  # (sheet, row in it) still to import
+    ledger_updates: dict[str, str] = dataclasses.field(default_factory=dict)  # only what is now recorded
+
+    def text(self) -> str:
+        parts = [f"{self.submitted} recorded"]
+        if self.updated:
+            parts.append(f"{self.updated} updated")
+        if self.skipped:
+            parts.append(f"{self.skipped} already recorded")
+        if self.failures:
+            parts.append(f"{len(self.failures)} not imported")
+        return ", ".join(parts) + "."
+
+
+class _NotApplied(Exception):
+    """A record was left as it is; the message says why."""
+
+
+_EVENT_DETAILS = ("is_instantaneous", "end_datetime", "performed_by_person_id", "notes")
+_DETAIL_NAMES = {
+    "is_instantaneous": "duration (single moment or not)",
+    "end_datetime": "end",
+    "performed_by_person_id": "person",
+    "notes": "note",
+}
+_READING_DETAILS = ("channel_id", "as_found_value", "as_left_value", "raw_signal", "raw_signal_unit_id")
+
+
+def _find_event(api: Any, event: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The recorded event of the same kind, on the same target, at the same start."""
+    arc = next(f for f in EVENT_ARC_FIELDS if event.get(f) is not None)
+    start = pd.Timestamp(event["start_datetime"])
+    for candidate in api.list_events(**{arc: event[arc]}):
+        if candidate["event_kind_id"] != event["event_kind_id"]:
+            continue
+        recorded = pd.Timestamp(candidate["start_datetime"])
+        if (recorded.tz_localize("UTC") if recorded.tzinfo is None else recorded) == start:
+            return candidate
+    return None
+
+
+def _event_changes(event: Mapping[str, Any], recorded: Mapping[str, Any]) -> dict[str, Any]:
+    """Details of ``event`` that differ from the recorded one; ``None`` where it has none."""
+
+    def comparable(key: str, value: Any) -> Any:
+        if value is None or value == "":
+            return None
+        if key == "end_datetime":
+            ts = pd.Timestamp(value)
+            return ts.tz_localize("UTC") if ts.tzinfo is None else ts
+        return value
+
+    return {
+        key: event.get(key)
+        for key in _EVENT_DETAILS
+        if comparable(key, event.get(key)) != comparable(key, recorded.get(key))
+    }
+
+
+def _same_readings(bundle: Mapping[str, Any], recorded: list[dict[str, Any]]) -> bool:
+    def key(reading: Mapping[str, Any]) -> tuple[str, ...]:
+        return tuple(str(reading.get(k)) for k in _READING_DETAILS)
+
+    return sorted(map(key, bundle["readings"])) == sorted(map(key, recorded))
+
+
+def _import_event(
+    api: Any, target_kind: str, payload: Mapping[str, Any], *, from_this_workbook: bool
+) -> str:
+    """Record one event (with its readings), or bring the recorded one up to date.
+
+    Returns ``"submitted"``, ``"updated"`` or ``"skipped"``. An event someone recorded
+    otherwise is never overwritten.
+    """
+    calibration = target_kind == "calibration"
+    event = payload["event"] if calibration else payload
+    recorded = _find_event(api, event) if from_this_workbook else None
+    if recorded is None:
+        try:
+            if calibration:
+                api.record_event({k: v for k, v in payload.items() if k in ("event", "readings", "curves")})
+            else:
+                api.create_event(payload)
+            return "submitted"
+        except APIError as exc:
+            if exc.status_code != 409:
+                raise
+            recorded = _find_event(api, event)
+            if recorded is None:
+                raise
+
+    event_id = int(recorded["event_id"])
+    changes = _event_changes(event, recorded)
+    readings = api.get_event_readings(event_id) if calibration else []
+    same_readings = not calibration or _same_readings(payload, readings)
+    if not changes and same_readings:
+        return "skipped"
+    if not from_this_workbook:
+        what = [_DETAIL_NAMES[k] for k in changes] + ([] if same_readings else ["readings"])
+        raise _NotApplied(f"already recorded, but with another {' and another '.join(what)}; the recorded one is kept.")
+    if cleared := [_DETAIL_NAMES[k] for k, v in changes.items() if v is None]:
+        raise _NotApplied(f"the file no longer gives its {', '.join(cleared)}; remove it on the event itself.")
+    if same_readings:
+        api.update_event(event_id, changes)
+        return "updated"
+    if len(readings) > len(payload["readings"]) or api.get_event_curves(event_id):
+        raise _NotApplied("the recorded calibration holds more than this file; correct it on the event itself.")
+    api.update_event_record(
+        event_id, {"event": changes or None, "readings": payload["readings"], "curves": payload.get("curves") or []}
+    )
+    return "updated"
+
+
+def _submit_events(
+    target_kind: str,
+    build_res: PayloadBuildResult,
+    sync_diff: SyncDiffResult | None,
+    *,
+    api: Any,
+) -> SubmitSummary:
+    if sync_diff is None:
+        sync_diff = diff_against_committed(build_res.row_payloads, {}, target_kind=target_kind)
+    diffs = {d.row_index: d for d in (*sync_diff.new_rows, *sync_diff.unchanged_rows, *sync_diff.changed_rows)}
+
+    def identity(event: Mapping[str, Any]) -> tuple[Any, ...]:
+        return event["event_kind_id"], event["start_datetime"], *(event.get(f) for f in EVENT_ARC_FIELDS)
+
+    rows_of: dict[tuple[Any, ...], list[int]] = {}
+    for index, row in enumerate(build_res.row_payloads):
+        rows_of.setdefault(identity(row["event"] if target_kind == "calibration" else row), []).append(index)
+
+    summary = SubmitSummary()
+    unreachable: str | None = None
+    for payload in build_res.payloads:
+        indices = rows_of[identity(payload["event"] if target_kind == "calibration" else payload)]
+        rows = [diffs[i] for i in indices]
+        sources = [build_res.row_sources[i] for i in indices]
+        if all(row.status == "Unchanged" for row in rows):
+            summary.skipped += 1
+            continue
+        try:
+            if unreachable is not None:
+                raise _NotApplied(unreachable)
+            known = any(row.status != "New" for row in rows)
+            outcome = _import_event(api, target_kind, payload, from_this_workbook=known)
+        except (APIError, _NotApplied) as exc:
+            message = exc.message if isinstance(exc, APIError) else str(exc)
+            if isinstance(exc, APIError) and exc.status_code in (502, 503, 504):
+                unreachable = message
+            sheet, number = sources[0]
+            summary.failures.append(f"{f'[{sheet}] ' if sheet else ''}Row {number}: {message}")
+            summary.failed_rows.update(sources)
+            continue
+        setattr(summary, outcome, getattr(summary, outcome) + 1)
+        summary.ledger_updates.update({row.identity_hash: row.content_hash for row in rows})
+    return summary
+
+
 def submit_built_payloads(
     target_kind: str,
     build_res: PayloadBuildResult,
     sync_diff: SyncDiffResult | None,
     *,
     api: Any,
-) -> dict[str, int]:
-    """Submit only ``New`` / ``Changed`` payloads to the appropriate REST endpoints."""
+) -> SubmitSummary:
+    """Submit ``New`` / ``Changed`` payloads to the appropriate REST endpoints.
+
+    Events and calibrations go one by one: one that is refused does not stop the
+    others.
+    """
+    if target_kind in _LOGBOOK_KINDS:
+        return _submit_events(target_kind, build_res, sync_diff, api=api)
+
     if not build_res.payloads:
-        return {"submitted": 0, "skipped": 0}
+        return SubmitSummary()
     if sync_diff is not None and sync_diff.counts["New"] == 0 and sync_diff.counts["Changed"] == 0:
-        return {"submitted": 0, "skipped": sync_diff.counts["Unchanged"]}
+        return SubmitSummary(skipped=sync_diff.counts["Unchanged"])
 
     submitted = 0
     if target_kind == "lab":
@@ -1117,29 +1585,24 @@ def submit_built_payloads(
             else:
                 api.ingest_sensor(payload)
             submitted += 1
-    elif target_kind == "event":
-        for payload in build_res.payloads:
-            api.create_event(payload)
-            submitted += 1
-    elif target_kind == "calibration":
-        for payload in build_res.payloads:
-            body = {k: v for k, v in payload.items() if k in ("event", "readings", "curves")}
-            api.record_event(body)
-            submitted += 1
     else:
         raise ValueError(f"Unsupported target_kind: {target_kind!r}")
 
-    skipped = sync_diff.counts["Unchanged"] if sync_diff is not None else 0
-    return {"submitted": submitted, "skipped": skipped}
+    return SubmitSummary(
+        submitted=submitted,
+        skipped=sync_diff.counts["Unchanged"] if sync_diff is not None else 0,
+        ledger_updates=dict(sync_diff.ledger_updates) if sync_diff is not None else {},
+    )
 
 
 def create_inline_entity(
     table: str, raw_value: str, *, api: Any, site_id: int | None = None
 ) -> int | None:
     """Create a missing entity inline (#65) and return its new primary key ID."""
+    first_name, _, last_name = raw_value.strip().partition(" ")
     creators: dict[str, tuple[str, dict[str, Any], str]] = {
         "Laboratory": ("create_laboratory", {"name": raw_value}, "laboratory_id"),
-        "Person": ("create_person", {"first_name": raw_value, "last_name": ""}, "person_id"),
+        "Person": ("create_person", {"first_name": first_name, "last_name": last_name}, "person_id"),
         "Parameter": ("create_parameter", {"parameter": raw_value}, "parameter_id"),
         "Unit": ("create_unit", {"unit": raw_value}, "unit_id"),
         "QualityCode": ("create_quality_code", {"name": raw_value}, "quality_code_id"),
@@ -1170,6 +1633,7 @@ def read_uploaded_grids(raw_bytes: bytes, filename: str) -> dict[str, pd.DataFra
 
 __all__ = [
     "PortableRecipePayload",
+    "SubmitSummary",
     "apply_ui_action",
     "create_inline_entity",
     "evaluate_workspace",

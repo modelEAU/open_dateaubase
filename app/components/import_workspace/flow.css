@@ -1018,6 +1018,11 @@
   border-color: #b0122b;
 }
 
+.iw-alert-line {
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+
 /* Editable preview cell (F47) */
 .iw-cell-editable {
   cursor: text;

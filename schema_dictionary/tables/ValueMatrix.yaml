@@ -11,7 +11,7 @@ table:
 
   columns:
     - name: Observation_ID
-      logical_type: integer
+      logical_type: biginteger
       nullable: false
       description: "References the Observation (channel + timestamp) for this measurement"
       foreign_key:

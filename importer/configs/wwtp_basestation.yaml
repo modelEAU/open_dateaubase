@@ -11,7 +11,7 @@ tsdb_configs:
   signal_interface_name: TEST_ monEAU-basestation-SI-01
   tsdb_structure:
     extension: .tsdb
-    timezone: America/Montreal
+    timezone: Etc/GMT+5  # the station clock stays on UTC-5 all year
   variables:
   - name: basestation_turbidity
     parameter_name: Turbidity

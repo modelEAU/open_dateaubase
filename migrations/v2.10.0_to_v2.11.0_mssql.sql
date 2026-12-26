@@ -108,6 +108,9 @@ SET XACT_ABORT ON;
 BEGIN TRANSACTION;
 GO
 
+-- An error rolls everything back, but some clients go on to the next batch: the
+-- check after each one stops the rest from running outside the transaction.
+
 -- Watershed_ID names the watershed a row describes. Where the column is an
 -- identity, the table is rebuilt with a plain column, keeping its rows.
 IF COLUMNPROPERTY(OBJECT_ID(N'dbo.LandUse'), N'Watershed_ID', 'IsIdentity') = 1
@@ -132,6 +135,8 @@ BEGIN
         CONSTRAINT [FK_LandUse_Watershed_ID] FOREIGN KEY ([Watershed_ID]) REFERENCES [dbo].[Watershed] ([Watershed_ID]);
 END
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF COLUMNPROPERTY(OBJECT_ID(N'dbo.HydrologicalCharacteristics'), N'Watershed_ID', 'IsIdentity') = 1
 BEGIN
@@ -154,41 +159,59 @@ BEGIN
         CONSTRAINT [FK_HydrologicalCharacteristics_Watershed_ID] FOREIGN KEY ([Watershed_ID]) REFERENCES [dbo].[Watershed] ([Watershed_ID]);
 END
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF COL_LENGTH(N'dbo.ProcessingStep', N'MethodAuthor') IS NULL
     ALTER TABLE [dbo].[ProcessingStep] ADD [MethodAuthor] NVARCHAR(200) NULL;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF COL_LENGTH(N'dbo.ProcessingStep', N'MethodReference') IS NULL
     ALTER TABLE [dbo].[ProcessingStep] ADD [MethodReference] NVARCHAR(500) NULL;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF COL_LENGTH(N'dbo.ProcessingStep', N'RequiresCalibration') IS NULL
     ALTER TABLE [dbo].[ProcessingStep] ADD [RequiresCalibration] BIT NULL;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF COL_LENGTH(N'dbo.ProcessingStep', N'OutputSuffix') IS NULL
     ALTER TABLE [dbo].[ProcessingStep] ADD [OutputSuffix] NVARCHAR(50) NULL;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF COL_LENGTH(N'dbo.UserAccount', N'TokenVersion') IS NULL
     ALTER TABLE [dbo].[UserAccount] ADD [TokenVersion] INT NOT NULL DEFAULT 0
         CONSTRAINT [CK_UserAccount_TokenVersion] CHECK ([TokenVersion] >= 0);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF COL_LENGTH(N'dbo.Observation', N'LabAnalysisKey') IS NULL
     ALTER TABLE [dbo].[Observation]
         ADD [LabAnalysisKey] AS (CAST(ISNULL([LabAnalysis_ID], 0) AS INT)) PERSISTED NOT NULL;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF OBJECT_ID(N'dbo.UQ_Observation_LabAnalysisKey', N'UQ') IS NULL
     ALTER TABLE [dbo].[Observation]
         ADD CONSTRAINT [UQ_Observation_LabAnalysisKey] UNIQUE ([Observation_ID], [LabAnalysisKey]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF OBJECT_ID(N'dbo.UQ_LabAnalysis_SeriesSample', N'UQ') IS NULL
     ALTER TABLE [dbo].[LabAnalysis]
         ADD CONSTRAINT [UQ_LabAnalysis_SeriesSample] UNIQUE ([LabAnalysis_ID], [AnalysisSeries_ID], [Sample_ID]);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF COL_LENGTH(N'dbo.ValueImage', N'ImageSha256') IS NULL
@@ -198,10 +221,14 @@ IF COL_LENGTH(N'dbo.ValueImage', N'ImageSha256') IS NULL
         [AnalysisSeries_ID] INT NULL,
         [Sample_ID] INT NULL;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 -- Row-level security filters every session, sysadmin included: switch the
 -- policy off while copying the lab identity across organizations.
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = OFF);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 UPDATE vi
@@ -213,13 +240,19 @@ JOIN [dbo].[Observation] o ON o.[Observation_ID] = vi.[Observation_ID]
 JOIN [dbo].[LabAnalysis] la ON la.[LabAnalysis_ID] = o.[LabAnalysis_ID]
 WHERE vi.[LabAnalysis_ID] IS NULL;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF COL_LENGTH(N'dbo.ValueImage', N'LabAnalysisKey') IS NULL
     ALTER TABLE [dbo].[ValueImage]
         ADD [LabAnalysisKey] AS (CAST(ISNULL([LabAnalysis_ID], 0) AS INT)) PERSISTED NOT NULL;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF OBJECT_ID(N'dbo.CK_ValueImage_LabIdentity', N'C') IS NULL
@@ -227,10 +260,14 @@ IF OBJECT_ID(N'dbo.CK_ValueImage_LabIdentity', N'C') IS NULL
         ([LabAnalysis_ID] IS NULL AND [AnalysisSeries_ID] IS NULL AND [Sample_ID] IS NULL)
         OR ([LabAnalysis_ID] IS NOT NULL AND [AnalysisSeries_ID] IS NOT NULL AND [Sample_ID] IS NOT NULL));
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF OBJECT_ID(N'dbo.CK_ValueImage_Sha256Length', N'C') IS NULL
     ALTER TABLE [dbo].[ValueImage]
         ADD CONSTRAINT [CK_ValueImage_Sha256Length] CHECK (DATALENGTH([ImageSha256]) = 32);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF OBJECT_ID(N'dbo.FK_ValueImage_ObservationSource', N'F') IS NULL
@@ -238,16 +275,22 @@ IF OBJECT_ID(N'dbo.FK_ValueImage_ObservationSource', N'F') IS NULL
         FOREIGN KEY ([Observation_ID], [LabAnalysisKey])
         REFERENCES [dbo].[Observation] ([Observation_ID], [LabAnalysisKey]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF OBJECT_ID(N'dbo.FK_ValueImage_LabAnalysis', N'F') IS NULL
     ALTER TABLE [dbo].[ValueImage] ADD CONSTRAINT [FK_ValueImage_LabAnalysis]
         FOREIGN KEY ([LabAnalysis_ID], [AnalysisSeries_ID], [Sample_ID])
         REFERENCES [dbo].[LabAnalysis] ([LabAnalysis_ID], [AnalysisSeries_ID], [Sample_ID]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'UQ_ValueImage_LabImage' AND object_id = OBJECT_ID(N'dbo.ValueImage'))
     CREATE UNIQUE INDEX [UQ_ValueImage_LabImage] ON [dbo].[ValueImage] ([AnalysisSeries_ID], [Sample_ID], [ImageSha256])
         WHERE [LabAnalysis_ID] IS NOT NULL AND [ImageSha256] IS NOT NULL;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF EXISTS (
@@ -261,18 +304,26 @@ BEGIN
     ALTER TABLE [dbo].[ProcessingStep] DROP COLUMN [MethodParametersHash];
 END
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF COL_LENGTH(N'dbo.ProcessingStep', N'MethodParametersHash') IS NULL
     ALTER TABLE [dbo].[ProcessingStep] ADD [MethodParametersHash] AS (CAST(HASHBYTES('SHA2_256', CAST([MethodParameters] COLLATE Latin1_General_100_BIN2_UTF8 AS VARCHAR(MAX))) AS VARBINARY(32))) PERSISTED;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_ProcessingStep_Reconstruction' AND [object_id] = OBJECT_ID(N'dbo.ProcessingStep'))
     CREATE UNIQUE INDEX [UQ_ProcessingStep_Reconstruction] ON [dbo].[ProcessingStep] ([OrgId], [MethodName], [MethodParametersHash]) WHERE [OperationKind_ID] = 8;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 -- Natural keys. Row-level security filters every session, sysadmin included:
 -- switch the policy off to check and number the rows of every organization.
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = OFF);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @untimed NVARCHAR(MAX) = (
@@ -287,8 +338,12 @@ BEGIN
     THROW 51000, @message, 1;
 END
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[ProcessingStep] ALTER COLUMN [ExecutedDateTime] DATETIME2(7) NOT NULL;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @incomplete NVARCHAR(MAX) = (
@@ -307,6 +362,8 @@ BEGIN
     THROW 51000, @message, 1;
 END
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 DECLARE @unitless NVARCHAR(MAX) = (
     SELECT STRING_AGG(CAST([Stream_ID] AS NVARCHAR(MAX)), N', ') WITHIN GROUP (ORDER BY [Stream_ID])
@@ -320,9 +377,13 @@ BEGIN
     THROW 51000, @message, 1;
 END
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE [name] = N'CK_Channel_MeasurementHasUnit')
     ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [CK_Channel_MeasurementHasUnit] CHECK ([UnitParameter_ID] IS NULL OR [Unit_ID] IS NOT NULL);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @duplicated NVARCHAR(MAX) = (
@@ -344,6 +405,8 @@ BEGIN
     THROW 51000, @message, 1;
 END
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 -- A history row recorded twice, identical in every column, is one period: keep the first.
 DELETE d FROM [dbo].[ChannelPortHistory] AS d WHERE EXISTS (
@@ -358,6 +421,8 @@ DELETE d FROM [dbo].[EquipmentLocationHistory] AS d WHERE EXISTS (
 DELETE d FROM [dbo].[EquipmentWiringHistory] AS d WHERE EXISTS (
     SELECT 1 FROM [dbo].[EquipmentWiringHistory] AS k WHERE k.[EquipmentWiringHistory_ID] < d.[EquipmentWiringHistory_ID]
     AND EXISTS (SELECT k.[Equipment_ID], k.[SignalInterface_ID], k.[SignalInterfacePort_ID], k.[ValidFrom], k.[ValidTo], k.[Note], k.[OrgId] INTERSECT SELECT d.[Equipment_ID], d.[SignalInterface_ID], d.[SignalInterfacePort_ID], d.[ValidFrom], d.[ValidTo], d.[Note], d.[OrgId]));
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @overlapping NVARCHAR(MAX) = (
@@ -385,34 +450,48 @@ BEGIN
     THROW 51000, @message, 1;
 END
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[Equipment] ALTER COLUMN [Identifier] NVARCHAR(100) NOT NULL;
 ALTER TABLE [dbo].[Site] ALTER COLUMN [Name] NVARCHAR(100) NOT NULL;
 ALTER TABLE [dbo].[EquipmentModel] ALTER COLUMN [Manufacturer] NVARCHAR(100) NOT NULL;
 ALTER TABLE [dbo].[EquipmentModel] ALTER COLUMN [EquipmentModel] NVARCHAR(100) NOT NULL;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 EXEC sp_refreshview N'dbo.vw_DeploymentCoherence';
 EXEC sp_refreshview N'dbo.vw_DeviceStatus';
 EXEC sp_refreshview N'dbo.vw_UnclassifiedEquipment';
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF COL_LENGTH(N'dbo.Laboratory', N'OrgId') IS NULL
     ALTER TABLE [dbo].[Laboratory] ADD [OrgId] INT NULL, [OwnerAccount_ID] INT NULL;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF COL_LENGTH(N'dbo.ValueBinningAxis', N'OrgId') IS NULL
     ALTER TABLE [dbo].[ValueBinningAxis] ADD [OrgId] INT NULL, [OwnerAccount_ID] INT NULL;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF COL_LENGTH(N'dbo.Watershed', N'OrgId') IS NULL
     ALTER TABLE [dbo].[Watershed] ADD [OrgId] INT NULL, [OwnerAccount_ID] INT NULL;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF COL_LENGTH(N'dbo.Procedures', N'OrgId') IS NULL
     ALTER TABLE [dbo].[Procedures] ADD
         [OrgId] INT NULL DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int),
         [OwnerAccount_ID] INT NULL DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF COL_LENGTH(N'dbo.DataAcquisitionSystem', N'OwnerAccount_ID') IS NULL
@@ -431,6 +510,8 @@ IF COL_LENGTH(N'dbo.LabPanel', N'OwnerAccount_ID') IS NULL
     ALTER TABLE [dbo].[LabPanel] ADD [OwnerAccount_ID] INT NULL
         CONSTRAINT [FK_LabPanel_OwnerAccount_ID] REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 -- An event, annotation or lab panel is owned by the login of the person who
 -- recorded, wrote or created it; the other rows stay unowned, for admins.
@@ -447,12 +528,16 @@ FROM [dbo].[LabPanel] r
 JOIN [dbo].[Membership] m ON m.[Person_ID] = r.[CreatedByPerson_ID] AND m.[Organization_ID] = r.[OrgId]
 WHERE r.[OwnerAccount_ID] IS NULL;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[DataAcquisitionSystem] ADD DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int) FOR [OwnerAccount_ID];
 ALTER TABLE [dbo].[SignalInterface] ADD DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int) FOR [OwnerAccount_ID];
 ALTER TABLE [dbo].[Event] ADD DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int) FOR [OwnerAccount_ID];
 ALTER TABLE [dbo].[Annotation] ADD DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int) FOR [OwnerAccount_ID];
 ALTER TABLE [dbo].[LabPanel] ADD DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int) FOR [OwnerAccount_ID];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 -- The organizations whose rows use each laboratory, axis and watershed. A
@@ -476,6 +561,8 @@ SELECT DISTINCT [tbl], [id], [OrgId] INTO #users FROM (
 ) AS used
 OPTION (MAXRECURSION 0);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 DECLARE @unnamed NVARCHAR(MAX) = (
     SELECT STRING_AGG(CONCAT([tbl], N' ', [id]), N', ') WITHIN GROUP (ORDER BY [tbl], [id])
@@ -490,6 +577,8 @@ BEGIN
         N'Rows without a name: ' + @unnamed + N'. Name each one, then migrate again.', 2048);
     THROW 51000, @message, 1;
 END
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 -- Each organization that uses a row gets one: the original goes to the
@@ -609,12 +698,16 @@ FROM [dbo].[HydrologicalCharacteristics] x JOIN #shed_map m ON m.[old_id] = x.[W
 
 DROP TABLE #users, #lab_map, #axis_map, #bin_map, #sheds, #shed_map;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[Laboratory] ALTER COLUMN [OrgId] INT NOT NULL;
 ALTER TABLE [dbo].[ValueBinningAxis] ALTER COLUMN [OrgId] INT NOT NULL;
 ALTER TABLE [dbo].[Watershed] ALTER COLUMN [OrgId] INT NOT NULL;
 ALTER TABLE [dbo].[Watershed] ALTER COLUMN [Name] NVARCHAR(100) NOT NULL;
 ALTER TABLE [dbo].[Procedures] ALTER COLUMN [ProcedureName] NVARCHAR(100) NOT NULL;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 ALTER TABLE [dbo].[Laboratory] ADD DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int) FOR [OrgId],
@@ -623,6 +716,8 @@ ALTER TABLE [dbo].[ValueBinningAxis] ADD DEFAULT CAST(SESSION_CONTEXT(N'OrgId') 
     DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int) FOR [OwnerAccount_ID];
 ALTER TABLE [dbo].[Watershed] ADD DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int) FOR [OrgId],
     DEFAULT CAST(SESSION_CONTEXT(N'UserId') AS int) FOR [OwnerAccount_ID];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 ALTER TABLE [dbo].[Laboratory] ADD
@@ -638,6 +733,8 @@ ALTER TABLE [dbo].[Procedures] ADD
     CONSTRAINT [FK_Procedures_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]),
     CONSTRAINT [FK_Procedures_OwnerAccount_ID] FOREIGN KEY ([OwnerAccount_ID]) REFERENCES [dbo].[UserAccount] ([UserAccount_ID]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 -- A model's procedures are linked per organization; the links that exist
 -- are shared by every organization, like the procedures they name.
@@ -646,6 +743,8 @@ ALTER TABLE [dbo].[EquipmentModelHasProcedures] ADD
     [EquipmentModelHasProcedures_ID] INT IDENTITY(1,1) NOT NULL,
     [OrgId] INT NULL;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[EquipmentModelHasProcedures] ADD
     DEFAULT CAST(SESSION_CONTEXT(N'OrgId') AS int) FOR [OrgId],
@@ -653,9 +752,13 @@ ALTER TABLE [dbo].[EquipmentModelHasProcedures] ADD
     CONSTRAINT [UQ_EquipmentModelHasProcedures_Link] UNIQUE ([OrgId], [EquipmentModel_ID], [Procedure_ID]),
     CONSTRAINT [FK_EquipmentModelHasProcedures_OrgId] FOREIGN KEY ([OrgId]) REFERENCES [dbo].[Organization] ([Organization_ID]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF COL_LENGTH(N'dbo.Equipment', N'ManualLocation') IS NULL
     ALTER TABLE [dbo].[Equipment] ADD [ManualLocation] NVARCHAR(1000) NULL;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF COL_LENGTH(N'dbo.EquipmentModel', N'ManualLocation') IS NOT NULL
@@ -666,10 +769,14 @@ BEGIN
     ALTER TABLE [dbo].[EquipmentModel] DROP COLUMN [ManualLocation];
 END
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 -- A name repeated within its scope gets " (n)" appended until no two rows
 -- share it; a row this migration renamed yields to a name someone wrote.
 IF OBJECT_ID(N'tempdb..#NumberRepeatedNames') IS NOT NULL DROP PROCEDURE #NumberRepeatedNames;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 CREATE PROCEDURE #NumberRepeatedNames
@@ -703,6 +810,8 @@ SET @renamed = @@ROWCOUNT;';
     END
 END
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 EXEC #NumberRepeatedNames N'Watershed', N'Name', N'[OrgId]', N'Watershed_ID', 100;
 EXEC #NumberRepeatedNames N'Procedures', N'ProcedureName', N'[OrgId]', N'Procedure_ID', 100;
@@ -715,8 +824,12 @@ EXEC #NumberRepeatedNames N'DataAcquisitionSystem', N'Name', N'[OrgId]', N'DataA
 EXEC #NumberRepeatedNames N'SamplingPoint', N'SamplingPoint', N'[Site_ID]', N'SamplingPoint_ID', 100;
 EXEC #NumberRepeatedNames N'LabExperiment', N'Name', N'[OrgId], [ExperimentDateTime]', N'LabExperiment_ID', 200;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 DROP PROCEDURE #NumberRepeatedNames;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 -- A row and the rows it references belong to one organization. Each
@@ -832,6 +945,8 @@ BEGIN
     THROW 51000, @message, 1;
 END
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[AnalysisSeries] DROP CONSTRAINT [FK_AnalysisSeries_Stream_ID];
 ALTER TABLE [dbo].[AnalysisSeries] DROP CONSTRAINT [FK_AnalysisSeries_SamplingPoint_ID];
@@ -932,6 +1047,8 @@ ALTER TABLE [dbo].[SignalInterfacePort] DROP CONSTRAINT [FK_SignalInterfacePort_
 ALTER TABLE [dbo].[Site] DROP CONSTRAINT [FK_Site_Watershed_ID];
 ALTER TABLE [dbo].[Watershed] DROP CONSTRAINT [FK_Watershed_ParentWatershed_ID];
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT [UQ_AnalysisSeries_Org] UNIQUE ([OrgId], [Stream_ID]);
 ALTER TABLE [dbo].[CalibrationCurve] ADD CONSTRAINT [UQ_CalibrationCurve_Org] UNIQUE ([OrgId], [CalibrationCurve_ID]);
@@ -957,6 +1074,8 @@ ALTER TABLE [dbo].[Site] ADD CONSTRAINT [UQ_Site_Org] UNIQUE ([OrgId], [Site_ID]
 ALTER TABLE [dbo].[Stream] ADD CONSTRAINT [UQ_Stream_Org] UNIQUE ([OrgId], [Stream_ID]);
 ALTER TABLE [dbo].[ValueBinningAxis] ADD CONSTRAINT [UQ_ValueBinningAxis_Org] UNIQUE ([OrgId], [ValueBinningAxis_ID]);
 ALTER TABLE [dbo].[Watershed] ADD CONSTRAINT [UQ_Watershed_Org] UNIQUE ([OrgId], [Watershed_ID]);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT [FK_AnalysisSeries_Stream_ID] FOREIGN KEY ([OrgId], [Stream_ID]) REFERENCES [dbo].[Stream] ([OrgId], [Stream_ID]);
@@ -1058,60 +1177,90 @@ ALTER TABLE [dbo].[SignalInterfacePort] ADD CONSTRAINT [FK_SignalInterfacePort_S
 ALTER TABLE [dbo].[Site] ADD CONSTRAINT [FK_Site_Watershed_ID] FOREIGN KEY ([OrgId], [Watershed_ID]) REFERENCES [dbo].[Watershed] ([OrgId], [Watershed_ID]);
 ALTER TABLE [dbo].[Watershed] ADD CONSTRAINT [FK_Watershed_ParentWatershed_ID] FOREIGN KEY ([OrgId], [ParentWatershed_ID]) REFERENCES [dbo].[Watershed] ([OrgId], [Watershed_ID]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_ProcessingStep_Run' AND [object_id] = OBJECT_ID(N'dbo.ProcessingStep'))
     CREATE UNIQUE INDEX [UQ_ProcessingStep_Run] ON [dbo].[ProcessingStep] ([OrgId], [MethodName], [MethodParametersHash], [ExecutedDateTime]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_LabExperiment_Session' AND [object_id] = OBJECT_ID(N'dbo.LabExperiment'))
     CREATE UNIQUE INDEX [UQ_LabExperiment_Session] ON [dbo].[LabExperiment] ([OrgId], [Name], [ExperimentDateTime]);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Laboratory_Name' AND [object_id] = OBJECT_ID(N'dbo.Laboratory'))
     CREATE UNIQUE INDEX [UQ_Laboratory_Name] ON [dbo].[Laboratory] ([OrgId], [Name]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Campaign_Name' AND [object_id] = OBJECT_ID(N'dbo.Campaign'))
     CREATE UNIQUE INDEX [UQ_Campaign_Name] ON [dbo].[Campaign] ([OrgId], [Name]);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_LabPanel_Name' AND [object_id] = OBJECT_ID(N'dbo.LabPanel'))
     CREATE UNIQUE INDEX [UQ_LabPanel_Name] ON [dbo].[LabPanel] ([OrgId], [Name]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_ValueBinningAxis_Name' AND [object_id] = OBJECT_ID(N'dbo.ValueBinningAxis'))
     CREATE UNIQUE INDEX [UQ_ValueBinningAxis_Name] ON [dbo].[ValueBinningAxis] ([OrgId], [Name]);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_DataAcquisitionSystem_Name' AND [object_id] = OBJECT_ID(N'dbo.DataAcquisitionSystem'))
     CREATE UNIQUE INDEX [UQ_DataAcquisitionSystem_Name] ON [dbo].[DataAcquisitionSystem] ([OrgId], [Name]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_SamplingPoint_Name' AND [object_id] = OBJECT_ID(N'dbo.SamplingPoint'))
     CREATE UNIQUE INDEX [UQ_SamplingPoint_Name] ON [dbo].[SamplingPoint] ([Site_ID], [SamplingPoint]);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Annotation_Identity' AND [object_id] = OBJECT_ID(N'dbo.Annotation'))
     CREATE UNIQUE INDEX [UQ_Annotation_Identity] ON [dbo].[Annotation] ([Stream_ID], [AnnotationKind_ID], [StartTime]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_EquipmentWiringHistory_Start' AND [object_id] = OBJECT_ID(N'dbo.EquipmentWiringHistory'))
     CREATE UNIQUE INDEX [UQ_EquipmentWiringHistory_Start] ON [dbo].[EquipmentWiringHistory] ([Equipment_ID], [ValidFrom]);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_EquipmentLocationHistory_Start' AND [object_id] = OBJECT_ID(N'dbo.EquipmentLocationHistory'))
     CREATE UNIQUE INDEX [UQ_EquipmentLocationHistory_Start] ON [dbo].[EquipmentLocationHistory] ([Equipment_ID], [ValidFrom]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_DASLocationHistory_Start' AND [object_id] = OBJECT_ID(N'dbo.DASLocationHistory'))
     CREATE UNIQUE INDEX [UQ_DASLocationHistory_Start] ON [dbo].[DASLocationHistory] ([DataAcquisitionSystem_ID], [ValidFrom]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_ChannelPortHistory_Start' AND [object_id] = OBJECT_ID(N'dbo.ChannelPortHistory'))
     CREATE UNIQUE INDEX [UQ_ChannelPortHistory_Start] ON [dbo].[ChannelPortHistory] ([Channel_ID], [ValidFrom]);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 CREATE OR ALTER TRIGGER [dbo].[EX_ChannelPortHistory_NoOverlap] ON [dbo].[ChannelPortHistory]
@@ -1125,6 +1274,8 @@ BEGIN
         THROW 51001, N'The rule "EX_ChannelPortHistory_NoOverlap" was broken: A channel has one port record at a time; its port periods do not overlap.', 1;
 END;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 CREATE OR ALTER TRIGGER [dbo].[EX_DASLocationHistory_NoOverlap] ON [dbo].[DASLocationHistory]
 AFTER INSERT, UPDATE
@@ -1136,6 +1287,8 @@ BEGIN
         WHERE (i.[ValidTo] IS NULL OR t.[ValidFrom] < i.[ValidTo]) AND (t.[ValidTo] IS NULL OR i.[ValidFrom] < t.[ValidTo]))
         THROW 51001, N'The rule "EX_DASLocationHistory_NoOverlap" was broken: A data acquisition system is at one site at a time; its location periods do not overlap.', 1;
 END;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 CREATE OR ALTER TRIGGER [dbo].[EX_EquipmentLocationHistory_NoOverlap] ON [dbo].[EquipmentLocationHistory]
@@ -1149,6 +1302,8 @@ BEGIN
         THROW 51001, N'The rule "EX_EquipmentLocationHistory_NoOverlap" was broken: A piece of equipment is at one sampling point at a time; its location periods do not overlap.', 1;
 END;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 CREATE OR ALTER TRIGGER [dbo].[EX_EquipmentWiringHistory_NoOverlap] ON [dbo].[EquipmentWiringHistory]
 AFTER INSERT, UPDATE
@@ -1161,41 +1316,61 @@ BEGIN
         THROW 51001, N'The rule "EX_EquipmentWiringHistory_NoOverlap" was broken: A piece of equipment is wired to one interface at a time; its wiring periods do not overlap.', 1;
 END;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Watershed_Name' AND [object_id] = OBJECT_ID(N'dbo.Watershed'))
     CREATE UNIQUE INDEX [UQ_Watershed_Name] ON [dbo].[Watershed] ([OrgId], [Name]);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Procedures_Name' AND [object_id] = OBJECT_ID(N'dbo.Procedures'))
     CREATE UNIQUE INDEX [UQ_Procedures_Name] ON [dbo].[Procedures] ([OrgId], [ProcedureName]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Site_Name' AND [object_id] = OBJECT_ID(N'dbo.Site'))
     CREATE UNIQUE INDEX [UQ_Site_Name] ON [dbo].[Site] ([OrgId], [Name]);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Equipment_Identifier' AND [object_id] = OBJECT_ID(N'dbo.Equipment'))
     CREATE UNIQUE INDEX [UQ_Equipment_Identifier] ON [dbo].[Equipment] ([OrgId], [Identifier]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_EquipmentModel_Name' AND [object_id] = OBJECT_ID(N'dbo.EquipmentModel'))
     CREATE UNIQUE INDEX [UQ_EquipmentModel_Name] ON [dbo].[EquipmentModel] ([Manufacturer], [EquipmentModel]);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'IX_Laboratory_OrgId' AND [object_id] = OBJECT_ID(N'dbo.Laboratory'))
     CREATE INDEX [IX_Laboratory_OrgId] ON [dbo].[Laboratory] ([OrgId]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'IX_ValueBinningAxis_OrgId' AND [object_id] = OBJECT_ID(N'dbo.ValueBinningAxis'))
     CREATE INDEX [IX_ValueBinningAxis_OrgId] ON [dbo].[ValueBinningAxis] ([OrgId]);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'IX_Watershed_OrgId' AND [object_id] = OBJECT_ID(N'dbo.Watershed'))
     CREATE INDEX [IX_Watershed_OrgId] ON [dbo].[Watershed] ([OrgId]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'IX_Procedures_OrgId' AND [object_id] = OBJECT_ID(N'dbo.Procedures'))
     CREATE INDEX [IX_Procedures_OrgId] ON [dbo].[Procedures] ([OrgId]);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 CREATE FUNCTION rls.fn_read_Procedures(@OrgId int)
@@ -1206,6 +1381,8 @@ AS RETURN
     WHERE @OrgId = CAST(SESSION_CONTEXT(N'OrgId') AS int)
        OR @OrgId IS NULL;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 CREATE FUNCTION rls.fn_read_EquipmentModelHasProcedures(@OrgId int)
 RETURNS TABLE
@@ -1214,6 +1391,8 @@ AS RETURN
     SELECT 1 AS allowed
     WHERE @OrgId = CAST(SESSION_CONTEXT(N'OrgId') AS int)
        OR @OrgId IS NULL;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 CREATE FUNCTION rls.fn_write_EquipmentModelHasProcedures(@OrgId int, @Procedure_ID INT)
@@ -1224,6 +1403,8 @@ AS RETURN
     WHERE @OrgId = CAST(SESSION_CONTEXT(N'OrgId') AS int)
       AND (@Procedure_ID IS NULL OR EXISTS (SELECT 1 FROM dbo.[Procedures] AS r WHERE r.[Procedure_ID] = @Procedure_ID AND (r.[OrgId] IS NULL OR r.[OrgId] = @OrgId)));
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 CREATE FUNCTION rls.fn_write_LabAnalysis(@OrgId int, @Procedure_ID INT)
 RETURNS TABLE
@@ -1232,6 +1413,8 @@ AS RETURN
     SELECT 1 AS allowed
     WHERE @OrgId = CAST(SESSION_CONTEXT(N'OrgId') AS int)
       AND (@Procedure_ID IS NULL OR EXISTS (SELECT 1 FROM dbo.[Procedures] AS r WHERE r.[Procedure_ID] = @Procedure_ID AND (r.[OrgId] IS NULL OR r.[OrgId] = @OrgId)));
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 CREATE FUNCTION rls.fn_ValueBinningAxis(@ValueBinningAxis_ID INT)
@@ -1243,6 +1426,8 @@ AS RETURN
     CROSS APPLY rls.fn_org(p.[OrgId])
     WHERE p.[ValueBinningAxis_ID] = @ValueBinningAxis_ID;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 CREATE FUNCTION rls.fn_Watershed(@Watershed_ID INT)
 RETURNS TABLE
@@ -1252,6 +1437,8 @@ AS RETURN
     FROM dbo.[Watershed] AS p
     CROSS APPLY rls.fn_org(p.[OrgId])
     WHERE p.[Watershed_ID] = @Watershed_ID;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 EXEC(N'ALTER SECURITY POLICY rls.OrgPolicy
@@ -1296,9 +1483,13 @@ EXEC(N'ALTER SECURITY POLICY rls.OrgPolicy
     ADD BLOCK PREDICATE rls.fn_Observation_write([Observation_ID]) ON dbo.[ValueMatrix] BEFORE UPDATE,
     ADD BLOCK PREDICATE rls.fn_Observation_write([Observation_ID]) ON dbo.[ValueVector] BEFORE UPDATE');
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 -- Rules spanning several rows: each view lists the rows that break one, and
 -- triggers refuse a write that would put a row in it.
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 CREATE OR ALTER VIEW [dbo].[vw_BinnedValuesOffAxis] AS
 SELECT
@@ -1326,6 +1517,8 @@ WHERE vb.[ValueBinningAxis_ID] IS NULL
    OR COALESCE(ca.[ValueBinningAxis_ID], sa.[ValueBinningAxis_ID]) IS NULL
    OR vb.[ValueBinningAxis_ID] <> COALESCE(ca.[ValueBinningAxis_ID], sa.[ValueBinningAxis_ID]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 CREATE OR ALTER VIEW [dbo].[vw_RedundantProcedureLinks] AS
 SELECT
@@ -1340,10 +1533,14 @@ JOIN [dbo].[EquipmentModelHasProcedures] c
  AND c.[OrgId] IS NULL
 WHERE l.[OrgId] IS NOT NULL;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 -- Row-level security filters every session, sysadmin included: switch the
 -- policy off to check the values of every organization.
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = OFF);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @off_axis NVARCHAR(MAX) = (
@@ -1358,8 +1555,12 @@ BEGIN
     THROW 51000, @message, 1;
 END
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 CREATE OR ALTER TRIGGER [dbo].[TR_ValueVector_BinnedValuesOffAxis] ON [dbo].[ValueVector]
@@ -1372,6 +1573,8 @@ BEGIN
         THROW 51001, N'The rule "vw_BinnedValuesOffAxis" was broken: A binned value''s bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).', 1;
 END;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 CREATE OR ALTER TRIGGER [dbo].[TR_ValueMatrix_BinnedValuesOffAxis] ON [dbo].[ValueMatrix]
 AFTER INSERT, UPDATE
 AS
@@ -1381,6 +1584,8 @@ BEGIN
         OR EXISTS (SELECT 1 FROM deleted AS c WHERE EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (REPEATABLEREAD) WHERE c.[Observation_ID] = v.[Observation_ID]))
         THROW 51001, N'The rule "vw_BinnedValuesOffAxis" was broken: A binned value''s bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).', 1;
 END;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 CREATE OR ALTER TRIGGER [dbo].[TR_ValueBin_BinnedValuesOffAxis] ON [dbo].[ValueBin]
 AFTER UPDATE
@@ -1392,6 +1597,8 @@ BEGIN
         THROW 51001, N'The rule "vw_BinnedValuesOffAxis" was broken: A binned value''s bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).', 1;
 END;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 CREATE OR ALTER TRIGGER [dbo].[TR_Observation_BinnedValuesOffAxis] ON [dbo].[Observation]
 AFTER UPDATE
 AS
@@ -1401,6 +1608,8 @@ BEGIN
         OR EXISTS (SELECT 1 FROM deleted AS c WHERE EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (REPEATABLEREAD) WHERE c.[Observation_ID] = v.[Observation_ID]))
         THROW 51001, N'The rule "vw_BinnedValuesOffAxis" was broken: A binned value''s bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).', 1;
 END;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 CREATE OR ALTER TRIGGER [dbo].[TR_LabAnalysis_BinnedValuesOffAxis] ON [dbo].[LabAnalysis]
 AFTER UPDATE
@@ -1412,6 +1621,8 @@ BEGIN
         THROW 51001, N'The rule "vw_BinnedValuesOffAxis" was broken: A binned value''s bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).', 1;
 END;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 CREATE OR ALTER TRIGGER [dbo].[TR_ChannelAxis_BinnedValuesOffAxis] ON [dbo].[ChannelAxis]
 AFTER UPDATE, DELETE
 AS
@@ -1421,6 +1632,8 @@ BEGIN
         OR EXISTS (SELECT 1 FROM deleted AS c WHERE EXISTS (SELECT 1 FROM [dbo].[vw_BinnedValuesOffAxis] AS v WITH (REPEATABLEREAD) WHERE c.[Channel_ID] = v.[Channel_ID]))
         THROW 51001, N'The rule "vw_BinnedValuesOffAxis" was broken: A binned value''s bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).', 1;
 END;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 CREATE OR ALTER TRIGGER [dbo].[TR_AnalysisSeriesAxis_BinnedValuesOffAxis] ON [dbo].[AnalysisSeriesAxis]
 AFTER UPDATE, DELETE
@@ -1432,6 +1645,8 @@ BEGIN
         THROW 51001, N'The rule "vw_BinnedValuesOffAxis" was broken: A binned value''s bin must lie on the axis its stream declares for that role (role 0 for a vector or a matrix row, role 1 for a matrix column).', 1;
 END;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 CREATE OR ALTER TRIGGER [dbo].[TR_EquipmentModelHasProcedures_RedundantProcedureLinks] ON [dbo].[EquipmentModelHasProcedures]
 AFTER INSERT, UPDATE
 AS
@@ -1442,6 +1657,8 @@ BEGIN
         THROW 51001, N'The rule "vw_RedundantProcedureLinks" was broken: This procedure is already linked to this equipment model for every organization.', 1;
 END;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 -- The application connects as a database user in this role. The role reads
 -- and writes rows but owns nothing, so it can neither alter a table nor turn
@@ -1449,7 +1666,11 @@ GO
 IF DATABASE_PRINCIPAL_ID(N'dateaubase_app') IS NULL
     CREATE ROLE [dateaubase_app];
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 GRANT SELECT, INSERT, UPDATE, DELETE ON SCHEMA::[dbo] TO [dateaubase_app];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 INSERT INTO [dbo].[SchemaVersion] ([Version], [Description])
@@ -1457,6 +1678,8 @@ VALUES (
     N'2.11.0',
     N'ProcessingStep FunctionInfo provenance columns and natural keys; UserAccount.TokenVersion; ValueImage digests and lab identity; UTF-8 MethodParametersHash; organization-owned laboratories, binning axes, watersheds, procedures and model-procedure links (procedures and links may be shared); references stay within one organization; the dateaubase_app role; ManualLocation moves to Equipment.'
 );
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 COMMIT TRANSACTION;

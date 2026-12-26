@@ -15,6 +15,7 @@ from app.components.import_workspace.adapter import (
     load_workbook_into_state,
     state_to_portable_recipe,
     state_to_workbook_config,
+    SubmitSummary,
     submit_built_payloads,
     ui_step_to_dag_spec,
 )
@@ -60,7 +61,7 @@ def test_action_reducer_and_drop_sync_evaluation_with_cell_edit_f47():
     state = apply_ui_action(state, {"type": "set_constant", "target_key": "batch.name", "value": "Batch 1"})
     state = apply_ui_action(state, {"type": "set_constant", "target_key": "batch.experiment_datetime", "value": "2026-03-02T10:00:00Z"})
     # F47 verbatim cell edit
-    state = apply_ui_action(state, {"type": "cell_edit", "row_idx": 1, "col": "TSS", "value": "99.5"})
+    state = apply_ui_action(state, {"type": "cell_edit", "sheet": "Sheet1", "sheet_row": 3, "part": 0, "col": "TSS", "value": "99.5"})
 
     surface, build_res, sync_diff = evaluate_workspace(state, grids={"Sheet1": raw}, lookups=_lookups())
     assert surface["accounting"]["emitted_rows"] == 2
@@ -129,11 +130,11 @@ def test_submit_and_inline_entity_creation():
 
     build = PayloadBuildResult(target_kind="lab", payloads=[{"samples": [], "measurements": []}])
     diff_new = SyncDiffResult(counts={"New": 1, "Changed": 0, "Unchanged": 0})
-    assert submit_built_payloads("lab", build, diff_new, api=fake_api) == {"submitted": 1, "skipped": 0}
+    assert submit_built_payloads("lab", build, diff_new, api=fake_api) == SubmitSummary(submitted=1)
     assert len(sent) == 1
 
     diff_unchanged = SyncDiffResult(counts={"New": 0, "Changed": 0, "Unchanged": 1})
-    assert submit_built_payloads("lab", build, diff_unchanged, api=fake_api) == {"submitted": 0, "skipped": 1}
+    assert submit_built_payloads("lab", build, diff_unchanged, api=fake_api) == SubmitSummary(skipped=1)
     assert len(sent) == 1
 
 
@@ -184,7 +185,8 @@ def test_unresolved_entities_and_user_only_filter_accounting():
     state = apply_ui_action(state, {"type": "connect", "source_col": "Point", "target_key": "sample.sampling_point_id"})
     state = apply_ui_action(state, {"type": "set_constant", "target_key": "measurement.unit_id", "value": "NoSuchUnit"})
 
-    surface, _, _ = evaluate_workspace(state, grids={"Sheet1": raw}, lookups=_lookups())
+    one_site = {**_lookups(), "Site": [{"site_id": 1, "name": "Pilot"}]}
+    surface, _, _ = evaluate_workspace(state, grids={"Sheet1": raw}, lookups=one_site)
     # Banner + header rows skipped by select_block must NOT inflate filtered_rows
     assert surface["accounting"]["input_rows"] == 2
     assert surface["accounting"]["emitted_rows"] == 1
@@ -199,6 +201,11 @@ def test_unresolved_entities_and_user_only_filter_accounting():
     assert by_raw["UnknownStation"]["can_create"] is True
     assert "NoSuchUnit" in by_raw
     assert by_raw["NoSuchUnit"]["can_create"] is False
+
+    # A new sampling point needs a site: with several, nothing says which
+    two_sites = {**one_site, "Site": [*one_site["Site"], {"site_id": 2, "name": "Plant"}]}
+    surface, _, _ = evaluate_workspace(state, grids={"Sheet1": raw}, lookups=two_sites)
+    assert not any(u["can_create"] for u in surface["unresolved_entities"])
 
     # Binding by field_key resolves the entity cleanly
     state2 = apply_ui_action(

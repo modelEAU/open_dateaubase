@@ -4,6 +4,8 @@ Zero Streamlit imports — pure Python + pandas + numpy + openpyxl + pydantic + 
 """
 
 from app.components.import_engine.builders import (
+    numbered_label,
+    strip_label_number,
     EVENT_ARC_FIELDS,
     TAGGED_ENDPOINT,
     TAGLESS_ENDPOINT,
@@ -46,6 +48,7 @@ from app.components.import_engine.sync import (
     diff_against_committed,
     fingerprint_payload_row,
     prepare_live_sheet_append,
+    missing_mapped_columns,
     run_multitab_sweep,
 )
 
@@ -85,6 +88,9 @@ __all__ = [
     "load_raw_grids",
     "prepare_live_sheet_append",
     "run_dag",
+    "missing_mapped_columns",
+    "numbered_label",
     "run_multitab_sweep",
+    "strip_label_number",
     "validate_formula",
 ]

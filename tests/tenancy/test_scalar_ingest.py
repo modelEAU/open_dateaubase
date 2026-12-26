@@ -14,14 +14,14 @@ import pytest
 
 pyodbc = pytest.importorskip("pyodbc")
 
+from api import database  # noqa: E402
 from api.v1.repositories import ingestion_repository, value_repository  # noqa: E402
 
 AMMONIUM, MG_PER_L = 11, 1
 START = datetime(2026, 3, 1, tzinfo=timezone.utc)
 
 
-@pytest.fixture
-def channel(db) -> int:
+def _new_channel(db) -> int:
     cur = db.cursor()
     tag = uuid.uuid4().hex[:6]
     stream = ingestion_repository._insert_stream(cur, ingestion_repository._STREAM_KIND_SENSOR)
@@ -37,6 +37,12 @@ def channel(db) -> int:
         "INSERT INTO dbo.Channel (Stream_ID, SignalInterface_ID, TagName, Parameter_ID, Unit_ID) VALUES (?, ?, ?, ?, ?)",
         stream, interface, f"NH4-{tag}", AMMONIUM, MG_PER_L,
     )
+    return stream
+
+
+@pytest.fixture
+def channel(db) -> int:
+    stream = _new_channel(db)
     db.commit()
     return stream
 
@@ -80,3 +86,21 @@ def test_overlapping_batch_writes_only_new_timestamps(db, channel) -> None:
     assert len(stored) == 15
     assert all(stored[START + timedelta(minutes=m)][0] == float(m) for m in range(10))
     assert all(stored[START + timedelta(minutes=m)][0] == -1.0 for m in range(10, 15))
+
+
+def test_fractions_of_a_second_are_kept(fresh_org) -> None:
+    """Through the API's own engine, whose bulk mode sends datetimes differently."""
+    stamps = [START + timedelta(microseconds=250_000 * i + 7) for i in range(8)]
+    conn = database.get_connection(fresh_org)
+    try:
+        channel = _new_channel(conn)
+        written = value_repository.insert_scalar_values(
+            conn, channel, [{"timestamp": t, "value": float(i)} for i, t in enumerate(stamps)]
+        )
+        stored = _stored(conn, channel)
+    finally:
+        conn.rollback()
+        conn.close()
+
+    assert written == len(stamps)
+    assert {t: v for t, (v, _) in stored.items()} == {t: float(i) for i, t in enumerate(stamps)}

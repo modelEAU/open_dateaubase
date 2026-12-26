@@ -103,7 +103,7 @@ def make_runner() -> tuple:
         _test = pyodbc.connect(_CONNECT_STRING, timeout=_TIMEOUT, autocommit=True)
         _test.add_output_converter(-155, _datetimeoffset_converter)
         _test.close()
-    except Exception:
+    except (pyodbc.Error, OSError):
         def _run_bq(sql: str) -> str:  # noqa: E306
             return _NO_DB
 
@@ -124,7 +124,7 @@ def make_runner() -> tuple:
             if not rows:
                 return "_No rows returned._"
             return _to_markdown_table(cols, rows)
-        except Exception as exc:
+        except (pyodbc.Error, OSError, ValueError, TypeError) as exc:
             return f"> ⚠ Query error: `{exc}`"
 
     def run_ic(sql: str) -> str:

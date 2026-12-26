@@ -165,3 +165,23 @@ def test_session_stamp_is_isolated_per_connection(pg_app, orgs):
     _site(pg_app(orgs["a"]), "a-site")
     other = pg_app()
     assert _count(other, "Site") == 0
+
+
+def test_observations_continue_past_32_bits(pg_app, pg_owner, orgs):
+    last_32_bit_id = 2_147_483_647
+    pg_owner.execute(
+        "SELECT setval(pg_get_serial_sequence('dbo.\"Observation\"', 'Observation_ID'), %s)", (last_32_bit_id,)
+    )
+    mine = pg_app(orgs["a"])
+    channel_id = _scalar_channel(mine, "past-32", [dt.datetime(2029, 1, 1)])
+    obs_id = mine.execute(
+        'INSERT INTO "dbo"."Observation" ("Channel_ID", "Timestamp", "ValueKind_ID") VALUES (%s, %s, 1) RETURNING "Observation_ID"',
+        (channel_id, dt.datetime(2030, 1, 1)),
+    ).fetchone()[0]
+    assert obs_id > last_32_bit_id
+    mine.execute('INSERT INTO "dbo"."Value" ("Observation_ID", "Value") VALUES (%s, 9.5)', (obs_id,))
+    mine.commit()
+
+    read = 'SELECT "Value" FROM "dbo"."Value" WHERE "Observation_ID" = %s'
+    assert mine.execute(read, (obs_id,)).fetchone()[0] == 9.5
+    assert pg_app(orgs["b"]).execute(read, (obs_id,)).fetchone() is None

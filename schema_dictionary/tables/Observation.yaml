@@ -33,7 +33,7 @@ table:
             AND "Observation"."Timestamp" >= d."StartDateTime" AND "Observation"."Timestamp" <= d."EndDateTime"
   columns:
     - name: Observation_ID
-      logical_type: integer
+      logical_type: biginteger
       nullable: false
       identity: true
       description: "Surrogate key; auto-assigned by the database"

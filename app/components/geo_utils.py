@@ -17,6 +17,7 @@ import json
 from typing import Any
 
 from pyproj import Geod
+from shapely.errors import ShapelyError
 from shapely.geometry import shape
 
 ALLOWED_GEOM_TYPES: frozenset[str] = frozenset({"Polygon", "MultiPolygon"})
@@ -106,7 +107,7 @@ def maybe_prefill_area(
         return False
     try:
         area = geojson_area_ha(parsed)
-    except Exception:
+    except (ValueError, TypeError, KeyError, AttributeError, ShapelyError):
         return False
     st.session_state[target_key] = round(area, 2)
     st.session_state[sentinel_key] = file_id

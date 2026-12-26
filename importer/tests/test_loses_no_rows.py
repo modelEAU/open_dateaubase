@@ -407,7 +407,7 @@ def _tsdb_file(path: Path, readings: list[tuple[str, float]]) -> Path:
     return path
 
 
-def test_a_tsdb_source_reads_ticks_as_utc_and_applies_the_conversion_factor_once(api, tmp_path):
+def test_a_tsdb_source_reads_ticks_in_the_station_timezone_and_applies_the_conversion_factor_once(api, tmp_path):
     _tsdb_file(tmp_path / "base.tsdb", [("2024-06-01T10:00:00", 5.0), ("2024-06-01T11:00:00", 7.5)])
     configuration = Config.model_validate(
         {
@@ -418,7 +418,7 @@ def test_a_tsdb_source_reads_ticks_as_utc_and_applies_the_conversion_factor_once
                     "mode": "tagless",
                     "das_name": "das",
                     "signal_interface_name": "si",
-                    "tsdb_structure": {"timezone": "America/Montreal"},
+                    "tsdb_structure": {"timezone": "Etc/GMT+5"},
                     "variables": [_variable("turbidity", tmp_path, conversion_factor=10.0)],
                 }
             ],
@@ -427,7 +427,7 @@ def test_a_tsdb_source_reads_ticks_as_utc_and_applies_the_conversion_factor_once
 
     main(configuration)
 
-    assert api.values() == {_utc("2024-06-01T10:00:00"): 50.0, _utc("2024-06-01T11:00:00"): 75.0}
+    assert api.values() == {_utc("2024-06-01T15:00:00"): 50.0, _utc("2024-06-01T16:00:00"): 75.0}
 
 
 def test_the_conversion_factor_is_applied_once_to_a_scada_source(api, tmp_path):

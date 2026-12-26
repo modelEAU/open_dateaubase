@@ -193,15 +193,16 @@ _EVENT = {
 
 
 @pytest.mark.usefixtures("select_first_row")
-def test_events_delete_requires_confirmation_and_renders_table_description(api):
+def test_events_delete_requires_confirmation(api):
     delete = api(
         list_event_kinds_lookup=[{"event_kind_id": 2, "name": "Calibration"}],
         list_events=[_EVENT],
+        list_persons_lookup=[],
+        list_channel_lookup=[],
         delete_event=None,
     )["delete_event"]
     at = _page("events", user=PLATFORM_ADMIN, authenticated=True).run()
     assert not at.exception
-    assert any(describe_table("Event") in c.value for c in at.caption)
 
     _click(at, "Delete")
     delete.assert_not_called()

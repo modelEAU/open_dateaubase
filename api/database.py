@@ -30,6 +30,7 @@ import time
 import urllib.parse
 from contextlib import contextmanager
 from collections.abc import Generator
+from datetime import datetime
 
 from typing import cast
 
@@ -133,7 +134,23 @@ def get_engine() -> Engine:
             **driver_options,
         )
         event.listen(_engine, "reset", _reset_session)
+        if platform() == "mssql":
+            event.listen(_engine, "before_cursor_execute", _keep_fractional_seconds)
     return _engine
+
+
+def _keep_fractional_seconds(_conn, cursor, _statement, parameters, _context, executemany) -> None:
+    """Send the datetimes of a bulk write as datetime2(7).
+
+    ``fast_executemany`` asks the server for each column's type. The server
+    cannot describe a temporary table, and pyodbc then sends whole seconds.
+    """
+    if not executemany or not parameters:
+        return
+    timestamp = (pyodbc.SQL_TYPE_TIMESTAMP, 27, 7)
+    sizes = [timestamp if any(isinstance(v, datetime) for v in column) else None for column in zip(*parameters)]
+    if any(sizes):
+        cursor.setinputsizes(sizes)
 
 
 def _reset_session(dbapi_conn, _record, reset_state) -> None:

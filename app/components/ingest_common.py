@@ -131,9 +131,9 @@ def parse_scalar_csv(csv_text: str) -> tuple[list[dict], list[dict]]:
                         errors.append({"row": idx, "error": f"Invalid quality code: {quality_code_str}"})
                         continue
                 valid_rows.append({"timestamp": timestamp, "value": value, "quality_code": quality_code})
-            except Exception as e:
+            except (ValueError, TypeError, IndexError) as e:
                 errors.append({"row": idx, "error": str(e)})
-    except Exception as e:
+    except (csv.Error, ValueError, TypeError) as e:
         errors.append({"row": 0, "error": f"CSV parsing error: {str(e)}"})
     return valid_rows, errors
 
@@ -179,7 +179,7 @@ def _iter_iso_csv_rows(csv_text: str) -> tuple[list[tuple[int, datetime, list[st
                 errors.append(f"Row {idx}: Invalid timestamp format: {timestamp_str}")
                 continue
             parsed.append((idx, timestamp, row))
-    except Exception as e:
+    except (csv.Error, ValueError, TypeError) as e:
         errors.append(f"CSV parsing error: {str(e)}")
     return parsed, errors
 
@@ -197,7 +197,7 @@ def parse_vector_csv(csv_text: str, expected_bins: int) -> tuple[list[dict], lis
                 values = values[:expected_bins]
                 errors.append(f"Row {idx}: Extra values truncated to {expected_bins} bins")
             observations.append({"timestamp": timestamp, "bin_values": values, "quality_code": None})
-        except Exception as e:
+        except (ValueError, TypeError, IndexError) as e:
             errors.append(f"Row {idx}: {str(e)}")
     return observations, errors
 
@@ -219,7 +219,7 @@ def parse_matrix_csv(csv_text: str, n_rows: int, n_cols: int) -> tuple[list[dict
                 errors.append(f"Row {idx}: Truncated to {expected_values} values")
             matrix = [values[i * n_cols : (i + 1) * n_cols] for i in range(n_rows)]
             observations.append({"timestamp": timestamp, "matrix": matrix, "quality_code": None})
-        except Exception as e:
+        except (ValueError, TypeError, IndexError) as e:
             errors.append(f"Row {idx}: {str(e)}")
     return observations, errors
 

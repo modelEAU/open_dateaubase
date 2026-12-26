@@ -31,7 +31,7 @@ from app.api_client import (
 )
 from app.auth import org_role
 from app.components import entity_story as story
-from app.components.moments import day
+from app.components.moments import day, moment, span
 from app.components.problems import explain
 
 
@@ -59,12 +59,13 @@ def _build_timeline(s: dict) -> list[dict]:
     for ev in s["events"]:
         name = (ev.get("kind") or "Event").lower()
         kind = "bad" if any(w in name for w in ("fail", "fault", "broke")) else ""
-        when = _short_date(ev.get("start"))
+        when = moment(ev.get("start"))
         if not ev.get("instantaneous") and ev.get("end"):
-            when += f" → {_short_date(ev['end'])}"
+            when = span(ev["start"], ev["end"])
+        by = f"by {ev['performed_by']}" if ev.get("performed_by") else ""
         items.append((_sort_key(ev.get("start")), {
             "when": when, "title": ev.get("kind") or "Event",
-            "desc": ev.get("notes") or "", "kind": kind,
+            "desc": " · ".join(filter(None, [ev.get("notes"), by])), "kind": kind,
         }))
 
     for loc in s["location_history"]:

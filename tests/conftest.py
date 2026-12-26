@@ -24,8 +24,9 @@ def _clear_streamlit_cache():
         import streamlit as st
 
         st.cache_data.clear()
-    except Exception:
-        pass
+    except (ImportError, RuntimeError):
+        yield
+        return
     yield
 
 
@@ -34,17 +35,12 @@ def _reset_auth_security_state():
     """Reset in-memory rate limits between tests."""
     try:
         from api.v1.rate_limit import auth_rate_limiter
-
-        auth_rate_limiter.reset()
-    except Exception:
-        pass
+    except ImportError:
+        yield
+        return
+    auth_rate_limiter.reset()
     yield
-    try:
-        from api.v1.rate_limit import auth_rate_limiter
-
-        auth_rate_limiter.reset()
-    except Exception:
-        pass
+    auth_rate_limiter.reset()
 
 
 @pytest.fixture(autouse=True)
@@ -64,7 +60,7 @@ def _auth_override(request):
         from api.main import app
         from api.v1.dependencies import get_current_user
         from api.v1.services.auth_service import service_principal
-    except Exception:
+    except ImportError:
         yield
         return
     token = {"service_token_id": 0, "org_id": 1, "label": "Test Admin", "created_at": None}

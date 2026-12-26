@@ -167,6 +167,13 @@ def test_events_page_renders_human_target_summary_and_formatted_timestamp():
         "start_datetime": "2026-05-01T09:00:00Z",
         "notes": "Two-point check",
     }
+    later = {
+        "event_id": 3,
+        "event_kind_name": "Cleaning",
+        "equipment_id": 4,
+        "performed_by_person_id": 6,
+        "start_datetime": "2026-05-02T09:00:00Z",
+    }
     with ExitStack() as stack:
         stack.enter_context(
             patch(
@@ -174,7 +181,13 @@ def test_events_page_renders_human_target_summary_and_formatted_timestamp():
                 return_value=[{"event_kind_id": 2, "name": "Calibration", "description": "Calib"}],
             )
         )
-        stack.enter_context(patch("app.api_client.list_events", return_value=[event_row]))
+        stack.enter_context(patch("app.api_client.list_events", return_value=[event_row, later]))
+        for lookup, rows in {
+            "list_channel_lookup": [],
+            "list_equipment_lookup": [{"equipment_id": 4, "identifier": "Turb-001"}],
+            "list_persons_lookup": [{"person_id": 6, "label": "Ada Roy"}],
+        }.items():
+            stack.enter_context(patch(f"app.api_client.{lookup}", return_value=rows))
         at = AppTest.from_file(str(PAGES / "events.py"), default_timeout=15)
         at.session_state["user"] = PLATFORM_ADMIN
         at.session_state["authenticated"] = True
@@ -182,8 +195,9 @@ def test_events_page_renders_human_target_summary_and_formatted_timestamp():
 
     assert not at.exception
     table_df = at.dataframe[0].value
-    assert table_df["Target"].iloc[0] == "Channel #7"
-    assert table_df["Start datetime"].iloc[0] == "2026-05-01 09:00 UTC"
+    assert list(table_df["Target"]) == ["Equipment: Turb-001", "Channel #7"]
+    assert list(table_df["Start datetime"]) == ["2026-05-02 09:00 UTC", "2026-05-01 09:00 UTC"]
+    assert list(table_df["Performed by"]) == ["Ada Roy", "—"]
 
 
 # ── F36: Calibration readings drift delta, equation & expander ───────────────

@@ -127,7 +127,7 @@ def resolve_fk_options(form_fields: list[dict]) -> list[dict]:
             if fn:
                 try:
                     f["options"] = normalize_options(fn())
-                except Exception:
+                except (api.APIError, LookupError, TypeError, ValueError):
                     f["options"] = []
             else:
                 f["options"] = []

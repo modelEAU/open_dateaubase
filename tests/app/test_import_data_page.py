@@ -62,6 +62,10 @@ def _run_import_page(*, campaigns=None, workbooks=None, recipes=None) -> AppTest
         patch("app.api_client.list_quality_code_lookup", return_value=[]),
         patch("app.api_client.list_event_kinds_lookup", return_value=[]),
         patch("app.api_client.list_sites_lookup", return_value=[]),
+        patch("app.api_client.list_process_units_lookup", return_value=[]),
+        patch("app.api_client.list_signal_interfaces_lookup", return_value=[]),
+        patch("app.api_client.list_das_lookup", return_value=[]),
+        patch("app.api_client.list_campaigns_lookup", return_value=[]),
     ):
         at = AppTest.from_file(PAGE, default_timeout=30)
         at.session_state["authenticated"] = True

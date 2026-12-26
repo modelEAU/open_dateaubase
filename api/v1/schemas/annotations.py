@@ -71,7 +71,7 @@ class AnnotationCreate(BaseModel):
     comment: Optional[str] = None
     campaign_id: Optional[int] = None
     event_id: Optional[int] = None
-    author_person_id: Optional[int] = None  # TODO: replace with auth context
+    author_person_id: Optional[int] = None  # Populated from auth context (caller_person_id); explicit value used only when caller has no person_id (e.g. service token)
     observation_id: Optional[int] = None  # optional point pin (one exact Observation/Replicate)
 
     @field_validator("end_time")
