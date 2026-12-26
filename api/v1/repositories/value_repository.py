@@ -500,6 +500,9 @@ def insert_scalar_values(
         f"INSERT INTO {stage} ([ts], [val], [qc]) VALUES (?, ?, ?)",
         [(_utc_naive(v["timestamp"]), v["value"], v.get("quality_code")) for v in values],
     )
+    # The server expects few rows for a channel it has no statistics on yet and
+    # loops over them; without an index each turn reads the whole stage.
+    cursor.execute(f"CREATE INDEX [IX_obs_stage_ts] ON {stage} ([ts])")
 
     # Remove any rows that already exist in Observation so the INSERT below
     # never hits the unique constraint regardless of the call pattern.
