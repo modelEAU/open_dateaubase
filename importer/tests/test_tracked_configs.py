@@ -26,6 +26,40 @@ def test_config_file_validates(path: Path):
 
 
 @pytest.mark.parametrize("path", TRACKED, ids=lambda p: str(p.relative_to(REPO_ROOT)))
+def test_config_file_uses_names_not_numeric_ids_and_emits_no_warnings(path: Path, capsys):
+    from table_import.import_script import _Run, _preflight
+
+    from .fake_api import FakeApi, _Client
+
+    cfg = read_config_from_file(str(path))
+    sources = [
+        *cfg.file_configs,
+        *cfg.tsdb_configs,
+        *cfg.scada_sql_configs,
+        *cfg.vector_file_configs,
+        *cfg.image_folder_configs,
+        *cfg.matrix_file_configs,
+    ]
+    for src in sources:
+        status_map = getattr(getattr(src, "file_structure", None), "status_map", None)
+        if status_map is not None:
+            for key, code in status_map.map.items():
+                assert code is None or isinstance(code, str), (
+                    f"{path.name}: {src.name} status_map.map[{key!r}] uses numeric id {code!r}"
+                )
+            assert status_map.default_quality_code is None or isinstance(
+                status_map.default_quality_code, str
+            ), f"{path.name}: {src.name} default_quality_code uses numeric id"
+        for variable in src.variables:
+            assert isinstance(variable.data_provenance, str), (
+                f"{path.name}: {src.name}/{variable.name} data_provenance uses numeric id"
+            )
+
+    _preflight(_Client(FakeApi()), cfg, _Run())  # type: ignore[arg-type]
+    assert "[WARNING]" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("path", TRACKED, ids=lambda p: str(p.relative_to(REPO_ROOT)))
 def test_config_file_names_a_file_reader(path: Path):
     for source in read_config_from_file(str(path)).file_configs:
         get_file_reader(source.file_reader_type or source.name)

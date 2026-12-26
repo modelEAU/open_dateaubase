@@ -27,8 +27,8 @@ uv run table-import import --config /path/to/config.yaml \
 files.  For each variable it prints the channel and the source it would load from, and warns about
 each DAS, SignalInterface, Equipment, Channel or binning axis that a real import would create, so
 a misspelled name shows up.  It stops with an error on a config the API would refuse: an unknown
-parameter, unit or `signal_port_type`, equipment wired to another interface, or a channel or
-binning axis stored with a different definition.
+parameter, unit, `data_provenance`, quality code in `status_map`, or `signal_port_type`, equipment
+wired to another interface, or a channel or binning axis stored with a different definition.
 
 #### What a run loads
 
@@ -192,7 +192,27 @@ file_configs:
 | `tag` | str | TagName used to resolve/create the Channel (tagged mode) |
 | `equipment_name` | str | Equipment Identifier (tagless mode) |
 | `signal_port_type` | str | `value` (default), `status`, `alarm`, or `uncertainty` |
+| `data_provenance` | str | Data provenance name shown in the app (default `Sensor`) |
 | `conversion_factor` | float | Multiply raw values before ingest (default 1.0) |
+
+### Status mapping (`status_map`)
+
+Text and vector sources may define `status_map` under `file_structure` to map status column values
+to quality code names shown in the app (or `null` for unflagged good data):
+
+```yaml
+status_map:
+  column: Status
+  map:
+    OK: null
+    Warning: Suspect
+  default_quality_code: Suspect   # omit or set null to skip unmapped rows
+```
+
+Provenance and quality code names are looked up against the API before anything is loaded (in both
+normal runs and `--dry-run`). An unknown name stops the run and lists the valid names. Legacy
+configs that still contain numeric IDs (`data_provenance_id: 1`, `Warning: 2`,
+`default_quality_code: 2`) continue to work with a warning showing the name to use instead.
 
 ## Example configs
 

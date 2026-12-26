@@ -10,7 +10,7 @@ from typing import Any
 import pandas as pd
 
 from table_import.clock import EPOCH
-from table_import.config import BaseVariable, StatusMap
+from table_import.config import BaseVariable
 from table_import.tables import ValueTable
 
 
@@ -18,15 +18,28 @@ class MissingFileTypeError(Exception):
     pass
 
 
+@dataclass(frozen=True)
+class ResolvedStatusMap:
+    """A StatusMap whose quality code names have been resolved to integer database IDs."""
+
+    column: str
+    map: dict[str, int | None]
+    default_quality_code: int | None = None
+
+
 def _apply_status_map(
     status_value: str,
-    status_map: StatusMap,
+    status_map: ResolvedStatusMap,
     label: str = "",
 ) -> tuple[bool, int | None]:
     """Map a status string to (keep, quality_code).
 
     Returns (True, code) if the row should be ingested, (False, None) to skip.
     """
+    if not isinstance(status_map, ResolvedStatusMap):
+        raise TypeError(
+            "status_map must be a ResolvedStatusMap (resolve quality codes against the API first)"
+        )
     if status_value in status_map.map:
         return True, status_map.map[status_value]
     if status_map.default_quality_code is not None:
@@ -43,6 +56,7 @@ class DataFile(ABC):
     file_structure: Any  # FileStructure or TsdbFileStructure
     variable: BaseVariable
     resume: datetime = EPOCH  # the last instant already loaded; settles times that fit two instants
+    status_map: ResolvedStatusMap | None = None
 
     @abstractproperty
     def raw_data(self) -> pd.DataFrame:

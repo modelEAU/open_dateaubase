@@ -51,3 +51,32 @@ def test_a_reload_period_that_ends_before_it_starts_is_refused(monkeypatch, star
         _run(monkeypatch, "--reload-from", start, "--reload-to", end)
 
     assert "earlier than --reload-to" in str(stopped.value)
+
+
+@pytest.mark.parametrize("extra_args", [(), ("--dry-run",)], ids=["normal", "dry-run"])
+def test_config_validation_error_exits_1_with_clean_stderr(monkeypatch, capsys, extra_args):
+    from table_import.api_client import ConfigValidationError
+
+    message = "src/v1: Unknown data provenance 'Snesor'. Valid names: Sensor, Laboratory."
+
+    def fail(*_args, **_kwargs):
+        raise ConfigValidationError(message)
+
+    monkeypatch.setattr(
+        cli,
+        "_read_configuration",
+        lambda args: cli.Config.model_validate({"api_config": {"api_url": "http://api.test"}}),
+    )
+    monkeypatch.setattr(cli, "import_main", fail)
+    monkeypatch.setattr(cli, "configure_logging", lambda: None)
+    monkeypatch.setattr(
+        sys, "argv", ["table_import", "import", "--config", "x.yaml", *extra_args]
+    )
+
+    with pytest.raises(SystemExit) as stopped:
+        cli.cli()
+
+    assert stopped.value.code == 1
+    err = capsys.readouterr().err
+    assert f"error: {message}" in err
+    assert "Traceback" not in err

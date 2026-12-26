@@ -44,8 +44,8 @@ file_configs:
       column: Status
       map:
         OK: null
-        Warning: 2
-      default_quality_code: 2
+        Warning: Suspect
+      default_quality_code: Suspect
   variables:
   - name: scan_tss
     parameter_name: TSS concentration
@@ -74,8 +74,8 @@ file_configs:
       column: Status
       map:
         OK: null
-        Warning: 2
-      default_quality_code: 2
+        Warning: Suspect
+      default_quality_code: Suspect
   variables:
   - name: scan_cod
     parameter_name: COD concentration
@@ -104,8 +104,8 @@ file_configs:
       column: Status
       map:
         OK: null
-        Warning: 2
-      default_quality_code: 2
+        Warning: Suspect
+      default_quality_code: Suspect
   variables:
   - name: scan_nh4n
     parameter_name: Ammonium-N concentration
@@ -134,8 +134,8 @@ file_configs:
       column: Status
       map:
         OK: null
-        Warning: 2
-      default_quality_code: 2
+        Warning: Suspect
+      default_quality_code: Suspect
   variables:
   - name: scan_temp
     parameter_name: Temperature
@@ -169,8 +169,8 @@ vector_file_configs:
       column: Status_0
       map:
         OK: null
-        Failure: 2
-      default_quality_code: 2
+        Failure: Suspect
+      default_quality_code: Suspect
   variables:
   - name: scan_absorbance
     parameter_name: Absorbance spectrum

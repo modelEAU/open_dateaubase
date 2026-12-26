@@ -5,6 +5,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from table_import.api_client import ConfigValidationError
 from table_import.clock import parse_instant
 from table_import.config import Config, named_paths
 from table_import.import_script import (
@@ -151,6 +152,10 @@ def cli() -> None:
             sys.exit(1)
     except SystemExit:
         raise  # argparse / explicit exits already carry their own code
+    except ConfigValidationError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        logger.error("configuration error: %s", exc)
+        sys.exit(1)
     except Exception:
         # Leave one structured error record (with traceback) and exit non-zero
         # so a failed scheduled run is visible in OpenObserve, not silent.

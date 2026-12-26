@@ -20,13 +20,13 @@ from table_import.clock import (
 from table_import.config import (
     BinConfig,
     ImageFolderStructure,
-    StatusMap,
     TimestampSource,
     VectorFileStructure,
 )
 from table_import.file_base import (
     DataFile as DataFile,
     MissingFileTypeError as MissingFileTypeError,
+    ResolvedStatusMap,
     _apply_status_map,
 )
 from table_import.tables import ValueTable
@@ -136,13 +136,18 @@ class RodtoxFile(TextDBFile):
             df[structure.time_column], structure.timezone, read_bound(self.filepath), self.resume
         )
 
-        # Quality codes via status_map
+        # Quality codes via resolved status_map
+        status_map = self.status_map
+        if status_map is None and structure.status_map is not None:
+            raise RuntimeError(
+                "FileStructure.status_map must be resolved against the API before reading rows"
+            )
         quality_codes: list[int | None] = []
         keep_mask: list[bool] = []
-        if structure.status_map is not None:
+        if status_map is not None:
             for _, row in df.iterrows():
-                status_val = str(row[structure.status_map.column])
-                keep, code = _apply_status_map(status_val, structure.status_map, self.filepath)
+                status_val = str(row[status_map.column])
+                keep, code = _apply_status_map(status_val, status_map, self.filepath)
                 keep_mask.append(keep)
                 quality_codes.append(code)
             df = df[keep_mask].copy()
@@ -185,13 +190,18 @@ class AnaproFile(TextDBFile):
             df[structure.time_column], structure.timezone, read_bound(self.filepath), self.resume
         )
 
-        # Quality codes via status_map
+        # Quality codes via resolved status_map
+        status_map = self.status_map
+        if status_map is None and structure.status_map is not None:
+            raise RuntimeError(
+                "FileStructure.status_map must be resolved against the API before reading rows"
+            )
         quality_codes: list[int | None] = []
         keep_mask: list[bool] = []
-        if structure.status_map is not None:
+        if status_map is not None:
             for _, row in df.iterrows():
-                status_val = str(row[structure.status_map.column])
-                keep, code = _apply_status_map(status_val, structure.status_map, self.filepath)
+                status_val = str(row[status_map.column])
+                keep, code = _apply_status_map(status_val, status_map, self.filepath)
                 keep_mask.append(keep)
                 quality_codes.append(code)
             df = df[keep_mask].copy()
@@ -295,13 +305,21 @@ class SpectroFile:
         self,
         window: Window,
         bins: list[BinConfig],
-        status_map: StatusMap | None = None,
+        status_map: ResolvedStatusMap | None = None,
     ) -> list[dict]:
         """Return the vector observations that lie in the window.
 
         Each observation: {timestamp: ISO 8601 UTC str, bin_values: list[float|None],
                            quality_code: int|None}
         """
+        if status_map is None and self.structure.status_map is not None:
+            raise RuntimeError(
+                "VectorFileStructure.status_map must be resolved against the API before reading observations"
+            )
+        if status_map is not None and not isinstance(status_map, ResolvedStatusMap):
+            raise TypeError(
+                "status_map must be a ResolvedStatusMap (resolve quality codes against the API first)"
+            )
         df, _ = self._frame()
         positions, walls = self._walls(df)
         instants = wall_clock_to_utc(
