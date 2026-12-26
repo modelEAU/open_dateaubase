@@ -13,10 +13,17 @@ SET XACT_ABORT ON;
 BEGIN TRANSACTION;
 GO
 
+-- An error rolls everything back, but some clients go on to the next batch: the
+-- check after each one stops the rest from running outside the transaction.
+
 DELETE FROM [dbo].[SchemaVersion] WHERE [Version] = N'2.11.0';
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 ALTER TABLE [dbo].[Channel] DROP CONSTRAINT [CK_Channel_MeasurementHasUnit];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 -- Rules spanning several rows are no longer kept.
@@ -34,6 +41,8 @@ DROP TRIGGER [dbo].[TR_AnalysisSeriesAxis_BinnedValuesOffAxis];
 DROP TRIGGER [dbo].[TR_EquipmentModelHasProcedures_RedundantProcedureLinks];
 DROP VIEW [dbo].[vw_BinnedValuesOffAxis];
 DROP VIEW [dbo].[vw_RedundantProcedureLinks];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 -- References lose their organization.
@@ -136,6 +145,8 @@ ALTER TABLE [dbo].[SignalInterfacePort] DROP CONSTRAINT [FK_SignalInterfacePort_
 ALTER TABLE [dbo].[Site] DROP CONSTRAINT [FK_Site_Watershed_ID];
 ALTER TABLE [dbo].[Watershed] DROP CONSTRAINT [FK_Watershed_ParentWatershed_ID];
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[AnalysisSeries] DROP CONSTRAINT [UQ_AnalysisSeries_Org];
 ALTER TABLE [dbo].[CalibrationCurve] DROP CONSTRAINT [UQ_CalibrationCurve_Org];
@@ -161,6 +172,8 @@ ALTER TABLE [dbo].[Site] DROP CONSTRAINT [UQ_Site_Org];
 ALTER TABLE [dbo].[Stream] DROP CONSTRAINT [UQ_Stream_Org];
 ALTER TABLE [dbo].[ValueBinningAxis] DROP CONSTRAINT [UQ_ValueBinningAxis_Org];
 ALTER TABLE [dbo].[Watershed] DROP CONSTRAINT [UQ_Watershed_Org];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 ALTER TABLE [dbo].[AnalysisSeries] ADD CONSTRAINT [FK_AnalysisSeries_Stream_ID] FOREIGN KEY ([Stream_ID]) REFERENCES [dbo].[Stream] ([Stream_ID]);
@@ -262,6 +275,8 @@ ALTER TABLE [dbo].[SignalInterfacePort] ADD CONSTRAINT [FK_SignalInterfacePort_S
 ALTER TABLE [dbo].[Site] ADD CONSTRAINT [FK_Site_Watershed_ID] FOREIGN KEY ([Watershed_ID]) REFERENCES [dbo].[Watershed] ([Watershed_ID]);
 ALTER TABLE [dbo].[Watershed] ADD CONSTRAINT [FK_Watershed_ParentWatershed_ID] FOREIGN KEY ([ParentWatershed_ID]) REFERENCES [dbo].[Watershed] ([Watershed_ID]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 -- The application's login keeps its role; an unused role goes.
 REVOKE SELECT, INSERT, UPDATE, DELETE ON SCHEMA::[dbo] FROM [dateaubase_app];
@@ -270,57 +285,85 @@ IF NOT EXISTS (
 )
     DROP ROLE [dateaubase_app];
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_ProcessingStep_Run' AND [object_id] = OBJECT_ID(N'dbo.ProcessingStep'))
     DROP INDEX [UQ_ProcessingStep_Run] ON [dbo].[ProcessingStep];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_LabExperiment_Session' AND [object_id] = OBJECT_ID(N'dbo.LabExperiment'))
     DROP INDEX [UQ_LabExperiment_Session] ON [dbo].[LabExperiment];
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Laboratory_Name' AND [object_id] = OBJECT_ID(N'dbo.Laboratory'))
     DROP INDEX [UQ_Laboratory_Name] ON [dbo].[Laboratory];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Campaign_Name' AND [object_id] = OBJECT_ID(N'dbo.Campaign'))
     DROP INDEX [UQ_Campaign_Name] ON [dbo].[Campaign];
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_LabPanel_Name' AND [object_id] = OBJECT_ID(N'dbo.LabPanel'))
     DROP INDEX [UQ_LabPanel_Name] ON [dbo].[LabPanel];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_ValueBinningAxis_Name' AND [object_id] = OBJECT_ID(N'dbo.ValueBinningAxis'))
     DROP INDEX [UQ_ValueBinningAxis_Name] ON [dbo].[ValueBinningAxis];
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_DataAcquisitionSystem_Name' AND [object_id] = OBJECT_ID(N'dbo.DataAcquisitionSystem'))
     DROP INDEX [UQ_DataAcquisitionSystem_Name] ON [dbo].[DataAcquisitionSystem];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_SamplingPoint_Name' AND [object_id] = OBJECT_ID(N'dbo.SamplingPoint'))
     DROP INDEX [UQ_SamplingPoint_Name] ON [dbo].[SamplingPoint];
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Annotation_Identity' AND [object_id] = OBJECT_ID(N'dbo.Annotation'))
     DROP INDEX [UQ_Annotation_Identity] ON [dbo].[Annotation];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_EquipmentWiringHistory_Start' AND [object_id] = OBJECT_ID(N'dbo.EquipmentWiringHistory'))
     DROP INDEX [UQ_EquipmentWiringHistory_Start] ON [dbo].[EquipmentWiringHistory];
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_EquipmentLocationHistory_Start' AND [object_id] = OBJECT_ID(N'dbo.EquipmentLocationHistory'))
     DROP INDEX [UQ_EquipmentLocationHistory_Start] ON [dbo].[EquipmentLocationHistory];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_DASLocationHistory_Start' AND [object_id] = OBJECT_ID(N'dbo.DASLocationHistory'))
     DROP INDEX [UQ_DASLocationHistory_Start] ON [dbo].[DASLocationHistory];
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_ChannelPortHistory_Start' AND [object_id] = OBJECT_ID(N'dbo.ChannelPortHistory'))
     DROP INDEX [UQ_ChannelPortHistory_Start] ON [dbo].[ChannelPortHistory];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 EXEC(N'ALTER SECURITY POLICY rls.OrgPolicy
@@ -365,14 +408,22 @@ EXEC(N'ALTER SECURITY POLICY rls.OrgPolicy
     DROP BLOCK PREDICATE ON dbo.[ValueMatrix] BEFORE UPDATE,
     DROP BLOCK PREDICATE ON dbo.[ValueVector] BEFORE UPDATE');
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 DROP FUNCTION IF EXISTS rls.fn_write_LabAnalysis;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DROP FUNCTION IF EXISTS rls.fn_write_EquipmentModelHasProcedures;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 DROP FUNCTION IF EXISTS rls.fn_read_EquipmentModelHasProcedures;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 -- A model's procedure is linked once again for everyone: the links of every
@@ -383,9 +434,13 @@ EXEC(N'WITH ranked AS (
 )
 DELETE FROM ranked WHERE n > 1');
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[EquipmentModelHasProcedures] DROP CONSTRAINT
     [FK_EquipmentModelHasProcedures_OrgId], [UQ_EquipmentModelHasProcedures_Link], [PK_EquipmentModelHasProcedures];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @emhp_default NVARCHAR(MAX) = (
@@ -397,21 +452,33 @@ DECLARE @emhp_default NVARCHAR(MAX) = (
 IF @emhp_default IS NOT NULL
     EXEC(@emhp_default);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[EquipmentModelHasProcedures] DROP COLUMN [EquipmentModelHasProcedures_ID], [OrgId];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 ALTER TABLE [dbo].[EquipmentModelHasProcedures] ADD
     CONSTRAINT [PK_EquipmentModelHasProcedures] PRIMARY KEY ([EquipmentModel_ID], [Procedure_ID]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 DROP FUNCTION IF EXISTS rls.fn_read_Procedures;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DROP FUNCTION IF EXISTS rls.fn_ValueBinningAxis;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 DROP FUNCTION IF EXISTS rls.fn_Watershed;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Watershed_Name' AND [object_id] = OBJECT_ID(N'dbo.Watershed'))
@@ -423,30 +490,44 @@ IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Equipment_Identifier' A
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_EquipmentModel_Name' AND [object_id] = OBJECT_ID(N'dbo.EquipmentModel'))
     DROP INDEX [UQ_EquipmentModel_Name] ON [dbo].[EquipmentModel];
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Procedures_Name' AND [object_id] = OBJECT_ID(N'dbo.Procedures'))
     DROP INDEX [UQ_Procedures_Name] ON [dbo].[Procedures];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'IX_Laboratory_OrgId' AND [object_id] = OBJECT_ID(N'dbo.Laboratory'))
     DROP INDEX [IX_Laboratory_OrgId] ON [dbo].[Laboratory];
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'IX_ValueBinningAxis_OrgId' AND [object_id] = OBJECT_ID(N'dbo.ValueBinningAxis'))
     DROP INDEX [IX_ValueBinningAxis_OrgId] ON [dbo].[ValueBinningAxis];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'IX_Watershed_OrgId' AND [object_id] = OBJECT_ID(N'dbo.Watershed'))
     DROP INDEX [IX_Watershed_OrgId] ON [dbo].[Watershed];
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'IX_Procedures_OrgId' AND [object_id] = OBJECT_ID(N'dbo.Procedures'))
     DROP INDEX [IX_Procedures_OrgId] ON [dbo].[Procedures];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 -- Row-level security filters every session, sysadmin included: switch the
 -- policy off to read every organization's equipment.
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = OFF);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF COL_LENGTH(N'dbo.Equipment', N'ManualLocation') IS NOT NULL
@@ -470,6 +551,8 @@ IF COL_LENGTH(N'dbo.Equipment', N'ManualLocation') IS NOT NULL
         ALTER TABLE [dbo].[EquipmentModel] ADD [ManualLocation] NVARCHAR(1000) NULL;
     ');
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF COL_LENGTH(N'dbo.Equipment', N'ManualLocation') IS NOT NULL
     EXEC(N'
@@ -481,12 +564,18 @@ IF COL_LENGTH(N'dbo.Equipment', N'ManualLocation') IS NOT NULL
     ) AS e ON e.[EquipmentModel_ID] = m.[EquipmentModel_ID];
     ');
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF COL_LENGTH(N'dbo.Equipment', N'ManualLocation') IS NOT NULL
     ALTER TABLE [dbo].[Equipment] DROP COLUMN [ManualLocation];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 ALTER TABLE [dbo].[Laboratory] DROP CONSTRAINT IF EXISTS [FK_Laboratory_OrgId], [FK_Laboratory_OwnerAccount_ID];
@@ -499,6 +588,8 @@ ALTER TABLE [dbo].[Event] DROP CONSTRAINT IF EXISTS [FK_Event_OwnerAccount_ID];
 ALTER TABLE [dbo].[Annotation] DROP CONSTRAINT IF EXISTS [FK_Annotation_OwnerAccount_ID];
 ALTER TABLE [dbo].[LabPanel] DROP CONSTRAINT IF EXISTS [FK_LabPanel_OwnerAccount_ID];
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 DECLARE @sql NVARCHAR(MAX) = N'';
 SELECT @sql += N'ALTER TABLE [dbo].' + QUOTENAME(OBJECT_NAME(dc.[parent_object_id])) + N' DROP CONSTRAINT ' + QUOTENAME(dc.[name]) + N';'
@@ -509,6 +600,8 @@ WHERE (OBJECT_NAME(dc.[parent_object_id]) IN (N'Laboratory', N'ValueBinningAxis'
    OR (OBJECT_NAME(dc.[parent_object_id]) IN (N'DataAcquisitionSystem', N'SignalInterface', N'Event', N'Annotation', N'LabPanel')
        AND c.[name] = N'OwnerAccount_ID');
 EXEC (@sql);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 ALTER TABLE [dbo].[Laboratory] DROP COLUMN IF EXISTS [OrgId], [OwnerAccount_ID];
@@ -521,6 +614,8 @@ ALTER TABLE [dbo].[Event] DROP COLUMN IF EXISTS [OwnerAccount_ID];
 ALTER TABLE [dbo].[Annotation] DROP COLUMN IF EXISTS [OwnerAccount_ID];
 ALTER TABLE [dbo].[LabPanel] DROP COLUMN IF EXISTS [OwnerAccount_ID];
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[Watershed] ALTER COLUMN [Name] NVARCHAR(100) NULL;
 ALTER TABLE [dbo].[Procedures] ALTER COLUMN [ProcedureName] NVARCHAR(100) NULL;
@@ -529,13 +624,19 @@ ALTER TABLE [dbo].[Site] ALTER COLUMN [Name] NVARCHAR(100) NULL;
 ALTER TABLE [dbo].[EquipmentModel] ALTER COLUMN [Manufacturer] NVARCHAR(100) NULL;
 ALTER TABLE [dbo].[EquipmentModel] ALTER COLUMN [EquipmentModel] NVARCHAR(100) NULL;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 EXEC sp_refreshview N'dbo.vw_DeploymentCoherence';
 EXEC sp_refreshview N'dbo.vw_DeviceStatus';
 EXEC sp_refreshview N'dbo.vw_UnclassifiedEquipment';
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[ProcessingStep] ALTER COLUMN [ExecutedDateTime] DATETIME2(7) NULL;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF EXISTS (
@@ -549,57 +650,85 @@ BEGIN
     ALTER TABLE [dbo].[ProcessingStep] DROP COLUMN [MethodParametersHash];
 END
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF COL_LENGTH(N'dbo.ProcessingStep', N'MethodParametersHash') IS NULL
     ALTER TABLE [dbo].[ProcessingStep] ADD [MethodParametersHash] AS (CAST(HASHBYTES('SHA2_256', [MethodParameters]) AS VARBINARY(32))) PERSISTED;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_ProcessingStep_Reconstruction' AND [object_id] = OBJECT_ID(N'dbo.ProcessingStep'))
     CREATE UNIQUE INDEX [UQ_ProcessingStep_Reconstruction] ON [dbo].[ProcessingStep] ([OrgId], [MethodName], [MethodParametersHash]) WHERE [OperationKind_ID] = 8;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'UQ_ValueImage_LabImage' AND object_id = OBJECT_ID(N'dbo.ValueImage'))
     DROP INDEX [UQ_ValueImage_LabImage] ON [dbo].[ValueImage];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF OBJECT_ID(N'dbo.FK_ValueImage_LabAnalysis', N'F') IS NOT NULL
     ALTER TABLE [dbo].[ValueImage] DROP CONSTRAINT [FK_ValueImage_LabAnalysis];
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF OBJECT_ID(N'dbo.FK_ValueImage_ObservationSource', N'F') IS NOT NULL
     ALTER TABLE [dbo].[ValueImage] DROP CONSTRAINT [FK_ValueImage_ObservationSource];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF OBJECT_ID(N'dbo.CK_ValueImage_Sha256Length', N'C') IS NOT NULL
     ALTER TABLE [dbo].[ValueImage] DROP CONSTRAINT [CK_ValueImage_Sha256Length];
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF OBJECT_ID(N'dbo.CK_ValueImage_LabIdentity', N'C') IS NOT NULL
     ALTER TABLE [dbo].[ValueImage] DROP CONSTRAINT [CK_ValueImage_LabIdentity];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF COL_LENGTH(N'dbo.ValueImage', N'LabAnalysisKey') IS NOT NULL
     ALTER TABLE [dbo].[ValueImage] DROP COLUMN [LabAnalysisKey];
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF COL_LENGTH(N'dbo.ValueImage', N'ImageSha256') IS NOT NULL
     ALTER TABLE [dbo].[ValueImage] DROP COLUMN [ImageSha256], [LabAnalysis_ID], [AnalysisSeries_ID], [Sample_ID];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF OBJECT_ID(N'dbo.UQ_LabAnalysis_SeriesSample', N'UQ') IS NOT NULL
     ALTER TABLE [dbo].[LabAnalysis] DROP CONSTRAINT [UQ_LabAnalysis_SeriesSample];
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF OBJECT_ID(N'dbo.UQ_Observation_LabAnalysisKey', N'UQ') IS NOT NULL
     ALTER TABLE [dbo].[Observation] DROP CONSTRAINT [UQ_Observation_LabAnalysisKey];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF COL_LENGTH(N'dbo.Observation', N'LabAnalysisKey') IS NOT NULL
     ALTER TABLE [dbo].[Observation] DROP COLUMN [LabAnalysisKey];
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF OBJECT_ID(N'dbo.CK_UserAccount_TokenVersion', N'C') IS NOT NULL
     ALTER TABLE [dbo].[UserAccount] DROP CONSTRAINT [CK_UserAccount_TokenVersion];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @df NVARCHAR(200);
@@ -608,25 +737,37 @@ JOIN sys.columns c ON c.default_object_id = dc.object_id AND c.object_id = dc.pa
 WHERE dc.parent_object_id = OBJECT_ID('dbo.UserAccount') AND c.name = 'TokenVersion';
 IF @df IS NOT NULL EXEC('ALTER TABLE [dbo].[UserAccount] DROP CONSTRAINT [' + @df + ']');
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF COL_LENGTH(N'dbo.UserAccount', N'TokenVersion') IS NOT NULL
     ALTER TABLE [dbo].[UserAccount] DROP COLUMN [TokenVersion];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF COL_LENGTH(N'dbo.ProcessingStep', N'OutputSuffix') IS NOT NULL
     ALTER TABLE [dbo].[ProcessingStep] DROP COLUMN [OutputSuffix];
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF COL_LENGTH(N'dbo.ProcessingStep', N'RequiresCalibration') IS NOT NULL
     ALTER TABLE [dbo].[ProcessingStep] DROP COLUMN [RequiresCalibration];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF COL_LENGTH(N'dbo.ProcessingStep', N'MethodReference') IS NOT NULL
     ALTER TABLE [dbo].[ProcessingStep] DROP COLUMN [MethodReference];
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF COL_LENGTH(N'dbo.ProcessingStep', N'MethodAuthor') IS NOT NULL
     ALTER TABLE [dbo].[ProcessingStep] DROP COLUMN [MethodAuthor];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 COMMIT TRANSACTION;

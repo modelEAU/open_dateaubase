@@ -13,10 +13,17 @@ SET XACT_ABORT ON;
 BEGIN TRANSACTION;
 GO
 
+-- An error rolls everything back, but some clients go on to the next batch: the
+-- check after each one stops the rest from running outside the transaction.
+
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = OFF);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DELETE FROM [dbo].[SchemaVersion] WHERE [Version] = N'2.10.0';
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 -- =============================================================================
@@ -65,6 +72,8 @@ FROM channel_wiring cw
 LEFT JOIN [dbo].[Equipment] e ON e.[Equipment_ID] = cw.EquipmentID
 WHERE cw.rn = 1;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 CREATE OR ALTER VIEW [dbo].[vw_ChannelStatus] AS
 SELECT
@@ -92,6 +101,8 @@ LEFT JOIN [dbo].[Equipment] e ON e.[Equipment_ID] = ewh.[Equipment_ID]
 WHERE role.[Name] = N'Status'
   AND statusC.[ParentChannel_ID] IS NOT NULL;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 CREATE OR ALTER VIEW [dbo].[vw_DeviceStatus] AS
 SELECT
@@ -114,6 +125,8 @@ JOIN [dbo].[EquipmentWiringHistory] ewh
       AND ewh.[ValidTo] IS NULL
 JOIN [dbo].[Equipment]    e       ON e.[Equipment_ID]     = ewh.[Equipment_ID]
 WHERE role.[Name] = N'Status';
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 -- =============================================================================
@@ -188,6 +201,8 @@ IF COL_LENGTH('dbo.AnalysisSeries', 'StreamKind_ID') IS NOT NULL
 IF COL_LENGTH('dbo.Channel', 'StreamKind_ID') IS NOT NULL
     ALTER TABLE [dbo].[Channel] DROP COLUMN [StreamKind_ID];
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 -- =============================================================================
 -- 5. Restore original timestamp column DEFAULT constraints (DAT-08 rollback)
@@ -225,6 +240,8 @@ WHERE dc.parent_object_id = OBJECT_ID(N'dbo.LabPanel') AND c.name = N'CreatedAt'
 IF @df_lp IS NOT NULL EXEC(N'ALTER TABLE [dbo].[LabPanel] DROP CONSTRAINT [' + @df_lp + N']');
 ALTER TABLE [dbo].[LabPanel] ADD DEFAULT (GETUTCDATE()) FOR [CreatedAt];
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 -- =============================================================================
 -- 4. Restore v2.9.0 unique constraints and indexes (DAT-04 rollback)
@@ -254,6 +271,8 @@ IF EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UQ_Channel_SignalStream' A
     DROP INDEX [UQ_Channel_SignalStream] ON [dbo].[Channel];
 CREATE UNIQUE INDEX [UQ_Channel_SignalStream] ON [dbo].[Channel] ([SignalInterface_ID], [TagName], [Parameter_ID], [DataProvenanceKind_ID]) WHERE [ProducedByStep_ID] IS NULL;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 -- =============================================================================
 -- 3. Restore v2.9.0 Unit values (DAT-05 rollback)
@@ -264,6 +283,8 @@ UPDATE [dbo].[Unit] SET [QUDT_IRI] = N'https://qudt.org/vocab/unit/ABSORBANCE_UN
 UPDATE [dbo].[Unit] SET [SI_Multiplier] = 0.000277778 WHERE [Unit_ID] = 12 AND [Unit] = N'm³/h';
 UPDATE [dbo].[Unit] SET [UnitVector] = N'3,0,-1,0,0,0,0', [SI_Multiplier] = 0.000277778 WHERE [Unit_ID] = 14 AND [Unit] = N'Nm³/h';
 UPDATE [dbo].[Unit] SET [SI_Multiplier] = 0.000277778 WHERE [Unit_ID] = 16 AND [Unit] = N'm/h';
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 -- =============================================================================
@@ -302,12 +323,16 @@ UPDATE [dbo].[Parameter] SET [Ontology_IRI] = NULL
 ';
 END
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF COL_LENGTH(N'dbo.Parameter', N'Ontology_IRI') IS NOT NULL
    AND COL_LENGTH(N'dbo.Parameter', N'ENVO_IRI') IS NULL
 BEGIN
     EXEC sp_rename N'dbo.Parameter.Ontology_IRI', N'ENVO_IRI', N'COLUMN';
 END
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 -- =============================================================================
@@ -316,6 +341,8 @@ GO
 
 IF COL_LENGTH(N'dbo.Person', N'Role') IS NULL
     ALTER TABLE [dbo].[Person] ADD [Role] NVARCHAR(255) NULL;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF COL_LENGTH(N'dbo.Person', N'PersonRole_ID') IS NOT NULL
@@ -330,6 +357,8 @@ BEGIN
     ';
 END
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF OBJECT_ID(N'dbo.FK_Person_PersonRole_ID', N'F') IS NOT NULL
     ALTER TABLE [dbo].[Person] DROP CONSTRAINT [FK_Person_PersonRole_ID];
@@ -338,8 +367,12 @@ IF COL_LENGTH(N'dbo.Person', N'PersonRole_ID') IS NOT NULL
 IF OBJECT_ID(N'dbo.PersonRole', N'U') IS NOT NULL
     DROP TABLE [dbo].[PersonRole];
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 COMMIT TRANSACTION;

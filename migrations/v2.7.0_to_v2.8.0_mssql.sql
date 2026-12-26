@@ -65,6 +65,9 @@ SET XACT_ABORT ON;
 BEGIN TRANSACTION;
 GO
 
+-- An error rolls everything back, but some clients go on to the next batch: the
+-- check after each one stops the rest from running outside the transaction.
+
 CREATE TABLE [dbo].[CalibrationCurve] (
     [CalibrationCurve_ID] INT IDENTITY(1,1) NOT NULL,
     [Event_ID] INT NOT NULL,
@@ -127,6 +130,8 @@ ALTER TABLE [dbo].[AnalysisSeries] ALTER COLUMN [SamplingPoint_ID] INT NULL;
 ALTER TABLE [dbo].[Sample] ADD [HasSamplingPoint] AS (CAST(CASE WHEN [SamplingPoint_ID] IS NULL THEN 0 ELSE 1 END AS BIT)) PERSISTED NOT NULL;
 
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 CREATE UNIQUE INDEX [UQ_LabExperiment_Event] ON [dbo].[LabExperiment] ([Event_ID]) WHERE [Event_ID] IS NOT NULL;
 
@@ -150,11 +155,17 @@ CREATE INDEX [IX_CalibrationReading_OrgId] ON [dbo].[CalibrationReading] ([OrgId
 
 ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [UQ_Sample_Identity] UNIQUE ([SamplingPoint_ID], [SampleDateTimeStart], [SampleKind_ID], [Replicate], [ParentSample_ID], [Identifier]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [CK_Sample_KindOrSamplingPoint] CHECK ([SamplingPoint_ID] IS NOT NULL OR [SampleKind_ID] IS NOT NULL);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 INSERT INTO [dbo].[SampleKindSamplingPoint] ([SampleKind_ID], [HasSamplingPoint]) VALUES (1, 1), (2, 0), (3, 0), (4, 0), (5, 0), (5, 1);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [FK_Sample_SampleKindSamplingPoint] FOREIGN KEY ([SampleKind_ID], [HasSamplingPoint]) REFERENCES [dbo].[SampleKindSamplingPoint] ([SampleKind_ID], [HasSamplingPoint]);
@@ -162,6 +173,8 @@ ALTER TABLE [dbo].[Sample] ADD CONSTRAINT [FK_Sample_SampleKindSamplingPoint] FO
 ALTER TABLE [dbo].[SampleKindSamplingPoint] ADD CONSTRAINT [FK_SampleKindSamplingPoint_SampleKind_ID] FOREIGN KEY ([SampleKind_ID]) REFERENCES [dbo].[SampleKind] ([SampleKind_ID]);
 
 ALTER TABLE [dbo].[LabExperiment] ADD CONSTRAINT [FK_LabExperiment_Event_ID] FOREIGN KEY ([Event_ID]) REFERENCES [dbo].[Event] ([Event_ID]);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 ALTER TABLE [dbo].[LabAnalysis] ADD CONSTRAINT [FK_LabAnalysis_Equipment_ID] FOREIGN KEY ([Equipment_ID]) REFERENCES [dbo].[Equipment] ([Equipment_ID]);
@@ -214,6 +227,8 @@ SELECT v.[EventKind_ID], v.[Name], v.[Description] FROM (VALUES
 WHERE NOT EXISTS (SELECT 1 FROM [dbo].[EventKind] e WHERE e.[EventKind_ID] = v.[EventKind_ID]);
 SET IDENTITY_INSERT [dbo].[EventKind] OFF;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 EXEC(N'ALTER SECURITY POLICY rls.OrgPolicy
     ADD FILTER PREDICATE rls.fn_org([OrgId]) ON dbo.[CalibrationCurve],
@@ -226,8 +241,12 @@ EXEC(N'ALTER SECURITY POLICY rls.OrgPolicy
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[CalibrationReading] AFTER INSERT,
     ADD BLOCK PREDICATE rls.fn_org([OrgId]) ON dbo.[CalibrationReading] AFTER UPDATE');
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 INSERT INTO [dbo].[SchemaVersion] ([Version], [Description]) VALUES (N'2.8.0', N'Calibration and validation: calibration readings and curves on events; standards and in situ measurements without a sampling point; lab analyses linked to equipment and lab experiments to events; reconstructed series identified by their recipe. A channel''s parent is only the value channel a sub-signal accompanies. EventKind gains WeatherEvent and Failure. Each login is linked to its person in every organization it belongs to.');
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 -- ----------------------------------------------------------------------------
@@ -241,6 +260,8 @@ GO
 -- every organization) and back on at its end.
 -- ----------------------------------------------------------------------------
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = OFF);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF EXISTS (
@@ -264,6 +285,8 @@ BEGIN
     SET NOEXEC ON;
 END
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 INSERT INTO [dbo].[ProcessingLineage] ([ProcessingStep_ID], [Stream_ID], [OrgId])
 SELECT c.[ProducedByStep_ID], c.[ParentChannel_ID], c.[OrgId]
@@ -279,8 +302,12 @@ GROUP BY c.[ProducedByStep_ID], c.[ParentChannel_ID], c.[OrgId];
 UPDATE [dbo].[Channel] SET [ParentChannel_ID] = NULL
 WHERE [ProducedByStep_ID] IS NOT NULL AND [ParentChannel_ID] IS NOT NULL;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[Channel] ADD [ParentChannelKind_ID] AS (CAST(CASE WHEN [ParentChannel_ID] IS NULL THEN NULL ELSE 1 END AS INT)) PERSISTED;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 ALTER TABLE [dbo].[Channel] DROP CONSTRAINT [FK_Channel_ParentChannel_ID];
@@ -289,11 +316,17 @@ ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [UQ_Channel_ParentTarget] UNIQUE ([St
 
 ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [CK_Channel_ParentIsSubSignal] CHECK ([ParentChannel_ID] IS NULL OR ([ChannelKind_ID] <> 1 AND [ProducedByStep_ID] IS NULL AND [SignalInterface_ID] IS NOT NULL));
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [FK_Channel_ParentChannel] FOREIGN KEY ([ParentChannel_ID], [SignalInterface_ID], [ParentChannelKind_ID]) REFERENCES [dbo].[Channel] ([Stream_ID], [SignalInterface_ID], [ChannelKind_ID]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 -- ----------------------------------------------------------------------------
@@ -306,6 +339,8 @@ GO
 -- ----------------------------------------------------------------------------
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = OFF);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF EXISTS (SELECT 1 FROM [dbo].[Channel] WHERE [SignalInterface_ID] IS NULL AND [ProducedByStep_ID] IS NULL)
 BEGIN
@@ -313,6 +348,8 @@ BEGIN
     RAISERROR('Channels exist that are neither on a signal interface nor produced by a processing step; v2.8.0 requires one or the other. Give them a signal interface or delete them, then migrate again. Nothing was changed.', 16, 1);
     SET NOEXEC ON;
 END
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 IF EXISTS (
@@ -325,6 +362,8 @@ BEGIN
     SET NOEXEC ON;
 END
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF EXISTS (
     SELECT 1 FROM [dbo].[ProcessingLineage]
@@ -336,18 +375,28 @@ BEGIN
     SET NOEXEC ON;
 END
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 DROP INDEX [UQ_Channel_SignalStream] ON [dbo].[Channel];
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 ALTER TABLE [dbo].[Channel] ALTER COLUMN [TagName] NVARCHAR(200) NULL;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 UPDATE [dbo].[Channel] SET [TagName] = NULL WHERE [ProducedByStep_ID] IS NOT NULL;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 EXEC sp_refreshview N'dbo.vw_ChannelResolved';
 EXEC sp_refreshview N'dbo.vw_UnlinkedChannels';
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 ALTER TABLE [dbo].[Channel] ADD CONSTRAINT [CK_Channel_HasOrigin] CHECK ([SignalInterface_ID] IS NOT NULL OR [ProducedByStep_ID] IS NOT NULL);
@@ -356,8 +405,12 @@ CREATE UNIQUE INDEX [UQ_Channel_SignalStream] ON [dbo].[Channel] ([SignalInterfa
 CREATE UNIQUE INDEX [UQ_Channel_StepOutput] ON [dbo].[Channel] ([ProducedByStep_ID], [Parameter_ID], [ChannelKind_ID]) WHERE [ProducedByStep_ID] IS NOT NULL;
 ALTER TABLE [dbo].[ProcessingLineage] ADD CONSTRAINT [UQ_ProcessingLineage_StepStream] UNIQUE ([ProcessingStep_ID], [Stream_ID]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 -- ============================================================================
@@ -373,6 +426,8 @@ GO
 -- ============================================================================
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = OFF);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF EXISTS (SELECT 1 FROM [dbo].[Person] WHERE [Email] IS NOT NULL GROUP BY [OrgId], [Email] HAVING COUNT(*) > 1)
 BEGIN
@@ -386,10 +441,14 @@ BEGIN
     SET NOEXEC ON;
 END
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[UserAccount] ADD [FirstName] NVARCHAR(255) NULL, [LastName] NVARCHAR(100) NULL;
 
 ALTER TABLE [dbo].[Person] ALTER COLUMN [Email] NVARCHAR(255) NULL;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 UPDATE ua SET [FirstName] = p.[FirstName], [LastName] = p.[LastName]
@@ -404,6 +463,8 @@ WHERE NULLIF(LTRIM(RTRIM(p.[FirstName])), N'') IS NOT NULL
       WHERE m2.[UserAccount_ID] = ua.[UserAccount_ID]
   ) = 1;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 IF EXISTS (SELECT 1 FROM [dbo].[UserAccount] WHERE [FirstName] IS NULL OR [LastName] IS NULL)
 BEGIN
@@ -414,6 +475,8 @@ BEGIN
     RAISERROR('These accounts have no first and last name to take from a person: %s. Give exactly one person in each account''s organizations the account''s e-mail address, a first name and a last name, then migrate again. Nothing was changed.', 16, 1, @unnamed);
     SET NOEXEC ON;
 END
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 ALTER TABLE [dbo].[UserAccount] ALTER COLUMN [FirstName] NVARCHAR(255) NOT NULL;
@@ -427,6 +490,8 @@ ALTER TABLE [dbo].[Person] ADD CONSTRAINT [UQ_Person_Person_Org] UNIQUE ([Person
 CREATE UNIQUE INDEX [UQ_Person_Org_Email] ON [dbo].[Person] ([OrgId], [Email]) WHERE [Email] IS NOT NULL;
 
 ALTER TABLE [dbo].[Membership] ADD [Person_ID] INT NULL;
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 INSERT INTO [dbo].[Person] ([FirstName], [LastName], [Email], [IsActive], [OrgId])
@@ -442,6 +507,8 @@ FROM [dbo].[Membership] m
 JOIN [dbo].[UserAccount] ua ON ua.[UserAccount_ID] = m.[UserAccount_ID]
 JOIN [dbo].[Person] p ON p.[OrgId] = m.[Organization_ID] AND p.[Email] = ua.[Email];
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[Membership] ALTER COLUMN [Person_ID] INT NOT NULL;
 
@@ -449,8 +516,12 @@ ALTER TABLE [dbo].[Membership] ADD CONSTRAINT [UQ_Membership_Person] UNIQUE ([Pe
 
 ALTER TABLE [dbo].[Membership] ADD CONSTRAINT [FK_Membership_Person_Org] FOREIGN KEY ([Person_ID], [Organization_ID]) REFERENCES [dbo].[Person] ([Person_ID], [OrgId]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 COMMIT TRANSACTION;

@@ -25,7 +25,12 @@ SET XACT_ABORT ON;
 BEGIN TRANSACTION;
 GO
 
+-- An error rolls everything back, but some clients go on to the next batch: the
+-- check after each one stops the rest from running outside the transaction.
+
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = OFF);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 DECLARE @rows NVARCHAR(MAX);
@@ -47,19 +52,31 @@ BEGIN
     THROW 51000, @message, 1;
 END;
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 ALTER TABLE [dbo].[ProcessUnit] ADD CONSTRAINT [UQ_ProcessUnit_Site] UNIQUE ([ProcessUnit_ID], [Site_ID]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 ALTER TABLE [dbo].[ProcessUnit] ADD CONSTRAINT [FK_ProcessUnit_ParentSite] FOREIGN KEY ([Parent_ID], [Site_ID]) REFERENCES [dbo].[ProcessUnit] ([ProcessUnit_ID], [Site_ID]);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 ALTER TABLE [dbo].[SamplingPoint] ADD CONSTRAINT [FK_SamplingPoint_ProcessUnitSite] FOREIGN KEY ([ProcessUnit_ID], [Site_ID]) REFERENCES [dbo].[ProcessUnit] ([ProcessUnit_ID], [Site_ID]);
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON);
 GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
+GO
 
 INSERT INTO [dbo].[SchemaVersion] ([Version], [Description])
 VALUES (N'2.12.0', N'A sampling point''s process unit, and a process unit''s parent, are at the same site as the row that names them.');
+GO
+IF @@TRANCOUNT = 0 SET NOEXEC ON;
 GO
 
 COMMIT TRANSACTION;
