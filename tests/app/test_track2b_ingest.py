@@ -101,6 +101,14 @@ def _lab_stack(extra_patches: dict | None = None) -> ExitStack:
             {"sample_id": 5, "label": "Sample #5", "sampling_point_id": 2}
         ],
         f"{MOD}.list_laboratories_lookup": [{"laboratory_id": 3, "name": "Main lab"}],
+        f"{MOD}.list_procedures_lookup": [],
+        f"{MOD}.list_lab_panel_sessions": {
+            "lab_panel_id": 1,
+            "total": 0,
+            "limit": 10,
+            "offset": 0,
+            "sessions": [],
+        },
         f"{MOD}.list_sampling_points_lookup": _LAB_SP,
         f"{MOD}.list_campaigns_lookup": _LAB_CAMPAIGNS,
         f"{MOD}.list_parameters_lookup": _LAB_PARAMS,

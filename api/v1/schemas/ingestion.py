@@ -203,6 +203,7 @@ class LabPanelResponse(BaseModel):
     default_sample_kind_id: int | None = None
     default_sample_material_kind_id: int | None = None
     series_count: int
+    last_entered_at: UtcDatetimeOut | None = None
 
 
 class LabPanelDetailResponse(BaseModel):
@@ -215,7 +216,83 @@ class LabPanelDetailResponse(BaseModel):
     default_sample_equipment_id: int | None = None
     default_sample_kind_id: int | None = None
     default_sample_material_kind_id: int | None = None
+    last_entered_at: UtcDatetimeOut | None = None
     series: list[AnalysisSeriesLookupItem]
+
+
+class LabSessionResultItem(BaseModel):
+    """One analytical result recorded within a lab session sample."""
+
+    lab_analysis_id: int
+    analysis_series_id: int
+    series_name: str
+    parameter_id: int
+    parameter_name: str
+    unit_id: int
+    unit_symbol: str
+    value_kind_id: int
+    replicate: int
+    value: float | None = None
+    value_summary: str | None = None
+    image_count: int = 0
+    quality_code_id: int | None = None
+    quality_code_name: str | None = None
+    laboratory_id: int | None = None
+    laboratory_name: str | None = None
+    procedure_id: int | None = None
+    procedure_name: str | None = None
+    analyst_person_id: int | None = None
+    analyst_name: str | None = None
+    equipment_id: int | None = None
+    equipment_name: str | None = None
+    analysis_datetime: UtcDatetimeOut
+    notes: str | None = None
+
+
+class LabSessionSampleItem(BaseModel):
+    """One physical sample and its results within a lab session."""
+
+    sample_id: int
+    sampling_point_id: int | None = None
+    sampling_point_name: str | None = None
+    identifier: str | None = None
+    description: str | None = None
+    sample_datetime_start: UtcDatetimeOut
+    sample_datetime_end: UtcDatetimeOut | None = None
+    sample_kind_id: int | None = None
+    sample_kind_name: str | None = None
+    sample_material_kind_id: int | None = None
+    sample_material_kind_name: str | None = None
+    sample_collection_kind_id: int | None = None
+    sample_collection_kind_name: str | None = None
+    sample_equipment_id: int | None = None
+    sample_equipment_name: str | None = None
+    results: list[LabSessionResultItem] = []
+
+
+class LabSessionHistoryItem(BaseModel):
+    """One recorded session of a lab panel, with its campaign, samples, and values."""
+
+    lab_experiment_id: int
+    lab_panel_id: int
+    name: str
+    experiment_datetime: UtcDatetimeOut
+    campaign_id: int | None = None
+    campaign_name: str | None = None
+    created_by_person_id: int | None = None
+    created_by_name: str | None = None
+    description: str | None = None
+    samples: list[LabSessionSampleItem] = []
+
+
+class LabPanelSessionsResponse(BaseModel):
+    """Paginated history of sessions recorded for one lab panel."""
+
+    lab_panel_id: int
+    total: int
+    limit: int
+    offset: int
+    sessions: list[LabSessionHistoryItem]
 
 
 class SampleCreateResponse(BaseModel):

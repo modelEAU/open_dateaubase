@@ -426,6 +426,19 @@ class LabResource(_Resource):
     def get_panel(self, template_id: int) -> dict[str, Any]:
         return self._request("GET", f"/ingest/lab/templates/{template_id}")
 
+    def list_panel_sessions(
+        self,
+        template_id: int,
+        *,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        return self._request(
+            "GET",
+            f"/ingest/lab/templates/{template_id}/sessions",
+            params={"limit": limit, "offset": offset},
+        )
+
     def create_panel(self, data: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/ingest/lab/templates", json=data)
 

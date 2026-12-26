@@ -112,6 +112,7 @@ _QUALITY_CODES = [
 _LOOKUP_SPECS = [
     (f"{MOD}.list_samples_lookup", _SAMPLES),
     (f"{MOD}.list_laboratories_lookup", _LABS),
+    (f"{MOD}.list_procedures_lookup", []),
     (f"{MOD}.list_sampling_points_lookup", _SP),
     (f"{MOD}.list_campaigns_lookup", _CAMPAIGNS),
     (f"{MOD}.list_parameters_lookup", _PARAMETERS),
@@ -141,6 +142,10 @@ _MUTATION_SPECS = [
             "default_sample_kind_id": None,
             "default_sample_material_kind_id": None,
         },
+    ),
+    (
+        f"{MOD}.list_lab_panel_sessions",
+        {"lab_panel_id": 1, "total": 0, "limit": 10, "offset": 0, "sessions": []},
     ),
     (f"{MOD}.get_lab_experiment_series", [_GRID_SERIES_ITEM]),
 ]
