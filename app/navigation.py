@@ -48,6 +48,7 @@ SIDEBAR: dict[str, tuple[PageDef, ...]] = {
         CAMPAIGN_REPORT,
         CAMPAIGN_DATA,
         EQUIPMENT_REPORT,
+        PageDef("sensor_calibrations.py", "Last Calibrations", ":material/event_available:"),
         PageDef("data_health.py", "Data Health", ":material/monitor_heart:"),
     ),
     "Set up": (
