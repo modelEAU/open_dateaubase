@@ -29,13 +29,6 @@ INSERT INTO dbo.CampaignChannel (Campaign_ID, Channel_ID) VALUES (1, 1);
 """
 
 
-def _build(scratch_db, scripts):  # noqa: F811
-    conn = scratch_db()
-    for script in scripts:
-        _run(conn, script)
-    return conn
-
-
 def _has_version(conn) -> bool:
     return (
         conn.cursor()
@@ -46,7 +39,7 @@ def _has_version(conn) -> bool:
 
 
 def test_migration_and_rollback_round_trip(scratch_db):  # noqa: F811
-    old = _build(scratch_db, V2120)
+    old = scratch_db(V2120)
     _run(old, SEED_ORG_AND_CAMPAIGN)
     before_schema, before_counts = _schema(old), _counts(old, 1)
 
@@ -60,7 +53,7 @@ def test_migration_and_rollback_round_trip(scratch_db):  # noqa: F811
         .fetchone()[0]
         == 0
     )
-    assert _schema(old) == _schema(_build(scratch_db, V2130))
+    assert _schema(old) == _schema(scratch_db(V2130))
 
     assert [tuple(r) for r in old.cursor().execute(
         "SELECT Campaign_ID, Stream_ID FROM dbo.CampaignStream ORDER BY Stream_ID"

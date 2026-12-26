@@ -1,8 +1,12 @@
 """Shared pytest configuration and fixtures for open_dateaubase tests."""
 
-import pytest
+import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
+
+import pytest
 
 # Add project paths to sys.path so imports work consistently
 project_root = Path(__file__).parent.parent
@@ -143,6 +147,23 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers", "no_auth_override: do not bypass API auth in this test"
     )
+    if not hasattr(config, "workerinput"):  # pytest-xdist workers inherit the variable
+        os.environ["SCRATCH_DATABASES_RUN_DIR"] = tempfile.mkdtemp(prefix="scratch_databases_")
+
+
+def pytest_unconfigure(config):
+    """Clean up what the workers of this run shared (see tests/scratch_databases.py)."""
+    if hasattr(config, "workerinput"):
+        return
+    run_dir = Path(os.environ["SCRATCH_DATABASES_RUN_DIR"])
+    try:
+        if any(run_dir.glob("*.json")):
+            from api import database
+            from tests.scratch_databases import connection_string, delete_backups
+
+            delete_backups(connection_string(database._build_odbc_str(), "master"))
+    finally:
+        shutil.rmtree(run_dir, ignore_errors=True)
 
 
 def pytest_collection_modifyitems(items):

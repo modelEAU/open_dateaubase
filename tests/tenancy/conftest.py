@@ -7,10 +7,12 @@ directory skips when the database is unreachable.
 from __future__ import annotations
 
 import re
+import shutil
 import socket
 import urllib.parse
 import uuid
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -24,6 +26,7 @@ from api.dialect import Connection  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.pool import NullPool  # noqa: E402
 from tests.demo_install import load_demo_install  # noqa: E402
+from tests.scratch_databases import connection_string, create_copy, drop, run_dir  # noqa: E402
 from tests.tenancy.test_migration import _run  # noqa: E402
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -96,46 +99,53 @@ def pytest_collection_modifyitems(items):
             item.add_marker(pytest.mark.tenancy)
 
 
-@pytest.fixture(scope="session")
-def scratch_tenancy_db(tmp_path_factory) -> Iterator[str]:
-    """Session-scoped scratch database (current schema version) holding the demo organization."""
-    master_str = _ensure_mssql_reachable()
-    scratch_name = assert_safe_test_db(f"scratch_tenancy_{uuid.uuid4().hex[:8]}")
+def _use_install(db_name: str, uploads: Path) -> None:
+    """Point the API at an install: its database, and the folder holding its uploads."""
+    _dispose_api_engine()
+    settings.db_name, settings.upload_dir = db_name, str(uploads / "images")
 
-    master = pyodbc.connect(master_str, autocommit=True)
-    created = False
-    original_db_name, original_upload_dir = settings.db_name, settings.upload_dir
-    try:
-        master.execute(f"CREATE DATABASE [{scratch_name}]")
-        created = True
-        scratch_conn_str = re.sub(
-            r"DATABASE=[^;]*;", f"DATABASE={scratch_name};", master_str, flags=re.IGNORECASE
-        )
-        assert_safe_test_db(_extract_db_name(scratch_conn_str))
-        conn = pyodbc.connect(scratch_conn_str, autocommit=True)
+
+@contextmanager
+def demo_install(name: str, uploads: Path) -> Iterator[str]:
+    """The API running on its own copy of an install (current schema version) holding the demo data."""
+    master_str = _ensure_mssql_reachable()
+    assert_safe_test_db(name)
+    original = settings.db_name, settings.upload_dir
+    shared_uploads = run_dir() / "demo_uploads"
+
+    def prepare(template: str) -> None:
+        conn = pyodbc.connect(connection_string(master_str, template), autocommit=True)
         try:
             for script in _SCHEMA_SCRIPTS:
                 _run(conn, script)
         finally:
             conn.close()
-
-        _dispose_api_engine()
-        settings.db_name = scratch_name
-        settings.upload_dir = str(tmp_path_factory.mktemp("uploads") / "images")
-        assert_safe_test_db(settings.db_name)
-        live_conn_str = database._build_odbc_str()
-        assert_safe_test_db(_extract_db_name(live_conn_str))
+        _use_install(assert_safe_test_db(template), shared_uploads)
         load_demo_install()
-        yield live_conn_str
+        _dispose_api_engine()
+
+    try:
+        create_copy(master_str, name, "demo", prepare)
+        shutil.copytree(shared_uploads, uploads, dirs_exist_ok=True)
+        _use_install(name, uploads)
+        yield database._build_odbc_str()
     finally:
         _dispose_api_engine()
-        settings.db_name, settings.upload_dir = original_db_name, original_upload_dir
-        try:
-            if created:
-                master.execute(f"ALTER DATABASE [{scratch_name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE")
-                master.execute(f"DROP DATABASE [{scratch_name}]")
-        finally:
-            master.close()
+        settings.db_name, settings.upload_dir = original
+        drop(master_str, name)
+
+
+@pytest.fixture(scope="session")
+def master_odbc_str() -> str:
+    """Connection string of the server's master database; skips when there is no server."""
+    return _ensure_mssql_reachable()
+
+
+@pytest.fixture(scope="session")
+def scratch_tenancy_db(tmp_path_factory) -> Iterator[str]:
+    """Session-scoped scratch database (current schema version) holding the demo organization."""
+    with demo_install(f"scratch_tenancy_{uuid.uuid4().hex[:8]}", tmp_path_factory.mktemp("uploads")) as conn_str:
+        yield conn_str
 
 
 @pytest.fixture(scope="session")
@@ -206,16 +216,11 @@ def fresh_org(odbc_str):
 def db(odbc_str):
     """A scratch database holding the current schema version, one organization and one site."""
     assert_safe_test_db(_extract_db_name(odbc_str))
+    master_str = connection_string(odbc_str, "master")
     name = assert_safe_test_db(f"records_{uuid.uuid4().hex[:8]}")
-    master = pyodbc.connect(re.sub(r"DATABASE=[^;]*;", "DATABASE=master;", odbc_str), autocommit=True)
-    created = False
-    engine = None
-    conn = None
-    try:
-        master.execute(f"CREATE DATABASE [{name}]")
-        created = True
-        db_str = re.sub(r"DATABASE=[^;]*;", f"DATABASE={name};", odbc_str)
-        raw = pyodbc.connect(db_str, autocommit=True)
+
+    def prepare(template: str) -> None:
+        raw = pyodbc.connect(connection_string(master_str, template), autocommit=True)
         try:
             for script in _SCHEMA_SCRIPTS:
                 _run(raw, script)
@@ -226,8 +231,14 @@ def db(odbc_str):
             )
         finally:
             raw.close()
+
+    engine = None
+    conn = None
+    try:
+        create_copy(master_str, name, "one organization and one site", prepare)
         engine = create_engine(
-            "mssql+pyodbc:///?odbc_connect=" + urllib.parse.quote_plus(db_str), poolclass=NullPool
+            "mssql+pyodbc:///?odbc_connect=" + urllib.parse.quote_plus(connection_string(odbc_str, name)),
+            poolclass=NullPool,
         )
         conn = Connection(engine.connect(), "mssql")
         conn.execute("EXEC sp_set_session_context N'OrgId', 1")
@@ -238,12 +249,7 @@ def db(odbc_str):
             conn.close()
         if engine is not None:
             engine.dispose()
-        try:
-            if created:
-                master.execute(f"ALTER DATABASE [{name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE")
-                master.execute(f"DROP DATABASE [{name}]")
-        finally:
-            master.close()
+        drop(master_str, name)
 
 
 def add_login(raw, user_id: int, org_id: int, role: str, first_name: str, last_name: str, email: str) -> int:
