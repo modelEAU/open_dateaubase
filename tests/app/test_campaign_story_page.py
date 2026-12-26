@@ -7,6 +7,7 @@ into its report sections without error and surfaces the key facts.
 
 from __future__ import annotations
 
+import json
 from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -425,3 +426,11 @@ def test_guest_campaign_report_empty_state_has_no_member_hint():
     infos = " ".join(i.value for i in at.info)
     assert "No campaigns to show." in infos
     assert "Campaigns page" not in infos
+
+
+@pytest.mark.parametrize(("second_lat", "fitted"), [(45.4502, False), (46.1, True)])
+def test_map_keeps_the_surroundings_of_a_single_plant(second_lat, fitted):
+    first = _OVERVIEW["sampling_points"][0]
+    at = _run({**_OVERVIEW, "sampling_points": [first, {**first, "id": 2, "lat": second_lat}]})
+    zoom = json.loads(at.get("deck_gl_json_chart")[0].proto.json)["initialViewState"]["zoom"]
+    assert (zoom != 14) is fitted
