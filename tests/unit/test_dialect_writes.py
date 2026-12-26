@@ -28,6 +28,7 @@ def _sent(platform: str, method: str, *args: Any, **kwargs: Any) -> tuple[list[s
         return cursor
 
     conn.execute = text_sent  # type: ignore[method-assign]
+    conn._column_types = lambda table, columns: ", ".join(f"[{c}] int" for c in columns)  # type: ignore[method-assign]
     cursor.execute = text_sent  # type: ignore[method-assign]
     cursor._run_core = lambda stmt: built.append(stmt) or cursor  # type: ignore[method-assign]
     getattr(cursor, method)(*args, **kwargs)
@@ -39,19 +40,19 @@ def _statement(platform: str, method: str, *args: Any, **kwargs: Any) -> tuple[s
     return _sent(platform, method, *args, **kwargs)[1]
 
 
-def _returned_via_session_table(table: str, columns: str) -> list[str]:
-    return [
-        "DROP TABLE IF EXISTS [#returned]",
-        f"SELECT TOP 0 {columns} INTO [#returned] FROM [dbo].[{table}] UNION ALL SELECT TOP 0 {columns} FROM [dbo].[{table}]",
-        f"SELECT {columns} FROM [#returned]",
-    ]
+def _one_batch(write: str, columns: list[str]) -> str:
+    names = ", ".join(f"[{c}]" for c in columns)
+    types = ", ".join(f"[{c}] int" for c in columns)
+    return f"SET NOCOUNT ON; DECLARE @returned TABLE ({types}); {write}; SELECT {names} FROM @returned"
 
 
 def test_insert_returning_uses_output_into_on_sql_server_and_returning_on_postgres():
     texts, (mssql, params) = _sent("mssql", "insert", "Site", {"Name": "A"}, returning=["Site_ID"])
-    assert mssql == "INSERT INTO [dbo].[Site] ([Name]) OUTPUT inserted.[Site_ID] INTO [#returned] VALUES (?)"
+    assert mssql == _one_batch(
+        "INSERT INTO [dbo].[Site] ([Name]) OUTPUT inserted.[Site_ID] INTO @returned VALUES (?)", ["Site_ID"]
+    )
     assert list(params.values()) == ["A"]
-    assert texts == _returned_via_session_table("Site", "[Site_ID]")
+    assert texts == []
 
     pg, _ = _statement("postgres", "insert", "Site", {"Name": "A"}, returning=["Site_ID"])
     assert pg == 'INSERT INTO "dbo"."Site" ("Name") VALUES (%(Name)s) RETURNING "dbo"."Site"."Site_ID"'
@@ -99,9 +100,25 @@ def test_update_matches_none_with_is_null_and_appends_the_condition_translated()
 
 def test_delete_returning_on_sql_server_reads_the_deleted_row():
     texts, (sql, params) = _sent("mssql", "delete", "Site", {"Site_ID": 4}, returning=["Name"])
-    assert sql == "DELETE FROM [dbo].[Site] OUTPUT deleted.[Name] INTO [#returned] WHERE [dbo].[Site].[Site_ID] = ?"
+    assert sql == _one_batch(
+        "DELETE FROM [dbo].[Site] OUTPUT deleted.[Name] INTO @returned WHERE [dbo].[Site].[Site_ID] = ?", ["Name"]
+    )
     assert list(params.values()) == [4]
-    assert texts == _returned_via_session_table("Site", "[Name]")
+    assert texts == []
+
+
+def test_a_write_without_parameters_still_runs_in_a_scope_of_its_own():
+    """Row counts are switched off for the batch only, not for the rest of the session."""
+    conn = Connection.__new__(Connection)
+    conn.platform = "mssql"
+    conn._column_types = lambda table, columns: "[Site_ID] int"  # type: ignore[method-assign]
+    cursor = Cursor(conn)
+    sent: list[tuple] = []
+    cursor.execute = lambda *args: sent.append(args) or cursor  # type: ignore[method-assign]
+    cursor.insert("Site", {"CreatedAt": NOW_UTC}, returning=["Site_ID"])
+    [(call, batch)] = sent
+    assert call == "EXEC sp_executesql ?"
+    assert batch.startswith("SET NOCOUNT ON;")
 
 
 def test_a_write_without_returning_sends_only_itself():

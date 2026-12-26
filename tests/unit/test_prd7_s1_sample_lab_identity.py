@@ -180,7 +180,7 @@ class _FakeCursor(CoreWrites):
             )
             key = (parameter_id, sampling_point_id, value_kind_id, lab)
             self._row = self.series.get(key)
-        elif flat.startswith("INSERT INTO [dbo].[Stream]"):
+        elif "INSERT INTO [dbo].[Stream]" in flat:
             self._next_stream += 1
             self._row = (self._next_stream,)
         elif flat.startswith("INSERT INTO [dbo].[AnalysisSeries]"):
