@@ -73,10 +73,9 @@ class Explore:
         self.page.wait_for_function(expression, timeout=10_000)
 
     def idle(self) -> None:
-        """Wait until the script has stopped running."""
-        self.page.wait_for_timeout(250)
+        """Wait until the script has stopped running and the browser has painted."""
         self.page.wait_for_selector("[data-testid=stApp][data-test-script-state=notRunning]", timeout=60_000)
-        self.page.wait_for_timeout(100)
+        self.page.evaluate("() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))")
 
     def drag(self, x0: int, x1: int, y: int) -> None:
         mouse = self.page.mouse
@@ -143,6 +142,11 @@ def test_the_graph_fills_the_window(explore):
     assert explore.share() >= 0.75
     assert explore.js(FITS), "the page scrolls"
     explore.click("Hide panel")
+    expect(explore.dock).to_have_count(0)
+    explore.until(
+        "(() => { const r = __explore.ws.el.getBoundingClientRect();"
+        " return (r.width * r.height) / innerWidth / innerHeight >= 0.90 })()"
+    )
     assert explore.share() >= 0.90
     assert explore.js(FITS), "the page scrolls"
 
@@ -176,6 +180,7 @@ def test_colours_stay_and_data_goes_when_a_stream_is_removed(explore):
     before = explore.js(colours)
     explore.click("Options for TSS", exact=False)
     explore.click("Remove")
+    explore.until("__explore.ws.all.length === 2 && __explore.series.size === 2")
     before.pop("ch:1")
     assert explore.js(colours) == before
     assert sorted(explore.js("[...__explore.series.keys()]")) == ["ch:2", "ch:3"]
@@ -186,6 +191,7 @@ def test_a_stream_can_be_moved_to_another_plot(explore):
     assert explore.js("__explore.ws.panes.length") == 3
     explore.click("Options for Flow", exact=False)
     explore.choose("Move to", "With TSS")
+    explore.until("__explore.ws.panes.length === 2")
     assert explore.js("__explore.ws.panes.map((p) => p.series.map((s) => s.key).join())") == ["ch:1,ch:2", "ch:3"]
 
 
@@ -193,9 +199,11 @@ def test_a_hidden_stream_comes_back_without_being_sent_again(explore):
     explore.open(on="1,2", points=20000)
     explore.click("Options for Flow", exact=False)
     explore.click("Hide")
+    explore.until("__explore.ws.all.length === 1")
     assert explore.js("__explore.ws.all.map((s) => s.key)") == ["ch:1"]
     explore.received.clear()
     explore.click("Show")
+    explore.until("__explore.ws.all.length === 2 && __explore.ws.all.every((s) => s.state === 'ok')")
     assert explore.js("__explore.ws.all.map((s) => s.state)") == ["ok", "ok"]
     assert max(explore.received) < 60_000, "its readings are 70 kB"
 
@@ -213,7 +221,7 @@ def test_the_wheel_zooms_around_the_pointer(explore):
     explore.page.mouse.move(box + x, explore.middle(0))
     explore.page.mouse.wheel(0, -400)
     explore.until(f"__explore.ws.view[1] - __explore.ws.view[0] < {(b - a) * 0.9}")
-    explore.page.wait_for_timeout(400)
+    explore.until(f"Math.abs(__explore.ws.x({under}) - {x}) <= 2")
     assert explore.js(f"__explore.ws.x({under})") == pytest.approx(x, abs=2)
 
 
@@ -251,17 +259,17 @@ def test_the_form_always_holds_the_period_on_the_graph(explore):
       const text = (t) => { const d = new Date(t * 1000);
         return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}` };
       const dock = document.querySelector('.st-key-dock');
+      const s = __explore?.ws?.sel;
+      if (!dock || !s) return false;
       const held = dock.innerText + [...dock.querySelectorAll('input')].map((i) => i.value).join(' ');
-      const s = __explore.ws.sel;
       return [text(s.a), text(s.b)].every((t) => held.replaceAll('/', '-').includes(t)) })()"""
     explore.page.get_by_text("Change quality code").click()
-    explore.idle()
-    assert explore.js(same)
+    explore.until(same)
     explore.click("Hide panel")
+    expect(explore.dock).to_have_count(0)
     explore.drag(500, 640, explore.middle(0))
     explore.click("Show panel")
-    explore.idle()
-    assert explore.js(same), "a period drawn while the panel was closed"
+    explore.until(same)
     explore.tool("clear")
     expect(explore.page.get_by_text("Choose a period")).to_be_visible()
 
@@ -340,11 +348,10 @@ def test_a_note_is_read_in_one_action_from_the_graph_or_the_list(explore):
     expect(explore.dock.get_by_text("Recorded by")).to_be_visible()
     first = explore.js("__explore.ws.active")
     explore.click("Next")
-    assert explore.js("__explore.ws.active") != first
+    explore.until(f"__explore.ws.active !== {first!r}")
     explore.click("Streams", "radio")
     explore.page.locator(".st-key-notes button").last.click()
-    explore.idle()
-    assert explore.js("__explore.ws.active") is not None
+    explore.until("__explore.ws.active !== null")
 
 
 def test_no_note_is_dropped_silently_when_they_crowd(explore):
@@ -353,7 +360,7 @@ def test_no_note_is_dropped_silently_when_they_crowd(explore):
     counted = "__explore.ws.more.reduce((sum, m) => sum + m.n, 0)"
     assert explore.js(f"{drawn} + {counted}") == 60
     explore.click("Show 20 more")
-    assert explore.page.locator(".st-key-notes [class*=st-key-note_] button").count() == 60
+    expect(explore.page.locator(".st-key-notes [class*=st-key-note_] button")).to_have_count(60)
 
 
 # --- time ---------------------------------------------------------------------
@@ -363,11 +370,12 @@ def test_any_period_in_one_action(explore):
     explore.open(on="1", points=20000)
     explore.received.clear()
     explore.click("7 d")
+    explore.until(f"Math.abs(({VIEW}[1] - {VIEW}[0]) - {7 * 86400}) < {7 * 86400 * 0.01}")
     assert explore.js(f"{VIEW}[1] - {VIEW}[0]") == pytest.approx(7 * 86400, rel=0.01)
     assert explore.received == [], "a period already loaded needs no trip to the server"
     expect(explore.page.get_by_role("button", name="7 d")).to_have_attribute("aria-pressed", "true")
     explore.js("__explore.ws.zoom(0.5, 700)")
-    assert explore.page.locator("[data-days][aria-pressed=true]").count() == 0
+    expect(explore.page.locator("[data-days][aria-pressed=true]")).to_have_count(0)
 
 
 # --- keyboard -----------------------------------------------------------------
@@ -387,7 +395,7 @@ def test_the_whole_job_by_keyboard(explore):
     explore.js("__explore.ws.el.focus()")
     for key in ["ArrowRight", *["Shift+ArrowRight"] * 3]:
         page.keyboard.press(key)
-    page.wait_for_timeout(500)
+    explore.until("__explore.ws.sel !== null && __explore.ws.sel.b > __explore.ws.sel.a")
     page.keyboard.press("a")
     page.wait_for_function("document.activeElement.closest('.st-key-kindbox')")
     explore.idle()
