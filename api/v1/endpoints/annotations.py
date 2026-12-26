@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
 from api.database import get_db
-from ..dependencies import PLATFORM_ADMIN_ONLY, get_current_user, owner_or_admin
+from ..dependencies import PLATFORM_ADMIN_ONLY, caller_person_id, get_current_user, owner_or_admin
 from ..repositories import annotation_repository
 from ..schemas.common import UtcDatetime
 from ..schemas.annotations import (
@@ -70,10 +70,13 @@ def list_annotations_for_timeseries(
 def create_annotation(
     channel_id: int,
     body: AnnotationCreate,
+    person_id: int | None = Depends(caller_person_id),
     conn=Depends(get_db, scope="function"),
 ):
     """Create a new annotation on a time series."""
-    return annotation_service.create_annotation(conn, channel_id, body)
+    return annotation_service.create_annotation(
+        conn, channel_id, body, author_person_id=person_id
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -114,10 +117,13 @@ def list_annotations_for_series(
 def create_annotation_for_series(
     series_id: int,
     body: AnnotationCreate,
+    person_id: int | None = Depends(caller_person_id),
     conn=Depends(get_db, scope="function"),
 ):
     """Create a new annotation on a lab AnalysisSeries."""
-    return annotation_service.create_annotation_for_series(conn, series_id, body)
+    return annotation_service.create_annotation_for_series(
+        conn, series_id, body, author_person_id=person_id
+    )
 
 
 # ---------------------------------------------------------------------------

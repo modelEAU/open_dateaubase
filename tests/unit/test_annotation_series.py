@@ -700,3 +700,30 @@ class TestAnnotationUpdateSchema:
         expose observation_id (changing the pin would require re-running
         _assert_pin_in_anchor against the stored anchor)."""
         assert "observation_id" not in AnnotationUpdate.model_fields
+
+
+class TestAnnotationAuthorContext:
+    def test_authenticated_caller_person_id_takes_precedence_over_body(self, monkeypatch):
+        """Auth context person_id overrides body.author_person_id; service tokens fall back to body."""
+        captured: list[int | None] = []
+        monkeypatch.setattr(svc.channel_repository, "get_channel_by_id", lambda conn, cid: {"channel_id": cid})
+        monkeypatch.setattr(svc.ingestion_repository, "get_analysis_series_by_id", lambda conn, sid: {"analysis_series_id": sid})
+        monkeypatch.setattr(
+            svc.annotation_repository,
+            "get_annotation_kind_by_name",
+            lambda conn, name: {"annotation_kind_id": 1, "annotation_type_name": name, "color": "#000"},
+        )
+
+        def _fake_create(conn, **kwargs):
+            captured.append(kwargs["author_person_id"])
+            return {"annotation_id": 1, "created_datetime": FROM}
+
+        monkeypatch.setattr(svc.annotation_repository, "create_annotation", _fake_create)
+
+        body = AnnotationCreate(annotation_type="Fault", start_time=FROM, author_person_id=99)
+        svc.create_annotation(MagicMock(), 42, body, author_person_id=7)
+        svc.create_annotation(MagicMock(), 42, body, author_person_id=None)
+        svc.create_annotation_for_series(MagicMock(), 8, body, author_person_id=7)
+        svc.create_annotation_for_series(MagicMock(), 8, body, author_person_id=None)
+
+        assert captured == [7, 99, 7, 99]
