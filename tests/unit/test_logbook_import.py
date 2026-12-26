@@ -97,6 +97,7 @@ ROW3 = ["2025-03-17", "09:00", "Cleaning", "R250", "ajout"]
 
 def _import(api: FakeApi, state: dict[str, Any], *rows: list[Any]):
     _, built, diff = _run(state, *rows)
+    assert built is not None
     summary = submit_built_payloads("event", built, diff, api=api)
     state["committed_ledger"].update(summary.ledger_updates)
     return summary
