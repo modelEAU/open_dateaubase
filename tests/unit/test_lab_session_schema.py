@@ -94,13 +94,14 @@ def test_two_pictures_of_one_experiment_get_two_files(uploads):
     assert (uploads / second).read_bytes() == b"two"
 
 
-def test_a_stored_picture_is_never_overwritten(uploads):
-    path = _store(10, b"recorded")
+def test_a_stored_picture_is_kept_when_its_analysis_id_is_used_again(uploads):
+    """Ids repeat after a database reset or restore; the files are still there."""
+    first = _store(10, b"recorded")
+    second = _store(10, b"other")
 
-    with pytest.raises(FileExistsError):
-        _store(10, b"other")
-
-    assert (uploads / path).read_bytes() == b"recorded"
+    assert first != second
+    assert (uploads / first).read_bytes() == b"recorded"
+    assert (uploads / second).read_bytes() == b"other"
 
 
 def test_a_write_that_fails_leaves_no_partial_file(uploads, monkeypatch):
