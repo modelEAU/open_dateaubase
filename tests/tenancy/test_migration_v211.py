@@ -25,13 +25,6 @@ INSERT INTO dbo.ProcessingStep (Name, MethodName, MethodParameters, OperationKin
 """
 
 
-def _build(scratch_db, scripts):  # noqa: F811
-    conn = scratch_db()
-    for script in scripts:
-        _run(conn, script)
-    return conn
-
-
 def _hashes(conn) -> list:
     cur = conn.cursor()
     cur.execute("EXEC sp_set_session_context N'OrgId', 1")
@@ -46,13 +39,13 @@ def _hash_definition(conn) -> str:
 
 
 def test_parameters_hash_becomes_utf8_and_rolls_back(scratch_db):  # noqa: F811
-    old = _build(scratch_db, V2100)
+    old = scratch_db(V2100)
     _run(old, STEPS)
     before_schema, before_counts = _schema(old), _counts(old, 1)
     assert _hashes(old) == [hashlib.sha256(PARAMETERS.encode("utf-16-le")).digest(), None]
 
     _run(old, FORWARD)
-    fresh = _build(scratch_db, V2110)
+    fresh = scratch_db(V2110)
     assert _hashes(old) == [hashlib.sha256(PARAMETERS.encode("utf-8")).digest(), None]
     assert _hash_definition(old) == _hash_definition(fresh)
     assert _schema(old) == _schema(fresh)
@@ -71,7 +64,7 @@ def _version(conn) -> str:
 
 
 def test_a_step_without_an_execution_time_stops_the_migration(scratch_db):  # noqa: F811
-    old = _build(scratch_db, V2100)
+    old = scratch_db(V2100)
     _run(old, STEPS + "INSERT INTO dbo.ProcessingStep (Name) VALUES (N'untimed');")
     before = _schema(old)
 
@@ -83,7 +76,7 @@ def test_a_step_without_an_execution_time_stops_the_migration(scratch_db):  # no
 
 
 def test_names_that_break_a_new_key_are_numbered(scratch_db):  # noqa: F811
-    old = _build(scratch_db, V2100)
+    old = scratch_db(V2100)
     _run(
         old,
         STEPS
@@ -137,7 +130,7 @@ def _all_rows(conn, sql: str) -> list[tuple]:
 
 
 def test_rows_go_to_the_organization_that_uses_them(scratch_db):  # noqa: F811
-    old = _build(scratch_db, V2100)
+    old = scratch_db(V2100)
     _run(old, OWNED_ROWS)
 
     _run(old, FORWARD)
@@ -186,7 +179,7 @@ SHARED_ROWS = (
 
 
 def test_each_organization_that_uses_a_row_gets_its_own_copy(scratch_db):  # noqa: F811
-    old = _build(scratch_db, V2100)
+    old = scratch_db(V2100)
     _run(old, SHARED_ROWS)
 
     _run(old, FORWARD)
@@ -232,7 +225,7 @@ def test_each_organization_that_uses_a_row_gets_its_own_copy(scratch_db):  # noq
 
 
 def test_a_reference_to_another_organizations_row_stops_the_migration(scratch_db):  # noqa: F811
-    old = _build(scratch_db, V2100)
+    old = scratch_db(V2100)
     _run(
         old,
         STEPS
@@ -253,7 +246,7 @@ def test_a_reference_to_another_organizations_row_stops_the_migration(scratch_db
 
 
 def test_rollback_merges_the_organizations_links_of_a_model(scratch_db):  # noqa: F811
-    old = _build(scratch_db, V2100)
+    old = scratch_db(V2100)
     _run(old, SHARED_ROWS + "INSERT INTO dbo.Procedures (ProcedureName) VALUES (N'Inspect');")
     _run(old, FORWARD)
     _run(
@@ -277,7 +270,7 @@ def test_rollback_merges_the_organizations_links_of_a_model(scratch_db):  # noqa
 
 
 def test_rollback_returns_the_manual_location_to_its_model(scratch_db):  # noqa: F811
-    old = _build(scratch_db, V2100)
+    old = scratch_db(V2100)
     _run(old, OWNED_ROWS)
     _run(old, FORWARD)
 
@@ -290,7 +283,7 @@ def test_rollback_returns_the_manual_location_to_its_model(scratch_db):  # noqa:
 
 
 def test_rollback_stops_when_a_models_equipment_disagree_on_its_manual(scratch_db):  # noqa: F811
-    old = _build(scratch_db, V2100)
+    old = scratch_db(V2100)
     _run(old, OWNED_ROWS)
     _run(old, FORWARD)
     _run(old, "EXEC sp_set_session_context N'OrgId', 1;"
@@ -303,7 +296,7 @@ def test_rollback_stops_when_a_models_equipment_disagree_on_its_manual(scratch_d
 
 
 def test_a_row_without_its_natural_key_stops_the_migration(scratch_db):  # noqa: F811
-    old = _build(scratch_db, V2100)
+    old = scratch_db(V2100)
     _run(
         old,
         STEPS
@@ -323,7 +316,7 @@ def test_a_row_without_its_natural_key_stops_the_migration(scratch_db):  # noqa:
 
 
 def test_a_measurement_channel_without_a_unit_stops_the_migration(scratch_db):  # noqa: F811
-    old = _build(scratch_db, V2100)
+    old = scratch_db(V2100)
     _run(
         old,
         STEPS
@@ -345,7 +338,7 @@ def test_a_measurement_channel_without_a_unit_stops_the_migration(scratch_db):  
 
 
 def test_a_device_or_model_recorded_twice_stops_the_migration(scratch_db):  # noqa: F811
-    old = _build(scratch_db, V2100)
+    old = scratch_db(V2100)
     _run(
         old,
         STEPS
@@ -367,7 +360,7 @@ def test_a_device_or_model_recorded_twice_stops_the_migration(scratch_db):  # no
 
 
 def test_site_names_are_numbered_and_the_keys_roll_back(scratch_db):  # noqa: F811
-    old = _build(scratch_db, V2100)
+    old = scratch_db(V2100)
     _run(
         old,
         STEPS
@@ -394,7 +387,7 @@ def test_site_names_are_numbered_and_the_keys_roll_back(scratch_db):  # noqa: F8
 
 
 def test_a_value_off_its_streams_axis_stops_the_migration(scratch_db):  # noqa: F811
-    old = _build(scratch_db, V2100)
+    old = scratch_db(V2100)
     _run(
         old,
         STEPS
@@ -431,7 +424,7 @@ PLACED = (
 
 
 def test_exact_copies_of_a_history_row_are_removed(scratch_db):  # noqa: F811
-    old = _build(scratch_db, V2100)
+    old = scratch_db(V2100)
     _run(
         old,
         PLACED
@@ -456,7 +449,7 @@ def test_exact_copies_of_a_history_row_are_removed(scratch_db):  # noqa: F811
 
 
 def test_overlapping_history_periods_stop_the_migration(scratch_db):  # noqa: F811
-    old = _build(scratch_db, V2100)
+    old = scratch_db(V2100)
     _run(
         old,
         PLACED
@@ -493,7 +486,7 @@ AUTHORED_ROWS = (
 
 
 def test_records_go_to_the_login_of_the_person_who_made_them(scratch_db):  # noqa: F811
-    old = _build(scratch_db, V2100)
+    old = scratch_db(V2100)
     _run(old, AUTHORED_ROWS)
 
     _run(old, FORWARD)
@@ -543,7 +536,7 @@ def _schema_without_comments(conn) -> dict[str, set]:
 
 @pytest.mark.parametrize("with_rows", [False, True])
 def test_an_install_created_at_v200_reaches_v211(scratch_db, with_rows):  # noqa: F811
-    old = _build(scratch_db, V200)
+    old = scratch_db(V200)
     if with_rows:
         _run(old, WATERSHED_ROWS)
     for script in TO_V2100:
@@ -553,10 +546,10 @@ def test_an_install_created_at_v200_reaches_v211(scratch_db, with_rows):  # noqa
 
     _run(old, FORWARD)
 
-    assert _schema_without_comments(old) == _schema_without_comments(_build(scratch_db, V2110))
+    assert _schema_without_comments(old) == _schema_without_comments(scratch_db(V2110))
     copied = [(1, 0.5), (3, 0.25), (4, 0.5)] if with_rows else []
     assert _all_rows(old, "SELECT Watershed_ID, Residential FROM dbo.LandUse ORDER BY 1") == copied
     assert _all_rows(old, "SELECT Watershed_ID, Forest FROM dbo.HydrologicalCharacteristics ORDER BY 1") == copied
 
     _run(old, ROLLBACK)
-    assert _schema_without_comments(old) == _schema_without_comments(_build(scratch_db, V2100))
+    assert _schema_without_comments(old) == _schema_without_comments(scratch_db(V2100))

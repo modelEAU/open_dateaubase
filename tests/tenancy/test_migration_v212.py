@@ -23,19 +23,12 @@ INSERT INTO dbo.SamplingPoint (Site_ID, SamplingPoint, ProcessUnit_ID) VALUES (1
 """
 
 
-def _build(scratch_db, scripts):  # noqa: F811
-    conn = scratch_db()
-    for script in scripts:
-        _run(conn, script)
-    return conn
-
-
 def _has_version(conn) -> bool:
     return conn.cursor().execute("SELECT COUNT(*) FROM dbo.SchemaVersion WHERE Version = N'2.12.0'").fetchone()[0] == 1
 
 
 def test_migration_and_rollback_round_trip(scratch_db):  # noqa: F811
-    old = _build(scratch_db, V2110)
+    old = scratch_db(V2110)
     _run(old, TWO_SITES)
     before_schema, before_counts = _schema(old), _counts(old, 1)
 
@@ -44,7 +37,7 @@ def test_migration_and_rollback_round_trip(scratch_db):  # noqa: F811
     assert _has_version(old)
     assert old.cursor().execute("SELECT is_enabled FROM sys.security_policies").fetchone()[0]
     assert old.cursor().execute("SELECT COUNT(*) FROM sys.foreign_keys WHERE is_not_trusted = 1").fetchone()[0] == 0
-    assert _schema(old) == _schema(_build(scratch_db, V2120))
+    assert _schema(old) == _schema(scratch_db(V2120))
     with pytest.raises(pyodbc.Error, match="FK_SamplingPoint_ProcessUnitSite"):
         _run(old, "UPDATE dbo.SamplingPoint SET ProcessUnit_ID = 1 WHERE SamplingPoint = N'Outlet'")
 
@@ -56,7 +49,7 @@ def test_migration_and_rollback_round_trip(scratch_db):  # noqa: F811
 
 
 def test_a_unit_of_another_site_stops_the_migration_and_is_named(scratch_db):  # noqa: F811
-    old = _build(scratch_db, V2110)
+    old = scratch_db(V2110)
     _run(
         old,
         TWO_SITES

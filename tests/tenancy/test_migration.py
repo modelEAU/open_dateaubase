@@ -18,6 +18,8 @@ from api.dialect import Connection
 
 pyodbc = pytest.importorskip("pyodbc")
 
+from tests.scratch_databases import connection_string, create_copy, drop  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 GEN = ROOT / "sql_generation_scripts"
 MIG = ROOT / "migrations"
@@ -85,28 +87,39 @@ def _counts(conn, org: int | None = None) -> dict[str, int]:
 
 
 @pytest.fixture
-def scratch_db(odbc_str):
-    """Connect to a new empty database; drop it afterwards."""
-    made = []
-    master = pyodbc.connect(re.sub(r"DATABASE=[^;]*;", "DATABASE=master;", odbc_str), autocommit=True)
+def scratch_db(master_odbc_str):
+    """Connect to a new database on which ``scripts`` ran; drop it afterwards.
 
-    def make():
+    Automatic statistics are off: inside a migration's transaction they wait, until they
+    time out, for schema locks the migration itself holds.
+    """
+    made = []
+
+    def make(scripts):
+        def prepare(template):
+            raw = pyodbc.connect(connection_string(master_odbc_str, template), autocommit=True)
+            try:
+                raw.execute(f"ALTER DATABASE [{template}] SET AUTO_CREATE_STATISTICS OFF, AUTO_UPDATE_STATISTICS OFF")
+                for script in scripts:
+                    _run(raw, script)
+            finally:
+                raw.close()
+
         name = f"migration_{uuid.uuid4().hex[:8]}"
-        master.execute(f"CREATE DATABASE [{name}]")
-        made.append(name)
-        return pyodbc.connect(re.sub(r"DATABASE=[^;]*;", f"DATABASE={name};", odbc_str), autocommit=True)
+        create_copy(master_odbc_str, name, " ".join(script.name for script in scripts), prepare)
+        conn = pyodbc.connect(connection_string(master_odbc_str, name), autocommit=True)
+        made.append((name, conn))
+        return conn
 
     yield make
-    for name in made:
-        master.execute(f"ALTER DATABASE [{name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE")
-        master.execute(f"DROP DATABASE [{name}]")
-    master.close()
+    for name, conn in made:
+        if not conn.closed:
+            conn.close()  # SINGLE_USER takes 3 s to disconnect a session that is still open
+        drop(master_odbc_str, name)
 
 
 def test_migration_and_rollback_round_trip(scratch_db):
-    old = scratch_db()
-    for script in V260:
-        _run(old, script)
+    old = scratch_db(V260)
     _run(old, LEGACY_ROWS)
     before_schema, before_counts = _schema(old), _counts(old)
 
@@ -127,9 +140,7 @@ def test_migration_and_rollback_round_trip(scratch_db):
     assert theirs["Site"] == theirs["Dataset"] == theirs["Observation"] == 0
     assert mine["Site"] > 0
 
-    fresh = scratch_db()
-    for script in V270:
-        _run(fresh, script)
+    fresh = scratch_db(V270)
     assert _schema(old) == _schema(fresh)
 
     _run(old, MIG / "v2.6.0_to_v2.7.0_mssql_rollback.sql")
@@ -138,9 +149,7 @@ def test_migration_and_rollback_round_trip(scratch_db):
 
 
 def test_rollback_refuses_once_a_second_organization_exists(scratch_db):
-    db = scratch_db()
-    for script in V260:
-        _run(db, script)
+    db = scratch_db(V260)
     _run(db, MIG / "v2.6.0_to_v2.7.0_mssql.sql")
     _run(db, "INSERT INTO dbo.Organization (Name) VALUES (N'Second');")
 

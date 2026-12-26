@@ -14,7 +14,7 @@ import pytest
 
 from tests.tenancy.channel_sql import BASE, VALUE_AND_STATUS, channel, edge
 from tests.tenancy.test_migration import _counts, _run, _schema, scratch_db  # noqa: F401
-from tests.tenancy.test_migration_v28 import FORWARD, ROLLBACK, V270, V280, _build
+from tests.tenancy.test_migration_v28 import FORWARD, ROLLBACK, V270, V280
 
 pyodbc = pytest.importorskip("pyodbc")
 
@@ -242,14 +242,14 @@ def _derived_tags(db):
 
 
 def test_migration_clears_derived_tags_and_rollback_composes_new_ones(scratch_db):  # noqa: F811
-    old = _build(scratch_db, V270)
+    old = scratch_db(V270)
     _run(old, LEGACY)
     before_schema = _schema(old)
 
     _run(old, FORWARD)
 
     assert _derived_tags(old) == []
-    assert _schema(old) == _schema(_build(scratch_db, V280))
+    assert _schema(old) == _schema(scratch_db(V280))
 
     _run(old, ROLLBACK)
 
@@ -269,7 +269,7 @@ MIGRATION_REFUSALS = {
 
 @pytest.mark.parametrize("rows, message", MIGRATION_REFUSALS.values(), ids=MIGRATION_REFUSALS.keys())
 def test_migration_refuses_what_the_new_constraints_forbid_and_changes_nothing(scratch_db, rows, message):  # noqa: F811
-    old = _build(scratch_db, V270)
+    old = scratch_db(V270)
     _run(old, BASE + VALUE_AND_STATUS + rows)
     before_schema, before_counts = _schema(old), _counts(old, 1)
 
@@ -284,7 +284,7 @@ def test_migration_refuses_what_the_new_constraints_forbid_and_changes_nothing(s
 
 
 def test_rollback_refuses_when_one_step_made_channels_of_two_kinds(scratch_db):  # noqa: F811
-    new = _build(scratch_db, V280)
+    new = scratch_db(V280)
     _run(new, BASE + VALUE_AND_STATUS + channel("", step="S1", kind=1) + channel("", step="S1", kind=2))
     before_schema, before_counts = _schema(new), _counts(new, 1)
 

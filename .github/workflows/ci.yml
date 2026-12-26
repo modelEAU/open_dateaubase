@@ -1,14 +1,23 @@
 name: CI
 
+# A commit runs once: from its pull request (a draft will do), or after the merge.
 on:
   push:
-    branches: ["**"]
+    branches: [main, stage]
   pull_request:
     branches: ["**"]
 
 permissions:
   contents: read
 
+# A new commit on a pull request stops the run of the one before it.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+# pytest -n 4: one worker per core of the runner. --dist loadfile keeps a file on one
+# worker, so its fixtures are built once. --dist loadgroup does the same, except for the
+# tests tests/conftest.py leaves without a group.
 jobs:
   unit:
     runs-on: ubuntu-latest
@@ -41,7 +50,7 @@ jobs:
           sudo tar -xzf /tmp/caddy.tar.gz -C /usr/local/bin caddy
 
       - name: Run unit, contract, and app tests
-        run: uv run pytest -m "not db and not tenancy and not browser and not postgres" --strict-markers --tb=short -q
+        run: uv run pytest -m "not db and not tenancy and not browser and not postgres" -n 4 --dist loadfile --strict-markers --tb=short -q
 
       - name: Validate YAML schema
         run: |
@@ -140,7 +149,7 @@ jobs:
           DB_TRUST_SERVER_CERT: "yes"  # the service container's certificate is self-signed
           APP_AUTH_SECRET: "ci-ephemeral-test-secret-at-least-32-chars"
         run: |
-          uv run pytest -m "db or tenancy" --strict-markers --tb=short -q --junitxml=/tmp/db-results.xml
+          uv run pytest -m "db or tenancy" -n 4 --dist loadgroup --strict-markers --tb=short -q --junitxml=/tmp/db-results.xml
 
       - name: Verify integration suite had zero skips
         run: |
@@ -272,7 +281,7 @@ jobs:
       - name: Test the Explore graph in a browser
         run: >-
           uv run pytest tests/e2e/test_explore_drawing.py tests/e2e/test_explore_workspace.py
-          -m browser --strict-markers --tb=short -q
+          -m browser -n 4 --strict-markers --tb=short -q
 
       - name: Start the development stack on a fresh volume
         run: |
@@ -309,7 +318,7 @@ jobs:
         run: uv sync --frozen --all-extras
 
       - name: Run unit, contract, and app tests
-        run: uv run pytest -m "not db and not tenancy and not browser and not postgres" --strict-markers --tb=short -q
+        run: uv run pytest -m "not db and not tenancy and not browser and not postgres" -n 4 --dist loadfile --strict-markers --tb=short -q
 
   windows-deploy:
     runs-on: windows-latest

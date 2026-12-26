@@ -31,15 +31,8 @@ INSERT INTO dbo.Sample (SampleKind_ID, Identifier, SampleDateTimeStart) VALUES (
 """
 
 
-def _build(scratch_db, scripts):  # noqa: F811
-    conn = scratch_db()
-    for script in scripts:
-        _run(conn, script)
-    return conn
-
-
 def test_migration_and_rollback_round_trip(scratch_db):  # noqa: F811
-    old = _build(scratch_db, V270)
+    old = scratch_db(V270)
     _run(old, EXISTING_ROWS)
     before_schema, before_counts = _schema(old), _counts(old, 1)
 
@@ -55,7 +48,7 @@ def test_migration_and_rollback_round_trip(scratch_db):  # noqa: F811
     assert after_counts["Procedures"] == before_counts["Procedures"] + 1
     assert after_counts["ProcedureKind"] == before_counts["ProcedureKind"] + 1
     assert after_counts["OperationKind"] == before_counts["OperationKind"] + 1
-    fresh = _build(scratch_db, V280)
+    fresh = scratch_db(V280)
     assert _schema(old) == _schema(fresh)
 
     _run(old, ROLLBACK)
@@ -65,7 +58,7 @@ def test_migration_and_rollback_round_trip(scratch_db):  # noqa: F811
 
 
 def test_rollback_leaves_a_v270_database_alone(scratch_db):  # noqa: F811
-    db = _build(scratch_db, V270)
+    db = scratch_db(V270)
     _run(db, EXISTING_ROWS)
     before_schema, before_counts = _schema(db), _counts(db, 1)
 
@@ -86,7 +79,7 @@ def test_rollback_leaves_a_v270_database_alone(scratch_db):  # noqa: F811
     ids=["sample", "analysis_series"],
 )
 def test_rollback_refuses_while_rows_have_no_sampling_point(scratch_db, standards_row):  # noqa: F811
-    db = _build(scratch_db, V280)
+    db = scratch_db(V280)
     _run(db, "INSERT INTO dbo.Organization (Name) VALUES (N'Org');")
     _run(db, standards_row)
     before_schema, before_counts = _schema(db), _counts(db, 1)
@@ -149,7 +142,7 @@ REFUSALS = {
 
 @pytest.mark.parametrize("rows, message", REFUSALS.values(), ids=REFUSALS.keys())
 def test_rollback_refuses_while_v280_only_rows_exist(scratch_db, rows, message):  # noqa: F811
-    db = _build(scratch_db, V280)
+    db = scratch_db(V280)
     _run(db, "INSERT INTO dbo.Organization (Name) VALUES (N'Org');")
     _run(db, "EXEC sp_set_session_context N'OrgId', 1;" + rows)
     before_schema, before_counts = _schema(db), _counts(db, 1)
@@ -215,7 +208,7 @@ ALLOWED = [
 
 
 def _populated(scratch_db, scripts):  # noqa: F811
-    db = _build(scratch_db, scripts)
+    db = scratch_db(scripts)
     if scripts is V270:
         _run(db, FORWARD)
     _run(db, "INSERT INTO dbo.Organization (Name) VALUES (N'Org');")
@@ -241,7 +234,7 @@ def test_rows_the_rules_allow_are_accepted(scratch_db, scripts):  # noqa: F811
 
 
 def test_migration_refuses_duplicate_events(scratch_db):  # noqa: F811
-    old = _build(scratch_db, V270)
+    old = scratch_db(V270)
     _run(old, EXISTING_ROWS)
     _run(
         old,
@@ -286,7 +279,7 @@ def _persons(db) -> int:
 
 
 def test_logins_take_their_person_in_every_organization(scratch_db):  # noqa: F811
-    old = _build(scratch_db, V270)
+    old = scratch_db(V270)
     _run(old, LOGIN_ROWS_V270)
     before_schema = _schema(old)
     old.execute("ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = OFF)")
@@ -305,7 +298,7 @@ def test_logins_take_their_person_in_every_organization(scratch_db):  # noqa: F8
     assert _persons(old) == persons_before + 1
     old.execute("ALTER SECURITY POLICY rls.OrgPolicy WITH (STATE = ON)")
     assert old.execute("SELECT is_enabled FROM sys.security_policies").fetchone()[0]
-    assert _schema(old) == _schema(_build(scratch_db, V280))
+    assert _schema(old) == _schema(scratch_db(V280))
 
     _run(old, ROLLBACK)
     assert _schema(old) == before_schema
@@ -348,7 +341,7 @@ LOGIN_REFUSALS = {
 
 @pytest.mark.parametrize("rows, named", LOGIN_REFUSALS.values(), ids=LOGIN_REFUSALS.keys())
 def test_migration_refuses_logins_it_cannot_name(scratch_db, rows, named):  # noqa: F811
-    old = _build(scratch_db, V270)
+    old = scratch_db(V270)
     _run(old, "INSERT INTO dbo.Organization (Name) VALUES (N'Org'), (N'Other org'); EXEC sp_set_session_context N'OrgId', 1;" + rows)
     before_schema = _schema(old)
 
@@ -362,7 +355,7 @@ def test_migration_refuses_logins_it_cannot_name(scratch_db, rows, named):  # no
 
 
 def test_rollback_refuses_addresses_v270_cannot_hold(scratch_db):  # noqa: F811
-    db = _build(scratch_db, V280)
+    db = scratch_db(V280)
     _run(
         db,
         "INSERT INTO dbo.Organization (Name) VALUES (N'Org'); EXEC sp_set_session_context N'OrgId', 1;"
@@ -413,7 +406,7 @@ LOGIN_VIOLATIONS = {
 
 
 def _with_logins(scratch_db, scripts):  # noqa: F811
-    db = _build(scratch_db, scripts)
+    db = scratch_db(scripts)
     if scripts is V270:
         _run(db, FORWARD)
     _run(db, LOGIN_SETUP)
