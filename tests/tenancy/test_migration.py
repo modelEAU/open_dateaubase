@@ -86,18 +86,26 @@ def _counts(conn, org: int | None = None) -> dict[str, int]:
 
 @pytest.fixture
 def scratch_db(odbc_str):
-    """Connect to a new empty database; drop it afterwards."""
+    """Connect to a new empty database; drop it afterwards.
+
+    Automatic statistics are off: inside a migration's transaction they wait, until they
+    time out, for schema locks the migration itself holds.
+    """
     made = []
     master = pyodbc.connect(re.sub(r"DATABASE=[^;]*;", "DATABASE=master;", odbc_str), autocommit=True)
 
     def make():
         name = f"migration_{uuid.uuid4().hex[:8]}"
         master.execute(f"CREATE DATABASE [{name}]")
-        made.append(name)
-        return pyodbc.connect(re.sub(r"DATABASE=[^;]*;", f"DATABASE={name};", odbc_str), autocommit=True)
+        master.execute(f"ALTER DATABASE [{name}] SET AUTO_CREATE_STATISTICS OFF, AUTO_UPDATE_STATISTICS OFF")
+        conn = pyodbc.connect(re.sub(r"DATABASE=[^;]*;", f"DATABASE={name};", odbc_str), autocommit=True)
+        made.append((name, conn))
+        return conn
 
     yield make
-    for name in made:
+    for name, conn in made:
+        if not conn.closed:
+            conn.close()  # SINGLE_USER takes 3 s to disconnect a session that is still open
         master.execute(f"ALTER DATABASE [{name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE")
         master.execute(f"DROP DATABASE [{name}]")
     master.close()
