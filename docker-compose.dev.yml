@@ -7,7 +7,8 @@
 services:
   # Sets the new install up as organization modelEAU, enters the demo data through
   # the API and writes a service token of it to uploads/.dev_service_token, which
-  # the importer and the app's dev auto-login read. SEED_DEMO=0 skips it: the
+  # the importer and the app's dev auto-login read. The last week of data goes to
+  # importer/demo_data as files, for the importer. SEED_DEMO=0 skips it all: the
   # install then opens on setup.
   demo-loader:
     build:
@@ -32,12 +33,14 @@ services:
         condition: service_healthy
     volumes:
       - ./uploads:/uploads
+      - ./importer/demo_data:/demo_data
     entrypoint: ["/bin/sh", "-c"]
     command:
       - >-
         [ "$$SEED_DEMO" = "0" ] && exit 0;
         exec python -m open_dateaubase.demo --api-url http://api:8000/api/v1
         --setup-code-file /uploads/.setup_code --token-file /uploads/.dev_service_token
+        --source-files /demo_data
 
   importer:
     profiles: !reset []
@@ -48,8 +51,8 @@ services:
       demo-loader:
         condition: service_completed_successfully
     volumes:
-      - ./importer/test_data:/app/test_data
-      - ./importer/configs:/configs
+      - ./importer/demo_data:/app/demo_data:ro
+      - ./importer/configs/demo:/configs:ro
       - ./uploads:/uploads:ro
     command: ["import", "--config-dir", "/configs", "--api-url", "http://api:8000"]
 

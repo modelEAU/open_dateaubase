@@ -276,7 +276,7 @@ jobs:
 
       - name: Start the development stack on a fresh volume
         run: |
-          sudo chown -R 1000 uploads   # the containers' user
+          sudo chown -R 1000 uploads importer/demo_data   # the containers' user
           scripts/dev_stack.sh up
 
       - name: Open the app in a browser

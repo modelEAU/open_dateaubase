@@ -87,6 +87,8 @@ The API is ready when you see `Application startup complete` in the `api` log.
 
 `docker-compose.dev.yml` adds demo data, a sample import, and an app that signs every visitor in as an administrator. Never let others reach a stack started with it.
 
+The demo data is synthetic and covers May to December 2026: a town's treatment plant with its own laboratory, a wastewater surveillance campaign over four sites, and a pilot plant whose sensors move from one campaign to the next. Loading it takes a few minutes. The last week goes to `importer/demo_data` as the files the instruments and partners would send, and the sample import reads them with `importer/configs/demo`. The files in `importer/demo_data/by_hand` are for trying the app's import page. On Linux, run `sudo chown -R 1000 uploads importer/demo_data` before the first start: the containers write there.
+
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build -d
 ```

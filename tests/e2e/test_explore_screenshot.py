@@ -23,7 +23,7 @@ import pytest
 playwright_sync = pytest.importorskip("playwright.sync_api")
 expect = playwright_sync.expect
 
-STREAM = "TEST_Turb-001"
+STREAM = "AIT-401"
 API = f"http://localhost:{os.getenv('HOST_API_PORT', '8000')}/api/v1"
 _TOKEN_FILE = Path(__file__).resolve().parents[2] / "uploads" / ".dev_service_token"
 

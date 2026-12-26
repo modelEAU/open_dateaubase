@@ -4,7 +4,7 @@
 #   scripts/dev_stack.sh up     # database, API, demo data and app, built from this checkout
 #   scripts/dev_stack.sh down   # stop and remove the containers; the database volume stays
 #
-# The app signs every visitor in and holds the TEST_-prefixed rows the browser
+# The app signs every visitor in and holds the demo data the browser
 # tests exercise. Host ports come from .env (see .env.stack.example).
 set -euo pipefail
 

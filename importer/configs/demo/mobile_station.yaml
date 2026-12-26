@@ -1,0 +1,166 @@
+api_config:
+  api_url: http://localhost:8000
+
+# The mobile station: the log of its sensor bus, and the fingerprint files of its
+# spectrometer. A tag names a socket of the bus; where the sensor in it hangs is on
+# record in the equipment's history.
+file_configs:
+- name: iq_s01_nh4_n
+  mode: tagged
+  das_name: Mobile station 1
+  signal_interface_name: IQ SensorNet
+  file_reader_type: rodtox
+  file_structure:
+    extension: .csv
+    separator: "\t"
+    encoding: utf-8
+    dt_format: '%Y-%m-%d %H:%M:%S'
+    time_column: Date/Time
+    value_column: "S01.NH4-N [mg/l]"
+    timezone: America/Toronto
+    header_row_idx: 0
+    first_valid_row_idx: 1
+    last_valid_row_idx: -1
+  variables:
+  - name: iq_s01_nh4_n
+    parameter_name: Ammonium-N concentration
+    source_unit_name: "mg/L"
+    destination_unit_name: "mg/L"
+    directory_path: demo_data/mobile_station
+    tag: S01.NH4-N
+    data_provenance: Sensor
+
+- name: iq_s02_o2
+  mode: tagged
+  das_name: Mobile station 1
+  signal_interface_name: IQ SensorNet
+  file_reader_type: rodtox
+  file_structure:
+    extension: .csv
+    separator: "\t"
+    encoding: utf-8
+    dt_format: '%Y-%m-%d %H:%M:%S'
+    time_column: Date/Time
+    value_column: "S02.O2 [mg/l]"
+    timezone: America/Toronto
+    header_row_idx: 0
+    first_valid_row_idx: 1
+    last_valid_row_idx: -1
+  variables:
+  - name: iq_s02_o2
+    parameter_name: Dissolved oxygen concentration
+    source_unit_name: "mg/L"
+    destination_unit_name: "mg/L"
+    directory_path: demo_data/mobile_station
+    tag: S02.O2
+    data_provenance: Sensor
+
+- name: iq_s03_cond
+  mode: tagged
+  das_name: Mobile station 1
+  signal_interface_name: IQ SensorNet
+  file_reader_type: rodtox
+  file_structure:
+    extension: .csv
+    separator: "\t"
+    encoding: utf-8
+    dt_format: '%Y-%m-%d %H:%M:%S'
+    time_column: Date/Time
+    value_column: "S03.COND [mS/cm]"
+    timezone: America/Toronto
+    header_row_idx: 0
+    first_valid_row_idx: 1
+    last_valid_row_idx: -1
+  variables:
+  - name: iq_s03_cond
+    parameter_name: Conductivity
+    source_unit_name: "mS/cm"
+    destination_unit_name: "mS/cm"
+    directory_path: demo_data/mobile_station
+    tag: S03.COND
+    data_provenance: Sensor
+
+vector_file_configs:
+- name: station_spectrometer
+  mode: tagged
+  das_name: Mobile station 1
+  signal_interface_name: "con::cube"
+  file_structure:
+    extension: .fp
+    separator: "\t"
+    encoding: utf-8
+    metadata_rows: 0
+    header_row_idx: 1
+    dt_column: Date/Time
+    dt_format: '%Y.%m.%d  %H:%M:%S'
+    timezone: America/Toronto
+    status_map:
+      column: Status_0
+      map:
+        OK: null
+      default_quality_code: Suspect
+  variables:
+  - name: spectra
+    parameter_name: Absorbance spectrum
+    source_unit_name: "AU"
+    destination_unit_name: "AU"
+    directory_path: demo_data/mobile_station/spectra
+    tag: SPEC.FP
+    data_provenance: Sensor
+    axis:
+      name: UV-Vis wavelengths, 220 to 720 nm
+      description: Every 10 nm
+      unit_name: nm
+      bin_mode: nominal
+      bins:
+      - {source_column: "220.00", nominal_value: 220.0}
+      - {source_column: "230.00", nominal_value: 230.0}
+      - {source_column: "240.00", nominal_value: 240.0}
+      - {source_column: "250.00", nominal_value: 250.0}
+      - {source_column: "260.00", nominal_value: 260.0}
+      - {source_column: "270.00", nominal_value: 270.0}
+      - {source_column: "280.00", nominal_value: 280.0}
+      - {source_column: "290.00", nominal_value: 290.0}
+      - {source_column: "300.00", nominal_value: 300.0}
+      - {source_column: "310.00", nominal_value: 310.0}
+      - {source_column: "320.00", nominal_value: 320.0}
+      - {source_column: "330.00", nominal_value: 330.0}
+      - {source_column: "340.00", nominal_value: 340.0}
+      - {source_column: "350.00", nominal_value: 350.0}
+      - {source_column: "360.00", nominal_value: 360.0}
+      - {source_column: "370.00", nominal_value: 370.0}
+      - {source_column: "380.00", nominal_value: 380.0}
+      - {source_column: "390.00", nominal_value: 390.0}
+      - {source_column: "400.00", nominal_value: 400.0}
+      - {source_column: "410.00", nominal_value: 410.0}
+      - {source_column: "420.00", nominal_value: 420.0}
+      - {source_column: "430.00", nominal_value: 430.0}
+      - {source_column: "440.00", nominal_value: 440.0}
+      - {source_column: "450.00", nominal_value: 450.0}
+      - {source_column: "460.00", nominal_value: 460.0}
+      - {source_column: "470.00", nominal_value: 470.0}
+      - {source_column: "480.00", nominal_value: 480.0}
+      - {source_column: "490.00", nominal_value: 490.0}
+      - {source_column: "500.00", nominal_value: 500.0}
+      - {source_column: "510.00", nominal_value: 510.0}
+      - {source_column: "520.00", nominal_value: 520.0}
+      - {source_column: "530.00", nominal_value: 530.0}
+      - {source_column: "540.00", nominal_value: 540.0}
+      - {source_column: "550.00", nominal_value: 550.0}
+      - {source_column: "560.00", nominal_value: 560.0}
+      - {source_column: "570.00", nominal_value: 570.0}
+      - {source_column: "580.00", nominal_value: 580.0}
+      - {source_column: "590.00", nominal_value: 590.0}
+      - {source_column: "600.00", nominal_value: 600.0}
+      - {source_column: "610.00", nominal_value: 610.0}
+      - {source_column: "620.00", nominal_value: 620.0}
+      - {source_column: "630.00", nominal_value: 630.0}
+      - {source_column: "640.00", nominal_value: 640.0}
+      - {source_column: "650.00", nominal_value: 650.0}
+      - {source_column: "660.00", nominal_value: 660.0}
+      - {source_column: "670.00", nominal_value: 670.0}
+      - {source_column: "680.00", nominal_value: 680.0}
+      - {source_column: "690.00", nominal_value: 690.0}
+      - {source_column: "700.00", nominal_value: 700.0}
+      - {source_column: "710.00", nominal_value: 710.0}
+      - {source_column: "720.00", nominal_value: 720.0}

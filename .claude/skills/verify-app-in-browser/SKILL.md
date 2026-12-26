@@ -19,8 +19,8 @@ Protocol for running the stack and confirming the app works for real. Pair with
 ## Bring up the stack
 
 `init.sql` (run by `db-init`) loads the schema and vocabulary only. The demo data
-— the `TEST_`-prefixed Site / ProcessUnit / Campaign / LabPanel rows the browser
-tests rely on — is entered through the API by `python -m open_dateaubase.demo`,
+— a town's treatment plant, a wastewater surveillance campaign and a pilot plant, which
+the browser tests rely on — is entered through the API by `python -m open_dateaubase.demo`,
 which first sets the install up as organization `modelEAU`.
 
 Use the helper:
