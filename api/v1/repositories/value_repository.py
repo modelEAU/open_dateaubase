@@ -9,9 +9,11 @@ ValueKind_ID mapping (from schema seed data):
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from datetime import datetime
+from typing import Literal
 
-from api.dialect import Connection
+from api.dialect import Connection, StagingType
 from open_dateaubase.datetime_utils import attach_utc, to_utc_naive
 
 _VALUE_TYPE_SCALAR = 1
@@ -477,6 +479,48 @@ def get_analysis_series_values_for_metadata(
         return get_analysis_series_scalar_values(conn, analysis_series_id, from_dt, to_dt, campaign_id)
 
 
+def _stage_new_observations(
+    conn: Connection,
+    channel_id: int,
+    value_kind_id: int,
+    rows: Sequence[tuple],
+    payload: Mapping[str, StagingType] | None = None,
+) -> str:
+    """Record an Observation for each row whose timestamp the channel does not have yet.
+
+    A row is a timestamp followed by its ``payload`` columns. Returns the
+    staging table, which holds the rows that were recorded: the timestamp in
+    ``ts`` and the payload. Observations already on record are left as they are,
+    so overlapping loads (concurrent schedulers, manual backfills) are safe.
+    """
+    columns: dict[str, StagingType] = {"ts": "timestamp", **(payload or {})}
+    cursor = conn.cursor()
+    stage = conn.create_staging_table("obs_stage", columns)
+    names = ", ".join(f"[{c}]" for c in columns)
+    cursor.executemany(f"INSERT INTO {stage} ({names}) VALUES ({', '.join('?' * len(columns))})", rows)
+    # The server expects few rows for a channel it has no statistics on yet and
+    # loops over them; without an index each turn reads the whole stage.
+    cursor.execute(f"CREATE INDEX [IX_obs_stage_ts] ON {stage} ([ts])")
+    cursor.execute(
+        f"""
+        DELETE FROM {stage}
+        WHERE EXISTS (
+            SELECT 1 FROM [dbo].[Observation] o
+            WHERE o.[Channel_ID] = ? AND o.[Timestamp] = {stage}.[ts] AND o.[ValueKind_ID] = {value_kind_id}
+        )
+        """,
+        channel_id,
+    )
+    cursor.execute(
+        f"""
+        INSERT INTO [dbo].[Observation] ([Channel_ID], [Timestamp], [ValueKind_ID])
+        SELECT ?, [ts], {value_kind_id} FROM {stage}
+        """,
+        channel_id,
+    )
+    return stage
+
+
 def insert_scalar_values(
     conn: Connection,
     channel_id: int,
@@ -484,47 +528,19 @@ def insert_scalar_values(
 ) -> int:
     """Bulk-insert rows into dbo.Observation + dbo.Value. Returns rows written.
 
-    Uses a temp staging table. Rows with (channel_id, timestamp) already in
-    Observation are deleted from the stage before inserting, making the call
-    idempotent. Safe to call on overlapping windows (concurrent schedulers,
-    manual backfills, etc.).
+    Timestamps the channel already has are skipped, making the call idempotent.
     """
     if not values:
         return 0
 
-    cursor = conn.cursor()
-
-    stage = conn.create_staging_table("obs_stage", {"ts": "timestamp", "val": "float", "qc": "int"})
-
-    cursor.executemany(
-        f"INSERT INTO {stage} ([ts], [val], [qc]) VALUES (?, ?, ?)",
+    stage = _stage_new_observations(
+        conn,
+        channel_id,
+        _VALUE_TYPE_SCALAR,
         [(_utc_naive(v["timestamp"]), v["value"], v.get("quality_code")) for v in values],
+        {"val": "float", "qc": "int"},
     )
-    # The server expects few rows for a channel it has no statistics on yet and
-    # loops over them; without an index each turn reads the whole stage.
-    cursor.execute(f"CREATE INDEX [IX_obs_stage_ts] ON {stage} ([ts])")
-
-    # Remove any rows that already exist in Observation so the INSERT below
-    # never hits the unique constraint regardless of the call pattern.
-    cursor.execute(
-        f"""
-        DELETE FROM {stage}
-        WHERE EXISTS (
-            SELECT 1 FROM [dbo].[Observation] o
-            WHERE o.[Channel_ID] = ? AND o.[Timestamp] = {stage}.[ts] AND o.[ValueKind_ID] = 1
-        )
-        """,
-        channel_id,
-    )
-
-    cursor.execute(
-        f"""
-        INSERT INTO [dbo].[Observation] ([Channel_ID], [Timestamp], [ValueKind_ID])
-        SELECT ?, [ts], 1 FROM {stage}
-        """,
-        channel_id,
-    )
-
+    cursor = conn.cursor()
     # Each value reaches its observation through the (Channel, Timestamp, kind)
     # key, never through the order in which the observation rows were inserted.
     cursor.execute(
@@ -533,13 +549,92 @@ def insert_scalar_values(
         SELECT o.[Observation_ID], s.[val], s.[qc]
         FROM {stage} s
         JOIN [dbo].[Observation] o
-          ON o.[Channel_ID] = ? AND o.[Timestamp] = s.[ts] AND o.[ValueKind_ID] = 1
+          ON o.[Channel_ID] = ? AND o.[Timestamp] = s.[ts] AND o.[ValueKind_ID] = {_VALUE_TYPE_SCALAR}
         """,
         channel_id,
     )
     written = cursor.rowcount
     cursor.execute(f"DROP TABLE {stage}")
     return written
+
+
+def _new_observations(
+    conn: Connection, channel_id: int, value_kind_id: int, observations: list[dict]
+) -> list[tuple[int, dict]]:
+    """Record the observations the channel does not have yet; return them with their Observation_ID.
+
+    Of several observations at one timestamp, the first is kept.
+    """
+    if not observations:
+        return []
+    by_time: dict[datetime | None, dict] = {}
+    for obs in observations:
+        by_time.setdefault(_utc_naive(obs["timestamp"]), obs)
+    stage = _stage_new_observations(conn, channel_id, value_kind_id, [(ts,) for ts in by_time])
+    cursor = conn.cursor()
+    cursor.execute(
+        f"""
+        SELECT o.[Observation_ID], o.[Timestamp]
+        FROM {stage} s
+        JOIN [dbo].[Observation] o
+          ON o.[Channel_ID] = ? AND o.[Timestamp] = s.[ts] AND o.[ValueKind_ID] = {value_kind_id}
+        """,
+        channel_id,
+    )
+    recorded = [(row[0], by_time[row[1]]) for row in cursor.fetchall()]
+    cursor.execute(f"DROP TABLE {stage}")
+    return recorded
+
+
+_BIN_COLUMNS = {"ValueVector": ("ValueBin_ID",), "ValueMatrix": ("RowValueBin_ID", "ColValueBin_ID")}
+
+
+def insert_binned_values(
+    conn: Connection, table: Literal["ValueVector", "ValueMatrix"], rows: Sequence[tuple]
+) -> None:
+    """Write the cells of vectors or matrices: observation, bin (row bin and column bin), value, quality code.
+
+    The cells go in as one set, so the checks on the table run once and not per cell.
+    """
+    if not rows:
+        return
+    bins = _BIN_COLUMNS[table]
+    columns: dict[str, StagingType] = {
+        "Observation_ID": "bigint",
+        **dict.fromkeys(bins, "int"),
+        "Value": "float",
+        "QualityCode": "int",
+    }
+    names = ", ".join(f"[{c}]" for c in columns)
+    cursor = conn.cursor()
+    stage = conn.create_staging_table("cell_stage", columns)
+    cursor.executemany(f"INSERT INTO {stage} ({names}) VALUES ({', '.join('?' * len(columns))})", rows)
+    cursor.execute(f"INSERT INTO [dbo].[{table}] ({names}) SELECT {names} FROM {stage}")
+    cursor.execute(f"DROP TABLE {stage}")
+
+
+def get_value_bins(conn: Connection, binning_axis_id: int) -> dict[int, int]:
+    """Return mapping BinIndex → ValueBin_ID for a binning axis."""
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT [BinIndex], [ValueBin_ID] FROM [dbo].[ValueBin]
+        WHERE [ValueBinningAxis_ID] = ? ORDER BY [BinIndex]
+        """,
+        binning_axis_id,
+    )
+    return {int(row[0]): int(row[1]) for row in cursor.fetchall()}
+
+
+def matrix_cells(row_bins: Mapping[int, int], col_bins: Mapping[int, int], matrix: list) -> list[tuple]:
+    """The (row bin, column bin, value) of each cell of a matrix that lies on its axes."""
+    return [
+        (row_bins[r], col_bins[c], value)
+        for r, line in enumerate(matrix)
+        if isinstance(line, list) and r in row_bins
+        for c, value in enumerate(line)
+        if c in col_bins
+    ]
 
 
 def insert_vector_values(
@@ -551,57 +646,19 @@ def insert_vector_values(
     """Insert rows into dbo.ValueVector. Each observation has:
       timestamp: datetime, bin_values: list[float | None], quality_code: int | None
     bin_values[i] maps to ValueBin with BinIndex=i for the given axis.
+    Timestamps the channel already has are skipped.
     """
-    cursor = conn.cursor()
-    # Fetch all ValueBin_IDs for this axis in order
-    cursor.execute(
-        """
-        SELECT [ValueBin_ID], [BinIndex] FROM [dbo].[ValueBin]
-        WHERE [ValueBinningAxis_ID] = ? ORDER BY [BinIndex]
-        """,
-        binning_axis_id,
-    )
-    bin_map = {row[1]: row[0] for row in cursor.fetchall()}  # BinIndex → ValueBin_ID
-
-    if len(bin_map) == 0:
+    bins = get_value_bins(conn, binning_axis_id)
+    if not bins:
         raise ValueError(f"No bins found for axis {binning_axis_id}")
-
-    # Insert Observations one-by-one (each returns its ID), then
-    # bulk-insert all ValueVector rows in a single executemany call.
-    all_vv_rows: list[tuple] = []
-    for obs in observations:
-        timestamp = obs["timestamp"]
-        quality_code = obs.get("quality_code")
-        bin_values = obs["bin_values"]
-
-        cursor.insert(
-            "Observation",
-            {"Channel_ID": channel_id, "Timestamp": _utc_naive(timestamp), "ValueKind_ID": 2},
-            returning=["Observation_ID"],
-            unless_exists=["Channel_ID", "Timestamp", "ValueKind_ID"],
-        )
-        row = cursor.fetchone()
-        if row is None:
-            continue  # already exists, skip this observation
-        obs_id: int = row[0]
-
-        for i, value in enumerate(bin_values):
-            bin_id = bin_map.get(i)
-            if bin_id is None:
-                continue
-            all_vv_rows.append((obs_id, bin_id, value, quality_code))
-
-    if all_vv_rows:
-        cursor.executemany(
-            """
-            INSERT INTO [dbo].[ValueVector]
-                ([Observation_ID], [ValueBin_ID], [Value], [QualityCode])
-            VALUES (?, ?, ?, ?)
-            """,
-            all_vv_rows,
-        )
-
-    return len(all_vv_rows)
+    cells = [
+        (observation_id, bins[i], value, obs.get("quality_code"))
+        for observation_id, obs in _new_observations(conn, channel_id, _VALUE_TYPE_VECTOR, observations)
+        for i, value in enumerate(obs["bin_values"])
+        if i in bins
+    ]
+    insert_binned_values(conn, "ValueVector", cells)
+    return len(cells)
 
 
 def insert_matrix_values(
@@ -614,67 +671,17 @@ def insert_matrix_values(
     """Insert rows into dbo.ValueMatrix. Each observation has:
       timestamp: datetime, matrix: list[list[float | None]], quality_code: int | None
     matrix[r][c] maps to (row_bin at row index r, col_bin at col index c).
+    Timestamps the channel already has are skipped.
     """
-    cursor = conn.cursor()
-
-    # Fetch row bins
-    cursor.execute(
-        """
-        SELECT [ValueBin_ID], [BinIndex] FROM [dbo].[ValueBin]
-        WHERE [ValueBinningAxis_ID] = ? ORDER BY [BinIndex]
-        """,
-        row_axis_id,
-    )
-    row_map = {row[1]: row[0] for row in cursor.fetchall()}
-
-    # Fetch col bins
-    cursor.execute(
-        """
-        SELECT [ValueBin_ID], [BinIndex] FROM [dbo].[ValueBin]
-        WHERE [ValueBinningAxis_ID] = ? ORDER BY [BinIndex]
-        """,
-        col_axis_id,
-    )
-    col_map = {row[1]: row[0] for row in cursor.fetchall()}
-
-    total_rows = 0
-    for obs in observations:
-        quality_code = obs.get("quality_code")
-        matrix = obs["matrix"]
-
-        # Create Observation for this timestamp, skipping if already exists.
-        cursor.insert(
-            "Observation",
-            {"Channel_ID": channel_id, "Timestamp": _utc_naive(obs["timestamp"]), "ValueKind_ID": 3},
-            returning=["Observation_ID"],
-            unless_exists=["Channel_ID", "Timestamp", "ValueKind_ID"],
-        )
-        row = cursor.fetchone()
-        if row is None:
-            continue  # already exists, skip
-        obs_id: int = row[0]
-
-        for r, row in enumerate(matrix):
-            for c, value in enumerate(row):
-                row_bin_id = row_map.get(r)
-                col_bin_id = col_map.get(c)
-                if row_bin_id is None or col_bin_id is None:
-                    continue
-                cursor.execute(
-                    """
-                    INSERT INTO [dbo].[ValueMatrix]
-                        ([Observation_ID], [RowValueBin_ID], [ColValueBin_ID], [Value], [QualityCode])
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
-                    obs_id,
-                    row_bin_id,
-                    col_bin_id,
-                    value,
-                    quality_code,
-                )
-                total_rows += 1
-
-    return total_rows
+    row_bins = get_value_bins(conn, row_axis_id)
+    col_bins = get_value_bins(conn, col_axis_id)
+    cells = [
+        (observation_id, *cell, obs.get("quality_code"))
+        for observation_id, obs in _new_observations(conn, channel_id, _VALUE_TYPE_MATRIX, observations)
+        for cell in matrix_cells(row_bins, col_bins, obs["matrix"])
+    ]
+    insert_binned_values(conn, "ValueMatrix", cells)
+    return len(cells)
 
 
 def insert_image_value(

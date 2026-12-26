@@ -84,10 +84,10 @@ _SESSION_USER_SQL: dict[str, str] = {
     "postgres": "CAST(NULLIF(current_setting('app.user_id', true), '') AS int)",
 }
 _STAGING_TYPES: dict[str, dict[str, str]] = {
-    "mssql": {"timestamp": "DATETIME2", "float": "FLOAT", "int": "INT"},
-    "postgres": {"timestamp": "TIMESTAMP(6)", "float": "DOUBLE PRECISION", "int": "INTEGER"},
+    "mssql": {"timestamp": "DATETIME2", "float": "FLOAT", "int": "INT", "bigint": "BIGINT"},
+    "postgres": {"timestamp": "TIMESTAMP(6)", "float": "DOUBLE PRECISION", "int": "INTEGER", "bigint": "BIGINT"},
 }
-StagingType = Literal["timestamp", "float", "int"]
+StagingType = Literal["timestamp", "float", "int", "bigint"]
 
 
 class Row(Protocol):
