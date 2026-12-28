@@ -751,7 +751,8 @@ def _lab_payloads(conn: Connection, results: Sequence[LabResult]) -> list[list[t
                 raise ValueError(
                     f"AnalysisSeries {r.analysis_series_id} missing AxisRole 0 or 1; cannot ingest matrix"
                 )
-            payloads.append(value_repository.matrix_cells(*axis_bins, r.value))
+            row_bins, col_bins = axis_bins
+            payloads.append(value_repository.matrix_cells(row_bins, col_bins, r.value))
         else:
             raise ValueError(f"unsupported value_kind_id={r.value_kind_id} for lab observation")
     return payloads
