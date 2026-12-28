@@ -323,6 +323,55 @@ function Invoke-SqlQuery {
     return $output | Where-Object { $_ -match '\S' }   # strip blank lines
 }
 
+function Invoke-WithoutAutomaticStatistics {
+    <#
+    .SYNOPSIS
+        Runs a script block with the database's automatic statistics off, then puts
+        back the settings it had, also when the block fails.
+
+        A migration changes the row-level security policy inside its transaction and
+        holds it locked until the end. SQL Server reads the policy to create or update
+        statistics, so each one waits about 7 seconds for the migration's own lock.
+    #>
+    param(
+        [string]$SqlCmdExe,
+        [string]$ServerInstance,
+        [string]$DatabaseName,
+        [scriptblock]$Script,
+        [string]$DbUser     = '',
+        [string]$DbPassword = ''
+    )
+    $connection = @{
+        SqlCmdExe      = $SqlCmdExe
+        ServerInstance = $ServerInstance
+        DatabaseName   = $DatabaseName
+        DbUser         = $DbUser
+        DbPassword     = $DbPassword
+    }
+    $restore = @(Invoke-SqlQuery @connection -Query @'
+SET NOCOUNT ON;
+SELECT CONCAT('ALTER DATABASE CURRENT SET AUTO_CREATE_STATISTICS ', IIF(is_auto_create_stats_on = 1, 'ON', 'OFF'),
+              ', AUTO_UPDATE_STATISTICS ', IIF(is_auto_update_stats_on = 1, 'ON', 'OFF'))
+FROM sys.databases WHERE database_id = DB_ID()
+'@)[0].Trim()
+
+    $failed = $false
+    try {
+        Invoke-SqlQuery @connection -Query 'ALTER DATABASE CURRENT SET AUTO_CREATE_STATISTICS OFF, AUTO_UPDATE_STATISTICS OFF'
+        & $Script
+    } catch {
+        $failed = $true
+        throw
+    } finally {
+        try {
+            Invoke-SqlQuery @connection -Query $restore
+        } catch {
+            Write-DbStep "Automatic statistics are still off in '$DatabaseName'. Run in that database: $restore" -Warn
+            if (-not $failed) { throw }   # otherwise the first error is the one to report
+        }
+    }
+}
+
 # ---------------------------------------------------------------------------
 # Schema version management
 # ---------------------------------------------------------------------------
