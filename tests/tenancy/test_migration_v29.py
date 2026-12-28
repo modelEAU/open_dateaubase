@@ -55,15 +55,8 @@ INSERT INTO dbo.SignalInterface (DataAcquisitionSystem_ID, Name) SELECT DataAcqu
 """
 
 
-def _build(scratch_db, scripts):  # noqa: F811
-    conn = scratch_db()
-    for script in scripts:
-        _run(conn, script)
-    return conn
-
-
 def test_migration_and_rollback_round_trip(scratch_db):  # noqa: F811
-    old = _build(scratch_db, V280)
+    old = scratch_db(V280)
     _run(old, VALID_ROWS)
     before_schema, before_counts = _schema(old), _counts(old, 1)
 
@@ -72,7 +65,7 @@ def test_migration_and_rollback_round_trip(scratch_db):  # noqa: F811
     cur = old.cursor()
     assert cur.execute("SELECT is_enabled FROM sys.security_policies").fetchone()[0]
     assert cur.execute("SELECT MAX(Version) FROM dbo.SchemaVersion").fetchone()[0] == "2.9.0"
-    assert _schema(old) == _schema(_build(scratch_db, V290))
+    assert _schema(old) == _schema(scratch_db(V290))
 
     # Idempotent re-run at v2.9.0
     _run(old, FORWARD)
@@ -84,7 +77,7 @@ def test_migration_and_rollback_round_trip(scratch_db):  # noqa: F811
 
 
 def test_rollback_leaves_a_v280_database_alone(scratch_db):  # noqa: F811
-    db = _build(scratch_db, V280)
+    db = scratch_db(V280)
     _run(db, VALID_ROWS)
     before_schema, before_counts = _schema(db), _counts(db, 1)
 
@@ -113,7 +106,7 @@ def test_rollback_leaves_a_v280_database_alone(scratch_db):  # noqa: F811
     ids=["invalid_channel_pair", "invalid_analysis_series_pair"],
 )
 def test_migration_refuses_invalid_parameter_unit_pairs(scratch_db, bad_sql, message):  # noqa: F811
-    old = _build(scratch_db, V280)
+    old = scratch_db(V280)
     _run(old, BASE_ORG_AND_SI + bad_sql)
     before_schema, before_counts = _schema(old), _counts(old, 1)
 
@@ -133,7 +126,7 @@ def test_migration_refuses_invalid_parameter_unit_pairs(scratch_db, bad_sql, mes
 
 
 def _ready_v290(scratch_db, scripts):  # noqa: F811
-    db = _build(scratch_db, scripts)
+    db = scratch_db(scripts)
     if scripts is V280:
         _run(db, FORWARD)
     _run(db, BASE_ORG_AND_SI)

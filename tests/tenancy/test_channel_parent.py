@@ -12,7 +12,7 @@ import pytest
 
 from tests.tenancy.channel_sql import BASE, VALUE_AND_STATUS, channel, edge
 from tests.tenancy.test_migration import _counts, _run, _schema, as_repository_connection, scratch_db  # noqa: F401
-from tests.tenancy.test_migration_v28 import FORWARD, ROLLBACK, V270, V280, _build
+from tests.tenancy.test_migration_v28 import FORWARD, ROLLBACK, V270, V280
 
 VIOLATIONS = {
     "value_channel_with_parent": channel("x", interface="I1", kind=1, parent="v1"),
@@ -30,7 +30,7 @@ VIOLATIONS = {
 
 @pytest.fixture
 def fresh(scratch_db):  # noqa: F811
-    db = _build(scratch_db, V280)
+    db = scratch_db(V280)
     _run(db, BASE + VALUE_AND_STATUS)
     return db
 
@@ -102,7 +102,7 @@ def _edges(db):
 
 
 def test_migration_clears_derivation_parents_into_input_edges_and_rollback_restores_them(scratch_db):  # noqa: F811
-    old = _build(scratch_db, V270)
+    old = scratch_db(V270)
     _run(old, LEGACY)
     before_schema = _schema(old)
     assert _parents(old)["d_no_edge"] == "v1"
@@ -118,7 +118,7 @@ def test_migration_clears_derivation_parents_into_input_edges_and_rollback_resto
     }
     # one edge per derived channel, none duplicated
     assert _edges(old) == [("S1", "v1"), ("S2", "v1")]
-    assert _schema(old) == _schema(_build(scratch_db, V280))
+    assert _schema(old) == _schema(scratch_db(V280))
 
     _run(old, ROLLBACK)
 
@@ -141,7 +141,7 @@ MIGRATION_REFUSALS = {
 
 @pytest.mark.parametrize("rows, message", MIGRATION_REFUSALS.values(), ids=MIGRATION_REFUSALS.keys())
 def test_migration_refuses_a_parent_that_does_not_fit_and_changes_nothing(scratch_db, rows, message):  # noqa: F811
-    db = _build(scratch_db, V270)
+    db = scratch_db(V270)
     _run(db, BASE + VALUE_AND_STATUS + rows)
     before_schema, before_counts, before_parents = _schema(db), _counts(db, 1), _parents(db)
 

@@ -36,9 +36,7 @@ SELECT 1, MIN(AnnotationKind_ID), '2026-01-01', 2 FROM dbo.AnnotationKind;
 
 @pytest.fixture
 def seeded(scratch_db):  # noqa: F811
-    conn = scratch_db()
-    for script in V2130:
-        _run(conn, script)
+    conn = scratch_db(V2130)
     _run(conn, SEED)
     return conn
 
@@ -72,9 +70,7 @@ def test_migration_and_rollback_round_trip(seeded, scratch_db):  # noqa: F811
     assert _one(seeded, "SELECT is_enabled FROM sys.security_policies")
     assert _one(seeded, "SELECT COUNT(*) FROM sys.foreign_keys WHERE is_not_trusted = 1") == 0
     assert _rows(seeded) == before_rows
-    fresh = scratch_db()
-    for script in V2140:
-        _run(fresh, script)
+    fresh = scratch_db(V2140)
     assert _schema(seeded) == _schema(fresh)
 
     _run(seeded, ROLLBACK)
@@ -149,9 +145,7 @@ def test_a_failed_migration_changes_nothing(seeded):
 
 @pytest.mark.parametrize("used", [False, True])
 def test_an_empty_table_keeps_its_next_id(scratch_db, used):  # noqa: F811
-    conn = scratch_db()
-    for script in V2130:
-        _run(conn, script)
+    conn = scratch_db(V2130)
     if used:
         _run(conn, SEED)
         for table in ("Annotation", "Value", "ValueImage", "Observation"):

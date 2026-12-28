@@ -32,11 +32,8 @@ def _run_failing_at_the_start(conn, script) -> None:
 
 @pytest.mark.parametrize(("installed", "script"), SCRIPTS, ids=[s for _, s in SCRIPTS])
 def test_a_failed_script_changes_nothing(scratch_db, installed, script):  # noqa: F811
-    conn = scratch_db()
-    for part in ("create", "seed", "security"):
-        source = GEN / f"v{installed}_{part}_mssql.sql"
-        if source.exists():
-            _run(conn, source)
+    sources = [GEN / f"v{installed}_{part}_mssql.sql" for part in ("create", "seed", "security")]
+    conn = scratch_db([source for source in sources if source.exists()])
     policies = "SELECT name, is_enabled FROM sys.security_policies"
     before = _schema(conn), _counts(conn), [tuple(r) for r in conn.execute(policies).fetchall()]
 

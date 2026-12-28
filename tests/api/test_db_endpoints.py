@@ -8,7 +8,6 @@ data, then exercises FastAPI endpoints through
 
 from __future__ import annotations
 
-import re
 import uuid
 from pathlib import Path
 
@@ -18,10 +17,9 @@ from fastapi.testclient import TestClient
 
 pyodbc = pytest.importorskip("pyodbc")
 
-from api import database  # noqa: E402
-from api.config import settings  # noqa: E402
 from api.main import app  # noqa: E402
-from tests.demo_install import load_demo_install  # noqa: E402
+from tests.demo_install import DEMO_ADMIN  # noqa: E402
+from tests.tenancy.conftest import demo_install  # noqa: E402
 
 pytestmark = [pytest.mark.db, pytest.mark.no_auth_override]
 
@@ -31,85 +29,17 @@ _SCHEMA_VERSION = str(
         "schema_version"
     ]
 )
-_SQL_SCRIPTS = [
-    ROOT / "sql_generation_scripts" / f"v{_SCHEMA_VERSION}_create_mssql.sql",
-    ROOT / "sql_generation_scripts" / f"v{_SCHEMA_VERSION}_seed_mssql.sql",
-    ROOT / "sql_generation_scripts" / f"v{_SCHEMA_VERSION}_security_mssql.sql",
-]
-
-_PROTECTED_DB_NAMES = {"open_dateaubase", "dateaubase", "master", "model", "msdb", "tempdb"}
-
-
-def _assert_disposable_db_name(name: str) -> None:
-    assert name.startswith("scratch_api_") and name.lower() not in _PROTECTED_DB_NAMES, (
-        f"Refusing to operate on non-scratch database {name!r}"
-    )
-
-
-def _run_sql_script(conn, path: Path) -> None:
-    text = path.read_text(encoding="utf-8-sig")
-    cur = conn.cursor()
-    for batch in re.split(r"^\s*GO\s*$", text, flags=re.M | re.I):
-        if batch.strip():
-            cur.execute(batch)
-            while cur.nextset():
-                pass
-    cur.close()
 
 
 @pytest.fixture(scope="module")
 def scratch_api_env(tmp_path_factory):
-    """Create, load, configure, and tear down a disposable scratch_api_<hex> DB."""
-    if not settings.db_host:
-        pytest.skip("DB_HOST not configured")
-
-    base_odbc = database._build_odbc_str()
-    master_odbc = re.sub(
-        r"DATABASE=[^;]*;", "DATABASE=master;", base_odbc, flags=re.IGNORECASE
-    )
-    probe_odbc = re.sub(
-        r"Connection Timeout=[^;]*;",
-        "Connection Timeout=3;",
-        master_odbc,
-        flags=re.IGNORECASE,
-    )
-    try:
-        pyodbc.connect(probe_odbc, timeout=3).close()
-    except pyodbc.Error as exc:
-        sqlstate = exc.args[0] if exc.args else ""
-        msg = str(exc)
-        if sqlstate == "28000" or "18456" in msg or "Login failed" in msg:
-            raise
-        pytest.skip(f"SQL Server unreachable: {exc}")
-
-    scratch_name = f"scratch_api_{uuid.uuid4().hex[:8]}"
-    _assert_disposable_db_name(scratch_name)
-
-    scratch_odbc = re.sub(
-        r"DATABASE=[^;]*;",
-        f"DATABASE={scratch_name};",
-        base_odbc,
-        flags=re.IGNORECASE,
-    )
-
-    master = pyodbc.connect(master_odbc, autocommit=True)
-    original = settings.db_name, settings.upload_dir
-
-    try:
-        master.execute(f"CREATE DATABASE [{scratch_name}]")
-        seed_conn = pyodbc.connect(scratch_odbc, autocommit=True)
-        try:
-            for script in _SQL_SCRIPTS:
-                _run_sql_script(seed_conn, script)
-        finally:
-            seed_conn.close()
-
-        if database._engine is not None:
-            database._engine.dispose()
-            database._engine = None
-        settings.db_name = scratch_name
-        settings.upload_dir = str(tmp_path_factory.mktemp("uploads") / "images")
-        token = load_demo_install()
+    """The API on a disposable install holding the demo data, with the admin signed in."""
+    name = f"scratch_api_{uuid.uuid4().hex[:8]}"
+    with demo_install(name, tmp_path_factory.mktemp("uploads")) as scratch_odbc:
+        login = TestClient(app).post(
+            "/api/v1/auth/login", json={key: DEMO_ADMIN[key] for key in ("email", "password")}
+        )
+        assert login.status_code == 200, login.text
 
         seed_conn = pyodbc.connect(scratch_odbc, autocommit=True)
         try:
@@ -156,20 +86,7 @@ def scratch_api_env(tmp_path_factory):
         finally:
             seed_conn.close()
 
-        yield {"db_name": scratch_name, "token": token, "ids": ids}
-    finally:
-        if database._engine is not None:
-            database._engine.dispose()
-            database._engine = None
-        settings.db_name, settings.upload_dir = original
-        try:
-            master.execute(
-                f"IF DB_ID(N'{scratch_name}') IS NOT NULL "
-                f"BEGIN ALTER DATABASE [{scratch_name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; "
-                f"DROP DATABASE [{scratch_name}]; END"
-            )
-        finally:
-            master.close()
+        yield {"db_name": name, "token": login.json()["access_token"], "ids": ids}
 
 
 @pytest.fixture(scope="module")
