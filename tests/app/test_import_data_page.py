@@ -79,10 +79,11 @@ def test_legacy_pages_are_deleted_and_replaced_in_navigation():
     assert not (REPO / "app" / "pages" / "sheet_import.py").exists()
     assert not (REPO / "app" / "pages" / "mapper.py").exists()
     assert (REPO / "app" / "pages" / "import_data.py").exists()
-    record_files = [p.file for p in navigation.SIDEBAR["Record"]]
-    assert "import_data.py" in record_files
-    assert "sheet_import.py" not in record_files
-    assert "mapper.py" not in record_files
+    all_files = {p.file for p in navigation.all_pages()}
+    assert "import_data.py" in all_files
+    assert "import_data.py" in {p.file for p in navigation.SETTINGS_GROUPS["Ingest & Operations"]}
+    assert "sheet_import.py" not in all_files
+    assert "mapper.py" not in all_files
 
 
 def test_import_data_page_renders_cleanly_and_lists_campaign_workbooks():

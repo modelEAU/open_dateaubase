@@ -179,7 +179,7 @@ class TestDispatcher:
 class TestStats:
     def test_lab_stats_join_and_shape(self):
         conn, cursor = _conn_returning([])
-        cursor.fetchone.return_value = (FROM, TO, 4)
+        cursor.fetchone.side_effect = [(FROM, TO, 4), (12.5,)]
         out = vr.get_analysis_series_stats(conn, 8, 1)
         sql = _sql(cursor)
         assert "la.[AnalysisSeries_ID] = ?" in sql
@@ -188,6 +188,7 @@ class TestStats:
             "min_timestamp": FROM,
             "max_timestamp": TO,
             "row_count": 4,
+            "latest_value": 12.5,
         }
 
     def test_lab_stats_empty(self):

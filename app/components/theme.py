@@ -77,7 +77,8 @@ _CSS = """
 [data-testid="stMainBlockContainer"]{ padding-top:3.25rem; padding-bottom:4rem; }
 
 /* --- voices --------------------------------------------------------------- */
-.stApp :is(h2,h3,h4){ padding:4px 0 6px; }
+.stApp :is(h2,h3){ padding:14px 0 4px; }
+.stApp h4{ padding:10px 0 3px; }
 .stApp :is(h1,h2,h3,h4){ letter-spacing:-.01em; text-wrap:balance; }
 [role="dialog"] h2, [data-testid="stDialog"] h2{ font-family:var(--sans); font-size:21px; font-weight:500; }
 [data-testid="stDialog"]{ background:rgba(17,17,17,.28); }
@@ -149,10 +150,14 @@ _CSS = """
 .stApp table.deau-table{ width:100%%; margin:0 0 1rem; }
 .stApp table tr{ border:0; }
 .stApp :is(thead th){ font-family:var(--sans); font-size:13px; font-weight:600; color:var(--ink2);
-  border:0 !important; border-bottom:1px solid var(--ink) !important; text-align:left; padding:6px 14px 6px 0; }
+  border:0 !important; border-bottom:1px solid var(--ink) !important; text-align:left;
+  padding:6px 14px 6px 0; white-space:nowrap; }
+.stApp thead th.deau-th-r{ text-align:right; padding-right:0 !important; }
 .stApp tbody td{ font-family:var(--sans); font-size:14px; border:0 !important;
   border-bottom:1px solid var(--seam) !important; padding:7px 14px 7px 0; vertical-align:baseline; }
+.deau-code{ font-family:var(--mono); font-size:13px; font-weight:500; white-space:nowrap; color:var(--ink); }
 .deau-num{ font-family:var(--mono); font-size:13px; white-space:nowrap; }
+.deau-num-r{ font-family:var(--mono); font-size:13px; white-space:nowrap; text-align:right; padding-right:0 !important; }
 
 /* --- messages: an outlined block; the glyph's shape and the words name the kind - */
 [data-testid="stAlertContainer"]{ border:1px solid var(--border); border-radius:2px; color:var(--ink);
@@ -247,8 +252,13 @@ _CSS = """
 
 .deau-fact{ display:flex; justify-content:space-between; gap:16px; padding:5px 0;
   border-bottom:1px solid var(--seam); font-family:var(--sans); font-size:14px; }
-.deau-fact span{ color:var(--ink2); }
+.deau-fact span{ color:var(--ink2); white-space:nowrap; }
 .deau-fact b{ font-weight:500; text-align:right; min-width:0; overflow-wrap:anywhere; }
+.deau-rail-sec{ border-top:1px solid var(--seam); padding-top:12px; margin-top:14px; }
+.deau-summary-bar{ background:var(--surface); border:1px solid var(--seam); border-radius:2px;
+  padding:10px 14px; font-family:var(--sans); font-size:14px; color:var(--ink); line-height:1.45; }
+.deau-summary-bar strong{ font-weight:600; }
+.deau-row-seam{ border:0; border-top:1px solid var(--seam); margin:0; height:1px; }
 .deau-foot{ margin-top:22px; font-family:var(--sans); font-size:12px; color:var(--ink2); }
 </style>
 """ % {"SANS": SANS, "MONO": _MONO}

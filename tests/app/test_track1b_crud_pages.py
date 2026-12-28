@@ -112,8 +112,14 @@ def _campaigns(api, **more):
         list_campaign_kinds=[{"campaign_kind_id": 1, "name": "Experiment"}],
         list_equipment_lookup=[],
         list_persons_lookup=[],
+        list_all_sampling_locations=[],
         list_sampling_points_lookup=[],
         list_campaign_deployments=[_DEPLOYMENT],
+        get_campaign_overview={},
+        list_campaign_members=[],
+        list_campaign_channels=[],
+        list_campaign_lab_series=[],
+        list_events=[],
         **more,
     )
 

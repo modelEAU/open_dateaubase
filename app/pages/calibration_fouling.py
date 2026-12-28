@@ -6,6 +6,7 @@ are computed on load and labelled "estimated from readings".
 
 from __future__ import annotations
 
+import html
 import sys
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
@@ -25,11 +26,13 @@ from app.api_client import (
     list_equipment_lookup,
     put_channel_reconstructed,
 )
+from app.auth import get_current_user, org_role
 from app.components import calibration_charts as charts
 from app.components.moments import span
 from app.components.problems import explain
 from app.components.echarts_render import render_echarts
 from app.components.timeseries_chart import render_timeseries_chart
+from app.components.wizard_helpers import render_page_link
 
 _EQUIPMENT_KEY = "calibration_fouling_equipment"
 _CHANNEL_KEY = "calibration_fouling_channel"
@@ -179,12 +182,27 @@ def _save_reconstruction(
         st.toast(f"Saved {saved['rows_written']} values as derived channel {saved['channel_id']}.")
         st.success(
             f"Saved {saved['rows_written']} values{scope_note} as derived channel "
-            f"{saved['channel_id']} of {tag_name}. Find it in Explore's provenance panel.{left_note}"
+            f"{saved['channel_id']} of {tag_name}. Find it in Data's provenance panel.{left_note}"
         )
 
 
 def main() -> None:
     st.title("Calibration & Fouling")
+    user = get_current_user()
+    if user is not None and org_role() not in ("admin", "member"):
+        st.info("Calibration & Fouling is only available to organization members and administrators.")
+        st.stop()
+    st.caption(
+        "Check sensor drift, fouling bias, and signal reconstruction. "
+        "To see which sensors have gone longest without a calibration, open Plant or Last Calibrations."
+    )
+    with st.container(horizontal=True, vertical_alignment="center", gap="medium"):
+        render_page_link("pages/plant.py", label="Plant", icon=":material/factory:")
+        render_page_link(
+            "pages/sensor_calibrations.py",
+            label="Last Calibrations",
+            icon=":material/event_available:",
+        )
 
     try:
         equipment = list_equipment_lookup()
@@ -195,9 +213,13 @@ def main() -> None:
     _preselect(_EQUIPMENT_KEY, equipment_ids)
     names = {e["equipment_id"]: e["identifier"] for e in equipment}
 
-    left, right = st.columns(2)
+    left, right = st.columns(2, gap="medium")
     equipment_id = left.selectbox(
-        "Equipment", equipment_ids, format_func=lambda eid: names.get(eid, str(eid)), key=_EQUIPMENT_KEY
+        "Equipment",
+        equipment_ids,
+        format_func=lambda eid: names.get(eid, str(eid)),
+        key=_EQUIPMENT_KEY,
+        help="Choose the sensor or instrument whose calibration and fouling history to inspect.",
     )
     if equipment_id is None:
         st.info("No equipment yet.")
@@ -211,15 +233,24 @@ def main() -> None:
     _preselect(_CHANNEL_KEY, channel_ids)
     by_id = {c["channel_id"]: c for c in channels}
     channel_id = right.selectbox(
-        "Channel", channel_ids, format_func=lambda i: by_id[i]["tag_name"], key=_CHANNEL_KEY
+        "Channel",
+        channel_ids,
+        format_func=lambda i: by_id[i]["tag_name"],
+        key=_CHANNEL_KEY,
+        help="Measurement channel on this sensor to analyze.",
     )
     if channel_id is None:
         st.info("This equipment has no channels.")
         return
 
-    c1, c2, c3 = st.columns([2, 2, 1])
+    c1, c2, c3 = st.columns([2, 2, 1], gap="medium")
     default_range = (date.today() - timedelta(days=730), date.today())
-    picked = c1.date_input("Date range", value=default_range, key="calibration_fouling_range")
+    picked = c1.date_input(
+        "Date range",
+        value=default_range,
+        key="calibration_fouling_range",
+        help="Window of calibration, validation, and cleaning events to include.",
+    )
     if not isinstance(picked, tuple) or len(picked) != 2:
         st.info("Pick an end date.")
         return
@@ -283,8 +314,11 @@ def main() -> None:
 
     pairs = analysis.build_pairs(events, mode, transform)
     adjustments = analysis.cumulative_adjustment(events, mode, unit_id)
+    summary_text = _summary_line(pairs, adjustments, unit, mode.total_label, mode.error_label)
     st.markdown(
-        f"**{mode_name}** — {_summary_line(pairs, adjustments, unit, mode.total_label, mode.error_label)}"
+        f'<div class="deau-summary-bar"><strong>{html.escape(mode_name)}</strong> — '
+        f"{html.escape(summary_text)}</div>",
+        unsafe_allow_html=True,
     )
     if mode.reference == "reference":
         st.caption(
@@ -304,7 +338,8 @@ def main() -> None:
         key="calfoul_error",
     )
 
-    col_a, col_b = st.columns(2)
+    st.divider()
+    col_a, col_b = st.columns(2, gap="large")
     with col_a:
         st.subheader("Sensor vs reference")
         render_echarts(
@@ -328,14 +363,20 @@ def main() -> None:
             "come from the same sensor (Bland & Altman 2007)."
         )
 
+    st.divider()
     st.subheader("Fouling bias vs days since previous cleaning")
     fouling = analysis.within(analysis.fouling_points(whole["events"]), *window)
+    fouling_opt = charts.fouling_option(fouling, analysis.fit_drift_rate(fouling), unit)
+    fouling_subtext = (fouling_opt.get("title") or {}).get("subtext")
+    if isinstance(fouling_subtext, str) and " +- " in fouling_subtext:
+        fouling_opt["title"]["subtext"] = fouling_subtext.replace(" +- ", " ± ")
     render_echarts(
-        charts.fouling_option(fouling, analysis.fit_drift_rate(fouling), unit),
+        fouling_opt,
         height=360,
         key="calfoul_fouling",
     )
 
+    st.divider()
     st.subheader("Calibration parameters over time")
     parameter_id = by_id[channel_id].get("parameter_id")
     siblings: dict[int, str] = {}
@@ -378,6 +419,7 @@ def main() -> None:
     )
 
     if len(segments) > 1:
+        st.divider()
         _reconstruction_panel(channel_id, by_id[channel_id]["tag_name"], segments, start, end, unit)
 
 

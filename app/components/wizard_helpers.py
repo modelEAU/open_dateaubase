@@ -100,10 +100,10 @@ def edit_rows(
     return rows
 
 
-def render_page_link(path: str, label: str) -> None:
+def render_page_link(path: str, label: str, *, icon: str | None = None) -> None:
     """Render a clickable ``st.page_link``; degrades gracefully in standalone AppTest."""
     try:
-        st.page_link(path, label=label)
+        st.page_link(path, label=label, icon=icon)
     except StreamlitPageNotFoundError:
         st.caption(f"{label} ({path})")
 
