@@ -345,7 +345,8 @@ def _show_setup_wizard() -> None:
         load_demo = st.checkbox(
             "Load demo data",
             key="setup_load_demo",
-            help="TEST_-prefixed example site, campaigns and lab panels, in the new organization.",
+            help="Three fictional studies entered in the new organization: a town's treatment plant, a wastewater surveillance "
+            "campaign and a pilot plant. Takes a few minutes.",
         )
         submitted = st.form_submit_button("Finish setup", type="primary")
 

@@ -135,22 +135,34 @@ def get_engine() -> Engine:
         )
         event.listen(_engine, "reset", _reset_session)
         if platform() == "mssql":
-            event.listen(_engine, "before_cursor_execute", _keep_fractional_seconds)
+            event.listen(_engine, "before_cursor_execute", _declare_parameter_types)
     return _engine
 
 
-def _keep_fractional_seconds(_conn, cursor, _statement, parameters, _context, executemany) -> None:
-    """Send the datetimes of a bulk write as datetime2(7).
+def _declare_parameter_types(_conn, cursor, _statement, parameters, _context, executemany) -> None:
+    """Tell the driver the types it would otherwise choose badly.
 
-    ``fast_executemany`` asks the server for each column's type. The server
-    cannot describe a temporary table, and pyodbc then sends whole seconds.
+    A bulk write's datetimes go as datetime2(7): ``fast_executemany`` asks the
+    server for each column's type, the server cannot describe a temporary table,
+    and pyodbc then sends whole seconds.
+
+    A single statement's texts go as nvarchar(4000): pyodbc declares each at its
+    own length, and the server compiles a new plan for every length it meets.
     """
-    if not executemany or not parameters:
+    if not parameters:
         return
-    timestamp = (pyodbc.SQL_TYPE_TIMESTAMP, 27, 7)
-    sizes = [timestamp if any(isinstance(v, datetime) for v in column) else None for column in zip(*parameters)]
+    if executemany:
+        timestamp = (pyodbc.SQL_TYPE_TIMESTAMP, 27, 7)
+        sizes = [timestamp if any(isinstance(v, datetime) for v in column) else None for column in zip(*parameters)]
+    else:
+        text = (pyodbc.SQL_WVARCHAR, _MAX_TEXT, 0)
+        sizes = [text if isinstance(v, str) and len(v.encode("utf-16-le")) <= 2 * _MAX_TEXT else None for v in parameters]
     if any(sizes):
         cursor.setinputsizes(sizes)
+
+
+# The longest text, in UTF-16 units, that is not an nvarchar(max).
+_MAX_TEXT = 4000
 
 
 def _reset_session(dbapi_conn, _record, reset_state) -> None:

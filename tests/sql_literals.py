@@ -16,6 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_DIRS = ("api", "src")
 DATABASE_LAYER = ("api/dialect.py", "api/database.py")
+OTHER_DATABASES = ("src/open_dateaubase/demo/source_files.py",)  # writes a SQLite file
 
 _STATEMENT = re.compile(
     r"^\s*(SELECT\s|INSERT\s+INTO\s|UPDATE\s+\S+\s+SET\s|DELETE\s+FROM\s|MERGE\s|EXEC\s|DECLARE\s"
@@ -42,11 +43,11 @@ def _docstrings(tree: ast.AST) -> set[int]:
 
 
 def sql_literals() -> Iterator[SqlLiteral]:
-    """Every SQL literal of the application outside the database layer."""
+    """Every SQL literal the application sends to its database, outside the database layer."""
     for top in SOURCE_DIRS:
         for path in sorted((ROOT / top).rglob("*.py")):
             rel = path.relative_to(ROOT).as_posix()
-            if rel in DATABASE_LAYER:
+            if rel in DATABASE_LAYER + OTHER_DATABASES:
                 continue
             tree = ast.parse(path.read_text(encoding="utf-8"))
             skip = _docstrings(tree)

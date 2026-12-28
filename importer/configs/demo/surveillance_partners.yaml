@@ -1,0 +1,156 @@
+api_config:
+  api_url: http://localhost:8000
+
+# What partners send for the wastewater surveillance: hourly files, one time column and
+# one column per variable, each city with its own separator, date format and time zone.
+# value_column belongs to the file, so there is one entry per column.
+file_configs:
+- name: psr_flow
+  mode: tagged
+  das_name: Port-Saint-Rémi monthly export
+  signal_interface_name: PSR hourly CSV
+  file_reader_type: rodtox
+  file_structure:
+    extension: .csv
+    separator: ";"
+    encoding: utf-8
+    dt_format: '%Y-%m-%d %H:%M'
+    time_column: Date et heure
+    value_column: PSR_DEBIT_AFFL (m3/h)
+    timezone: America/Toronto
+    header_row_idx: 0
+    first_valid_row_idx: 1
+    last_valid_row_idx: -1
+  variables:
+  - name: psr_flow
+    parameter_name: Flow
+    source_unit_name: "m³/h"
+    destination_unit_name: "m³/h"
+    directory_path: demo_data/port_saint_remi
+    tag: PSR_DEBIT_AFFL
+    data_provenance: External Source
+
+- name: psr_ammonium
+  mode: tagged
+  das_name: Port-Saint-Rémi monthly export
+  signal_interface_name: PSR hourly CSV
+  file_reader_type: rodtox
+  file_structure:
+    extension: .csv
+    separator: ";"
+    encoding: utf-8
+    dt_format: '%Y-%m-%d %H:%M'
+    time_column: Date et heure
+    value_column: PSR_NH4_AFFL (mg/L)
+    timezone: America/Toronto
+    header_row_idx: 0
+    first_valid_row_idx: 1
+    last_valid_row_idx: -1
+  variables:
+  - name: psr_ammonium
+    parameter_name: Ammonium-N concentration
+    source_unit_name: "mg/L"
+    destination_unit_name: "mg/L"
+    directory_path: demo_data/port_saint_remi
+    tag: PSR_NH4_AFFL
+    data_provenance: External Source
+
+- name: lbe_flow
+  mode: tagged
+  das_name: Lac-Beaulieu file share
+  signal_interface_name: LBE hourly CSV
+  file_reader_type: rodtox
+  file_structure:
+    extension: .csv
+    separator: ","
+    encoding: utf-8
+    dt_format: '%Y-%m-%dT%H:%M:%SZ'
+    time_column: timestamp
+    value_column: Q_entree
+    timezone: UTC
+    header_row_idx: 0
+    first_valid_row_idx: 1
+    last_valid_row_idx: -1
+  variables:
+  - name: lbe_flow
+    parameter_name: Flow
+    source_unit_name: "m³/h"
+    destination_unit_name: "m³/h"
+    directory_path: demo_data/lac_beaulieu
+    tag: Q_entree
+    data_provenance: External Source
+
+- name: lbe_ammonium
+  mode: tagged
+  das_name: Lac-Beaulieu file share
+  signal_interface_name: LBE hourly CSV
+  file_reader_type: rodtox
+  file_structure:
+    extension: .csv
+    separator: ","
+    encoding: utf-8
+    dt_format: '%Y-%m-%dT%H:%M:%SZ'
+    time_column: timestamp
+    value_column: NH4_entree
+    timezone: UTC
+    header_row_idx: 0
+    first_valid_row_idx: 1
+    last_valid_row_idx: -1
+  variables:
+  - name: lbe_ammonium
+    parameter_name: Ammonium-N concentration
+    source_unit_name: "mg/L"
+    destination_unit_name: "mg/L"
+    directory_path: demo_data/lac_beaulieu
+    tag: NH4_entree
+    data_provenance: External Source
+
+- name: forges_flow
+  mode: tagged
+  das_name: Rue des Forges flow logger
+  signal_interface_name: FOR logger
+  file_reader_type: rodtox
+  file_structure:
+    extension: .csv
+    separator: ","
+    encoding: utf-8
+    dt_format: '%m/%d/%Y %H:%M'
+    time_column: Time
+    value_column: FOR-Q
+    timezone: America/Toronto
+    header_row_idx: 0
+    first_valid_row_idx: 1
+    last_valid_row_idx: -1
+  variables:
+  - name: forges_flow
+    parameter_name: Flow
+    source_unit_name: "m³/h"
+    destination_unit_name: "m³/h"
+    directory_path: demo_data/forges_logger
+    tag: FOR-Q
+    data_provenance: Sensor
+
+- name: rain
+  mode: tagged
+  das_name: Regional weather service
+  signal_interface_name: Hourly precipitation
+  file_reader_type: rodtox
+  file_structure:
+    extension: .csv
+    separator: ","
+    encoding: utf-8
+    dt_format: '%Y-%m-%d %H:%M'
+    time_column: Date/Time (UTC)
+    value_column: Precip. Amount (mm)
+    timezone: UTC
+    header_row_idx: 0
+    first_valid_row_idx: 1
+    last_valid_row_idx: -1
+  variables:
+  - name: rain
+    parameter_name: Precipitation depth
+    source_unit_name: "mm"
+    destination_unit_name: "mm"
+    directory_path: demo_data/weather_service
+    tag: PLUIE_1H
+    data_provenance: External Source

@@ -5,15 +5,18 @@ from pathlib import Path
 
 import pytest
 
-from open_dateaubase.demo.base import IMPORTER_INTERFACES
+from open_dateaubase.demo import source_files
+from open_dateaubase.demo._clock import END, ENTERED_UNTIL, local
+from open_dateaubase.demo.pilot_plant import SPECTRA_ENTERED_UNTIL
 from table_import.data_file import get_file_reader
-from table_import.import_script import read_config_from_file, read_configs_from_dir
+from table_import.import_script import main, read_config_from_file, read_configs_from_dir
+
+from .fake_api import FakeApi
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONFIGS = REPO_ROOT / "importer" / "configs"
-TRACKED = sorted(
-    [*CONFIGS.glob("*.yaml"), *CONFIGS.glob("examples/*.yaml"), REPO_ROOT / "docker" / "import-test-data.yaml"]
-)
+DEMO = CONFIGS / "demo"
+TRACKED = sorted(CONFIGS.rglob("*.yaml"))
 
 
 def test_tracked_configs_are_found():
@@ -65,28 +68,29 @@ def test_config_file_names_a_file_reader(path: Path):
         get_file_reader(source.file_reader_type or source.name)
 
 
-def test_config_dir_validates_as_merged_by_the_service():
-    read_configs_from_dir(str(CONFIGS))
+@pytest.mark.parametrize("folder", [CONFIGS, DEMO], ids=lambda p: p.name)
+def test_config_dir_validates_as_merged_by_the_service(folder: Path):
+    read_configs_from_dir(str(folder))
 
 
-SEEDED = [p for p in TRACKED if "examples" not in p.parts]
-
-
-@pytest.mark.parametrize("path", SEEDED, ids=lambda p: str(p.relative_to(REPO_ROOT)))
-def test_declared_das_and_interfaces_exist_in_the_demo_data(path: Path):
-    cfg = read_config_from_file(str(path))
-    sources = [
-        *cfg.file_configs,
-        *cfg.tsdb_configs,
-        *cfg.scada_sql_configs,
-        *cfg.vector_file_configs,
-        *cfg.image_folder_configs,
+def test_the_demo_configs_read_every_file_the_demo_writes(tmp_path, monkeypatch):
+    """Each variable gets rows, all of them later than what the demo loader enters."""
+    source_files.write_exports(tmp_path / "demo_data")
+    monkeypatch.chdir(tmp_path)
+    cfg = read_configs_from_dir(str(DEMO))
+    variables = [
+        v
+        for sources in (cfg.file_configs, cfg.scada_sql_configs, cfg.vector_file_configs)
+        for source in sources
+        for v in source.variables
     ]
-    for source in sources:
-        assert source.das_name in IMPORTER_INTERFACES, f"{source.name}: DAS not in the demo data"
-        if source.signal_interface_name is not None:
-            names = [name for name, _ in IMPORTER_INTERFACES[source.das_name]]
-            assert source.signal_interface_name in names, f"{source.name}: signal interface not in the demo data"
+    assert len(variables) > 30
+    api = FakeApi().install(monkeypatch)
+    main(cfg)
+    for variable in variables:
+        times = list(api.values_of(variable.tag))
+        first = local(SPECTRA_ENTERED_UNTIL) if variable.tag == "SPEC.FP" else ENTERED_UNTIL
+        assert times and first <= times[0] and times[-1] < END, variable.tag
 
 
 def test_a_tagged_source_without_a_signal_interface_is_refused():

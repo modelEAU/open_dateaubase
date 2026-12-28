@@ -1,7 +1,7 @@
 """Browser test — a lab AnalysisSeries annotation renders on the Explore chart.
 
-Real Chromium drives Visualize Data: add the lab series "TEST_ COD at Final
-effluent", show all its data, and assert an annotation created against the live API
+Real Chromium drives Visualize Data: add the lab series "VdE effluent
+COD, 24-h composite", show all its data, and assert an annotation created against the live API
 is on the graph and in the panel's list. This exercises reading back, not recording.
 
 Preconditions (see scripts/dev_stack.sh + verify-app-in-browser skill):
@@ -26,7 +26,7 @@ Page = playwright_sync.Page
 expect = playwright_sync.expect
 
 API = f"http://localhost:{os.getenv('HOST_API_PORT', '8000')}/api/v1"
-SERIES_NAME = "TEST_ COD at Final effluent"
+SERIES_NAME = "VdE effluent COD, 24-h composite"
 RANGE_TITLE = "BROWSER-TEST range"
 _TOKEN_FILE = Path(__file__).resolve().parents[2] / "uploads" / ".dev_service_token"
 
@@ -62,7 +62,7 @@ def _ensure_seed_annotation() -> tuple[int | None, dict[str, str]]:
     url = f"{API}/analysis-series/{ids[0]}/annotations"
     r = httpx.get(
         url,
-        params={"from": "2024-01-01T00:00:00Z", "to": "2024-12-31T00:00:00Z"},
+        params={"from": "2026-01-01T00:00:00Z", "to": "2026-12-31T00:00:00Z"},
         headers=auth,
         timeout=10,
     )
@@ -73,8 +73,8 @@ def _ensure_seed_annotation() -> tuple[int | None, dict[str, str]]:
         url,
         json={
             "annotation_type": "Anomaly",
-            "start_time": "2024-02-04T16:00:00Z",
-            "end_time": "2024-02-05T10:00:00Z",
+            "start_time": "2026-10-05T16:00:00Z",
+            "end_time": "2026-10-09T10:00:00Z",
             "title": RANGE_TITLE,
             "comment": "spans COD effluent samples",
         },
@@ -97,8 +97,8 @@ def test_lab_series_annotation_renders_on_explore(page: Page, app_url: str) -> N
 
         # Typing in the picker is the search; choosing plots it.
         page.get_by_role("combobox", name="Add a stream").click(timeout=30_000)
-        page.keyboard.type("COD concentration, TEST_ Final")
-        page.get_by_role("option", name=re.compile(r"^COD concentration, TEST_ Final effluent \(lab\)")).first.click()
+        page.keyboard.type("COD concentration, VdE Final")
+        page.get_by_role("option", name=re.compile(r"^COD concentration, VdE Final effluent \(lab\)")).first.click()
         page.wait_for_function("window.__explore?.ws?.all[0]?.state === 'ok'", timeout=30_000)
 
         page.get_by_role("button", name="All", exact=True).click()

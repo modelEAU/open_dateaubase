@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 
-from api.dialect import Connection, Cursor, IntegrityViolation
+from api.dialect import Connection, Cursor, IntegrityViolation, Row
 from api.v1.errors import ConflictError, EntityNotFoundError
 from api.v1.repositories import value_repository
 from open_dateaubase.datetime_utils import attach_utc, to_utc_naive
@@ -421,6 +423,29 @@ def insert_lab_experiment(
     return new_id
 
 
+def _analysis_laboratory(
+    sample_id: int,
+    analysis_series_id: int,
+    *,
+    sample_sp: int | None,
+    series_sp: int | None,
+    series_lab: int | None,
+    laboratory_id: int | None,
+) -> int | None:
+    """The laboratory of an analysis of this sample in this series, refusing a pair that does not belong together."""
+    if sample_sp != series_sp:
+        raise ValueError(
+            f"Sample {sample_id} (SamplingPoint_ID={sample_sp}) does not match "
+            f"AnalysisSeries {analysis_series_id} (SamplingPoint_ID={series_sp})."
+        )
+    if series_lab is not None and laboratory_id is not None and laboratory_id != series_lab:
+        raise ValueError(
+            f"LabAnalysis Laboratory_ID={laboratory_id} does not match "
+            f"AnalysisSeries {analysis_series_id} Laboratory_ID={series_lab}."
+        )
+    return series_lab if laboratory_id is None else laboratory_id
+
+
 def insert_lab_analysis(
     conn: Connection,
     *,
@@ -465,18 +490,14 @@ def insert_lab_analysis(
     if binding[1] is None:
         raise EntityNotFoundError(f"AnalysisSeries {analysis_series_id} not found.")
 
-    sample_sp, series_sp, series_lab = binding[0], binding[2], binding[3]
-    if sample_sp != series_sp:
-        raise ValueError(
-            f"Sample {sample_id} (SamplingPoint_ID={sample_sp}) does not match "
-            f"AnalysisSeries {analysis_series_id} (SamplingPoint_ID={series_sp})."
-        )
-    if series_lab is not None and laboratory_id is not None and laboratory_id != series_lab:
-        raise ValueError(
-            f"LabAnalysis Laboratory_ID={laboratory_id} does not match "
-            f"AnalysisSeries {analysis_series_id} Laboratory_ID={series_lab}."
-        )
-    effective_laboratory_id = series_lab if laboratory_id is None else laboratory_id
+    effective_laboratory_id = _analysis_laboratory(
+        sample_id,
+        analysis_series_id,
+        sample_sp=binding[0],
+        series_sp=binding[2],
+        series_lab=binding[3],
+        laboratory_id=laboratory_id,
+    )
 
     if analysis_datetime is None:
         cursor.insert(
@@ -547,139 +568,209 @@ def _get_analysis_series_axes(
     return {int(r[0]): int(r[1]) for r in cursor.fetchall()}
 
 
-def _get_value_bins(cursor: Cursor, binning_axis_id: int) -> dict[int, int]:
-    """Return mapping BinIndex → ValueBin_ID for a binning axis."""
+@dataclass(frozen=True, kw_only=True)
+class LabResult:
+    """One result of a lab session: what was measured, on which sample, in which series.
+
+    ``value`` is a number or ``None`` for a scalar (``value_kind_id=1``), a list
+    for a vector (2) and a list of rows for a matrix (3).
+    """
+
+    analysis_series_id: int
+    sample_id: int
+    value_kind_id: int
+    value: float | list | None
+    laboratory_id: int | None = None
+    analyst_person_id: int | None = None
+    procedure_id: int | None = None
+    equipment_id: int | None = None
+    analysis_datetime: datetime | None = None
+    replicate: int = 1
+    quality_code_id: int | None = None
+    notes: str | None = None
+
+
+def insert_lab_results(conn: Connection, *, lab_experiment_id: int, results: Sequence[LabResult]) -> int:
+    """Record the results of a lab session together. Returns how many were written.
+
+    Each result becomes a LabAnalysis, its Observation at the time its sample
+    was collected, and its payload in ``Value``, ``ValueVector`` or
+    ``ValueMatrix``. A result is refused with a ``ValueError`` when its sample
+    and series are of different sampling points, when it names a laboratory
+    other than its series', or when its value does not have the shape of its
+    kind; nothing is written then. An analysis without a date takes the
+    database's current time.
+    """
+    if not results:
+        return 0
+    cursor = conn.cursor()
+    samples = {
+        row[0]: (row[1], row[2])
+        for row in _rows_by_id(
+            cursor,
+            "SELECT [Sample_ID], [SamplingPoint_ID], [SampleDateTimeStart] FROM [dbo].[Sample] WHERE [Sample_ID] IN (?)",
+            (r.sample_id for r in results),
+        )
+    }
+    series = {
+        row[0]: (row[1], row[2])
+        for row in _rows_by_id(
+            cursor,
+            "SELECT [Stream_ID], [SamplingPoint_ID], [Laboratory_ID] FROM [dbo].[AnalysisSeries] WHERE [Stream_ID] IN (?)",
+            (r.analysis_series_id for r in results),
+        )
+    }
+
+    now = None
+    if any(r.analysis_datetime is None for r in results):
+        cursor.execute(f"SELECT {conn.now_utc}")
+        now = cursor.fetchone()[0]
+
+    analyses = []
+    for r in results:
+        if r.sample_id not in samples:
+            raise EntityNotFoundError(f"Sample {r.sample_id} not found.")
+        if r.analysis_series_id not in series:
+            raise EntityNotFoundError(f"AnalysisSeries {r.analysis_series_id} not found.")
+        series_sp, series_lab = series[r.analysis_series_id]
+        laboratory_id = _analysis_laboratory(
+            r.sample_id,
+            r.analysis_series_id,
+            sample_sp=samples[r.sample_id][0],
+            series_sp=series_sp,
+            series_lab=series_lab,
+            laboratory_id=r.laboratory_id,
+        )
+        analyses.append(
+            (
+                lab_experiment_id,
+                r.analysis_series_id,
+                r.sample_id,
+                r.replicate,
+                r.quality_code_id,
+                laboratory_id,
+                r.analyst_person_id,
+                r.procedure_id,
+                r.equipment_id,
+                now if r.analysis_datetime is None else to_utc_naive(r.analysis_datetime),
+                r.notes,
+            )
+        )
+    payloads = _lab_payloads(conn, results)
+
+    cursor.executemany(
+        """
+        INSERT INTO [dbo].[LabAnalysis]
+            ([LabExperiment_ID], [AnalysisSeries_ID], [Sample_ID], [Replicate], [QualityCode_ID],
+             [Laboratory_ID], [AnalystPerson_ID], [Procedure_ID], [Equipment_ID], [AnalysisDateTime], [Notes])
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        analyses,
+    )
+    # New rows are found again by their identity, never by the order they were inserted in.
     cursor.execute(
         """
-        SELECT [ValueBin_ID], [BinIndex] FROM [dbo].[ValueBin]
-        WHERE [ValueBinningAxis_ID] = ? ORDER BY [BinIndex]
+        SELECT [AnalysisSeries_ID], [Sample_ID], [Replicate], [LabAnalysis_ID]
+        FROM [dbo].[LabAnalysis] WHERE [LabExperiment_ID] = ?
         """,
-        binning_axis_id,
+        lab_experiment_id,
     )
-    return {int(r[1]): int(r[0]) for r in cursor.fetchall()}
+    recorded = {(row[0], row[1], row[2]): row[3] for row in cursor.fetchall()}
+    analysis_ids = [recorded[r.analysis_series_id, r.sample_id, r.replicate] for r in results]
+
+    cursor.executemany(
+        "INSERT INTO [dbo].[Observation] ([LabAnalysis_ID], [Timestamp], [ValueKind_ID]) VALUES (?, ?, ?)",
+        [(a, to_utc_naive(samples[r.sample_id][1]), r.value_kind_id) for a, r in zip(analysis_ids, results)],
+    )
+    cursor.execute(
+        """
+        SELECT o.[LabAnalysis_ID], o.[Observation_ID]
+        FROM [dbo].[LabAnalysis] la
+        JOIN [dbo].[Observation] o ON o.[LabAnalysis_ID] = la.[LabAnalysis_ID]
+        WHERE la.[LabExperiment_ID] = ?
+        """,
+        lab_experiment_id,
+    )
+    observation_ids = {row[0]: row[1] for row in cursor.fetchall()}
+
+    def written(value_kind_id: int) -> list[tuple]:
+        return [
+            (observation_ids[a], *cell, r.quality_code_id)
+            for a, r, cells in zip(analysis_ids, results, payloads)
+            if r.value_kind_id == value_kind_id
+            for cell in cells
+        ]
+
+    cursor.executemany(
+        "INSERT INTO [dbo].[Value] ([Observation_ID], [Value], [QualityCode]) VALUES (?, ?, ?)", written(1)
+    )
+    value_repository.insert_binned_values(conn, "ValueVector", written(2))
+    value_repository.insert_binned_values(conn, "ValueMatrix", written(3))
+    return len(results)
 
 
-def insert_lab_observation(
-    conn: Connection,
-    *,
-    lab_analysis_id: int,
-    analysis_series_id: int,
-    timestamp: datetime,
-    value_kind_id: int,
-    value: float | list | None,
-    quality_code: int | None = None,
-) -> int:
-    """Insert an Observation row for a lab analysis and route payload to the
-    appropriate value table.
+def _lab_payloads(conn: Connection, results: Sequence[LabResult]) -> list[list[tuple]]:
+    """The payload rows of each result, without observation and quality: value, or bin(s) and value.
 
-    - ``value_kind_id=1`` (Scalar): ``value`` is ``float | None`` → ``Value``
-    - ``value_kind_id=2`` (Vector): ``value`` is ``list[float | None]`` →
-      ``ValueVector`` (axes resolved from ``AnalysisSeriesAxis``)
-    - ``value_kind_id=3`` (Matrix): ``value`` is ``list[list[float | None]]``
-      → ``ValueMatrix`` (row + col axes from ``AnalysisSeriesAxis``)
-
-    The Observation row is written with ``Channel_ID = NULL`` and
-    ``LabAnalysis_ID = lab_analysis_id``, satisfying the XOR CHECK constraint.
-
-    Returns Observation_ID.
+    Bins come from the axes of the result's series; a value beyond its axis is left out.
     """
     cursor = conn.cursor()
-    cursor.insert(
-        "Observation",
-        {
-            "Channel_ID": None,
-            "LabAnalysis_ID": lab_analysis_id,
-            "Timestamp": to_utc_naive(timestamp),
-            "ValueKind_ID": value_kind_id,
-        },
-        returning=["Observation_ID"],
-    )
-    obs_id: int = cursor.fetchone()[0]
+    axes: dict[int, dict[int, int]] = {}
+    bins: dict[int, dict[int, int]] = {}
 
-    if value_kind_id == 1:
-        scalar_value = value if (value is None or isinstance(value, (int, float))) else None
-        cursor.execute(
-            "INSERT INTO [dbo].[Value] ([Observation_ID], [Value], [QualityCode]) VALUES (?, ?, ?)",
-            obs_id,
-            scalar_value,
-            quality_code,
-        )
-    elif value_kind_id == 2:
-        if not isinstance(value, list):
-            raise ValueError("vector lab observation requires a list value")
-        axes = _get_analysis_series_axes(cursor, analysis_series_id)
-        axis_id = axes.get(0)
-        if axis_id is None:
-            raise ValueError(
-                f"AnalysisSeries {analysis_series_id} has no AxisRole=0; cannot ingest vector"
-            )
-        bin_map = _get_value_bins(cursor, axis_id)
-        for i, bin_val in enumerate(value):
-            bin_id = bin_map.get(i)
-            if bin_id is None:
-                continue
-            cursor.execute(
-                """
-                INSERT INTO [dbo].[ValueVector]
-                    ([Observation_ID], [ValueBin_ID], [Value], [QualityCode])
-                VALUES (?, ?, ?, ?)
-                """,
-                obs_id,
-                bin_id,
-                bin_val,
-                quality_code,
-            )
-    elif value_kind_id == 3:
-        if not isinstance(value, list):
-            raise ValueError("matrix lab observation requires a list-of-lists value")
-        axes = _get_analysis_series_axes(cursor, analysis_series_id)
-        row_axis_id = axes.get(0)
-        col_axis_id = axes.get(1)
-        if row_axis_id is None or col_axis_id is None:
-            raise ValueError(
-                f"AnalysisSeries {analysis_series_id} missing AxisRole 0 or 1; cannot ingest matrix"
-            )
-        row_map = _get_value_bins(cursor, row_axis_id)
-        col_map = _get_value_bins(cursor, col_axis_id)
-        for r, row in enumerate(value):
-            if not isinstance(row, list):
-                continue
-            for c, cell_val in enumerate(row):
-                row_bin_id = row_map.get(r)
-                col_bin_id = col_map.get(c)
-                if row_bin_id is None or col_bin_id is None:
-                    continue
-                cursor.execute(
-                    """
-                    INSERT INTO [dbo].[ValueMatrix]
-                        ([Observation_ID], [RowValueBin_ID], [ColValueBin_ID], [Value], [QualityCode])
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
-                    obs_id,
-                    row_bin_id,
-                    col_bin_id,
-                    cell_val,
-                    quality_code,
+    def bins_of(series_id: int, *roles: int) -> list[dict[int, int]] | None:
+        if series_id not in axes:
+            axes[series_id] = _get_analysis_series_axes(cursor, series_id)
+        axis_ids = [axes[series_id].get(role) for role in roles]
+        found = []
+        for axis_id in axis_ids:
+            if axis_id is None:
+                return None
+            if axis_id not in bins:
+                bins[axis_id] = value_repository.get_value_bins(conn, axis_id)
+            found.append(bins[axis_id])
+        return found
+
+    payloads: list[list[tuple]] = []
+    for r in results:
+        if r.value_kind_id == 1:
+            payloads.append([(r.value if isinstance(r.value, (int, float)) else None,)])
+        elif r.value_kind_id == 2:
+            if not isinstance(r.value, list):
+                raise ValueError("vector lab observation requires a list value")
+            axis_bins = bins_of(r.analysis_series_id, 0)
+            if axis_bins is None:
+                raise ValueError(f"AnalysisSeries {r.analysis_series_id} has no AxisRole=0; cannot ingest vector")
+            [cells] = axis_bins
+            payloads.append([(cells[i], x) for i, x in enumerate(r.value) if i in cells])
+        elif r.value_kind_id == 3:
+            if not isinstance(r.value, list):
+                raise ValueError("matrix lab observation requires a list-of-lists value")
+            axis_bins = bins_of(r.analysis_series_id, 0, 1)
+            if axis_bins is None:
+                raise ValueError(
+                    f"AnalysisSeries {r.analysis_series_id} missing AxisRole 0 or 1; cannot ingest matrix"
                 )
-    else:
-        raise ValueError(
-            f"unsupported value_kind_id={value_kind_id} for lab observation"
-        )
+            row_bins, col_bins = axis_bins
+            payloads.append(value_repository.matrix_cells(row_bins, col_bins, r.value))
+        else:
+            raise ValueError(f"unsupported value_kind_id={r.value_kind_id} for lab observation")
+    return payloads
 
-    if quality_code is not None:
-        cursor.execute(
-            """
-            UPDATE [dbo].[LabAnalysis]
-            SET [QualityCode_ID] = ?
-            WHERE [LabAnalysis_ID] = ?
-              AND ([QualityCode_ID] IS NULL OR [QualityCode_ID] <> ?)
-            """,
-            quality_code,
-            lab_analysis_id,
-            quality_code,
-        )
 
-    return obs_id
+# SQL Server takes at most 2100 parameters in one statement.
+_IDS_PER_QUERY = 1000
+
+
+def _rows_by_id(cursor: Cursor, query: str, ids: Iterable[int]) -> list[Row]:
+    """The rows of ``query``, whose only parameter is an ``IN (?)``, for these ids."""
+    wanted = sorted(set(ids))
+    rows: list[Row] = []
+    for start in range(0, len(wanted), _IDS_PER_QUERY):
+        chunk = wanted[start : start + _IDS_PER_QUERY]
+        cursor.execute(query.replace("IN (?)", f"IN ({', '.join('?' * len(chunk))})"), *chunk)
+        rows.extend(cursor.fetchall())
+    return rows
 
 
 def upsert_channel_axis(
@@ -1051,8 +1142,13 @@ def get_analysis_series_by_id(
     conn: Connection, analysis_series_id: int
 ) -> dict | None:
     """Return one AnalysisSeries with resolved labels, or None if not found."""
-    cursor = conn.cursor()
-    cursor.execute(
+    return get_analysis_series_by_ids(conn, [analysis_series_id]).get(analysis_series_id)
+
+
+def get_analysis_series_by_ids(conn: Connection, analysis_series_ids: Iterable[int]) -> dict[int, dict]:
+    """Return the AnalysisSeries found among these ids with resolved labels, by id."""
+    rows = _rows_by_id(
+        conn.cursor(),
         """
         SELECT
             as_.[Stream_ID],
@@ -1071,25 +1167,25 @@ def get_analysis_series_by_id(
         LEFT JOIN [dbo].[SamplingPoint] sp ON as_.[SamplingPoint_ID] = sp.[SamplingPoint_ID]
         JOIN [dbo].[Unit] u ON as_.[Unit_ID] = u.[Unit_ID]
         LEFT JOIN [dbo].[Laboratory] lab ON as_.[Laboratory_ID] = lab.[Laboratory_ID]
-        WHERE as_.[Stream_ID] = ?
+        WHERE as_.[Stream_ID] IN (?)
         """,
-        analysis_series_id,
+        analysis_series_ids,
     )
-    r = cursor.fetchone()
-    if r is None:
-        return None
     return {
-        "analysis_series_id": r[0],
-        "name": r[1],
-        "parameter_id": r[2],
-        "parameter_name": r[3],
-        "sampling_point_id": r[4],
-        "sampling_point_label": r[5],
-        "unit_id": r[6],
-        "unit_name": r[7],
-        "value_kind_id": r[8],
-        "laboratory_id": r[9],
-        "laboratory_name": r[10],
+        r[0]: {
+            "analysis_series_id": r[0],
+            "name": r[1],
+            "parameter_id": r[2],
+            "parameter_name": r[3],
+            "sampling_point_id": r[4],
+            "sampling_point_label": r[5],
+            "unit_id": r[6],
+            "unit_name": r[7],
+            "value_kind_id": r[8],
+            "laboratory_id": r[9],
+            "laboratory_name": r[10],
+        }
+        for r in rows
     }
 
 

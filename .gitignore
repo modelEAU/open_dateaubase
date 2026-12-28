@@ -55,6 +55,10 @@ Thumbs.db
 uploads/**/*
 !uploads/**/.gitkeep
 
+# Source files the demo writes for the importer
+importer/demo_data/*
+!importer/demo_data/.gitkeep
+
 # Compiled documentation site
 site
 docs_site

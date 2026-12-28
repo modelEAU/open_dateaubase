@@ -1,0 +1,74 @@
+api_config:
+  api_url: http://localhost:8000
+
+# The pilot's SCADA logs to a database with one table of tags and one of values. Here it
+# is a SQLite copy; name a server, a database and credentials_path to read the live one.
+scada_sql_configs:
+- name: pilot_scada
+  das_name: Pilot plant SCADA
+  signal_interface_name: Pilot PLC
+  scada_structure:
+    sqlite_path: demo_data/pilot_scada/historian.db
+    float_table: FloatTable
+    timezone: America/Toronto
+  variables:
+  - name: fit_100
+    parameter_name: Flow
+    source_unit_name: "m³/h"
+    destination_unit_name: "m³/h"
+    tag: FIT-100
+    data_provenance: Sensor
+  - name: tit_200
+    parameter_name: Temperature
+    source_unit_name: "°C"
+    destination_unit_name: "°C"
+    tag: TIT-200
+    data_provenance: Sensor
+  - name: a_ae3_do
+    parameter_name: Dissolved oxygen concentration
+    source_unit_name: "mg/L"
+    destination_unit_name: "mg/L"
+    tag: A-AE3-DO
+    data_provenance: Sensor
+  - name: a_ae5_do
+    parameter_name: Dissolved oxygen concentration
+    source_unit_name: "mg/L"
+    destination_unit_name: "mg/L"
+    tag: A-AE5-DO
+    data_provenance: Sensor
+  - name: b_ae3_do
+    parameter_name: Dissolved oxygen concentration
+    source_unit_name: "mg/L"
+    destination_unit_name: "mg/L"
+    tag: B-AE3-DO
+    data_provenance: Sensor
+  - name: b_ae5_do
+    parameter_name: Dissolved oxygen concentration
+    source_unit_name: "mg/L"
+    destination_unit_name: "mg/L"
+    tag: B-AE5-DO
+    data_provenance: Sensor
+  - name: a_air
+    parameter_name: Air flow
+    source_unit_name: "Nm³/h"
+    destination_unit_name: "Nm³/h"
+    tag: A-AIR
+    data_provenance: Sensor
+  - name: b_air
+    parameter_name: Air flow
+    source_unit_name: "Nm³/h"
+    destination_unit_name: "Nm³/h"
+    tag: B-AIR
+    data_provenance: Sensor
+  - name: a_do_sp
+    parameter_name: Dissolved oxygen concentration
+    source_unit_name: "mg/L"
+    destination_unit_name: "mg/L"
+    tag: A-DO-SP
+    data_provenance: Controller Output
+  - name: b_do_sp
+    parameter_name: Dissolved oxygen concentration
+    source_unit_name: "mg/L"
+    destination_unit_name: "mg/L"
+    tag: B-DO-SP
+    data_provenance: Controller Output

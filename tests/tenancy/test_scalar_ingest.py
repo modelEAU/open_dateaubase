@@ -104,3 +104,75 @@ def test_fractions_of_a_second_are_kept(fresh_org) -> None:
 
     assert written == len(stamps)
     assert {t: v for t, (v, _) in stored.items()} == {t: float(i) for i, t in enumerate(stamps)}
+
+
+def _new_axis(db, bins: int) -> int:
+    cur = db.cursor()
+    axis = cur.execute(
+        "INSERT INTO dbo.ValueBinningAxis (Name, NumberOfBins, Unit_ID)"
+        " OUTPUT INSERTED.ValueBinningAxis_ID VALUES (?, ?, 1)",
+        f"axis-{uuid.uuid4().hex[:6]}", bins,
+    ).fetchone()[0]
+    for i in range(bins):
+        cur.execute(
+            "INSERT INTO dbo.ValueBin (ValueBinningAxis_ID, BinIndex, NominalValue) VALUES (?, ?, ?)",
+            axis, i, float(i),
+        )
+    return axis
+
+
+def _binned_channel(db, value_kind_id: int, *axes: int) -> int:
+    channel = _new_channel(db)
+    cur = db.cursor()
+    cur.execute("UPDATE dbo.Channel SET ValueKind_ID = ? WHERE Stream_ID = ?", value_kind_id, channel)
+    for role, axis in enumerate(axes):
+        cur.execute(
+            "INSERT INTO dbo.ChannelAxis (Channel_ID, AxisRole, ValueBinningAxis_ID) VALUES (?, ?, ?)",
+            channel, role, axis,
+        )
+    return channel
+
+
+def test_each_spectrum_keeps_its_own_values_and_is_stored_once(db) -> None:
+    axis = _new_axis(db, 3)
+    channel = _binned_channel(db, 2, axis)
+    spectra = [
+        {"timestamp": START + timedelta(minutes=m), "bin_values": [m, m + 0.1, m + 0.2, 99.0], "quality_code": 1}
+        for m in (2, 0, 1)
+    ]
+    repeated = {"timestamp": START, "bin_values": [-1.0, -1.0, -1.0], "quality_code": 1}
+
+    # The fourth value has no bin on the axis.
+    assert value_repository.insert_vector_values(db, channel, axis, [*spectra, repeated]) == 9
+    assert value_repository.insert_vector_values(db, channel, axis, spectra) == 0
+
+    rows = db.cursor().execute(
+        "SELECT o.[Timestamp], b.BinIndex, v.[Value] FROM dbo.ValueVector v"
+        " JOIN dbo.Observation o ON o.Observation_ID = v.Observation_ID"
+        " JOIN dbo.ValueBin b ON b.ValueBin_ID = v.ValueBin_ID WHERE o.Channel_ID = ?",
+        channel,
+    ).fetchall()
+    assert {(r[0].replace(tzinfo=timezone.utc), r[1]): r[2] for r in rows} == {
+        (START + timedelta(minutes=m), i): m + i / 10 for m in range(3) for i in range(3)
+    }
+    db.rollback()
+
+
+def test_a_matrix_cell_lands_on_its_row_and_column(db) -> None:
+    row_axis, col_axis = _new_axis(db, 2), _new_axis(db, 3)
+    channel = _binned_channel(db, 3, row_axis, col_axis)
+    matrix = [[1.0, 2.0, 3.0], [4.0, None, 6.0]]
+    observation = {"timestamp": START, "matrix": matrix, "quality_code": None}
+
+    assert value_repository.insert_matrix_values(db, channel, row_axis, col_axis, [observation]) == 6
+    assert value_repository.insert_matrix_values(db, channel, row_axis, col_axis, [observation]) == 0
+
+    rows = db.cursor().execute(
+        "SELECT r.BinIndex, c.BinIndex, v.[Value] FROM dbo.ValueMatrix v"
+        " JOIN dbo.Observation o ON o.Observation_ID = v.Observation_ID"
+        " JOIN dbo.ValueBin r ON r.ValueBin_ID = v.RowValueBin_ID"
+        " JOIN dbo.ValueBin c ON c.ValueBin_ID = v.ColValueBin_ID WHERE o.Channel_ID = ?",
+        channel,
+    ).fetchall()
+    assert {(r[0], r[1]): r[2] for r in rows} == {(i, j): x for i, line in enumerate(matrix) for j, x in enumerate(line)}
+    db.rollback()

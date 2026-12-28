@@ -84,10 +84,10 @@ _SESSION_USER_SQL: dict[str, str] = {
     "postgres": "CAST(NULLIF(current_setting('app.user_id', true), '') AS int)",
 }
 _STAGING_TYPES: dict[str, dict[str, str]] = {
-    "mssql": {"timestamp": "DATETIME2", "float": "FLOAT", "int": "INT"},
-    "postgres": {"timestamp": "TIMESTAMP(6)", "float": "DOUBLE PRECISION", "int": "INTEGER"},
+    "mssql": {"timestamp": "DATETIME2", "float": "FLOAT", "int": "INT", "bigint": "BIGINT"},
+    "postgres": {"timestamp": "TIMESTAMP(6)", "float": "DOUBLE PRECISION", "int": "INTEGER", "bigint": "BIGINT"},
 }
-StagingType = Literal["timestamp", "float", "int"]
+StagingType = Literal["timestamp", "float", "int", "bigint"]
 
 
 class Row(Protocol):
@@ -288,8 +288,10 @@ class Cursor:
         """Run a write, then make its ``returning`` columns this cursor's rows.
 
         SQL Server refuses an ``OUTPUT`` clause without ``INTO`` on a table that
-        has a trigger, so there the rows go into a session table shaped like the
-        returned columns and are read back from it.
+        has a trigger, so there the rows go into a table variable and are read
+        back from it, all in one batch. Row counts are off so that the rows are
+        the batch's only result; the setting ends with the batch, which the
+        server runs in a scope of its own because it has parameters.
         """
         if not returning:
             return self._run_core(stmt)
@@ -297,16 +299,15 @@ class Cursor:
         if self._conn.platform == "postgres":
             return self._run_core(stmt)
         names = ", ".join(f"[{c}]" for c in returning)
-        source = f"[dbo].[{target.name}]"
-        self._conn.execute(f"DROP TABLE IF EXISTS {_RETURNED}")
-        # A union copies the columns' types but not an identity property.
-        self._conn.execute(
-            f"SELECT TOP 0 {names} INTO {_RETURNED} FROM {source} UNION ALL SELECT TOP 0 {names} FROM {source}"
-        )
         write = stmt.compile(dialect=_OUTPUT_INTO)
+        batch = (
+            f"SET NOCOUNT ON; DECLARE {_RETURNED} TABLE ({self._conn._column_types(target.name, returning)}); "
+            f"{write.string}; SELECT {names} FROM {_RETURNED}"
+        )
         params = [bindparam(name, b.effective_value, type_=b.type) for b, name in write.bind_names.items()]
-        self._run_core(text(write.string).bindparams(*params))
-        return self.execute(f"SELECT {names} FROM {_RETURNED}")
+        if not params:
+            return self.execute("EXEC sp_executesql ?", batch)
+        return self._run_core(text(batch).bindparams(*params))
 
     def _run_core(self, stmt: Executable) -> Cursor:
         try:
@@ -401,6 +402,23 @@ class Connection:
         self.execute(f"CREATE TABLE [#{name}] ({body})")
         return f"[#{name}]"
 
+    def _column_types(self, table_name: str, columns: Sequence[str]) -> str:
+        """Columns of ``dbo.<table_name>`` with their SQL Server types, as a table declaration lists them.
+
+        The database is asked once per session.
+        """
+        known = self._sa.info.setdefault("column_types", {})
+        key = (table_name, *columns)
+        if key not in known:
+            names = ", ".join(f"[{c}]" for c in columns)
+            described = self.execute(
+                "SELECT [name], [system_type_name] FROM sys.dm_exec_describe_first_result_set(?, NULL, 0)"
+                " ORDER BY [column_ordinal]",
+                f"SELECT {names} FROM [dbo].[{table_name}]",
+            ).fetchall()
+            known[key] = ", ".join(f"[{name}] {type_name}" for name, type_name in described)
+        return known[key]
+
     def _value(self, value: Any) -> Any:
         return literal_column(self.now_utc) if value is NOW_UTC else value
 
@@ -413,8 +431,8 @@ class Connection:
 
 _DBO = quoted_name("dbo", quote=True)
 
-# The session table a SQL Server write puts its returned rows in.
-_RETURNED = "[#returned]"
+# The table variable a SQL Server write puts its returned rows in.
+_RETURNED = "@returned"
 
 
 class _OutputIntoCompiler(MSSQLCompiler):

@@ -389,6 +389,13 @@ def is_valid_parameter_unit(
     return cursor.fetchone() is not None
 
 
+def get_parameter_units(conn: Connection) -> set[tuple[int, int]]:
+    """Return every *(parameter_id, unit_id)* permitted in ParameterHasUnit."""
+    cursor = conn.cursor()
+    cursor.execute("SELECT [Parameter_ID], [Unit_ID] FROM [dbo].[ParameterHasUnit]")
+    return {(row[0], row[1]) for row in cursor.fetchall()}
+
+
 def update_channel(conn: Connection, channel_id: int, data: dict) -> dict | None:
     """Update an existing channel and return the updated record.
 

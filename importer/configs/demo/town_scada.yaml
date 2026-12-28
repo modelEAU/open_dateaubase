@@ -1,0 +1,158 @@
+api_config:
+  api_url: http://localhost:8000
+
+# Nightly text export of the Val-des-Érables historian: every tag in one file, one
+# line per tag and time, semicolons, decimal commas. The two PLCs share the file, so
+# there is one entry per PLC.
+file_configs:
+- name: town_plc1
+  mode: tagged
+  das_name: Val-des-Érables SCADA
+  signal_interface_name: PLC-1 biological treatment
+  file_reader_type: rodtox
+  file_structure:
+    extension: .csv
+    separator: ";"
+    encoding: utf-8
+    dt_format: '%d.%m.%Y %H:%M:%S'
+    time_column: Horodatage
+    value_column: Valeur
+    variable_column: Tag
+    timezone: America/Toronto
+    header_row_idx: 0
+    first_valid_row_idx: 1
+    last_valid_row_idx: -1
+    status_map:
+      column: Etat
+      map:
+        Bon: null
+      default_quality_code: Suspect
+  variables:
+  - name: ait_210
+    parameter_name: Nitrate-N concentration
+    source_unit_name: "mg/L"
+    destination_unit_name: "mg/L"
+    directory_path: demo_data/town_scada
+    source_variable_name: AIT-210
+    tag: AIT-210
+    data_provenance: Sensor
+  - name: ait_220
+    parameter_name: Dissolved oxygen concentration
+    source_unit_name: "mg/L"
+    destination_unit_name: "mg/L"
+    directory_path: demo_data/town_scada
+    source_variable_name: AIT-220
+    tag: AIT-220
+    data_provenance: Sensor
+  - name: ait_230
+    parameter_name: Dissolved oxygen concentration
+    source_unit_name: "mg/L"
+    destination_unit_name: "mg/L"
+    directory_path: demo_data/town_scada
+    source_variable_name: AIT-230
+    tag: AIT-230
+    data_provenance: Sensor
+  - name: ait_231
+    parameter_name: Ammonium-N concentration
+    source_unit_name: "mg/L"
+    destination_unit_name: "mg/L"
+    directory_path: demo_data/town_scada
+    source_variable_name: AIT-231
+    tag: AIT-231
+    data_provenance: Sensor
+  - name: ait_232
+    parameter_name: TSS concentration
+    source_unit_name: "mg/L"
+    destination_unit_name: "mg/L"
+    directory_path: demo_data/town_scada
+    source_variable_name: AIT-232
+    tag: AIT-232
+    data_provenance: Sensor
+  - name: tit_230
+    parameter_name: Temperature
+    source_unit_name: "°C"
+    destination_unit_name: "°C"
+    directory_path: demo_data/town_scada
+    source_variable_name: TIT-230
+    tag: TIT-230
+    data_provenance: Sensor
+  - name: do_sp_230
+    parameter_name: Dissolved oxygen concentration
+    source_unit_name: "mg/L"
+    destination_unit_name: "mg/L"
+    directory_path: demo_data/town_scada
+    source_variable_name: DO_SP_230
+    tag: DO_SP_230
+    data_provenance: Controller Output
+
+- name: town_plc2
+  mode: tagged
+  das_name: Val-des-Érables SCADA
+  signal_interface_name: PLC-2 flows and blowers
+  file_reader_type: rodtox
+  file_structure:
+    extension: .csv
+    separator: ";"
+    encoding: utf-8
+    dt_format: '%d.%m.%Y %H:%M:%S'
+    time_column: Horodatage
+    value_column: Valeur
+    variable_column: Tag
+    timezone: America/Toronto
+    header_row_idx: 0
+    first_valid_row_idx: 1
+    last_valid_row_idx: -1
+    status_map:
+      column: Etat
+      map:
+        Bon: null
+      default_quality_code: Suspect
+  variables:
+  - name: fit_101
+    parameter_name: Flow
+    source_unit_name: "m³/h"
+    destination_unit_name: "m³/h"
+    directory_path: demo_data/town_scada
+    source_variable_name: FIT-101
+    tag: FIT-101
+    data_provenance: Sensor
+  - name: fit_212
+    parameter_name: Flow
+    source_unit_name: "m³/h"
+    destination_unit_name: "m³/h"
+    directory_path: demo_data/town_scada
+    source_variable_name: FIT-212
+    tag: FIT-212
+    data_provenance: Sensor
+  - name: fit_230
+    parameter_name: Air flow
+    source_unit_name: "Nm³/h"
+    destination_unit_name: "Nm³/h"
+    directory_path: demo_data/town_scada
+    source_variable_name: FIT-230
+    tag: FIT-230
+    data_provenance: Sensor
+  - name: fit_310
+    parameter_name: Flow
+    source_unit_name: "m³/h"
+    destination_unit_name: "m³/h"
+    directory_path: demo_data/town_scada
+    source_variable_name: FIT-310
+    tag: FIT-310
+    data_provenance: Sensor
+  - name: ait_401
+    parameter_name: Turbidity
+    source_unit_name: "NTU"
+    destination_unit_name: "NTU"
+    directory_path: demo_data/town_scada
+    source_variable_name: AIT-401
+    tag: AIT-401
+    data_provenance: Sensor
+  - name: vlv_230
+    parameter_name: Valve position
+    source_unit_name: "%"
+    destination_unit_name: "%"
+    directory_path: demo_data/town_scada
+    source_variable_name: VLV-230
+    tag: VLV-230
+    data_provenance: Controller Output

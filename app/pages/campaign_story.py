@@ -208,7 +208,10 @@ with left:
         st.markdown("### Where it's monitored")
         pts = [p for p in ov["sampling_points"] if p.get("lat") and p.get("lon")]
         if pts:
-            st.map(pd.DataFrame([{"lat": p["lat"], "lon": p["lon"]} for p in pts]))
+            places = pd.DataFrame([{"lat": p["lat"], "lon": p["lon"]} for p in pts])
+            # Fitted to the points of a single plant, the map would show little but the first dot.
+            one_place = (places.max() - places.min()).max() < 0.01
+            st.map(places, zoom=14 if one_place else None)
         if ov["sampling_points"]:
             st.caption(" · ".join(p["name"] for p in ov["sampling_points"]))
         else:

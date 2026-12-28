@@ -33,6 +33,7 @@ def fake_connection() -> MagicMock:
     conn.with_recursive = real.with_recursive
     conn.locked.side_effect = real.locked
     conn._value.side_effect = real._value
+    conn._column_types.side_effect = lambda table, columns: ", ".join(f"[{c}] int" for c in columns)
     conn.create_staging_table.side_effect = lambda name, columns: Connection.create_staging_table(conn, name, columns)
     conn.cursor.return_value = recording_cursor(conn)
     return conn

@@ -180,7 +180,7 @@ class _FakeCursor(CoreWrites):
             )
             key = (parameter_id, sampling_point_id, value_kind_id, lab)
             self._row = self.series.get(key)
-        elif flat.startswith("INSERT INTO [dbo].[Stream]"):
+        elif "INSERT INTO [dbo].[Stream]" in flat:
             self._next_stream += 1
             self._row = (self._next_stream,)
         elif flat.startswith("INSERT INTO [dbo].[AnalysisSeries]"):
@@ -255,12 +255,11 @@ def test_lab_ingest_passes_the_measurement_laboratory_into_series_lookup(monkeyp
     repo = MagicMock()
     repo.insert_lab_experiment.return_value = 11
     repo.find_or_create_analysis_series.side_effect = [41, 42]
-    repo.insert_lab_analysis.return_value = 55
-    repo.get_sample_collection_time.return_value = datetime(
-        2026, 5, 18, 8, 15, tzinfo=timezone.utc
-    )
+    repo.LabResult = ingestion_repository.LabResult
+    repo.insert_lab_results.return_value = 2
     repo.get_sample_sampling_point_id.return_value = 2
     monkeypatch.setattr(ingestion_service, "ingestion_repository", repo)
+    monkeypatch.setattr(ingestion_service.channel_repository, "get_parameter_units", lambda conn: {(1, 3)})
 
     def measurement(laboratory_id: int) -> LabMeasurementItem:
         return LabMeasurementItem(
@@ -288,11 +287,8 @@ def test_lab_ingest_passes_the_measurement_laboratory_into_series_lookup(monkeyp
     ]
     assert labs == [10, 20]
     # Two series -> the two LabAnalysis rows point at different streams.
-    series = [
-        call.kwargs["analysis_series_id"]
-        for call in repo.insert_lab_analysis.call_args_list
-    ]
-    assert series == [41, 42]
+    results = repo.insert_lab_results.call_args.kwargs["results"]
+    assert [r.analysis_series_id for r in results] == [41, 42]
 
 
 # ---------------------------------------------------------------------------

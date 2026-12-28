@@ -33,11 +33,11 @@ def test_campaign_story_fresh_session_renders_timeseries_chart(page: Page, app_u
 
     expect(page.get_by_role("heading", name="Campaign Report")).to_be_visible(timeout=30_000)
 
-    # Select the seeded campaign with scalar series ("TEST_ Routine Operations 2026").
+    # Select the seeded campaign with scalar series ("Val-des-Érables: operation 2026").
     campaign_box = page.locator("[data-testid='stMain'] [data-testid='stSelectbox']").first
     expect(campaign_box).to_be_visible(timeout=15_000)
     campaign_box.click()
-    option = page.get_by_role("option", name="TEST_ Routine Operations 2026")
+    option = page.get_by_role("option", name="Val-des-Érables: operation 2026")
     expect(option).to_be_visible(timeout=10_000)
     option.click()
 
@@ -49,6 +49,7 @@ def test_campaign_story_fresh_session_renders_timeseries_chart(page: Page, app_u
     canvas = page.locator(".ts-root canvas").first
     expect(canvas).to_be_visible(timeout=30_000)
     box = canvas.bounding_box()
-    assert box is not None and box["width"] > 0 and box["height"] > 0, (
-        f"Expected visible uPlot canvas with non-zero bounding box, got {box}"
-    )
+    root = page.locator(".ts-root").first.bounding_box()
+    assert box is not None and root is not None
+    assert box["height"] > 150, f"the curves need room to be read, got {box}"
+    assert box["y"] + box["height"] <= root["y"] + root["height"] + 1, "the chart is not cut off"
